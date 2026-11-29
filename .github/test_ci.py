@@ -2232,7 +2232,9 @@ def _pr_jobs(skipped=(), failed=(), run_id=7):
         if group in skipped:
             jobs.append((name, "skipped"))
             continue
-        expanded = [ci.SHARD_NAME.sub(f"(shard {i}/3)", name) for i in (1, 2, 3)] if ci.SHARD_NAME.search(name) else [name]
+        shards = ci.SHARD_NAME.search(name)
+        count = int(shards.group(1)) if shards else 0
+        expanded = [ci.SHARD_NAME.sub(f"(shard {i}/{count})", name) for i in range(1, count + 1)] if shards else [name]
         jobs += [(each, "failure" if each in failed else "success") for each in expanded]
     return {"total_count": len(jobs), "jobs": [{"name": n, "conclusion": c, "run_id": run_id} for n, c in jobs]}
 
@@ -2269,7 +2271,7 @@ def case_a_push_to_main_skips_only_what_its_pull_request_run_proved():
         ("a bench-only change skipped all three", {"jobs": _pr_jobs(skipped=("unit", "maven", "gradle"))}, everything),
         ("the Windows unit build was skipped, the Linux one succeeded", {"jobs": _pr_jobs(skipped=("unit",))},
          {"unit": True, "maven": False, "gradle": False}),
-        ("one shard failed", {"jobs": _pr_jobs(failed=("functional on Gradle 9 (shard 2/3)",))},
+        ("one shard failed", {"jobs": _pr_jobs(failed=("functional on Gradle 9 (shard 2/5)",))},
          {"unit": True, "maven": False, "gradle": True}),
         ("a shard is missing", {"jobs": {"total_count": len(_pr_jobs()["jobs"]) - 1, "jobs": [
             job for job in _pr_jobs()["jobs"] if job["name"] != "functional on Maven (shard 3/3)"]}},

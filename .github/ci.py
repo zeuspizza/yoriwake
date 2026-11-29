@@ -467,9 +467,9 @@ VERIFY_JOBS = {
     "build": ("unit and agent suites (build)", "code"),
     "maven-shard": ("functional on Maven (shard ${{ matrix.shard }}/3)", "maven"),
     "maven": ("unit and agent suites", "code"),
-    "functional-shard": ("functional on Gradle 8.14 (shard ${{ matrix.shard }}/3)", "gradle"),
+    "functional-shard": ("functional on Gradle 8.14 (shard ${{ matrix.shard }}/5)", "gradle"),
     "functional": ("functional on Gradle 8.14", "gradle"),
-    "functional-gradle9-shard": ("functional on Gradle 9 (shard ${{ matrix.shard }}/3)", "gradle"),
+    "functional-gradle9-shard": ("functional on Gradle 9 (shard ${{ matrix.shard }}/5)", "gradle"),
     "functional-gradle9": ("functional on Gradle 9", "gradle"),
     # Push only, after the shards; under `gradle` a pull request's skipped job would keep a push
     # from reusing its shards.
