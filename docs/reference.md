@@ -87,7 +87,7 @@ Every line carries the `[yoriwake]` prefix.
 | `:test selecting against <sha> (<origin>): N changed classes, M paths coverage cannot see` | selection is active, and against which base |
 | `of N tests discovered: reaches-change=… skipped=…` | how many tests each rule decided |
 | `:test map updated: N records captured, M known` | a capture completed |
-| `:test keeps no loaded-class union: <why>. …` | a capture kept no list of the classes its test JVMs loaded: filtered for this run, a test JVM that listed nothing or did not finish, or `-Pyoriwake.internal.loaded=false`. Until a capture keeps one, a change to code no test executes runs everything. A filter the build script sets on every run keeps one, trusted only by runs under the same filter |
+| `:test keeps no loaded-class union: <why>. …` | a capture kept no list of the classes its test JVMs loaded: filtered for this run, a test JVM that listed nothing or did not finish, or `-Pyoriwake.internal.loaded=false` (`-D` on Maven). Until a capture keeps one, a change to code no test executes runs everything. A filter the build script sets on every run keeps one, trusted only by runs under the same filter |
 | `:test: <reason>, so this run's coverage was not kept and the map is as it was` | a run of the whole suite that could not date the map, such as a filtered one or one during which HEAD moved; the tests it saw fail or skip keep that outcome |
 | `:test ran but recorded no coverage, …` | something is wrong: no map was built. Alert on this one. |
 | `:test would run everything: <reason>` | from `yoriwakeExplain<Task>`: what forced it |
@@ -164,24 +164,24 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   ran from that JVM's first load or read of it on, in each JVM that loaded or read it. A first load
   or read between two tests also runs the tests of the class before it, whose teardown may have
   made it. The full run stays when a JVM first did so after its last test (a shutdown hook), the map
-  holds JVMs of more than one capture, as it does after a narrowed run, or the run is optimistic. On Gradle a third exception selects nothing for the class: a capture of
-  the whole task lists the classes its test JVMs loaded, and a class the capture held that is
-  absent from that list, that no capturing test JVM loaded or read as a class or source file, and
-  that JaCoCo was instrumenting under the scope in force now is one no test depended on. It still
-  forces when the class did not exist at the capture, has no line a probe could fire on (a plain
-  interface), is outside the packages the build's sources declare, declares a constant, carries a
-  class annotation, is named in a resource the task can read, or is a Kotlin class (except a file
-  of nothing but `inline` functions, read through the classes that inlined it); when the capture
-  left tests out for that run only (`--tests`, an IDE), or one of its test JVMs listed nothing or
-  did not finish; and after `-Pyoriwake.internal.loaded=false`, which records no list and drops the
-  one the map had. A capture that leaves tests out by a filter the build sets (a tag, engine,
-  category or group, or a name pattern of the build script) keeps its list for runs under the same
-  filter only. A selecting run that runs everything records the list as a capture does; a narrowed
-  one keeps the list it found. On Maven the list is recorded only under
-  `-Dyoriwake.internal.loaded`, keyed the same way to `groups`, tags, engines or suite files; a
-  Failsafe execution keeps none, since integration tests commonly drive an application another
-  JVM runs (a server `docker compose` or a CI service started, a process the test starts), whose
-  classes no list sees;
+  holds JVMs of more than one capture, as it does after a narrowed run, or the run is optimistic. A
+  third exception selects nothing for the class: a capture of the whole task lists the classes its
+  test JVMs loaded, and a class the capture held that is absent from that list, that no capturing
+  test JVM loaded or read as a class or source file, and that JaCoCo was instrumenting under the
+  scope in force now is one no test depended on. It still forces when the class did not exist at the
+  capture, has no line a probe could fire on (a plain interface), is outside the packages the
+  build's sources declare, declares a constant, carries a class annotation, is named in a resource
+  the task can read, or is a Kotlin class (except a file of nothing but `inline` functions, read
+  through the classes that inlined it); when the capture left tests out for that run only
+  (`--tests`, an IDE), or one of its test JVMs listed nothing or did not finish; and after
+  `-Pyoriwake.internal.loaded=false` (on Maven `-Dyoriwake.internal.loaded=false`), which records no
+  list and drops the one the map had. A capture that leaves tests out by a filter the build sets (a
+  tag, engine, category or group, or a name pattern of the build script) keeps its list for runs
+  under the same filter only. A selecting run that runs everything records the list as a capture
+  does; a narrowed one keeps the list it found. On Maven the filters that key it are `groups`, tags,
+  engines and suite files; a Failsafe execution keeps none, since integration tests commonly drive
+  an application another JVM runs (a server `docker compose` or a CI service started, a process the
+  test starts), whose classes no list sees;
 - a changed source that compiles to a class the map never saw, when that class carries an
   annotation, on itself or any member, other than the ones the Kotlin compiler writes on its own
   (`annotations-unrecorded`); a map that recorded no annotations at all forces the same way. A new
@@ -2253,12 +2253,11 @@ the Gradle plugin.
   observing or complement) keeps the suite's scheduling, decides as usual and records nothing, so
   only a recording run refreshes that map; the build's JaCoCo agent stays on, so it still pays the
   toll.
-- **No loaded-class union on Surefire's JUnit 4 provider**: a capture under
-  `-Dyoriwake.internal.loaded` lists the classes the test JVMs loaded once the framework reports
-  the end of its run, which the JUnit Platform and TestNG do and Surefire's JUnit 4 provider does
-  not. An execution on JUnit 4 alone records no such list, so a changed class no test is known to
-  load still runs every test there. Run the JUnit 4 tests on the JUnit Platform
-  (`org.junit.vintage:junit-vintage-engine`) to record one.
+- **No loaded-class union on Surefire's JUnit 4 provider**: a capture lists the classes the test
+  JVMs loaded once the framework reports the end of its run, which the JUnit Platform and TestNG do
+  and Surefire's JUnit 4 provider does not. An execution on JUnit 4 alone records no such list, so a
+  changed class no test is known to load still runs every test there. Run the JUnit 4 tests on the
+  JUnit Platform (`org.junit.vintage:junit-vintage-engine`) to record one.
 - **JaCoCo's agent** may reach the test JVM through `JAVA_TOOL_OPTIONS` or `JDK_JAVA_OPTIONS`
   instead of the `argLine`, set in the execution's `<environmentVariables>` or in Maven's own
   environment: the execution captures, and its map records the scope that agent was given. A
