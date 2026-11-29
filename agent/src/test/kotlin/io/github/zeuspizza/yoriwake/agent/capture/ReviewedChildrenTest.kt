@@ -3,9 +3,12 @@ package io.github.zeuspizza.yoriwake.agent.capture
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassVisitor
 import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.Opcodes
 import java.io.File
+import java.net.URL
 import java.net.URLClassLoader
 import java.util.function.Consumer
 import java.util.jar.Attributes
@@ -68,6 +71,41 @@ class ReviewedChildrenTest {
             writer.visitEnd()
             File(dir, "$name.class").apply { parentFile.mkdirs() }.writeBytes(writer.toByteArray())
         }
+    }
+
+    /**
+     * Defines Byte Buddy's classes from bytes it reads out of [classes] itself, with no code source,
+     * as Robolectric's sandbox does, each definition seen by the agent's load observer. [alter]
+     * stands for a loader that changes the bytes it defines; [resolves] false for one that resolves
+     * no class file.
+     */
+    private class Sandbox(
+        private val classes: ClassLoader,
+        private val alter: (ByteArray) -> ByteArray = { it },
+        private val resolves: Boolean = true,
+    ) : ClassLoader(ReviewedChildrenTest::class.java.classLoader) {
+        private val observer = TouchRecorder.LoadObserver(TouchRecorder())
+
+        val agent: Class<*> get() = loadClass("net.bytebuddy.agent.ByteBuddyAgent")
+
+        override fun loadClass(name: String, resolve: Boolean): Class<*> = synchronized(getClassLoadingLock(name)) {
+            findLoadedClass(name) ?: if (!name.startsWith("net.bytebuddy.")) {
+                super.loadClass(name, resolve)
+            } else {
+                val internal = name.replace('.', '/')
+                val bytes = alter(classes.getResourceAsStream("$internal.class")!!.readBytes())
+                defineClass(name, bytes, 0, bytes.size)
+                    .also { observer.transform(this, internal, null, it.protectionDomain, bytes) }
+            }
+        }
+
+        override fun getResource(name: String): URL? = if (resolves) classes.getResource(name) else null
+    }
+
+    /** The command `ByteBuddyAgent.install` has the child run when it cannot find its own jar. */
+    private fun temporaryAttacher(jar: ByteBuddyJar) = attacher(jar).also {
+        it[3] = File(temp, "byteBuddyAttacher123.jar").path
+        it[7] = File(temp, "byteBuddyAgent456.jar").path
     }
 
     /** The command `ByteBuddyAgent.install` has the child run, from [jar]. */
@@ -197,5 +235,73 @@ class ReviewedChildrenTest {
         assertFalse(ReviewedChildren.reviewed(jar.agent, arrayOf(*attacher(jar), "more"), false), "a longer one")
         assertFalse(ReviewedChildren.reviewed(jar.agent, null, false), "no command")
         assertFalse(ReviewedChildren.reviewed(jar.agent, "a string", false), "a command of another type")
+    }
+
+    @Test
+    fun `the attacher of a ByteBuddyAgent a sandbox defined from its jar's bytes, with no code source, is reviewed`(
+        @TempDir dir: File,
+    ) {
+        val jar = ByteBuddyJar(File(dir, "classes"), "1.15.4")
+        val agent = Sandbox(jar.loader).agent
+        assertEquals(null, agent.protectionDomain.codeSource?.location, "no code source, as in Robolectric's sandbox")
+        val recorder = TouchRecorder()
+
+        jar.startFrom(agent, recorder::childProcess, temporaryAttacher(jar))
+
+        assertEquals(emptyList(), drained(recorder))
+        assertTrue(ReviewedChildren.reviewed(agent, temporaryAttacher(jar), false))
+
+        // A multi-release jar, whose class file the loader resolves to the versioned copy.
+        val packed = File(dir, "byte-buddy-agent-1.17.7.jar")
+        JarOutputStream(packed.outputStream(), Manifest().apply {
+            mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
+            mainAttributes[Attributes.Name.MULTI_RELEASE] = "true"
+        }).use { out ->
+            val bytes = File(jar.dir, "net/bytebuddy/agent/ByteBuddyAgent.class").readBytes()
+            for ((name, content) in listOf(
+                "net/bytebuddy/agent/ByteBuddyAgent.class" to bytes,
+                "META-INF/versions/9/net/bytebuddy/agent/ByteBuddyAgent.class" to bytes,
+                "META-INF/maven/net.bytebuddy/byte-buddy-agent/pom.properties" to "version=1.17.7\n".toByteArray(),
+            )) {
+                out.putNextEntry(ZipEntry(name))
+                out.write(content)
+                out.closeEntry()
+            }
+        }
+        URLClassLoader(arrayOf(packed.toURI().toURL()), null).use { classes ->
+            assertTrue(ReviewedChildren.reviewed(Sandbox(classes).agent, temporaryAttacher(jar), false), "from a jar")
+        }
+    }
+
+    @Test
+    fun `the attacher of a ByteBuddyAgent defined with no code source from bytes no reviewed jar holds is not reviewed`(
+        @TempDir dir: File,
+    ) {
+        val jar = ByteBuddyJar(dir, "1.15.4")
+        // The loader defines bytes of its own making, as an instrumenting loader would.
+        val instrumented = Sandbox(jar.loader, alter = { bytes ->
+            val writer = ClassWriter(0)
+            ClassReader(bytes).accept(object : ClassVisitor(Opcodes.ASM9, writer) {
+                override fun visitEnd() {
+                    visitField(Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC, "instrumented", "Z", null, null)
+                    super.visitEnd()
+                }
+            }, 0)
+            writer.toByteArray()
+        })
+        val recorder = TouchRecorder()
+        jar.startFrom(instrumented.agent, recorder::childProcess, temporaryAttacher(jar))
+
+        assertEquals(listOf(AgentContract.TOUCH_ALL to "a child process was started"), drained(recorder))
+        assertFalse(ReviewedChildren.reviewed(Sandbox(jar.loader, resolves = false).agent, temporaryAttacher(jar), false),
+            "a loader that resolves no class file")
+        // The same class with no code source, whose definition the agent did not see.
+        val unseen = object : ClassLoader(ReviewedChildrenTest::class.java.classLoader) {
+            val agent: Class<*> = File(dir, "net/bytebuddy/agent/ByteBuddyAgent.class").readBytes()
+                .let { defineClass("net.bytebuddy.agent.ByteBuddyAgent", it, 0, it.size) }
+
+            override fun getResource(name: String): URL? = jar.loader.getResource(name)
+        }
+        assertFalse(ReviewedChildren.reviewed(unseen.agent, temporaryAttacher(jar), false), "a definition not seen")
     }
 }

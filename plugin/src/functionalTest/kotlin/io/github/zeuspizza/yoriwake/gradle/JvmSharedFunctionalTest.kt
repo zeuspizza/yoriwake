@@ -541,6 +541,76 @@ class JvmSharedFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a test that mocks inline inside a sandbox that defines Mockito with no code source does not select every later test`(
+        @TempDir dir: File,
+    ) {
+        val ran = selectedAfter(
+            dir, "src/main/java/dev/sample/Tool.java", { it.replace("\"tool\"", "\"tool!\"") },
+            main("Tool", "public class Tool { public static String name() { return \"tool\"; } }"),
+            main("Greeter", "public final class Greeter { public String greet() { return \"hi\"; } }"),
+            first("S"),
+            // Robolectric's sandbox defines the classes it takes over from bytes it reads itself, with
+            // no code source, so Byte Buddy cannot find its own jar and starts its attacher from copies.
+            test(
+                "S1SandboxedMockingTest",
+                """
+                static final class Sandbox extends java.net.URLClassLoader {
+                    Sandbox() throws Exception {
+                        super(urls(), Sandbox.class.getClassLoader());
+                    }
+
+                    static java.net.URL[] urls() throws Exception {
+                        java.util.List<java.net.URL> urls = new java.util.ArrayList<>();
+                        for (String entry : System.getProperty("java.class.path").split(java.io.File.pathSeparator)) {
+                            urls.add(new java.io.File(entry).toURI().toURL());
+                        }
+                        return urls.toArray(new java.net.URL[0]);
+                    }
+
+                    @Override
+                    protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+                        synchronized (getClassLoadingLock(name)) {
+                            Class<?> loaded = findLoadedClass(name);
+                            if (loaded != null) {
+                                return loaded;
+                            }
+                            if (!name.startsWith("org.mockito.") && !name.startsWith("net.bytebuddy.")
+                                    && !name.startsWith("org.objenesis.")) {
+                                return super.loadClass(name, resolve);
+                            }
+                            try (java.io.InputStream in = getResourceAsStream(name.replace('.', '/') + ".class")) {
+                                if (in == null) {
+                                    throw new ClassNotFoundException(name);
+                                }
+                                byte[] bytes = in.readAllBytes();
+                                return defineClass(name, bytes, 0, bytes.length);
+                            } catch (java.io.IOException e) {
+                                throw new ClassNotFoundException(name, e);
+                            }
+                        }
+                    }
+                }
+
+                @Test void mocksAFinalClassInTheSandbox() throws Exception {
+                    Class<?> mockito = new Sandbox().loadClass("org.mockito.Mockito");
+                    assertNull(mockito.getProtectionDomain().getCodeSource().getLocation());
+                    Greeter greeter = (Greeter) mockito.getMethod("mock", Class.class).invoke(null, Greeter.class);
+                    assertNull(greeter.greet());
+                }
+                """.trimIndent(),
+            ),
+            // Runs before Tool is loaded, so only the child could make it share the change.
+            test("S2LaterTest", "@Test void later() { assertEquals(1, new Other().one()); }"),
+            test("S3ToolTest", "@Test void runs() { assertNotNull(Tool.name()); }"),
+            buildScript = orderedBuild.replace(
+                "testRuntimeOnly(", "testImplementation(\"org.mockito:mockito-core:5.23.0\")\n    testRuntimeOnly(",
+            ),
+        )
+
+        assertEquals(names("S3ToolTest"), ran)
+    }
+
+    @Test
     fun `a class loader that defines its own copy of a test class dates that class`(@TempDir dir: File) {
         val ran = selectedAfter(
             dir, "src/test/java/dev/sample/L3EditedTest.java", editTest,

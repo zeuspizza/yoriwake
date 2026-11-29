@@ -788,6 +788,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
                             recorder.loaded(name);
                         }
                         recorder.definedFrom(domain, name, loader == application || loader == platform);
+                        ReviewedChildren.defined(loader, name, domain, bytes);
                     }
                 }
             } catch (Throwable t) {

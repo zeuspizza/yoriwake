@@ -742,7 +742,10 @@ wide rule, and so does the attacher unless all of these hold:
 
 - it was started by `net.bytebuddy.agent.ByteBuddyAgent` or a class nested in it;
 - the version in `META-INF/maven/net.bytebuddy/byte-buddy-agent/pom.properties`, at the root of
-  that class's jar, is one reviewed: every release from 1.14.0 to 1.18.17;
+  that class's jar, is one reviewed: every release from 1.14.0 to 1.18.17. A class defined with no
+  code source, as Robolectric's sandbox defines the classes it takes over, has as its jar the one
+  whose entry for that class, as its class loader finds it, holds exactly the bytes it was defined
+  from;
 - its command is the one those releases build: the test JVM's own `java`, the attacher's dump
   property, a class path of Byte Buddy's jar or its temporary copy of the attacher, main class
   `net.bytebuddy.agent.Attacher`, the JDK's attach API, the test JVM's own process id, Byte Buddy's
