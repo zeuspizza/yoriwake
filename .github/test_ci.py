@@ -2094,8 +2094,9 @@ def case_a_change_runs_the_verify_jobs_its_paths_can_affect():
         with open(os.path.join(root, script), encoding="utf-8") as handle:
             named |= set(re.findall(r"\.github/[\w./-]*\w", handle.read()))
     # ci.py names the workflows directory and the guard machinery only for guards.yml's own
-    # questions (reuse-shards, narrows-guards), which no verify job asks.
-    named -= {".github/test_ci.py", ".github/workflows"} | ci.GUARD_MACHINERY
+    # questions (reuse-shards, narrows-guards), and the matrix workflow only for codeql.yml's
+    # exclusion: no verify job asks either.
+    named -= {".github/test_ci.py", ".github/workflows", ci.CODEQL_EXCLUDED[1]} | ci.GUARD_MACHINERY
     for path in sorted(named):
         if ci.no_suite_reads(path):
             problems += fail(f"{path} is read by verify.yml's jobs or the build, yet listed as read by no suite")
@@ -6021,6 +6022,27 @@ def case_a_captured_jdk_is_named_as_temurin_publishes_the_same_build():
     return problems
 
 
+def case_codeql_drops_only_the_excluded_rule_on_its_one_file():
+    """The exclusion must not hide the same rule on another workflow, or another rule on the matrix."""
+    rule, path = ci.CODEQL_EXCLUDED
+
+    def result(rule_id, uri):
+        return {"ruleId": rule_id, "locations": [{"physicalLocation": {"artifactLocation": {"uri": uri}}}]}
+
+    results = [result(rule, path), result(rule, ".github/workflows/verify.yml"),
+               result("actions/code-injection/critical", path)]
+    with tempfile.TemporaryDirectory() as tmp:
+        sarif = os.path.join(tmp, "actions.sarif")
+        with open(sarif, "w", encoding="utf-8") as handle:
+            json.dump({"runs": [{"results": results}]}, handle)
+        removed = ci.codeql_exclude(sarif)
+        with open(sarif, encoding="utf-8") as handle:
+            kept = json.load(handle)["runs"][0]["results"]
+    if removed != 1 or kept != results[1:]:
+        return fail(f"codeql-exclude removed {removed} and kept {kept}")
+    return 0
+
+
 CASES = (
     case_a_captured_jdk_is_named_as_temurin_publishes_the_same_build,
     case_every_functional_shard_keeps_its_evidence_when_it_fails,
@@ -6192,6 +6214,7 @@ CASES = (
     case_the_mirror_step_installs_for_gradle_and_maven_or_nothing,
     case_the_init_script_and_the_harnesses_agree_with_the_mirror_step,
     case_the_publish_jobs_restore_the_cache_of_the_job_that_publishes_on_main,
+    case_codeql_drops_only_the_excluded_rule_on_its_one_file,
 )
 
 

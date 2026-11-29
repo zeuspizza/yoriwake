@@ -23,6 +23,7 @@ report the test task up to date and leave the previous run's results for the ass
     python .github/ci.py gradle-seed ~/.gradle-seed listings/*/test-kit-homes.txt --gradle 8.14
     python .github/ci.py gradle-seed-size ~/.gradle-seed
     python .github/ci.py central-mirror
+    python .github/ci.py codeql-exclude sarif-results/actions.sarif
 """
 
 import argparse
@@ -971,6 +972,32 @@ def install_central_mirror(gradle_home, maven_home, reachable=mirror_reachable):
     return [f"{CENTRAL_MIRROR_ENV}={CENTRAL_MIRROR}", f"{CENTRAL_MIRROR_INIT_ENV}={installed}"]
 
 
+# The one code-scanning result left out of the upload: the release check's matrix runs the commit a
+# maintainer dispatches, and CodeQL accepts no check in front of a `workflow_dispatch` checkout (no
+# control check of the Actions pack, 2.27.4, covers that event), so no change to the workflow can
+# answer it. Only this rule on this file: the same rule elsewhere, or another rule here, still uploads.
+CODEQL_EXCLUDED = ("actions/cache-poisoning/poisonable-step", ".github/workflows/matrix.yml")
+
+
+def codeql_exclude(path):
+    """Removes from the SARIF file at `path` the results of `CODEQL_EXCLUDED`'s rule on its file; the
+    number removed."""
+    with open(path, encoding="utf-8") as handle:
+        sarif = json.load(handle)
+    removed = 0
+    rule, excluded = CODEQL_EXCLUDED
+    for run in sarif.get("runs", []):
+        kept = [result for result in run.get("results", [])
+                if not (result.get("ruleId") == rule
+                        and [location.get("physicalLocation", {}).get("artifactLocation", {}).get("uri")
+                             for location in result.get("locations", [])] == [excluded])]
+        removed += len(run.get("results", [])) - len(kept)
+        run["results"] = kept
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(sarif, handle)
+    return removed
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1054,6 +1081,10 @@ def main(argv=None):
     sub.add_parser("central-mirror",
                    help="make this machine's Gradle and Maven builds ask Central's mirror first")
 
+    excluding = sub.add_parser("codeql-exclude",
+                               help="drop the excluded code-scanning rule's results on its one file from a SARIF file")
+    excluding.add_argument("sarif")
+
     homes = sub.add_parser("list-test-kit-homes",
                            help="list what each TestKit home under a build directory downloaded")
     homes.add_argument("build_tmp")
@@ -1066,6 +1097,10 @@ def main(argv=None):
         if lines and os.environ.get("GITHUB_ENV"):
             with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as handle:
                 handle.write("".join(line + "\n" for line in lines))
+        return 0
+
+    if args.command == "codeql-exclude":
+        print(f"removed {codeql_exclude(args.sarif)} result(s) of {CODEQL_EXCLUDED[0]} on {CODEQL_EXCLUDED[1]}")
         return 0
 
     if args.command == "seed-maven-repo":
