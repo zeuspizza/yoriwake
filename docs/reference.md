@@ -2346,6 +2346,32 @@ sample, not rates.
   them in commons-io and shenyu, and shenyu's changes never narrowed. "0 missed" there is weak
   alone; the generated edits stay the figure for what a setting misses. The isolated row there is
   grpc-java's 50 commits alone, and optimistic mode's counts the commits it answered.
+- **Where a miss was possible:** over all 41 projects of the same run, the default's selections
+  left out tests on 77 changes that broke tests; 1,007 failures were induced there and 2 were
+  missed, the two order-dependent tests above.
+
+### Real commits, per project
+
+The default setting's real-commit figures above, per project: each commit selected against its
+parent's map and checked against its own full run. Fewer executions is the share of test executions
+the selection did not run, pooled over the project's commits; at risk is the tests that fail at a
+commit and passed at its parent. One run each.
+
+| Project | Commits measured | Narrowed | Test executions selected / full | Fewer executions | Missed of at risk |
+|---|--:|--:|--:|--:|--:|
+| commons-io | 174 of 197 | 79 | 647,116 / 1,087,201 | 40.5% | 0 of 181 |
+| grails-core | 50 | 4 | 29,073 / 31,603 | 8.0% | 0 of 0 |
+| grpc-java | 50 | 29 | 31,773 / 75,619 | 58.0% | 0 of 0 |
+| httpcomponents-client | 166 of 200 | 73 | 343,870 / 399,904 | 14.0% | 0 of 0 |
+| jsoup | 200 | 32 | 319,604 / 377,142 | 15.3% | 0 of 6 |
+| moshi | 50 | 7 | 54,354 / 63,203 | 14.0% | 0 of 0 |
+| resilience4j | 50 | 27 | 5,626 / 12,201 | 53.9% | 0 of 1 |
+| shenyu | 190 of 200 | 0 | 605,684 / 605,684 | 0.0% | 0 of 182 |
+| All eight | 930 | 251 | 2,037,100 / 2,652,557 | 23.2% | 0 of 370 |
+
+commons-io's commits follow its first-parent history. A commit whose parent did not build is left
+out (httpcomponents-client 34, shenyu 10), as are 23 of commons-io's. grpc-java with isolated
+recording: 33 of 50 narrowed, 27,500 / 75,619 (63.6% fewer), 0 of 0 at risk.
 
 ## Properties and tasks
 
