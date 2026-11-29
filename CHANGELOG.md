@@ -15,6 +15,19 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-29
+
+**Your map:** left alone; where a test JVM is newer than Gradle's default JaCoCo supports, a map an older JaCoCo recorded runs every test until the next recording. A trusted-map list names no 0.7.0 map until the default branch's next run writes one.
+
+### Known limitations
+
+Known since 0.6.0 and not fixed in this release; each can leave out a test that should run ([What is not supported](https://github.com/zeuspizza/yoriwake/blob/v0.7.0/docs/reference.md#what-is-not-supported)).
+
+- A complement run misses a change to a jar of your own under the project's `.gradle` named `yoriwake-agent.jar`.
+- A JUnit 4 class's `@AfterClass`, when a JUnit Jupiter class runs next in its JVM, is credited to that class: a change only the teardown reaches misses the JUnit 4 class.
+- Maven: a test that loads another module's classes from a path in Surefire's `configurationParameters` misses that module's edits.
+- Another module's file named only by a UTF-16 (or other non-ASCII-compatible) resource of the tested module is not kept.
+
 ### Added
 
 - A test JVM newer than Gradle's default JaCoCo supports gets the plugin's bundled JaCoCo agent, instead of running every test. Map: kept; one an older JaCoCo recorded runs every test until the next recording, on Maven too.
@@ -336,7 +349,9 @@ First release. **Your map:** none exists yet; the first full run records one.
 - Pinning with `@Tag("yoriwake-always-run")`, `yoriwake { alwaysRun }` and `-Pyoriwake.alwaysRun`.
 - `-Pyoriwake.isolatedCapture`, which records the map with a fresh test JVM per test class.
 
-[Unreleased]: https://github.com/zeuspizza/yoriwake/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/zeuspizza/yoriwake/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/zeuspizza/yoriwake/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/zeuspizza/yoriwake/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/zeuspizza/yoriwake/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/zeuspizza/yoriwake/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/zeuspizza/yoriwake/compare/v0.2.0...v0.3.0
