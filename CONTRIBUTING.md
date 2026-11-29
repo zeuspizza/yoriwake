@@ -13,8 +13,8 @@ them: the functional suite runs a test JVM on each. `-Pyoriwake.functional.testJ
 others for a local run. `-Pyoriwake.functional.forks=<n>` runs each functional suite in `<n>` test
 JVMs at once, each with a TestKit home of its own; without it a suite runs in one. CI runs each
 functional suite in shards by test class;
-`-Pyoriwake.functional.shard=2/3 -Pyoriwake.functional.shardTable=linux` runs the same classes
-as a CI job's shard 2 of 3, to reproduce one; without the table property every class hashes.
+`-Pyoriwake.functional.shard=2/5 -Pyoriwake.functional.shardTable=linux` runs the same classes
+as a CI job's shard 2 of 5, to reproduce one; without the table property every class hashes.
 `-Pyoriwake.functional.gradleVersion=<v>` runs `functionalTestGradle9` on another Gradle, and
 `-Pyoriwake.functional.junitVersion=<v>` runs the newest-JUnit cases of `EngineSupportTest` on
 another JUnit, either a pre-release, to try it before it is out.
@@ -134,12 +134,15 @@ test` and `NOT PROVED` (the suite broke, or failed before any mutation) fail the
 guards run in four worktrees under `sandbox/prove-guards/` and never write your tree; with
 `--jobs 1` they mutate your tree in place, so do not edit while one runs.
 
-On a pull request, CI runs fast mode and the guards the change can affect; a change to
-`plugin/src/main`, `core/src/main`, `agent/src/main` or `maven/src/main` runs every guard instead,
-and every guard runs on dispatch in each release check. A change that reaches no suite the
-`verify` workflow runs (`bench/`, the guard harness's tests, workflows other than `verify` and
-`guards`) and leaves the guard harness alone runs only the guards it can affect, on as few shards as
-their projected cost needs, and the benchmark's tests. Otherwise each of these runs in 8 shards of its
+On a pull request, CI runs fast mode and the guards the change can affect. A change that leaves
+the guard harness alone (an edit only to the guards' entries in `scripts/prove_guards.py` or to
+`scripts/guard_costs.json` does) and either changes `plugin/src/main`, `core/src/main`, `agent/src/main` or
+`maven/src/main`, or reaches no suite the `verify` workflow runs (`bench/`, the guard harness's
+tests, workflows other than `verify` and `guards`), runs only the guards it can affect, on as few
+shards as their projected cost needs, and the benchmark's tests; one to those sources and the guard
+harness runs every guard. Every guard also runs each day on `main` when it moved since the last
+green run of every guard (a red one names the commits since), and on dispatch in each release check.
+Otherwise each of these runs in 8 shards of its
 selected guards, balanced by the costs CI measured (`--shard I/8`, with the same `--mode` and `--changed` as the job, reproduces one), and a
 check job under the job's name fails unless every guard the run selects fired in exactly one shard.
 The costs are `scripts/guard_costs.json`. Every run's `--results` records each guard's seconds, and

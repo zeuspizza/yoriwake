@@ -39,7 +39,7 @@ third of them must not read like a run that proved all of them. The split is by 
 by guess; see SUITES. Count what a run will attempt from its first line, not from a duration
 written anywhere: the table grows, and every written duration has gone stale.
 """
-import argparse, atexit, contextlib, glob, itertools, json, os, re, shutil, signal, subprocess, sys, hashlib, math, time
+import argparse, atexit, contextlib, fnmatch, glob, itertools, json, os, re, shutil, signal, subprocess, sys, hashlib, math, time
 from xml.etree import ElementTree
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -6399,7 +6399,9 @@ SUITE_TESTS = {
     "python": ("bench/test_run.py",),
     "functional": ("plugin/src/functionalTest/",),
     "break": ("plugin/src/functionalTest/",),
-    "maven": ("maven/src/functionalTest/", "samples/demo-maven/"),
+    # Its source set compiles the break suite's verdicts too (maven/build.gradle.kts).
+    "maven": ("maven/src/functionalTest/", "samples/demo-maven/",
+              "plugin/src/functionalTest/kotlin/io/github/zeuspizza/yoriwake/gradle/breaking/verdict/"),
     # The verdicts the Maven helper classifies by are the Gradle suite's own.
     "maven break": ("maven/src/functionalTest/", "plugin/src/functionalTest/kotlin/io/github/zeuspizza/yoriwake/gradle/breaking/verdict/"),
 }
@@ -6528,13 +6530,37 @@ def _code_of(fn):
     return (fn.__code__.co_code, fn.__code__.co_consts)
 
 
+# Each class suite's break package: the break suite's attempts, in the same source set.
+BREAK_PACKAGES = {"functional": "plugin/src/functionalTest/kotlin/io/github/zeuspizza/yoriwake/gradle/breaking/",
+                  "maven": "maven/src/functionalTest/kotlin/io/github/zeuspizza/yoriwake/maven/breaking/"}
+
+
+def _can_prove(path, suite, expect):
+    """Whether a change to `path`, one of the tests of a guard's suite, can change its verdict.
+
+    A guard of a class suite runs its own class alone (`_class_of`), so another class the suite
+    runs leaves it be: a run of the whole suite on every test edit cost a functional or Maven guard
+    run per class, and neither does the break suite's package, which no class imports and the
+    suite's run excludes. Any other file there (a shared helper, a fixture, a resource, a test the
+    suite's filter does not run) can reach every class and selects, as does any test of a guard
+    whose class does not resolve, which runs the whole suite.
+    """
+    own = _class_of(suite, expect)
+    if own is not None and path.startswith(BREAK_PACKAGES[SUITE_NAMES[suite]]):
+        return False
+    name = os.path.basename(path)
+    if own is None or not fnmatch.fnmatchcase(name, FUNCTIONAL_FILTER + ".kt"):
+        return True
+    return name == own + ".kt"
+
+
 def why_affected(mutation, changed, before):
     """The reason a change touches this guard, or None. Never selects by guess."""
     label, path, old, new, suite, expect = mutation
     name = SUITE_NAMES[suite]
     if path in changed:
         return "its target changed"
-    if any(_under(c, SUITE_TESTS.get(name, ())) for c in changed):
+    if any(_under(c, SUITE_TESTS.get(name, ())) and _can_prove(c, suite, expect) for c in changed):
         return "the tests that prove it changed"
     if name in GRADLE_SUITES and any(_under(c, BUILD_FILES) for c in changed):
         return "a build file changed"
