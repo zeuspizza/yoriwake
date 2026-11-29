@@ -108,6 +108,8 @@ def case_declines_reads_the_plugins_decline_lines_of_both_build_tools(tmp):
           "core surefire:test (default-test)": "fork-count"}),
         ("[yoriwake] :core:test declined, gradle-too-old: Gradle 8.10 is older than 8.14. Nothing "
          "is captured or selected for this task\n", {":core:test": "gradle-too-old"}),
+        ("[yoriwake] : declined, isolated-projects: the build runs with isolated projects\n",
+         {":": "isolated-projects"}),
         ("[INFO] [yoriwake] web surefire:test (default-test) would run everything: declined, "
          "surefire-version: 3.0.0-M4\n[yoriwake] attached to Maven 3.9.16\n", {}),
     )

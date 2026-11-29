@@ -511,6 +511,17 @@ def log_declines(log):
     return declines, floor
 
 
+def own_declines(declines, project):
+    """The declines of a Gradle build that are the measured task's: its own, its project's, or the
+    whole build's. Another project's decline (one with no host plugin, say) is printed in every
+    build and says nothing about why the measured task wrote no record."""
+    import run  # noqa: PLC0415
+    module = project.get("module") or ""
+    path = f":{module}" if module else ":"
+    own = {"*", path, f"{path.rstrip(':')}:{run.test_task_name(project)}"}
+    return {name: kind for name, kind in declines.items() if name in own}
+
+
 def _gradle_status(code, log):
     import run  # noqa: PLC0415
     if code == 0:
@@ -573,7 +584,7 @@ class Builds:
         head, found, _ = ("/" + relative).partition("/target/surefire-reports/")
         return head.lstrip("/") if found else ""
 
-    def _maven(self, arguments, log, select=False):
+    def _maven(self, arguments, log, select=False, timeout=REACTOR_TIMEOUT_SECONDS):
         maven_build.remove_stale_resources(self.checkout)
         command = ([maven_build.executable(self.checkout, self.project), "-B", "--no-transfer-progress",
                     "-Dstyle.color=never", *arguments,
@@ -582,7 +593,7 @@ class Builds:
                     *self.run.guest_flags(self.project)])
         env = self.run.ci_environment(["-Pyoriwake.select"] if select else [],
                                       maven_build.environment(self.project, self.run.find_jdk))
-        code, seconds = self.run.run(command, self.checkout, log, timeout=REACTOR_TIMEOUT_SECONDS,
+        code, seconds = self.run.run(command, self.checkout, log, timeout=timeout,
                                      env=env)
         status = OK if code == 0 else TIMED_OUT if code == STALLED else BUILD_FAILED
         return status, seconds
@@ -603,7 +614,10 @@ class Builds:
             records = self.records(since)
             detail = forced(records)
             up_to_date = not self.reactor and _task_up_to_date(log, self.task)
-            return Arm(status, report, seconds, detail, records, up_to_date, *log_declines(log))
+            declines, floor = log_declines(log)
+            if not self.reactor:
+                declines = own_declines(declines, self.project)
+            return Arm(status, report, seconds, detail, records, up_to_date, declines, floor)
         return Arm(status, report, seconds, detail, records, up_to_date)
 
     def map_dirs(self):
@@ -775,6 +789,9 @@ ATTACHED, DECLINED, UNDECIDED = "attached", "declined", "undecided"
 # declined" from "none named". Maven reads command-line properties before it sets up logging.
 PREFLIGHT_DEBUG = ("-Dorg.slf4j.simpleLogger.log.io.github.zeuspizza.yoriwake.maven."
                    "YoriwakeLifecycle=debug")
+# shenyu's whole reactor validates in about six minutes locally; one that hangs is undecided, and
+# the job's other projects still get their turn.
+PREFLIGHT_TIMEOUT_SECONDS = 15 * 60
 SCOPE_LINE = re.compile(r"^\[yoriwake\] .+: scope ")
 
 
@@ -811,7 +828,8 @@ def preflight(project, checkout, sha, logs):
     if stage_commit(project, checkout, sha) is None:
         result.update(verdict=UNDECIDED, kind=None, detail=f"{sha[:12]} could not be staged")
     else:
-        status, _ = builds._maven(["validate", PREFLIGHT_DEBUG], log)
+        status, _ = builds._maven(["validate", PREFLIGHT_DEBUG], log,
+                                  timeout=PREFLIGHT_TIMEOUT_SECONDS)
         result.update(preflight_verdict(log, status))
     result["seconds"] = round(time.monotonic() - started, 1)
     return result
@@ -1210,6 +1228,8 @@ def main(argv=None):
                              "detail": "the window holds no commit"})
             print(f"{project['name']}: {verdicts[-1]['verdict']} {verdicts[-1].get('kind') or ''}",
                   flush=True)
+            # After each project, so a job stopped midway still hands on what it decided.
+            _write(args.out, verdicts)
         _write(args.out, verdicts)
         _write(args.shards, without_declined(planned, verdicts))
         return 0

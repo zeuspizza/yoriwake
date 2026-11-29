@@ -737,6 +737,16 @@ def case_a_declined_build_names_the_decline_kind_not_no_record():
         failures += fail(f"a reactor declined in part lost its cause or the decline: {partial}")
     if hr.cause_fields({}, 4, 4, {})["cause"] != "no-record":
         failures += fail("no record and no decline is not no-record")
+    printed = {":other": "no-host-plugin", ":app:test": "configuration-cache", "*": "maven-version"}
+    own = hr.own_declines(printed, {"module": "app"})
+    if own != {":app:test": "configuration-cache", "*": "maven-version"}:
+        failures += fail(f"the measured task's declines: {own}")
+    unrelated = hr.own_declines({":other": "no-host-plugin"}, {"module": "app"})
+    if hr.cause_fields({}, 4, 4, unrelated)["cause"] != "no-record":
+        failures += fail("another project's decline relabelled a missing record")
+    root = hr.own_declines({":": "isolated-projects", ":test": "gradle-too-old", ":lib": "x"}, {})
+    if root != {":": "isolated-projects", ":test": "gradle-too-old"}:
+        failures += fail(f"a root build's own declines: {root}")
     stubs = Stubs()
     plain = stubs.select
 

@@ -2842,8 +2842,9 @@ def undecided_row(label, phase, decisions, selected_ran, selected_code, selected
 
 
 # A Maven execution's name has spaces (`core surefire:test (default-test)`); explain's
-# `<name> would run everything: declined, <kind>: ` is no decline line and is not matched.
-DECLINE_LINE = re.compile(r"^\[yoriwake\] (.+?[^:]) declined, ([a-z0-9-]+): ")
+# `<name> would run everything: declined, <kind>: ` is no decline line and is not matched. A Gradle
+# root project's name is the bare `:`.
+DECLINE_LINE = re.compile(r"^\[yoriwake\] (:|.+?[^:]) declined, ([a-z0-9-]+): ")
 
 
 def declines(log_path):

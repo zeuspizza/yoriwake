@@ -590,9 +590,13 @@ jobs:
             "${completes[@]+"${completes[@]}"}" "${isolated[@]+"${isolated[@]}"}"
           # Each project and arm that measured nothing other than by design: as a missing project,
           # it makes this not the planned sweep.
-          mapfile -t unmeasured < <(jq -r '.not_measured[]? | select(.status != "by-design")
+          # Read apart from mapfile: a jq failure inside a process substitution would pass unseen
+          # and leave the list empty, a green run.
+          listed=$(jq -r '.not_measured[]? | select(.status != "by-design")
             | "\(.project) \(.arm)\(if .slice then " " + .slice else "" end) (\(.cause))"' \
             "$(find merged -name sweep.json)")
+          unmeasured=()
+          [ -z "$listed" ] || mapfile -t unmeasured <<< "$listed"
           partial=("${declared[@]+"${declared[@]}"}")
           title="Benchmark sweep $RUN ($ARM arm)"
           notes="Merged results of sweep run $RUN, with the maps and decision records."
