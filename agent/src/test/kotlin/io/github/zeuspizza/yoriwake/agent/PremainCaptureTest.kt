@@ -153,6 +153,25 @@ class PremainCaptureTest {
     }
 
     @Test
+    fun `the system properties a test reads are recorded by name, and none the JDK reads for itself`() {
+        val run = nextRun()
+        premain("properties", run = run, properties = capturing(run, root()))
+
+        val names = File(run.records, "${AgentContract.WORKER_DIR_PREFIX}7/${AgentContract.PROPERTY_READS_FILE}")
+            .readLines().map(Tsv::unescape)
+        // Integer.getInteger, Long.getLong and Boolean.getBoolean reach getProperty from a JDK class.
+        for (name in listOf("a.b", "c.d", "n", "l", "f", AgentContract.PROPERTY_READ_WHOLE)) {
+            assertContains(names, name)
+        }
+        assertFalse("javax.xml.parsers.DocumentBuilderFactory" in names, names.toString())
+        assertFalse("before.plan" in names, names.toString())
+        // Read by the JDK while the JVM started, and by the agent for its own settings.
+        assertFalse("java.home" in names, names.toString())
+        assertFalse(names.any { it.startsWith("yoriwake.") }, names.toString())
+        assertEquals(names.sorted(), names)
+    }
+
+    @Test
     fun `a default file-system provider that is not the JDK's makes every class touched`() {
         val root = root()
         val file = File(root, "fixture.txt").apply { writeText("x") }

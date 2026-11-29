@@ -76,12 +76,14 @@ class EnvironmentFingerprintFunctionalTest : FunctionalTestSupport() {
 
     private val narrowed = setOf("dev.sample.BetaTest")
 
-    // Runs first by name, so a change to Beta never selects it; reads a variable by name.
+    // Runs first by name, so a change to Beta never selects it; reads a variable and a property by name.
     private val modeTest = "src/test/java/dev/sample/AModeTest.java" to """
         package dev.sample;
         import org.junit.jupiter.api.Test;
         class AModeTest {
-            @Test void readsTheMode() { System.getenv("DB_MODE"); System.getenv(); new Alpha().twice(1); }
+            @Test void readsTheMode() {
+                System.getenv("DB_MODE"); System.getenv(); Integer.getInteger("db.pool"); new Alpha().twice(1);
+            }
         }
     """.trimIndent()
 
@@ -296,6 +298,17 @@ class EnvironmentFingerprintFunctionalTest : FunctionalTestSupport() {
         val output = runner(dir, "test", "-Pyoriwake.select")
             .withEnvironment(System.getenv() + ("DB_MODE" to "b")).build().output
         assertEquals(narrowed, ranTests(dir), output)
+    }
+
+    @Test
+    fun `a property a test reads stays in the map when a selecting run records only another test`(@TempDir dir: File) {
+        recorded(dir)
+        assertContains(assertNotNull(EnvironmentFingerprint.propertyReads(mapDir(dir))), "db.pool")
+
+        val output = runner(dir, "test", "-Pyoriwake.select").build().output
+
+        assertEquals(narrowed, ranTests(dir), output)
+        assertContains(assertNotNull(EnvironmentFingerprint.propertyReads(mapDir(dir)), "a JVM lost its row"), "db.pool")
     }
 
     @Test
