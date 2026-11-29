@@ -100,6 +100,14 @@ internal class Recording(
     private val captureForks = session.projects.associate { it.id to Settings.isolatedCaptureForksOf(it, session) }
     private val budgets = session.projects.associate { it.id to Settings.isolatedCaptureBudgetOf(it, session) }
 
+    /**
+     * Whether each module's test JVMs list the classes they load: on unless `-Dyoriwake.internal.loaded=false`.
+     * Read now, so that a value meant as `false` but not one fails the build instead of recording.
+     */
+    private val loaded = session.projects.associate { project ->
+        project.id to (Declines.property(project, session, INTERNAL_LOADED)?.let { Settings.parseFlag("-D$INTERNAL_LOADED", it.trim()) } ?: true)
+    }
+
     init {
         if (start != null && wired.isNotEmpty() && reachesTests()) startTree()
     }
@@ -218,7 +226,7 @@ internal class Recording(
         val recordsDir = CoverageDecoder.recordsDir(mapDir)
         discardPrevious(mapDir, recordsDir, name)
         undatedRunMarker(recordsDir).delete()
-        // Every run, flagged or not, so an earlier run's lists never pass for this one's.
+        // Every run, recording or not, so an earlier run's lists never pass for this one's.
         val loadedDir = CoverageDecoder.loadedDir(mapDir)
         loadedDir.deleteRecursively()
         startReading(mapDir)
@@ -387,8 +395,7 @@ internal class Recording(
             taskArtifacts = { TaskArtifacts(classpath, buildDirs, listOf(File(project.build.testOutputDirectory))) },
             junitXml = run.reports,
             unionDiscarded = if (execution.artifactId == FAILSAFE) "Changes to code no test executes run its integration tests."
-            else "Changes to code no test executes will force a full run until a capture of the " +
-                "whole execution with -D$INTERNAL_LOADED keeps one.",
+            else "Changes to code no test executes will force a full run until a capture of the whole execution keeps one.",
             buildState = { isBuildState(it) },
             logger = object : DecodeRun.Log {
                 override fun lifecycle(message: String) = log.info(message)
@@ -533,18 +540,16 @@ internal class Recording(
         return null
     }
 
-    /** Whether `-Dyoriwake.internal.loaded` asks this run's test JVMs to list the classes they load. */
-    private fun recordsLoaded(project: MavenProject): Boolean =
-        Declines.property(project, session, INTERNAL_LOADED)?.let { it.isEmpty() || it.equals("true", ignoreCase = true) } == true
+    /** Whether this run's test JVMs list the classes they load; see [loaded]. */
+    private fun recordsLoaded(project: MavenProject): Boolean = loaded.getValue(project.id)
 
     /**
      * Why this run's loaded-class union may not speak for the whole execution, or null when it may:
-     * flagged and dating the map. Groups, tags, JUnit 5 engines and TestNG suite files key the union
+     * recording and dating the map. Groups, tags, JUnit 5 engines and TestNG suite files key the union
      * instead ([unionFilterOf]). A Failsafe execution keeps none ([failsafeDoubt]).
-     * Empty, which says nothing, when the lists were not asked for.
      */
     private fun notWholeTaskOf(project: MavenProject, execution: MojoExecution, undated: String?): String? {
-        if (!recordsLoaded(project)) return ""
+        if (!recordsLoaded(project)) return "it ran with -D$INTERNAL_LOADED=false"
         if (undated != null) return "the run could not date the map ($undated)"
         return failsafeDoubt(execution)
     }

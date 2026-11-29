@@ -1,0 +1,135 @@
+package io.github.zeuspizza.yoriwake.maven
+
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import kotlin.test.assertContains
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+
+/**
+ * Surefire shapes that could make the loaded-class union a capture records by default list fewer
+ * classes than its tests reach: a selecting run must still run every test that loads a changed
+ * class, and a capture that cannot vouch for every test JVM keeps no union.
+ */
+class AbsenceAttemptsFunctionalTest {
+
+    private val maven = FunctionalMaven.MATRIX[1]
+
+    private fun File.edit(transform: (String) -> String) = writeText(transform(readText()))
+
+    private fun git(project: File, vararg arguments: String): String {
+        val process = ProcessBuilder(listOf("git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false") + arguments)
+            .directory(project).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        check(process.waitFor() == 0) { "git ${arguments.joinToString(" ")} failed:\n$output" }
+        return output.trim()
+    }
+
+    /** The demo with a class no test executes, lib's Surefire given [surefire], and [files]; committed. */
+    private fun committed(dir: File, surefire: String = "", vararg files: Pair<String, String>): File =
+        FunctionalMaven.copy(FunctionalMaven.demo, dir).also { project ->
+            File(project, ".gitignore").writeText("target/\n")
+            if (surefire.isNotEmpty()) {
+                File(project, "lib/pom.xml").edit {
+                    it.replace(
+                        "<artifactId>lib</artifactId>",
+                        "<artifactId>lib</artifactId>\n  <build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId>" +
+                            "<configuration>$surefire</configuration></plugin></plugins></build>",
+                    )
+                }
+            }
+            (files.toList() + ("lib/src/main/java/dev/demo/lib/Orphan.java" to orphan(1))).forEach { (path, text) ->
+                File(project, path).apply { parentFile.mkdirs() }.writeText(text)
+            }
+            git(project, "init", "-q")
+            git(project, "add", ".")
+            git(project, "commit", "-q", "-m", "demo")
+        }
+
+    private fun orphan(answer: Int) = "package dev.demo.lib;\npublic class Orphan { public int once() { return $answer; } }\n"
+
+    private fun editOrphan(project: File) {
+        File(project, "lib/src/main/java/dev/demo/lib/Orphan.java").writeText(orphan(2))
+        git(project, "commit", "-q", "-am", "an edit to Orphan")
+    }
+
+    private fun libMap(project: File): File =
+        File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-maven-surefire-plugin-") }
+
+    private fun union(project: File): String? = File(libMap(project), "loaded.txt").takeIf(File::isFile)?.readText()
+
+    private fun capture(project: File, vararg extra: String) =
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", *extra)
+
+    private fun selectLib(project: File) =
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1").succeeded().output
+
+    /** Loads Orphan by a name no constant holds, and executes none of it. */
+    private val loader = "lib/src/test/java/dev/demo/lib/LoaderTest.java" to """
+        package dev.demo.lib;
+        class LoaderTest {
+            @org.junit.jupiter.api.Test void loads() throws Exception {
+                String simple = "Orphan";
+                Class.forName(getClass().getPackageName() + "." + simple);
+            }
+        }
+    """.trimIndent() + "\n"
+
+    @Test
+    fun `a class only one of two forks loads is in the union and runs the test that loads it`(@TempDir dir: File) {
+        val project = committed(dir, "<forkCount>2</forkCount><reuseForks>false</reuseForks>", loader)
+        capture(project).succeeded()
+        assertContains(assertNotNull(union(project)), "dev.demo.lib.Orphan\n")
+        editOrphan(project)
+
+        val output = selectLib(project)
+
+        assertContains(output, "Running dev.demo.lib.LoaderTest")
+    }
+
+    @Test
+    fun `a test that exits its JVM drops the union`(@TempDir dir: File) {
+        val project = committed(dir)
+        capture(project).succeeded()
+        assertNotNull(union(project))
+        File(project, "lib/src/test/java/dev/demo/lib/ZExitTest.java").writeText(
+            "package dev.demo.lib;\nclass ZExitTest {\n    @org.junit.jupiter.api.Test void exits() { System.exit(0); }\n}\n"
+        )
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "a test that exits")
+
+        val output = capture(project).output
+
+        assertNull(union(project))
+        assertContains(output, "[yoriwake] lib surefire:test (default-test) keeps no loaded-class union: ")
+    }
+
+    @Test
+    fun `an execution on JUnit 4 alone records no union and a class nothing executes still runs every test`(@TempDir dir: File) {
+        val project = committed(dir)
+        File(project, "pom.xml").edit {
+            it.replace(
+                Regex("""<groupId>org\.junit\.jupiter</groupId>\s*<artifactId>junit-jupiter</artifactId>"""),
+                "<groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version>",
+            )
+        }
+        File(project, "lib/src/test/java/dev/demo/lib").listFiles().orEmpty().forEach { test ->
+            test.edit {
+                it.replace("org.junit.jupiter.api.Assertions.assertEquals", "org.junit.Assert.assertEquals")
+                    .replace("org.junit.jupiter.api.Test", "org.junit.Test")
+                    .replace("\nclass ", "\npublic class ")
+                    .replace("    void ", "    public void ")
+            }
+        }
+        git(project, "commit", "-q", "-am", "JUnit 4 alone")
+        capture(project).succeeded()
+
+        assertNull(union(project))
+        editOrphan(project)
+        val output = selectLib(project)
+
+        assertContains(output, "Running dev.demo.lib.GreeterTest")
+        assertContains(output, "Running dev.demo.lib.CounterTest")
+    }
+}

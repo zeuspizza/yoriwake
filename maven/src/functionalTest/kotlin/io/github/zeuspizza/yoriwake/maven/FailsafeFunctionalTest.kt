@@ -169,18 +169,18 @@ class FailsafeFunctionalTest {
         orphan.writeText("package dev.demo.lib;\n\npublic class Orphan {\n    public int once() { return 1; }\n}\n")
         git(project, "add", ".")
         git(project, "commit", "-q", "-m", "a class nothing loads")
-        FunctionalMaven.run(maven, project, "verify", "-Dyoriwake.internal.loaded").succeeded()
+        FunctionalMaven.run(maven, project, "verify").succeeded()
         orphan.edit { it.replace("return 1", "return 2") }
         git(project, "commit", "-q", "-am", "an edit")
     }
 
-    private val select = arrayOf("-Dyoriwake.select", "-Dyoriwake.base=HEAD~1", "-Dyoriwake.internal.loaded")
+    private val select = arrayOf("-Dyoriwake.select", "-Dyoriwake.base=HEAD~1")
 
     @Test
     fun `a Failsafe execution records no union`(@TempDir dir: File) {
         val project = withIntegrationTests(dir)
 
-        val output = FunctionalMaven.run(maven, project, "verify", "-Dyoriwake.internal.loaded").succeeded().output
+        val output = FunctionalMaven.run(maven, project, "verify").succeeded().output
 
         val integration = maps(project).single { "failsafe" in it.name }
         val unit = maps(project).single { "surefire" in it.name }

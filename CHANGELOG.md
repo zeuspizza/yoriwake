@@ -15,6 +15,7 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+- Maven: a changed class no test executed, loaded or names selects nothing by default, as on Gradle. Map: left alone; the next capture adds the union.
 - Contributors: Maven 3.8 builds in the functional and break suites read CI's dependency seed; guards that fail only on a dependency fetch run once more. Map: left alone.
 - Contributors: code scanning leaves out one rule on the release-check matrix, which no workflow check can satisfy. Map: left alone.
 - A complement run accepts a dependency from a read-only cache at another place (`GRADLE_RO_DEP_CACHE`, Maven's tail repository). Map: left alone.
