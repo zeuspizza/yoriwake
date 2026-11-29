@@ -8,8 +8,9 @@ name: history
 # records the map with a full run at its first commit's parent, then for each commit runs a
 # selecting run against the map recorded at the parent and a recording full run at the commit,
 # which is that commit's ground truth and its child's map (bench/history_replay.py). The merge job
-# sums the shards into `history.json`, names any shard that left no file, writes the run page and
-# attaches the file to a draft release for a maintainer to publish.
+# sums the shards into `history.json`, names any shard that left no file and any arm that measured
+# nothing, writes the run page and attaches the file to a draft release for a maintainer to publish;
+# a run with either ends red and PARTIAL.
 #
 # `window` full walks each project's own window: the four Blastradius windows, as their project
 # files name them, and the last 50 commits up to the pin of a corpus project. `window` latest walks
@@ -232,10 +233,12 @@ jobs:
           python3 bench/history_replay.py page history.json > history.md
           cat history.md >> "$GITHUB_STEP_SUMMARY"
           missing=$(jq -r '.missing | join("; ")' history.json)
+          unmeasured=$(jq -r '[(.not_measured // [])[] | select(.status != "by-design")
+            | "\(.project) \(.arm)\(if .slice then " " + .slice else "" end): \(.cause)"] | join("; ")' history.json)
           title="Tests run and missed over real commits ($WINDOW), run $RUN"
           [ "$status" = 0 ] || title="$title (PARTIAL)"
           gh release create "history-$RUN" --repo "$REPO" --draft --title "$title" \
-            --notes "Consecutive real commits walked by run $RUN at $GITHUB_SHA. Missing: ${missing:-none}." \
+            --notes "Consecutive real commits walked by run $RUN at $GITHUB_SHA. Not measured: ${unmeasured:-none}. Missing: ${missing:-none}." \
             history.json history.md
           exit "$status"
       # The one download a reader needs, also of a run that ends red for a missing shard.

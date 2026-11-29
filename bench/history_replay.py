@@ -29,7 +29,8 @@ Every commit of the window ends in one outcome: `measured`, or `excluded` with i
 `does-not-build` (C's full run failed for a reason other than tests), `not-staged` (the harness
 could not stage C), `parent-not-staged`, `parent-did-not-build` or `parent-timed-out` (no map and no truth at the
 parent), `timed-out` (C's full run), `select-failed` (the selecting run failed for a non-test
-reason) or `budget` (the time budget ran out first). After an excluded commit the walk records again
+reason), `up-to-date` (Gradle found the selecting run's test task UP-TO-DATE, so it ran no test) or
+`budget` (the time budget ran out first). After an excluded commit the walk records again
 at the next one, so every measured pair is one commit's change.
 
     python3 bench/history_replay.py bench/projects/jsoup-history.toml --shard 1/4 --out FILE
@@ -60,7 +61,9 @@ SCHEMA = "history-replay/v1"
 MEASURED, EXCLUDED = "measured", "excluded"
 EXCLUDED_REASONS = ("does-not-build", "not-staged", "parent-not-staged", "parent-did-not-build",
                     "parent-timed-out",
-                    "timed-out", "select-failed", "budget")
+                    "timed-out", "select-failed", "up-to-date", "budget")
+# The status of a `not_measured` entry: a failure, or a skip by design that never turns a run red.
+NOT_MEASURED, BY_DESIGN = "not-measured", "by-design"
 OK, BUILD_FAILED, TIMED_OUT = "ok", "build-failed", "timed-out"
 RERUNS = 3
 DEFAULT_BUDGET_MINUTES = 300
@@ -116,11 +119,13 @@ class Report:
 
 class Arm:
     """One build: its status (`ok`, `build-failed`, `timed-out`), report and seconds. A selecting
-    run's `records` are its decision records per map directory name, None for a missing one."""
+    run's `records` are its decision records per map directory name, None for a missing one;
+    `up_to_date` says Gradle skipped its test task as UP-TO-DATE."""
 
-    def __init__(self, status, report=None, seconds=None, detail=None, records=None):
+    def __init__(self, status, report=None, seconds=None, detail=None, records=None,
+                 up_to_date=False):
         self.status, self.report, self.seconds, self.detail = status, report or Report(), seconds, detail
-        self.records = records
+        self.records, self.up_to_date = records, up_to_date
 
 
 def key(case):
@@ -267,6 +272,10 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
                 row.update(outcome=EXCLUDED, reason="does-not-build", detail=full.detail)
             elif selected.status != OK:
                 row.update(outcome=EXCLUDED, reason="select-failed", detail=selected.status)
+            elif selected.up_to_date:
+                # No test ran, so its unrun tests are not skips by selection.
+                row.update(outcome=EXCLUDED, reason="up-to-date",
+                           detail="the selecting run's test task was UP-TO-DATE")
             else:
                 row["outcome"] = MEASURED
                 row.update(measure(selected.report, full.report, truth, rerun_alone,
@@ -426,6 +435,16 @@ def reactor(project):
     return False
 
 
+def _task_up_to_date(log, task):
+    """Whether the Gradle log reports `task` UP-TO-DATE."""
+    marker = f"> Task {task if task.startswith(':') else ':' + task} UP-TO-DATE"
+    try:
+        with open(log, encoding="utf-8", errors="replace") as handle:
+            return any(line.strip() == marker for line in handle)
+    except OSError:
+        return False
+
+
 def _gradle_status(code, log):
     import run  # noqa: PLC0415
     if code == 0:
@@ -511,13 +530,14 @@ class Builds:
             code, seconds = self.run.gradle(self.checkout, self.project, gradle_args, log)
             status = _gradle_status(code, log)
         report = read_reports(self.report_paths(), since, self._module_of)
-        detail, records = None, None
+        detail, records, up_to_date = None, None, False
         if status == BUILD_FAILED:
             detail = os.path.basename(log)
         elif select:
             records = self.records(since)
             detail = forced(records)
-        return Arm(status, report, seconds, detail, records)
+            up_to_date = not self.reactor and _task_up_to_date(log, self.task)
+        return Arm(status, report, seconds, detail, records, up_to_date)
 
     def map_dirs(self):
         if self.reactor:
@@ -765,13 +785,14 @@ def shard_file(name, index, count):
 def merge(directory, planned):
     """`history.json` from the shard files under `directory`: per project its rows in window order
     and their sums. A planned shard with no readable file is named missing, never counted zero, and
-    so is a project whose every commit was excluded."""
+    so is a project whose every commit was excluded. Each arm that measured nothing is also an entry
+    of `not_measured` (`not_measured_entries`)."""
     found = {}
     for root, _, files in os.walk(directory):
         for name in files:
             if name.startswith("history-") and name.endswith(".json"):
                 found[name] = os.path.join(root, name)
-    projects, missing = {}, []
+    projects, missing, not_measured = {}, [], []
     for entry in planned:
         name = shard_file(entry["project"], entry["shard"], entry["of"])
         try:
@@ -781,6 +802,10 @@ def merge(directory, planned):
                 raise ValueError(name)
         except (KeyError, OSError, ValueError):
             missing.append(f"{entry['project']} shard {entry['shard']} of {entry['of']}")
+            not_measured.append(_not_measured(
+                entry["project"], "shared", "shard-failed",
+                f"shard {entry['shard']} of {entry['of']} left no readable file",
+                f"{entry['shard']}/{entry['of']}"))
             continue
         project = projects.setdefault(entry["project"], {"shards": {}, "plugin_commits": set()})
         project["shards"][entry["shard"]] = data
@@ -802,6 +827,7 @@ def merge(directory, planned):
                                f"{str(before.get('sha'))[:12]}")
             if shard_rows:
                 last, last_index = shard_rows[-1], index
+        not_measured += not_measured_entries(name, project["shards"])
         result[name] = {"scope": shards[0].get("scope"), "first": shards[0].get("first"),
                         "last": shards[-1].get("last"),
                         "plugin_commits": sorted(str(c) for c in project["plugin_commits"]),
@@ -813,7 +839,58 @@ def merge(directory, planned):
         if rows and not result[name]["sums"]["measured"]:
             missing.append(f"{name}: none of its {len(rows)} commits measured")
     return {"schema": SCHEMA, "projects": dict(sorted(result.items())), "missing": missing,
-            "caveats": list(CAVEATS)}
+            "not_measured": not_measured, "caveats": list(CAVEATS)}
+
+
+def _not_measured(project, arm, cause, detail, slice_=None, status=NOT_MEASURED):
+    return {"project": project, "arm": arm, "slice": slice_, "status": status, "cause": cause,
+            "cause_detail": (detail or "")[:300] or None}
+
+
+def _most_common(causes):
+    return sorted(causes.items(), key=lambda e: (-e[1], e[0]))[0][0]
+
+
+def not_measured_entries(name, shards):
+    """The arms of one project's shards that measured nothing: the shared walk when no commit
+    measured (cause: its most common exclusion), the isolated walk of an isolated shard set when
+    no pair measured (cause: the shared walk's, or why its selecting runs gave nothing), and each
+    commit whose selecting run Gradle found UP-TO-DATE."""
+    entries = []
+    rows = [row for index in sorted(shards) for row in shards[index].get("rows") or []]
+    measured = [row for row in rows if row.get("outcome") == MEASURED]
+    excluded = Counter(row.get("reason") for row in rows if row.get("outcome") == EXCLUDED)
+    shared_cause = None
+    if rows and not measured:
+        shared_cause = _most_common(excluded)
+        entries.append(_not_measured(name, "shared", shared_cause,
+                                     f"none of its {len(rows)} commits measured: "
+                                     + ", ".join(f"{n} {why}" for why, n in excluded.items())))
+    if any(shard.get("isolated") for shard in shards.values()) \
+            and not any("selected_executions" in (row.get("isolated") or {}) for row in measured):
+        if shared_cause is not None or not rows:
+            cause, detail = shared_cause or "shard-failed", "the shared walk measured no pair"
+        else:
+            causes = Counter(f"select-{(row.get('isolated') or {})['select_status']}"
+                             if (row.get("isolated") or {}).get("select_status")
+                             else "map-not-recorded" for row in measured)
+            cause = _most_common(causes)
+            detail = (f"none of its {len(measured)} measured pairs measured on the isolated map: "
+                      + ", ".join(f"{n} {why}" for why, n in causes.items()))
+        entries.append(_not_measured(name, "isolated", cause, detail))
+    for index in sorted(shards):
+        for row in shards[index].get("rows") or []:
+            if row.get("reason") == "up-to-date":
+                entries.append(_not_measured(
+                    name, "shared", "up-to-date",
+                    f"{str(row.get('sha'))[:12]}: {row.get('detail') or 'no test ran'}",
+                    f"{index}/{shards[index].get('of', '?')}"))
+    return entries
+
+
+def failed(entries):
+    """The `not_measured` entries that turn a run red."""
+    return [e for e in entries or [] if e.get("status") != BY_DESIGN]
 
 
 def _share(selected, full):
@@ -834,6 +911,23 @@ def cause_lines(projects):
         return []
     return ["", "### Why pairs did not narrow", "", "| Project | Cause | Pairs |", "|---|---|---:|",
             *lines]
+
+
+def not_measured_lines(merged):
+    """The "Not measured" section, one line per project and arm, skips by design left off; and the
+    shards that walked different windows, which are no arm's."""
+    entries = failed(merged.get("not_measured"))
+    lines = []
+    if entries:
+        lines += ["", f"### Not measured ({len(entries)})", ""]
+        for e in entries:
+            where = f" {e['slice']}" if e.get("slice") else ""
+            detail = f": {e['cause_detail']}" if e.get("cause_detail") else ""
+            lines.append(f"- {e['project']} {e['arm']}{where}: `{e['cause']}`{detail}")
+    breaks = [m for m in merged.get("missing") or [] if "does not follow" in m]
+    if breaks:
+        lines += ["", f"Shards that walked different windows: {'; '.join(breaks)}."]
+    return lines
 
 
 def page(merged):
@@ -870,7 +964,9 @@ def page(merged):
                                  f"{_share(block[key_selected], block['full_executions'])} | "
                                  f"{block['missed']} of {block['at_risk']} |")
     lines += cause_lines(merged["projects"])
-    if merged["missing"]:
+    if "not_measured" in merged:
+        lines += not_measured_lines(merged)
+    elif merged["missing"]:
         lines += ["", f"Missing, so not the planned run: {'; '.join(merged['missing'])}."]
     bad = [name for name, p in merged["projects"].items() if not p["sums"]["sums"]]
     if bad:
@@ -908,9 +1004,10 @@ def main(argv=None):
                 text = handle.read()
         merged = merge(args.directory, json.loads(text))
         _write(args.out, merged)
-        print(f"{len(merged['projects'])} projects merged; missing: {merged['missing'] or 'none'}")
-        return 0 if not merged["missing"] and all(p["sums"]["sums"]
-                                                  for p in merged["projects"].values()) else 1
+        print(f"{len(merged['projects'])} projects merged; missing: {merged['missing'] or 'none'}; "
+              f"not measured: {len(failed(merged['not_measured']))}")
+        return 0 if not merged["missing"] and not failed(merged["not_measured"]) \
+            and all(p["sums"]["sums"] for p in merged["projects"].values()) else 1
     if argv[:1] == ["page"]:
         with open(argv[1], encoding="utf-8") as handle:
             sys.stdout.write(page(json.load(handle)))

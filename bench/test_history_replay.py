@@ -369,7 +369,10 @@ def case_the_plan_sizes_shards_and_the_merge_names_a_missing_one():
         failures += fail(f"the missing shard was not named: {merged['missing']}")
     if merged["projects"]["demo"]["sums"]["drawn"] != 2:
         failures += fail("a missing shard counted as anything")
-    if "demo shard 2 of 3" not in hr.page(merged):
+    if [(e["arm"], e["slice"], e["cause"]) for e in merged["not_measured"]] != \
+            [("shared", "2/3", "shard-failed")]:
+        failures += fail(f"the missing shard is not in not_measured: {merged['not_measured']}")
+    if "- demo shared 2/3: `shard-failed`" not in hr.page(merged):
         failures += fail("the page does not name the missing shard")
     return failures
 
@@ -496,8 +499,88 @@ def case_a_project_that_measured_no_commit_is_named():
         json.dump({"schema": hr.SCHEMA, "project": "demo", "rows": rows}, handle)
     merged = hr.merge(directory, [{"project": "demo", "shard": 1, "of": 1}])
     if merged["missing"] != ["demo: none of its 2 commits measured"] \
-            or "demo: none of its 2 commits measured" not in hr.page(merged):
+            or "- demo shared: `does-not-build`: none of its 2 commits measured" \
+            not in hr.page(merged):
         return fail(f"an all-excluded project was not named: {merged['missing']}")
+    return 0
+
+
+def _shard(directory, name, rows, index=1, of=1, **fields):
+    with open(os.path.join(directory, hr.shard_file(name, index, of)), "w") as handle:
+        json.dump({"schema": hr.SCHEMA, "project": name, "of": of, "rows": rows, **fields}, handle)
+
+
+def case_an_isolated_walk_that_measured_no_pair_is_named_with_its_cause():
+    failures = 0
+    directory = tempfile.mkdtemp(prefix="history-isolated-")
+    TMP.append(directory)
+    measured = {"outcome": hr.MEASURED, "selected_executions": 1, "full_executions": 2,
+                "at_risk": [], "missed": [], "flaky": [], "failing_both": 0}
+    _shard(directory, "iso", [{"sha": "c1", "parent": "c0", **measured,
+                               "isolated": {"select_status": hr.BUILD_FAILED, "recorded": True}},
+                              {"sha": "c2", "parent": "c1", **measured,
+                               "isolated": {"select_status": hr.BUILD_FAILED, "recorded": False}},
+                              {"sha": "c3", "parent": "c2", **measured,
+                               "isolated": {"recorded": False}}], isolated=True)
+    _shard(directory, "fine", [{"sha": "c1", "parent": "c0", **measured,
+                                "isolated": {**measured, "recorded": True}}], isolated=True)
+    _shard(directory, "plain", [{"sha": "c1", "parent": "c0", **measured}])
+    planned = [{"project": n, "shard": 1, "of": 1} for n in ("iso", "fine", "plain")]
+    merged = hr.merge(directory, planned)
+    got = [(e["project"], e["arm"], e["cause"]) for e in merged["not_measured"]]
+    if got != [("iso", "isolated", "select-build-failed")]:
+        failures += fail(f"the isolated walk's entries: {merged['not_measured']}")
+    if hr.main(["merge", directory, "--plan", json.dumps(planned),
+                "--out", os.path.join(directory, "out", "history.json")]) != 1:
+        failures += fail("a not-measured isolated walk did not fail the merge")
+    planned = planned[1:]
+    if hr.main(["merge", directory, "--plan", json.dumps(planned),
+                "--out", os.path.join(directory, "out", "history.json")]) != 0:
+        failures += fail("a merge with every arm measured failed")
+    return failures
+
+
+def case_a_selecting_run_found_up_to_date_is_excluded_and_named():
+    failures = 0
+    stubs = Stubs()
+    select = stubs.select
+
+    def up_to_date(base):
+        arm = select(base)
+        arm.up_to_date = stubs.at == "c2"
+        return arm
+
+    stubs.select = up_to_date
+    _, rows = walk(stubs, pairs("c1", "c2"))
+    if [(r["outcome"], r.get("reason")) for r in rows] != [(hr.MEASURED, None),
+                                                           (hr.EXCLUDED, "up-to-date")]:
+        failures += fail(f"an UP-TO-DATE selecting run was measured: {rows}")
+    if not hr.sums(rows)["sums"]:
+        failures += fail("the up-to-date exclusion broke the sums")
+    directory = tempfile.mkdtemp(prefix="history-up-to-date-")
+    TMP.append(directory)
+    _shard(directory, "demo", rows, index=2, of=2)
+    _shard(directory, "demo", [], index=1, of=2)
+    merged = hr.merge(directory, [{"project": "demo", "shard": i, "of": 2} for i in (1, 2)])
+    if [(e["arm"], e["slice"], e["cause"]) for e in merged["not_measured"]] != \
+            [("shared", "2/2", "up-to-date")]:
+        failures += fail(f"the up-to-date row is not named: {merged['not_measured']}")
+    log = os.path.join(directory, "select.log")
+    with open(log, "w") as handle:
+        handle.write("> Task :core:compileJava UP-TO-DATE\n> Task :core:test UP-TO-DATE\n")
+    if not hr._task_up_to_date(log, ":core:test") or hr._task_up_to_date(log, ":other:test"):
+        failures += fail("the log's UP-TO-DATE test task was not read")
+    with open(log, "w") as handle:
+        handle.write("> Task :test UP-TO-DATE\n")
+    if not hr._task_up_to_date(log, "test"):
+        failures += fail("a root build's UP-TO-DATE test task was not read")
+    return failures
+
+
+def case_an_old_history_file_without_not_measured_still_renders():
+    old = {"projects": {}, "missing": ["demo shard 1 of 2"], "caveats": []}
+    if "Missing, so not the planned run: demo shard 1 of 2." not in hr.page(old):
+        return fail(f"an old file's missing shard is not on the page:\n{hr.page(old)}")
     return 0
 
 
