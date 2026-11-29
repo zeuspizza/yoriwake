@@ -207,6 +207,19 @@ class CaptureFunctionalTest {
     }
 
     @Test
+    fun `a capture that stops after a failure keeps the union of the capture before it`(@TempDir dir: File) {
+        val project = committed(dir)
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
+        val before = assertNotNull(union(project))
+
+        val output = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dsurefire.skipAfterFailureCount=1").succeeded().output
+
+        // Its lists may lack what the tests it never ran would load; the earlier union still holds.
+        assertContains(output, "the run stops after 1 failure(s), so this run's coverage was not kept and the map is as it was")
+        assertEquals(before, union(project))
+    }
+
+    @Test
     fun `a capture of named tests leaves the union as it was`(@TempDir dir: File) {
         val project = committed(dir)
         FunctionalMaven.run(maven, project, "verify", "-pl", "lib", loaded).succeeded()
