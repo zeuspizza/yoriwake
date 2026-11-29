@@ -677,7 +677,7 @@ attempt is not a load only when opening it fails.
 | Gradle native-platform (conditional, below) | `net.rubygrapefruit.platform.internal.NativeLibraryLoader` | [0.22-milestone-29 and -30](https://github.com/gradle/native-platform/tree/0.22-milestone-30/native-platform/src/main/cpp) only | nothing; it lists directories and reads file metadata and link text for paths a test names, and on Linux the mount table |
 | Gradle file events | `org.gradle.fileevents.FileEvents` | [0.2.8](https://github.com/gradle/gradle-fileevents/tree/0.2.8/src/main/cpp) | nothing; it watches the directories a test names for changes |
 | SQLite JDBC (conditional, below) | `org.sqlite.SQLiteJDBCLoader` | [3.53.4.0](https://github.com/xerial/sqlite-jdbc/tree/3.53.4.0/src/main/java/org/sqlite/core) only | the database files a test names and the journal, WAL and lock files SQLite names after them; random temporary files; `/dev/urandom` |
-| Robolectric native runtime, SDK 34 and lower | `org.robolectric.nativeruntime.DefaultNativeRuntimeLoader` | [nativeruntime-dist-compat 1.0.18](https://android.googlesource.com/platform/superproject/+/c296012b54d9fe7c63f6059bd423f3169ef59c95) (AOSP `android12-hostruntime-dev`) | the ICU data and hyphenation files its loader extracts; the database files a test names and the journal, WAL and lock files SQLite names after them; font files by a path from Java; ICU's own `.dat` and `.res` files in the directories `ICU_DATA`, `ICU_TIMEZONE_FILES_DIR` and, on Linux, the `ANDROID_*` roots name; `/etc/localtime` and `/usr/share/zoneinfo`. SQLite extension loading and ICU plugins are compiled out |
+| Robolectric native runtime, SDK 34 and lower | `org.robolectric.nativeruntime.DefaultNativeRuntimeLoader` | [nativeruntime-dist-compat 1.0.18](https://android.googlesource.com/platform/superproject/+/c296012b54d9fe7c63f6059bd423f3169ef59c95) (AOSP, android12-hostruntime-dev branch) | the ICU data and hyphenation files its loader extracts; the database files a test names and the journal, WAL and lock files SQLite names after them; font files by a path from Java; ICU's own `.dat` and `.res` files in the directories `ICU_DATA`, `ICU_TIMEZONE_FILES_DIR` and, on Linux, the `ANDROID_*` roots name; `/etc/localtime` and `/usr/share/zoneinfo`. SQLite extension loading and ICU plugins are compiled out |
 
 Notes on the list:
 
@@ -697,7 +697,7 @@ Notes on the list:
   when that method in the loading class's loader takes the check; otherwise the load applies the
   wide rule.
 - Robolectric's loader loads the reviewed runtime for SDK 34 and lower only. From SDK 35 it
-  loads `libandroid_runtime` out of the `android-all` jar, a build not reviewed, which applies the
+  loads `libandroid_runtime` out of the android-all jar, a build not reviewed, which applies the
   wide rule.
 - Reviewed and left off: netty-tcnative's OpenSSL build, which reads a configuration file and
   loads modules from paths the environment names; and JNA, which calls any native function.
