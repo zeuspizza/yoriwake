@@ -132,7 +132,7 @@ jobs:
           for repo in "$OWNER/yoriwake" "$OWNER/yoriwake-action"; do
             if open=$(gh pr list --repo "$repo" --state open --json number,title --jq '.[] | "#\(.number) \(.title)"'); then
               while IFS= read -r line; do
-                [ -n "$line" ] && echo "::warning::$repo $line is open: its checks wait behind this sweep"
+                if [ -n "$line" ]; then echo "::warning::$repo $line is open: its checks wait behind this sweep"; fi
               done <<< "$open"
             else
               echo "::warning::could not list the open pull requests of $repo"
@@ -425,7 +425,7 @@ jobs:
   merge:
     needs: [plan, publish, project]
     # Also when a project's record or shard job failed: it is declared missing, and the merge fails
-    # the run after publishing the rest. Not on a run that planned no project, nor one whose plugin
+    # the run after publishing the rest, as it does for any arm that measured nothing. Not on a run that planned no project, nor one whose plugin
     # under test was never published: every project would read as missing for the wrong reason.
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.publish.result == 'success' && needs.plan.outputs.projects != '[]' }}
     runs-on: ubuntu-24.04
@@ -437,7 +437,7 @@ jobs:
       # Only what the merge reads: each project's `deps-*` alone outgrows the runner's disk.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: '@(record|shard|isolated|budget|replay)-*'
+          pattern: '@(record|shard|isolated|budget|replay|arms)-*'
           path: downloaded
       - name: merge, and attach to a draft release
         env:
@@ -474,6 +474,13 @@ jobs:
           declared=()
           mkdir -p evidence
           for name in $names; do
+            # How each of its jobs said its arms ended, also for a project declared below. By the
+            # project's own folder in each artifact: one project's name can begin another's.
+            for kept in downloaded/arms-"$name"{,-*}/"$name"/*.json; do
+              [ -f "$kept" ] || continue
+              mkdir -p "art/$name/arms"
+              cp "$kept" "art/$name/arms/"
+            done
             # Read from the artifacts: a matrix of called workflows hands no per-project output back.
             list=""
             if [ -d "downloaded/record-$name" ]; then
@@ -562,8 +569,10 @@ jobs:
             fi
             completes=(--completes previous)
           fi
-          # The real-commit figure, before the rows: a fault in it costs that figure alone.
+          # The real-commit figure, before the rows: a fault in it costs that figure alone, and the
+          # merge names each project it lacks.
           extra=()
+          replayed=()
           if [ "${COMMITS:-8}" != 0 ]; then
             earlier=()
             [ -z "$COMPLETES" ] || earlier=(--completes previous/commit-replay.json)
@@ -571,13 +580,19 @@ jobs:
               "${earlier[@]+"${earlier[@]}"}" --out commit-replay.json \
               || echo "::warning::the real-commit figure does not add up; see the run page"
             [ ! -f commit-replay.json ] || extra=(commit-replay.json)
+            replayed=(--commit-replay commit-replay.json)
           fi
           isolated=()
           [ "${ISOLATED:-off}" != paired ] || isolated=(--isolated)
           [ "${BUDGET:-off}" != paired ] || isolated+=(--budget)
           python3 bench/merge.py art --planned $names "${missing_args[@]+"${missing_args[@]}"}" \
-            --arm "$ARM" --out merged "${completes[@]+"${completes[@]}"}" \
-            "${isolated[@]+"${isolated[@]}"}"
+            --arm "$ARM" --out merged "${replayed[@]+"${replayed[@]}"}" \
+            "${completes[@]+"${completes[@]}"}" "${isolated[@]+"${isolated[@]}"}"
+          # Each project and arm that measured nothing other than by design: as a missing project,
+          # it makes this not the planned sweep.
+          mapfile -t unmeasured < <(jq -r '.not_measured[]? | select(.status != "by-design")
+            | "\(.project) \(.arm)\(if .slice then " " + .slice else "" end) (\(.cause))"' \
+            "$(find merged -name sweep.json)")
           partial=("${declared[@]+"${declared[@]}"}")
           title="Benchmark sweep $RUN ($ARM arm)"
           notes="Merged results of sweep run $RUN, with the maps and decision records."
@@ -600,11 +615,18 @@ jobs:
           tar -cf - evidence | split -b 1073741824 -a 3 - "sweep-$RUN-evidence.tar.part-"
           python3 bench/sweep_parts.py manifest "sweep-$RUN"-evidence.tar.part-* > evidence-parts.tsv
           tar -czf "sweep-$RUN.tar.gz" merged art evidence-parts.tsv "${extra[@]+"${extra[@]}"}"
-          if [ "${#partial[@]}" -gt 0 ]; then
+          if [ "${#partial[@]}" -gt 0 ] || [ "${#unmeasured[@]}" -gt 0 ]; then
             title="${title%)}, PARTIAL)"
+          fi
+          if [ "${#partial[@]}" -gt 0 ]; then
             notes="$notes
 
           Missing, so this is not the planned sweep: $(printf '%s; ' "${partial[@]}")"
+          fi
+          if [ "${#unmeasured[@]}" -gt 0 ]; then
+            notes="$notes
+
+          Not measured: $(printf '%s; ' "${unmeasured[@]}")"
           fi
           # The tarball last: a draft holding it holds every part, so a completion never reads a
           # draft whose upload broke off.
@@ -613,10 +635,14 @@ jobs:
           gh release upload "sweep-$RUN" "sweep-$RUN.tar.gz"
           if [ "${#declared[@]}" -gt 0 ]; then
             echo "::error::missing from this sweep: $(printf '%s; ' "${declared[@]}")"
-            exit 1
           fi
+          if [ "${#unmeasured[@]}" -gt 0 ]; then
+            echo "::error::not measured: $(printf '%s; ' "${unmeasured[@]}")"
+          fi
+          [ "${#declared[@]}" -eq 0 ] && [ "${#unmeasured[@]}" -eq 0 ]
       # The run page: one section per merged project. Also after the merge step failed for a missing
-      # project, which it does after the release; a fault here never turns the sweep red.
+      # project or an unmeasured arm, which it does after the release; a fault here never turns the
+      # sweep red.
       - name: write the run page
         if: ${{ !cancelled() && (hashFiles('merged/**/sweep.json') != '' || hashFiles('commit-replay.json') != '') }}
         continue-on-error: true

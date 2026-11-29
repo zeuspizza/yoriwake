@@ -44,11 +44,18 @@ With `--budget`, the same for a map recorded within an isolated-capture budget o
 
 `DIR/<project>/` holds `recording.json`, `accepted.json` and `shard-<k>-of-<n>.json`, and with a
 paired isolated arm `isolated-recording.json` and `isolated-shard-<k>-of-<n>.json`.
+
+`sweep.json`'s `not_measured` names each planned project and arm that measured nothing, with its
+cause: what the project's jobs wrote in `DIR/<project>/arms/<arm>[-<k>-of-<n>].json` where they
+wrote it, else what the files' absence tells. With `--commit-replay`, the replay arm too, from the
+merged real-commit figure. Skips by design are kept there with status `by-design`; the workflow
+fails the run on any other entry.
 """
 
 import argparse
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -244,6 +251,142 @@ def isolated_directory(path, merged, arm="isolated"):
                       "reason": f"an {arm} file could not be read ({type(error).__name__})"}
 
 
+# The status of a `not_measured` entry: a failure, or a skip by design that never turns a run red.
+NOT_MEASURED, BY_DESIGN = "not-measured", "by-design"
+ARM_ORDER = ("shared", "isolated", "budget", "replay")
+# What `commit_replay.py` says of a project it never replays, whatever the run: no failure.
+REPLAY_BY_DESIGN = ("no upstream history", "a fixture", "a Maven project")
+
+
+def _entry(project, arm, slice_, status, cause, detail):
+    return {"project": project, "arm": arm, "slice": slice_, "status": status, "cause": cause,
+            "cause_detail": (detail or "")[:300] or None}
+
+
+def read_outcomes(path):
+    """What a project's jobs wrote of each arm they ran (`arms/<arm>[-<k>].json`), by file stem."""
+    folder = os.path.join(path, "arms")
+    outcomes = {}
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if not name.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8") as handle:
+                outcome = json.load(handle)
+            if not isinstance(outcome, dict):
+                raise ValueError("not an object")
+        except (OSError, ValueError) as error:
+            outcome = {"status": NOT_MEASURED, "cause": "no-outcome",
+                       "cause_detail": f"{name} could not be read ({type(error).__name__})"}
+        outcomes[name[:-len(".json")]] = outcome
+    return outcomes
+
+
+def _written(project, arm, slice_, outcome):
+    """The entry an outcome file states, or None for an arm that ran."""
+    if outcome is None or outcome.get("status") == RAN:
+        return None
+    status = BY_DESIGN if outcome.get("status") == BY_DESIGN else NOT_MEASURED
+    return _entry(project, arm, slice_, status, outcome.get("cause") or "no-outcome",
+                  outcome.get("cause_detail"))
+
+
+def merged_arm_entries(path, name, arm, merged, state, outcomes):
+    """A merged project's isolated or budget arm where it measured nothing: the whole arm when its
+    recording did not reach the slices, else each slice without its rows. A cause its jobs wrote
+    goes before one read from the files' absence."""
+    recorded = outcomes.get(arm)
+    written = _written(name, arm, None, recorded)
+    if written:
+        return [written]
+    if state.get("status") == NOT_RUN:
+        return [_entry(name, arm, None, BY_DESIGN, "maven", state.get("reason"))]
+    if not os.path.isfile(os.path.join(path, f"{arm}-recording.json")):
+        return [_entry(name, arm, None, NOT_MEASURED,
+                       "upload-failed" if recorded else "no-outcome", state.get("reason"))]
+    count = merged.get("shards") or 0
+    entries = []
+    for k in range(1, count + 1):
+        if os.path.isfile(os.path.join(path, f"{arm}-shard-{k}-of-{count}.json")):
+            continue
+        outcome = outcomes.get(f"{arm}-{k}-of-{count}")
+        entries.append(_written(name, arm, f"{k}/{count}", outcome) or _entry(
+            name, arm, f"{k}/{count}", NOT_MEASURED, "upload-failed" if outcome else "no-outcome",
+            f"slice {k} of {count} left no {arm} rows"))
+    if not entries and state.get("status") != RAN:
+        # Every file is there and the merge still could not pair them: another stamp, a bad file.
+        entries.append(_entry(name, arm, None, NOT_MEASURED, "not-merged", state.get("reason")))
+    return entries
+
+
+SLICE_STEM = re.compile(r"(\w+)-(\d+)-of-(\d+)")
+
+
+def declared_entries(name, reason, arms, outcomes):
+    """One entry per planned arm of a project declared missing: the first cause its jobs wrote
+    for that arm, the record job's before a slice's, else the reason it was declared."""
+    entries = []
+    for arm in arms:
+        found = [(None, outcomes.get(arm))]
+        for stem, outcome in outcomes.items():
+            sliced = SLICE_STEM.fullmatch(stem)
+            if sliced and sliced.group(1) == arm:
+                found.append((f"{sliced.group(2)}/{sliced.group(3)}", outcome))
+        found[1:] = sorted(found[1:], key=lambda e: int(e[0].split("/")[0]))
+        written = [_written(name, arm, slice_, outcome) for slice_, outcome in found]
+        entries.append(next((e for e in written if e), None)
+                       or _entry(name, arm, None, NOT_MEASURED, "no-outcome", reason))
+    return entries
+
+
+def replay_entries(planned, replay, outcomes):
+    """The planned projects the real-commit figure lacks: each with no replay file, with what its
+    replay job wrote, and each not replayed, by design or not by `commit_replay.py`'s reason.
+    `replay` is the merged figure, None where it was not written."""
+    entries = []
+    if replay is None:
+        return [_written(name, "replay", None, outcomes[name].get("replay"))
+                or _entry(name, "replay", None, NOT_MEASURED, "replay-failed",
+                          "the real-commit figure was not merged")
+                for name in planned]
+    for name in replay.get("missing") or []:
+        if name in planned:
+            outcome = outcomes[name].get("replay")
+            entries.append(_written(name, "replay", None, outcome) or _entry(
+                name, "replay", None, NOT_MEASURED, "upload-failed" if outcome else "no-outcome",
+                "no replay file"))
+    for name, reason in (replay.get("not_replayed") or {}).items():
+        if name in planned:
+            status = BY_DESIGN if str(reason).startswith(REPLAY_BY_DESIGN) else NOT_MEASURED
+            entries.append(_entry(name, "replay", None, status, "not-replayed", reason))
+    return entries
+
+
+def not_measured(artifacts, planned, merged, missing, summary, arms, replay=False):
+    """`sweep.json`'s `not_measured`: each planned project and arm of this run that measured
+    nothing, with its cause. `arms` are the planned arms besides replay; `replay` is the merged
+    real-commit figure, None where it was not written, or False where no commit was replayed."""
+    outcomes = {name: read_outcomes(os.path.join(artifacts, name)) for name in planned}
+    entries = []
+    for name in planned:
+        if name in missing:
+            entries += declared_entries(name, missing[name], arms, outcomes[name])
+            continue
+        for arm in arms:
+            if arm != "shared" and name in merged:
+                entries += merged_arm_entries(os.path.join(artifacts, name), name, arm,
+                                              merged[name], summary[arm][name], outcomes[name])
+    if replay is not False:
+        entries += replay_entries(planned, replay, outcomes)
+    return entries
+
+
+def _in_order(entries):
+    return sorted(entries, key=lambda e: (str(e.get("project")), ARM_ORDER.index(e["arm"])
+                                          if e.get("arm") in ARM_ORDER else len(ARM_ORDER),
+                                          int(str(e.get("slice") or 0).split("/")[0])))
+
+
 def check_sweep(planned, merged, arm, isolated, missing=None):
     """The sweep-level refusals over the merged files, and the summary that states what ran.
 
@@ -313,7 +456,14 @@ def complete(directory, arm, planned, merged, missing):
     # A project this run planned is missing only if this run says so; the earlier reason would hide
     # one that left no output.
     still = {name: reason for name, reason in earlier["missing"].items() if name not in planned}
-    return earlier["projects"] + sorted(earlier["missing"]), union, {**still, **missing}
+    # What the earlier sweep did not measure stays so for the projects this run did not re-run; a
+    # sweep written before the list has its missing projects to go on.
+    if "not_measured" in earlier:
+        kept = [e for e in earlier["not_measured"] if e.get("project") not in planned]
+    else:
+        kept = [_entry(name, "shared", None, NOT_MEASURED, "no-outcome", reason)
+                for name, reason in sorted(still.items())]
+    return earlier["projects"] + sorted(earlier["missing"]), union, {**still, **missing}, kept
 
 
 def main(argv=None):
@@ -329,6 +479,8 @@ def main(argv=None):
     parser.add_argument("--out", required=True)
     parser.add_argument("--completes", metavar="DIR",
                         help="the earlier sweep's unpacked release, which this run completes")
+    parser.add_argument("--commit-replay", metavar="FILE",
+                        help="the merged real-commit figure, of a run that replayed commits")
     args = parser.parse_args(argv)
     try:
         missing = {}
@@ -340,9 +492,10 @@ def main(argv=None):
         merged = {name: merge_directory(os.path.join(args.artifacts, name))
                   for name in args.planned
                   if name not in missing and os.path.isdir(os.path.join(args.artifacts, name))}
-        planned, own = args.planned, sorted(merged)
+        planned, own, declared, earlier = args.planned, sorted(merged), dict(missing), []
         if args.completes:
-            planned, merged, missing = complete(args.completes, args.arm, planned, merged, missing)
+            planned, merged, missing, earlier = complete(args.completes, args.arm, planned, merged,
+                                                         missing)
         summary = check_sweep(planned, merged, args.arm, args.isolated, missing)
         arm_files = {"isolated": {}, "budget": {}}
         for arm, ran in (("isolated", args.isolated), ("budget", args.budget)):
@@ -357,6 +510,17 @@ def main(argv=None):
             states = {state["status"] for state in summary[arm].values()}
             summary[f"{arm}_arm"] = next((s for s in (RAN, DID_NOT_FINISH) if s in states),
                                          NOT_RUN)
+        replay = False
+        if args.commit_replay:
+            try:
+                with open(args.commit_replay, encoding="utf-8") as handle:
+                    replay = json.load(handle)
+            except (OSError, ValueError):
+                replay = None
+        arms = ["shared"] + [arm for arm in ("isolated", "budget") if getattr(args, arm)]
+        summary["not_measured"] = _in_order(earlier + not_measured(
+            args.artifacts, args.planned, {name: merged[name] for name in own}, declared, summary,
+            arms, replay))
     except Refused as refused:
         print(f"REFUSED: {refused}", file=sys.stderr)
         return 1

@@ -15,6 +15,10 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+### Changed
+
+- Contributors: sweep and history runs name every arm that measured nothing, with its cause, and end red. Map: left alone.
+
 ## [0.7.0] - 2026-11-29
 
 **Your map:** left alone; where a test JVM is newer than Gradle's default JaCoCo supports, a map an older JaCoCo recorded runs every test until the next recording. A trusted-map list names no 0.7.0 map until the default branch's next run writes one.
