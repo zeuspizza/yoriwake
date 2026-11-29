@@ -117,10 +117,15 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
 
         /**
          * Via `providers.gradleProperty`, which is allowed under Isolated Projects and keys the
-         * configuration cache; the start parameter says only whether the command line passed it.
+         * configuration cache; the root build's start parameter says only whether the command line
+         * passed it.
          */
         fun of(project: Project): Settings {
-            val passed = project.gradle.startParameter.projectProperties
+            // The root build's, also in buildSrc or an included build: a nested build's own start
+            // parameter lacks the -P properties the user typed, while its Gradle properties hold them.
+            var root = project.gradle
+            while (root.parent != null) root = root.parent!!
+            val passed = root.startParameter.projectProperties
             // Read through providers too, so the configuration cache keys on them: the start parameter
             // is no input, and a cached entry made with the flag on the command line would otherwise
             // serve a run that sets the same value only in the environment or a daemon property.
