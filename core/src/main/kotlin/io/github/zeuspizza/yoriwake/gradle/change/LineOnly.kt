@@ -150,9 +150,11 @@ internal fun classifyLineOnly(
     val staying = asked - leaving
     // A class whose line digest moved must be one the run still treats as changed: in the bytes
     // the class digest found moved, or compiled from a source that stays. Anything else (a
-    // generated class whose local variables alone moved) would be seen by nothing.
+    // generated class whose local variables alone moved) would be seen by nothing. A class whose
+    // synthetic methods only moved has a moved line digest too, and is accounted for.
     val moved = (current.keys + recorded.keys).filterTo(HashSet()) { current[it] != recorded[it] }
-    val unaccounted = io.github.zeuspizza.yoriwake.agent.select.Selector.bytesOnly(moved, staying) - digest.added
+    val unaccounted = io.github.zeuspizza.yoriwake.agent.select.Selector.bytesOnly(moved, staying) - digest.added -
+        digest.reordered
     if (leaving.isNotEmpty() && unaccounted.isNotEmpty()) {
         val detail = unaccounted.sorted().first()
         lineOnlyPaths.forEach { kept[it] = Kept(LineOnlyKept.CLASS_UNMATCHED, detail) }

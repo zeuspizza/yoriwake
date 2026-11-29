@@ -15,8 +15,7 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
-### Changed
-
+- A class whose synthetic methods only moved (the AspectJ weaver's accessors) runs no test for it. Map: one file added.
 - Contributors: sweep and history runs name every arm that measured nothing, with its cause, and end red. Map: left alone.
 - Gradle: a declined task's or project's console line names its kind (`declined, <kind>:`), as Maven's does. Map: left alone.
 - Optimistic mode no longer fails in builds whose buildSrc or included build also apply the plugin. Map: left alone.

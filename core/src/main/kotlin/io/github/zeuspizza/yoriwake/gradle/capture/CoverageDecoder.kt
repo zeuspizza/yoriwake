@@ -129,6 +129,15 @@ internal object CoverageDecoder {
     const val MASKED_DIGESTS_FILE = "class-digests-masked"
 
     /**
+     * `className<TAB>unordered digest` (`Recordability.unorderedDigest`) for every own class: what a
+     * class digests to with no regard to where its synthetic methods sit, which a selecting run
+     * compares for a class whose bytes changed with no source change. Absent, nothing is left out.
+     * Stamped as [LINE_DIGESTS_FILE] is: one an older yoriwake left beside a later capture reads as
+     * absent.
+     */
+    const val UNORDERED_DIGESTS_FILE = "class-digests-unordered"
+
+    /**
      * `className<TAB>digest` for every class in this build's output: catches constants and Kotlin
      * `inline` bodies copied into a consumer whose source did not change. Only ever widens.
      *
@@ -266,6 +275,8 @@ internal object CoverageDecoder {
         constantFields: Map<String, String>? = null,
         /** See [MASKED_DIGESTS_FILE]. Null when not declared or the walk did not finish; the file is then removed. */
         maskedDigests: Map<String, String>? = null,
+        /** See [UNORDERED_DIGESTS_FILE]. Null when the walk did not finish; the file is then removed. */
+        unorderedDigests: Map<String, String>? = null,
         /** See [ANNOTATION_DIGESTS_FILE]. Null when the walk did not finish; the file is then removed. */
         annotationDigests: Map<String, String>? = null,
         /** See [RESOURCE_DIGESTS_FILE]. Null when the walk did not finish; the file is then removed. */
@@ -385,6 +396,7 @@ internal object CoverageDecoder {
         writeDigestTable(File(mapDir, CLASS_DIGESTS_FILE), classDigests, datesTheMap)
         writeDigestTable(File(mapDir, CONSTANT_FIELDS_FILE), stamp?.let { constantFields?.plus(DEBUG_TOUCH_STAMP to it) }, datesTheMap)
         writeDigestTable(File(mapDir, MASKED_DIGESTS_FILE), stamp?.let { maskedDigests?.plus(DEBUG_TOUCH_STAMP to it) }, datesTheMap)
+        writeDigestTable(File(mapDir, UNORDERED_DIGESTS_FILE), stamp?.let { unorderedDigests?.plus(DEBUG_TOUCH_STAMP to it) }, datesTheMap)
         writeDigestTable(File(mapDir, ANNOTATION_DIGESTS_FILE), annotationDigests, datesTheMap)
         writeDigestTable(File(mapDir, RESOURCE_DIGESTS_FILE), classpathFiles?.mapKeys { Tsv.escape(it.key) }, datesTheMap)
         // The same gate: a record newer than the retained touches would compare a bump against them.
@@ -666,6 +678,17 @@ internal object CoverageDecoder {
         val commit = readCaptureStamp(mapDir) ?: return null
         if (masked[DEBUG_TOUCH_STAMP] != commit) return null
         return masked - DEBUG_TOUCH_STAMP
+    }
+
+    /**
+     * Reads [UNORDERED_DIGESTS_FILE] as strictly as [readClassDigests]; null when there is none to
+     * vouch for, or it is stamped with any commit but the map's capture commit.
+     */
+    fun readUnorderedDigests(mapDir: File): Map<String, String>? {
+        val unordered = readDigestTable(File(mapDir, UNORDERED_DIGESTS_FILE)) ?: return null
+        val commit = readCaptureStamp(mapDir) ?: return null
+        if (unordered[DEBUG_TOUCH_STAMP] != commit) return null
+        return unordered - DEBUG_TOUCH_STAMP
     }
 
     /** Reads [CONSTANTS_FILE]. Empty when absent or unreadable, which forces as it always did. */

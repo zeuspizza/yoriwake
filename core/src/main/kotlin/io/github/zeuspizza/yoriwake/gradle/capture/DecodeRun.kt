@@ -413,6 +413,10 @@ internal class DecodeRun(
                 constantFields = constantFields?.flatMap { (owner, declared) ->
                     declared.map { "$owner#${it.name}:${it.descriptor}" to it.valueDigest }
                 }?.toMap(),
+                // What each class digests to wherever its synthetic methods sit, which some weavers move between builds.
+                unorderedDigests = runCatching {
+                    (artifacts?.classDigests(Recordability::unorderedDigest) as? DigestScan.Found)?.digests
+                }.getOrNull(),
                 // What each class digests to with the values of constants left out, for stampedConstants.
                 maskedDigests = if (!stampedConstants || constantFields == null) null else runCatching {
                     val mask = Recordability.ConstantMask(constantFields)

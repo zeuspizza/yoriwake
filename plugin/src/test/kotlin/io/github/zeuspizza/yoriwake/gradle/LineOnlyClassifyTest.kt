@@ -89,11 +89,12 @@ class LineOnlyClassifyTest {
         recordedLines: Map<String, String>? = lines(captured),
         extra: List<File> = emptyList(),
         inScope: (String) -> Boolean = { true },
+        recordedUnordered: Map<String, String>? = null,
     ): InlineWidening {
         val facts = module(*now.toList().toTypedArray(), extra = extra)
         return widenForInlining(
             byPath.values.flatten().distinct(), facts, inlinableSourceChanged = false,
-            digestRule = DigestRule(recordedBytes, bytesAreFresh = true),
+            digestRule = DigestRule(recordedBytes, bytesAreFresh = true, unordered = recordedUnordered),
             recordedAnnotations = captured.mapValues { Recordability.annotationDigest(it.value).value!! },
             lineOnly = LineOnlyRule(dir, recordedLines, debugTouches, byPath, movedOutput, inScope),
         )
@@ -173,6 +174,36 @@ class LineOnlyClassifyTest {
 
         assertEquals(LineOnlyKept.CLASS_UNMATCHED, widening.kept())
         assertEquals("com.acme.Beta_Factory", widening.lines!!.kept.getValue(betaPath).detail)
+    }
+
+    /** `com.acme.Aspect` with two synthetic accessors, in the order one build or another wrote them. */
+    private fun aspect(swapped: Boolean): ByteArray {
+        val writer = ClassWriter(ClassWriter.COMPUTE_MAXS)
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, "com/acme/Aspect", null, "java/lang/Object", null)
+        val accessors = listOf("ajc\$inlineAccessMethod\$perform" to 2, "ajc\$inlineAccessFieldGet\$shouldSkip" to 3)
+        for ((name, value) in if (swapped) accessors.reversed() else accessors) {
+            val code = writer.visitMethod(Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC or Opcodes.ACC_SYNTHETIC, name, "()I", null, null)
+            code.visitCode()
+            code.visitLdcInsn(value)
+            code.visitInsn(Opcodes.IRETURN)
+            code.visitMaxs(0, 0)
+            code.visitEnd()
+        }
+        writer.visitEnd()
+        return writer.toByteArray()
+    }
+
+    @Test
+    fun `a class whose synthetic methods only moved leaves a line-only edit line-only`() {
+        val captured = mapOf("com.acme.Beta" to klass("com.acme.Beta"), "com.acme.Aspect" to aspect(swapped = false))
+        val widening = widen(
+            captured,
+            mapOf("com.acme.Beta" to klass("com.acme.Beta", line = 30), "com.acme.Aspect" to aspect(swapped = true)),
+            recordedUnordered = captured.mapValues { Recordability.unorderedDigest(it.value).value!! },
+        )
+
+        assertEquals(listOf(betaPath), widening.lines!!.paths)
+        assertEquals(emptySet(), widening.changedBytes)
     }
 
     @Test
