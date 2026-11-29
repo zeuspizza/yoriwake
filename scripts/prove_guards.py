@@ -266,6 +266,7 @@ CLASS_FILE_CEILING = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/c
 JACOCO_SWAP = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/JacocoSwap.kt"
 COORDINATE_DIFF = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/CoordinateDiff.kt"
 DEPENDENCY_RULE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/DependencyRule.kt"
+TEST_INPUTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/TestInputs.kt"
 CLASSPATH_RECORD = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ClasspathRecord.kt"
 SCHEDULE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/Schedule.kt"
 ISOLATED_PICK = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/IsolatedPick.kt"
@@ -3586,8 +3587,8 @@ MUTATIONS = [
      "",
      functional_suite, "a declined run with in-JVM parallelism keeps its token and the host's JaCoCo"),
     ("the unknown-age fallback captures on a declined run", SELECTION_WIRING,
-     '    test.doFirst {\n        if (refusedAtExecution(test)) return@doFirst\n        // Read here, where',
-     '    test.doFirst {\n        // Read here, where',
+     '    test.doFirst(YORIWAKE_ACTION) {\n        if (refusedAtExecution(test)) return@doFirst\n        // Read here, where',
+     '    test.doFirst(YORIWAKE_ACTION) {\n        // Read here, where',
      functional_suite, "a declined selecting run on a map of unknown age writes nothing"),
     # Tests named with `--tests` all run on a selecting run: selection used to drop a named
     # test the change did not reach, and the build failed on "No tests found".
@@ -3610,7 +3611,7 @@ MUTATIONS = [
      "",
      functional_suite, "a test named for this run after the build script ran runs every method under selection"),
     ("the named-tests decline reads the filter when the configuration cache stores", SELECTION_WIRING,
-     "    test.doFirst {\n"
+     "    test.doFirst(YORIWAKE_ACTION) {\n"
      "        if (declinedUnderDevelocity(test)) return@doFirst\n"
      "        val (kind, reason) = readFilterVerdict(test, fromBuildScript).namedTestsDecline() ?: return@doFirst\n",
      "    val stored = test.project.provider { readFilterVerdict(test, fromBuildScript) }\n"
@@ -6195,6 +6196,37 @@ MUTATIONS = [
      '                } ?: return Verdict.Refused(path, after, "not a version change of a shape this rule knows")',
      "                } ?: Bump(path, shape)",
      functional_suite, "a build script edit that is no version bump runs every test, flag or not"),
+    # A build file's edit is accepted by its effect only on what every record compares: the test
+    # task's actions, settings, environment and dependency outputs, the Surefire configuration, the
+    # files the build writes that tests read, and a map that holds the record at all.
+    ("a build's action on the test task is trusted", TEST_TASK_WIRING,
+     "            else -> return name",
+     "            else -> Unit",
+     functional_suite, "an action the build adds to the test task runs every test when a build file changes, and the test it breaks fails"),
+    ("what a task the test task depends on writes is not compared", TEST_TASK_WIRING,
+     "            .forEach { file -> components[TestInputs.DEPENDENCY_OUTPUT + file.relativeTo(root).invariantSeparatorsPath] = TestInputs.contentOf(file) }",
+     "            .forEach { _ -> }",
+     functional_suite, "a file a task the test task depends on writes, read by path, runs every test when the build changes it"),
+    ("a file the build writes that a test read is not compared", DEPENDENCY_RULE,
+     "        return recorded.filterValues { it }.keys.sorted()",
+     "        return emptyList()",
+     functional_suite, "a file the build writes while configuring, read by path, runs its reader when the build changes it"),
+    ("the Surefire configuration is not compared", MAVEN_RECORDING,
+     '            components["configuration"] = configuration',
+     '            components["configuration"] = ""',
+     maven_suite, "a POM edit to Surefire's configuration or a property it reads runs every test"),
+    ("the test task's own settings are not compared", TEST_TASK_WIRING,
+     '    components["setting:workingDir"] = ',
+     '    components["setting:unused"] = ',
+     functional_suite, "a build edit to the test task's settings, environment or working directory runs every test"),
+    ("the test task's environment is not compared", TEST_TASK_WIRING,
+     '        if (daemon[name] != now) components["env:$name"] = now',
+     '        if (false) components["env:$name"] = now',
+     functional_suite, "a build edit to the test task's settings, environment or working directory runs every test"),
+    ("a map without the test-input record matches", TEST_INPUTS,
+     "        val rows = EnvironmentFingerprint.readTable(File(mapDir, FILE), 2)?.associate { it[0] to it[1] }\n            ?: return Verdict.Unrecorded(UNRECORDED)",
+     "        val rows = EnvironmentFingerprint.readTable(File(mapDir, FILE), 2)?.associate { it[0] to it[1] }\n            ?: return Verdict.Matches",
+     functional_suite, "a map recorded without the test task's inputs runs every test on a build edit, and its capture records them"),
     ("a catalog version key a plugin shares is accepted", DEPENDENCY_RULE,
      "                if (pluginsUsing(text, key)) {",
      "                if (false) {",
@@ -6256,12 +6288,12 @@ MUTATIONS = [
      "            ?: emptyList()",
      dependency_suite, "a git that cannot list the build's scripts leaves a bump unaccepted"),
     ("a test that reads an accepted build file is left out", SELECTING_STEP,
-     "            .let { if (bump == null) it else it.withMovedFiles((it.movedFiles + bump.paths).distinct().sorted()) }",
+     "            .let { if (bump == null) it else it.withMovedFiles((it.movedFiles + bump.paths + bump.builtReads).distinct().sorted()) }",
      "            .let { it }",
      functional_suite, "a notation bump in a build script runs the tests that reached the moved jar or read the script"),
     ("a bump narrows without narrowDependencies", SELECTION_WIRING,
-     "    val dependencies = if (!narrowDependencies) null else {",
-     "    val dependencies = if (false) null else {",
+     "            narrowDependencies = narrowDependencies,\n            effect = {",
+     "            narrowDependencies = true,\n            effect = {",
      functional_suite, "a catalog bump runs the tests that reached the moved jar, and only with the flag"),
     ("a library jar under the root is taken for build output", CLASSPATH_RECORD,
      "                identity != null -> Entry(MODULE,",

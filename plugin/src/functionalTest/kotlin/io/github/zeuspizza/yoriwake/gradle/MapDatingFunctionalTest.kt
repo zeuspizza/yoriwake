@@ -1079,7 +1079,8 @@ class MapDatingFunctionalTest : FunctionalTestSupport() {
         val output = runner(dir, "test", "-Pyoriwake.select").build().output
 
         assertEquals(setOf("dev.sample.AlphaTest", "dev.sample.BetaTest"), ranTests(dir), output)
-        assertEquals("unmappable-paths", decisionNotes(dir)[AgentContract.FULL_RUN_KIND_NOTE], output)
+        // The filter is an input of the test task, so the edit forces under its own kind.
+        assertEquals("build-edit-inputs-changed", decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE], output)
         assertEquals(head(dir), captureStamp(dir), output)
         assertTrue(mapIds(dir).any { "AlphaTest" in it }, "the run without the filter did not record AlphaTest")
     }
@@ -1096,7 +1097,8 @@ class MapDatingFunctionalTest : FunctionalTestSupport() {
         val output = runner(dir, "test", "-Pyoriwake.select").build().output
 
         assertContains(ranTests(dir), "dev.sample.AlphaTest", output)
-        assertEquals("unmappable-paths", decisionNotes(dir)[AgentContract.FULL_RUN_KIND_NOTE], output)
+        // The filter is an input of the test task, so the edit forces under its own kind.
+        assertEquals("build-edit-inputs-changed", decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE], output)
     }
 
     @Test
@@ -1252,7 +1254,8 @@ class MapDatingFunctionalTest : FunctionalTestSupport() {
         val output = runner(dir, "test", "-Pyoriwake.select").build().output
 
         assertEquals(setOf("dev.sample.BetaTest"), ranTests(dir), output)
-        assertEquals("unmappable-paths", decisionNotes(dir)[AgentContract.FULL_RUN_KIND_NOTE], output)
+        // The filter is an input of the test task, so the edit forces under its own kind.
+        assertEquals("build-edit-inputs-changed", decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE], output)
         assertEquals(head(dir), captureStamp(dir), output)
         assertEquals(emptyList(), mapIds(dir).filter { "AlphaTest" in it }, "what the filter left out is in the map")
     }

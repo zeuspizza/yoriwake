@@ -5,6 +5,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * A sibling module's file that reaches the tested project's tests although the sibling is not on
@@ -69,7 +70,12 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
 
     private fun assertForcedAndFailed(output: String, dir: File, failed: String) {
         assertContains(output, "$failed FAILED")
-        assertEquals("unmappable-paths", decisionNotes(dir)["full-run-kind"], output)
+        // A sibling's build script is judged by what it does to the test task, which forces under its own kind.
+        val notes = decisionNotes(dir)
+        assertTrue(
+            notes["full-run-kind"] == "unmappable-paths" || notes["refusal-kind"].orEmpty().startsWith("build-edit-"),
+            "$notes\n$output",
+        )
     }
 
     /**

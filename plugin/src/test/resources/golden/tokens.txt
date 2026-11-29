@@ -102,6 +102,10 @@ plain-filter	unhooked
 plain-filter	unsupported
 refusal-kind	annotations-changed
 refusal-kind	annotations-unrecorded
+refusal-kind	build-edit-dependency-outputs
+refusal-kind	build-edit-inputs-changed
+refusal-kind	build-edit-inputs-unrecorded
+refusal-kind	build-edit-task-actions
 refusal-kind	bytes-unrecorded
 refusal-kind	change-set-stale
 refusal-kind	change-set-unreadable

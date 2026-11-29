@@ -34,6 +34,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.capture.Schedule
 import io.github.zeuspizza.yoriwake.gradle.capture.ScheduleSource
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
+import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.change.CaptureStart
 import io.github.zeuspizza.yoriwake.gradle.change.CaptureStartSource
@@ -115,7 +116,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         if (disabledOnCommandLine || !extension.enabled.getOrElse(true)) {
             names.forEach { name ->
                 project.tasks.named(name, Test::class.java).configure { test ->
-                    test.doFirst { test.logger.lifecycle("[yoriwake] ${test.path} disabled; not configured") }
+                    test.doFirst(YORIWAKE_ACTION) { test.logger.lifecycle("[yoriwake] ${test.path} disabled; not configured") }
                 }
             }
             return
@@ -272,7 +273,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             // Only the audit reads it, so the owner's `yoriwakeAudit<Task>` reports the refusal
             // instead of "task not found". It runs nothing and writes nothing.
             configured[test.name] = Configured(mapDir, scope, scopeOutcome, decode = null)
-            test.doFirst {
+            test.doFirst(YORIWAKE_ACTION) {
                 test.logger.lifecycle(
                     "[yoriwake] ${test.path} declined, ${scopeOutcome.kind.token}: ${scopeOutcome.detail}. " +
                         "Nothing is captured or selected " +
@@ -331,7 +332,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 test.systemProperty(MODE_PROPERTY, Strictness.OPTIMISTIC.token())
             } else {
                 val line = modeIgnored(runPlan)
-                test.doFirst { test.logger.lifecycle("[yoriwake] ${test.path}: $line") }
+                test.doFirst(YORIWAKE_ACTION) { test.logger.lifecycle("[yoriwake] ${test.path}: $line") }
             }
         }
         if (runPlan.observing) {
@@ -371,7 +372,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // pass for this run's output. On a selecting run too: one that runs everything dates the
         // map, and the union must describe that commit.
         val loadedDir = CoverageDecoder.loadedDir(mapDir)
-        test.doFirst {
+        test.doFirst(YORIWAKE_ACTION) {
             if (declinedUnderDevelocity(test)) return@doFirst
             loadedDir.deleteRecursively()
         }
@@ -399,14 +400,14 @@ internal class TestTaskWiring(internal val settings: Settings) {
         )
         // After it, so its action runs before the parallelism action turns the engines' switches
         // off: a selecting run compares the host's own values, which it keeps.
-        recordEnvironment(test, mapDir, selecting, environment)
+        recordEnvironment(test, mapDir, selecting, environment, dependencyOutputs(project, test))
         recordTaskFacts(test, mapDir)
         if (runPlan.declines.isEmpty()) {
             // Registered before the marker's deletion, so it runs after it and may write one.
             if (runPlan.complementing) configureComplement(project, test, mapDir, runPlan, agent, buildMemo)
             // One a declined run left when its decode never ran must not discard this capture.
             val leftAlone = declinedLeftAloneMarker(recordsDir)
-            test.doFirst { leftAlone.delete() }
+            test.doFirst(YORIWAKE_ACTION) { leftAlone.delete() }
             configureSelection(project, test, mapDir, buildMemo, runPlan, fromBuildScript, notReadByTests, pathIgnore, pathIgnoreDefaults, stampedFiles, environment,
                 projectDir, declarations.filter { it.task == test.name }, largeChange, narrowDependencies, narrowLineOnlyChanges)
         } else {
@@ -414,7 +415,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         }
         if (runPlan.notes.isNotEmpty()) {
             val notes = runPlan.notes
-            test.doFirst { notes.forEach { test.logger.lifecycle("[yoriwake] ${test.path}: $it") } }
+            test.doFirst(YORIWAKE_ACTION) { notes.forEach { test.logger.lifecycle("[yoriwake] ${test.path}: $it") } }
         }
         // After every selection action, so it runs before them; each returns on it. A declined run
         // was asked to select, so tests named on it still run as named.
@@ -424,7 +425,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // Next to last, so its action runs before every other one: the mode the test JVM and every
         // capture decision read is the one this run decided, whatever a build script set there.
         val decidedMode = Strictness.OPTIMISTIC.token().takeIf { selecting && settings.mode == Strictness.OPTIMISTIC }
-        test.doFirst {
+        test.doFirst(YORIWAKE_ACTION) {
             if (test.systemProperties[MODE_PROPERTY]?.toString() != decidedMode) {
                 // Absent is the safe rule, so a safe run's JVM gets none.
                 test.setSystemProperties(test.systemProperties - MODE_PROPERTY + listOfNotNull(decidedMode?.let { MODE_PROPERTY to it }))
@@ -495,7 +496,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         val decisions = File(recordsDir.parentFile, AgentContract.DECISIONS_FILE)
         // As does an observation, which describes the run that wrote it.
         val observation = File(recordsDir.parentFile, AgentContract.OBSERVATION_FILE)
-        test.doFirst { task ->
+        test.doFirst(YORIWAKE_ACTION) { task ->
             observation.delete()
             if (decisions.isFile && !decisions.delete()) {
                 task.logger.warn(
@@ -554,7 +555,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
      */
     private fun recordWhetherTheRunDates(test: Test, recordsDir: File, fromBuildScript: TestPatterns) {
         val marker = undatedRunMarker(recordsDir)
-        test.doFirst {
+        test.doFirst(YORIWAKE_ACTION) {
             marker.delete()
             if (declinedUnderDevelocity(test)) return@doFirst
             val reason = readFilterVerdict(test, fromBuildScript).undatedBy(test.failFast) ?: return@doFirst
@@ -589,7 +590,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         val gradleUserHome = project.gradle.gradleUserHomeDir
         val modules = File(mapDir, ClasspathRecord.MODULES_FILE)
         test.systemProperty(AgentContract.JAR_MODULES_PROPERTY, modules.absolutePath)
-        test.doFirst {
+        test.doFirst(YORIWAKE_ACTION) {
             pending.delete()
             ClasspathRecord.pending(mapDir).delete()
             ClasspathRecord.pendingDirs(mapDir).delete()
@@ -624,16 +625,28 @@ internal class TestTaskWiring(internal val settings: Settings) {
      * beside the map; see [EnvironmentFingerprint]. Only a run that captures records it, as the
      * classpath files are.
      */
-    private fun recordEnvironment(test: Test, mapDir: File, selecting: Boolean, rules: EnvironmentFingerprint.Rules) {
+    private fun recordEnvironment(
+        test: Test,
+        mapDir: File,
+        selecting: Boolean,
+        rules: EnvironmentFingerprint.Rules,
+        outputs: Provider<Set<File>>,
+    ) {
         val pending = File(mapDir, EnvironmentFingerprint.PENDING_FILE)
+        val inputsPending = File(mapDir, TestInputs.PENDING_FILE)
         val fullRunMarker = fullRunMarker(CoverageDecoder.recordsDir(mapDir))
-        test.doFirst {
+        val rootDir = test.project.rootDir
+        test.doFirst(YORIWAKE_ACTION) {
             pending.delete()
+            inputsPending.delete()
             if (declinedUnderDevelocity(test)) return@doFirst
             if (selecting && !fullRunMarker.isFile) return@doFirst
             // None recorded: the next selecting run runs everything and records one.
             runCatching { EnvironmentFingerprint.writePending(mapDir, environmentView(test), rules) }
                 .onFailure { test.logger.info("[yoriwake] ${test.path}: no environment fingerprint recorded ($it)") }
+            // None recorded: a build file's edit forces until the next capture records one.
+            runCatching { TestInputs.writePending(mapDir, testInputsView(test, rootDir, outputs.orNull), rules) }
+                .onFailure { test.logger.info("[yoriwake] ${test.path}: no test inputs recorded ($it)") }
         }
     }
 
@@ -658,7 +671,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         if (startReading != null) {
             startTree(project, mapDir, buildMemo)
         }
-        test.doFirst {
+        test.doFirst(YORIWAKE_ACTION) {
             // One left by an earlier build describes its tree; the undated one only 0.1 wrote, the
             // dated one in the map directory only 0.2.
             head.delete()
@@ -753,7 +766,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         val scopeDescription = scope.toString()
         val scopeDetail = scope.detail
 
-        test.doFirst {
+        test.doFirst(YORIWAKE_ACTION) {
             // A declined run took the map directory away on purpose, and runs nothing of ours.
             if (declinedUnderDevelocity(test)) return@doFirst
             val liveMapDir = test.systemProperties[MAP_DIR_PROPERTY]
@@ -814,7 +827,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             return
         }
         val forks = settings.isolatedCaptureForks
-        test.doFirst {
+        test.doFirst(YORIWAKE_ACTION) {
             // Emptied by a refusal: nothing is recorded, so the host's forks stand.
             if (test.systemProperties[RECORDS_DIR_PROPERTY]?.toString().isNullOrEmpty()) {
                 return@doFirst
@@ -844,12 +857,12 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // Whatever this run does, a pick an earlier run left must never run after it.
         val discard = { pending.delete(); handOff.delete() }
         if (runPlan.selecting) {
-            test.doFirst { discard() }
+            test.doFirst(YORIWAKE_ACTION) { discard() }
             return
         }
         val flag = "-P${Settings.ISOLATED_CAPTURE_BUDGET}=${IsolatedPick.describe(budget)}"
         if (settings.isolatedCapture) {
-            test.doFirst {
+            test.doFirst(YORIWAKE_ACTION) {
                 discard()
                 test.logger.lifecycle(
                     "[yoriwake] ${test.path}: $flag is ignored: -P${Settings.ISOLATED_CAPTURE} records every test class in its own JVM"
@@ -861,7 +874,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         test.outputs.doNotCacheIf("a budgeted recording picks the classes it leaves out as it executes") { true }
         val forks = settings.isolatedCaptureForks
         val companion = IsolatedCompanion.nameFor(test.name)
-        test.doFirst {
+        test.doFirst(YORIWAKE_ACTION) {
             discard()
             if (test.systemProperties[RECORDS_DIR_PROPERTY]?.toString().isNullOrEmpty()) return@doFirst
             if (!readFilterVerdict(test, fromBuildScript).definesTheTask) return@doFirst
@@ -927,7 +940,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
      * late for configuration time. Registered after [refuseInJvmParallelism] so it runs first.
      */
     private fun recordTaskFacts(test: Test, mapDir: java.io.File) {
-        test.doFirst { task ->
+        test.doFirst(YORIWAKE_ACTION) { task ->
             task as Test
             val framework = when (task.options) {
                 is org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions ->
@@ -973,7 +986,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // Resolved here, not in the action: `Task.extensions` at execution time violates the
         // configuration cache.
         val jacoco = test.extensions.findByName("jacoco") as? JacocoTaskExtension
-        test.doFirst {
+        test.doFirst(YORIWAKE_ACTION) {
             // Already declined, with the host's JaCoCo left as the host set it, or with tests named,
             // which select nothing and, unless the run observes, capture nothing.
             if (declinedUnderDevelocity(test) || (!observing && declinedForNamedTests(test, planned))) return@doFirst
@@ -1089,7 +1102,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
     private fun declineUnderDevelocity(project: Project, test: Test, mapDir: File) {
         val develocity = DevelocityDetection.provider(project, test)
         val marker = develocityRefusalMarker(CoverageDecoder.recordsDir(mapDir))
-        test.doFirst {
+        test.doFirst(YORIWAKE_ACTION) {
             val (kind, reason) = DevelocityDetection.decode(develocity.orNull) ?: run {
                 // One a declined run left when its decode never ran must not discard this capture.
                 marker.delete()
@@ -1127,7 +1140,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
      */
     private fun startSelectionRecord(project: Project, test: Test, mapDir: File, agent: File?) {
         val identity = StampIdentity.of(project, test, agent)
-        test.doFirst {
+        test.doFirst(YORIWAKE_ACTION) {
             File(mapDir, SelectionRecord.START_FILE).delete()
             if (declinedUnderDevelocity(test)) return@doFirst
             // A test JVM keeps running after the first failure, and Gradle drops what it reports then:
@@ -1161,7 +1174,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         test.classpath += project.files(agent)
         val path = test.path
         // Re-checked every run, so a cleaned cache directory gets its agent back.
-        test.doFirst { task ->
+        test.doFirst(YORIWAKE_ACTION) { task ->
             AgentJar.extractTo(agent.parentFile)
             swapLine.orNull?.let { task.logger.lifecycle("[yoriwake] $path: $it") }
         }
@@ -1186,7 +1199,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         if (narrowPlainRunners && (selecting || observing)) {
             test.inputs.property(NARROW_PLAIN_RUNNERS_PROPERTY, true)
         }
-        test.doFirst { task ->
+        test.doFirst(YORIWAKE_ACTION) { task ->
             if (declinedUnderDevelocity(task as Test)) return@doFirst
             // Every framework: only the attached agent sees what a test JVM loads and reads, which
             // is what dates the code a JVM runs once. Attached here rather than at configuration,
@@ -1419,6 +1432,160 @@ internal fun validNames(names: List<String>, property: String, owner: String): L
     EnvironmentFingerprint.invalidNames(names, property, owner)?.let { throw org.gradle.api.InvalidUserDataException(it) }
     return names.map(String::trim)
 }
+
+/** The name of every action yoriwake adds to a test task, so [untrustedAction] can tell them from the build's own. */
+internal const val YORIWAKE_ACTION = "yoriwake"
+
+/** How Gradle names an action added with `doFirst` and no name of its own, as JaCoCo's is. */
+private const val UNNAMED_DO_FIRST = "Execute doFirst {} action"
+
+/**
+ * The first action of [test] whose code no record shows, or null when there is none: anything but
+ * Gradle's own test execution, yoriwake's actions, and the one unnamed action JaCoCo adds when it is
+ * on for the task ([jacocoOn]). A build's or a plugin's action can change what the tests run with
+ * in ways no input names, and only names and counts tell actions apart.
+ */
+internal fun untrustedAction(test: Test, jacocoOn: Boolean): String? {
+    var jacoco = if (jacocoOn) 1 else 0
+    for (action in test.actions) {
+        val name = (action as? org.gradle.api.Describable)?.displayName ?: return "an action Gradle names no way"
+        when {
+            name == "Execute executeTests" || name == "Execute $YORIWAKE_ACTION" || name == "Execute ${LastLook.NAME}" -> Unit
+            name == UNNAMED_DO_FIRST && jacoco > 0 -> jacoco--
+            else -> return name
+        }
+    }
+    return null
+}
+
+/**
+ * The files the tasks [test] depends on write, those of a task any of whose outputs is on its
+ * classpath or among its test classes left out, as the task graph has them once it is ready; unset
+ * when it never becomes ready for [test] or the walk fails. A task's file a test reads by path off
+ * its classpath reaches it without any input naming it.
+ */
+internal fun dependencyOutputs(project: Project, test: Test): Provider<Set<File>> {
+    val outputs = project.objects.setProperty(File::class.java)
+    outputs.set(null as Iterable<File>?)
+    project.gradle.taskGraph.whenReady { graph ->
+        runCatching {
+            val owned = (test.classpath.files + test.testClassesDirs.files).map { it.absoluteFile.normalize() }
+            val dependencies = { task: org.gradle.api.Task ->
+                if (graph.hasTask(task)) graph.getDependencies(task) else task.taskDependencies.getDependencies(task)
+            }
+            // Through lifecycle tasks, which run nothing of their own, to the tasks that do.
+            val tasks = mutableSetOf<org.gradle.api.Task>()
+            val queue = ArrayDeque(dependencies(test))
+            while (queue.isNotEmpty()) {
+                val task = queue.removeFirst()
+                if (!tasks.add(task)) continue
+                if (task.actions.isEmpty()) queue += dependencies(task)
+            }
+            tasks.filter { it.actions.isNotEmpty() }.flatMap { task ->
+                val files = task.outputs.files.files.map { it.absoluteFile.normalize() }
+                when {
+                    files.any { file -> owned.any { file.startsWith(it) || it.startsWith(file) } } -> emptyList()
+                    // No file shows what a task with no outputs does: its inputs stand for it.
+                    files.isEmpty() -> listOf(File(NO_OUTPUTS, task.path + "@" + inputsOf(task)))
+                    else -> files
+                }
+            }.toSet()
+        }.getOrNull()?.let { outputs.set(it) }
+    }
+    return outputs
+}
+
+/** [task]'s input properties and files, by digest, identity hashes left out. */
+private fun inputsOf(task: org.gradle.api.Task): String {
+    val text = task.inputs.properties.toSortedMap().entries.joinToString("\u0000") { (name, value) ->
+        name + "=" + (if (value is Provider<*>) value.orNull else value).toString().replace(IDENTITY, "@")
+    } + "\u0000" + task.inputs.files.files.sorted().joinToString("\u0000") { it.path + "=" + TestInputs.contentOf(it) }
+    return java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+}
+
+/** The parent [dependencyOutputs] names a task with no outputs under, a path no file has. */
+private const val NO_OUTPUTS = "\u0000no-outputs"
+
+/**
+ * What [test] runs its tests with apart from its classpath and test classes, as it is about to start
+ * them; see [TestInputs]. [dependencyOutputs] are [dependencyOutputs]' files, null when unknown.
+ *
+ * Left out, as yoriwake's own: inputs and system properties named `yoriwake.*`, the JaCoCo and
+ * yoriwake agent arguments, and the relaxed empty-run checks of a selecting run. The fork settings
+ * are read before an isolated capture's own action raises them.
+ */
+internal fun testInputsView(test: Test, rootDir: File, dependencyOutputs: Set<File>?): TestInputs.View {
+    val root = rootDir.absoluteFile.normalize()
+    val components = sortedMapOf<String, String>()
+    // A task path a nested input's description names: an isolated capture runs a companion task.
+    fun text(value: Any?): String = (if (value is Provider<*>) value.orNull else value).toString().replace(test.path, "<task>")
+    components[GRADLE_VERSION] = org.gradle.util.GradleVersion.current().version
+    test.inputs.properties.forEach { (name, value) ->
+        if (name.startsWith("yoriwake.") || name in LEFT_OUT_PROPERTIES || name.startsWith("jvmArgumentProviders")) return@forEach
+        val shown = text(value)
+        // An object without content of its own: its nested properties carry what it holds.
+        if (IDENTITY.containsMatchIn(shown)) return@forEach
+        components["property:$name"] = shown
+    }
+    components["setting:workingDir"] = test.workingDir.absoluteFile.normalize().let { if (it.startsWith(root)) it.relativeTo(root).invariantSeparatorsPath else it.path }
+    components["setting:failFast"] = test.failFast.toString()
+    components["setting:includes"] = test.includes.sorted().toString()
+    components["setting:excludes"] = test.excludes.sorted().toString()
+    components["setting:framework"] = test.options.javaClass.name.removeSuffix("_Decorated")
+    components["setting:forkEvery"] = test.forkEvery.toString()
+    components["setting:maxParallelForks"] = test.maxParallelForks.toString()
+    val owned = (test.classpath.files + test.testClassesDirs.files).map { it.absoluteFile.normalize() }
+    val outside = sortedSetOf<String>()
+    test.inputs.files.files.map { it.absoluteFile.normalize() }.filter { file -> owned.none { file.startsWith(it) } }.forEach { file ->
+        if (file.startsWith(root)) {
+            components["file:" + file.relativeTo(root).invariantSeparatorsPath] = TestInputs.contentOf(file)
+        } else if (!ownAgentJar(file.name)) {
+            outside += file.path
+        }
+    }
+    components["files-outside-root"] = outside.toString()
+    val all = test.allJvmArgs
+    val arguments = JvmArgFiles.expand(all, test.workingDir).filterNot(::ownAgent)
+    components["jvm-args"] = arguments.filterNot { it.startsWith("-D") }.joinToString("\u0000")
+    // Every system property but yoriwake's, those systemPropertyIgnore leaves out of the environment
+    // fingerprint included: a build edit that changes one reaches the tests all the same.
+    components["system-properties"] = arguments.filter { it.startsWith("-D") && !it.startsWith("-Dyoriwake.") }.sorted().joinToString("\u0000")
+    val daemon = System.getenv()
+    test.environment.forEach { (name, value) ->
+        val now = value?.toString().orEmpty()
+        if (daemon[name] != now) components["env:$name"] = now
+    }
+    daemon.keys.filterNot { it in test.environment }.forEach { components["env-removed:$it"] = "-" }
+    if (dependencyOutputs == null) {
+        components[TestInputs.DEPENDENCY_OUTPUT + "?"] = "unknown"
+    } else {
+        val (inRoot, elsewhere) = dependencyOutputs.filterNot { it.startsWith(File(root, ".gradle")) }.partition { it.startsWith(root) }
+        inRoot.flatMap { file -> if (file.isDirectory) file.walk().filter(File::isFile).toList() else listOf(file) }
+            .forEach { file -> components[TestInputs.DEPENDENCY_OUTPUT + file.relativeTo(root).invariantSeparatorsPath] = TestInputs.contentOf(file) }
+        // Outside the root by path and content alike, homes replaced by the record's rules; a task
+        // with no outputs by its path alone, so a task that starts writing nothing shows.
+        val outside = elsewhere.flatMap { file -> if (file.isDirectory) file.walk().filter(File::isFile).toList() else listOf(file) }
+            .map { it.path + "=" + TestInputs.contentOf(it) }.sorted()
+        if (outside.isNotEmpty()) components[TestInputs.DEPENDENCY_OUTPUT + "outside-root"] = outside.joinToString("\u0000")
+    }
+    return TestInputs.View(components, plain = setOf(GRADLE_VERSION))
+}
+
+private const val GRADLE_VERSION = "gradle.version"
+
+/** Inputs compared through the arguments above, or that yoriwake itself sets differently on a selecting run. */
+private val LEFT_OUT_PROPERTIES = setOf("systemProperties", "jvmArgs", "failOnNoDiscoveredTests", "filter.failOnNoMatchingTests")
+
+/** `Type@1a2b3c`: a value printed by identity, which differs between two builds with nothing changed. */
+private val IDENTITY = Regex("""@[0-9a-f]{5,8}\b""")
+
+/** A `-javaagent` argument of yoriwake's own agent or of JaCoCo's, which yoriwake attaches and swaps. */
+private fun ownAgent(argument: String) =
+    argument.startsWith("-javaagent:") && ownAgentJar(File(argument.removePrefix("-javaagent:").substringBefore('=')).name)
+
+/** The jar of yoriwake's agent or of JaCoCo's, by its file name. */
+private fun ownAgentJar(name: String) =
+    name == AgentJar.RESOURCE || name == "jacocoagent.jar" || (name.startsWith("org.jacoco.agent") && name.endsWith(".jar"))
 
 /**
  * What [test] says of its test JVM before starting it; see [EnvironmentFingerprint.View]. The OS is

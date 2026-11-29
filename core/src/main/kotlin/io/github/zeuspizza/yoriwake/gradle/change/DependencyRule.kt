@@ -43,7 +43,44 @@ internal object DependencyRule {
         val ownBuildFile: (String) -> Boolean,
         /** On Maven, the reactor's POMs, which are the only build files a bump may change; see [Maven]. */
         val maven: Maven? = null,
+        /** Whether `narrowDependencies` is set: only then is a bump judged by its text, see [decide]. */
+        val narrowDependencies: Boolean = true,
+        /**
+         * How what the test task runs its tests with compares with the map's record; null when this
+         * host cannot tell, which leaves a build file to the text rule or forcing.
+         */
+        val effect: (() -> Effect)? = null,
     )
+
+    /** What a build file's edit did to the test task, apart from its classpath and class bytes. */
+    sealed interface Effect {
+        data object Same : Effect
+
+        /** [component] is what differs, named on the console, its value never shown. */
+        data class Differs(val kind: RefusalKind, val component: String) : Effect
+
+        data class Unrecorded(val reason: String) : Effect
+    }
+
+    /**
+     * [Effect] from the test task's actions and its inputs: [untrustedAction] names an action no
+     * record can show, which differs first; then a differing dependency output or another input.
+     */
+    fun effectOf(untrustedAction: String?, inputs: io.github.zeuspizza.yoriwake.gradle.capture.TestInputs.Verdict): Effect {
+        if (untrustedAction != null) return Effect.Differs(RefusalKind.BUILD_EDIT_TASK_ACTIONS, untrustedAction)
+        return when (inputs) {
+            io.github.zeuspizza.yoriwake.gradle.capture.TestInputs.Verdict.Matches -> Effect.Same
+            is io.github.zeuspizza.yoriwake.gradle.capture.TestInputs.Verdict.Unrecorded -> Effect.Unrecorded(inputs.reason)
+            is io.github.zeuspizza.yoriwake.gradle.capture.TestInputs.Verdict.Changed -> Effect.Differs(
+                if (inputs.component.startsWith(io.github.zeuspizza.yoriwake.gradle.capture.TestInputs.DEPENDENCY_OUTPUT)) {
+                    RefusalKind.BUILD_EDIT_DEPENDENCY_OUTPUTS
+                } else {
+                    RefusalKind.BUILD_EDIT_INPUTS_CHANGED
+                },
+                inputs.component,
+            )
+        }
+    }
 
     /** What a Maven build tells about its POMs, for the rules on a bumped property. */
     class Maven(
@@ -83,10 +120,100 @@ internal object DependencyRule {
             val directories: List<String>,
             /** The classpath-files rows that belong to a moved module's jar, old or new. */
             val discount: (String) -> Boolean,
+            /** Whether the edit was judged by its effect on the test task rather than by its text. */
+            val byEffect: Boolean = false,
+            /**
+             * Files beneath the root a test read that git does not track and no classpath entry holds,
+             * as a build writes them: an accepted edit may have changed them, so their readers run.
+             */
+            val builtReads: List<String> = emptyList(),
         ) : Verdict
     }
 
+    /**
+     * The edit by its [Context.effect] when the host can tell it, and otherwise, with
+     * `narrowDependencies`, by its text; without either, a changed build file stays a path coverage
+     * cannot see.
+     */
     fun decide(inputs: Inputs): Verdict {
+        inputs.context.effect?.let { effect -> byEffect(inputs, effect)?.let { return it } }
+        if (!inputs.context.narrowDependencies) return Verdict.NotApplicable
+        return byText(inputs)
+    }
+
+    /**
+     * Whether [path] is a build file an edit to which is judged by its effect: a module's own build
+     * script, the root's settings script, `gradle.properties` and version catalog, or a reactor POM.
+     * The wrapper, `buildSrc`, an included build and `.mvn` keep forcing: their code runs in the
+     * build itself, where no record of the test task sees it.
+     */
+    private fun judgedByEffect(path: String, context: Context): Boolean {
+        if (context.maven != null) return runCatching { context.ownBuildFile(path) }.getOrDefault(false)
+        return path in ROOT_BUILD_FILES || ROOT_CATALOG.matches(path) || runCatching { context.ownBuildFile(path) }.getOrDefault(false)
+    }
+
+    private val ROOT_BUILD_FILES = setOf("settings.gradle", "settings.gradle.kts", "gradle.properties")
+    private val ROOT_CATALOG = Regex("""gradle/[^/]+\.versions\.toml""")
+
+    /**
+     * Accepts the changed build files [judgedByEffect] names when the test task runs its tests with
+     * what the map recorded; the classpath record then says which modules moved, as for a bump. Null
+     * hands an unrecorded effect to the text rule when `narrowDependencies` is set.
+     */
+    private fun byEffect(inputs: Inputs, effect: () -> Effect): Verdict? {
+        val candidates = inputs.paths.filter { judgedByEffect(it, inputs.context) }
+        if (candidates.isEmpty()) return Verdict.NotApplicable
+        val named = candidates.joinToString()
+        when (val judged = runCatching(effect).getOrElse { Effect.Unrecorded("what the test task runs its tests with could not be read ($it)") }) {
+            is Effect.Unrecorded -> return if (inputs.context.narrowDependencies) null else Verdict.Forced(
+                RefusalKind.BUILD_EDIT_INPUTS_UNRECORDED, "$named changed, and ${judged.reason}",
+            )
+            is Effect.Differs -> return Verdict.Forced(
+                judged.kind,
+                when (judged.kind) {
+                    RefusalKind.BUILD_EDIT_TASK_ACTIONS ->
+                        "$named changed, and the test task runs an action of the build's or a plugin's (${judged.component}), whose code no record shows"
+                    RefusalKind.BUILD_EDIT_DEPENDENCY_OUTPUTS ->
+                        "$named changed, and what a task the test task depends on wrote off its classpath differs from the map's record (${judged.component})"
+                    else -> "$named changed, and what the test task runs its tests with differs from the map's record (${judged.component})"
+                },
+            )
+            Effect.Same -> Unit
+        }
+        val recorded = ClasspathRecord.readMap(inputs.mapDir)
+            ?: return Verdict.Forced(
+                RefusalKind.CLASSPATH_UNRECORDED,
+                "$named leave the test task's inputs as recorded, but the map records no resolved classpath to compare against; " +
+                    "a map recorded before it did looks like this, and the next capture records one",
+            )
+        val current = runCatching { inputs.context.current() }.getOrNull()
+            ?: return Verdict.Forced(
+                RefusalKind.CLASSPATH_UNRECORDED,
+                "$named leave the test task's inputs as recorded, but this task's resolved classpath could not be read",
+            )
+        val compared = compare(inputs, candidates, recorded, current)
+        val accepted = compared as? Verdict.Accepted ?: return compared
+        val reads = builtReads(inputs)
+            ?: return Verdict.Forced(
+                RefusalKind.BUILD_EDIT_INPUTS_UNRECORDED,
+                "$named leave the test task's inputs as recorded, but the map does not record which files every test JVM read, " +
+                    "so a file the build writes for a test to read cannot be ruled out",
+            )
+        return accepted.copy(byEffect = true, builtReads = reads)
+    }
+
+    /**
+     * The files beneath the root a test read at capture that git did not track and no classpath
+     * entry held, whose content differs now, sorted; null when some test JVM's reads were not
+     * recorded or the capture could not tell which files those were.
+     */
+    private fun builtReads(inputs: Inputs): List<String>? {
+        if (!PathIgnore.recordsEveryJvm(inputs.mapDir)) return null
+        val recorded = io.github.zeuspizza.yoriwake.gradle.capture.TestInputs.builtReads(inputs.mapDir, inputs.rootDir) ?: return null
+        return recorded.filterValues { it }.keys.sorted()
+    }
+
+    private fun byText(inputs: Inputs): Verdict {
         val maven = inputs.context.maven != null
         val listed = if (maven) emptyList() else includedBuilds(inputs.git)
         // Unlisted, every build script counts as this build's: an included build's then stays a

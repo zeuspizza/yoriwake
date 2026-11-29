@@ -11,9 +11,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * With `narrowDependencies`, a commit that only bumps library versions runs the tests whose JVM
- * reached the moved jars; without it, and for anything a bump can do that nothing recorded bounds,
- * every test runs. The libraries come from a file repository inside the build's root, where Gradle
+ * With `narrowDependencies` and a map that records no test inputs, a commit that only bumps library
+ * versions runs the tests whose JVM reached the moved jars; without it, and for anything a bump can
+ * do that nothing recorded bounds, every test runs. The libraries come from a file repository inside the build's root, where Gradle
  * uses their jars in place, so they lie under the root and must still count as libraries.
  */
 class DependencyBumpFunctionalTest : FunctionalTestSupport() {
@@ -103,8 +103,11 @@ class DependencyBumpFunctionalTest : FunctionalTestSupport() {
         "java.util.Collections.list(getClass().getClassLoader().getResources(\"META-INF/services/dev.Spi\"));",
     )
 
-    /** The fixture committed and captured in isolation, one JVM per test class. */
-    private fun captured(dir: File, extra: String = "", vararg tests: Pair<String, String>) {
+    /**
+     * The fixture committed and captured in isolation, one JVM per test class, its record of the test
+     * task's inputs then removed: a bump is judged by its text only where the map has no such record.
+     */
+    private fun captured(dir: File, extra: String = "", vararg tests: Pair<String, String>, keepRecord: Boolean = false) {
         libraries(dir)
         build(
             dir, "build.gradle.kts" to buildScript(extra), "gradle/libs.versions.toml" to catalog(),
@@ -112,6 +115,11 @@ class DependencyBumpFunctionalTest : FunctionalTestSupport() {
         )
         committed(dir)
         runner(dir, "test", "-Pyoriwake.isolatedCapture").build()
+        if (keepRecord) return
+        File(dir, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory).let { mapDir ->
+            File(mapDir, "test-inputs.tsv").delete()
+            File(mapDir, "test-inputs-blocks.tsv").delete()
+        }
     }
 
     private fun select(dir: File, vararg args: String): String {
@@ -137,6 +145,17 @@ class DependencyBumpFunctionalTest : FunctionalTestSupport() {
 
         assertEquals(all, ranTests(dir), withoutFlag)
         assertContains(withoutFlag, "1 paths coverage cannot see")
+    }
+
+    @Test
+    fun `a catalog bump under a map that records the test task's inputs runs the tests that reached the moved jar, flag or not`(@TempDir dir: File) {
+        captured(dir, keepRecord = true)
+        bump(dir, catalog(json = "1.1"))
+
+        val output = select(dir)
+
+        assertEquals(setOf("dev.sample.JsonTest"), ranTests(dir), output)
+        assertContains(output, "leave what the test task runs its tests with as the map recorded it")
     }
 
     @Test

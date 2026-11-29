@@ -27,6 +27,7 @@ import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin.Companion.noBaseFound
 import io.github.zeuspizza.yoriwake.gradle.capture.CaptureDecision
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
+import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
 import io.github.zeuspizza.yoriwake.gradle.capture.MapAge
 import io.github.zeuspizza.yoriwake.gradle.capture.MapProvenance
 import io.github.zeuspizza.yoriwake.gradle.capture.MapProvenanceSource
@@ -179,7 +180,7 @@ internal fun TestTaskWiring.configureSelection(
             refuse(test, RefusalKind.NO_CHANGE_SET, settled.reason)
             val refusalJacoco = test.extensions.findByName("jacoco") as? JacocoTaskExtension
             val against = settled.against
-            test.doFirst {
+            test.doFirst(YORIWAKE_ACTION) {
                 if (refusedAtExecution(test)) return@doFirst
                 SelectingStep.withoutChangeSet(GradleSelectingHost(test, refusalJacoco, mapDir), mapDir, observing, against)
             }
@@ -239,12 +240,15 @@ internal fun TestTaskWiring.configureSelection(
     // Re-derived at execution, when the classpath is resolvable. Every doFirst runs before the
     // test JVM launches, so these properties are ones the JVM starts with.
     val declared = declarations.map { it.resolved to it.glob }
-    val dependencies = if (!narrowDependencies) null else {
+    // Only when a build file changed or narrowDependencies asks: the classpath's identities resolve
+    // when the configuration cache stores its entry.
+    val dependencies = if (!narrowDependencies && paths.none(::buildFileName)) null else {
         val identities = moduleIdentities(project)
         val configurations = classpathConfigurations(project)
         val classpath = test.classpath
         val buildDirs = classpathFacts.buildDirs.values.toList()
         val homes = classpathFacts.dependencyHomes
+        val outputs = dependencyOutputs(project, test)
         DependencyRule.Context(
             git = ChangeDetection.directRunner(rootDir),
             raw = { ChangeDetection.rawGit(rootDir, it) },
@@ -252,9 +256,21 @@ internal fun TestTaskWiring.configureSelection(
             jvmArguments = { test.allJvmArgs + test.systemProperties.values.map { it.toString() } },
             configurations = { configurations.get() },
             ownBuildFile = moduleScript(classpathFacts.moduleDirs.keys),
+            narrowDependencies = narrowDependencies,
+            effect = {
+                val written = outputs.orNull
+                if (written == null) {
+                    DependencyRule.Effect.Unrecorded("the files the tasks the test task depends on write could not be told")
+                } else {
+                    DependencyRule.effectOf(
+                        untrustedAction(test, jacoco?.isEnabled == true),
+                        TestInputs.check(mapDir, testInputsView(test, rootDir, written), environment),
+                    )
+                }
+            },
         )
     }
-    test.doFirst {
+    test.doFirst(YORIWAKE_ACTION) {
         // Decided by a check below, which runs before this action and captures.
         if (refusedAtExecution(test)) {
             return@doFirst
@@ -310,7 +326,7 @@ private fun refuseAndRecord(
 ) {
     refuse(test, kind, reason)
     val refusalJacoco = test.extensions.findByName("jacoco") as? JacocoTaskExtension
-    test.doFirst {
+    test.doFirst(YORIWAKE_ACTION) {
         if (refusedAtExecution(test)) return@doFirst
         // Read here, where `--fail-fast` and the filter are final: a run that cannot date the
         // map must not promise that its capture clears the refusal.
@@ -359,7 +375,7 @@ internal fun TestTaskWiring.declineSelection(test: Test, mapDir: File, runPlan: 
     if (runPlan.observing) {
         val reasons = runPlan.declines.joinToString("; ") { it.reason }
         val leftAlone = declinedLeftAloneMarker(CoverageDecoder.recordsDir(mapDir))
-        test.doFirst {
+        test.doFirst(YORIWAKE_ACTION) {
             // One a declined run left when its decode never ran must not discard this capture.
             leftAlone.delete()
             if (declinedUnderDevelocity(test) || declinedForNamedTests(test, first.kind)) return@doFirst
@@ -376,7 +392,7 @@ internal fun TestTaskWiring.declineSelection(test: Test, mapDir: File, runPlan: 
     val reasons = runPlan.declines.map { it.reason }
     val isolatedCapture = settings.isolatedCapture
     val leftAlone = declinedLeftAloneMarker(CoverageDecoder.recordsDir(mapDir))
-    test.doFirst {
+    test.doFirst(YORIWAKE_ACTION) {
         leftAlone.delete()
         if (declinedUnderDevelocity(test)) return@doFirst
         if (declinedForNamedTests(test, first.kind)) {
@@ -449,7 +465,7 @@ internal fun TestTaskWiring.configureComplement(
     if (unusable != null) {
         val (kind, reason) = unusable
         refuse(test, kind, reason)
-        test.doFirst {
+        test.doFirst(YORIWAKE_ACTION) {
             copy.delete()
             if (declinedUnderDevelocity(test) || namedTestsLeftAlone(test, leftAlone)) return@doFirst
             test.logger.lifecycle("[yoriwake] ${test.path}: $reason, so every test runs and the map is recorded.")
@@ -471,7 +487,7 @@ internal fun TestTaskWiring.configureComplement(
     val buildDirs = projectFacts(project, buildMemo).buildDirs.values.toList()
     val gradleUserHome = project.gradle.gradleUserHomeDir
     val lastLook = LastLook.handOver(mapDir)
-    test.doFirst {
+    test.doFirst(YORIWAKE_ACTION) {
         copy.delete()
         runCatching { lastLook.delete() }
         if (declinedUnderDevelocity(test) || namedTestsLeftAlone(test, leftAlone) || refusedAtExecution(test)) return@doFirst
@@ -564,7 +580,7 @@ internal fun TestTaskWiring.declineNamedTests(
     // Held from configuration time: a task action may not reach Task.extensions under the
     // configuration cache.
     val jacoco = test.extensions.findByName("jacoco") as? JacocoTaskExtension
-    test.doFirst {
+    test.doFirst(YORIWAKE_ACTION) {
         if (declinedUnderDevelocity(test)) return@doFirst
         val (kind, reason) = readFilterVerdict(test, fromBuildScript).namedTestsDecline() ?: return@doFirst
         test.logger.lifecycle(
@@ -631,7 +647,7 @@ private fun TestTaskWiring.refuseAnUnverifiedMap(
         listed?.let { digest -> it.parameters.listed.set(digest) }
     }
     test.inputs.property("yoriwake.mapProvenance", provenance)
-    test.doFirst {
+    test.doFirst(YORIWAKE_ACTION) {
         // A declined run leaves the map exactly as it was: no check, no clear.
         if (refusedAtExecution(test)) return@doFirst
         val (kind, reason) = MapProvenance.verify(mapDir, listed).refusal ?: return@doFirst
@@ -667,7 +683,7 @@ private fun TestTaskWiring.refuseAChangedEnvironment(
     changeSetFile: File,
     observing: Boolean,
 ) {
-    test.doFirst {
+    test.doFirst(YORIWAKE_ACTION) {
         if (refusedAtExecution(test)) return@doFirst
         SelectingStep.refuseAChangedEnvironment(
             GradleSelectingHost(test, jacoco, mapDir), mapDir, environmentView(test), rules, changeSetFile, observing,
@@ -704,7 +720,7 @@ private fun TestTaskWiring.refuseAStaleChangeSet(
     val configuredTracked = listOfNotNull(against, stamp)
         .map { ChangeDetection.trackedPaths(project.providers, rootDir, it, buildMemo) }
         .takeUnless { null in it }?.flatMap { it.orEmpty() }
-    test.doFirst {
+    test.doFirst(YORIWAKE_ACTION) {
         // A provenance refusal already runs everything over a cleared map, which has no drift to compare.
         if (refusedAtExecution(test)) {
             return@doFirst
@@ -810,6 +826,11 @@ internal fun extraTaskInputs(rootDir: File, inputs: Set<File>, owned: Set<File>)
         .filter { file -> file.startsWith(root) && ownedDirs.none { file.startsWith(it) } }
         .map { it.relativeTo(root).invariantSeparatorsPath }
         .sorted()
+}
+
+/** Whether [path] names a file a build reads as its own build logic, which a changed one may be judged by its effect. */
+private fun buildFileName(path: String): Boolean = path.substringAfterLast('/').let { name ->
+    name.endsWith(".gradle") || name.endsWith(".gradle.kts") || name.endsWith(".versions.toml") || name == "gradle.properties"
 }
 
 /**

@@ -1724,12 +1724,51 @@ What it does not show:
 - A task off the JUnit Platform never asks the filter: its outcome is `not-decided`, and its tests
   are counted in `testsWithoutVerdict`.
 
+## Build file edits
+
+A changed build file is judged by what it does to the test task. Every capture records what the
+test task runs its tests with apart from its classpath and its test classes: on Gradle, the Gradle
+version, the task's input properties, its working directory, `failFast`, include and exclude
+patterns and test framework, its JVM arguments other than system properties, the files it declares
+as inputs, its environment where it differs from the daemon's, and what the tasks it depends on
+write off its classpath; on Maven, the Maven and Surefire or Failsafe versions, the execution's
+configuration as the POM sets it, the properties Surefire reads by name and the resolved `argLine`.
+Values are kept as digests salted per map. System properties, the JDK and the listed variables are
+the [environment fingerprint](#the-environment-fingerprint)'s. Left out, as yoriwake's
+own: its properties and agent, JaCoCo's agent options, a selecting run's relaxed empty-run checks,
+and `forkEvery` and `maxParallelForks`, which an isolated capture sets.
+
+A selecting run whose changed paths include a module's own build script, the root's settings
+script, `gradle.properties` or version catalog under `gradle/`, or a reactor POM compares that
+record with its own, flag or not. When they match, those files leave the change set and the
+classpath and the class bytes decide what runs, as for an accepted
+[dependency bump](#dependency-bumps): a library new to the classpath still runs every test, moved
+libraries run the tests that reached them, and changed classes run the tests that loaded them.
+Each test that ran at or after its JVM first read an accepted file, or a file the build wrote beneath
+the root (one git does not track and no classpath entry holds) whose content changed since the
+capture, runs too. The console names the accepted files.
+
+Otherwise every test runs, naming why:
+
+- A component differs (`build-edit-inputs-changed`); the console names it, never its value.
+- The test task runs an action of the build's or a plugin's, whose code no record shows
+  (`build-edit-task-actions`): anything but Gradle's own test execution, yoriwake's actions and the
+  one action JaCoCo adds.
+- What a task the test task depends on wrote off its classpath differs
+  (`build-edit-dependency-outputs`).
+- The map records no such record, or some test JVM's file reads were not recorded
+  (`build-edit-inputs-unrecorded`), as a map recorded before this release; the next capture
+  records them. With `narrowDependencies`, such a map judges a bump by its text instead.
+
+The wrapper, `buildSrc`, an included build's files and anything under `.mvn` stay paths coverage
+cannot see (`unmappable-paths`): their code runs in the build itself.
+
 ## Dependency bumps
 
-A changed build script or version catalog is a path coverage cannot see, so a commit that only
-bumps library versions runs every test. With `narrowDependencies = true` in the extension (or
-`-Pyoriwake.narrowDependencies` for one invocation), a selecting run narrows it instead: it runs
-the tests whose JVM reached a jar the bump moved. Off by default.
+With `narrowDependencies = true` in the extension (or `-Pyoriwake.narrowDependencies` for one
+invocation), a selecting run whose map holds no record of the test task's inputs (see
+[Build file edits](#build-file-edits)) judges a build file by its text instead: it runs the tests
+whose JVM reached a jar the bump moved. Off by default.
 
 A changed build file is accepted when every line it changes is one of these, identical to the line
 it replaces but for one version literal:

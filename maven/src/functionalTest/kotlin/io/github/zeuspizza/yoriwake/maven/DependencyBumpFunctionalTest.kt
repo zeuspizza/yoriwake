@@ -90,6 +90,11 @@ class DependencyBumpFunctionalTest {
         git(project, "add", ".")
         git(project, "commit", "-q", "-m", "demo with a library")
         FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.isolatedCapture").succeeded()
+        // A bump is judged by its text only where the map records no test inputs.
+        File(project, ".yoriwake/yoriwake").listFiles().orEmpty().filter { it.name.startsWith("dev.demo-lib-") }.forEach { mapDir ->
+            File(mapDir, "test-inputs.tsv").delete()
+            File(mapDir, "test-inputs-blocks.tsv").delete()
+        }
     }
 
     private fun select(project: File, vararg arguments: String) =

@@ -15,6 +15,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import io.github.zeuspizza.yoriwake.gradle.RunPlan
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
+import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.change.DependencyRule
@@ -172,6 +173,8 @@ internal class Recording(
         val parallelMarker = parallelRefusalMarker(CoverageDecoder.recordsDir(mapDir))
         parallelMarker.delete()
         val configuration = execution.configuration ?: Xpp3Dom("configuration")
+        // As the POM set it, before any edit below: a selecting run compares it with the capture's.
+        val pomConfiguration = ForkEnvironment.canonical(configuration) { value -> fork.resolved(project, value) ?: value }
         // Nothing runs, so nothing of the last run's is cleared and the map is not touched.
         if (skipsTests(project, execution, configuration)) return
         val classpath = runCatching { project.testClasspathElements.map(::File) }.getOrDefault(emptyList())
@@ -262,9 +265,16 @@ internal class Recording(
         val undated = undatedBy(project, execution, configuration)
         val unionFilter = unionFilterOf(configuration, { resolved(project, it) }, { Declines.property(project, session, it) })
         val hostArguments = arguments(resolved(project, host).orEmpty())
+        val inputs = File(mapDir, TestInputs.PENDING_FILE).let { pending ->
+            pending.delete()
+            runCatching { fork.testInputs(project, ForkEnvironment.Execution(execution.artifactId == FAILSAFE, execution.version, execution.artifactId), pomConfiguration, hostArguments) }
+                .onFailure { log.debug("[yoriwake] ${project.artifactId}: no test inputs recorded ($it)") }.getOrNull()
+                ?.also { view -> environment?.let { (_, rules) -> runCatching { TestInputs.writePending(mapDir, view, rules) } } }
+        }
         val identities = moduleIdentities(project)
         recordClasspath(project, mapDir, classpath, identities, properties)
-        val dependencies = if (!Settings.narrowDependenciesOf(project, session)) null else DependencyRule.Context(
+        val narrowDependencies = Settings.narrowDependenciesOf(project, session)
+        val dependencies = DependencyRule.Context(
             git = selection.git,
             raw = { ChangeDetection.rawGit(root, it) },
             current = { ClasspathRecord.of(classpath, identities, session.allProjects.map { it.build.directory }, root, dependencyHomes(session)) },
@@ -280,6 +290,12 @@ internal class Recording(
                     }
                 },
             ),
+            narrowDependencies = narrowDependencies,
+            effect = {
+                val rules = environment?.second
+                if (inputs == null || rules == null) DependencyRule.Effect.Unrecorded("what the test execution runs its tests with could not be read")
+                else DependencyRule.effectOf(null, TestInputs.check(mapDir, inputs, rules))
+            },
         )
         val kind = selection.apply(
             name, mapDir, project.basedir.relativeTo(root).invariantSeparatorsPath, view(project, execution, classpath, configuration),
@@ -753,8 +769,29 @@ internal class Recording(
      */
     class ForkEnvironment(private val session: MavenSession, private val root: File) {
 
-        /** What the reading needs of an execution: whether Failsafe runs it, and at which version. */
-        class Execution(val failsafe: Boolean, val version: String?)
+        /** What the reading needs of an execution: whether Failsafe runs it, at which version, and the plugin's name. */
+        class Execution(val failsafe: Boolean, val version: String?, val plugin: String? = null)
+
+        /**
+         * What the execution runs its tests with apart from its classpath and test classes; see
+         * [TestInputs]. [configuration] is [canonical] of the execution's configuration as the POM
+         * set it; [hostArguments] its argLine resolved. Left out: yoriwake's own properties and agent,
+         * and the options of JaCoCo's agent, which yoriwake shapes; its jar stays, which names its version.
+         */
+        fun testInputs(project: MavenProject, execution: Execution, configuration: String, hostArguments: List<String>): TestInputs.View {
+            val components = sortedMapOf<String, String>()
+            components[MAVEN_VERSION] = session.systemProperties.getProperty("maven.version")
+                ?: MavenSession::class.java.`package`?.implementationVersion ?: "unknown"
+            components[PLUGIN_VERSION] = "${execution.plugin}:${execution.version}"
+            components["configuration"] = configuration
+            (project.properties.stringPropertyNames() + session.userProperties.stringPropertyNames())
+                .filter { name -> !name.startsWith("yoriwake.") && SUREFIRE_PROPERTY.matches(name) }
+                .forEach { name -> components["property:$name"] = Declines.property(project, session, name).orEmpty() }
+            components["arg-line"] = hostArguments.filterNot { YORIWAKE_AGENT.containsMatchIn(it) }
+                .map { argument -> if (JACOCO_AGENT.containsMatchIn(argument)) argument.substringBefore('=') else argument }
+                .joinToString("\u0000")
+            return TestInputs.View(components, plain = setOf(MAVEN_VERSION, PLUGIN_VERSION))
+        }
 
         /**
          * The argLine [configuration] gives the fork, as the POM set it. The host's JaCoCo hands its
@@ -819,9 +856,41 @@ internal class Recording(
 
         fun resolved(project: MavenProject, value: String?): String? =
             resolveExpressions(value) { Declines.property(project, session, it) }
+
+        companion object {
+            /**
+             * [node] as text: element and attribute order kept, each value's `${'$'}{...}` expressions
+             * [resolve]d, as a property the POM sets reaches the fork through them, and its whitespace
+             * collapsed. `argLine` is left out: it is compared resolved, its JaCoCo agent's options
+             * left out, as yoriwake shapes them.
+             */
+            fun canonical(node: Xpp3Dom, resolve: (String) -> String): String = buildString {
+                if (node.name == "argLine") return@buildString
+                append('<').append(node.name)
+                node.attributeNames.forEach { append(' ').append(it).append("=\"").append(resolve(node.getAttribute(it))).append('"') }
+                append('>')
+                if (node.childCount == 0) append(node.value?.let(resolve)?.trim()?.replace(Regex("\\s+"), " ").orEmpty())
+                node.children.forEach { append(canonical(it, resolve)) }
+                append("</").append(node.name).append('>')
+            }
+        }
     }
 
     companion object {
+
+        private const val MAVEN_VERSION = "maven.version"
+        private val YORIWAKE_AGENT = Regex("""^-javaagent:\S*yoriwake-agent[^/\\]*\.jar""")
+        private val JACOCO_AGENT = Regex("""^-javaagent:("[^"]*|\S*)(jacocoagent|org\.jacoco\.agent)[^/\\]*\.jar""")
+        private const val PLUGIN_VERSION = "plugin.version"
+
+        /**
+         * The properties Surefire and Failsafe read by name where the configuration sets no value;
+         * `argLine` is compared resolved, its JaCoCo agent's options left out.
+         */
+        private val SUREFIRE_PROPERTY = Regex(
+            """forkCount|reuseForks|groups|excludedGroups|skipTests|skipITs|test|it\.test|""" +
+                """(?:surefire|failsafe|junit\.jupiter|junitplatform|maven\.test)\..+"""
+        )
 
         /** [UnionTrust.filterOf] for a Surefire or Failsafe [configuration]. */
         fun unionFilterOf(configuration: Xpp3Dom?, resolve: (String?) -> String?, property: (String) -> String?): String? {

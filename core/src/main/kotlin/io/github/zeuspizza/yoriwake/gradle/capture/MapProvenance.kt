@@ -27,6 +27,8 @@ internal object MapProvenance {
         AgentContract.ENVIRONMENT_FILE,
         AgentContract.ENVIRONMENT_FINGERPRINTS_FILE,
         EnvironmentFingerprint.SALT_FILE,
+        TestInputs.FILE,
+        TestInputs.BLOCKS_FILE,
         AgentContract.SCOPE_FILE,
         AgentContract.EFFECTIVE_SCOPE_FILE,
         AgentContract.LOADED_FILE,

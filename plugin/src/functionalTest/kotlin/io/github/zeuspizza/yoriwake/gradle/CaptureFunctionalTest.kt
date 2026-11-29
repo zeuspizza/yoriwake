@@ -576,7 +576,7 @@ class CaptureFunctionalTest : FunctionalTestSupport() {
         File(dir, "build/test-results").deleteRecursively()
 
         // A path no source root claims, so it forces.
-        File(dir, "build.gradle.kts").appendText("\n// coverage cannot see a build script\n")
+        File(dir, "config.yaml").writeText("coverage cannot see this file\n")
         git(dir, "add", ".")
         git(dir, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-m", "build tweak")
 

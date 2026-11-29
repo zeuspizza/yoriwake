@@ -237,6 +237,31 @@ internal enum class RefusalKind(val token: String, val requested: Boolean = fals
      * recorded before it did. A capture fixes this.
      */
     CLASSPATH_UNRECORDED("classpath-unrecorded"),
+
+    /**
+     * A build file changed, and what the test task runs its tests with (its settings, JVM arguments,
+     * environment or the files it takes in) differs from the map's record: the edit reaches the tests
+     * another way than the classpath and the class bytes.
+     */
+    BUILD_EDIT_INPUTS_CHANGED("build-edit-inputs-changed"),
+
+    /**
+     * A build file changed, and the map records nothing of what the test task ran its tests with, or
+     * some test JVM's file reads, as a map recorded before they were. A capture fixes this.
+     */
+    BUILD_EDIT_INPUTS_UNRECORDED("build-edit-inputs-unrecorded"),
+
+    /**
+     * A build file changed, and the test task runs an action of the build's or of a plugin's, whose
+     * code no record shows.
+     */
+    BUILD_EDIT_TASK_ACTIONS("build-edit-task-actions"),
+
+    /**
+     * A build file changed, and what a task the test task depends on wrote off its classpath
+     * differs from the map's record.
+     */
+    BUILD_EDIT_DEPENDENCY_OUTPUTS("build-edit-dependency-outputs"),
     ;
 
     companion object {

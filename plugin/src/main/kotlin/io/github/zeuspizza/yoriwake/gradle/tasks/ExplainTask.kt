@@ -49,6 +49,10 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import io.github.zeuspizza.yoriwake.gradle.wiring.TestPatterns
 import io.github.zeuspizza.yoriwake.gradle.wiring.buildLogicDirs
 import io.github.zeuspizza.yoriwake.gradle.wiring.includedBuildDirs
+import io.github.zeuspizza.yoriwake.gradle.wiring.dependencyOutputs
+import io.github.zeuspizza.yoriwake.gradle.wiring.testInputsView
+import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedAction
+import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
 import io.github.zeuspizza.yoriwake.gradle.wiring.checkEnvironment
 import io.github.zeuspizza.yoriwake.gradle.wiring.environmentRefusal
 import io.github.zeuspizza.yoriwake.gradle.wiring.environmentView
@@ -250,6 +254,10 @@ internal abstract class ExplainTask : DefaultTask() {
         val identities: org.gradle.api.provider.Provider<Map<File, String>>,
         val configurations: org.gradle.api.provider.Provider<Set<String>>,
         val jvmArguments: org.gradle.api.provider.Provider<List<String>>,
+        /** Whether `narrowDependencies` is set. */
+        val narrowDependencies: Boolean = true,
+        /** What the test task runs its tests with, and its first action no record shows, read as the entry is stored. */
+        val testInputs: org.gradle.api.provider.Provider<Pair<TestInputs.View, String>>? = null,
     )
 
     /** Each glob the build declares every test of this task depends on: resolved, and as written. */
@@ -492,6 +500,13 @@ internal abstract class ExplainTask : DefaultTask() {
                     jvmArguments = { held.jvmArguments.get() },
                     configurations = { held.configurations.get() },
                     ownBuildFile = moduleScript(facts.moduleDirs.keys),
+                    narrowDependencies = held.narrowDependencies,
+                    effect = {
+                        val read = held.testInputs?.orNull
+                        val rules = environment
+                        if (read == null || rules == null) DependencyRule.Effect.Unrecorded("what the test task runs its tests with could not be read")
+                        else DependencyRule.effectOf(read.second.ifEmpty { null }, TestInputs.check(copy, read.first, rules))
+                    },
                 )
             }
             val step = SelectingStep.run(
@@ -713,13 +728,20 @@ internal abstract class ExplainTask : DefaultTask() {
                 // resolution.
                 val facts = classpathFacts(project, test, changedPaths = null)
                 task.facts = facts
-                if (narrowDependencies) {
-                    task.dependencies = DependencyFacts(
-                        moduleIdentities(project),
-                        classpathConfigurations(project),
-                        project.provider { test.allJvmArgs + test.systemProperties.values.map { it.toString() } },
-                    )
-                }
+                val outputs = dependencyOutputs(project, test)
+                val rootDir = project.rootDir
+                task.dependencies = DependencyFacts(
+                    moduleIdentities(project),
+                    classpathConfigurations(project),
+                    project.provider { test.allJvmArgs + test.systemProperties.values.map { it.toString() } },
+                    narrowDependencies,
+                    project.provider {
+                        val jacoco = test.extensions.findByName("jacoco") as? org.gradle.testing.jacoco.plugins.JacocoTaskExtension
+                        val written = outputs.orNull
+                        if (written == null) null
+                        else testInputsView(test, rootDir, written) to untrustedAction(test, jacoco?.isEnabled == true).orEmpty()
+                    },
+                )
                 // What the test task compiles, so a changed source is read as the run will read
                 // it: stale class files would hide a changed constant and predict a narrower run.
                 task.dependsOn(facts.classpath, facts.testOutputs)

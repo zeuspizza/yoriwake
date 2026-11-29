@@ -242,13 +242,17 @@ internal object EnvironmentFingerprint {
 
     /** Writes [view]'s fingerprint for the decode to fold in, creating the map's salt if it has none. */
     fun writePending(mapDir: File, view: View, rules: Rules) {
+        val components = compute(view, saltOf(mapDir), rules).components
+        writeAtomically(File(mapDir, PENDING_FILE), components.entries.joinToString("") { Tsv.join(it.key, it.value) + "\n" })
+    }
+
+    /** The map's salt, created when it has none. */
+    fun saltOf(mapDir: File): ByteArray {
         mapDir.mkdirs()
-        val salt = readSalt(mapDir) ?: ByteArray(32).also { bytes ->
+        return readSalt(mapDir) ?: ByteArray(32).also { bytes ->
             SecureRandom().nextBytes(bytes)
             writeAtomically(File(mapDir, SALT_FILE), hex(bytes) + "\n")
         }
-        val components = compute(view, salt, rules).components
-        writeAtomically(File(mapDir, PENDING_FILE), components.entries.joinToString("") { Tsv.join(it.key, it.value) + "\n" })
     }
 
     /** The pending fingerprint, or null when there is none or it cannot be read whole. */
@@ -346,7 +350,7 @@ internal object EnvironmentFingerprint {
     private const val OTHERS_NAMED = 5
     private const val REMEDY = "systemPropertyIgnore leaves out a property that differs between builds or checkouts"
 
-    private fun digest(salt: ByteArray, component: String, value: String?): String {
+    internal fun digest(salt: ByteArray, component: String, value: String?): String {
         val digest = MessageDigest.getInstance("SHA-256")
         digest.update(salt)
         digest.update(component.toByteArray(Charsets.UTF_8))
@@ -360,7 +364,7 @@ internal object EnvironmentFingerprint {
         return hex(digest.digest())
     }
 
-    private fun idOf(components: Map<String, String>): String {
+    internal fun idOf(components: Map<String, String>): String {
         val digest = MessageDigest.getInstance("SHA-256")
         components.inOrder().forEach {
             digest.update((Tsv.join(it.key, it.value) + "\n").toByteArray(Charsets.UTF_8))
@@ -371,24 +375,24 @@ internal object EnvironmentFingerprint {
     /** The order every fingerprint is written and its id hashed in, so the two cannot disagree. */
     private fun Map<String, String>.inOrder() = entries.sortedWith(compareBy(ORDER) { it.key })
 
-    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+    internal fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
 
     private val SALT = Regex("[0-9a-f]{64}\n?")
 
-    private fun readSalt(mapDir: File): ByteArray? = runCatching {
+    internal fun readSalt(mapDir: File): ByteArray? = runCatching {
         val text = File(mapDir, SALT_FILE).takeIf(File::isFile)?.readText() ?: return null
         if (!SALT.matches(text)) return null
         text.trim().chunked(2).map { it.toInt(16).toByte() }.toByteArray()
     }.getOrNull()
 
-    private fun jvmsWithPositions(mapDir: File): Set<String> {
+    internal fun jvmsWithPositions(mapDir: File): Set<String> {
         val file = File(mapDir, POSITIONS_FILE)
         if (!file.isFile) return emptySet()
         return file.readLines().filter(String::isNotBlank).mapTo(HashSet()) { Tsv.split(it).first() }
     }
 
     /** Every line split into exactly [fields] non-empty fields, or null for a torn or malformed file. */
-    private fun readTable(file: File, fields: Int): List<Array<String>>? = runCatching {
+    internal fun readTable(file: File, fields: Int): List<Array<String>>? = runCatching {
         if (!file.isFile) return null
         val text = file.readText()
         if (text.isEmpty()) return emptyList()

@@ -197,7 +197,7 @@ internal object SelectingStep {
         ) { message -> host.lifecycle("[yoriwake] ${host.name}: $message") }
             // An accepted build file left the change set, yet a test may read it as a file: it runs
             // the tests from each JVM's first read of it on, as a moved classpath file does.
-            .let { if (bump == null) it else it.withMovedFiles((it.movedFiles + bump.paths).distinct().sorted()) }
+            .let { if (bump == null) it else it.withMovedFiles((it.movedFiles + bump.paths + bump.builtReads).distinct().sorted()) }
         // Only now are the classes that inlined a changed source known, and the scan's answer with them.
         val established = establishAfterWidening(
             beforeWidening, mapDir, classpathFacts, widening, scoped.change.inlineOnly, scoped.change::movedFrom,
@@ -370,9 +370,11 @@ internal object SelectingStep {
                 "${verdict.path} is not a dependency version bump narrowDependencies accepts (${verdict.why}), so it stays a path coverage cannot see"
             is DependencyRule.Verdict.Forced -> "${verdict.reason}, so the whole suite runs"
             is DependencyRule.Verdict.Accepted ->
-                "${verdict.paths.joinToString()} change dependency versions only: " +
-                    if (verdict.modules.isEmpty()) "no module on this task's classpath moved"
-                    else "${verdict.modules.size} module(s) moved (${verdict.modules.joinToString()}); the tests that reached them run"
+                (if (verdict.byEffect) "${verdict.paths.joinToString()} leave what the test task runs its tests with as the map recorded it: "
+                else "${verdict.paths.joinToString()} change dependency versions only: ") +
+                    (if (verdict.modules.isEmpty()) "no module on this task's classpath moved"
+                    else "${verdict.modules.size} module(s) moved (${verdict.modules.joinToString()}); the tests that reached them run") +
+                    if (verdict.builtReads.isEmpty()) "" else "; the tests that read ${verdict.builtReads.size} file(s) the build writes run from that read"
         }
         host.lifecycle("[yoriwake] ${host.name}: $line")
     }

@@ -73,7 +73,7 @@ internal object IsolatedCompanion {
             task.onlyIf("the test task recorded and the budget picked test classes") {
                 pending.isFile && handOff.isFile && ran.isFile
             }
-            task.doFirst {
+            task.doFirst(YORIWAKE_ACTION) {
                 val pick = IsolatedPick.Stamp.read(pending) ?: throw IllegalStateException("$pending cannot be read")
                 pick.classes.keys.forEach { task.include(IsolatedPick.scanPatterns(it)) }
                 // The test task's arguments as its JVMs started: its system properties, the agent and
