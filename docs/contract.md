@@ -26,7 +26,7 @@ refuses the run as `change-set-unreadable`.
 | `MAP_DIR_PROPERTY` | `yoriwake.map.dir` | plugin → agent | The map directory to read |
 | `RECORDS_DIR_PROPERTY` | `yoriwake.internal.capture.outputDir` | plugin → agent | Where to write raw records. Capture is off when unset or empty |
 | `CAPTURE_ROOT_PROPERTY` | `yoriwake.internal.capture.root` | plugin → agent | The root project's directory. A capturing JVM records the non-class files it reads beneath it |
-| `LOADED_DIR_PROPERTY` | `yoriwake.loaded.out` | plugin → agent | Where to write loaded-class lists. On Gradle, set on every run unless `-Pyoriwake.internal.loaded=false`, and blank on a run declined under Develocity; on Maven only with `-Dyoriwake.internal.loaded` (in the run file) |
+| `LOADED_DIR_PROPERTY` | `yoriwake.loaded.out` | plugin → agent | Where to write loaded-class lists. On Gradle, set on every run unless `-Pyoriwake.internal.loaded=false`, and blank on a run declined under Develocity; on Maven, in the run file, on every wired run unless `-Dyoriwake.internal.loaded=false`, and blank on a declined run |
 | `JUNIT4_HOOK_PROPERTY` | `yoriwake.junit4.hook` | plugin → agent | `true` on a plain JUnit 4 (`useJUnit()`) task: capture through JUnit 4's `RunNotifier` |
 | `SELECT_PROPERTY` | `yoriwake.select` | plugin → agent | `true` to narrow; anything else runs everything |
 | `MODE_PROPERTY` | `yoriwake.mode` | plugin → agent | `optimistic` on a selecting run in optimistic mode, which drops the `shares-jvm-changed-class` and `shares-jvm-changed-bytes` windows; set only then. Absent or anything else is the safe rule |
@@ -136,6 +136,7 @@ is written as it is.
 | `TOUCHES_FILE` | `touches.tsv` | `sequence \t kind \t value`: what the JVM loaded or read for the first time before the record with that sequence was taken. Ends with `#complete` when observation ended normally |
 | `OVERHEAD_FILE` | `overhead.txt` | One line: what capture cost this JVM, and as `jvmMs=` how long the JVM had run, its start included |
 | `ENV_READS_FILE` | `env-reads.tsv` | The environment variables the JVM read, one name per line, escaped as a field; never a value. Written when every read was observed. The decode writes the union of a capture's workers beside the map under the same name, only when every worker wrote one; `yoriwakeExplain<Task>` reads it and nothing selects by it |
+| `PROPERTY_READS_FILE` | `property-reads.tsv` | The system properties the JVM's tests read through `System.getProperty`, `System.getProperties` (as `*`), `Integer.getInteger`, `Long.getLong` or `Boolean.getBoolean`, one name per line, escaped as a field; never a value. A read the JDK makes for itself through `System` is left out; one through the other three is kept. Written when every read was observed. The decode keeps `jvm \t name \t name …` beside the map under the same name, one row per JVM, the rows of the JVMs a partial capture keeps included; a JVM of the map without a row was not recorded. Nothing selects by it |
 | `RAW_SCHEMA_VERSION_FILE` | `raw-schema-version` | The raw version, one integer. Written before the first record |
 | `PARALLEL_UNCONFIRMED_FILE` | `parallel-unconfirmed` | Why the worker captured nothing: its tests may run concurrently. Any one leaves the map as it was |
 | `PLAN_COMPLETE_FILE` | `plan-complete` | Empty. Written only when the worker's whole run ended normally |
@@ -183,6 +184,7 @@ number in `index.tsv`. A touch between two records counts toward the later one.
 | `TOUCHES_COMPLETE` | `#complete` | The last line of a complete `touches.tsv` |
 | `FIRST_TOUCH_ANY` | `*` | As a first-touch class: every class. Written for a JVM whose touches are missing, incomplete or unreadable, and never read as "none" |
 | `ENV_READ_WHOLE` | `*` | As a line of `env-reads.tsv`: a test read the whole environment |
+| `PROPERTY_READ_WHOLE` | `*` | As a name in `property-reads.tsv`: a test read the whole property table |
 
 The kinds of `resource-touch.tsv`:
 

@@ -55,7 +55,7 @@ import java.util.stream.Stream;
  *
  * <p>Reads of the environment have one too. They reach no class: what they record is which
  * variables the tests read, by name only, so a build can see the ones its environment fingerprint
- * does not compare.
+ * does not compare. Reads of system properties are recorded the same way, by name only.
  *
  * <p>The injected call is guarded by a null check and the sink never throws, so an open behaves
  * exactly as before.
@@ -190,6 +190,32 @@ final class ReadHooks {
     };
 
     /**
+     * The two ways code reads system properties from {@code System}: by name, where the sink gets the
+     * name, and the whole table, where it gets null. The JDK calls them for itself too, so their sink
+     * judges the caller. Only names are ever passed on, never a value.
+     */
+    static final String[][] PROPERTIES = {
+        {"java/lang/System", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", "0"},
+        {"java/lang/System", "getProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", "0"},
+        {"java/lang/System", "getProperties", "()Ljava/util/Properties;", "-2"},
+    };
+
+    /**
+     * The JDK's methods that read a system property for their caller and parse it. They reach
+     * {@code System.getProperty} from a JDK class, which that hook takes for the JDK's own read, so
+     * each is hooked itself, every overload, and its sink gets the name.
+     */
+    static final String[][] PARSED_PROPERTIES = {
+        {"java/lang/Integer", "getInteger", "(Ljava/lang/String;)Ljava/lang/Integer;", "0"},
+        {"java/lang/Integer", "getInteger", "(Ljava/lang/String;I)Ljava/lang/Integer;", "0"},
+        {"java/lang/Integer", "getInteger", "(Ljava/lang/String;Ljava/lang/Integer;)Ljava/lang/Integer;", "0"},
+        {"java/lang/Long", "getLong", "(Ljava/lang/String;)Ljava/lang/Long;", "0"},
+        {"java/lang/Long", "getLong", "(Ljava/lang/String;J)Ljava/lang/Long;", "0"},
+        {"java/lang/Long", "getLong", "(Ljava/lang/String;Ljava/lang/Long;)Ljava/lang/Long;", "0"},
+        {"java/lang/Boolean", "getBoolean", "(Ljava/lang/String;)Z", "0"},
+    };
+
+    /**
      * Where every lookup of a jar entry by name ends, the JDK's class path and module path included:
      * the sink gets {zip, name, entry or null} as the method returns, so a lookup that found nothing
      * is told from one that did. The second is JDK 11's, where {@code JarFile} reaches it directly.
@@ -278,31 +304,36 @@ final class ReadHooks {
         final String entries;
         /** The stack hooks report apart: missing them only leaves which classes' lines were seen unknown. */
         final String stacks;
+        /** The property hooks report apart: missing them only leaves the properties read unnamed. */
+        final String properties;
 
         Installed(String reads, String lookups, String environment) {
-            this(reads, lookups, environment, false, reads, reads);
+            this(reads, lookups, environment, false, reads, reads, reads);
         }
 
-        Installed(String reads, String lookups, String environment, boolean resolving, String entries, String stacks) {
+        Installed(String reads, String lookups, String environment, boolean resolving, String entries, String stacks,
+                String properties) {
             this.reads = reads;
             this.lookups = lookups;
             this.environment = environment;
             this.resolving = resolving;
             this.entries = entries;
             this.stacks = stacks;
+            this.properties = properties;
         }
     }
 
     /**
      * Installs every hook. Reads, definitions, child processes and native code report under
      * {@code reads}, since a miss in any of them hides a class from every rule; lookups under
-     * {@code lookups}; reads of the environment under {@code environment}. Each is null when all of
-     * its hooks are in place, or says why not.
+     * {@code lookups}; reads of the environment under {@code environment}, and of system properties
+     * under {@code properties}. Each is null when all of its hooks are in place, or says why not.
      */
     static Installed install(Instrumentation instrumentation, Consumer<Object> reads, Consumer<Object> lookups,
             Consumer<Object> defines, Consumer<Object> processes, Consumer<Object> natives,
             Consumer<Object> libraries, Consumer<Object> resolved, Consumer<Object> environment,
-            Consumer<Object> entries, Consumer<Object> enumerations, Consumer<Object> stacks) {
+            Consumer<Object> entries, Consumer<Object> enumerations, Consumer<Object> stacks,
+            Consumer<Object> properties, Consumer<Object> parsedProperties) {
         if (!instrumentation.isRetransformClassesSupported()) {
             String why = "this JVM cannot retransform classes";
             return new Installed(why, why, why);
@@ -317,6 +348,7 @@ final class ReadHooks {
         List<String[]> environmentHooks = new ArrayList<>();
         List<String[]> entryHooks = new ArrayList<>();
         List<String[]> stackHooks = new ArrayList<>();
+        List<String[]> propertyHooks = new ArrayList<>();
         String stacksWhy = null;
         Injector injector;
         String providerWhy;
@@ -340,6 +372,10 @@ final class ReadHooks {
             // An empty trace loads what the sink needs and records nothing.
             stacks.accept(new StackTraceElement[0]);
             holder.getField("STACK").set(null, stacks);
+            properties.accept(Boolean.TRUE);
+            parsedProperties.accept(Boolean.TRUE);
+            holder.getField("PROP").set(null, properties);
+            holder.getField("PARSED").set(null, parsedProperties);
             addAll(readHooks, READS, "SINK", false);
             providerWhy = addProviderHooks(readHooks);
             addAll(lookupHooks, LOOKUPS, "LOOKUP", false);
@@ -350,6 +386,8 @@ final class ReadHooks {
             addAll(environmentHooks, ENVIRONMENT, "ENV", false);
             addAll(entryHooks, ENTRIES, "ENTRY", true);
             addAll(entryHooks, ENUMERATIONS, "ENUM", true);
+            addAll(propertyHooks, PROPERTIES, "PROP", false);
+            addAll(propertyHooks, PARSED_PROPERTIES, "PARSED", false);
             for (String[] hook : STACKS) {
                 String key = hook[0] + '.' + hook[1] + hook[2];
                 if (declares(load(hook[0]), hook[1], hook[2])) {
@@ -366,7 +404,7 @@ final class ReadHooks {
             }
             List<String[]> all = new ArrayList<>();
             for (List<String[]> hooks : Arrays.asList(readHooks, lookupHooks, defineHooks, processHooks, nativeHooks,
-                    libraryHooks, resolutionHooks, environmentHooks, entryHooks, stackHooks)) {
+                    libraryHooks, resolutionHooks, environmentHooks, entryHooks, stackHooks, propertyHooks)) {
                 all.addAll(hooks);
             }
             injector = new Injector(all);
@@ -400,7 +438,8 @@ final class ReadHooks {
         String entriesWhy = entryHooks.isEmpty() ? "this JDK's ZipFile has no getEntry to hook"
                 : installed("entry", entryHooks, injector, failed);
         String stackWhy = stacksWhy != null ? stacksWhy : installed("stack", stackHooks, injector, failed);
-        return new Installed(readsWhy, lookupsWhy, environmentWhy, resolving, entriesWhy, stackWhy);
+        String propertiesWhy = installed("property", propertyHooks, injector, failed);
+        return new Installed(readsWhy, lookupsWhy, environmentWhy, resolving, entriesWhy, stackWhy, propertiesWhy);
     }
 
     /** Each hook with the holder field its sink sits in; when {@code ifPresent}, only where this JDK has it. */
@@ -593,7 +632,8 @@ final class ReadHooks {
 
     /**
      * {@code public final class java.lang.YoriwakeReadSink} with one {@code public static volatile
-     * Consumer} per sink: {@code SINK, LOOKUP, DEFINE, PROCESS, NATIVE, LIBRARY, RESOLVED, ENV}, and
+     * Consumer} per sink: {@code SINK, LOOKUP, DEFINE, PROCESS, NATIVE, LIBRARY, RESOLVED, ENV, ENTRY,
+     * ENUM, STACK, PROP, PARSED}, and
      * {@code GUARD}, which {@link GuardHooks} sets; and the static {@code loaded} method that feeds
      * {@code RESOLVED}.
      */
@@ -602,7 +642,7 @@ final class ReadHooks {
         writer.visit(Opcodes.V11, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL | Opcodes.ACC_SYNTHETIC | Opcodes.ACC_SUPER,
                 HOLDER, null, "java/lang/Object", null);
         for (String field : new String[] {"SINK", "LOOKUP", "DEFINE", "PROCESS", "NATIVE", "LIBRARY", "RESOLVED", "ENV",
-                "GUARD", "ENTRY", "ENUM", "STACK"}) {
+                "GUARD", "ENTRY", "ENUM", "STACK", "PROP", "PARSED"}) {
             writer.visitField(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_VOLATILE, field,
                     "L" + CONSUMER + ";", null, null).visitEnd();
         }

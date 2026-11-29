@@ -49,6 +49,9 @@ public final class TouchRecorder implements CaptureSession.Touches {
     /** Variables read by name, and {@link AgentContract#ENV_READ_WHOLE} for the whole environment. */
     private final Set<String> environmentReads = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private volatile String environmentIncomplete = "the yoriwake agent was not attached to this JVM";
+    /** System properties read by name, and {@link AgentContract#PROPERTY_READ_WHOLE} for the whole table. */
+    private final Set<String> propertyReads = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private volatile String propertiesIncomplete = "the yoriwake agent was not attached to this JVM";
     final ThreadLocal<Boolean> inside = new ThreadLocal<>();
     /**
      * The guards of conditional reviewed libraries; null, and none armed, until the agent installs
@@ -120,6 +123,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
             if (unsupported != null) {
                 lookupsIncomplete = unsupported;
                 environmentIncomplete = unsupported;
+                propertiesIncomplete = unsupported;
                 return;
             }
             Map<String, String> modules = modulesOf(HostBuild.current().property(AgentContract.JAR_MODULES_PROPERTY));
@@ -127,7 +131,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
             // make count frames from the hook, so a frame between them would push the JDK's own out.
             ReadHooks.Installed hooks = ReadHooks.install(instrumentation, reads::read, this::lookup, this::defined,
                     this::childProcess, this::nativeCode, this::library, this::resolved, this::environmentRead,
-                    jars::entry, jars::enumerated, this::stack);
+                    jars::entry, jars::enumerated, this::stack, this::propertyRead, this::parsedPropertyRead);
             if (modules != null && hooks.entries == null) {
                 recordJars(modules);
             }
@@ -143,10 +147,12 @@ public final class TouchRecorder implements CaptureSession.Touches {
             incomplete = hooks.reads != null ? hooks.reads : JdkCode.imageAltered();
             lookupsIncomplete = hooks.lookups != null ? hooks.lookups : nativeAgent();
             environmentIncomplete = hooks.environment;
+            propertiesIncomplete = hooks.properties;
         } catch (Throwable t) {
             incomplete = "could not observe class loading: " + t;
             lookupsIncomplete = incomplete;
             environmentIncomplete = incomplete;
+            propertiesIncomplete = incomplete;
         }
     }
 
@@ -263,6 +269,58 @@ public final class TouchRecorder implements CaptureSession.Touches {
             environmentReads.add(key);
         } catch (Throwable t) {
             environmentIncomplete = "a read of the environment could not be recorded: " + t;
+        } finally {
+            inside.remove();
+        }
+    }
+
+    /**
+     * The names of the system properties this JVM's tests read, or null when its reads were not all
+     * observed or no test plan started. Never a value.
+     */
+    @Override
+    public Set<String> propertyReads() {
+        return planStarted && propertiesIncomplete == null ? new TreeSet<>(propertyReads) : null;
+    }
+
+    /**
+     * The sink of {@code System.getProperty} and {@code getProperties}: a property's name, or null
+     * for the whole table. A read the JDK's own code makes is the JDK's, not a test's.
+     */
+    void propertyRead(Object name) {
+        propertyRead(name, true);
+    }
+
+    /**
+     * The sink of {@code Integer.getInteger}, {@code Long.getLong} and {@code Boolean.getBoolean}:
+     * whoever calls them asked for the property, the JDK included.
+     */
+    void parsedPropertyRead(Object name) {
+        propertyRead(name, false);
+    }
+
+    /**
+     * Any value other than a name or null is the warm-up, and records nothing. As for the
+     * environment, only reads once the test plan started are the tests', and a name already kept
+     * costs a lookup, no stack walk.
+     */
+    private void propertyRead(Object name, boolean jdkCallerSkipped) {
+        String key = name == null ? AgentContract.PROPERTY_READ_WHOLE : name instanceof String ? (String) name : null;
+        if (key == null || !planStarted || propertyReads.contains(key) || inside.get() != null) {
+            return;
+        }
+        inside.set(Boolean.TRUE);
+        try {
+            boolean[] throughAProxy = {false};
+            Class<?> caller = callerOfHooked(throughAProxy);
+            // The agent reads its own settings; that is no test's read.
+            boolean skipped = caller != null && !throughAProxy[0]
+                    && (caller.getName().startsWith(AGENT_OWN_PACKAGE) || jdkCallerSkipped && JdkCode.isJdk(caller));
+            if (!skipped) {
+                propertyReads.add(key);
+            }
+        } catch (Throwable t) {
+            propertiesIncomplete = "a read of a system property could not be recorded: " + t;
         } finally {
             inside.remove();
         }
@@ -669,6 +727,9 @@ public final class TouchRecorder implements CaptureSession.Touches {
     }
 
     static final String AGENT_PACKAGE = "io.github.zeuspizza.yoriwake.";
+
+    /** The agent's own classes, without the other code of this project that shares {@link #AGENT_PACKAGE}. */
+    private static final String AGENT_OWN_PACKAGE = "io.github.zeuspizza.yoriwake.agent.";
 
     private static final String UNNAMED = "a class was defined from bytes whose name could not be read";
 

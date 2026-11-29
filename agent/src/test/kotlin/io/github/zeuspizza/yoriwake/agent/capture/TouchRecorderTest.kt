@@ -471,6 +471,20 @@ class TouchRecorderTest {
     }
 
     @Test
+    fun `a recorder the agent never installed reports no property reads, and a read touches no class`() {
+        val recorder = TouchRecorder()
+        recorder.planStarted()
+        recorder.propertyRead("a.b")
+        recorder.propertyRead(null)
+        recorder.parsedPropertyRead("n")
+        recorder.propertyRead(true)
+
+        // Not installed, so its reads were not all observed: none is reported, never "no reads".
+        assertEquals(null, recorder.propertyReads())
+        assertTrue(drained(recorder).isEmpty(), "a read of a system property is no touch of a class")
+    }
+
+    @Test
     fun `a class definition is a first touch, and a redefinition of a loaded class is not`() {
         val recorder = TouchRecorder()
         val observer = TouchRecorder.LoadObserver(recorder)

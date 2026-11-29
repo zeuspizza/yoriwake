@@ -374,6 +374,7 @@ internal object CoverageDecoder {
         val retainedJvms = positions.map { Tsv.split(it).first() }.filterNot { it in decodedJvms }.distinct()
         EnvironmentFingerprint.write(mapDir, retainedJvms, decodedJvms, environment)
         writeEnvironmentReads(mapDir, workers)
+        writePropertyReads(mapDir, workers.map { "$run/${it.name}" to it }, retainedJvms.toSet())
         writeJvmSeconds(mapDir, workers.map { "$run/${it.name}" to it }, retainedJvms.toSet())
         writeScope(mapDir, includePackages)
         writeEffectiveScope(
@@ -531,6 +532,24 @@ internal object CoverageDecoder {
             names += read.filter(String::isNotEmpty)
         }
         writeAtomically(target, names.joinToString("") { "$it\n" })
+    }
+
+    /**
+     * One row per JVM whose tests' system property reads were recorded: the [retainedJvms]' rows as
+     * the map had them, and one for each worker of this capture that wrote its reads. A JVM without a
+     * row was not recorded, so a file that cannot be written is removed rather than left stale.
+     */
+    private fun writePropertyReads(mapDir: File, decoded: List<Pair<String, File>>, retainedJvms: Set<String>) {
+        val file = File(mapDir, AgentContract.PROPERTY_READS_FILE)
+        val retained = runCatching { file.takeIf(File::isFile)?.readLines() }.getOrNull().orEmpty()
+            .filter { it.isNotBlank() && Tsv.split(it).first() in retainedJvms }
+        val recorded = decoded.mapNotNull { (jvm, worker) ->
+            val names = runCatching { File(worker, AgentContract.PROPERTY_READS_FILE).takeIf(File::isFile)?.readLines() }
+                .getOrNull() ?: return@mapNotNull null
+            Tsv.join(jvm, *names.filter(String::isNotEmpty).map(Tsv::unescape).toTypedArray())
+        }
+        runCatching { writeAtomically(file, (retained + recorded).sorted().joinToString("") { "$it\n" }) }
+            .onFailure { file.delete() }
     }
 
     /**

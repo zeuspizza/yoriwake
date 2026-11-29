@@ -609,6 +609,18 @@ public final class AgentContract {
     /** A line of {@link #ENV_READS_FILE} meaning a test read the whole environment. */
     public static final String ENV_READ_WHOLE = "*";
 
+    /**
+     * The system properties the test JVM's tests read, one name per line, escaped as {@link Tsv}
+     * escapes a field; {@link #PROPERTY_READ_WHOLE} for a read of the whole table. Names only, never
+     * a value. Written per worker when every read was observed. The decode keeps one row per JVM of
+     * the map beside it under the same name, {@code jvm \t name \t name ...}, the rows of the JVMs a
+     * partial capture retains included; a JVM without a row was not recorded.
+     */
+    public static final String PROPERTY_READS_FILE = "property-reads.tsv";
+
+    /** A name in {@link #PROPERTY_READS_FILE} meaning a test read the whole property table. */
+    public static final String PROPERTY_READ_WHOLE = "*";
+
     /** The last line of a {@link #TOUCHES_FILE} whose observation ended normally. */
     public static final String TOUCHES_COMPLETE = "#complete";
 

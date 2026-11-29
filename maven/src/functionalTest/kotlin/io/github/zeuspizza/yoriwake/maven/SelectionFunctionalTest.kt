@@ -6,6 +6,8 @@ import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** A selecting run on Maven (`-Dyoriwake.select`) runs what a change reaches, and refuses where Gradle refuses. */
@@ -1593,7 +1595,8 @@ class SelectionFunctionalTest {
         val project = withOrphan(dir)
         // The rule refuses without a loaded-class union: coverage proves only that nothing executed
         // the class, and a test can load one and read its fields without executing a line of it.
-        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.internal.loaded").succeeded()
+        // A capture records one with no property set.
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
         editOrphan(project)
 
         val output = selectLib(project)
@@ -1602,17 +1605,76 @@ class SelectionFunctionalTest {
     }
 
     @Test
-    fun `a capture without the internal flag records no union`(@TempDir dir: File) {
+    fun `a capture with the union switched off records no union`(@TempDir dir: File) {
         val project = withOrphan(dir)
-        FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.internal.loaded=false").succeeded()
 
         assertFalse(File(libMap(project), "loaded.txt").exists())
         assertFalse(File(libMap(project), "loaded").exists())
         editOrphan(project)
-        val output = selectLib(project)
+        val output = selectLib(project, "-Dyoriwake.internal.loaded=false")
 
         assertContains(output, "Running dev.demo.lib.GreeterTest")
         assertContains(output, "Running dev.demo.lib.CounterTest")
+    }
+
+    @Test
+    fun `turning the union off drops the one the map had and says so`(@TempDir dir: File) {
+        val project = withOrphan(dir)
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
+        assertNotNull(union(project))
+
+        val output = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.internal.loaded=false").succeeded().output
+
+        assertNull(union(project))
+        assertContains(
+            output,
+            "keeps no loaded-class union: it ran with -Dyoriwake.internal.loaded=false. Changes to code no test executes " +
+                "will force a full run until a capture of the whole execution keeps one.",
+        )
+    }
+
+    @Test
+    fun `a value of the union switch that is no boolean fails the build naming it`(@TempDir dir: File) {
+        val project = committed(dir)
+
+        val result = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.internal.loaded=maybe")
+
+        assertTrue(result.exitCode != 0, result.output)
+        assertContains(result.output, "-Dyoriwake.internal.loaded=maybe is not a boolean")
+        assertFalse("Tests run:" in result.output, result.output)
+    }
+
+    @Test
+    fun `a class added after the capture forces until the next capture holds it`(@TempDir dir: File) {
+        // Absent from the union by construction, as from every touch: a test that lists the
+        // classes' directory depends on it without having read a file that existed then.
+        val project = committed(dir)
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
+        assertNotNull(union(project))
+        File(project, "lib/src/main/java/dev/demo/lib/Orphan.java").writeText(orphan(1))
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "orphan")
+
+        val added = selectLib(project)
+
+        assertContains(added, "Running dev.demo.lib.GreeterTest")
+        assertContains(added, "Running dev.demo.lib.CounterTest")
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
+        editOrphan(project)
+        assertFalse("Running dev.demo.lib." in selectLib(project), "an edit to a class the capture held")
+    }
+
+    @Test
+    fun `a map without a union gets one from the next selecting run that runs everything`(@TempDir dir: File) {
+        val project = withOrphan(dir)
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.internal.loaded=false").succeeded()
+        editOrphan(project)
+
+        val output = selectLib(project)
+
+        assertContains(output, "Running dev.demo.lib.CounterTest")
+        assertContains(assertNotNull(union(project)), "dev.demo.lib.Counter\n")
     }
 
     @Test

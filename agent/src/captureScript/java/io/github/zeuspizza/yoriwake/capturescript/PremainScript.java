@@ -26,6 +26,9 @@ public final class PremainScript {
             case "read":
                 read(args[1]);
                 break;
+            case "properties":
+                properties();
+                break;
             case "execute":
                 execute(Arrays.copyOfRange(args, 1, args.length));
                 break;
@@ -41,6 +44,26 @@ public final class PremainScript {
         try (FileInputStream in = new FileInputStream(file)) {
             in.read();
         }
+        JUnit4Events.finished(test);
+        System.setProperty(RUN_FINISHED_PROPERTY, "true");
+    }
+
+    /**
+     * One test that reads system properties every way the agent hooks, and has the JDK read one for
+     * itself: the XML factory lookup reads its own property, the factory's name. A read before the
+     * test plan starts is the host's, not a test's.
+     */
+    private static void properties() throws Exception {
+        System.getProperty("before.plan");
+        Description test = Description.createTestDescription("com.acme.PropertyTest", "reads");
+        JUnit4Events.started(test);
+        System.getProperty("a.b");
+        System.getProperty("c.d", "default");
+        Integer.getInteger("n");
+        Long.getLong("l", 1L);
+        Boolean.getBoolean("f");
+        System.getProperties().forEach((name, value) -> { });
+        javax.xml.parsers.DocumentBuilderFactory.newInstance();
         JUnit4Events.finished(test);
         System.setProperty(RUN_FINISHED_PROPERTY, "true");
     }
