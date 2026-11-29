@@ -3278,7 +3278,8 @@ def case_the_mirror_step_installs_for_gradle_and_maven_or_nothing():
             problems += fail("an unreachable mirror still installed something")
         lines = ci.install_central_mirror(gradle, maven, reachable=lambda: True)
         installed = os.path.join(gradle, "init.d", "yoriwake-central-mirror.gradle")
-        if lines != [f"YORIWAKE_CENTRAL_MIRROR={ci.CENTRAL_MIRROR}", f"YORIWAKE_CENTRAL_MIRROR_INIT={installed}"]:
+        if lines != [f"YORIWAKE_CENTRAL_MIRROR={ci.CENTRAL_MIRROR}", f"YORIWAKE_CENTRAL_MIRROR_INIT={installed}",
+                     f"MVNW_REPOURL={ci.CENTRAL_MIRROR.rstrip('/')}"]:
             problems += fail(f"the step exported {lines}")
         with open(installed, encoding="utf-8") as handle, open(ci.CENTRAL_MIRROR_INIT, encoding="utf-8") as source:
             if handle.read() != source.read():
@@ -3350,7 +3351,22 @@ def case_the_init_script_and_the_harnesses_agree_with_the_mirror_step():
                  "settings.pluginManagement.repositories.gradlePluginPortal()"):
         if text not in script:
             problems += fail(f"the init script leaves the Plugin Portal's way to Central open: {text} is gone")
+    # A build with dependency verification resolves unmirrored, in settings and in every project.
+    skip = script.split("gradle.beforeSettings", 1)[1].split("CentralMirror.mirrorFirst", 1)[0]
+    each = script.split("def eachProject", 1)[1].split("CentralMirror.mirrorFirst", 1)[0]
+    if "gradle/verification-metadata.xml" not in skip or "return" not in skip or "if (verified)" not in each:
+        problems += fail("the init script mirrors a build that has gradle/verification-metadata.xml")
     return problems
+
+
+def case_a_failed_shard_uploads_its_compile_gate_probe_log():
+    """The probe that refuses a guest at the compile gate writes classes-task.log; a shard that fails
+    there leaves it in the job's artifacts."""
+    jobs = _workflow_jobs("sweep-project.yml")
+    step = next((s for s in _steps(jobs.get("shard", "")) if "name: failed-shard-" in s), "")
+    if "if: failure()" not in step or "classes-task.log" not in step:
+        return fail("sweep-project.yml's shard job does not upload classes-task.log when it fails")
+    return 0
 
 
 def case_the_publish_jobs_restore_the_cache_of_the_job_that_publishes_on_main():
@@ -4842,7 +4858,7 @@ def case_a_sweep_project_s_slices_and_replay_install_the_record_job_s_jdk_builds
 
 def case_the_merge_downloads_what_it_merges_and_not_the_dependencies():
     """The merge job's download takes every artifact a project's jobs leave for the merge, and
-    leaves out `deps-*`, which alone fills the runner's disk, and `failed-record-*`."""
+    leaves out `deps-*`, which alone fills the runner's disk, and the `failed-*` logs."""
     with open(os.path.join(WORKFLOWS, "sweep.yml"), encoding="utf-8") as handle:
         merge = _job(handle.read(), "merge")
     with open(os.path.join(WORKFLOWS, "sweep-project.yml"), encoding="utf-8") as handle:
@@ -4853,7 +4869,7 @@ def case_the_merge_downloads_what_it_merges_and_not_the_dependencies():
     taken = set(found.group(1).split("|"))
     uploaded = set(re.findall(r"^          name: ([a-z-]+?)-\$\{\{", project, re.M))
     problems = 0
-    for name in sorted(uploaded - {"failed-record"}):
+    for name in sorted(uploaded - {"failed-record", "failed-shard"}):
         if name.split("-")[0] not in taken:
             problems += fail(f"the merge does not download {name}-*")
     for name in ("deps", "failed"):
@@ -6213,6 +6229,7 @@ CASES = (
     case_every_job_with_a_jdk_asks_central_s_mirror_before_central,
     case_the_mirror_step_installs_for_gradle_and_maven_or_nothing,
     case_the_init_script_and_the_harnesses_agree_with_the_mirror_step,
+    case_a_failed_shard_uploads_its_compile_gate_probe_log,
     case_the_publish_jobs_restore_the_cache_of_the_job_that_publishes_on_main,
     case_codeql_drops_only_the_excluded_rule_on_its_one_file,
 )
