@@ -38,13 +38,22 @@ class CentralMirror {
 
 // A build that pins its dependencies' checksums (`gradle/verification-metadata.xml`) pinned them
 // against the repositories it declares: the Plugin Portal serves some jars as a file of its own, which
-// Central's copy does not match. Such a build resolves unmirrored.
+// Central's copy does not match. Such a build resolves unmirrored, its included builds and buildSrc
+// with it: they have no file of their own, and the root build's checks what they resolve. A build
+// run with `--dependency-verification=off` checks nothing and keeps the mirror.
 def verified = false
 
 gradle.beforeSettings { settings ->
-    if (new File(settings.rootDir, 'gradle/verification-metadata.xml').exists()) {
-        verified = true
-        return
+    def start = gradle.startParameter
+    def checks = !start.hasProperty('dependencyVerificationMode') || start.dependencyVerificationMode.toString() != 'OFF'
+    if (checks && new File(settings.rootDir, 'gradle/verification-metadata.xml').exists()) {
+        gradle.extensions.extraProperties.set('yoriwakeUnmirrored', true)
+    }
+    for (def build = gradle; build != null; build = build.parent) {
+        if (build.extensions.extraProperties.has('yoriwakeUnmirrored')) {
+            verified = true
+            return
+        }
     }
     CentralMirror.mirrorFirst(settings.buildscript.repositories)
     CentralMirror.mirrorFirst(settings.pluginManagement.repositories)
