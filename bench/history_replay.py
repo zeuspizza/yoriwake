@@ -25,6 +25,10 @@ walks beside the shared one: a second selecting run against it and a second reco
 A project file with `scope = "reactor"` (Maven only) runs the whole reactor's Surefire tests,
 `mvn test` at the root with every module, instead of the one measured module of a sweep's arms.
 
+Before any shard, `preflight` builds each Maven project once with the plugin (`mvn validate`) at the
+commit its walk starts from; a project the plugin declines outright runs no shard and the merge
+names it as not measured.
+
 Every commit of the window ends in one outcome: `measured`, or `excluded` with its reason:
 `does-not-build` (C's full run failed for a reason other than tests), `not-staged` (the harness
 could not stage C), `parent-not-staged`, `parent-did-not-build` or `parent-timed-out` (no map and no truth at the
@@ -35,7 +39,10 @@ at the next one, so every measured pair is one commit's change.
 
     python3 bench/history_replay.py bench/projects/jsoup-history.toml --shard 1/4 --out FILE
     python3 bench/history_replay.py plan --window full --projects jsoup-history moshi
-    python3 bench/history_replay.py merge DIR --plan PLAN.json --out history.json
+    python3 bench/history_replay.py preflight --plan PLAN.json --logs DIR --out preflight.json \
+        --shards shards.json
+    python3 bench/history_replay.py merge DIR --plan PLAN.json --out history.json \
+        [--preflight preflight.json]
     python3 bench/history_replay.py page history.json
 """
 
@@ -120,12 +127,13 @@ class Report:
 class Arm:
     """One build: its status (`ok`, `build-failed`, `timed-out`), report and seconds. A selecting
     run's `records` are its decision records per map directory name, None for a missing one;
-    `up_to_date` says Gradle skipped its test task as UP-TO-DATE."""
+    `up_to_date` says Gradle skipped its test task as UP-TO-DATE; `declines` is what the plugin
+    declined (`run.declines`) and `floor` its build-wide decline line, if any."""
 
     def __init__(self, status, report=None, seconds=None, detail=None, records=None,
-                 up_to_date=False):
+                 up_to_date=False, declines=None, floor=None):
         self.status, self.report, self.seconds, self.detail = status, report or Report(), seconds, detail
-        self.records, self.up_to_date = records, up_to_date
+        self.records, self.up_to_date, self.declines, self.floor = records, up_to_date, declines, floor
 
 
 def key(case):
@@ -179,9 +187,10 @@ def loosened_keys(explanations, ran):
     return {k for k in ran if k in methods or k[0] in classes}
 
 
-def measure(selected, full, parent, rerun_alone, explanations=None):
+def measure(selected, full, parent, rerun_alone, explanations=None, unanswered=None):
     """A measured pair's fields from the selecting run, C's full run, the parent's full run and,
-    when asked, the optimistic explanations (None: not asked; []: none answered)."""
+    when asked, the optimistic explanations (None: not asked; []: none answered, `unanswered`
+    then saying why)."""
     at_risk = full.failed - parent.failed
     both = full.failed & parent.failed
     missed = at_risk - selected.ran
@@ -202,7 +211,7 @@ def measure(selected, full, parent, rerun_alone, explanations=None):
                       "loosened": len(left_out), "missed": named(opt_missed),
                       "flaky": named(flaky - shared_flaky)}
     elif explanations is not None:
-        optimistic = {"unanswered": True}
+        optimistic = {"unanswered": True, **(unanswered or {})}
     return {"selected_executions": selected.executions, "full_executions": full.executions,
             "full_skipped": full.skipped, "narrowed": selected.executions < full.executions,
             "failed_at_parent": len(parent.failed), "failed_at_commit": len(full.failed),
@@ -219,7 +228,8 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
     `pairs` are `{"sha", "parent"}`, oldest first, each one's parent the one before it.
     `prepare(sha)` checks the commit out and stages it, returning the staged commit or None;
     `record()` and `select(base)` run the full recording and the selecting run as `Arm`s;
-    `explain(base)` returns the optimistic explanations, or None when none answered;
+    `explain(base)` returns the optimistic explanations, or None or a dict of why (`cause`,
+    `cause_detail`, `log`) when none answered;
     `rerun_alone(test, module)` says whether a test passed in any of its lone re-runs.
     `isolated`, when given, is `{"record", "select"}` for the isolated map beside the shared one;
     its `select(base)` runs against that map and its `record()` re-records it at the commit.
@@ -262,7 +272,9 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
                 and isolated["record"]().status == OK
         else:
             # Asked before the selecting run, on the map that run reads; [] when none answered.
-            explanations = (explain(base) or []) if explain is not None else None
+            asked = explain(base) if explain is not None else None
+            unanswered = asked if isinstance(asked, dict) else None
+            explanations = None if explain is None else [] if unanswered else asked or []
             selected = select(base)
             full = record()
             row["seconds_by_run"] = {"select": selected.seconds, "full": full.seconds}
@@ -274,15 +286,18 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
                 row.update(outcome=EXCLUDED, reason="select-failed", detail=selected.status)
             elif selected.up_to_date:
                 # No test ran, so its unrun tests are not skips by selection.
+                kinds = sorted(set((selected.declines or {}).values()))
                 row.update(outcome=EXCLUDED, reason="up-to-date",
-                           detail="the selecting run's test task was UP-TO-DATE")
+                           detail="the selecting run's test task was UP-TO-DATE"
+                           + (f", the plugin declined ({', '.join(kinds)})" if kinds else ""))
             else:
                 row["outcome"] = MEASURED
                 row.update(measure(selected.report, full.report, truth, rerun_alone,
-                                   explanations))
+                                   explanations, unanswered))
                 row["forced"] = selected.detail
                 row.update(cause_fields(selected.records, row["selected_executions"],
-                                        row["full_executions"]))
+                                        row["full_executions"], selected.declines,
+                                        selected.floor))
             if isolated is not None and full.status == OK:
                 row["isolated"] = _isolated(isolated, base, iso_ready, row, full, truth,
                                             rerun_alone)
@@ -297,13 +312,28 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
     return initial, rows
 
 
-def cause_fields(records, selected, full):
-    """A measured row's `cause` and `cause_detail`, and `causes` per map for a reactor."""
+def cause_fields(records, selected, full, declines=None, floor=None):
+    """A measured row's `cause` and `cause_detail`, and `causes` per map for a reactor.
+
+    A run the plugin declined writes no record by design, so with no record and a decline the
+    cause is `declined:<kind>`, not `no-record`: the build-wide kind when the whole build was
+    declined, else the kind most declined names carry. With records, each declined name joins
+    `causes` and the row's cause stands."""
     import run  # noqa: PLC0415
+    declines = declines or {}
+    if declines and not any((records or {}).values()):
+        if "*" in declines:
+            kind, detail = declines["*"], floor or "the plugin declined the whole build"
+        else:
+            kind = Counter(declines.values()).most_common(1)[0][0]
+            detail = f"{len(declines)} declined: {', '.join(declines)}"
+        return {"cause": f"declined:{kind}", "cause_detail": detail[:300]}
     cause, per_map = run.narrowing_causes(records or {}, selected, full)
     fields = {"cause": cause["cause"], "cause_detail": cause["detail"]}
-    if per_map is not None:
-        fields["causes"] = per_map
+    named_declines = {name: {"cause": f"declined:{kind}", "detail": None}
+                      for name, kind in declines.items() if name != "*"}
+    if per_map is not None or named_declines:
+        fields["causes"] = {**(per_map or {}), **named_declines}
     return fields
 
 
@@ -370,7 +400,11 @@ def sums(rows):
                                if result["full_executions"] else None)
     answered = [r for r in measured if (r.get("optimistic") or {}).get("executions") is not None]
     if any(r.get("optimistic") is not None for r in measured):
+        unanswered = Counter(r["optimistic"].get("cause") or "unanswered" for r in measured
+                             if (r.get("optimistic") or {}).get("unanswered"))
         result["optimistic"] = {
+            "asked": sum(1 for r in measured if r.get("optimistic") is not None),
+            "unanswered": dict(sorted(unanswered.items(), key=lambda e: (-e[1], e[0]))),
             "answered": len(answered),
             "executions": sum(r["optimistic"]["executions"] for r in answered),
             "full_executions": sum(r["full_executions"] for r in answered),
@@ -435,6 +469,28 @@ def reactor(project):
     return False
 
 
+def failure_line(log):
+    """The innermost cause a failed build's log gives: Gradle's last `>` line of its "What went
+    wrong" block, else that block's first line; Maven's first `[ERROR]` line. 300 characters."""
+    try:
+        with open(log, encoding="utf-8", errors="replace") as handle:
+            lines = [line.rstrip() for line in handle]
+    except OSError:
+        return None
+    if "* What went wrong:" in lines:
+        block = []
+        for line in lines[lines.index("* What went wrong:") + 1:]:
+            if not line.strip() or line.startswith("* "):
+                break
+            block.append(line.strip())
+        causes = [line.lstrip("> ").strip() for line in block if line.startswith(">")]
+        found = causes[-1] if causes else (block[0] if block else None)
+    else:
+        found = next((line[len("[ERROR]"):].strip() for line in lines
+                      if line.startswith("[ERROR]") and line[len("[ERROR]"):].strip()), None)
+    return found[:300] if found else None
+
+
 def _task_up_to_date(log, task):
     """Whether the Gradle log reports `task` UP-TO-DATE."""
     marker = f"> Task {task if task.startswith(':') else ':' + task} UP-TO-DATE"
@@ -443,6 +499,16 @@ def _task_up_to_date(log, task):
             return any(line.strip() == marker for line in handle)
     except OSError:
         return False
+
+
+def log_declines(log):
+    """`(declines, floor)` from a run's log: what the plugin declined (`run.declines`) and its
+    build-wide decline line, None when it declined no whole build."""
+    import run  # noqa: PLC0415
+    declines = run.declines(log)
+    floor = next((line for line in maven_build.plugin_lines(log) if line.startswith(
+        f"[yoriwake] {maven_build.MAVEN_VERSION_TOKEN}: ")), None) if "*" in declines else None
+    return declines, floor
 
 
 def _gradle_status(code, log):
@@ -509,7 +575,7 @@ class Builds:
 
     def _maven(self, arguments, log, select=False):
         maven_build.remove_stale_resources(self.checkout)
-        command = ([maven_build.executable(self.checkout), "-B", "--no-transfer-progress",
+        command = ([maven_build.executable(self.checkout, self.project), "-B", "--no-transfer-progress",
                     "-Dstyle.color=never", *arguments,
                     f"-D{maven_build.VERSION_PROPERTY}={self.run.MAVEN_PLUGIN_VERSION}",
                     *maven_build.GUEST_OFF, *maven_build.fork_cap_flags(self.run.fork_cap(self.project)),
@@ -537,6 +603,7 @@ class Builds:
             records = self.records(since)
             detail = forced(records)
             up_to_date = not self.reactor and _task_up_to_date(log, self.task)
+            return Arm(status, report, seconds, detail, records, up_to_date, *log_declines(log))
         return Arm(status, report, seconds, detail, records, up_to_date)
 
     def map_dirs(self):
@@ -570,7 +637,8 @@ class Builds:
                           f"-Dyoriwake.base={base}"], select=True)
 
     def explain(self, base):
-        """The optimistic explanations written by this ask, or None when none was."""
+        """The optimistic explanations written by this ask, or, when none was, why:
+        `{"cause": "explain-failed" | "no-explanation", "cause_detail", "log"}`."""
         log = self._log("explain-optimistic")
         since = time.time()
         if self.reactor:
@@ -578,17 +646,24 @@ class Builds:
                       f"{self.run.MAVEN_PLUGIN_VERSION}:explain")
             # The map was recorded with the flag: without it the ask refuses on a changed
             # environment.
-            self._maven(["test-compile", plugin, "-Dmaven.test.failure.ignore=true",
-                         f"-Dyoriwake.base={base}", "-Dyoriwake.mode=optimistic"], log)
+            status, _ = self._maven(["test-compile", plugin, "-Dmaven.test.failure.ignore=true",
+                                     f"-Dyoriwake.base={base}", "-Dyoriwake.mode=optimistic"], log)
         else:
-            self.run.gradle(self.checkout, self.project,
-                            [*self.run.INIT_SCRIPT_ARGS, commit_replay.explain_task(self.task),
-                             f"-Pyoriwake.base={base}", "-Pyoriwake.mode=optimistic",
-                             *self.run.TIMING_ARM_FLAGS], log)
+            code, _ = self.run.gradle(self.checkout, self.project,
+                                      [*self.run.INIT_SCRIPT_ARGS,
+                                       commit_replay.explain_task(self.task),
+                                       f"-Pyoriwake.base={base}", "-Pyoriwake.mode=optimistic",
+                                       *self.run.TIMING_ARM_FLAGS], log)
+            status = OK if code == 0 else TIMED_OUT if code == STALLED else BUILD_FAILED
         paths = [os.path.join(d, "explain.json") for d in self.map_dirs()]
         found = [e for e in (commit_replay.read_explanation(p, since) for p in paths)
                  if isinstance(e, dict)]
-        return found or None
+        if found:
+            return found
+        if status == OK:
+            return {"cause": "no-explanation", "cause_detail": None, "log": os.path.basename(log)}
+        return {"cause": "explain-failed", "cause_detail": failure_line(log),
+                "log": os.path.basename(log)}
 
     def rerun_alone(self, test, module):
         """Whether `test` passed in any of up to `RERUNS` runs of its class alone, without the
@@ -674,6 +749,91 @@ class MapSwap:
         return self.around(lambda: self.builds.select(base, isolated=True))
 
 
+def stage_commit(project, checkout, sha):
+    """Checks `sha` out and stages it as every run of the walk is staged; the staged commit, or
+    None when it could not be staged."""
+    import run  # noqa: PLC0415
+    try:
+        run.checkout_commit(checkout, sha)
+        run.stage_checkout(checkout, project)
+        if maven_build.is_maven(project):
+            if project.get("prepend_argline"):
+                prepend_argline(checkout)
+            maven_build.stage(checkout, project)
+    except (SystemExit, subprocess.CalledProcessError, OSError, ValueError,
+            ET.ParseError) as refused:
+        print(f"  {sha[:12]} could not be staged: {refused}", flush=True)
+        return None
+    return subprocess.run(["git", "-C", checkout, "rev-parse", "HEAD"], capture_output=True,
+                          text=True, check=True).stdout.strip()
+
+
+# ---- preflight ----------------------------------------------------------------------------------
+
+ATTACHED, DECLINED, UNDECIDED = "attached", "declined", "undecided"
+# Wired executions are named at debug only; this one logger's debug tells "every execution
+# declined" from "none named". Maven reads command-line properties before it sets up logging.
+PREFLIGHT_DEBUG = ("-Dorg.slf4j.simpleLogger.log.io.github.zeuspizza.yoriwake.maven."
+                   "YoriwakeLifecycle=debug")
+SCOPE_LINE = re.compile(r"^\[yoriwake\] .+: scope ")
+
+
+def preflight_verdict(log, status):
+    """`{verdict, kind, detail}` from a preflight build's log: `declined` when the plugin declined
+    the whole build, or attached and declined every execution it named; `attached` when it attached
+    and wired at least one; `undecided` otherwise, which takes nothing out (no plugin line means the
+    plugin was not staged, not that it declined)."""
+    import run  # noqa: PLC0415
+    declines, floor = log_declines(log)
+    if "*" in declines:
+        return {"verdict": DECLINED, "kind": declines["*"], "detail": (floor or "")[:300]}
+    lines = maven_build.plugin_lines(log)
+    attached = maven_build.attached(log)
+    scoped = any(SCOPE_LINE.match(line) for line in lines)
+    if attached and scoped:
+        return {"verdict": ATTACHED, "kind": None, "detail": None}
+    if attached and declines:
+        kind = Counter(declines.values()).most_common(1)[0][0]
+        first = next((line for line in lines if run.DECLINE_LINE.match(line)), "")
+        return {"verdict": DECLINED, "kind": kind,
+                "detail": f"{len(declines)} declined, none wired: {first}"[:300]}
+    return {"verdict": UNDECIDED, "kind": None,
+            "detail": f"{status}, {'attached, no execution named' if attached else 'no plugin line'}"}
+
+
+def preflight(project, checkout, sha, logs):
+    """One `mvn validate` of the project with the plugin at `sha`, staged as a shard stages it: the
+    plugin decides every decline before anything compiles."""
+    started = time.monotonic()
+    builds = Builds(project, checkout, logs)
+    log = os.path.join(logs, "preflight.log")
+    result = {"project": project["name"], "sha": sha, "log": os.path.basename(log)}
+    if stage_commit(project, checkout, sha) is None:
+        result.update(verdict=UNDECIDED, kind=None, detail=f"{sha[:12]} could not be staged")
+    else:
+        status, _ = builds._maven(["validate", PREFLIGHT_DEBUG], log)
+        result.update(preflight_verdict(log, status))
+    result["seconds"] = round(time.monotonic() - started, 1)
+    return result
+
+
+def start_of(checkout, args):
+    """The commit a shard set's first shard records at: the parent of its window's first pair."""
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--from", dest="start")
+    parser.add_argument("--to")
+    parser.add_argument("--commits", type=int)
+    known, _ = parser.parse_known_args(args)
+    pairs = window(checkout, known.to, known.start, known.commits)
+    return pairs[0]["parent"] if pairs else None
+
+
+def without_declined(planned, verdicts):
+    """The planned shards less those of a project the preflight found declined."""
+    declined = {v["project"] for v in verdicts if v.get("verdict") == DECLINED}
+    return [entry for entry in planned if entry["project"] not in declined]
+
+
 def replay_project(project, checkout, pairs, budget_minutes, logs, *, explain=True, isolated=False,
                    publish=False, write=None):
     """The shard's file: the initial recording, its rows and their sums. `write(result)`, when
@@ -685,19 +845,7 @@ def replay_project(project, checkout, pairs, budget_minutes, logs, *, explain=Tr
     builds = Builds(project, checkout, logs, isolated_map=isolated)
 
     def prepare(sha):
-        try:
-            run.checkout_commit(checkout, sha)
-            run.stage_checkout(checkout, project)
-            if builds.maven:
-                if project.get("prepend_argline"):
-                    prepend_argline(checkout)
-                maven_build.stage(checkout, project)
-        except (SystemExit, subprocess.CalledProcessError, OSError, ValueError,
-                ET.ParseError) as refused:
-            print(f"  {sha[:12]} could not be staged: {refused}", flush=True)
-            return None
-        return subprocess.run(["git", "-C", checkout, "rev-parse", "HEAD"], capture_output=True,
-                              text=True, check=True).stdout.strip()
+        return stage_commit(project, checkout, sha)
 
     swap = MapSwap(builds, os.path.join(logs, "maps")) if isolated else None
     started = time.monotonic()
@@ -782,18 +930,23 @@ def shard_file(name, index, count):
     return f"history-{name}-{index}of{count}.json"
 
 
-def merge(directory, planned):
+def merge(directory, planned, preflight=None):
     """`history.json` from the shard files under `directory`: per project its rows in window order
     and their sums. A planned shard with no readable file is named missing, never counted zero, and
     so is a project whose every commit was excluded. Each arm that measured nothing is also an entry
-    of `not_measured` (`not_measured_entries`)."""
+    of `not_measured` (`not_measured_entries`), and so is a project the `preflight` verdicts found
+    declined, whose shards never ran and are not missing."""
     found = {}
     for root, _, files in os.walk(directory):
         for name in files:
             if name.startswith("history-") and name.endswith(".json"):
                 found[name] = os.path.join(root, name)
     projects, missing, not_measured = {}, [], []
-    for entry in planned:
+    declined = {v["project"]: v for v in preflight or [] if v.get("verdict") == DECLINED}
+    for name, verdict in sorted(declined.items()):
+        not_measured.append(_not_measured(name, "shared", f"declined:{verdict.get('kind')}",
+                                          verdict.get("detail")))
+    for entry in without_declined(planned, preflight or []):
         name = shard_file(entry["project"], entry["shard"], entry["of"])
         try:
             with open(found[name], encoding="utf-8") as handle:
@@ -855,7 +1008,8 @@ def not_measured_entries(name, shards):
     """The arms of one project's shards that measured nothing: the shared walk when no commit
     measured (cause: its most common exclusion), the isolated walk of an isolated shard set when
     no pair measured (cause: the shared walk's, or why its selecting runs gave nothing), and each
-    commit whose selecting run Gradle found UP-TO-DATE."""
+    commit whose selecting run Gradle found UP-TO-DATE; and the optimistic ask when it answered
+    no measured pair."""
     entries = []
     rows = [row for index in sorted(shards) for row in shards[index].get("rows") or []]
     measured = [row for row in rows if row.get("outcome") == MEASURED]
@@ -878,6 +1032,14 @@ def not_measured_entries(name, shards):
             detail = (f"none of its {len(measured)} measured pairs measured on the isolated map: "
                       + ", ".join(f"{n} {why}" for why, n in causes.items()))
         entries.append(_not_measured(name, "isolated", cause, detail))
+    asked = [row for row in measured if row.get("optimistic") is not None]
+    if asked and not any((row.get("optimistic") or {}).get("executions") is not None
+                         for row in asked):
+        causes = Counter(row["optimistic"].get("cause") or "unanswered" for row in asked)
+        entries.append(_not_measured(
+            name, "optimistic", _most_common(causes),
+            f"none of its {len(asked)} asks answered: "
+            + ", ".join(f"{n} {why}" for why, n in causes.items())))
     for index in sorted(shards):
         for row in shards[index].get("rows") or []:
             if row.get("reason") == "up-to-date":
@@ -960,7 +1122,11 @@ def page(merged):
                     ("isolated", "isolated map", "measured", "selected_executions")):
                 block = s.get(name_key)
                 if block:
-                    lines.append(f"| {name} | {arm} | {block[key_count]} | "
+                    count = block[key_count]
+                    if "asked" in block:
+                        count = f"answered {count} of {block['asked']}" + "".join(
+                            f", {n} `{why}`" for why, n in block["unanswered"].items())
+                    lines.append(f"| {name} | {arm} | {count} | "
                                  f"{_share(block[key_selected], block['full_executions'])} | "
                                  f"{block['missed']} of {block['at_risk']} |")
     lines += cause_lines(merged["projects"])
@@ -973,6 +1139,14 @@ def page(merged):
         lines += ["", f"Counts that do not add up: {', '.join(bad)}."]
     lines += [""] + [f"- {caveat}" for caveat in merged["caveats"]]
     return "\n".join(lines) + "\n"
+
+
+def _plan_arg(text):
+    """The plan, given as its JSON or a file of it."""
+    if os.path.isfile(text):
+        with open(text, encoding="utf-8") as handle:
+            text = handle.read()
+    return json.loads(text)
 
 
 def _write(path, data):
@@ -997,17 +1171,48 @@ def main(argv=None):
         parser.add_argument("directory")
         parser.add_argument("--plan", required=True, help="the plan job's JSON, or a file of it")
         parser.add_argument("--out", required=True)
+        parser.add_argument("--preflight", help="the preflight job's verdicts, when it ran")
         args = parser.parse_args(argv[1:])
-        text = args.plan
-        if os.path.isfile(text):
-            with open(text, encoding="utf-8") as handle:
-                text = handle.read()
-        merged = merge(args.directory, json.loads(text))
+        verdicts = None
+        if args.preflight and os.path.isfile(args.preflight):
+            with open(args.preflight, encoding="utf-8") as handle:
+                verdicts = json.load(handle)
+        merged = merge(args.directory, _plan_arg(args.plan), verdicts)
         _write(args.out, merged)
         print(f"{len(merged['projects'])} projects merged; missing: {merged['missing'] or 'none'}; "
               f"not measured: {len(failed(merged['not_measured']))}")
         return 0 if not merged["missing"] and not failed(merged["not_measured"]) \
             and all(p["sums"]["sums"] for p in merged["projects"].values()) else 1
+    if argv[:1] == ["preflight"]:
+        parser = argparse.ArgumentParser(prog="history_replay.py preflight")
+        parser.add_argument("--plan", required=True, help="the plan job's JSON, or a file of it")
+        parser.add_argument("--logs", required=True)
+        parser.add_argument("--out", required=True, help="the verdicts")
+        parser.add_argument("--shards", required=True, help="the plan less declined projects")
+        args = parser.parse_args(argv[1:])
+        planned = _plan_arg(args.plan)
+        import run  # noqa: PLC0415
+        verdicts = []
+        for entry in planned:
+            project = load_project(os.path.join(HERE, "projects", f"{entry['project']}.toml"))
+            if entry["shard"] != 1 or not maven_build.is_maven(project):
+                continue
+            logs = os.path.join(os.path.abspath(args.logs), project["name"])
+            try:
+                checkout = run.checkout_project(project)
+                sha = start_of(checkout, entry["args"])
+            except (SystemExit, subprocess.CalledProcessError, OSError) as failed_clone:
+                verdicts.append({"project": project["name"], "verdict": UNDECIDED, "kind": None,
+                                 "detail": f"no checkout: {failed_clone}"[:300]})
+                continue
+            verdicts.append(preflight(project, checkout, sha, logs) if sha else
+                            {"project": project["name"], "verdict": UNDECIDED, "kind": None,
+                             "detail": "the window holds no commit"})
+            print(f"{project['name']}: {verdicts[-1]['verdict']} {verdicts[-1].get('kind') or ''}",
+                  flush=True)
+        _write(args.out, verdicts)
+        _write(args.shards, without_declined(planned, verdicts))
+        return 0
     if argv[:1] == ["page"]:
         with open(argv[1], encoding="utf-8") as handle:
             sys.stdout.write(page(json.load(handle)))

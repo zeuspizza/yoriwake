@@ -19,6 +19,8 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 - Contributors: sweep and history runs name every arm that measured nothing, with its cause, and end red. Map: left alone.
 - Gradle: a declined task's or project's console line names its kind (`declined, <kind>:`), as Maven's does. Map: left alone.
+- Optimistic mode no longer fails in builds whose buildSrc or included build also apply the plugin. Map: left alone.
+- Contributors: history names a Maven project the plugin declines before its shards run, and why a row or an optimistic ask measured nothing; shenyu runs on Maven 3.9 and Surefire 3.5. Map: left alone.
 
 ## [0.7.0] - 2026-11-29
 

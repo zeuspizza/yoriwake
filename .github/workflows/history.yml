@@ -7,10 +7,12 @@ name: history
 # each, sized to fit about five hours of a six-hour job (bench/history_replay.py plan). A shard
 # records the map with a full run at its first commit's parent, then for each commit runs a
 # selecting run against the map recorded at the parent and a recording full run at the commit,
-# which is that commit's ground truth and its child's map (bench/history_replay.py). The merge job
-# sums the shards into `history.json`, names any shard that left no file and any arm that measured
-# nothing, writes the run page and attaches the file to a draft release for a maintainer to publish;
-# a run with either ends red and PARTIAL.
+# which is that commit's ground truth and its child's map (bench/history_replay.py). Before the
+# shards, a preflight builds each Maven project once with the plugin and takes out one the plugin
+# declines outright, so it spends no runner. The merge job sums the shards into `history.json`,
+# names any shard that left no file and any arm that measured nothing, writes the run page and
+# attaches the file to a draft release for a maintainer to publish; a run with either ends red and
+# PARTIAL.
 #
 # `window` full walks each project's own window: the four Blastradius windows, as their project
 # files name them, and the last 50 commits up to the pin of a corpus project. `window` latest walks
@@ -69,7 +71,7 @@ jobs:
           for repo in "$OWNER/yoriwake" "$OWNER/yoriwake-action"; do
             if open=$(gh pr list --repo "$repo" --state open --json number,title --jq '.[] | "#\(.number) \(.title)"'); then
               while IFS= read -r line; do
-                [ -n "$line" ] && echo "::warning::$repo $line is open: its checks wait behind this run"
+                if [ -n "$line" ]; then echo "::warning::$repo $line is open: its checks wait behind this run"; fi
               done <<< "$open"
             else
               echo "::warning::could not list the open pull requests of $repo"
@@ -128,15 +130,65 @@ jobs:
           path: ${{ runner.temp }}/plugin-under-test/
           if-no-files-found: error
 
-  shard:
+  # Each Maven project built once with the plugin, at the commit its walk starts from, before any
+  # shard (bench/history_replay.py preflight): one the plugin declines outright runs no shard, and
+  # the merge names it. A preflight that fails or cannot decide takes nothing out.
+  preflight:
     needs: [plan, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      shards: ${{ steps.preflight.outputs.shards }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            21
+      # Optional by design: without it, builds resolve from Central as before.
+      - name: Central's mirror first
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: python3 .github/ci.py central-mirror
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plugin-under-test
+          path: ~/.m2/repository/io/github/zeuspizza
+      - id: preflight
+        env:
+          PLAN: ${{ needs.plan.outputs.shards }}
+        run: |
+          set -eu
+          python3 bench/history_replay.py preflight --plan "$PLAN" --logs "$RUNNER_TEMP/preflight/logs" \
+            --out "$RUNNER_TEMP/preflight/preflight.json" --shards shards.json
+          echo "shards=$(jq -c . shards.json)" >> "$GITHUB_OUTPUT"
+      # The merge reads the verdicts; the logs say why a project was taken out.
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: preflight
+          path: ${{ runner.temp }}/preflight/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  shard:
+    needs: [plan, publish, preflight]
+    # Also when the preflight failed: the plan's own list runs, as before it existed. Not when the
+    # preflight took every project out.
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' && needs.publish.result == 'success'
+      && needs.preflight.outputs.shards != '[]' }}
     name: ${{ matrix.entry.project }} ${{ matrix.entry.shard }}/${{ matrix.entry.of }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:
-        entry: ${{ fromJSON(needs.plan.outputs.shards) }}
+        entry: ${{ fromJSON(needs.preflight.outputs.shards || needs.plan.outputs.shards) }}
     env:
       # The stamp of the plugin restored below, checked instead of publishing it again.
       YORIWAKE_PUBLISHED: ~/.m2/repository/io/github/zeuspizza/published.json
@@ -203,7 +255,7 @@ jobs:
           if-no-files-found: ignore
 
   merge:
-    needs: [plan, publish, shard]
+    needs: [plan, publish, preflight, shard]
     # Also when a shard failed: it is named missing, and the merge fails the run after publishing
     # the rest. Not when the plugin under test was never published: no shard measured anything.
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.publish.result == 'success' }}
@@ -219,6 +271,11 @@ jobs:
         with:
           pattern: shard-*
           path: downloaded
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: preflight
+          path: preflight
+          merge-multiple: true
       - name: merge, and attach to a draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -229,7 +286,8 @@ jobs:
         run: |
           set -eu
           status=0
-          python3 bench/history_replay.py merge downloaded --plan "$PLAN" --out history.json || status=$?
+          python3 bench/history_replay.py merge downloaded --plan "$PLAN" --out history.json \
+            --preflight preflight/preflight.json || status=$?
           python3 bench/history_replay.py page history.json > history.md
           cat history.md >> "$GITHUB_STEP_SUMMARY"
           missing=$(jq -r '.missing | join("; ")' history.json)
