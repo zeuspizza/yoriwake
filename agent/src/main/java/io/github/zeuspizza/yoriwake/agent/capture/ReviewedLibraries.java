@@ -79,6 +79,9 @@ final class ReviewedLibraries {
                 + "6f2b8059d26491bb262815fb44547f418c8258d5d0a14091d1a14ff26d0373f0"},
         // Its file-watching library, which only watches directories it is given.
         {"org.gradle.fileevents.FileEvents", "libgradle-fileevents\\.(so|dylib)"},
+        // Robolectric's native runtime up to SDK 34. From SDK 35 the same class loads the android-all
+        // jar's libandroid_runtime, another build nobody reviewed.
+        {"org.robolectric.nativeruntime.DefaultNativeRuntimeLoader", "librobolectric-nativeruntime\\.(so|dylib)"},
     };
 
     private static final Pattern[] PATTERNS = new Pattern[REVIEWED.length];

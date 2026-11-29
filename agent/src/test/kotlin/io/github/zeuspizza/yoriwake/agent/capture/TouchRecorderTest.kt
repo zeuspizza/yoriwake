@@ -701,6 +701,9 @@ class TouchRecorderTest {
             "org.gradle.fileevents.FileEvents" to listOf(
                 "libgradle-fileevents.dylib", "libgradle-fileevents.so",
             ),
+            "org.robolectric.nativeruntime.DefaultNativeRuntimeLoader" to listOf(
+                "librobolectric-nativeruntime.so", "librobolectric-nativeruntime.dylib",
+            ),
         )
         for ((loader, files) in reviewed) {
             for (file in files) {
@@ -732,6 +735,11 @@ class TouchRecorderTest {
         assertFalse(ReviewedLibraries.reviewed("net.rubygrapefruit.platform.internal.NativeLibraryLoader",
             "libgradle-fileevents.dylib"))
         assertFalse(ReviewedLibraries.reviewed("org.gradle.fileevents.FileEvents", "gradle-fileevents.dll"))
+        // Robolectric's runtime for SDK 35 and later is another build, and a renamed copy is not the library.
+        for (file in listOf("libandroid_runtime.so", "libandroid_runtime.dylib", "robolectric-nativeruntime.dll",
+            "librobolectric-nativeruntime123.so", "libshaded_robolectric-nativeruntime.so")) {
+            assertFalse(ReviewedLibraries.reviewed("org.robolectric.nativeruntime.DefaultNativeRuntimeLoader", file), file)
+        }
     }
 
     @Test

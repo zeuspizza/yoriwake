@@ -15,6 +15,7 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+- Robolectric's native runtime (SDK 34 and lower) is a reviewed native library: its load no longer runs every later test of its JVM. Map: left alone.
 - Mocking inline inside Robolectric's sandbox no longer runs every later test of its JVM: Byte Buddy's attacher is reviewed there too. Map: left alone.
 - Contributors: Maven 3.8 builds in the functional and break suites read CI's dependency seed; guards that fail only on a dependency fetch run once more. Map: left alone.
 - Contributors: code scanning leaves out one rule on the release-check matrix, which no workflow check can satisfy. Map: left alone.
