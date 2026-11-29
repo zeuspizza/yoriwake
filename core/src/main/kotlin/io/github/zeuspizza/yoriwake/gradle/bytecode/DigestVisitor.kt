@@ -19,8 +19,8 @@ import org.objectweb.asm.tree.MethodNode
 import org.objectweb.asm.tree.TableSwitchInsnNode
 
 /**
- * Feeds one class file into a [MessageDigest], visit by visit. Constructed only by
- * `Recordability.classDigest` and `Recordability.lineDigest`, which document what belongs in each.
+ * Feeds one class file into a [MessageDigest], visit by visit. Constructed only by `Recordability`'s
+ * digests, which document what belongs in each.
  *
  * Every callback the reader emits is fed or explicitly suppressed with a reason: one not
  * overridden contributes nothing, silently, and two different classes digest the same.
@@ -34,13 +34,26 @@ import org.objectweb.asm.tree.TableSwitchInsnNode
  *
  * With [mask], the masked class digest (`Recordability.maskedDigest`): every field's
  * `ConstantValue`, and each `ldc` of a value [mask] names, feed a placeholder instead of the value.
+ *
+ * With [unordered], the unordered class digest (`Recordability.unorderedDigest`): the class digest's
+ * content, each method digested alone with its own label numbering, and every synthetic method no
+ * other method of the class shares a name with fed after the others, in digest order instead of
+ * its place in the class file.
  */
 internal class DigestVisitor(
     private val sink: MessageDigest,
     /** Whether this is the line digest. */
     private val lines: Boolean = false,
     private val mask: Recordability.ConstantMask? = null,
+    private val unordered: Boolean = false,
 ) : ClassVisitor(Opcodes.ASM9) {
+
+    init {
+        require(!unordered || (!lines && mask == null)) { "the unordered digest is the class digest's only" }
+    }
+
+    /** With [unordered], each method in class-file order: its name, whether synthetic, its own digest's sink. */
+    private val methods = mutableListOf<Triple<String?, Boolean, MessageDigest>>()
 
     private val labels = HashMap<Label, Int>()
 
@@ -183,6 +196,11 @@ internal class DigestVisitor(
         signature: String?,
         exceptions: Array<out String>?,
     ): MethodVisitor {
+        if (unordered) {
+            val own = MessageDigest.getInstance(sink.algorithm)
+            methods += Triple(name, access and Opcodes.ACC_SYNTHETIC != 0, own)
+            return DigestVisitor(own).visitMethod(access, name, descriptor, signature, exceptions)
+        }
         feed("method", access, name, descriptor, signature, exceptions)
         if (!lines) return Code(null)
         // Buffered, so which labels anything but a line entry refers to is known before any is fed.
@@ -206,6 +224,23 @@ internal class DigestVisitor(
                 accept(Code(referenced))
             }
         }
+    }
+
+    /**
+     * Methods are the last members a reader visits, so feeding them here keeps every other record
+     * where the class digest has it. A synthetic method that shares its name keeps its place:
+     * HotSpot returns same-named methods to reflection in class-file order, and methods with
+     * distinct names in the order it first met each name, which the constant pool decides.
+     */
+    override fun visitEnd() {
+        if (!unordered) return
+        val named = methods.groupingBy { it.first }.eachCount()
+        val moved = mutableListOf<String>()
+        for ((name, synthetic, own) in methods) {
+            val digest = own.digest().joinToString("") { "%02x".format(it) }
+            if (synthetic && named[name] == 1) moved += digest else feed("method", digest)
+        }
+        moved.sorted().forEach { feed("synthetic", it) }
     }
 
     /** A `module-info` header only; the descriptor declares no code a test outcome depends on. */

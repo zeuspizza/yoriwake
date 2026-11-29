@@ -148,6 +148,19 @@ internal object Recordability {
         Digest.of(hex(sink.digest()))
     }.getOrElse { Digest.refused("its bytecode could not be read: $it") }
 
+    /**
+     * [classDigest] blind to the order of synthetic methods whose name no other method of the class
+     * carries: two builds whose only difference is where such methods sit (the AspectJ weaver writes
+     * its accessors in a different order on each build) digest alike. A different order of any
+     * other method, field or member, or any change inside a method, still differs. The caller
+     * decides when that difference may be ignored.
+     */
+    fun unorderedDigest(classBytes: ByteArray): Digest = runCatching {
+        val sink = MessageDigest.getInstance(ALGORITHM)
+        ClassReader(classBytes).accept(DigestVisitor(sink, unordered = true), ClassReader.SKIP_FRAMES)
+        Digest.of(hex(sink.digest()))
+    }.getOrElse { Digest.refused("its bytecode could not be read: $it") }
+
     /** A class's digest, or why it has none. Exactly one of the two is non-null. */
     data class Digest(val value: String?, val reason: String?) {
         companion object {

@@ -273,6 +273,8 @@ internal class DigestRule(
     val bytesAreFresh: Boolean,
     /** Which constants moved with no source change, and what `stampedConstants` leaves out; null asks nothing. */
     val constants: StampedConstants.Rule? = null,
+    /** The map's unordered digests, from `CoverageDecoder.readUnorderedDigests`; null leaves nothing out. */
+    val unordered: Map<String, String>? = null,
 )
 
 /**
@@ -296,6 +298,8 @@ internal data class DigestWidening(
     val bytesAreFresh: Boolean = true,
     /** What [StampedConstants] found; [added] is already less the classes it left out. */
     val stamped: StampedConstants.Found? = null,
+    /** Classes whose bytes differ only in where synthetic methods sit; [added] is already less them. */
+    val reordered: Set<String> = emptySet(),
 )
 
 /** The comparison every selecting call site runs. Top-level: a task action may not reach Project. */
@@ -311,6 +315,7 @@ internal fun digestRule(
     StampedConstants.Rule(
         CoverageDecoder.readConstantFields(mapDir), CoverageDecoder.readMaskedDigests(mapDir), stampedConstants, tracked,
     ),
+    CoverageDecoder.readUnorderedDigests(mapDir),
 )
 
 /** What comparing the build-produced files on the classpath against the map found. */
@@ -652,7 +657,7 @@ private fun widen(
         if (rule == null || compared.silence != null) compared
         else runCatching { StampedConstants.apply(rule, compared.added, asked, artifacts) }.getOrNull()
             ?.let { compared.copy(added = it.added, stamped = it) } ?: compared
-    }
+    }?.let { compared -> withoutReorderedSynthetics(digestRule.unordered, compared, asked, artifacts) }
     val bytesUnknown = digest != null && digest.silence != null
     // Before every rule that reads the changed classes: a class whose line digest matches has the
     // same constants, annotations and inline bodies, and its inliners reach the bytes rule.
@@ -761,6 +766,30 @@ internal fun compareDigests(rule: DigestRule, artifacts: TaskArtifacts): DigestW
             )
         }
     }
+}
+
+/**
+ * [compared] less each class whose source did not change and whose bytes differ from the capture's
+ * only in where synthetic methods with a name of their own sit (`Recordability.unorderedDigest`):
+ * no test can observe that order, so the class runs what the capture ran. A class this build no
+ * longer holds, or one the table does not name, stays.
+ */
+internal fun withoutReorderedSynthetics(
+    recorded: Map<String, String>?,
+    compared: DigestWidening,
+    asked: Collection<String>,
+    artifacts: TaskArtifacts,
+): DigestWidening {
+    if (recorded == null || compared.silence != null) return compared
+    val reordered = runCatching {
+        io.github.zeuspizza.yoriwake.agent.select.Selector.bytesOnly(compared.added, asked).filterTo(HashSet()) { name ->
+            val then = recorded[name] ?: return@filterTo false
+            val bytes = artifacts.classesFor(name.substringBefore('$'))?.firstOrNull { it.first == name }?.second
+                ?: return@filterTo false
+            Recordability.unorderedDigest(bytes).value == then
+        }
+    }.getOrDefault(emptySet())
+    return if (reordered.isEmpty()) compared else compared.copy(added = compared.added - reordered, reordered = reordered)
 }
 
 private fun kindOf(kind: InlineScan.Kind): RefusalKind = when (kind) {

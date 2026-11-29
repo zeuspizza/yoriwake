@@ -39,6 +39,37 @@ class ChangedBytesFunctionalTest : FunctionalTestSupport() {
         }
     """.trimIndent()
 
+    /**
+     * Stands in for the AspectJ weaver, which writes its synthetic accessors in a different order on
+     * each build: with `-Pshuffle=<Class>`, compileJava swaps that class's two synthetic methods,
+     * keeping its constant pool as it was.
+     */
+    private val shufflingBuild = """
+        buildscript {
+            repositories { mavenCentral() }
+            dependencies { classpath("org.ow2.asm:asm-tree:9.7.1") }
+        }
+    """.trimIndent() + "\n" + minimalBuild + "\n" + """
+        tasks.compileJava {
+            val shuffle = providers.gradleProperty("shuffle")
+            inputs.property("shuffle", shuffle.orElse(""))
+            val out = destinationDirectory
+            doLast {
+                val target = shuffle.orNull ?: return@doLast
+                val file = out.get().file("dev/sample/" + target + ".class").asFile
+                val reader = org.objectweb.asm.ClassReader(file.readBytes())
+                val node = org.objectweb.asm.tree.ClassNode()
+                reader.accept(node, 0)
+                val synthetic = node.methods.indices.filter { node.methods[it].access and org.objectweb.asm.Opcodes.ACC_SYNTHETIC != 0 }
+                check(synthetic.size == 2) { "expected two synthetic methods in " + target }
+                java.util.Collections.swap(node.methods, synthetic[0], synthetic[1])
+                val writer = org.objectweb.asm.ClassWriter(reader, 0)
+                node.accept(writer)
+                file.writeBytes(writer.toByteArray())
+            }
+        }
+    """.trimIndent()
+
     private fun source(name: String, body: String) =
         "src/main/java/dev/sample/$name.java" to "package dev.sample;\npublic class $name { $body }"
 
@@ -64,9 +95,11 @@ class ChangedBytesFunctionalTest : FunctionalTestSupport() {
     private fun capturedWithOtherChanged(
         dir: File,
         greeterTest: Pair<String, String> = test("Greeter", """assertEquals("hello", new Greeter().greet());"""),
+        buildScript: String = weavingBuild,
+        greeterSource: Pair<String, String> = greeter,
     ) {
         build(
-            dir, "build.gradle.kts" to weavingBuild, greeter, other, third, unused, classOrderByName,
+            dir, "build.gradle.kts" to buildScript, greeterSource, other, third, unused, classOrderByName,
             greeterTest,
             test("Other", "assertEquals(2, new Other().two());"),
             test("Third", "assertEquals(3, new Third().three());"),
@@ -123,6 +156,29 @@ class ChangedBytesFunctionalTest : FunctionalTestSupport() {
         val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
 
         // ThirdTest ran after Other was first loaded; GreeterTest ran before and stays out.
+        assertEquals(setOf("dev.sample.OtherTest", "dev.sample.ThirdTest"), ranTests(dir), output)
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+    }
+
+    @Test
+    fun `a class whose synthetic methods only changed order adds nothing`(@TempDir dir: File) {
+        // Two lambdas: javac writes each body as a synthetic method with a name of its own.
+        val withLambdas = source(
+            "Greeter",
+            """
+            public String greet() { return "hello"; }
+            public java.util.function.Supplier<String> one() { return () -> "1"; }
+            public java.util.function.Supplier<String> two() { return () -> "2"; }
+            """,
+        )
+        capturedWithOtherChanged(dir, buildScript = shufflingBuild, greeterSource = withLambdas)
+        val compiled = File(dir, "build/classes/java/main/dev/sample/Greeter.class")
+        val captured = compiled.readBytes()
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-Pshuffle=Greeter").build().output
+
+        check(!compiled.readBytes().contentEquals(captured)) { "the shuffle left Greeter's bytes as they were" }
+        // GreeterTest ran before Other was first loaded, so only Greeter's bytes could run it.
         assertEquals(setOf("dev.sample.OtherTest", "dev.sample.ThirdTest"), ranTests(dir), output)
         assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
     }

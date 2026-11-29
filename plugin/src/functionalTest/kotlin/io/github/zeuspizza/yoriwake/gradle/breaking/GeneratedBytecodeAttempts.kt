@@ -161,4 +161,57 @@ class GeneratedBytecodeAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
+
+    // Track: code reading. Boundary: a class whose bytes differ from the capture's only in where
+    // its synthetic methods sit is no change. The weaver here moves the synthetic methods, as the
+    // AspectJ weaver does from build to build, and also changes the method the test calls.
+    @Test
+    fun `a weaver that moves synthetic methods and changes a method a test calls selects that test`(@TempDir dir: File) {
+        // Two lambdas: javac writes each body as a synthetic method with a name of its own.
+        val greeter = mainClass(
+            "Greeter",
+            """
+            public String greet() { return "hello"; }
+            public java.util.function.Supplier<String> one() { return () -> "1"; }
+            public java.util.function.Supplier<String> two() { return () -> "2"; }
+            """,
+        )
+        val target = testClass("A1GreetTest", """@Test void greets() { assertEquals("hello", new Greeter().greet()); }""")
+        val shuffling = """
+            buildscript {
+                repositories { mavenCentral() }
+                dependencies { classpath("org.ow2.asm:asm-tree:9.7.1") }
+            }
+        """.trimIndent() + "\n" + forkingBuild(
+            """
+            tasks.compileJava {
+                val out = destinationDirectory
+                val trigger = layout.projectDirectory.file("src/main/java/dev/sample/Other.java")
+                inputs.file(trigger)
+                doLast {
+                    if (!trigger.asFile.readText().contains("1 + 1")) return@doLast
+                    val file = out.get().file("dev/sample/Greeter.class").asFile
+                    val reader = org.objectweb.asm.ClassReader(file.readBytes())
+                    val node = org.objectweb.asm.tree.ClassNode()
+                    reader.accept(node, 0)
+                    val synthetic = node.methods.indices.filter { node.methods[it].access and org.objectweb.asm.Opcodes.ACC_SYNTHETIC != 0 }
+                    java.util.Collections.swap(node.methods, synthetic[0], synthetic[1])
+                    node.methods.single { it.name == "greet" }.instructions.forEach { insn ->
+                        if (insn is org.objectweb.asm.tree.LdcInsnNode && insn.cst == "hello") insn.cst = "HELLO"
+                    }
+                    val writer = org.objectweb.asm.ClassWriter(reader, 0)
+                    node.accept(writer)
+                    file.writeBytes(writer.toByteArray())
+                }
+            }
+            """.trimIndent(),
+        )
+        val result = attempt(
+            dir, "dev.sample.A1GreetTest", Aim.Row("changed-bytes"),
+            listOf(greeter, target, other, otherTest, third, thirdTest),
+            buildScript = shuffling,
+        ) { changeOther(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
 }
