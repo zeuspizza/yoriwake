@@ -92,6 +92,57 @@ def case_an_unrelated_change_selects_nothing():
         if pg.why_affected(m, {"docs/reference.md", "bench/run.py"}, unchanged(m)) else 0
 
 
+FUNCTIONAL_DIR = "plugin/src/functionalTest/kotlin/io/github/zeuspizza/yoriwake/gradle/"
+MAVEN_DIR = "maven/src/functionalTest/kotlin/io/github/zeuspizza/yoriwake/maven/"
+
+
+def _class_guard(suite):
+    """A real guard of a class suite whose test resolves to one class, and that class."""
+    for m in pg.MUTATIONS:
+        if m[4] is suite and pg._class_of(suite, m[5]):
+            return m, pg._class_of(suite, m[5])
+    raise AssertionError(f"no {suite.__name__} guard resolves to a class")
+
+
+def _other_class(directory, own):
+    return next(f"{directory}{name}" for name in sorted(os.listdir(os.path.join(pg.yoriwake_checkout.root(), directory)))
+                if name.endswith("FunctionalTest.kt") and name != own + ".kt")
+
+
+def case_a_class_suite_guard_is_selected_by_its_own_class_and_shared_files_only():
+    """A functional or Maven guard runs its class alone, so another class's or a break attempt's
+    edit cannot change its verdict; a helper, fixture or verdict every class reads can."""
+    failures = 0
+    for suite, directory, shared in (
+            (pg.functional_suite, FUNCTIONAL_DIR, (f"{FUNCTIONAL_DIR}FunctionalTestSupport.kt",
+                                                    "plugin/src/functionalTest/resources/gitshim/GitShim.cs")),
+            (pg.maven_suite, MAVEN_DIR, (f"{MAVEN_DIR}FunctionalMaven.kt", "samples/demo-maven/pom.xml",
+                                         f"{FUNCTIONAL_DIR}breaking/verdict/Verdict.kt"))):
+        m, own = _class_guard(suite)
+        if not pg.why_affected(m, {f"{directory}{own}.kt"}, unchanged(m)):
+            failures += fail(f"an edit to {own} did not select its {suite.__name__} guard")
+        other = _other_class(directory, own)
+        if pg.why_affected(m, {other}, unchanged(m)):
+            failures += fail(f"an edit to {other} selected a {suite.__name__} guard of {own}")
+        for path in shared:
+            if not pg.why_affected(m, {path}, unchanged(m)):
+                failures += fail(f"an edit to {path} did not select a {suite.__name__} guard")
+        attempt = f"{directory}breaking/Attempts.kt"
+        if pg.why_affected(m, {attempt}, unchanged(m)):
+            failures += fail(f"an edit to the break suite's {attempt} selected a {suite.__name__} guard")
+        if not pg.why_affected(m, {other, "plugin/build.gradle.kts"}, unchanged(m)):
+            failures += fail(f"a build file did not select a {suite.__name__} guard")
+    return failures
+
+
+def case_a_class_suite_guard_without_a_class_is_selected_by_any_of_its_tests():
+    """Such a guard runs the whole suite, so every class's edit can change its verdict."""
+    m = guard(path="core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Audit.kt",
+              suite=pg.functional_suite, expect="no functional test is named like this")
+    return 0 if pg.why_affected(m, {f"{FUNCTIONAL_DIR}SelectionFunctionalTest.kt"}, unchanged(m)) else \
+        fail("an edit to a functional class did not select a guard that runs the whole suite")
+
+
 def case_every_suite_names_the_tests_it_runs():
     """A suite missing from SUITE_TESTS would never be selected by a change to its own tests."""
     missing = sorted(name for name, _fn, _cost in pg.SUITES if name not in pg.SUITE_TESTS)
@@ -1658,6 +1709,8 @@ CASES = (case_every_case_in_this_file_is_registered,
          case_a_build_file_selects_every_gradle_suite_guard_and_no_python_one,
          case_a_new_or_edited_guard_is_selected_even_when_nothing_else_moved,
          case_an_unrelated_change_selects_nothing,
+         case_a_class_suite_guard_is_selected_by_its_own_class_and_shared_files_only,
+         case_a_class_suite_guard_without_a_class_is_selected_by_any_of_its_tests,
          case_an_edited_suite_runner_selects_its_guards,
          case_every_suite_names_the_tests_it_runs,
          case_a_suite_that_merely_crashed_proves_no_guard,
