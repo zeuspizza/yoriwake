@@ -4368,7 +4368,10 @@ def case_security_names_the_release_key():
     if not named:
         return fail("SECURITY.md names no 40-hex-digit release key fingerprint")
     key = os.path.join(os.path.dirname(path), "RELEASE-KEY.asc")
-    shown = subprocess.run(["gpg", "--show-keys", "--with-colons", key], capture_output=True, text=True)
+    # A home of its own: suites run side by side, and each gpg creating ~/.gnupg at once fails all but one.
+    with tempfile.TemporaryDirectory() as home:
+        shown = subprocess.run(["gpg", "--homedir", home, "--show-keys", "--with-colons", key],
+                               capture_output=True, text=True)
     published = {line.split(":")[9] for line in shown.stdout.splitlines() if line.startswith("fpr:")}
     if not published:
         return fail(f"gpg read no key from RELEASE-KEY.asc: {shown.stderr.strip()}")
