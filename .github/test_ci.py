@@ -3351,11 +3351,16 @@ def case_the_init_script_and_the_harnesses_agree_with_the_mirror_step():
                  "settings.pluginManagement.repositories.gradlePluginPortal()"):
         if text not in script:
             problems += fail(f"the init script leaves the Plugin Portal's way to Central open: {text} is gone")
-    # A build with dependency verification resolves unmirrored, in settings and in every project.
+    # A build with dependency verification resolves unmirrored, in settings and in every project,
+    # and so do its included builds and buildSrc, which the root build's file checks.
     skip = script.split("gradle.beforeSettings", 1)[1].split("CentralMirror.mirrorFirst", 1)[0]
     each = script.split("def eachProject", 1)[1].split("CentralMirror.mirrorFirst", 1)[0]
     if "gradle/verification-metadata.xml" not in skip or "return" not in skip or "if (verified)" not in each:
         problems += fail("the init script mirrors a build that has gradle/verification-metadata.xml")
+    if "build = build.parent" not in skip:
+        problems += fail("the init script mirrors an included build of a build with dependency verification")
+    if "dependencyVerificationMode.toString() != 'OFF'" not in skip:
+        problems += fail("the init script leaves a build run with --dependency-verification=off unmirrored")
     return problems
 
 
