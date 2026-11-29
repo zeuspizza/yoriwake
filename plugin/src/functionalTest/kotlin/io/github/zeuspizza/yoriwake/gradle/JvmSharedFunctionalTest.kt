@@ -580,7 +580,8 @@ class JvmSharedFunctionalTest : FunctionalTestSupport() {
                             }
                             try (java.io.InputStream in = getResourceAsStream(name.replace('.', '/') + ".class")) {
                                 if (in == null) {
-                                    throw new ClassNotFoundException(name);
+                                    // Mockito's dispatcher, which it adds to the boot class path.
+                                    return super.loadClass(name, resolve);
                                 }
                                 byte[] bytes = in.readAllBytes();
                                 return defineClass(name, bytes, 0, bytes.length);
