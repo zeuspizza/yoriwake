@@ -353,6 +353,8 @@ class ComplementFunctionalTest : FunctionalTestSupport() {
         assertContains(moved, "2 tests left out as already run, 4 run")
 
         val inHome = jar.copyTo(File(FunctionalGradle.testKitDir(), "caches/modules-2/$relative"), overwrite = true)
+        // Gradle compares a classpath by content, so the test task would otherwise be up to date.
+        File(dir, "build/test-results").deleteRecursively()
         val swapped = withVendorJar(dir, inHome, null, COMPLEMENT).output
 
         assertEquals(early, ranTests(dir), swapped)
