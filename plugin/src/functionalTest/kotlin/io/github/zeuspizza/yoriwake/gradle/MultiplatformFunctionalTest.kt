@@ -368,7 +368,7 @@ class MultiplatformFunctionalTest : FunctionalTestSupport() {
         modules(dir)
 
         val capture = runner(dir, *moduleTasks).build().output
-        assertContains(capture, ":desktop: this is a Kotlin Multiplatform module with no JVM target")
+        assertContains(capture, ":desktop declined, kotlin-multiplatform: this is a Kotlin Multiplatform module with no JVM target")
         assertTrue(File(dir, "desktop/build/test-results/desktopTest/TEST-dev.desktop.DeskTest.xml").isFile, capture)
         runner(dir, ":desktop:yoriwakeAuditDesktopTest").build()
         val audit = File(dir, ".gradle/yoriwake").listFiles()!!.single { it.name.startsWith("desktop-") }

@@ -2419,6 +2419,26 @@ def case_a_sweep_names_the_pull_requests_it_makes_wait():
     return problems
 
 
+def case_a_plan_step_with_no_pull_request_open_ends_green():
+    """The listing's last command was the test for an empty line: with no pull request open the
+    step exited 1, a failure on every run that waited behind nothing."""
+    problems = 0
+    for workflow, opener in (("sweep.yml", "\n      - name: no pull request waits behind the sweep"),
+                             ("history.yml", "\n      - name: no pull request waits behind the run")):
+        with open(os.path.join(WORKFLOWS, workflow), encoding="utf-8") as handle:
+            script = _sweep_step(handle.read(), opener)
+        for listed, warned in (("", False), ("#5 a change", True)):
+            with tempfile.TemporaryDirectory() as root:
+                _stub(root, "gh", f"print({listed!r})\n")
+                done = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                                      env={**os.environ, "OWNER": "o",
+                                           "PATH": root + os.pathsep + os.environ.get("PATH", "")})
+            if done.returncode != 0 or ("::warning::o/yoriwake #5" in done.stdout) is not warned:
+                problems += fail(f"{workflow}, open pull requests {listed!r}: exit {done.returncode}, "
+                                 f"{done.stdout!r}")
+    return problems
+
+
 def case_a_change_no_suite_reads_narrows_the_pull_requests_guards():
     """Fast mode mutates what such a change did not touch; the guard machinery keeps it, since no
     guard mutates the machinery itself, and anything else keeps today's run."""
@@ -3078,11 +3098,46 @@ def case_every_job_that_measures_restores_the_one_published_plugin():
             ("a history shard without the restore", lambda w: w["history.yml"].update(
                 shard=w["history.yml"]["shard"].replace("name: plugin-under-test", "name: other"))),
             ("a shard that starts before the publish", lambda w: w["history.yml"].update(
-                shard=w["history.yml"]["shard"].replace("needs: [plan, publish]", "needs: plan"))),
+                shard=w["history.yml"]["shard"].replace("needs: [plan, publish, preflight]", "needs: [plan, preflight]"))),
             ("a sweep without its publish job", lambda w: w["sweep.yml"].pop("publish"))):
         edited = {name: dict(jobs) for name, jobs in workflows.items()}
         edit(edited)
         if not published_plugin_problems(edited):
+            problems += fail(f"{what} passed")
+    return problems
+
+
+def history_preflight_problems(jobs):
+    """What would let a failed history preflight cost the run its shards: a shard whose list does
+    not fall back to the plan's, or whose condition needs the preflight to have passed."""
+    problems = []
+    shard = jobs.get("shard", "")
+    if "fromJSON(needs.preflight.outputs.shards || needs.plan.outputs.shards)" not in shard:
+        problems.append("history.yml shard: its list does not fall back to the plan's")
+    condition = re.search(r"^    if: (.*(?:\n      .*)*)", shard, re.M)
+    if not condition or "!cancelled()" not in condition.group(1) \
+            or "needs.preflight.result" in condition.group(1):
+        problems.append("history.yml shard: its condition needs the preflight to have passed")
+    if "--preflight" not in jobs.get("merge", ""):
+        problems.append("history.yml merge: does not read the preflight's verdicts")
+    return problems
+
+
+def case_a_failed_history_preflight_takes_no_shard_out():
+    jobs = _workflow_jobs("history.yml")
+    problems = sum(fail(problem) for problem in history_preflight_problems(jobs))
+    for what, edit in (
+            ("a shard list without the fallback", lambda j: j.update(shard=j["shard"].replace(
+                " || needs.plan.outputs.shards", ""))),
+            ("a shard that needs the preflight to pass", lambda j: j.update(shard=j["shard"].replace(
+                "${{ !cancelled() &&", "${{ !cancelled() && needs.preflight.result == 'success' &&"))),
+            ("a shard with the default condition", lambda j: j.update(shard=re.sub(
+                r"^    if: .*(?:\n      .*)*\n", "", j["shard"], flags=re.M))),
+            ("a merge that ignores the verdicts", lambda j: j.update(merge=j["merge"].replace(
+                "--preflight", "--other")))):
+        edited = dict(jobs)
+        edit(edited)
+        if not history_preflight_problems(edited):
             problems += fail(f"{what} passed")
     return problems
 
@@ -4807,10 +4862,10 @@ def case_each_project_s_slices_follow_its_own_record_and_the_merge_follows_them_
     return problems
 
 
-def _sweep_merge(root, plan, arm="full", split_bytes=None, isolated="off"):
-    """sweep.yml's merge step over `root/downloaded`, `merge.py` stubbed to record its arguments
-    and to refuse a reduced arm short of a member, as the real one does; `split_bytes` replaces
-    the evidence parts' size."""
+def _sweep_merge(root, plan, arm="full", split_bytes=None, isolated="off", not_measured=()):
+    """sweep.yml's merge step over `root/downloaded`, `merge.py` stubbed to record its arguments,
+    to refuse a reduced arm short of a member, as the real one does, and to report `not_measured`;
+    `split_bytes` replaces the evidence parts' size."""
     with open(os.path.join(WORKFLOWS, "sweep.yml"), encoding="utf-8") as handle:
         merge = _sweep_step(handle.read(), "\n      - name: merge, and attach to a draft release")
     if split_bytes:
@@ -4825,7 +4880,9 @@ def _sweep_merge(root, plan, arm="full", split_bytes=None, isolated="off"):
     with open(os.path.join(bench, "merge.py"), "w", encoding="utf-8") as handle:
         handle.write(f"import json, os, sys\njson.dump(sys.argv[1:], open({root!r} + '/merge-args', 'w'))\n"
                      "if 'reduced' in sys.argv and '--missing' in sys.argv: sys.exit(1)\n"
-                     "os.makedirs('merged', exist_ok=True)\n")
+                     "os.makedirs('merged', exist_ok=True)\n"
+                     f"json.dump({{'missing': {{}}, 'not_measured': {list(not_measured)!r}}}, "
+                     "open('merged/sweep.json', 'w'))\n")
     env = {**os.environ, "PATH": bin_dir + os.pathsep + os.environ.get("PATH", ""),
            "PLAN": json.dumps([{"project": n} for n in plan]), "ARM": arm, "RUN": "7",
            "ISOLATED": isolated}
@@ -4883,6 +4940,46 @@ def case_a_failed_project_is_declared_missing_and_the_rest_still_merge():
         done = _sweep_merge(root, ("okio", "kafka"), arm="reduced")
         if done.returncode == 0 or os.path.exists(os.path.join(root, "gh-args")):
             problems += fail("a reduced arm short of a member was published")
+    return problems
+
+
+def case_an_arm_that_measured_nothing_makes_the_sweep_partial_and_red_after_its_release():
+    """Each project's outcome files reach merge.py, a declared project's too and never another
+    project's, and a sweep that names an arm not measured other than by design is titled PARTIAL
+    and ends red once its release is up; a skip by design alone changes neither."""
+    problems = 0
+    with tempfile.TemporaryDirectory() as root:
+        _recorded(root, "okio", 1, (1,))
+        for artifact, project, file in (("arms-okio", "okio", "budget.json"),
+                                        ("arms-okio-1-of-1", "okio", "isolated-1-of-1.json"),
+                                        ("arms-okio-replay", "okio", "replay.json"),
+                                        ("arms-kafka", "kafka", "shared.json"),
+                                        ("arms-okio-extra", "okio-extra", "shared.json")):
+            os.makedirs(os.path.join(root, "downloaded", artifact, project))
+            open(os.path.join(root, "downloaded", artifact, project, file), "w").close()
+        _sweep_merge(root, ("okio", "kafka"))
+        handed = {name: sorted(os.listdir(os.path.join(root, "art", name, "arms")))
+                  for name in ("okio", "kafka")}
+        asked = json.load(open(os.path.join(root, "merge-args")))
+    if handed != {"okio": ["budget.json", "isolated-1-of-1.json", "replay.json"],
+                  "kafka": ["shared.json"]}:
+        problems += fail(f"the merge was handed the outcomes {handed}")
+    if asked[asked.index("--commit-replay") + 1:][:1] != ["commit-replay.json"]:
+        problems += fail(f"merge.py was not handed the real-commit figure: {asked}")
+    unmeasured = {"project": "okio", "arm": "budget", "slice": None, "status": "not-measured",
+                  "cause": "recording-failed", "cause_detail": "exit 1"}
+    by_design = {**unmeasured, "project": "demo-maven", "status": "by-design", "cause": "maven"}
+    for entries, red in (([unmeasured, by_design], True), ([by_design], False)):
+        with tempfile.TemporaryDirectory() as root:
+            _recorded(root, "okio", 1, (1,))
+            done = _sweep_merge(root, ("okio",), not_measured=entries)
+            notes = open(os.path.join(root, "gh-args")).read()
+            calls = open(os.path.join(root, "gh-calls")).read().splitlines()
+        if (done.returncode != 0) is not red or ("PARTIAL" in notes) is not red \
+                or ("okio budget (recording-failed)" in notes) is not red:
+            problems += fail(f"{[e['status'] for e in entries]}: exit {done.returncode}, {notes!r}")
+        if calls[-1:] != ["release upload sweep-7 sweep-7.tar.gz"]:
+            problems += fail(f"{[e['status'] for e in entries]}: the release was not up first: {calls}")
     return problems
 
 
@@ -5394,14 +5491,83 @@ def case_an_isolated_recording_that_fails_is_not_reported_as_one_out_of_time():
     """A refusal or a crash of the isolated recording says that it failed, red on the run page; only
     `timeout`'s own exits are reported as the time running out. Neither fails the job."""
     problems = 0
-    for code, said, red in ((1, "the isolated recording failed (exit 1)", True),
-                            (124, "the isolated recording did not finish in", False),
-                            (137, "the isolated recording did not finish in", False)):
+    for code, said, red, cause, detail in (
+            (1, "the isolated recording failed (exit 1)", True, "recording-failed",
+             "exit 1: REFUSING: stand-in"),
+            (124, "the isolated recording did not finish in", False, "out-of-time", "did not finish in"),
+            (137, "the isolated recording did not finish in", False, "out-of-time", "did not finish in")):
         with tempfile.TemporaryDirectory() as root:
             done = _isolated_recording_exiting(root, code)
+            outcome = os.path.join(root, "temp", "arms", "demo", "isolated.json")
+            wrote = json.load(open(outcome, encoding="utf-8")) if os.path.exists(outcome) else {}
             if said not in done.stdout or (done.returncode != 0) != red:
                 problems += fail(f"an isolated recording exiting {code}: step exit {done.returncode}, "
                                  f"{done.stdout!r}")
+            if (wrote.get("arm"), wrote.get("status"), wrote.get("cause")) != (
+                    "isolated", "not-measured", cause) \
+                    or not str(wrote.get("cause_detail")).startswith(detail):
+                problems += fail(f"an isolated recording exiting {code} wrote {wrote}")
+    return problems
+
+
+ARM_STEPS = ("record the budget map", "record the isolated map",
+             "measure this slice against the isolated map", "measure this slice against the budget map")
+
+
+def arm_outcome_problems(text):
+    """Why an arm of sweep-project.yml could measure nothing and the merge not know why: a step
+    that leaves without writing its outcome, a job that writes none when it fails, an outcome
+    upload that a failed job skips or a re-run cannot replace, or an arm that waits on another it
+    does not need."""
+    problems = []
+    for name in ARM_STEPS:
+        if f"\n      - name: {name}\n" not in text:
+            problems.append(f"{name}: the step is gone")
+            continue
+        lines = [line.strip() for line in _sweep_step(text, f"\n      - name: {name}").splitlines()
+                 if line.strip() and not line.strip().startswith("#")]
+        for at, line in enumerate(lines):
+            if re.match(r"exit\b", line) and not lines[at - 1].startswith("outcome "):
+                problems.append(f"{name}: {line!r} after {lines[at - 1]!r} writes no outcome")
+        if not any(re.fullmatch(r'outcome "?\$?\w+"? ran', line) for line in lines):
+            problems.append(f"{name}: an arm that ran does not say so")
+    for job, cause in (("record", "record-failed"), ("shard", "slice-failed")):
+        steps = (_job_block(text, job) or "").split("\n      - ")
+        if not any("if: failure()" in step and f"--arg cause {cause}" in step for step in steps):
+            problems.append(f"the {job} job names no arm when it fails")
+    for job in ("record", "shard", "replay"):
+        uploads = [step for step in (_job_block(text, job) or "").split("\n      - ")
+                   if "upload-artifact@" in step and "name: arms-" in step]
+        if len(uploads) != 1:
+            problems.append(f"the {job} job uploads {len(uploads)} outcome artifacts, not one")
+        for upload in uploads:
+            for needed in ("if: ${{ !cancelled() }}", "overwrite: true", "continue-on-error: true"):
+                if needed not in upload:
+                    problems.append(f"the {job} job's outcome upload lacks {needed!r}")
+    # Each of these runs before an arm that does not need it, and must not stop that arm.
+    for name in ("record the budget map", "measure this slice against the isolated map"):
+        if "        continue-on-error: true\n" not in _named_step(text, name):
+            problems.append(f"{name}: a fault there stops the arms after it")
+    return problems
+
+
+def case_every_arm_of_a_sweep_project_says_how_it_ended():
+    with open(os.path.join(WORKFLOWS, "sweep-project.yml"), encoding="utf-8") as handle:
+        text = handle.read()
+    problems = sum(fail(f"sweep-project.yml: {problem}") for problem in arm_outcome_problems(text))
+    for edited, expected in (
+        (text.replace('            outcome budget not-measured too-few-minutes', '            true', 1),
+         "writes no outcome"),
+        (text.replace("          outcome isolated ran\n", "", 1), "does not say so"),
+        (text.replace("--arg cause slice-failed", "--arg cause other", 1), "shard job names no arm"),
+        (text.replace("          overwrite: true\n", "", 1), "lacks 'overwrite: true'"),
+        (re.sub(r"(      - name: record the budget map\n(?:        .*\n)*?)        continue-on-error: true\n",
+                r"\1", text, count=1), "stops the arms after it"),
+    ):
+        if edited == text:
+            problems += fail(f"the fixture edit for {expected!r} no longer applies to sweep-project.yml")
+        elif not any(expected in problem for problem in arm_outcome_problems(edited)):
+            problems += fail(f"an edited sweep-project.yml was not reported for {expected!r}")
     return problems
 
 
@@ -5825,6 +5991,7 @@ CASES = (
     case_reuse_on_push_prints_what_decide_reads,
     case_every_verify_job_has_a_time_limit,
     case_a_sweep_names_the_pull_requests_it_makes_wait,
+    case_a_plan_step_with_no_pull_request_open_ends_green,
     case_a_change_no_suite_reads_narrows_the_pull_requests_guards,
     case_the_guard_workflows_are_read_only_and_cover_every_pull_request,
     case_every_verify_job_waits_for_the_change_and_runs_unless_told_not_to,
@@ -5907,10 +6074,12 @@ CASES = (
     case_a_sweep_without_inputs_runs_the_full_arm_of_every_project,
     case_a_record_job_archives_the_checkout_the_plan_names,
     case_a_failed_project_is_declared_missing_and_the_rest_still_merge,
+    case_an_arm_that_measured_nothing_makes_the_sweep_partial_and_red_after_its_release,
     case_each_project_s_slices_follow_its_own_record_and_the_merge_follows_them_all,
     case_a_record_job_prices_its_slices_from_the_last_published_sweep_when_it_has_rows,
     case_a_record_job_leaves_no_untracked_file_in_the_checkout_its_isolated_recording_builds,
     case_an_isolated_recording_that_fails_is_not_reported_as_one_out_of_time,
+    case_every_arm_of_a_sweep_project_says_how_it_ended,
     case_the_last_published_sweep_s_rows_reach_the_record_jobs_and_no_sweep_is_no_rows,
     case_a_completion_that_cannot_complete_is_refused_before_it_measures,
     case_a_change_to_the_maven_plugin_alone_sweeps_the_maven_projects,
@@ -5940,6 +6109,7 @@ CASES = (
     case_each_run_ends_in_one_summary_that_waits_for_every_job_and_gates_nothing,
     case_a_run_summary_that_misses_a_job_or_gates_is_reported,
     case_every_job_that_measures_restores_the_one_published_plugin,
+    case_a_failed_history_preflight_takes_no_shard_out,
     case_every_job_with_a_jdk_asks_central_s_mirror_before_central,
     case_the_mirror_step_installs_for_gradle_and_maven_or_nothing,
     case_the_init_script_and_the_harnesses_agree_with_the_mirror_step,

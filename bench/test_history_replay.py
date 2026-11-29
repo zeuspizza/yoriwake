@@ -327,6 +327,9 @@ def case_the_window_is_the_first_parent_commits_after_its_start():
     repo.commit("c", {"c.txt": "c"})
     repo.git("merge", "-q", "--no-ff", "-m", "merge", "side")
     merge = repo.git("rev-parse", "HEAD").strip()
+    if hr.start_of(root, ["--from", repo.shas["a"], "--to", merge, "--shard", "1/2"]) \
+            != repo.shas["a"] or hr.start_of(root, ["--to", merge, "--commits", "2"]) != repo.shas["b"]:
+        failures += fail("the preflight's commit is not the parent of the window's first pair")
     got = hr.window(root, merge, repo.shas["a"])
     if [p["sha"] for p in got] != [repo.shas["b"], repo.shas["c"], merge]:
         failures += fail(f"the window is not the first-parent commits after its start: {got}")
@@ -369,7 +372,10 @@ def case_the_plan_sizes_shards_and_the_merge_names_a_missing_one():
         failures += fail(f"the missing shard was not named: {merged['missing']}")
     if merged["projects"]["demo"]["sums"]["drawn"] != 2:
         failures += fail("a missing shard counted as anything")
-    if "demo shard 2 of 3" not in hr.page(merged):
+    if [(e["arm"], e["slice"], e["cause"]) for e in merged["not_measured"]] != \
+            [("shared", "2/3", "shard-failed")]:
+        failures += fail(f"the missing shard is not in not_measured: {merged['not_measured']}")
+    if "- demo shared 2/3: `shard-failed`" not in hr.page(merged):
         failures += fail("the page does not name the missing shard")
     return failures
 
@@ -407,11 +413,81 @@ def case_the_reactor_explain_asks_in_the_environment_of_the_map():
     builds.run = type("Run", (), {"MAVEN_PLUGIN_VERSION": "1"})
     builds.map_dirs = lambda: []
     calls = []
-    builds._maven = lambda arguments, log, select=False: calls.append(arguments)
+    builds._maven = lambda arguments, log, select=False: calls.append(arguments) or (hr.OK, 1.0)
     builds.explain("base")
     if not calls or "-Dmaven.test.failure.ignore=true" not in calls[0]:
         return fail(f"the reactor explain command: {calls}")
     return 0
+
+
+GRADLE_REFUSAL = """FAILURE: Build failed with an exception.
+
+* Where:
+Settings file '/c/grails-gradle/settings.gradle' line: 33
+
+* What went wrong:
+An exception occurred applying plugin request [id: 'com.gradle.develocity']
+> Failed to apply plugin class 'Develocity'.
+   > [yoriwake] yoriwake.mode=optimistic is set outside the command line
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+"""
+
+
+def case_an_optimistic_ask_that_answered_nothing_says_why():
+    failures = 0
+    directory = tempfile.mkdtemp(prefix="history-explain-")
+    TMP.append(directory)
+    log = os.path.join(directory, "0002-explain-optimistic.log")
+    with open(log, "w") as handle:
+        handle.write(GRADLE_REFUSAL)
+    if hr.failure_line(log) != "[yoriwake] yoriwake.mode=optimistic is set outside the command line":
+        failures += fail(f"Gradle's innermost cause: {hr.failure_line(log)!r}")
+    with open(log, "w") as handle:
+        handle.write("[INFO] Scanning\n[ERROR] Failed to execute goal x: boom\n[ERROR] \n")
+    if hr.failure_line(log) != "Failed to execute goal x: boom":
+        failures += fail(f"Maven's first error: {hr.failure_line(log)!r}")
+    builds = hr.Builds.__new__(hr.Builds)
+    builds.reactor, builds.counter, builds.logs = False, 0, directory
+    builds.checkout, builds.project, builds.task = directory, {}, ":core:test"
+    builds.map_dirs = lambda: []
+    for code, text, wanted in ((1, GRADLE_REFUSAL, "explain-failed"), (0, "", "no-explanation")):
+        def gradle(checkout, project, args, log_path, code=code, text=text):
+            with open(log_path, "w") as handle:
+                handle.write(text)
+            return code, 1.0
+        builds.run = type("Run", (), {"INIT_SCRIPT_ARGS": [], "TIMING_ARM_FLAGS": [],
+                                      "gradle": staticmethod(gradle)})
+        got = builds.explain("base")
+        if not isinstance(got, dict) or got.get("cause") != wanted \
+                or not str(got.get("log")).endswith("-explain-optimistic.log"):
+            failures += fail(f"an unanswered ask (exit {code}): {got}")
+    why = {"cause": "explain-failed", "cause_detail": "refused", "log": "0002-explain.log"}
+    stubs = Stubs(explain={"c1": why, "c2": [{"loosened": []}]})
+    _, rows = walk(stubs, pairs("c1", "c2"), explain=True)
+    if rows[0]["optimistic"] != {"unanswered": True, **why}:
+        failures += fail(f"the row of an unanswered ask: {rows[0]['optimistic']}")
+    sums = hr.sums(rows)["optimistic"]
+    if (sums["asked"], sums["answered"], sums["unanswered"]) != (2, 1, {"explain-failed": 1}):
+        failures += fail(f"the optimistic sums: {sums}")
+    page = hr.page({"projects": {"demo": {"sums": hr.sums(rows), "first": "c1", "last": "c2",
+                                          "rows": rows}}, "missing": [], "caveats": []})
+    if "| answered 1 of 2, 1 `explain-failed` |" not in page:
+        failures += fail(f"the page's optimistic line:\n{page}")
+    stubs = Stubs(explain={"c1": why, "c2": None})
+    _, rows = walk(stubs, pairs("c1", "c2"), explain=True)
+    _shard(directory, "demo", rows)
+    merged = hr.merge(directory, [{"project": "demo", "shard": 1, "of": 1}])
+    if [(e["arm"], e["cause"]) for e in merged["not_measured"]] != \
+            [("optimistic", "explain-failed")]:
+        failures += fail(f"an optimistic arm that answered nothing: {merged['not_measured']}")
+    old = {"projects": {"demo": {"sums": {**hr.sums(rows), "optimistic": {
+        "answered": 0, "executions": 0, "full_executions": 0, "missed": 0, "at_risk": 0}},
+        "first": "c1", "last": "c2", "rows": rows}}, "missing": [], "caveats": []}
+    if "| demo | optimistic (a decision) | 0 |" not in hr.page(old):
+        failures += fail(f"an old file's optimistic line:\n{hr.page(old)}")
+    return failures
 
 
 def case_a_gradle_run_that_only_failed_tests_is_measured():
@@ -496,8 +572,88 @@ def case_a_project_that_measured_no_commit_is_named():
         json.dump({"schema": hr.SCHEMA, "project": "demo", "rows": rows}, handle)
     merged = hr.merge(directory, [{"project": "demo", "shard": 1, "of": 1}])
     if merged["missing"] != ["demo: none of its 2 commits measured"] \
-            or "demo: none of its 2 commits measured" not in hr.page(merged):
+            or "- demo shared: `does-not-build`: none of its 2 commits measured" \
+            not in hr.page(merged):
         return fail(f"an all-excluded project was not named: {merged['missing']}")
+    return 0
+
+
+def _shard(directory, name, rows, index=1, of=1, **fields):
+    with open(os.path.join(directory, hr.shard_file(name, index, of)), "w") as handle:
+        json.dump({"schema": hr.SCHEMA, "project": name, "of": of, "rows": rows, **fields}, handle)
+
+
+def case_an_isolated_walk_that_measured_no_pair_is_named_with_its_cause():
+    failures = 0
+    directory = tempfile.mkdtemp(prefix="history-isolated-")
+    TMP.append(directory)
+    measured = {"outcome": hr.MEASURED, "selected_executions": 1, "full_executions": 2,
+                "at_risk": [], "missed": [], "flaky": [], "failing_both": 0}
+    _shard(directory, "iso", [{"sha": "c1", "parent": "c0", **measured,
+                               "isolated": {"select_status": hr.BUILD_FAILED, "recorded": True}},
+                              {"sha": "c2", "parent": "c1", **measured,
+                               "isolated": {"select_status": hr.BUILD_FAILED, "recorded": False}},
+                              {"sha": "c3", "parent": "c2", **measured,
+                               "isolated": {"recorded": False}}], isolated=True)
+    _shard(directory, "fine", [{"sha": "c1", "parent": "c0", **measured,
+                                "isolated": {**measured, "recorded": True}}], isolated=True)
+    _shard(directory, "plain", [{"sha": "c1", "parent": "c0", **measured}])
+    planned = [{"project": n, "shard": 1, "of": 1} for n in ("iso", "fine", "plain")]
+    merged = hr.merge(directory, planned)
+    got = [(e["project"], e["arm"], e["cause"]) for e in merged["not_measured"]]
+    if got != [("iso", "isolated", "select-build-failed")]:
+        failures += fail(f"the isolated walk's entries: {merged['not_measured']}")
+    if hr.main(["merge", directory, "--plan", json.dumps(planned),
+                "--out", os.path.join(directory, "out", "history.json")]) != 1:
+        failures += fail("a not-measured isolated walk did not fail the merge")
+    planned = planned[1:]
+    if hr.main(["merge", directory, "--plan", json.dumps(planned),
+                "--out", os.path.join(directory, "out", "history.json")]) != 0:
+        failures += fail("a merge with every arm measured failed")
+    return failures
+
+
+def case_a_selecting_run_found_up_to_date_is_excluded_and_named():
+    failures = 0
+    stubs = Stubs()
+    select = stubs.select
+
+    def up_to_date(base):
+        arm = select(base)
+        arm.up_to_date = stubs.at == "c2"
+        return arm
+
+    stubs.select = up_to_date
+    _, rows = walk(stubs, pairs("c1", "c2"))
+    if [(r["outcome"], r.get("reason")) for r in rows] != [(hr.MEASURED, None),
+                                                           (hr.EXCLUDED, "up-to-date")]:
+        failures += fail(f"an UP-TO-DATE selecting run was measured: {rows}")
+    if not hr.sums(rows)["sums"]:
+        failures += fail("the up-to-date exclusion broke the sums")
+    directory = tempfile.mkdtemp(prefix="history-up-to-date-")
+    TMP.append(directory)
+    _shard(directory, "demo", rows, index=2, of=2)
+    _shard(directory, "demo", [], index=1, of=2)
+    merged = hr.merge(directory, [{"project": "demo", "shard": i, "of": 2} for i in (1, 2)])
+    if [(e["arm"], e["slice"], e["cause"]) for e in merged["not_measured"]] != \
+            [("shared", "2/2", "up-to-date")]:
+        failures += fail(f"the up-to-date row is not named: {merged['not_measured']}")
+    log = os.path.join(directory, "select.log")
+    with open(log, "w") as handle:
+        handle.write("> Task :core:compileJava UP-TO-DATE\n> Task :core:test UP-TO-DATE\n")
+    if not hr._task_up_to_date(log, ":core:test") or hr._task_up_to_date(log, ":other:test"):
+        failures += fail("the log's UP-TO-DATE test task was not read")
+    with open(log, "w") as handle:
+        handle.write("> Task :test UP-TO-DATE\n")
+    if not hr._task_up_to_date(log, "test"):
+        failures += fail("a root build's UP-TO-DATE test task was not read")
+    return failures
+
+
+def case_an_old_history_file_without_not_measured_still_renders():
+    old = {"projects": {}, "missing": ["demo shard 1 of 2"], "caveats": []}
+    if "Missing, so not the planned run: demo shard 1 of 2." not in hr.page(old):
+        return fail(f"an old file's missing shard is not on the page:\n{hr.page(old)}")
     return 0
 
 
@@ -542,6 +698,128 @@ def case_every_measured_pair_names_why_it_did_not_narrow():
                  "| demo | `no-record` | 1 |"):
         if line not in page:
             failures += fail(f"the page lacks {line!r}:\n{page}")
+    return failures
+
+
+SHENYU_SELECT_LOG = """[INFO] Scanning for projects...
+[WARNING] [yoriwake] maven-version: Maven 3.6.3 is older than 3.9.0; yoriwake does nothing in this build
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO] 
+[INFO] shenyu                                                             [pom]
+[INFO] shenyu-common                                                      [jar]
+"""
+
+
+def case_a_declined_build_names_the_decline_kind_not_no_record():
+    failures = 0
+    directory = tempfile.mkdtemp(prefix="history-declined-")
+    TMP.append(directory)
+    log = os.path.join(directory, "0003-select.log")
+    with open(log, "w") as handle:
+        handle.write(SHENYU_SELECT_LOG)
+    declines, floor = hr.log_declines(log)
+    shenyu = hr.cause_fields({}, 10, 10, declines, floor)
+    if shenyu != {"cause": "declined:maven-version",
+                  "cause_detail": "[yoriwake] maven-version: Maven 3.6.3 is older than 3.9.0; "
+                                  "yoriwake does nothing in this build"}:
+        failures += fail(f"a build declined below the Maven floor: {shenyu}")
+    executions = {"web surefire:test (default-test)": "surefire-version",
+                  "core surefire:test (default-test)": "fork-count",
+                  "api surefire:test (default-test)": "surefire-version"}
+    got = hr.cause_fields({"web": None}, 10, 10, executions)
+    if got["cause"] != "declined:surefire-version" or not got["cause_detail"].startswith("3 declined: "):
+        failures += fail(f"declined executions with no record: {got}")
+    partial = hr.cause_fields({"a": _record(included=SUITE), "b": _record(included=SUITE)}, 4, 4,
+                              {"web surefire:test (default-test)": "surefire-version"})
+    if partial["cause"] != "wide:COVERS_CHANGE" or (partial.get("causes") or {}).get(
+            "web surefire:test (default-test)", {}).get("cause") != "declined:surefire-version":
+        failures += fail(f"a reactor declined in part lost its cause or the decline: {partial}")
+    if hr.cause_fields({}, 4, 4, {})["cause"] != "no-record":
+        failures += fail("no record and no decline is not no-record")
+    printed = {":other": "no-host-plugin", ":app:test": "configuration-cache", "*": "maven-version"}
+    own = hr.own_declines(printed, {"module": "app"})
+    if own != {":app:test": "configuration-cache", "*": "maven-version"}:
+        failures += fail(f"the measured task's declines: {own}")
+    unrelated = hr.own_declines({":other": "no-host-plugin"}, {"module": "app"})
+    if hr.cause_fields({}, 4, 4, unrelated)["cause"] != "no-record":
+        failures += fail("another project's decline relabelled a missing record")
+    root = hr.own_declines({":": "isolated-projects", ":test": "gradle-too-old", ":lib": "x"}, {})
+    if root != {":": "isolated-projects", ":test": "gradle-too-old"}:
+        failures += fail(f"a root build's own declines: {root}")
+    stubs = Stubs()
+    plain = stubs.select
+
+    def select(base):
+        arm = plain(base)
+        arm.records, arm.declines, arm.floor = {}, {"*": "maven-version"}, None
+        return arm
+    stubs.select = select
+    _, rows = walk(stubs, pairs("c1"))
+    if rows[0].get("cause") != "declined:maven-version":
+        failures += fail(f"the walk's row of a declined build: {rows[0]}")
+    return failures
+
+
+def _verdict(text, status=hr.OK):
+    directory = tempfile.mkdtemp(prefix="history-preflight-")
+    TMP.append(directory)
+    log = os.path.join(directory, "preflight.log")
+    with open(log, "w") as handle:
+        handle.write(text)
+    return hr.preflight_verdict(log, status)
+
+
+def case_the_preflight_takes_out_only_a_project_the_plugin_declines_outright():
+    failures = 0
+    attached = "[INFO] [yoriwake] attached to Maven 3.9.16\n"
+    declined = ("[WARNING] [yoriwake] {name} surefire:test (default-test) declined, surefire-version: "
+                "maven-surefire-plugin 3.0.0-M4 is older than 3.0.0; every test runs\n")
+    scope = "[DEBUG] [yoriwake] api surefire:test (default-test): scope Applied\n"
+    cases = (
+        (SHENYU_SELECT_LOG, hr.OK, (hr.DECLINED, "maven-version")),
+        (attached + declined.format(name="web") + declined.format(name="core"), hr.OK,
+         (hr.DECLINED, "surefire-version")),
+        (attached + declined.format(name="web") + scope, hr.OK, (hr.ATTACHED, None)),
+        ("[ERROR] BUILD FAILURE\n", hr.BUILD_FAILED, (hr.UNDECIDED, None)),
+        ("[INFO] BUILD SUCCESS\n", hr.OK, (hr.UNDECIDED, None)),
+    )
+    for text, status, wanted in cases:
+        got = _verdict(text, status)
+        if (got["verdict"], got["kind"]) != wanted:
+            failures += fail(f"the preflight of {text!r} gave {got}, wanted {wanted}")
+    if not _verdict(SHENYU_SELECT_LOG)["detail"].startswith("[yoriwake] maven-version: Maven 3.6.3"):
+        failures += fail("the build-wide decline's detail is not the plugin's line")
+    planned = [{"project": "shenyu", "shard": i, "of": 2} for i in (1, 2)] + \
+        [{"project": "moshi", "shard": 1, "of": 1}]
+    verdicts = [{"project": "shenyu", "verdict": hr.DECLINED, "kind": "maven-version",
+                 "detail": "[yoriwake] maven-version: Maven 3.6.3 is older than 3.9.0"},
+                {"project": "other", "verdict": hr.UNDECIDED, "kind": None, "detail": "x"}]
+    if hr.without_declined(planned, verdicts) != planned[2:]:
+        failures += fail(f"the declined project's shards were kept: "
+                         f"{hr.without_declined(planned, verdicts)}")
+    directory = tempfile.mkdtemp(prefix="history-preflight-merge-")
+    TMP.append(directory)
+    _shard(directory, "moshi", [{"sha": "c1", "parent": "c0", "outcome": hr.MEASURED,
+                                 "selected_executions": 1, "full_executions": 2, "at_risk": [],
+                                 "missed": [], "flaky": [], "failing_both": 0}])
+    merged = hr.merge(directory, planned, verdicts)
+    if merged["missing"] or [(e["project"], e["cause"]) for e in merged["not_measured"]] != \
+            [("shenyu", "declined:maven-version")]:
+        failures += fail(f"the merge of a declined project: missing {merged['missing']}, "
+                         f"not measured {merged['not_measured']}")
+    if "- shenyu shared: `declined:maven-version`: [yoriwake] maven-version" not in hr.page(merged):
+        failures += fail(f"the page does not name the declined project:\n{hr.page(merged)}")
+    preflight = os.path.join(directory, "preflight.json")
+    with open(preflight, "w") as handle:
+        json.dump(verdicts, handle)
+    out = os.path.join(directory, "out", "history.json")
+    if hr.main(["merge", directory, "--plan", json.dumps(planned), "--out", out,
+                "--preflight", preflight]) != 1:
+        failures += fail("a declined project did not fail the merge")
+    if hr.main(["merge", directory, "--plan", json.dumps(planned[2:]), "--out", out,
+                "--preflight", os.path.join(directory, "absent.json")]) != 0:
+        failures += fail("a merge without a preflight file did not merge as before")
     return failures
 
 

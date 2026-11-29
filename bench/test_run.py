@@ -92,6 +92,48 @@ def case_rows_under_another_fork_cap_are_not_resumed_or_paired():
     return failures
 
 
+def case_declines_reads_the_plugins_decline_lines_of_both_build_tools(tmp):
+    """Every decline line the plugin prints names what it declined and the kind, on Maven and Gradle
+    alike; the build-wide Maven line declines everything."""
+    failures = 0
+    log = os.path.join(tmp, "declines.log")
+    cases = (
+        ("[WARNING] [yoriwake] maven-version: Maven 3.6.3 is older than 3.9.0; yoriwake does "
+         "nothing in this build\n", {"*": "maven-version"}),
+        ("[WARNING] [yoriwake] web surefire:test (default-test) declined, surefire-version: "
+         "maven-surefire-plugin 3.0.0-M4 is older than 3.0.0; every test runs\n"
+         "[WARNING] [yoriwake] core surefire:test (default-test) declined, fork-count: forkCount=0; "
+         "every test runs\n",
+         {"web surefire:test (default-test)": "surefire-version",
+          "core surefire:test (default-test)": "fork-count"}),
+        ("[yoriwake] :core:test declined, gradle-too-old: Gradle 8.10 is older than 8.14. Nothing "
+         "is captured or selected for this task\n", {":core:test": "gradle-too-old"}),
+        ("[yoriwake] : declined, isolated-projects: the build runs with isolated projects\n",
+         {":": "isolated-projects"}),
+        ("[INFO] [yoriwake] web surefire:test (default-test) would run everything: declined, "
+         "surefire-version: 3.0.0-M4\n[yoriwake] attached to Maven 3.9.16\n", {}),
+    )
+    for text, expected in cases:
+        with open(log, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        got = run.declines(log)
+        if got != expected:
+            print(f"  FAIL: declines read {got} from {text!r}, expected {expected}")
+            failures += 1
+    if run.declines(os.path.join(tmp, "no-such.log")) != {}:
+        print("  FAIL: an unreadable log gave declines")
+        failures += 1
+    with open(log, "w", encoding="utf-8") as handle:
+        handle.write("[yoriwake] :core:test declined, configuration-cache: the task reads x. "
+                     "Nothing is captured or selected for this task\n")
+    for task_path in (":core:test", None):
+        reason = run.full_run_reason(log, task_path)
+        if not reason or not reason.startswith("the task reads x"):
+            print(f"  FAIL: a declined task's reason was not read (task {task_path}): {reason!r}")
+            failures += 1
+    return failures
+
+
 def case_a_record_without_a_map_stops_and_quotes_the_plugin(tmp):
     """A recording run whose capture left no map stops, with the plugin's words for the module."""
     failures = 0
@@ -117,6 +159,12 @@ def case_a_record_without_a_map_stops_and_quotes_the_plugin(tmp):
     decode = run.record_without_map("accepted.json", None, log, "core", ":core:test")
     if not decode or "could not update the map" not in decode:
         print(f"  FAIL: the test task's own line was not quoted: {decode!r}")
+        failures += 1
+    with open(log, "a", encoding="utf-8") as handle:
+        handle.write("[yoriwake] :core declined, no-host-plugin: no Java plugin is applied\n")
+    declined = run.record_without_map("accepted.json", None, log, "core")
+    if not declined or "[yoriwake] :core declined, no-host-plugin" not in declined:
+        print(f"  FAIL: the project's decline line was not quoted: {declined!r}")
         failures += 1
     unmerged = run.record_without_map("accepted.json", None, log, "core", unfinished="/m/core-test-1")
     if not unmerged or "never merged" not in unmerged:
@@ -6721,7 +6769,8 @@ def case_only_the_measured_task_s_lines_are_read(tmp):
 
 
 # Cases needing a temp directory, which the two entry points below create once and share.
-ROOTED_CASES = (case_a_record_without_a_map_stops_and_quotes_the_plugin,
+ROOTED_CASES = (case_declines_reads_the_plugins_decline_lines_of_both_build_tools,
+                case_a_record_without_a_map_stops_and_quotes_the_plugin,
                 case_the_listener_gives_each_method_its_own_key,
                 case_a_class_template_still_identifies_the_method,
                 case_invocations_straight_under_their_class_are_a_collapse,

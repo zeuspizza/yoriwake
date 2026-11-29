@@ -562,6 +562,167 @@ def case_a_completion_that_is_not_the_same_measurement_or_not_a_completion_is_re
     return failures
 
 
+def _outcome(root, name, stem, status, cause=None, detail=None):
+    """An arm's outcome file as a project's job writes it."""
+    folder = os.path.join(root, name, "arms")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, f"{stem}.json"), "w", encoding="utf-8") as handle:
+        json.dump({"arm": stem.split("-")[0], "status": status, "cause": cause,
+                   "cause_detail": detail}, handle)
+
+
+def _unmeasured(summary):
+    return [(e["project"], e["arm"], e["slice"], e["status"], e["cause"], e["cause_detail"])
+            for e in summary["not_measured"]]
+
+
+def case_an_arm_that_measured_nothing_is_named_with_the_cause_its_job_wrote():
+    shared = [_row(i, narrowed=True, broke=True) for i in range(2)]
+    with tempfile.TemporaryDirectory() as root:
+        art = os.path.join(root, "art")
+        for name in ("okio", "moshi"):
+            _project(art, name, shared)
+        # okio: the budget recording failed; the isolated arm lost its second slice to the clock.
+        _outcome(art, "okio", "budget", "not-measured", "recording-failed",
+                 "exit 1: REFUSING: the pick holds no class")
+        _outcome(art, "okio", "isolated", "ran")
+        os.remove(os.path.join(art, "okio", "shard-1-of-1.json"))
+        with open(os.path.join(art, "okio", "accepted.json"), "w", encoding="utf-8") as f:
+            json.dump({**_accepted(2, [[0, 1], [1, 2]]), "project": "okio"}, f)
+        for k in (1, 2):
+            with open(os.path.join(art, "okio", f"shard-{k}-of-2.json"), "w",
+                      encoding="utf-8") as f:
+                json.dump({**_shard(shared[k - 1:k], k, 2), "project": "okio"}, f)
+        _isolated(art, "okio", shared[:1], slices=(1,), of=2)
+        _outcome(art, "okio", "isolated-1-of-2", "ran")
+        _outcome(art, "okio", "isolated-2-of-2", "not-measured", "out-of-time",
+                 "no time left in the job")
+        # moshi: no file says anything of its isolated arm, nor of its budget arm.
+        code, summary = _merge([art, "--planned", "moshi", "okio", "--arm", "full", "--isolated",
+                                "--budget", "--out", os.path.join(root, "out")])
+    if code != 0:
+        return fail(f"a sweep with unmeasured arms was refused: {summary}")
+    wanted = [("moshi", "isolated", None, "not-measured", "no-outcome",
+               "the isolated recording left no map"),
+              ("moshi", "budget", None, "not-measured", "no-outcome",
+               "the budget recording left no map"),
+              ("okio", "isolated", "2/2", "not-measured", "out-of-time", "no time left in the job"),
+              ("okio", "budget", None, "not-measured", "recording-failed",
+               "exit 1: REFUSING: the pick holds no class")]
+    got = _unmeasured(summary)
+    return 0 if got == wanted else fail(f"not measured: {got}")
+
+
+def case_a_declared_project_is_named_once_per_planned_arm_with_the_cause_written_for_it():
+    with tempfile.TemporaryDirectory() as root:
+        art = os.path.join(root, "art")
+        _project(art, "okio", MISS)
+        _isolated(art, "okio", MISS)
+        os.makedirs(os.path.join(art, "kafka"))
+        _outcome(art, "ktlint", "shared", "not-measured", "record-failed",
+                 "Central answered 429 for the plugin's publish")
+        _outcome(art, "ktlint", "isolated", "not-measured", "record-failed",
+                 "Central answered 429 for the plugin's publish")
+        _outcome(art, "detekt", "shared-2-of-3", "not-measured", "slice-failed", "exit 1: boom")
+        _outcome(art, "detekt", "isolated-1-of-3", "ran")
+        code, summary = _merge([art, "--planned", "okio", "kafka", "ktlint", "detekt", "--arm",
+                                "full", "--isolated", "--out", os.path.join(root, "out"),
+                                "--missing", "kafka=its record job failed",
+                                "--missing", "ktlint=its record job failed",
+                                "--missing", "detekt=shard(s) 2 of 3 failed"])
+    if code != 0:
+        return fail(f"a sweep with declared projects was refused: {summary}")
+    wanted = [("detekt", "shared", "2/3", "not-measured", "slice-failed", "exit 1: boom"),
+              ("detekt", "isolated", None, "not-measured", "no-outcome", "shard(s) 2 of 3 failed"),
+              ("kafka", "shared", None, "not-measured", "no-outcome", "its record job failed"),
+              ("kafka", "isolated", None, "not-measured", "no-outcome", "its record job failed"),
+              ("ktlint", "shared", None, "not-measured", "record-failed",
+               "Central answered 429 for the plugin's publish"),
+              ("ktlint", "isolated", None, "not-measured", "record-failed",
+               "Central answered 429 for the plugin's publish")]
+    got = _unmeasured(summary)
+    return 0 if got == wanted else fail(f"not measured: {got}")
+
+
+def case_a_maven_project_s_arms_are_skipped_by_design_and_a_complete_sweep_names_nothing():
+    with tempfile.TemporaryDirectory() as root:
+        art = os.path.join(root, "art")
+        _project(art, "demo-maven", MISS, build_tool="maven")
+        _project(art, "okio", MISS)
+        _isolated(art, "okio", MISS)
+        _isolated(art, "okio", MISS, arm="budget")
+        _outcome(art, "demo-maven", "budget", "by-design", "maven",
+                 "demo-maven is a Maven project, which has no isolated-capture budget")
+        code, summary = _merge([art, "--planned", "demo-maven", "okio", "--arm", "full",
+                                "--isolated", "--budget", "--out", os.path.join(root, "out")])
+    if code != 0:
+        return fail(f"a sweep with a Maven project was refused: {summary}")
+    got = _unmeasured(summary)
+    wanted = [("demo-maven", "isolated", None, "by-design", "maven",
+               "a Maven project, which has no isolated capture"),
+              ("demo-maven", "budget", None, "by-design", "maven",
+               "demo-maven is a Maven project, which has no isolated-capture budget")]
+    return 0 if got == wanted else fail(f"not measured: {got}")
+
+
+def case_the_replay_arm_names_projects_without_a_file_and_those_not_replayed_for_a_fault():
+    failures = 0
+    with tempfile.TemporaryDirectory() as root:
+        art = os.path.join(root, "art")
+        for name in ("okio", "moshi", "demo"):
+            _project(art, name, MISS)
+        _outcome(art, "moshi", "replay", "not-measured", "replay-failed", "the step failed")
+        figure = os.path.join(root, "commit-replay.json")
+        with open(figure, "w", encoding="utf-8") as handle:
+            json.dump({"missing": ["kafka", "moshi", "okio"],
+                       "not_replayed": {"demo": "no upstream history",
+                                        "detekt": "the map was captured at another commit"}},
+                      handle)
+        argv = [art, "--planned", "demo", "moshi", "okio", "--arm", "full",
+                "--out", os.path.join(root, "out"), "--commit-replay", figure]
+        code, summary = _merge(argv)
+        wanted = [("demo", "replay", None, "by-design", "not-replayed", "no upstream history"),
+                  ("moshi", "replay", None, "not-measured", "replay-failed", "the step failed"),
+                  ("okio", "replay", None, "not-measured", "no-outcome", "no replay file")]
+        if code != 0 or _unmeasured(summary) != wanted:
+            failures += fail(f"the replay arm: {code}, {summary}")
+        os.remove(figure)
+        code, summary = _merge(argv)
+        if code != 0 or [(e[0], e[4]) for e in _unmeasured(summary)] != [
+                ("demo", "replay-failed"), ("moshi", "replay-failed"), ("okio", "replay-failed")]:
+            failures += fail(f"a figure that was not merged: {code}, {summary}")
+        code, summary = _merge(argv[:-2])
+        if code != 0 or summary["not_measured"] != []:
+            failures += fail(f"a run that replayed nothing names: {summary}")
+    return failures
+
+
+def case_a_completion_keeps_what_the_earlier_sweep_did_not_measure_of_projects_it_did_not_rerun():
+    failures = 0
+    with tempfile.TemporaryDirectory() as root:
+        previous = _earlier(root, {"okio": MISS}, {"demo": "its record job failed",
+                                                   "kafka": "its record job failed"})
+        path = os.path.join(previous, "merged", "sweep.json")
+        with open(path, encoding="utf-8") as handle:
+            earlier = json.load(handle)
+        entries = [merge._entry(name, "shared", None, "not-measured", "record-failed", "429")
+                   for name in ("demo", "kafka")]
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({**earlier, "not_measured": entries}, handle)
+        _project(os.path.join(root, "art"), "demo", MISS)
+        code, summary = _completion(root, ["demo"])
+        if code != 0 or [e["project"] for e in summary["not_measured"]] != ["kafka"]:
+            failures += fail(f"a completion: {code}, {summary}")
+        # A sweep written before the list: its missing projects stand in for it.
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(earlier, handle)
+        code, summary = _completion(root, ["demo"])
+        if code != 0 or _unmeasured(summary) != [
+                ("kafka", "shared", None, "not-measured", "no-outcome", "its record job failed")]:
+            failures += fail(f"a completion of an older sweep: {code}, {summary}")
+    return failures
+
+
 def case_one_sweep_measured_under_two_selectors_is_refused():
     demo = {**_recording(), "mutations": MISS}
     okio = {**demo, "project": "okio", "selector_digest": "s2"}

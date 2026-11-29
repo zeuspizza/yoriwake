@@ -6,6 +6,7 @@ import org.jacoco.core.data.ExecutionDataStore
 import org.jacoco.core.data.SessionInfoStore
 import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * Drives a real Gradle build with the plugin applied.
@@ -42,6 +43,30 @@ abstract class FunctionalTestSupport {
             .withTestKitDir(FunctionalGradle.testKitDir())
             .withArguments(*args, "--configuration-cache", "--stacktrace", "--no-watch-fs")
             .forwardOutput()
+
+    /**
+     * The shipped init script, with only its dependency line pointed at the plugin under test.
+     *
+     * Its `initscript` block resolves the plugin from mavenLocal, which a functional test must not
+     * depend on; everything below that line is the shipped file's own text.
+     */
+    protected fun initScriptUnderTest(dir: File): File {
+        val source = File("../scripts/yoriwake.init.gradle.kts").absoluteFile
+        assertTrue(source.isFile, "the init script is not where this test looks for it: $source")
+        val dependency =
+            """classpath("io.github.zeuspizza:yoriwake-gradle-plugin:${'$'}{System.getProperty("yoriwake.initScriptVersion") ?: "0.1.0"}")"""
+        val text = source.readText()
+        assertTrue(dependency in text, "the init script's dependency line moved")
+        val classpath = javaClass.classLoader
+            .getResourceAsStream("plugin-under-test-metadata.properties")!!
+            .use { java.util.Properties().apply { load(it) } }
+            .getProperty("implementation-classpath")
+            .split(File.pathSeparator)
+            .joinToString(", ") { "\"" + it.replace("\\", "\\\\") + "\"" }
+        return File(dir, "yoriwake-under-test.init.gradle.kts").apply {
+            writeText(text.replace(dependency, "classpath(files($classpath))"))
+        }
+    }
 
     protected val minimalBuild = """
         plugins {

@@ -2,6 +2,12 @@
 # which compares the share of test executions selected over 200 consecutive commits with its
 # published figures: the widest Maven reactor of its four, a full build per run. Not in the sweep's
 # corpus (qualification.txt).
+#
+# Measured on the pinned Maven (3.9) and Surefire 3.5.6, not its own: its wrapper pins Maven
+# 3.6.3 and its POM Surefire 3.0.0-M4, both below the plugin's floors (3.9.0 and 3.0.0), where the
+# plugin does nothing. So it is measured as a user who upgraded both would run it. Blastradius ran
+# its own, so executions per run may differ from its figures by Surefire's counting: the comparison
+# is of shares, not counts.
 name = "shenyu"
 url = "https://github.com/apache/shenyu.git"
 # The window's last commit: the clone's checkout before the walk moves it.
@@ -16,5 +22,7 @@ history_to = "3a411e017acfc47636e2bbfeb2958108d1f15a05"
 # Its POM compiles for Java 17.
 daemon_java_version = 17
 daemon_jvmargs = "-Xmx4g"
-flags = []
+maven_wrapper = false
+# A command-line property wins over the POM's `maven-surefire-plugin.version`.
+flags = ["-Dmaven-surefire-plugin.version=3.5.6"]
 sources = ["shenyu-common/src/main/java"]

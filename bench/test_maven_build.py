@@ -705,7 +705,29 @@ def case_staging_refuses_a_pom_it_would_write_back_as_another_tree():
     return failures
 
 
+def case_a_project_file_can_take_the_pinned_maven_over_the_guests_wrapper():
+    failures = 0
+    pinned = os.path.join("dist", "bin", "mvn.cmd" if os.name == "nt" else "mvn")
+    real = maven_build.distribution
+    maven_build.distribution = lambda: "dist"
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            if maven_build.executable(tmp, {"maven_wrapper": False}) != pinned \
+                    or maven_build.executable(tmp) != pinned:
+                failures += fail("a checkout without a wrapper did not take the pinned Maven")
+            wrapper = _write(os.path.join(tmp, "mvnw.cmd" if os.name == "nt" else "mvnw"), "")
+            if maven_build.executable(tmp) != wrapper \
+                    or maven_build.executable(tmp, {"name": "demo"}) != wrapper:
+                failures += fail("a checkout's wrapper was not taken by default")
+            if maven_build.executable(tmp, {"maven_wrapper": False}) != pinned:
+                failures += fail("maven_wrapper = false did not take the pinned Maven")
+    finally:
+        maven_build.distribution = real
+    return failures
+
+
 CASES = [
+    case_a_project_file_can_take_the_pinned_maven_over_the_guests_wrapper,
     case_staging_writes_the_projects_own_declarations_into_the_plugins_configuration,
     case_staging_changes_no_line_it_did_not_edit,
     case_staging_edits_in_place_under_a_tag_spread_over_lines,

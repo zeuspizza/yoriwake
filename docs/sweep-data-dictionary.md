@@ -64,6 +64,21 @@ or "does not apply", never zero. Figures derived from these fields carry the cav
   last (`--isolated-budget 2x --pair-with <its shared slice> --shard K/N`), as the isolated arm
   does; `merge.py --budget` writes `<project>.budget.json` and `budget.<project>` and `budget_arm`
   in `sweep.json`. The header stamps `capture_budget` and `capture_picked_classes`. Gradle only.
+- **What measured nothing** (`sweep.json`'s `not_measured`, from `merge.py`): one entry per
+  planned project and arm (`shared`, `isolated`, `budget`, `replay`) that measured nothing, also
+  per slice where the rest of the arm did: `project`, `arm`, `slice` (`k/n`, null for the whole
+  arm), `status` (`not-measured`, or `by-design` for a skip that is no failure: a Maven project's
+  isolated and budget arms, a replay of a project with no upstream history, a fixture or a Maven
+  project), `cause` and `cause_detail` (at most 300 characters, or null). The cause is what the
+  arm's job wrote where it wrote one (`record-failed`, `recording-failed` with the exit and the
+  last line `run.py` printed, `out-of-time`, `too-few-minutes`, `slice-failed`, `replay-failed`,
+  `maven`), else what the merge reads: `no-outcome` (no file says how the arm ended; a project
+  declared missing has its reason as the detail), `upload-failed` (the arm ran and its file did
+  not arrive), `not-merged` (its files are under other stamps or cannot be read), `not-replayed`
+  (`commit-replay.json`'s reason). A project declared missing has one entry per planned arm. A
+  completion keeps the earlier sweep's entries for the projects it did not re-run. Any entry other
+  than `by-design` makes the run red and its release PARTIAL; `missing` stays as it was. Absent
+  from a sweep merged before the field existed.
 - **Setup errors fail fast** (from 0.2): every row and the preflight start from the
   untracked and ignored files present when the checkout was prepared plus those the capture wrote
   (`logs/<project>/untracked-snapshot.json`); files a baseline or an earlier row wrote are removed,
@@ -229,8 +244,11 @@ The cause tokens (`narrowing_cause` on a sweep row, `cause` on a history row), o
   `not-decided`, `complemented`.
 - `writers-disagree`: the record's parts named different outcomes; the detail lists them.
 - `unknown`: a record with no outcome note.
-- `no-record`: no fresh decision record after the selecting run, including a build the plugin
-  declined (it writes none then).
+- `no-record`: no fresh decision record after the selecting run, and no decline line in its log.
+- `declined:<kind>` (history rows): no decision record because the plugin declined (it writes none
+  then), `<kind>` the token of its console line: `maven-version` for a whole Maven build, else the
+  kind most declined names carry; the detail is the build-wide line or the declined names. On a
+  row that has records, each declined name joins `causes` instead.
 
 The sweep page counts only rows that carry decision fields; a row set apart before its record was
 read (`invalid`, `stalled`, a failed build) is not in its cause table.
@@ -463,7 +481,7 @@ A row:
 |---|---|
 | `sha`, `parent` | the commit and its first parent |
 | `outcome` | `measured` or `excluded` |
-| `reason` | of an excluded commit: `does-not-build`, `not-staged`, `parent-not-staged`, `parent-did-not-build`, `parent-timed-out`, `timed-out`, `select-failed` or `budget` |
+| `reason` | of an excluded commit: `does-not-build`, `not-staged`, `parent-not-staged`, `parent-did-not-build`, `parent-timed-out`, `timed-out`, `select-failed`, `up-to-date` (Gradle found the selecting run's test task UP-TO-DATE, so it ran no test; `detail` names any decline) or `budget` |
 | `selected_executions`, `full_executions` | test executions (JUnit XML `testcase` entries, skipped ones left out) of the selecting run and of the full run at the commit |
 | `full_skipped` | skipped entries of the full run |
 | `narrowed` | whether the selecting run ran fewer executions than the full run |
@@ -475,7 +493,7 @@ A row:
 | `missed` | at risk and not run by the selecting run, flaky ones taken out |
 | `flaky` | tests the selecting run missed that passed in one of three runs of their class alone, without the plugin |
 | `failing_both` | tests failing at the parent and the commit, never at risk |
-| `optimistic` | the explain task's answer under `yoriwake.mode=optimistic`: `executions` (the selecting run's, less the tests it loosens), `loosened`, `missed`, `flaky` (re-run tests only this mode would have missed); `{"unanswered": true}` when no explanation came back; absent when not asked |
+| `optimistic` | the explain task's answer under `yoriwake.mode=optimistic`: `executions` (the selecting run's, less the tests it loosens), `loosened`, `missed`, `flaky` (re-run tests only this mode would have missed); `{"unanswered": true, "cause", "cause_detail", "log"}` when no explanation came back: `explain-failed` (the build failed; the detail is the log's innermost cause line) or `no-explanation` (it passed and wrote none), `log` the ask's log; absent when not asked |
 | `isolated` | with `--isolated`: the selecting run against the isolated map, `selected_executions`, `narrowed`, `missed`, `flaky`, measured against the shared full run, and `recorded` (whether the isolated map was re-recorded here) |
 | `seconds`, `seconds_by_run` | the pair, and its selecting and full runs |
 
@@ -483,16 +501,22 @@ A row:
 reason), `selected_executions` and `full_executions` over the measured pairs, `skipped_share`
 (1 - selected / full), `at_risk` and `missed` over all measured pairs and `at_risk_narrowed` and
 `missed_narrowed` over the narrowed ones, `flaky`, `failing_both`, the `optimistic` and `isolated`
-blocks over the pairs that answered, and `sums` (measured and excluded make up the drawn, and every
+blocks over the pairs that answered (`optimistic` also counts the pairs `asked` and the
+`unanswered` ones by cause), and `sums` (measured and excluded make up the drawn, and every
 reason is one of the table's).
 
 The merged file: `projects`, each with `scope`, `first`, `last`, `plugin_commits`, `shards`,
 `initial` per shard, `sums`, `rows` and `blastradius` (its published window, pairs and full-suite
 executions, for the four projects it measured); `missing`, planned shards with no readable file,
-never counted as zero, and any row that does not follow the one before it (two shards that walked different windows); `caveats`, what the table may claim.
+never counted as zero, and any row that does not follow the one before it (two shards that walked different windows); `not_measured`, in the sweep's shape (above), each arm that measured nothing: a missing shard (`shard-failed`, `slice` its `k/n`), a project with no measured commit (its most common exclusion), an isolated walk that measured no pair (the shared walk's cause, `select-<status>` or `map-not-recorded`), an optimistic ask that answered no pair (its most common unanswered cause), a commit excluded `up-to-date`, and a Maven project the preflight found declined (`declined:<kind>`, the plugin's line as detail), whose shards never ran and are not missing; any entry fails the merge and titles the release PARTIAL; `caveats`, what the table may claim.
+
+`preflight.json`, the preflight job's artifact: per Maven project, `project`, `sha` (the commit its
+walk starts from), `verdict` (`attached`, `declined`, or `undecided`, which takes nothing out),
+`kind`, `detail`, `log` and `seconds`.
 
 `history.md` counts the measured pairs that did not narrow per project and `cause`, a row without
-one as `unrecorded`.
+one as `unrecorded`, and lists `not_measured` under "Not measured (n)"; a file without the field
+prints `missing` instead.
 
 ## Raw evidence
 

@@ -1,5 +1,5 @@
-"""Tests for `sweep_page.py`: the run page shows each merged project's recorded rows, names the
-missing projects and the already-failing tests, and a file it cannot read is a line, not an exit.
+"""Tests for `sweep_page.py`: the run page shows each merged project's recorded rows, names
+what measured nothing and the already-failing tests, and a file it cannot read is a line, not an exit.
 
 Cases return a count of failed checks; one `test_*` entry point asserts.
 
@@ -206,15 +206,49 @@ def case_a_row_without_arms_names_its_status():
     return problems
 
 
-def case_missing_projects_are_listed_with_their_reasons_before_the_sections():
+def case_an_older_sweep_file_names_its_missing_projects_as_not_measured():
     problems = 0
     with tempfile.TemporaryDirectory() as root:
         merged = _sweep(root, {"demo": _project("demo", [_row("x")])},
                         missing={"kafka": "its record job failed"})
         text = _page(root, merged)
-        if "- **kafka**: its record job failed" not in text \
+        if "### Not measured (1)\n\n- **kafka**: its record job failed" not in text \
                 or text.index("kafka") > text.index("<summary>demo:"):
             problems += fail("the missing project is not named with its reason before the sections")
+    return problems
+
+
+def case_each_arm_that_measured_nothing_is_a_line_with_its_cause_and_skips_by_design_are_not():
+    entry = lambda project, arm, slice_, status, cause, detail: {  # noqa: E731
+        "project": project, "arm": arm, "slice": slice_, "status": status, "cause": cause,
+        "cause_detail": detail}
+    problems = 0
+    with tempfile.TemporaryDirectory() as root:
+        merged = _sweep(root, {"demo": _project("demo", [_row("x")])},
+                        missing={"ktlint": "its record job failed"})
+        path = os.path.join(merged, "sweep.json")
+        with open(path, encoding="utf-8") as handle:
+            sweep = json.load(handle)
+        sweep["not_measured"] = [
+            entry("demo", "isolated", "2/3", "not-measured", "out-of-time", None),
+            entry("demo-maven", "budget", None, "by-design", "maven", "a Maven project"),
+            entry("ktlint", "budget", None, "not-measured", "record-failed", "Central said 429")]
+        sweep["budget"] = {"demo": {"status": "did-not-finish",
+                                    "reason": "the budget recording left no map"}}
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(sweep, handle)
+        text = _page(root, merged)
+        wanted = ("### Not measured (2)\n\n- **demo** isolated 2/3: `out-of-time`\n"
+                  "- **ktlint** budget: `record-failed`: Central said 429\n")
+        if wanted not in text or "demo-maven" in text or "its record job failed" in text:
+            problems += fail(f"the not-measured section: {text.split('Results:')[0]}")
+        if "- **demo**: budget arm did-not-finish: the budget recording left no map" not in text:
+            problems += fail(f"the budget arm's state: {text.split('### Projects')[0]}")
+        sweep["not_measured"] = [sweep["not_measured"][1]]
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(sweep, handle)
+        if "Not measured" in _page(root, merged):
+            problems += fail("a sweep that skipped by design only has a not-measured section")
     return problems
 
 
@@ -487,7 +521,8 @@ CASES = (
     case_caught_is_induced_less_the_missed_and_the_neither_sets,
     case_a_row_missing_fields_is_empty_cells_and_the_page_still_exits_0,
     case_a_row_without_arms_names_its_status,
-    case_missing_projects_are_listed_with_their_reasons_before_the_sections,
+    case_an_older_sweep_file_names_its_missing_projects_as_not_measured,
+    case_each_arm_that_measured_nothing_is_a_line_with_its_cause_and_skips_by_design_are_not,
     case_the_already_failing_tests_are_each_named_once_after_the_table,
     case_no_baseline_cache_says_where_the_set_came_from,
     case_a_project_file_that_is_not_json_is_a_line_and_the_rest_are_written,

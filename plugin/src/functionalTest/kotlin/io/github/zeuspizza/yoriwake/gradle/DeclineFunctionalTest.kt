@@ -116,7 +116,7 @@ class DeclineFunctionalTest : FunctionalTestSupport() {
         val output = runner(dir, ":alpha:yoriwakeAuditTest", ":beta:yoriwakeAuditTest").build().output
 
         // It configures. That is the whole point: the decline must not be delivered by dying.
-        assertContains(output, "Isolated Projects is enabled")
+        assertContains(output, "[yoriwake] :alpha declined, isolated-projects: Isolated Projects is enabled")
 
         // The token in the payload, not only the sentence in the log: `audit.json` is what scripts
         // read and what survives the build, while the prose is one rewording away from asserting
@@ -162,7 +162,7 @@ class DeclineFunctionalTest : FunctionalTestSupport() {
         val result = runner("test", "-Pyoriwake.select").build()
 
         assertEquals(TaskOutcome.SUCCESS, result.task(":test")?.outcome)
-        assertContains(result.output, "Gradle $old is older than 8.14")
+        assertContains(result.output, "[yoriwake] : declined, gradle-too-old: Gradle $old is older than 8.14")
         assertEquals(setOf("dev.sample.AlphaTest", "dev.sample.BetaTest"), ranTests(dir))
         val written = File(dir, ".gradle/yoriwake").walkTopDown().filter(File::isFile).toList()
         assertTrue(

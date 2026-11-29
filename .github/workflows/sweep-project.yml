@@ -13,6 +13,11 @@ name: sweep-project
 # With `budget` at `paired` the record job also records a third map with
 # `-Pyoriwake.isolatedCaptureBudget=2x`, over the shared one before the isolated recording discards
 # it, and each slice measures its rows against that map last. Extra in the same way.
+#
+# Each job writes how each arm it ran ended, and why where it measured nothing, to
+# `arms/<project>/<arm>[-<k>-of-<n>].json` in an `arms-*` artifact, also when the job fails: the
+# merge names every arm that measured nothing by it, rather than by a warning in a job that stayed
+# green.
 on:
   workflow_call:
     inputs:
@@ -166,7 +171,7 @@ jobs:
           ISOLATED: ${{ inputs.isolated }}
           BUDGET: ${{ inputs.budget }}
         run: |
-          set -eu
+          set -euo pipefail
           # Where the step above could not start the clock.
           [ -f "$RUNNER_TEMP/record-start" ] || date +%s > "$RUNNER_TEMP/record-start"
           # A guest's own test report on the run page is unlabelled and repeated for every build it
@@ -177,7 +182,9 @@ jobs:
           bench/machine_sampler.sh & sampler=$!
           trap 'kill "$sampler" 2>/dev/null || true' EXIT
           mapfile -t args < <(jq -r '.[]' <<< "$ARGS")
-          python3 bench/run.py "${args[@]}" --accepted-out "bench/logs/$NAME/accepted.json"
+          # Its last line is the cause of a failed record job's arms, named below.
+          python3 bench/run.py "${args[@]}" --accepted-out "bench/logs/$NAME/accepted.json" 2>&1 \
+            | tee "$RUNNER_TEMP/record.log"
           # Priced from what runners measured of this project in the last published sweep, when
           # it has rows there; else from this job's own header.
           priced=()
@@ -258,12 +265,19 @@ jobs:
           GITHUB_TOKEN: ${{ fromJSON(inputs.project).project == 'bitwarden-android' && github.token || '' }}
           CHECKOUT: ${{ fromJSON(inputs.project).checkout }}
         run: |
-          set -eu
+          set -euo pipefail
           unset GITHUB_STEP_SUMMARY
+          # How this arm ended, for the merge: outcome <arm>[-<k>-of-<n>] <status> [cause] [detail].
+          outcome() {
+            mkdir -p "$RUNNER_TEMP/arms/$NAME"
+            jq -n --arg arm "${1%%-*}" --arg status "$2" --arg cause "${3-}" --arg cause_detail "${4-}" \
+              '$ARGS.named' > "$RUNNER_TEMP/arms/$NAME/$1.json"
+          }
           toml=$(jq -r '.[0]' <<< "$ARGS")
           build=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("build", "gradle"))' "$toml")
           if [ "$build" = maven ]; then
             echo "$NAME is a Maven project, which has no isolated-capture budget"
+            outcome budget by-design maven "a Maven project, which has no isolated-capture budget"
             exit 0
           fi
           left=$(( $(cat "$RUNNER_TEMP/record-start") + 340 * 60 - $(date +%s) ))
@@ -276,6 +290,7 @@ jobs:
           [ "$left" -le "$cap" ] || left=$cap
           if [ "$left" -lt 600 ]; then
             echo "::warning::$NAME: $((left / 60)) minutes left beside the isolated recording, too few for a budget recording"
+            outcome budget not-measured too-few-minutes "$((left / 60)) minutes left beside the isolated recording"
             exit 0
           fi
           bench/machine_sampler.sh & sampler=$!
@@ -283,14 +298,17 @@ jobs:
           mapfile -t shapes < <(jq -r 'index("--shapes") as $at | if $at then .[$at], .[$at + 1] else empty end' <<< "$ARGS")
           code=0
           timeout --kill-after=60 "$left" python3 bench/run.py "$toml" "${shapes[@]+"${shapes[@]}"}" \
-            --isolated-budget 2x --capture-only || code=$?
+            --isolated-budget 2x --capture-only 2>&1 | tee "$RUNNER_TEMP/budget.log" || code=$?
           if [ "$code" = 124 ] || [ "$code" = 137 ]; then
             echo "::warning::$NAME: the budget recording did not finish in $((left / 60)) minutes; its slices measure no budget arm"
+            outcome budget not-measured out-of-time "did not finish in $((left / 60)) minutes"
             exit 0
           elif [ "$code" != 0 ]; then
             echo "::warning::$NAME: the budget recording failed (exit $code); its slices measure no budget arm"
+            outcome budget not-measured recording-failed "exit $code: $(tail -n 1 "$RUNNER_TEMP/budget.log" | cut -c 1-300)"
             exit 1
           fi
+          outcome budget ran
           mkdir -p "$RUNNER_TEMP/budget/$NAME"
           cp "bench/results/$NAME.budget.json" "$RUNNER_TEMP/budget/$NAME/recording.json"
           tar -czf "$RUNNER_TEMP/budget/$NAME/state.tar.gz" -C bench "logs/$NAME.budget" \
@@ -321,18 +339,26 @@ jobs:
           GITHUB_TOKEN: ${{ fromJSON(inputs.project).project == 'bitwarden-android' && github.token || '' }}
           CHECKOUT: ${{ fromJSON(inputs.project).checkout }}
         run: |
-          set -eu
+          set -euo pipefail
           unset GITHUB_STEP_SUMMARY
+          # How this arm ended, for the merge: outcome <arm>[-<k>-of-<n>] <status> [cause] [detail].
+          outcome() {
+            mkdir -p "$RUNNER_TEMP/arms/$NAME"
+            jq -n --arg arm "${1%%-*}" --arg status "$2" --arg cause "${3-}" --arg cause_detail "${4-}" \
+              '$ARGS.named' > "$RUNNER_TEMP/arms/$NAME/$1.json"
+          }
           toml=$(jq -r '.[0]' <<< "$ARGS")
           build=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("build", "gradle"))' "$toml")
           if [ "$build" = maven ]; then
             echo "$NAME is a Maven project, which has no isolated capture"
+            outcome isolated by-design maven "a Maven project, which has no isolated capture"
             exit 0
           fi
           # The job ends at 360 minutes; 20 are kept for packing and uploading the map.
           left=$(( $(cat "$RUNNER_TEMP/record-start") + 340 * 60 - $(date +%s) ))
           if [ "$left" -lt 600 ]; then
             echo "::warning::$NAME: $((left / 60)) minutes left in the job, too few for an isolated recording"
+            outcome isolated not-measured too-few-minutes "$((left / 60)) minutes left in the job"
             exit 0
           fi
           bench/machine_sampler.sh & sampler=$!
@@ -340,17 +366,20 @@ jobs:
           mapfile -t shapes < <(jq -r 'index("--shapes") as $at | if $at then .[$at], .[$at + 1] else empty end' <<< "$ARGS")
           code=0
           timeout --kill-after=60 "$left" python3 bench/run.py "$toml" "${shapes[@]+"${shapes[@]}"}" \
-            --isolated-capture --recapture --capture-only || code=$?
+            --isolated-capture --recapture --capture-only 2>&1 | tee "$RUNNER_TEMP/isolated.log" || code=$?
           # 124 and 137 are timeout's own: the time ran out (an out-of-memory kill of run.py also
           # exits 137 and reads as this). Anything else is run.py's refusal or fault, which its
           # last lines above name.
           if [ "$code" = 124 ] || [ "$code" = 137 ]; then
             echo "::warning::$NAME: the isolated recording did not finish in $((left / 60)) minutes; its slices measure the shared arm only"
+            outcome isolated not-measured out-of-time "did not finish in $((left / 60)) minutes"
             exit 0
           elif [ "$code" != 0 ]; then
             echo "::warning::$NAME: the isolated recording failed (exit $code); its slices measure the shared arm only"
+            outcome isolated not-measured recording-failed "exit $code: $(tail -n 1 "$RUNNER_TEMP/isolated.log" | cut -c 1-300)"
             exit 1
           fi
+          outcome isolated ran
           mkdir -p "$RUNNER_TEMP/isolated/$NAME"
           cp "bench/results/$NAME.isolated.json" "$RUNNER_TEMP/isolated/$NAME/recording.json"
           tar -czf "$RUNNER_TEMP/isolated/$NAME/state.tar.gz" -C bench "logs/$NAME.isolated" \
@@ -367,6 +396,52 @@ jobs:
           name: isolated-${{ fromJSON(inputs.project).project }}
           retention-days: 3
           path: ${{ runner.temp }}/isolated/
+      # A failed record job measures none of its arms, and the steps above that would have said so
+      # did not run: each planned arm without its outcome is named with the line run.py ended on.
+      - name: name the arms a failed record leaves unmeasured
+        if: failure()
+        env:
+          NAME: ${{ fromJSON(inputs.project).project }}
+          ARGS: ${{ toJSON(fromJSON(inputs.project).args) }}
+          ISOLATED: ${{ inputs.isolated }}
+          BUDGET: ${{ inputs.budget }}
+          REPLAY_ONLY: ${{ inputs.replay_only }}
+          COMMITS: ${{ inputs.commits }}
+        run: |
+          set -eu
+          build=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("build", "gradle"))' \
+            "$(jq -r '.[0]' <<< "$ARGS")" || echo gradle)
+          last=$(tail -n 1 "$RUNNER_TEMP/record.log" 2>/dev/null | cut -c 1-300 || true)
+          arms=()
+          if [ "$REPLAY_ONLY" != true ]; then
+            arms=(shared)
+            [ "${ISOLATED:-off}" != paired ] || arms+=(isolated)
+            [ "${BUDGET:-off}" != paired ] || arms+=(budget)
+          fi
+          [ "${COMMITS:-8}" = 0 ] || arms+=(replay)
+          mkdir -p "$RUNNER_TEMP/arms/$NAME"
+          for arm in "${arms[@]+"${arms[@]}"}"; do
+            out="$RUNNER_TEMP/arms/$NAME/$arm.json"
+            [ ! -f "$out" ] || continue
+            if [ "$build" = maven ] && { [ "$arm" = isolated ] || [ "$arm" = budget ]; }; then
+              jq -n --arg arm "$arm" --arg status by-design --arg cause maven \
+                --arg cause_detail "a Maven project, which has no isolated capture" '$ARGS.named' > "$out"
+            else
+              jq -n --arg arm "$arm" --arg status not-measured --arg cause record-failed \
+                --arg cause_detail "$last" '$ARGS.named' > "$out"
+            fi
+          done
+      # The merge names each arm that measured nothing by these. Also of a failed job, and a re-run
+      # replaces the failed attempt's. Optional: a fault here must not cost the slices their start.
+      - if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arms-${{ fromJSON(inputs.project).project }}
+          retention-days: 3
+          path: ${{ runner.temp }}/arms/
+          if-no-files-found: ignore
+          overwrite: true
       # A record job that fails says why in its logs, not in the job's own output: the warm-up's
       # build error, the stalled capture's last lines. Not named record-*, which the merge reads.
       # A person reads it to see why the record job failed.
@@ -464,7 +539,7 @@ jobs:
           GITHUB_TOKEN: ${{ fromJSON(inputs.project).project == 'bitwarden-android' && github.token || '' }}
           SHARD: ${{ matrix.shard }}/${{ needs.record.outputs.of }}
         run: |
-          set -eu
+          set -euo pipefail
           # What the second pass below may still spend is counted from here.
           date +%s > "$RUNNER_TEMP/slice-start"
           # A guest's own test report on the run page is unlabelled and repeated for every build it
@@ -476,8 +551,9 @@ jobs:
           trap 'kill "$sampler" 2>/dev/null || true' EXIT
           tar -xzf "$RUNNER_TEMP/record/$NAME/state.tar.gz" -C bench
           mapfile -t args < <(jq -r '.[] | select(. != "--recapture")' <<< "$ARGS")
+          # Its last line is the cause of the slice's arms if it fails, named below.
           python3 bench/run.py "${args[@]}" --accepted "bench/logs/$NAME/accepted.json" \
-            --shard "$SHARD"
+            --shard "$SHARD" 2>&1 | tee "$RUNNER_TEMP/slice.log"
       # The merge reads it; kept as long as the records it was cut from. Before the second pass,
       # which nothing of it waits for.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -505,11 +581,19 @@ jobs:
           SHARD: ${{ matrix.shard }}/${{ needs.record.outputs.of }}
           SLICE: shard-${{ matrix.shard }}-of-${{ needs.record.outputs.of }}.json
         run: |
-          set -eu
+          set -euo pipefail
           unset GITHUB_STEP_SUMMARY
+          # How this arm ended, for the merge: outcome <arm>[-<k>-of-<n>] <status> [cause] [detail].
+          outcome() {
+            mkdir -p "$RUNNER_TEMP/arms/$NAME"
+            jq -n --arg arm "${1%%-*}" --arg status "$2" --arg cause "${3-}" --arg cause_detail "${4-}" \
+              '$ARGS.named' > "$RUNNER_TEMP/arms/$NAME/$1.json"
+          }
+          slice=isolated-${SHARD/\//-of-}
           left=$(( $(cat "$RUNNER_TEMP/slice-start") + 340 * 60 - $(date +%s) ))
           if [ "$left" -lt 300 ]; then
             echo "::warning::$NAME $SHARD: no time left in the job for the isolated arm"
+            outcome "$slice" not-measured out-of-time "no time left in the job"
             exit 0
           fi
           bench/machine_sampler.sh & sampler=$!
@@ -517,14 +601,24 @@ jobs:
           rm -rf "bench/$CHECKOUT/.gradle/yoriwake"
           tar -xzf "$RUNNER_TEMP/isolated/$NAME/state.tar.gz" -C bench
           mapfile -t shapes < <(jq -r 'index("--shapes") as $at | if $at then .[$at], .[$at + 1] else empty end' <<< "$ARGS")
+          code=0
           timeout --kill-after=60 "$left" python3 bench/run.py "$(jq -r '.[0]' <<< "$ARGS")" \
             "${shapes[@]+"${shapes[@]}"}" --isolated-capture --pair-with "bench/logs/$NAME/$SLICE" \
-            --accepted "bench/logs/$NAME/accepted.json" --shard "$SHARD"
+            --accepted "bench/logs/$NAME/accepted.json" --shard "$SHARD" 2>&1 \
+            | tee "$RUNNER_TEMP/$slice.log" || code=$?
+          if [ "$code" = 124 ] || [ "$code" = 137 ]; then
+            outcome "$slice" not-measured out-of-time "did not finish in $((left / 60)) minutes"
+            exit "$code"
+          elif [ "$code" != 0 ]; then
+            outcome "$slice" not-measured recording-failed "exit $code: $(tail -n 1 "$RUNNER_TEMP/$slice.log" | cut -c 1-300)"
+            exit "$code"
+          fi
           # Only a pass that ended: one cut short leaves rows the merge would count as the slice's.
           mkdir -p "$RUNNER_TEMP/isolated-slice/evidence"
           cp "bench/logs/$NAME.isolated/$SLICE" "$RUNNER_TEMP/isolated-slice/"
           cp "bench/logs/evidence/$NAME-isolated.tar.gz" "$RUNNER_TEMP/isolated-slice/evidence/" \
             2>/dev/null || true
+          outcome "$slice" ran
       # Its own artifact, which the merge reads where it is there.
       - if: ${{ !cancelled() && steps.second.outcome == 'success' }}
         continue-on-error: true
@@ -547,11 +641,19 @@ jobs:
           SHARD: ${{ matrix.shard }}/${{ needs.record.outputs.of }}
           SLICE: shard-${{ matrix.shard }}-of-${{ needs.record.outputs.of }}.json
         run: |
-          set -eu
+          set -euo pipefail
           unset GITHUB_STEP_SUMMARY
+          # How this arm ended, for the merge: outcome <arm>[-<k>-of-<n>] <status> [cause] [detail].
+          outcome() {
+            mkdir -p "$RUNNER_TEMP/arms/$NAME"
+            jq -n --arg arm "${1%%-*}" --arg status "$2" --arg cause "${3-}" --arg cause_detail "${4-}" \
+              '$ARGS.named' > "$RUNNER_TEMP/arms/$NAME/$1.json"
+          }
+          slice=budget-${SHARD/\//-of-}
           left=$(( $(cat "$RUNNER_TEMP/slice-start") + 340 * 60 - $(date +%s) ))
           if [ "$left" -lt 300 ]; then
             echo "::warning::$NAME $SHARD: no time left in the job for the budget arm"
+            outcome "$slice" not-measured out-of-time "no time left in the job"
             exit 0
           fi
           bench/machine_sampler.sh & sampler=$!
@@ -559,13 +661,23 @@ jobs:
           rm -rf "bench/$CHECKOUT/.gradle/yoriwake"
           tar -xzf "$RUNNER_TEMP/budget/$NAME/state.tar.gz" -C bench
           mapfile -t shapes < <(jq -r 'index("--shapes") as $at | if $at then .[$at], .[$at + 1] else empty end' <<< "$ARGS")
+          code=0
           timeout --kill-after=60 "$left" python3 bench/run.py "$(jq -r '.[0]' <<< "$ARGS")" \
             "${shapes[@]+"${shapes[@]}"}" --isolated-budget 2x --pair-with "bench/logs/$NAME/$SLICE" \
-            --accepted "bench/logs/$NAME/accepted.json" --shard "$SHARD"
+            --accepted "bench/logs/$NAME/accepted.json" --shard "$SHARD" 2>&1 \
+            | tee "$RUNNER_TEMP/$slice.log" || code=$?
+          if [ "$code" = 124 ] || [ "$code" = 137 ]; then
+            outcome "$slice" not-measured out-of-time "did not finish in $((left / 60)) minutes"
+            exit "$code"
+          elif [ "$code" != 0 ]; then
+            outcome "$slice" not-measured recording-failed "exit $code: $(tail -n 1 "$RUNNER_TEMP/$slice.log" | cut -c 1-300)"
+            exit "$code"
+          fi
           mkdir -p "$RUNNER_TEMP/budget-slice/evidence"
           cp "bench/logs/$NAME.budget/$SLICE" "$RUNNER_TEMP/budget-slice/"
           cp "bench/logs/evidence/$NAME-budget.tar.gz" "$RUNNER_TEMP/budget-slice/evidence/" \
             2>/dev/null || true
+          outcome "$slice" ran
       # Its own artifact, which the merge reads where it is there.
       - if: ${{ !cancelled() && steps.third.outcome == 'success' }}
         continue-on-error: true
@@ -574,6 +686,38 @@ jobs:
           name: budget-shard-${{ fromJSON(inputs.project).project }}-${{ matrix.shard }}-of-${{ needs.record.outputs.of }}
           retention-days: 3
           path: ${{ runner.temp }}/budget-slice/
+      # A slice whose shared pass failed measures none of its arms: each without its outcome is
+      # named with the line run.py ended on.
+      - name: name the arms a failed slice leaves unmeasured
+        if: failure()
+        env:
+          NAME: ${{ fromJSON(inputs.project).project }}
+          SHARD: ${{ matrix.shard }}/${{ needs.record.outputs.of }}
+          ISOLATED: ${{ needs.record.outputs.isolated }}
+          BUDGET: ${{ needs.record.outputs.budget }}
+        run: |
+          set -eu
+          last=$(tail -n 1 "$RUNNER_TEMP/slice.log" 2>/dev/null | cut -c 1-300 || true)
+          arms=(shared)
+          [ "$ISOLATED" != true ] || arms+=(isolated)
+          [ "$BUDGET" != true ] || arms+=(budget)
+          mkdir -p "$RUNNER_TEMP/arms/$NAME"
+          for arm in "${arms[@]}"; do
+            out="$RUNNER_TEMP/arms/$NAME/$arm-${SHARD/\//-of-}.json"
+            [ -f "$out" ] || jq -n --arg arm "$arm" --arg status not-measured --arg cause slice-failed \
+              --arg cause_detail "$last" '$ARGS.named' > "$out"
+          done
+      # The merge names each arm of this slice that measured nothing by these; a re-run replaces
+      # the failed attempt's.
+      - if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arms-${{ fromJSON(inputs.project).project }}-${{ matrix.shard }}-of-${{ needs.record.outputs.of }}
+          retention-days: 3
+          path: ${{ runner.temp }}/arms/
+          if-no-files-found: ignore
+          overwrite: true
       - name: say what this job downloaded
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -642,6 +786,7 @@ jobs:
         run: python3 bench/deps_pack.py restore "$RUNNER_TEMP/deps-in" "$RUNNER_TEMP/deps-before.json"
       # Its own bound inside the job's, so its own faults end here and the upload below still runs.
       - name: replay the last real commits
+        id: replay
         continue-on-error: true
         timeout-minutes: 80
         env:
@@ -651,7 +796,7 @@ jobs:
           CHECKOUT: ${{ fromJSON(inputs.project).checkout }}
           COMMITS: ${{ inputs.commits }}
         run: |
-          set -eu
+          set -euo pipefail
           unset GITHUB_STEP_SUMMARY
           # A runner that runs out of memory or disk is shut down whole, and this step's log is all
           # it leaves: the machine's use, every 30 seconds, beside the builds'.
@@ -660,7 +805,8 @@ jobs:
           tar -xzf "$RUNNER_TEMP/record/$NAME/state.tar.gz" -C bench
           # This runner did not record the map, so it checks the restored plugin under test itself.
           python3 bench/commit_replay.py "$(jq -r '.[0]' <<< "$ARGS")" --checkout "bench/$CHECKOUT" \
-            --commits "${COMMITS:-8}" --publish --out "$RUNNER_TEMP/replay/$NAME/commit-replay.json"
+            --commits "${COMMITS:-8}" --publish --out "$RUNNER_TEMP/replay/$NAME/commit-replay.json" \
+            2>&1 | tee "$RUNNER_TEMP/replay.log"
       # Under the project's name, as the record is. Not named record-*.
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -669,6 +815,34 @@ jobs:
           retention-days: 3
           path: ${{ runner.temp }}/replay/
           if-no-files-found: ignore
+      # A replay that failed names its cause for the merge, which otherwise knows only that the
+      # project's file is missing.
+      - name: say how the replay ended
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          NAME: ${{ fromJSON(inputs.project).project }}
+          OUTCOME: ${{ steps.replay.outcome }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/arms/$NAME"
+          if [ "$OUTCOME" = success ]; then
+            jq -n --arg arm replay --arg status ran '$ARGS.named' > "$RUNNER_TEMP/arms/$NAME/replay.json"
+          else
+            last=$(tail -n 1 "$RUNNER_TEMP/replay.log" 2>/dev/null | cut -c 1-300 || true)
+            jq -n --arg arm replay --arg status not-measured --arg cause replay-failed \
+              --arg cause_detail "$OUTCOME: $last" '$ARGS.named' > "$RUNNER_TEMP/arms/$NAME/replay.json"
+          fi
+      # Read by the merge, as the record job's; a re-run replaces it.
+      - if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arms-${{ fromJSON(inputs.project).project }}-replay
+          retention-days: 3
+          path: ${{ runner.temp }}/arms/
+          if-no-files-found: ignore
+          overwrite: true
       - name: say what this job downloaded
         if: ${{ !cancelled() }}
         continue-on-error: true

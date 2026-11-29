@@ -1,7 +1,7 @@
 """Writes a sweep's run page: one section per merged project, from the merged results.
 
 The guest builds write nothing to the run page (each measuring step runs them with
-`GITHUB_STEP_SUMMARY` unset), so this is all a reader sees there: which projects are missing and
+`GITHUB_STEP_SUMMARY` unset), so this is all a reader sees there: what measured nothing and
 why, where the results are, and per project the record's figures, one line per row with each arm's
 tests, failures and seconds, and the tests that already fail on the unmutated tree, named once.
 
@@ -13,9 +13,12 @@ With `--commit-replay`, the page opens with the share of real commits that narro
 (`commit_replay.py --merge`): the figure, why the rest ran everything, and each project's counts.
 A run that only replayed commits has no `sweep.json`, and its page is that section alone.
 
-Where the run measured a paired isolated arm, the page has one table of both arms over the rows
-both measured (rows narrowed, tests run, selected seconds, recording seconds), and names each
-project whose isolated arm did not run or did not finish, with the reason.
+Where the run measured a paired isolated or budget arm, the page has one table per arm of it and
+the shared arm over the rows both measured (rows narrowed, tests run, selected seconds, recording
+seconds), and names each project whose arm did not run or did not finish, with the reason.
+
+"Not measured" lists each project and arm that measured nothing, with its cause
+(`sweep.json`'s `not_measured`); skips by design are left to the file.
 
 It reports and never judges: it exits 0, and a file it cannot read is a line on the page.
 
@@ -192,23 +195,32 @@ def cause_section(folder, projects):
             *lines, ""]
 
 
-def isolated_section(states):
-    """Both arms side by side per project, from `sweep.json`'s `isolated` entry, over the rows both
-    arms measured; a project whose isolated arm did not run or finish is a line with its reason."""
+ARM_TITLES = {
+    "isolated": ("Isolated capture", "a map recorded with a fresh test JVM per class"),
+    "budget": ("Isolated-capture budget 2x",
+               "a map recorded within a 2x isolated-capture budget over the shared one"),
+}
+
+
+def isolated_section(states, arm="isolated"):
+    """Both arms side by side per project, from `sweep.json`'s `isolated` (or `budget`) entry, over
+    the rows both arms measured; a project whose arm did not run or finish is a line with its
+    reason."""
     if not isinstance(states, dict) or not states:
         return []
     ran = {name: state for name, state in sorted(states.items())
            if isinstance(state, dict) and state.get("status") == "ran"
-           and isinstance(state.get("shared"), dict) and isinstance(state.get("isolated"), dict)}
-    lines = [f"### Isolated capture, paired ({len(ran)} of {len(states)} projects)", ""]
+           and isinstance(state.get("shared"), dict) and isinstance(state.get(arm), dict)}
+    title, recorded = ARM_TITLES[arm]
+    lines = [f"### {title}, paired ({len(ran)} of {len(states)} projects)", ""]
     if ran:
-        lines += ["Each row's change measured a second time against a map recorded with a fresh "
-                  "test JVM per class, shared arm → isolated arm, over the rows both measured. "
-                  "The seconds are single untimed runs.", "",
+        lines += [f"Each row's change measured a second time against {recorded}, shared arm → "
+                  f"{arm} arm, over the rows both measured. The seconds are single untimed runs.",
+                  "",
                   "| Project | Rows | Narrowed | Tests run | Selected s | Recording s |",
                   "|---|---:|---:|---:|---:|---:|"]
         for name, state in ran.items():
-            shared, isolated = state["shared"], state["isolated"]
+            shared, isolated = state["shared"], state[arm]
             pair = lambda field, show=_cell: (  # noqa: E731
                 f"{show(shared.get(field))} → {show(isolated.get(field))}")
             rows = _cell(state.get("paired_rows"))
@@ -220,11 +232,31 @@ def isolated_section(states):
                          f"{pair('tests_run')} | {pair('selected_seconds', _seconds)} | "
                          f"{pair('recording_seconds', _seconds)} |")
         lines.append("")
-    lines += [f"- **{name}**: isolated arm {_cell((state or {}).get('status')) or 'unknown'}"
+    lines += [f"- **{name}**: {arm} arm {_cell((state or {}).get('status')) or 'unknown'}"
               f"{': ' + str(state['reason']) if (state or {}).get('reason') else ''}"
               for name, state in sorted(states.items())
               if name not in ran and isinstance(state, (dict, type(None)))]
     return lines + [""]
+
+
+def not_measured_section(sweep, missing):
+    """One line per project and arm that measured nothing, with its cause, skips by design left
+    off; a `sweep.json` written before `not_measured` names its missing projects instead."""
+    entries = sweep.get("not_measured")
+    if not isinstance(entries, list):
+        lines = [f"- **{name}**: {reason}" for name, reason in sorted(missing.items())]
+    else:
+        lines = []
+        for entry in entries:
+            if not isinstance(entry, dict) or entry.get("status") == "by-design":
+                continue
+            where = f" {entry['slice']}" if entry.get("slice") else ""
+            detail = f": {entry['cause_detail']}" if entry.get("cause_detail") else ""
+            lines.append(f"- **{entry.get('project')}** {entry.get('arm')}{where}: "
+                         f"{_code(entry.get('cause'))}{detail}")
+    if not lines:
+        return []
+    return [f"### Not measured ({len(lines)})", "", *lines, ""]
 
 
 def page(merged_dir, unpacked_dir, run=None):
@@ -239,20 +271,19 @@ def page(merged_dir, unpacked_dir, run=None):
         return f"## Sweep\n\n`{sweep_path}` could not be read ({type(error).__name__}).\n"
     arm = sweep.get("arm") or "unknown"
     lines = [f"## Sweep run {run}, {arm} arm" if run else f"## Sweep, {arm} arm", ""]
-    if missing:
-        lines += [f"### Missing ({len(missing)})", ""]
-        lines += [f"- **{name}**: {reason}" for name, reason in sorted(missing.items())]
-        lines.append("")
+    lines += not_measured_section(sweep, missing)
     where = "the `sweep-results` artifact of this run holds the merged results"
     if run:
         # Named, not checked: the merge step may have stopped before it created the release.
         where += (f"; the draft release `sweep-{run}`, once the merge step has created it, holds them "
                   f"with the maps and decision records")
     lines += [f"Results: {where}.", ""]
-    try:
-        lines += isolated_section(sweep.get("isolated"))
-    except Exception as error:  # noqa: BLE001 -- an odd entry must not cost the page its rows
-        lines += [f"The isolated arm's figures could not be shown ({type(error).__name__}).", ""]
+    for paired in ARM_TITLES:
+        try:
+            lines += isolated_section(sweep.get(paired), paired)
+        except Exception as error:  # noqa: BLE001 -- an odd entry must not cost the page its rows
+            lines += [f"The {paired} arm's figures could not be shown ({type(error).__name__}).",
+                      ""]
     folder = os.path.dirname(sweep_path)
     lines += cause_section(folder, projects)
     lines += [f"### Projects ({len(projects)})", ""]

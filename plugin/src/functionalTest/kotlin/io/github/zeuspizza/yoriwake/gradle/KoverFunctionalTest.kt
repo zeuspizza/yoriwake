@@ -149,6 +149,7 @@ class KoverFunctionalTest : FunctionalTestSupport() {
     fun `in Kover's JaCoCo mode without Gradle's JaCoCo agent nothing is captured and Kover's report is whole`(
         @TempDir root: File,
     ) {
+        val kinds = mapOf("disabled on the task" to "jacoco-disabled", "not applied" to "no-jacoco-plugin")
         val withoutAgent = mapOf(
             "disabled on the task" to { script: String ->
                 script + "\ntasks.test { extensions.configure<JacocoTaskExtension> { isEnabled = false } }\n"
@@ -168,6 +169,7 @@ class KoverFunctionalTest : FunctionalTestSupport() {
             runner(dir, "test", "koverXmlReport", "-Pyoriwake.disabled").build()
 
             assertEquals(everyTest, ran, "$name: $output")
+            assertContains(output, "[yoriwake] :test declined, ${kinds.getValue(name)}: ", message = name)
             assertContains(output, "Nothing is captured or selected for this task", message = name)
             assertFalse(File(dir, ".gradle/yoriwake").walk().any { it.name == "coverage.tsv" }, name)
             assertEquals(setOf("Alpha", "Beta", "Gamma"), covered(captured), name)

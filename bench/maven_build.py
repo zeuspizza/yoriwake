@@ -453,11 +453,13 @@ def distribution(version=MAVEN_VERSION, expected=MAVEN_SHA512):
     return home
 
 
-def executable(checkout):
-    """The guest's own wrapper when it has one, its chosen Maven; otherwise the pinned one."""
+def executable(checkout, project=None):
+    """The guest's own wrapper when it has one, its chosen Maven; otherwise the pinned one. A
+    project file's `maven_wrapper = false` takes the pinned one over a wrapper pinning a Maven the
+    plugin declines."""
     windows = os.name == "nt"
     wrapper = os.path.join(checkout, "mvnw.cmd" if windows else "mvnw")
-    if os.path.isfile(wrapper):
+    if os.path.isfile(wrapper) and (project or {}).get("maven_wrapper", True):
         return wrapper
     return os.path.join(distribution(), "bin", "mvn.cmd" if windows else "mvn")
 

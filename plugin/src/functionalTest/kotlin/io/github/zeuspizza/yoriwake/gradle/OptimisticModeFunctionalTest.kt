@@ -374,4 +374,79 @@ class OptimisticModeFunctionalTest : FunctionalTestSupport() {
         runner(dir, "test").build()
         assertEquals(names("B0UnrelatedTest", "B1ContextFirstTest", "B2ContextLaterTest"), ranTests(dir))
     }
+
+    /** A JVM module with one class and its test under [root], applying the plugin unless [buildScript] says otherwise. */
+    private fun nestedModule(root: String, buildScript: String = minimalBuild) = arrayOf(
+        "$root/build.gradle.kts" to buildScript,
+        "$root/${oneClass.first}" to oneClass.second,
+        "$root/${oneTest.first}" to oneTest.second,
+    )
+
+    /** Included as a build the root's tests depend on, so the root's configuration needs it configured. */
+    private val includedLib = arrayOf(
+        "settings.gradle.kts" to "rootProject.name = \"sample\"\nincludeBuild(\"lib\")\n",
+        "lib/settings.gradle.kts" to "rootProject.name = \"lib\"\n",
+        *nestedModule("lib", minimalBuild + "\ngroup = \"dev.lib\"\n"),
+    )
+
+    private val dependingOnLib = orderedBuild + "\ndependencies { testImplementation(\"dev.lib:lib\") }\n"
+
+    /** A selecting run and an explanation, both optimistic from the command line, leave out B2. */
+    private fun assertOptimisticFromCommandLine(dir: File, vararg extra: String) {
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-Pyoriwake.mode=optimistic", *extra)
+            .build().output
+        assertEquals(names("B1ContextFirstTest"), ranTests(dir), output)
+        assertEquals("optimistic", decisionNotes(dir)[AgentContract.MODE_NOTE])
+
+        val explained = runner(dir, "yoriwakeExplainTest", "-Pyoriwake.base=HEAD", "-Pyoriwake.mode=optimistic", *extra)
+            .build().output
+        assertContains(explained, "in optimistic mode leaves out 1 tests the safe rule runs")
+        assertContains(File(mapDir(dir), "explain.json").readText(), "\"mode\": \"optimistic\"")
+    }
+
+    // A nested build has a start parameter of its own, without the root's -P properties, while its
+    // Gradle properties do hold them: the command line is the root build's.
+    @Test
+    fun `optimistic mode on the command line reaches a buildSrc that applies the plugin`(@TempDir dir: File) {
+        capturedWithConfigChanged(dir, orderedBuild, *nestedModule("buildSrc"))
+
+        assertOptimisticFromCommandLine(dir)
+    }
+
+    @Test
+    fun `optimistic mode on the command line reaches an included build that applies the plugin`(@TempDir dir: File) {
+        capturedWithConfigChanged(dir, dependingOnLib, *includedLib)
+
+        assertOptimisticFromCommandLine(dir)
+    }
+
+    @Test
+    fun `optimistic mode on the command line reaches a buildSrc the init script applies the plugin to`(@TempDir dir: File) {
+        val plain = { script: String -> script.replace("    jacoco\n    id(\"io.github.zeuspizza.yoriwake\")\n", "") }
+        val initScript = File(dir.parentFile, "${dir.name}-init").apply { mkdirs() }
+            .let { initScriptUnderTest(it).absolutePath }
+        build(dir, "build.gradle.kts" to plain(orderedBuild), *contextSources, *nestedModule("buildSrc", plain(minimalBuild)))
+        committed(dir)
+        runner(dir, "test", "-I", initScript).build()
+        val config = File(dir, "src/main/java/dev/sample/AppConfig.java")
+        config.writeText(config.readText().replace("\"hello\"", "\"hi\""))
+        File(dir, "build/test-results").deleteRecursively()
+
+        assertOptimisticFromCommandLine(dir, "-I", initScript)
+    }
+
+    @Test
+    fun `a mode set in an included build's gradle properties fails the build`(@TempDir dir: File) {
+        build(
+            dir, "build.gradle.kts" to dependingOnLib, *contextSources, *includedLib,
+            "lib/gradle.properties" to "yoriwake.mode=optimistic\n",
+        )
+        committed(dir)
+
+        val output = runner(dir, "test", "-Pyoriwake.select").buildAndFail().output
+
+        // Neither the root build nor the command line sets a mode, so only the included build's own
+        // file can have: the root's command line does not excuse a nested build's file.
+        assertContains(output, "yoriwake.mode=optimistic is set outside the command line")
+    }
 }
