@@ -102,6 +102,18 @@ class ReviewedChildrenTest {
         override fun getResource(name: String): URL? = if (resolves) classes.getResource(name) else null
     }
 
+    /** [bytes], a class, with a field added: another class of the same name. */
+    private fun withField(bytes: ByteArray): ByteArray {
+        val writer = ClassWriter(0)
+        ClassReader(bytes).accept(object : ClassVisitor(Opcodes.ASM9, writer) {
+            override fun visitEnd() {
+                visitField(Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC, "instrumented", "Z", null, null)
+                super.visitEnd()
+            }
+        }, 0)
+        return writer.toByteArray()
+    }
+
     /** The command `ByteBuddyAgent.install` has the child run when it cannot find its own jar. */
     private fun temporaryAttacher(jar: ByteBuddyJar) = attacher(jar).also {
         it[3] = File(temp, "byteBuddyAttacher123.jar").path
@@ -251,7 +263,8 @@ class ReviewedChildrenTest {
         assertEquals(emptyList(), drained(recorder))
         assertTrue(ReviewedChildren.reviewed(agent, temporaryAttacher(jar), false))
 
-        // A multi-release jar, whose class file the loader resolves to the versioned copy.
+        // A multi-release jar, whose class file the loader resolves to the versioned copy, which
+        // differs from the one at the root.
         val packed = File(dir, "byte-buddy-agent-1.17.7.jar")
         JarOutputStream(packed.outputStream(), Manifest().apply {
             mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
@@ -259,7 +272,7 @@ class ReviewedChildrenTest {
         }).use { out ->
             val bytes = File(jar.dir, "net/bytebuddy/agent/ByteBuddyAgent.class").readBytes()
             for ((name, content) in listOf(
-                "net/bytebuddy/agent/ByteBuddyAgent.class" to bytes,
+                "net/bytebuddy/agent/ByteBuddyAgent.class" to withField(bytes),
                 "META-INF/versions/9/net/bytebuddy/agent/ByteBuddyAgent.class" to bytes,
                 "META-INF/maven/net.bytebuddy/byte-buddy-agent/pom.properties" to "version=1.17.7\n".toByteArray(),
             )) {
@@ -279,16 +292,7 @@ class ReviewedChildrenTest {
     ) {
         val jar = ByteBuddyJar(dir, "1.15.4")
         // The loader defines bytes of its own making, as an instrumenting loader would.
-        val instrumented = Sandbox(jar.loader, alter = { bytes ->
-            val writer = ClassWriter(0)
-            ClassReader(bytes).accept(object : ClassVisitor(Opcodes.ASM9, writer) {
-                override fun visitEnd() {
-                    visitField(Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC, "instrumented", "Z", null, null)
-                    super.visitEnd()
-                }
-            }, 0)
-            writer.toByteArray()
-        })
+        val instrumented = Sandbox(jar.loader, alter = ::withField)
         val recorder = TouchRecorder()
         jar.startFrom(instrumented.agent, recorder::childProcess, temporaryAttacher(jar))
 

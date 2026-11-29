@@ -70,7 +70,10 @@ final class ReviewedChildren {
             return;
         }
         synchronized (DEFINED) {
-            DEFINED.computeIfAbsent(loader, l -> new java.util.HashMap<>()).put(internalName.replace('/', '.'), bytes.clone());
+            // A second definition of the name in the loader (one that failed) with other bytes leaves
+            // nothing that can equal a jar entry.
+            DEFINED.computeIfAbsent(loader, l -> new java.util.HashMap<>()).merge(internalName.replace('/', '.'),
+                bytes.clone(), (kept, now) -> Arrays.equals(kept, now) ? kept : new byte[0]);
         }
     }
 
