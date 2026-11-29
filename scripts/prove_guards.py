@@ -6759,6 +6759,10 @@ INFRASTRUCTURE = "infrastructure"
 # The second form is the same failure, cached by an earlier build of the same local repository.
 CENTRAL_FAILED = re.compile(r"Could not (?:find|transfer) artifact (\S+) (?:in|from/to) central\b"
                             r"|(\S+) was not found in https://repo\.maven\.apache\.org/maven2 during a previous attempt")
+# A Maven older than 3.9 asks the dependency seeds first, and when every repository misses, its
+# resolver names the first one: a seed, though Central was asked after it and did not serve the
+# artifact either. A seed's failed transfer is the seed's, not Central's.
+SEED_MISSED = re.compile(r"Could not find artifact (\S+) in yoriwake-seed-\d+ ")
 
 
 # Gradle's words for the same failures: a module it searched for on Central among other locations
@@ -6789,6 +6793,12 @@ def central_failure(lines):
         found = CENTRAL_FAILED.search(line)
         if found:
             return found.group(1) or found.group(2)
+        found = SEED_MISSED.search(line)
+        # A fixture's own artifact is not looked for on Central: missing everywhere, it is the
+        # fixture's miss.
+        group = found.group(1).split(":")[0] if found else ""
+        if found and not any(group == own or group.startswith(own + ".") for own in OWN_GROUPS):
+            return found.group(1)
         found = GRADLE_NOT_FOUND.search(line.rstrip())
         if found and any(CENTRAL in later for later in lines[number + 1:number + 1 + SEARCHED_LINES]):
             coordinate = _gradle_coordinate(*[part for part in found.groups() if part is not None])
@@ -7004,23 +7014,52 @@ def _run_parallel(args, selected, skipped, reasons):
     if serial:
         _phase("serial")
         print(f"\n{len(serial)} guard(s) whose suite runs alone, in {paths[0]}:", flush=True)
-        here, setting = os.getcwd(), os.environ.get(yoriwake_checkout.SETTING)
-        _enter(paths[0])
-        _WORKER.update(baselined={}, gradle_lock=contextlib.nullcontext())
-        try:
+        with _in_tree(paths[0]):
             for index in serial:
                 failures += _report(*_prove_in_worker(index))
-        finally:
-            os.chdir(here)
-            if setting is None:
-                os.environ.pop(yoriwake_checkout.SETTING, None)
-            else:
-                os.environ[yoriwake_checkout.SETTING] = setting
+    if failures and failures == len(_RUN["infrastructure"]):
+        failures = _rerun_infrastructure(paths[0])
     print()
     if failures:
         print(f"{failures} guard(s) did not fire. A guard that cannot fail is not a guard.")
         return 1
     return _closing(args, selected, skipped)
+
+
+@contextlib.contextmanager
+def _in_tree(tree):
+    """This process working in `tree` with no baseline of its own yet, and back where it was after."""
+    here, setting = os.getcwd(), os.environ.get(yoriwake_checkout.SETTING)
+    _enter(tree)
+    _WORKER.update(baselined={}, central={}, gradle_lock=contextlib.nullcontext())
+    try:
+        yield
+    finally:
+        os.chdir(here)
+        if setting is None:
+            os.environ.pop(yoriwake_checkout.SETTING, None)
+        else:
+            os.environ[yoriwake_checkout.SETTING] = setting
+
+
+# How long a run whose only failures were INFRASTRUCTURE waits before running those guards again:
+# a Central miss that a rerun cured had cost a manual rerun of the whole job.
+RERUN_WAIT = 60
+
+
+def _rerun_infrastructure(tree):
+    """The guards reported INFRASTRUCTURE, run once more in `tree` after `RERUN_WAIT`, each paying
+    its baseline again. Their new verdicts replace the first ones, in the log and in `--results`.
+    Returns how many still do not count as proved; nothing reruns a second time."""
+    again = _RUN["infrastructure"][:]
+    _RUN["infrastructure"].clear()
+    _RUN["rerun"] = [MUTATIONS[i][0] for i in again]
+    _phase("rerun")
+    print(f"\nevery failure was INFRASTRUCTURE: {len(again)} guard(s) run once more in {RERUN_WAIT}s, "
+          f"in {tree}:", flush=True)
+    time.sleep(RERUN_WAIT)
+    with _in_tree(tree):
+        return sum(_report(*_prove_in_worker(index)) for index in again)
 
 
 def _not_proof(line):
@@ -7032,7 +7071,7 @@ def _not_proof(line):
 # stopped it, so a guard the run never reached is written as not proved, with the reason. Also what
 # it cost: each guard's timings by label, and the seconds of each phase of the run.
 _RUN = {"outcomes": {}, "refused": None, "selection": 0, "timings": {}, "phases": {}, "phase": None,
-        "started": None, "idle_tail": None}
+        "started": None, "idle_tail": None, "infrastructure": [], "rerun": []}
 
 
 def _phase(name):
@@ -7060,6 +7099,8 @@ def _report(index, fired, refusal, timing=None):
         # Whole in the log; `--results` keeps its first line, as for a refusal that stops the run.
         # Still not proved there: the readers of `--results` know no other verdict.
         verdict = "INFRASTRUCTURE" if refusal.startswith(INFRASTRUCTURE + ":") else "NOT PROVED"
+        if verdict == "INFRASTRUCTURE":
+            _RUN["infrastructure"].append(index)
         print(f"{label:62} -> {verdict}: {refusal}", flush=True)
         outcomes[label] = ("not proved", refusal.splitlines()[0])
         return 1
@@ -7328,7 +7369,7 @@ def write_results(path, args, selection, ran):
     _write_json(path, {**_selection_header(args, selection), "refused": _RUN["refused"],
                        "seconds": round(time.monotonic() - started, 1) if started else None,
                        "phases": {name: round(seconds, 1) for name, seconds in _RUN["phases"].items()},
-                       "idle_tail": _RUN["idle_tail"], "guards": guards})
+                       "idle_tail": _RUN["idle_tail"], "rerun": _RUN["rerun"], "guards": guards})
 
 
 def _shard_line(args, selected):
@@ -7389,7 +7430,7 @@ def main(argv=None):
                              "to FILE as JSON")
     args = parser.parse_args(argv)
     _RUN.update(outcomes={}, refused=None, selection=0, timings={}, phases={}, phase=None,
-                started=time.monotonic(), idle_tail=None)
+                started=time.monotonic(), idle_tail=None, infrastructure=[], rerun=[])
     _phase("setup")
     held = {"selection": [], "ran": []}
     try:

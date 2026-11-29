@@ -80,6 +80,17 @@ jobs:
           --no-daemon --no-build-cache --no-configuration-cache --rerun-tasks
           -Pkotlin.compiler.execution.strategy=in-process --console=plain
           -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g"
+      # The Actions results go up after one rule's results on one file are taken out: see
+      # CODEQL_EXCLUDED in ci.py for why that one cannot be fixed in the workflow it flags.
       - uses: github/codeql-action/analyze@1fc58d04a4d4374f921bdac573c3811c240f9c26 # v4.39.2
         with:
           category: /language:${{ matrix.language }}
+          upload: ${{ matrix.language == 'actions' && 'failure-only' || 'always' }}
+          output: sarif-results
+      - if: matrix.language == 'actions'
+        run: python3 .github/ci.py codeql-exclude sarif-results/actions.sarif
+      - if: matrix.language == 'actions'
+        uses: github/codeql-action/upload-sarif@1fc58d04a4d4374f921bdac573c3811c240f9c26 # v4.39.2
+        with:
+          sarif_file: sarif-results/actions.sarif
+          category: /language:actions

@@ -216,6 +216,19 @@ def case_an_artifact_central_did_not_serve_is_named_as_infrastructure():
               "https://repo.maven.apache.org/maven2 during a previous attempt. This failure was cached"]
     if pg.central_failure(cached) != "org.junit:junit-bom:pom:5.11.4":
         failures += fail("Central's 404, cached by an earlier build, was not named")
+    # Maven 3.8 asks the seeds ahead of Central and names the first repository that missed.
+    behind_seed = ["[ERROR] Non-resolvable import POM: Could not find artifact org.junit:junit-bom:pom:5.11.4 "
+                   "in yoriwake-seed-1 (file:/w/seed/) @ line 22, column 19"]
+    if pg.central_failure(behind_seed) != "org.junit:junit-bom:pom:5.11.4":
+        failures += fail(f"Central's 404 behind a seed was read as {pg.central_failure(behind_seed)!r}")
+    own_behind_seed = ["[ERROR] Could not find artifact io.github.zeuspizza.fixture:lib:jar:1.0 "
+                       "in yoriwake-seed-1 (file:/w/seed/)"]
+    if pg.central_failure(own_behind_seed) is not None:
+        failures += fail("a fixture's own artifact missing behind a seed was named as Central's")
+    seed_transfer = ["[ERROR] Could not transfer artifact org.a:b:jar:1 from/to yoriwake-seed-1 "
+                     "(file:/w/seed/): Permission denied"]
+    if pg.central_failure(seed_transfer) is not None:
+        failures += fail("a seed's own failed transfer was named as Central's")
     # Gradle's form, as a guard shard printed it: the BOM first, then the follow-on
     # without a version.
     gradle = ["        > Could not resolve all files for configuration ':testCompileClasspath'.",
@@ -1722,6 +1735,79 @@ def case_the_restore_check_compares_bytes_not_decoded_text():
     return failures
 
 
+@contextlib.contextmanager
+def _baselines_that_fail(kinds):
+    """`_synthetic`'s guards with suites of their own, by kind: "flaky" fails unmutated on its first
+    baseline only, "down" on every one, both with Central named as the cause; "broken" fails
+    unmutated for itself; "fine" passes and fires. Yields the tree and each guard's baseline count."""
+    with _synthetic([(label, True) for label in kinds]) as tmp:
+        baselines = {label: 0 for label in kinds}
+        last = []
+
+        def suite_for(label, kind):
+            def suite():
+                with open(pg.source(f"{label}.txt")) as f:
+                    if "mutated" in f.read():
+                        return ["FAIL: synthetic > it fired"]
+                baselines[label] += 1
+                failing = kind in ("down", "broken") or (kind == "flaky" and baselines[label] == 1)
+                last[:] = [kind] if failing else []
+                return [f"FAIL: synthetic > {label} unmutated"] if failing else []
+            return suite
+
+        for position, (label, kind) in enumerate(kinds.items()):
+            suite = suite_for(label, kind)
+            name = f"synthetic {position}"
+            pg.SUITES[pg.SUITES.index(next(s for s in pg.SUITES if s[0] == name))] = (name, suite, 0)
+            pg.SUITE_NAMES[suite] = name
+            pg.MUTATIONS[position] = pg.MUTATIONS[position][:4] + (suite, "synthetic")
+        central = ["[ERROR] Could not transfer artifact org.a:b:jar:1 from/to central "
+                   "(https://repo.maven.apache.org/maven2): Connection reset"]
+        saved = (pg.prepare_workers, pg.why_unmutated_fails, pg.RERUN_WAIT, pg.time.sleep,
+                 set(pg.EXCLUSIVE_SUITES))
+        waits = []
+        pg.prepare_workers = lambda count: [tmp]
+        pg.why_unmutated_fails = lambda: central if last[:1] in (["flaky"], ["down"]) else ["it failed for itself"]
+        pg.time.sleep = waits.append
+        pg.EXCLUSIVE_SUITES.update(name for name, _fn, _cost in pg.SUITES if name.startswith("synthetic"))
+        try:
+            yield tmp, baselines, waits
+        finally:
+            pg.prepare_workers, pg.why_unmutated_fails, pg.RERUN_WAIT, pg.time.sleep = saved[:4]
+            pg.EXCLUSIVE_SUITES.clear()
+            pg.EXCLUSIVE_SUITES.update(saved[4])
+
+
+def case_a_run_whose_only_failures_are_infrastructure_reruns_them_once():
+    """A Central miss is run once more, after a wait, each guard paying its baseline again; the rerun's
+    verdict is the one written. Anything not INFRASTRUCTURE among the failures, or none, reruns
+    nothing, and a guard still INFRASTRUCTURE is reported again, not rerun a second time."""
+    failures = 0
+    scenarios = (
+        ({"flaky": "flaky", "fine": "fine"}, 0, ["flaky"], {"flaky": "fired", "fine": "fired"}, {"flaky": 2}),
+        ({"down": "down"}, 1, ["down"], {"down": "not proved"}, {"down": 2}),
+        ({"down": "down", "broken": "broken"}, 1, [], {"down": "not proved", "broken": "not proved"},
+         {"down": 1, "broken": 1}),
+        ({"fine": "fine"}, 0, [], {"fine": "fired"}, {"fine": 1}),
+    )
+    for kinds, want_code, want_rerun, want_outcomes, want_baselines in scenarios:
+        with _baselines_that_fail(kinds) as (tmp, baselines, waits):
+            result = os.path.join(tmp, "result.json")
+            code, out = _run([arg for label in kinds for arg in ("--guard", label)] + ["--results", result])
+            got = _results(result)
+            outcomes = {g["label"]: g["outcome"] for g in got["guards"]}
+            if code != want_code or got["rerun"] != want_rerun or outcomes != want_outcomes:
+                failures += fail(f"{kinds}: exit {code}, rerun {got['rerun']}, outcomes {outcomes}: {out!r}")
+            if waits != ([pg.RERUN_WAIT] if want_rerun else []):
+                failures += fail(f"{kinds}: waited {waits}")
+            counted = {label: baselines[label] for label in want_baselines}
+            if counted != want_baselines:
+                failures += fail(f"{kinds}: the baselines ran {counted} times, not {want_baselines}")
+            if want_rerun and "run once more" not in out:
+                failures += fail(f"{kinds}: the log does not say the guards ran again: {out!r}")
+    return failures
+
+
 CASES = (case_every_case_in_this_file_is_registered,
          case_a_suite_stopped_by_a_dirty_tree_names_the_files,
          case_only_the_refusal_block_is_read_as_dirty_files,
@@ -1783,7 +1869,8 @@ CASES = (case_every_case_in_this_file_is_registered,
          case_a_mutated_source_is_restored_byte_for_byte_whatever_its_line_endings,
          case_the_restore_check_compares_bytes_not_decoded_text,
          case_an_artifact_central_did_not_serve_is_named_as_infrastructure,
-         case_a_warm_up_that_failed_fetching_a_dependency_compiles_once_more)
+         case_a_warm_up_that_failed_fetching_a_dependency_compiles_once_more,
+         case_a_run_whose_only_failures_are_infrastructure_reruns_them_once)
 
 
 def test_prove_guards():
