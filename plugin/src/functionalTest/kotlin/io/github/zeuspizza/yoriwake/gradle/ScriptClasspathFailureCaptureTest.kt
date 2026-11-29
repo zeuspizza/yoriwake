@@ -9,6 +9,7 @@ import java.lang.reflect.Proxy
 import java.util.ServiceLoader
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -47,6 +48,19 @@ class ScriptClasspathFailureCaptureTest : FunctionalTestSupport() {
         if (System.getProperty("yoriwake.functional.coverage") == "true") {
             assertTrue(files.any { it.endsWith(".jfr") }, files.toString())
             assertTrue(files.any { it.endsWith("-archive-exceptions.txt") }, files.toString())
+        }
+    }
+
+    @Test
+    fun `only a process running a java executable counts as a daemon to attach to`() {
+        val capture = ScriptClasspathFailureCapture()
+        assertTrue(capture.isJava(ProcessHandle.current()))
+        // A stale daemon log's PID can name any process; one the JDK ships needs no per-OS command.
+        val other = ProcessBuilder(File(System.getProperty("java.home"), "bin/jshell").path).start()
+        try {
+            assertFalse(capture.isJava(other.toHandle()))
+        } finally {
+            other.destroyForcibly()
         }
     }
 
