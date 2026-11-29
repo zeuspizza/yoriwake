@@ -179,6 +179,30 @@ class LineOnlyRecordTest {
     }
 
     @Test
+    fun `unordered digests are read back only under the map's capture commit`() {
+        capture("1", recorded, started, complete)
+        val unordered = mapOf("com.acme.A" to "3333")
+        CoverageDecoder.decode(dir, listOf("com.acme"), captureCommit = commit, datesTheMap = true, unorderedDigests = unordered)
+        assertEquals(unordered, CoverageDecoder.readUnorderedDigests(dir))
+
+        // A later capture by a yoriwake that does not write the table leaves it behind.
+        File(dir, CoverageDecoder.CAPTURE_COMMIT_FILE).writeText("b".repeat(40) + "\n")
+        assertNull(CoverageDecoder.readUnorderedDigests(dir))
+
+        File(dir, CoverageDecoder.CAPTURE_COMMIT_FILE).delete()
+        assertNull(CoverageDecoder.readUnorderedDigests(dir))
+    }
+
+    @Test
+    fun `unordered digests without a stamp read as absent`() {
+        capture("1", recorded, started, complete)
+        decode()
+        File(dir, CoverageDecoder.UNORDERED_DIGESTS_FILE).writeText("com.acme.A\t3333\n")
+
+        assertNull(CoverageDecoder.readUnorderedDigests(dir))
+    }
+
+    @Test
     fun `a torn line-digest table reads as absent`() {
         capture("1", recorded, started, complete)
         decode(mapOf("com.acme.A" to "1111"))

@@ -993,6 +993,119 @@ class ChangeSelectionTest {
         assertEquals(listOf("com.acme.Changed"), widening.prefixes)
     }
 
+    /** One method of `com.acme.Aspect`: what it returns, and whether a compiler or weaver wrote it. */
+    private data class AspectMethod(val name: String, val returns: Int, val synthetic: Boolean = true, val descriptor: String = "()I")
+
+    private val perform = AspectMethod("ajc\$inlineAccessMethod\$perform", 2)
+    private val shouldSkip = AspectMethod("ajc\$inlineAccessFieldGet\$shouldSkip", 3)
+
+    /** `com.acme.Aspect` holding [methods] in that order, as one build or another wrote them. */
+    private fun aspectBytes(vararg methods: AspectMethod): ByteArray {
+        val writer = org.objectweb.asm.ClassWriter(org.objectweb.asm.ClassWriter.COMPUTE_MAXS)
+        writer.visit(org.objectweb.asm.Opcodes.V17, org.objectweb.asm.Opcodes.ACC_PUBLIC, "com/acme/Aspect", null, "java/lang/Object", null)
+        for (m in methods) {
+            val code = writer.visitMethod(
+                org.objectweb.asm.Opcodes.ACC_PUBLIC or org.objectweb.asm.Opcodes.ACC_STATIC or
+                    (if (m.synthetic) org.objectweb.asm.Opcodes.ACC_SYNTHETIC else 0),
+                m.name, m.descriptor, null, null,
+            )
+            code.visitCode()
+            code.visitLdcInsn(m.returns)
+            code.visitInsn(org.objectweb.asm.Opcodes.IRETURN)
+            code.visitMaxs(0, 0)
+            code.visitEnd()
+        }
+        writer.visitEnd()
+        return writer.toByteArray()
+    }
+
+    /** What a selecting run makes of `com.acme.Aspect`, recorded as [then] and compiled as [now]. */
+    private fun aspectWidening(
+        dir: File,
+        then: ByteArray,
+        now: ByteArray,
+        asked: List<String> = listOf("com.acme.Changed"),
+        withTable: Boolean = true,
+    ) = widenForInlining(
+        asked, oneModule(dir, "com.acme.Aspect" to now),
+        digestRule = DigestRule(
+            mapOf("com.acme.Aspect" to Recordability.classDigest(then).value!!),
+            bytesAreFresh = true,
+            unordered = if (withTable) mapOf("com.acme.Aspect" to Recordability.unorderedDigest(then).value!!) else null,
+        ),
+        recordedAnnotations = emptyMap(),
+    )
+
+    @Test
+    fun `a class whose synthetic methods only changed order, with no source change, is no change`(@TempDir dir: File) {
+        val widening = aspectWidening(dir, aspectBytes(perform, shouldSkip), aspectBytes(shouldSkip, perform))
+
+        assertFalse(widening.forces)
+        assertEquals(emptySet(), widening.digest!!.added)
+        assertEquals(emptySet(), widening.changedBytes)
+    }
+
+    @Test
+    fun `a reordered class is kept when its source changed, when a synthetic body changed, or without the table`(
+        @TempDir dir: File,
+    ) {
+        val then = aspectBytes(perform, shouldSkip)
+        val now = aspectBytes(shouldSkip, perform)
+        assertEquals(
+            setOf("com.acme.Aspect"), aspectWidening(File(dir, "a"), then, now, asked = listOf("com.acme.Aspect")).digest!!.added,
+            "a class whose source changed is judged by its class digest",
+        )
+        assertEquals(
+            setOf("com.acme.Aspect"), aspectWidening(File(dir, "b"), then, aspectBytes(shouldSkip, perform.copy(returns = 9))).changedBytes,
+            "a changed synthetic method is a change",
+        )
+        assertEquals(
+            setOf("com.acme.Aspect"), aspectWidening(File(dir, "c"), then, now, withTable = false).changedBytes,
+            "a map captured before the table compares as it always did",
+        )
+    }
+
+    @Test
+    fun `a class the unordered table does not name, or this build no longer holds, stays changed`(@TempDir dir: File) {
+        val then = aspectBytes(perform, shouldSkip)
+        fun widening(at: File, now: Pair<String, ByteArray>, unordered: Map<String, String>) = widenForInlining(
+            listOf("com.acme.Changed"), oneModule(at, now),
+            digestRule = DigestRule(
+                mapOf("com.acme.Aspect" to Recordability.classDigest(then).value!!), bytesAreFresh = true, unordered = unordered,
+            ),
+            recordedAnnotations = emptyMap(),
+        )
+        val unnamed = mapOf("com.acme.Other" to Recordability.unorderedDigest(then).value!!)
+        assertEquals(
+            setOf("com.acme.Aspect"), widening(File(dir, "a"), "com.acme.Aspect" to aspectBytes(shouldSkip, perform), unnamed).changedBytes,
+            "a class the table does not name is a change",
+        )
+        val named = mapOf("com.acme.Aspect" to Recordability.unorderedDigest(then).value!!)
+        assertEquals(
+            setOf("com.acme.Aspect"),
+            widening(File(dir, "b"), "com.acme.Other" to aspectBytes(count()), named).digest!!.added - "com.acme.Other",
+            "a recorded class this build no longer holds is a change",
+        )
+    }
+
+    private fun count() = AspectMethod("count", 1, synthetic = false)
+
+    @Test
+    fun `methods a person wrote, or a synthetic method that shares a name, keep their order`(@TempDir dir: File) {
+        val count = AspectMethod("count", 1, synthetic = false)
+        val total = AspectMethod("total", 4, synthetic = false)
+        assertEquals(
+            setOf("com.acme.Aspect"), aspectWidening(File(dir, "a"), aspectBytes(count, total), aspectBytes(total, count)).changedBytes,
+            "the order of written methods is the class digest's to judge",
+        )
+        // Reflection returns same-named methods in class-file order, so a bridge's place is observable.
+        val bridge = AspectMethod("count", 5, descriptor = "()Ljava/lang/Object;")
+        assertEquals(
+            setOf("com.acme.Aspect"), aspectWidening(File(dir, "b"), aspectBytes(count, bridge), aspectBytes(bridge, count)).changedBytes,
+            "a synthetic method that shares its name with another keeps its place",
+        )
+    }
+
     @Test
     fun `a digest-derived name never reaches the change set the selector anchors on`(
         @TempDir dir: File,

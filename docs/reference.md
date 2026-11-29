@@ -582,7 +582,14 @@ these are the rules that keep them selected:
   everything (see [above](#when-it-refuses-to-select)).
 - **Rewritten bytes.** A weaver, a generator or a post-processor can change a class without
   touching its source. Such a class selects every test that executed it; one no test executed
-  forces a full run.
+  forces a full run. One exception: a class whose only difference is where its synthetic methods
+  sit, as the AspectJ weaver writes them in another order from build to build, is no change. That
+  order is not visible to a test: HotSpot's reflection lists methods in the order the JVM first met
+  their names, not by their place in the class file. A synthetic method that shares its name with
+  another method (a bridge) keeps its place, since reflection lists same-named methods in
+  class-file order. Any other difference counts: the order of the methods you wrote, of fields, or
+  anything inside a synthetic method. A map recorded before 0.8.0 compares as before until the
+  next recording.
 - **Code a JVM runs once, reflection, and file readers.** A static initialiser, or a context built
   once and cached, is credited to the first test that triggers it. A test that reflects on a class,
   or reads its class or source file (an architecture rule, a class-path scanner, a header check),

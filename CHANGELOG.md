@@ -15,6 +15,8 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+- A class whose synthetic methods only moved (the AspectJ weaver's accessors) runs no test for it. Map: one file added.
+
 ## [0.7.0] - 2026-11-29
 
 **Your map:** left alone; where a test JVM is newer than Gradle's default JaCoCo supports, a map an older JaCoCo recorded runs every test until the next recording. A trusted-map list names no 0.7.0 map until the default branch's next run writes one.

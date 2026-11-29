@@ -45,6 +45,7 @@ internal object MapProvenance {
         CoverageDecoder.LINE_DIGESTS_FILE,
         CoverageDecoder.CONSTANT_FIELDS_FILE,
         CoverageDecoder.MASKED_DIGESTS_FILE,
+        CoverageDecoder.UNORDERED_DIGESTS_FILE,
         io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord.FILE,
         io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord.DIRS_FILE,
         CoverageDecoder.JACOCO_VERSION_FILE,
@@ -89,6 +90,17 @@ internal object MapProvenance {
                 "annotation-digests", "resource-digests", "capture-commit", "worktree-snapshot", "schema-version",
                 "jar-touch.tsv", "miss-touch.tsv", "debug-touch.tsv", "line-digests", "classpath.tsv",
                 "classpath-dirs.tsv",
+            ),
+        ),
+        EarlierScheme(
+            "0.7.0",
+            listOf(
+                "coverage.tsv", "positions.tsv", "first-touch.tsv", "named-touch.tsv", "resource-touch.tsv",
+                "jvm-mode.tsv", "environment.tsv", "environment-fingerprints.tsv", "fingerprint-salt", "scope",
+                "effective-scope", "loaded.txt", "loaded-provenance", "loaded-scope", "constants", "class-digests",
+                "annotation-digests", "resource-digests", "capture-commit", "worktree-snapshot", "schema-version",
+                "jar-touch.tsv", "miss-touch.tsv", "debug-touch.tsv", "line-digests", "constant-fields",
+                "class-digests-masked", "classpath.tsv", "classpath-dirs.tsv", "jacoco-version",
             ),
         ),
     )
