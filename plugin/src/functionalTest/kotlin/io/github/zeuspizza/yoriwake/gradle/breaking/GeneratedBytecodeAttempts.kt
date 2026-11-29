@@ -195,7 +195,10 @@ class GeneratedBytecodeAttempts : BreakAttempt() {
                     val node = org.objectweb.asm.tree.ClassNode()
                     reader.accept(node, 0)
                     val synthetic = node.methods.indices.filter { node.methods[it].access and org.objectweb.asm.Opcodes.ACC_SYNTHETIC != 0 }
-                    java.util.Collections.swap(node.methods, synthetic[0], synthetic[1])
+                    // Swapped by hand: inside the task block, `java` names the java extension, not the package.
+                    val first = node.methods[synthetic[0]]
+                    node.methods[synthetic[0]] = node.methods[synthetic[1]]
+                    node.methods[synthetic[1]] = first
                     node.methods.single { it.name == "greet" }.instructions.forEach { insn ->
                         if (insn is org.objectweb.asm.tree.LdcInsnNode && insn.cst == "hello") insn.cst = "HELLO"
                     }
