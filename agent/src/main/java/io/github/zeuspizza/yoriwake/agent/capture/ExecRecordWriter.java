@@ -208,19 +208,17 @@ final class ExecRecordWriter implements Closeable {
 
     /** See {@link AgentContract#ENV_READS_FILE}: one name per line, sorted. */
     void writeEnvironmentReads(java.util.Set<String> names) throws IOException {
-        try (BufferedWriter out = new BufferedWriter(
-                new FileWriter(new File(workerDir, AgentContract.ENV_READS_FILE), StandardCharsets.UTF_8, false))) {
-            for (String name : new java.util.TreeSet<>(names)) {
-                out.write(Tsv.escape(name));
-                out.newLine();
-            }
-        }
+        writeNames(AgentContract.ENV_READS_FILE, names);
     }
 
     /** See {@link AgentContract#PROPERTY_READS_FILE}: one name per line, sorted. */
     void writePropertyReads(java.util.Set<String> names) throws IOException {
+        writeNames(AgentContract.PROPERTY_READS_FILE, names);
+    }
+
+    private void writeNames(String file, java.util.Set<String> names) throws IOException {
         try (BufferedWriter out = new BufferedWriter(
-                new FileWriter(new File(workerDir, AgentContract.PROPERTY_READS_FILE), StandardCharsets.UTF_8, false))) {
+                new FileWriter(new File(workerDir, file), StandardCharsets.UTF_8, false))) {
             for (String name : new java.util.TreeSet<>(names)) {
                 out.write(Tsv.escape(name));
                 out.newLine();

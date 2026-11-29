@@ -50,9 +50,11 @@ public final class PremainScript {
 
     /**
      * One test that reads system properties every way the agent hooks, and has the JDK read one for
-     * itself: the XML factory lookup reads its own property, the factory's name.
+     * itself: the XML factory lookup reads its own property, the factory's name. A read before the
+     * test plan starts is the host's, not a test's.
      */
     private static void properties() throws Exception {
+        System.getProperty("before.plan");
         Description test = Description.createTestDescription("com.acme.PropertyTest", "reads");
         JUnit4Events.started(test);
         System.getProperty("a.b");

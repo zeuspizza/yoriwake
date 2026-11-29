@@ -164,6 +164,7 @@ class PremainCaptureTest {
             assertContains(names, name)
         }
         assertFalse("javax.xml.parsers.DocumentBuilderFactory" in names, names.toString())
+        assertFalse("before.plan" in names, names.toString())
         // Read by the JDK while the JVM started, and by the agent for its own settings.
         assertFalse("java.home" in names, names.toString())
         assertFalse(names.any { it.startsWith("yoriwake.") }, names.toString())
