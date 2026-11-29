@@ -36,7 +36,16 @@ class CentralMirror {
     }
 }
 
+// A build that pins its dependencies' checksums (`gradle/verification-metadata.xml`) pinned them
+// against the repositories it declares: the Plugin Portal serves some jars as a file of its own, which
+// Central's copy does not match. Such a build resolves unmirrored.
+def verified = false
+
 gradle.beforeSettings { settings ->
+    if (new File(settings.rootDir, 'gradle/verification-metadata.xml').exists()) {
+        verified = true
+        return
+    }
     CentralMirror.mirrorFirst(settings.buildscript.repositories)
     CentralMirror.mirrorFirst(settings.pluginManagement.repositories)
     // Gradle 6.8 and later.
@@ -55,6 +64,9 @@ gradle.settingsEvaluated { settings ->
 
 // Gradle 8.8's callback keeps a build under Isolated Projects valid; `beforeProject` is older.
 def eachProject = { Project project ->
+    if (verified) {
+        return
+    }
     CentralMirror.mirrorFirst(project.buildscript.repositories)
     CentralMirror.mirrorFirst(project.repositories)
 }

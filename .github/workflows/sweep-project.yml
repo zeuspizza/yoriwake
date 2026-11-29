@@ -565,6 +565,15 @@ jobs:
             bench/logs/evidence/
             bench/logs/${{ fromJSON(inputs.project).project }}/**/*.stall-*.log
             bench/logs/${{ fromJSON(inputs.project).project }}/**/*.network-*.log
+      # The compile gate's probe refuses a guest with its reason in classes-task.log; the upload
+      # above does not run once the step has failed.
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failed-shard-${{ fromJSON(inputs.project).project }}-${{ matrix.shard }}-of-${{ needs.record.outputs.of }}
+          retention-days: 3
+          if-no-files-found: ignore
+          path: bench/logs/${{ fromJSON(inputs.project).project }}/**/classes-task.log
       # The same rows against the isolated map, their ground truth taken from the rows above. The
       # task has one map directory, so the shared map makes way for the isolated one: nothing after
       # this step reads it. A fault or a timeout here leaves the shared rows as they are, uploaded

@@ -15,6 +15,7 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+- Contributors: CI skips the Central mirror for builds with dependency verification, and mvnw downloads Maven through it. Map: left alone.
 - Contributors: the script classpath failure capture skips daemon PIDs Windows reused for another process. Map: left alone.
 - A capture records which system properties each test JVM's tests read, by name only; nothing selects by it yet. Map: left alone; the next capture adds the properties tests read.
 - Maven: a changed class no test executed, loaded or names selects nothing by default, as on Gradle. Map: left alone; the next capture adds the union.
