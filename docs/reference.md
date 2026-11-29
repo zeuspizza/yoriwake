@@ -955,8 +955,8 @@ Three things differ:
 
 ## What is not supported
 
-- **Known in 0.6.0, fixed in the next release.** Each can leave out a test that should run. Until
-  then, pin the tests concerned with `alwaysRun`.
+- **Known in 0.6.0 and 0.7.0, not fixed yet.** Each can leave out a test that should run. Until
+  they are, pin the tests concerned with `alwaysRun`.
   - A complement run compares a jar under the project's `.gradle` by its content, except one named
     `yoriwake-agent.jar`, which it takes for its own wherever it lies: a jar of your build's own by
     that name, replaced between the selecting run and the complement, leaves out the tests that ran
@@ -1247,7 +1247,7 @@ release named after the plugin's (`v0.3.0` for `0.3.0`), in place of the step th
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: '21' }
-      - uses: zeuspizza/yoriwake-action@v0.6.0
+      - uses: zeuspizza/yoriwake-action@v0.7.0
 ```
 
 In one step it caches the map, fetches the history selection needs, records on the default branch,
@@ -1286,7 +1286,7 @@ allprojects {
 
 ```yaml
 env:
-  YORIWAKE_VERSION: 0.6.0       # the version your build applies
+  YORIWAKE_VERSION: 0.7.0       # the version your build applies
 
 jobs:
   test:
@@ -2136,18 +2136,17 @@ shared-JVM window alone, so optimistic mode leaves it out. So does a test that o
 changed constant or annotation (a scan, a condition, a reflective lookup), which the safe rule
 selects through the same windows.
 
-What it misses, measured: replayed offline from the per-test rules the 0.1.0 benchmark recorded
-(plugin `30be0e8`, 161 narrowed changes in 22 projects, all generated edits; no real commit was
-measured), it would have missed 2 of the 2,245 failures that one of the two windows selected
-(0.09%), both in kafka (2 of 8), which is a suite not to use it on. How far it narrows: on the
-100 such changes in single-JVM suites (13 projects), the median ran 19.1 percentage points less of
-the suite than the safe rule, but the answer is per suite, and 51 of the 100 is a thin margin: 34
-to 89 points on grpc-java, moshi, spring-framework, micronaut-core, opentelemetry-java and okio; at
-most 4 on spring-security, mockito, mockk, spring-boot, junit5, micrometer and
-spring-boot-webmvc-test, where the unobserved window selects nearly every test the two windows do.
-Shares of tests, not of time. On junit5, mockito, mockk, okio, spring-boot and spring-security,
-[recording each test class in its own JVM](#recording-each-test-class-in-its-own-jvm) narrowed to
-within 5 points of the mode and stays safe: try it first.
+What it misses, measured at 0.7.0 (`02e5ef6`): replayed offline from the per-test rules recorded
+on 348 narrowed generated edits in 36 open-source projects, it would have missed 84 of the 3,794
+failures the two windows put at risk (2.2%), most of them in kafka, with dubbo, micrometer and
+opentelemetry-java the other suites over 5%: suites not to use it on. How far it narrows: it ran
+378,801 of the 710,497 tests the safe rule ran on those edits; on the 206 of them in single-JVM
+suites the median ran 52.7 percentage points less of the suite, but the answer is per suite: 66 to
+94 points on grpc-java, camel, spring-boot, dubbo, mockk, spring-security, moshi, mockito and
+spring-framework; at most 6 on armeria, iceberg, junit5, spring-boot-webmvc-test, conductor,
+micronaut-core and kestra. Shares of tests, not of time. On real commits of eight projects it missed
+none of 370 failures at risk, a weak figure on its own: few real commits break a test. [What each
+setting buys](#what-each-setting-buys-measured) sets it beside the other settings.
 
 What the run says and keeps:
 
@@ -2179,8 +2178,8 @@ The backstops are the [full-run branches and scheduled full runs](#forcing-a-ful
 `safe` is the default; any value but `safe` or `optimistic` fails the build. On Maven it is
 `-Dyoriwake.mode`, read as a typed user property only; set in `.mvn/maven.config`, `MAVEN_ARGS`, a
 `maven-user.properties`, a POM's `<properties>` or the plugin's `<configuration>`, it fails the
-build naming the place. The rules are the same there; the figures above are from Gradle builds, and
-no Maven build was measured.
+build naming the place. The rules are the same there; the figures above include three Maven projects
+(camel, dubbo and jsoup).
 
 ## Maven
 
@@ -2307,6 +2306,46 @@ the Gradle plugin.
 
   An execution whose JaCoCo agent also reaches a declined one is declined with it, under the same
   token.
+
+## What each setting buys, measured
+
+Measured at 0.7.0 (`02e5ef6`) on two samples, on GitHub's shared runners. Generated edits: 469
+single-file changes that break tests, in 39 open-source Gradle and Maven projects, each selected
+against a map recorded with each setting. Real commits: 50 to 200 consecutive commits of eight
+projects (commons-io, grails-core, grpc-java, httpcomponents-client, jsoup, moshi, resilience4j and
+shenyu), each selected against its parent's map and checked against its own full run. Rows of one
+sample, not rates.
+
+| Setting | Projects | Changes | Failures missed | Tests selected per change (median) | Share of suite (median) | Recording time vs default | Real commits: test executions of full | Real commits: missed of at risk |
+|---|--:|--:|--:|--:|--:|---|--:|--:|
+| Default (shared recording) | 39 | 469 (348 narrowed) | 2 of 5,124 | 1,523 | 100.0% | 1x | 76.8% | 0 of 370 |
+| Isolated recording (`isolatedCapture`), forks 2 or 4 | 33 | 406 (293 narrowed) | 6 of 4,301 | 743 | 80.2% | 4.35x (median of 33 projects) | 36.4% (grpc-java) | 0 of 0 |
+| &nbsp;&nbsp;default on the same changes |  | 406 (290 narrowed) | 2 of 4,301 | 1,523 | 100.0% |  |  |  |
+| Isolated-capture budget (`isolatedCaptureBudget`), 2x | 30 | 387 (297 narrowed) | 1 of 4,569 | 1,198 | 83.2% | 1.38x (median of 30 projects) | not measured | not measured |
+| &nbsp;&nbsp;default on the same changes |  | 387 (303 narrowed) | 2 of 4,569 | 1,523 | 100.0% |  |  |  |
+| [Optimistic mode](#optimistic-mode) (`mode=optimistic`) | 36 | 348 (348 narrowed) | 86 of 3,800 | 454 | 50.4% | same as default (records nothing of its own) | 76.2% | 0 of 370 |
+| &nbsp;&nbsp;default on the same changes |  | 348 (348 narrowed) | 2 of 3,800 | 1,292 | 100.0% |  |  |  |
+
+- **Failures missed:** the induced failures a setting's selection did not run, of those induced on
+  the same changes; only a change that narrowed could miss one. Every miss of the default, the
+  isolated recording and the budget is an [order-dependent test](#what-is-not-supported): it passes
+  alone and fails only in the order the narrowed run put it in. Optimistic mode's misses are the
+  cost it is chosen for.
+- **Each setting is compared on the changes both it and the default measured**, with the default's
+  figures on those changes beneath it. Isolated recording and the budget are Gradle-only here:
+  camel, dubbo and jsoup are Maven projects. Isolated recording has no result for
+  bitwarden-android, kestra and spring-security, the budget none for junit5, Kafka's `core` module,
+  kotest, micronaut-core, okhttp and spring-test. The budget row is the first budgeted recording after a
+  shared one. Optimistic mode is replayed offline from each narrowed change's decision record.
+- **Tests and shares count tests, not time.** The default's median share is 100% because most
+  changes still ran the whole suite; a narrowed run also keeps its fixed costs (configuration,
+  compilation, JVM start).
+- **Recording time** is each project's recording with the setting over its shared recording in the
+  same job, the median of those ratios.
+- **Real commits** rarely break a test: 370 failures were at risk over the eight projects, most of
+  them in commons-io and shenyu, and shenyu's changes never narrowed. "0 missed" there is weak
+  alone; the generated edits stay the figure for what a setting misses. The isolated row there is
+  grpc-java's 50 commits alone, and optimistic mode's counts the commits it answered.
 
 ## Properties and tasks
 
@@ -2546,6 +2585,19 @@ format versioning.
   restores the old behaviour. A changed class no test executed or loaded, and no resource names,
   selects nothing. A test task with an action inserted just before its tests runs every test
   (`late-task-action`).
+
+### From 0.6.0 to 0.7.0
+
+- **Your map is left alone.** The format stays at 7. A map table an older yoriwake left behind is
+  ignored until the next recording stamps it. Where a test JVM is newer than Gradle's default
+  JaCoCo supports, a map an older JaCoCo recorded runs every test until the next recording run.
+- **A trusted-map list names no 0.7.0 map:** the files the digest covers changed (`constant-fields`,
+  `class-digests-masked` and `jacoco-version` were added), so each pull request runs everything as
+  `map-untrusted` until the default branch's first run on 0.7.0 has written a new list.
+- **A hand-written CI recipe:** set `YORIWAKE_VERSION` to `0.7.0`, one ordinary cache miss.
+- **What runs changes without a new flag (Maven):** a change to README or Markdown files, `docs/`
+  or `.github/` alone runs nothing extra, as on Gradle since 0.6.0; see [The
+  defaults](#the-defaults).
 
 ## Prior art
 

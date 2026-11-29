@@ -5,9 +5,9 @@
 <h1 align="center">yoriwake</h1>
 
 <p align="center">
-  <a href="https://plugins.gradle.org/plugin/io.github.zeuspizza.yoriwake"><img alt="Gradle Plugin Portal" src="https://img.shields.io/badge/gradle%20plugin-v0.6.0-orange"></a>
-  <a href="https://central.sonatype.com/artifact/io.github.zeuspizza/yoriwake-maven-plugin"><img alt="Maven Central" src="https://img.shields.io/badge/maven%20plugin-v0.6.0-orange"></a>
-  <a href="https://github.com/zeuspizza/yoriwake-action"><img alt="GitHub Action" src="https://img.shields.io/badge/action-v0.6.0-orange"></a>
+  <a href="https://plugins.gradle.org/plugin/io.github.zeuspizza.yoriwake"><img alt="Gradle Plugin Portal" src="https://img.shields.io/badge/gradle%20plugin-v0.7.0-orange"></a>
+  <a href="https://central.sonatype.com/artifact/io.github.zeuspizza/yoriwake-maven-plugin"><img alt="Maven Central" src="https://img.shields.io/badge/maven%20plugin-v0.7.0-orange"></a>
+  <a href="https://github.com/zeuspizza/yoriwake-action"><img alt="GitHub Action" src="https://img.shields.io/badge/action-v0.7.0-orange"></a>
   <a href="docs/reference.md#supported-matrix"><img alt="Gradle 8.14+, Maven 3.9+" src="https://img.shields.io/badge/builds-gradle%208.14%2B%20%C2%B7%20maven%203.9%2B-informational"></a>
   <a href="docs/reference.md#supported-matrix"><img alt="JDK 21+ for the build, 11+ for tests" src="https://img.shields.io/badge/jdk-21%2B%20build%20%C2%B7%2011%2B%20tests-informational"></a>
   <a href="LICENSE"><img alt="Licence: Apache-2.0" src="https://img.shields.io/badge/licence-Apache--2.0-blue"></a>
@@ -68,7 +68,7 @@ Apply the plugin next to `jacoco`, which it requires and scopes:
 plugins {
     java
     jacoco
-    id("io.github.zeuspizza.yoriwake") version "0.6.0"
+    id("io.github.zeuspizza.yoriwake") version "0.7.0"
 }
 ```
 
@@ -89,7 +89,7 @@ On Maven (from 0.4.0, on Maven Central), it is a build extension in the root POM
 <plugin>
   <groupId>io.github.zeuspizza</groupId>
   <artifactId>yoriwake-maven-plugin</artifactId>
-  <version>0.6.0</version>
+  <version>0.7.0</version>
   <extensions>true</extensions>
 </plugin>
 ```
@@ -185,6 +185,20 @@ a selecting run misses the failures they cause. On most projects measured, most 
 the whole suite, either because a change reached nearly every test or because the plugin could not
 prove a narrower run safe. [The results, the method, and what that sample cannot
 show](docs/benchmarks.md).
+
+Each setting at 0.7.0, on 469 generated edits that break tests in 39 open-source projects (each
+row on the edits it and the default both measured; shares count tests, not time):
+
+| Setting | Tests run (median share of the suite) | Failures missed | Recording time vs default |
+|---|--:|--:|--:|
+| Default | 100.0% | 2 of 5,124 | 1x |
+| `-Pyoriwake.isolatedCapture` | 80.2% | 6 of 4,301 | 4.35x |
+| `-Pyoriwake.isolatedCaptureBudget=2x` | 83.2% | 1 of 4,569 | 1.38x |
+| `-Pyoriwake.mode=optimistic` | 50.4% | 86 of 3,800 | 1x |
+
+Every miss but optimistic mode's is an order-dependent test, which no setting protects.
+[The full table](docs/reference.md#what-each-setting-buys-measured), with real commits and what
+each row leaves out.
 
 yoriwake is not a better version of Develocity Predictive Test Selection, a hosted service that
 learns from build history. It is local and free, and it would rather run everything than guess.
