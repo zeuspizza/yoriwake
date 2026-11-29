@@ -40,8 +40,9 @@ class ScriptClasspathFailureCaptureTest : FunctionalTestSupport() {
             assertContains(report, "Project.class true")
         }
         val files = captures.listFiles()!!.map(File::getName)
-        val properties = files.first { it.endsWith("-properties.txt") }
-        assertContains(File(captures, properties).readText(), "java.home")
+        // Any stale PID that is still a JVM gets a file too; the daemon that ran the build answers.
+        val properties = files.filter { it.endsWith("-properties.txt") }.associateWith { File(captures, it).readText() }
+        assertTrue(properties.values.any { "java.home" in it }, properties.mapValues { it.value.lineSequence().take(2).joinToString(" | ") }.toString())
         // The daemons keep a flight recording only while coverage is on.
         if (System.getProperty("yoriwake.functional.coverage") == "true") {
             assertTrue(files.any { it.endsWith(".jfr") }, files.toString())
