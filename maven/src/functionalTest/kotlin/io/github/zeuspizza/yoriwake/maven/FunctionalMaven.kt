@@ -42,6 +42,7 @@ object FunctionalMaven {
     val localRepo = File(property("yoriwake.localRepo"))
     /** Read-only local repositories Maven reads after [localRepo], comma-separated; empty for none. */
     private val localRepoTail = System.getProperty("yoriwake.localRepoTail").orEmpty()
+    private val tailDirectories = localRepoTail.split(',').filter { it.isNotEmpty() }.map(::File)
     val pluginVersion = property("yoriwake.pluginVersion")
     val demo = File(property("yoriwake.demo"))
 
@@ -50,7 +51,7 @@ object FunctionalMaven {
      * it: an artifact a build read from those is not copied into [localRepo].
      */
     fun resolved(path: String): File =
-        (listOf(localRepo) + localRepoTail.split(',').filter { it.isNotEmpty() }.map(::File))
+        (listOf(localRepo) + tailDirectories)
             .map { File(it, path) }.firstOrNull { it.exists() } ?: File(localRepo, path)
 
     class Result(val exitCode: Int, val output: String) {
@@ -71,7 +72,7 @@ object FunctionalMaven {
     fun runPlain(version: String, project: File, vararg arguments: String, environment: Map<String, String> = emptyMap()): Result {
         // Outside the fixture's own path, which may hold a space that MAVEN_OPTS would split on.
         val home = Files.createTempDirectory("maven-home").toFile()
-        val settings = File(home, "settings.xml").apply { writeText(settingsXml()) }
+        val settings = File(home, "settings.xml").apply { writeText(settingsXml(version)) }
         val windows = System.getProperty("os.name").startsWith("Windows")
         val mvn = File(distribution(version), if (windows) "bin/mvn.cmd" else "bin/mvn")
         val command = listOf(
@@ -119,12 +120,30 @@ object FunctionalMaven {
                   <snapshots><enabled>false</enabled></snapshots>
                 </$element>"""
 
-    private fun settingsXml() = """
+    /**
+     * Whether Maven [version] reads `maven.repo.local.tail`, which arrived in 3.9.0. An older one
+     * ignores it and would ask Central for everything the read-only local repositories hold.
+     */
+    internal fun readsTail(version: String): Boolean {
+        val (major, minor) = version.split('.', '-').take(2).map { it.toInt() }
+        return major > 3 || (major == 3 && minor >= 9)
+    }
+
+    /** For a Maven that ignores the tail, each tail directory as a repository ahead of the others. */
+    private fun seeds(element: String, version: String, tail: List<File>) =
+        if (readsTail(version)) "" else tail.withIndex().joinToString("") { (index, dir) -> """
+                <$element>
+                  <id>yoriwake-seed-${index + 1}</id>
+                  <url>${dir.toURI()}</url>
+                  <snapshots><enabled>false</enabled></snapshots>
+                </$element>""" }
+
+    internal fun settingsXml(version: String, tail: List<File> = tailDirectories) = """
         <settings>
           <profiles>
             <profile>
               <id>yoriwake-functional</id>
-              <repositories>${mirrored("repository")}
+              <repositories>${seeds("repository", version, tail)}${mirrored("repository")}
                 <repository>
                   <id>central</id>
                   <url>$CENTRAL</url>
@@ -137,7 +156,7 @@ object FunctionalMaven {
                   <id>yoriwake-functional</id>
                   <url>${functionalRepo.toURI()}</url>
                   <snapshots><enabled>true</enabled><updatePolicy>always</updatePolicy></snapshots>
-                </pluginRepository>${mirrored("pluginRepository")}
+                </pluginRepository>${seeds("pluginRepository", version, tail)}${mirrored("pluginRepository")}
                 <pluginRepository>
                   <id>central</id>
                   <url>$CENTRAL</url>
