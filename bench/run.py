@@ -2137,8 +2137,8 @@ def record_without_map(recording, capture_map, capture_log, module, task_path=No
     path = f":{module}" if module else ":"
     # The project's declines name the project; the test task's own lines (a decode that could not
     # update the map) name the task.
-    said = [f"[yoriwake] {path}: "] + ([f"[yoriwake] {task_path} ", f"[yoriwake] {task_path}: "]
-                                       if task_path else [])
+    said = [f"[yoriwake] {path}: ", f"[yoriwake] {path} declined, "] + (
+        [f"[yoriwake] {task_path} ", f"[yoriwake] {task_path}: "] if task_path else [])
     try:
         with open(capture_log, encoding="utf-8", errors="replace") as handle:
             lines = [line.rstrip("\n") for line in handle if line.startswith(tuple(said))]
@@ -2739,9 +2739,15 @@ def full_run_reason(log_path, task_path=None):
     multi-module build where several tasks report. Without it, the first reason found wins.
     """
     marker = f"[yoriwake] {task_path}: " if task_path else "[yoriwake] "
+    # A declined task's line names its kind before the reason: `<task path> declined, <kind>: `.
+    declined = re.compile(r"\[yoriwake\] " + (re.escape(task_path) if task_path else r"\S+")
+                          + r" declined, [a-z0-9-]+: ")
     try:
         with open(log_path, encoding="utf-8", errors="replace") as handle:
             for line in handle:
+                found = declined.match(line)
+                if found:
+                    return line[found.end():].strip()[:300]
                 head, sep, reason = line.partition(marker)
                 if not sep or head.strip():
                     continue
@@ -2833,6 +2839,27 @@ def undecided_row(label, phase, decisions, selected_ran, selected_code, selected
               f"its test JVM never reported. Log: {selected_log}")
     print(f"    INVALID: {reason}", flush=True)
     return {"target": label, "status": "invalid", "phase": phase, "invalid_reason": reason}
+
+
+# A Maven execution's name has spaces (`core surefire:test (default-test)`); explain's
+# `<name> would run everything: declined, <kind>: ` is no decline line and is not matched.
+DECLINE_LINE = re.compile(r"^\[yoriwake\] (.+?[^:]) declined, ([a-z0-9-]+): ")
+
+
+def declines(log_path):
+    """What the plugin declined in a build, from its console: `{name: kind}` for each
+    `[yoriwake] <name> declined, <kind>: ` line (a Maven execution, a Gradle project or task), and
+    `{"*": "maven-version"}` when it declined the whole Maven build. Empty when it declined nothing
+    or the log cannot be read."""
+    found = {}
+    for line in maven_build.plugin_lines(log_path):
+        if line.startswith(f"[yoriwake] {maven_build.MAVEN_VERSION_TOKEN}: "):
+            found["*"] = maven_build.MAVEN_VERSION_TOKEN
+            continue
+        matched = DECLINE_LINE.match(line)
+        if matched:
+            found.setdefault(matched.group(1), matched.group(2))
+    return found
 
 
 def read_decision_record(map_dir, since):

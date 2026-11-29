@@ -287,6 +287,7 @@ class MapProvenanceFunctionalTest : FunctionalTestSupport() {
 
         listOf(emptyList(), listOf("-Pyoriwake.trustedMaps=${list.absolutePath}")).forEach { extra ->
             val output = runner(dir, "yoriwakeExplainTest", *extra.toTypedArray()).build().output
+            assertContains(output, "[yoriwake] :test declined, jacoco-disabled: ")
             assertContains(output, "Nothing is captured or selected for this task")
         }
     }

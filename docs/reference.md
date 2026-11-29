@@ -921,7 +921,8 @@ reads a multiplatform module by that directory layout, not through the Kotlin pl
   `Test` tasks and always run in full.
 
 On any other project with test tasks it declines by name. Nothing is captured or selected there,
-every run is a full run, and `yoriwakeAudit<Task>` reports one of these as a blocker:
+every run is a full run, the console says `[yoriwake] <project> declined, <token>: ...`, as every
+Gradle decline line does, and `yoriwakeAudit<Task>` reports one of these as a blocker:
 
 | Token | Meaning |
 |---|---|

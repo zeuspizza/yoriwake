@@ -274,7 +274,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
             configured[test.name] = Configured(mapDir, scope, scopeOutcome, decode = null)
             test.doFirst {
                 test.logger.lifecycle(
-                    "[yoriwake] ${test.path}: ${scopeOutcome.detail}. Nothing is captured or selected " +
+                    "[yoriwake] ${test.path} declined, ${scopeOutcome.kind.token}: ${scopeOutcome.detail}. " +
+                        "Nothing is captured or selected " +
                         "for this task and every run of it is a full run. This is a limitation of " +
                         "the plugin, not a problem with your build. The only trace it leaves is " +
                         "on your jacoco settings: classes with no code-source location are " +

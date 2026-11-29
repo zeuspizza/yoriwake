@@ -128,7 +128,8 @@ public abstract class YoriwakePlugin : Plugin<Project> {
 
     private fun declareOldGradleDecline(project: Project, running: String) {
         project.logger.warn(
-            "[yoriwake] ${project.path}: Gradle $running is older than $MINIMUM_GRADLE, the oldest " +
+            "[yoriwake] ${project.path} declined, ${ScopeOutcome.NotApplied.Kind.GRADLE_TOO_OLD.token}: " +
+                "Gradle $running is older than $MINIMUM_GRADLE, the oldest " +
                 "Gradle this plugin supports, and predictive test selection cannot run on it. " +
                 "Nothing is captured or selected, every run is a full run, and your build is " +
                 "otherwise untouched. `yoriwakeAudit<Task>` reports this as `gradle-too-old`."
@@ -170,7 +171,8 @@ public abstract class YoriwakePlugin : Plugin<Project> {
     private fun declareIsolatedProjectsDecline(project: Project) {
         // Warn: a plugin declining over a build feature should be visible by default.
         project.logger.warn(
-            "[yoriwake] ${project.path}: Isolated Projects is enabled, and predictive test selection " +
+            "[yoriwake] ${project.path} declined, ${ScopeOutcome.NotApplied.Kind.ISOLATED_PROJECTS.token}: " +
+                "Isolated Projects is enabled, and predictive test selection " +
                 "cannot run under it. Every way this plugin has of seeing the whole build -- the " +
                 "instrumentation scope, the module directory maps -- is a cross-project read that " +
                 "Isolated Projects forbids, and reading them per project instead gives a scope " +
@@ -234,7 +236,7 @@ public abstract class YoriwakePlugin : Plugin<Project> {
             return
         }
         val refusal = hostPluginRefusal(project)
-        project.logger.warn("[yoriwake] ${project.path}: ${refusal.detail}")
+        project.logger.warn("[yoriwake] ${project.path} declined, ${refusal.kind.token}: ${refusal.detail}")
         tests.forEach { name ->
             AuditTask.register(project, name, settings, { test ->
                 Triple(MapLocation.forTask(project.cacheDir(), test.path), refusal, null)

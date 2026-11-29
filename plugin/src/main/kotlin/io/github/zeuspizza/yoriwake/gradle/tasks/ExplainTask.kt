@@ -250,6 +250,10 @@ internal abstract class ExplainTask : DefaultTask() {
     @get:Internal("the decline's sentence, printed as is")
     var declined: String? = null
 
+    /** The decline's kind token, printed beside [declined]. */
+    @get:Internal("the decline's token, printed as is")
+    var declinedKind: String? = null
+
     /** Why the scheduled full run is due, as the run decides it; null with no limit set. */
     private fun scheduled(): String? {
         val builds = fullRunEveryBuilds.orNull
@@ -263,7 +267,8 @@ internal abstract class ExplainTask : DefaultTask() {
         val taskPath = taskPath.get()
         declined?.let { detail ->
             logger.lifecycle(
-                "[yoriwake] $taskPath: $detail. Nothing is captured or selected for this task, so " +
+                "[yoriwake] $taskPath declined, $declinedKind: $detail. Nothing is captured or selected " +
+                    "for this task, so " +
                     "there is no selection to explain."
             )
             return
@@ -643,6 +648,7 @@ internal abstract class ExplainTask : DefaultTask() {
                 })
                 if (scope is ScopeOutcome.NotApplied) {
                     task.declined = scope.detail
+                    task.declinedKind = scope.kind.token
                     return@register
                 }
                 task.explicitBase.set(settings.base)

@@ -18,6 +18,7 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 ### Changed
 
 - Contributors: sweep and history runs name every arm that measured nothing, with its cause, and end red. Map: left alone.
+- Gradle: a declined task's or project's console line names its kind (`declined, <kind>:`), as Maven's does. Map: left alone.
 
 ## [0.7.0] - 2026-11-29
 
