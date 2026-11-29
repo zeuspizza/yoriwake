@@ -93,7 +93,8 @@ class ReviewedChildrenTest {
                 super.loadClass(name, resolve)
             } else {
                 val internal = name.replace('.', '/')
-                val bytes = alter(classes.getResourceAsStream("$internal.class")!!.readBytes())
+                // Closed, or Windows cannot delete the temporary directory it was read from.
+                val bytes = alter(classes.getResourceAsStream("$internal.class")!!.use { it.readBytes() })
                 defineClass(name, bytes, 0, bytes.size)
                     .also { observer.transform(this, internal, null, it.protectionDomain, bytes) }
             }
