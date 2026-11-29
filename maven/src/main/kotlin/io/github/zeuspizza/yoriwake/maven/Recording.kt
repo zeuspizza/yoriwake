@@ -541,7 +541,7 @@ internal class Recording(
     }
 
     /** Whether this run's test JVMs list the classes they load; see [loaded]. */
-    private fun recordsLoaded(project: MavenProject): Boolean = loaded.getValue(project.id)
+    private fun recordsLoaded(project: MavenProject): Boolean = loaded[project.id] ?: true
 
     /**
      * Why this run's loaded-class union may not speak for the whole execution, or null when it may:

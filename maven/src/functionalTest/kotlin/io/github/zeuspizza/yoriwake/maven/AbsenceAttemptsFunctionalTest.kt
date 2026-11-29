@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -89,10 +90,10 @@ class AbsenceAttemptsFunctionalTest {
     }
 
     @Test
-    fun `a test that exits its JVM drops the union`(@TempDir dir: File) {
+    fun `a test that exits its JVM keeps the union of the capture before it`(@TempDir dir: File) {
         val project = committed(dir)
         capture(project).succeeded()
-        assertNotNull(union(project))
+        val before = assertNotNull(union(project))
         File(project, "lib/src/test/java/dev/demo/lib/ZExitTest.java").writeText(
             "package dev.demo.lib;\nclass ZExitTest {\n    @org.junit.jupiter.api.Test void exits() { System.exit(0); }\n}\n"
         )
@@ -101,8 +102,9 @@ class AbsenceAttemptsFunctionalTest {
 
         val output = capture(project).output
 
-        assertNull(union(project))
-        assertContains(output, "[yoriwake] lib surefire:test (default-test) keeps no loaded-class union: ")
+        // The JVM that exited never listed what it loaded; the earlier union still holds.
+        assertContains(output, "did not finish, so this run's coverage was not kept and the map is as it was")
+        assertEquals(before, union(project))
     }
 
     @Test
