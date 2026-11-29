@@ -10,6 +10,7 @@ Run: `python scripts/test_prove_guards.py`
 
 import argparse
 import contextlib
+import fnmatch
 import io
 import json
 import math
@@ -141,6 +142,28 @@ def case_a_class_suite_guard_without_a_class_is_selected_by_any_of_its_tests():
               suite=pg.functional_suite, expect="no functional test is named like this")
     return 0 if pg.why_affected(m, {f"{FUNCTIONAL_DIR}SelectionFunctionalTest.kt"}, unchanged(m)) else \
         fail("an edit to a functional class did not select a guard that runs the whole suite")
+
+
+def case_no_functional_or_maven_class_is_read_by_another_source():
+    """An edit to another class leaves a class suite's guard unselected, which holds only while no
+    source of the suite uses a test class's own declarations: a helper moved into one would reach
+    every class unproved on the pull request."""
+    import glob
+    import re
+    failures = 0
+    root = pg.yoriwake_checkout.root()
+    for sources in (pg.FUNCTIONAL_SOURCES, pg.MAVEN_SOURCES):
+        files = glob.glob(os.path.join(root, sources, "**", "*.kt"), recursive=True)
+        classes = {os.path.basename(f)[:-len(".kt")] for f in files
+                   if fnmatch.fnmatchcase(os.path.basename(f), pg.FUNCTIONAL_FILTER + ".kt")}
+        for path in files:
+            own = os.path.basename(path)[:-len(".kt")]
+            with open(path, encoding="utf-8") as handle:
+                code = [line for line in handle if not line.lstrip().startswith(("*", "//", "/*"))]
+            for name in sorted(classes - {own}):
+                if any(re.search(rf"\b{name}\b", line) for line in code):
+                    failures += fail(f"{os.path.relpath(path, root)} uses {name}")
+    return failures
 
 
 def case_every_suite_names_the_tests_it_runs():
@@ -1711,6 +1734,7 @@ CASES = (case_every_case_in_this_file_is_registered,
          case_an_unrelated_change_selects_nothing,
          case_a_class_suite_guard_is_selected_by_its_own_class_and_shared_files_only,
          case_a_class_suite_guard_without_a_class_is_selected_by_any_of_its_tests,
+         case_no_functional_or_maven_class_is_read_by_another_source,
          case_an_edited_suite_runner_selects_its_guards,
          case_every_suite_names_the_tests_it_runs,
          case_a_suite_that_merely_crashed_proves_no_guard,

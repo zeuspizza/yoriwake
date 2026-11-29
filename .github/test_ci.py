@@ -2512,6 +2512,26 @@ def case_a_change_no_suite_reads_narrows_the_pull_requests_guards():
                              f"was taken for {'code' if same else 'the catalog'}:\n{edited}")
     if ci.catalog_only("no-such-base", "no-such-head"):
         problems += fail("catalog_only on refs git cannot read did not keep the harness machinery")
+    # Read from git at the merge base and the head: a catalog edit narrows, a code edit does not.
+    import tempfile
+    with tempfile.TemporaryDirectory() as repo:
+        def commit(text):
+            os.makedirs(os.path.join(repo, "scripts"), exist_ok=True)
+            with open(os.path.join(repo, ci.GUARD_HARNESS), "w", encoding="utf-8") as handle:
+                handle.write(text)
+            subprocess.run(["git", "add", "-A"], cwd=repo, check=True, capture_output=True)
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"],
+                           cwd=repo, check=True, capture_output=True)
+            return subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True,
+                                  capture_output=True, text=True).stdout.strip()
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True, capture_output=True)
+        base = commit(harness)
+        catalog = commit(harness.replace("('g', TARGET, 'x', 'y')", "('g', TARGET, 'x', 'y'), ('i', TARGET, 'r', 's')"))
+        code = commit(harness.replace("return guard", "return None"))
+        if not ci.catalog_only(base, catalog, cwd=repo):
+            problems += fail("catalog_only took an edit to the catalog alone for code")
+        if ci.catalog_only(base, code, cwd=repo):
+            problems += fail("catalog_only took an edit to the harness's code for the catalog")
     # A module the harness imports from the repository is machinery too, or a change to it would
     # narrow its own proof to nothing.
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
