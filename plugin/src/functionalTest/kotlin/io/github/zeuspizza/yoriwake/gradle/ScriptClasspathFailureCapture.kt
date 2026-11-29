@@ -51,10 +51,12 @@ class ScriptClasspathFailureCapture : TestExecutionExceptionHandler {
         val name = test.replace(Regex("[^A-Za-z0-9]+"), "-").take(80)
         directory.mkdirs()
         val home = FunctionalGradle.testKitDir()
-        val daemons = File(home, "test-kit-daemon").walkTopDown()
+        // A daemon's log outlives it, and its PID can come back as another process (Windows reuses
+        // them quickly): jcmd cannot attach to one that is not a JVM.
+        val (daemons, skipped) = File(home, "test-kit-daemon").walkTopDown()
             .mapNotNull { DAEMON_LOG.matchEntire(it.name)?.groupValues?.get(1)?.toLongOrNull() }
-            .filter { ProcessHandle.of(it).isPresent }
-            .toList()
+            .distinct()
+            .partition { pid -> ProcessHandle.of(pid).map(::isJava).orElse(false) }
 
         // First, while the exception that started it is still in each daemon's recording.
         val bin = File(System.getProperty("java.home"), "bin")
@@ -95,6 +97,10 @@ class ScriptClasspathFailureCapture : TestExecutionExceptionHandler {
         report.appendLine("test: $test")
         report.appendLine("the rerun failed the same way: ${SIGNATURE in output}")
         report.appendLine("live daemons before the rerun: $daemons")
+        skipped.forEach { pid ->
+            val command = ProcessHandle.of(pid).flatMap { it.info().command() }
+            report.appendLine("skipped pid $pid: ${command.map { "not a Java process ($it)" }.orElse("gone, or its command is unreadable")}")
+        }
         val failedAgainIn = DAEMON_PID.findAll(output).map { it.groupValues[1] }.distinct().toList()
         failedAgainIn.forEach { pid -> report.appendLine("rerun in daemon $pid") }
         // While the broken state is proven live, what the compiler holds in memory: once per run, and
@@ -131,6 +137,12 @@ class ScriptClasspathFailureCapture : TestExecutionExceptionHandler {
             }
         File(directory, "$name-daemon.txt").writeText(report.toString())
     }
+
+    /** Whether [process] runs a `java` executable, the only kind jcmd can attach to. */
+    internal fun isJava(process: ProcessHandle): Boolean = process.info().command()
+        // Windows returns the path's case as stored.
+        .map { File(it).name.lowercase() in setOf("java", "java.exe") }
+        .orElse(false)
 
     /** One of the JDK's own tools, its output and errors together, given a minute at most. */
     private fun run(bin: File, tool: String, vararg arguments: String): String = runCatching {
