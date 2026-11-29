@@ -5,6 +5,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.ENVIRONMENT_FIN
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.ENV_READS_FILE
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.ENV_READ_WHOLE
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.POSITIONS_FILE
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.PROPERTY_READS_FILE
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.agent.select.Glob
 import java.io.File
@@ -221,6 +222,22 @@ internal object EnvironmentFingerprint {
                 null
             },
         )
+    }
+
+    /**
+     * The system properties the map's tests read, by name, `*` for the whole table; or null when
+     * they were not recorded: the map has no record, or one of its JVMs has no row. Never "no reads"
+     * for a map that cannot show it.
+     */
+    fun propertyReads(mapDir: File): Set<String>? {
+        val rows = runCatching { File(mapDir, PROPERTY_READS_FILE).takeIf(File::isFile)?.readLines() }.getOrNull()
+            ?: return null
+        val jvms = runCatching { File(mapDir, POSITIONS_FILE).readLines() }.getOrNull()
+            ?.filter(String::isNotBlank)?.mapTo(HashSet()) { Tsv.split(it).first() }
+        if (jvms.isNullOrEmpty()) return null
+        val byJvm = rows.filter(String::isNotBlank).map(Tsv::split).associate { it.first() to it.drop(1) }
+        if (!byJvm.keys.containsAll(jvms)) return null
+        return byJvm.filterKeys { it in jvms }.values.flatten().toSortedSet()
     }
 
     /** Writes [view]'s fingerprint for the decode to fold in, creating the map's salt if it has none. */

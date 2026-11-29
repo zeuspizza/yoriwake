@@ -322,6 +322,7 @@ class TestTaskWiringCharacterizationTest {
               -file .gradle/yoriwake/test-7f007aca/raw/worker-<n>/index.tsv
               -file .gradle/yoriwake/test-7f007aca/raw/worker-<n>/overhead.txt
               -file .gradle/yoriwake/test-7f007aca/raw/worker-<n>/plan-complete
+              -file .gradle/yoriwake/test-7f007aca/raw/worker-<n>/property-reads.tsv
               -file .gradle/yoriwake/test-7f007aca/raw/worker-<n>/raw-schema-version
               -file .gradle/yoriwake/test-7f007aca/raw/worker-<n>/touches.tsv
             #17 Execute doFirst {} action

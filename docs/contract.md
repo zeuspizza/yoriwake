@@ -136,6 +136,7 @@ is written as it is.
 | `TOUCHES_FILE` | `touches.tsv` | `sequence \t kind \t value`: what the JVM loaded or read for the first time before the record with that sequence was taken. Ends with `#complete` when observation ended normally |
 | `OVERHEAD_FILE` | `overhead.txt` | One line: what capture cost this JVM, and as `jvmMs=` how long the JVM had run, its start included |
 | `ENV_READS_FILE` | `env-reads.tsv` | The environment variables the JVM read, one name per line, escaped as a field; never a value. Written when every read was observed. The decode writes the union of a capture's workers beside the map under the same name, only when every worker wrote one; `yoriwakeExplain<Task>` reads it and nothing selects by it |
+| `PROPERTY_READS_FILE` | `property-reads.tsv` | The system properties the JVM's tests read through `System.getProperty`, `System.getProperties` (as `*`), `Integer.getInteger`, `Long.getLong` or `Boolean.getBoolean`, one name per line, escaped as a field; never a value. A read the JDK makes for itself is left out. Written when every read was observed. The decode keeps `jvm \t name \t name …` beside the map under the same name, one row per JVM, the rows of the JVMs a partial capture keeps included; a JVM of the map without a row was not recorded. Nothing selects by it |
 | `RAW_SCHEMA_VERSION_FILE` | `raw-schema-version` | The raw version, one integer. Written before the first record |
 | `PARALLEL_UNCONFIRMED_FILE` | `parallel-unconfirmed` | Why the worker captured nothing: its tests may run concurrently. Any one leaves the map as it was |
 | `PLAN_COMPLETE_FILE` | `plan-complete` | Empty. Written only when the worker's whole run ended normally |
@@ -183,6 +184,7 @@ number in `index.tsv`. A touch between two records counts toward the later one.
 | `TOUCHES_COMPLETE` | `#complete` | The last line of a complete `touches.tsv` |
 | `FIRST_TOUCH_ANY` | `*` | As a first-touch class: every class. Written for a JVM whose touches are missing, incomplete or unreadable, and never read as "none" |
 | `ENV_READ_WHOLE` | `*` | As a line of `env-reads.tsv`: a test read the whole environment |
+| `PROPERTY_READ_WHOLE` | `*` | As a name in `property-reads.tsv`: a test read the whole property table |
 
 The kinds of `resource-touch.tsv`:
 

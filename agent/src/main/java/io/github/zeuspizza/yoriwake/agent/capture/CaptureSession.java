@@ -69,6 +69,11 @@ public final class CaptureSession implements TestEvents {
         default java.util.Set<String> environmentReads() {
             return null;
         }
+
+        /** The system properties read by name, or null when the reads were not observed. */
+        default java.util.Set<String> propertyReads() {
+            return null;
+        }
     }
 
     private final JacocoAgent agent;
@@ -370,6 +375,14 @@ public final class CaptureSession implements TestEvents {
         } catch (Throwable t) {
             // Not a capture failure: only the explain output's list of variables read is lost, and
             // nothing selects by it.
+        }
+        try {
+            java.util.Set<String> properties = touches.propertyReads();
+            if (properties != null) {
+                writer.writePropertyReads(properties);
+            }
+        } catch (Throwable t) {
+            // Not a capture failure either: the JVM then has no row, which reads as not recorded.
         }
         // Flushed inside the metered window, since the flush is where the record I/O happens.
         long flushStartedAt = System.nanoTime();
