@@ -12,13 +12,28 @@ import java.io.File
  * declaration can be found.
  *
  * A build also gets [DEFAULTS], unless it turns them off: documentation and CI
- * configuration, which no build reads as a rule. A default entry is held to more than a user's,
+ * configuration, which no build reads as a rule, and the directory of another build this one
+ * neither includes nor builds ([NESTED_BUILD]). A default entry is held to more than a user's,
  * since nobody vouched for it: see [gated].
  */
 internal object PathIgnore {
 
     /** Matched after the build's own entries. `docs/` is the top-level directory only. */
-    val DEFAULTS = listOf(".github/", "docs/", "**/README*", "**/*.md")
+    val DEFAULTS = listOf(".github/", "docs/", "**/README*", "**/*.md", "**/*.adoc", "**/RELEASE-NOTES*", "**/RELEASE_NOTES*")
+
+    /**
+     * The default entry for a path inside another build: a directory below the root with its own
+     * settings file (on Maven, its own `pom.xml`) that this build neither includes nor builds
+     * ([nestedBuildRoot]). Matched by directory, not by a pattern, after the build's own entries.
+     */
+    const val NESTED_BUILD = "nested-build"
+
+    /**
+     * The default entries for documentation, which a module's `src` directory keeps only where
+     * the directory below it is a source set of that module or the module's source sets are not
+     * all known ([Declaration.sourceSetNames]).
+     */
+    private val DOCUMENTATION = setOf("**/*.md", "**/*.adoc")
 
     /** How a default entry is spelled where an entry is written as text: the console and the change set. */
     private const val DEFAULT_PREFIX = "default:"
@@ -40,8 +55,18 @@ internal object PathIgnore {
         /** Under a source set's directory, or under any `src` directory. */
         SOURCE_SET("source-set"),
 
-        /** A compiled class of the task holds the path or its file name. */
+        /**
+         * A compiled class of the task holds the path or its file name; for a path inside another
+         * build, the nested build's directory or its name.
+         */
         NAMED_IN_CLASSES("named-in-classes"),
+
+        /**
+         * Inside another build whose directory the test task hands its test JVM (a JVM argument, a
+         * system property, an environment value, its working directory), or the task's handed
+         * paths could not be read: a test may run that build in a process of its own.
+         */
+        HANDED_TO_TESTS("handed-to-tests"),
 
         /** A default entry, and the map cannot show that no test JVM read the path. */
         NO_READ_EVIDENCE("no-read-evidence"),
@@ -65,8 +90,11 @@ internal object PathIgnore {
         NO_READ_EVIDENCE("no-read-evidence"),
     }
 
-    /** [default] when [entry] is one of [DEFAULTS] rather than the build's own. */
-    data class Ignored(val path: String, val entry: String, val default: Boolean = false) {
+    /**
+     * [default] when [entry] is one of [DEFAULTS] rather than the build's own; [nestedRoot] the
+     * other build's directory when [entry] is [NESTED_BUILD].
+     */
+    data class Ignored(val path: String, val entry: String, val default: Boolean = false, val nestedRoot: String? = null) {
         /** [entry] as text names it: `default:docs/` for a default. */
         val label: String get() = labelOf(entry, default)
     }
@@ -90,7 +118,8 @@ internal object PathIgnore {
      * [sourceDirs] and [buildLogicDirs] are root-relative; [outsideRoot] holds the changed paths git
      * reported outside the Gradle root. [defaults] are tried after [entries]. [maven] adds Maven's
      * build files to Gradle's, with [moduleDirs] the reactor's module directories, root-relative: a
-     * `pom.xml` in any other directory below the root is another build's.
+     * `pom.xml` in any other directory below the root is another build's. On Gradle, [moduleDirs]
+     * are the projects' directories.
      */
     class Declaration(
         val entries: List<String>,
@@ -103,9 +132,28 @@ internal object PathIgnore {
         val moduleDirs: List<String> = emptyList(),
         /** Files a resource directory that is a whole module's directory takes in, kept as [Protection.SOURCE_SET]. */
         val sourceFiles: Set<String> = emptySet(),
+        /**
+         * The root-relative directories an `includeBuild` names in any settings file of this build or
+         * the builds it includes, beside [buildLogicDirs]; null turns [NESTED_BUILD] off: the defaults
+         * are off, or a settings file includes a build this could not read.
+         */
+        val includedBuildDirs: List<String>? = null,
+        /**
+         * Module directory to the names of its source sets, for each Gradle module that reports all
+         * of them (no Android or Kotlin Multiplatform plugin). A module it leaves out keeps any `src`
+         * directory protected from a documentation default.
+         */
+        val sourceSetNames: Map<String, Set<String>> = emptyMap(),
     ) : java.io.Serializable {
         /** Whether [path] matches an entry or a default. */
-        fun matches(path: String): Boolean = (entries + defaults).any { PathIgnore.matches(it, path) }
+        fun matches(path: String): Boolean =
+            (entries + defaults).any { PathIgnore.matches(it, path) } || nestedBuildRoot(path, this) != null
+
+        /** This declaration with [outside] as [outsideRoot]. */
+        fun withOutsideRoot(outside: Set<String>) = Declaration(
+            entries, rootDir, sourceDirs, buildLogicDirs, outside, defaults, maven, moduleDirs, sourceFiles,
+            includedBuildDirs, sourceSetNames,
+        )
     }
 
     /**
@@ -165,20 +213,59 @@ internal object PathIgnore {
     /**
      * Takes every path an entry matches out of [paths], unless it is protected. [namedInClasses]
      * answers which candidates a compiled class of the task names; null or a throw keeps them all.
+     * [handed] answers the paths the test task hands its test JVM, which keep another build's
+     * directory they lie in or above; null or a throw keeps every path inside another build.
      */
     fun apply(
         paths: List<String>,
         declaration: Declaration?,
         namedInClasses: (Collection<String>) -> Set<String>?,
+    ): Applied = apply(paths, declaration, { null }, namedInClasses)
+
+    /** As [apply], with [handed] the paths the test task hands its test JVM. */
+    fun apply(
+        paths: List<String>,
+        declaration: Declaration?,
+        handed: () -> Collection<File>?,
+        namedInClasses: (Collection<String>) -> Set<String>?,
     ): Applied {
-        if (declaration == null || (declaration.entries.isEmpty() && declaration.defaults.isEmpty())) return Applied.none(paths)
+        if (declaration == null ||
+            (declaration.entries.isEmpty() && declaration.defaults.isEmpty() && declaration.includedBuildDirs == null)
+        ) {
+            return Applied.none(paths)
+        }
+        val nestedRoots = mutableMapOf<String, String>()
         val matched = paths.distinct().mapNotNull { path ->
             declaration.entries.firstOrNull { matches(it, path) }?.let { path to (it to false) }
+                ?: nestedBuildRoot(path, declaration)?.let { root -> nestedRoots[path] = root; path to (NESTED_BUILD to true) }
                 ?: declaration.defaults.firstOrNull { matches(it, path) }?.let { path to (it to true) }
         }.toMap()
         if (matched.isEmpty()) return Applied.none(paths)
         val protectedBy = mutableMapOf<String, Protection>()
-        matched.forEach { (path, entry) -> protection(path, declaration, entry.second)?.let { protectedBy[path] = it } }
+        matched.forEach { (path, entry) ->
+            val why = if (path in nestedRoots) null else protection(path, declaration, entry.second, entry.first)
+            why?.let { protectedBy[path] = it }
+        }
+        if (nestedRoots.isNotEmpty()) {
+            // A test that runs the other build (TestKit, an invoker) does it in a process whose reads
+            // the map does not hold; it finds the build by naming its directory.
+            val roots = nestedRoots.values.toSet()
+            // A directory above the root names it too, as a test that walks `samples/` finds the build there.
+            val ancestors = roots.associateWith { root ->
+                generateSequence(root) { it.substringBeforeLast('/', "").ifEmpty { null } }.toList()
+            }
+            val candidates = ancestors.values.flatten().toSet()
+            val namedNames = runCatching { namedInClasses(candidates) }.getOrNull() ?: candidates
+            val named = roots.filter { root -> ancestors.getValue(root).any { it in namedNames } }.toSet()
+            val handedPaths = runCatching { handed() }.getOrNull()
+            val handedRoots = if (handedPaths == null) roots else roots.filter { handsOver(handedPaths, declaration.rootDir, it) }.toSet()
+            nestedRoots.forEach { (path, root) ->
+                when (root) {
+                    in named -> protectedBy[path] = Protection.NAMED_IN_CLASSES
+                    in handedRoots -> protectedBy[path] = Protection.HANDED_TO_TESTS
+                }
+            }
+        }
         val candidates = matched.keys - protectedBy.keys
         if (candidates.isNotEmpty()) {
             // A file a test names can be read without the read being seen: handed to a process,
@@ -189,7 +276,7 @@ internal object PathIgnore {
         val ignored = matched.filterKeys { it !in protectedBy }
         return Applied(
             paths.filterNot { it in ignored },
-            ignored.map { (path, entry) -> Ignored(path, entry.first, entry.second) }.sortedBy { it.path },
+            ignored.map { (path, entry) -> Ignored(path, entry.first, entry.second, nestedRoots[path]) }.sortedBy { it.path },
             protectedBy.map { (path, why) -> matched.getValue(path).let { Kept(path, it.first, why, it.second) } }.sortedBy { it.path },
         )
     }
@@ -260,10 +347,66 @@ internal object PathIgnore {
     }
 
     /**
-     * What keeps [path] in the change set whatever matched it, or null when nothing does; [default]
-     * when a default entry matched it rather than the build's own.
+     * Whether any of [handed] lies at or below [nestedRoot], or above it strictly below [rootDir],
+     * as [io.github.zeuspizza.yoriwake.gradle.facts.modulesHolding] reads a handed path.
      */
-    fun protection(path: String, declaration: Declaration, default: Boolean = true): Protection? {
+    private fun handsOver(handed: Collection<File>, rootDir: File, nestedRoot: String): Boolean {
+        val root = rootDir.absoluteFile.toPath().normalize()
+        val dir = root.resolve(nestedRoot).normalize()
+        return handed.any { file ->
+            val path = runCatching { file.absoluteFile.toPath().normalize() }.getOrNull() ?: return true
+            path.startsWith(dir) || (dir.startsWith(path) && path.startsWith(root) && path != root)
+        }
+    }
+
+    /**
+     * The directory of the other build [path] lies in, or null when it lies in none, or in one this
+     * build may include or build: the shallowest directory above [path] that holds a settings file
+     * (on Maven, a `pom.xml` of no reactor module), when it lies under no `src` and no `buildSrc`,
+     * no project or module directory but the root's lies at, above or below it, no included build
+     * or reported source directory either, and no `includeBuild` names it. Null for every path when
+     * [Declaration.includedBuildDirs] is.
+     */
+    fun nestedBuildRoot(path: String, declaration: Declaration): String? {
+        val included = declaration.includedBuildDirs ?: return null
+        if (path in declaration.outsideRoot || path.startsWith("\"")) return null
+        val directories = path.split('/').dropLast(1)
+        for (depth in directories.indices) {
+            val segments = directories.subList(0, depth + 1)
+            val dir = segments.joinToString("/")
+            if (declaration.maven) {
+                if (dir in declaration.moduleDirs || !File(declaration.rootDir, "$dir/pom.xml").isFile) continue
+            } else if (SETTINGS_FILES.none { File(declaration.rootDir, "$dir/$it").isFile }) {
+                continue
+            }
+            if ("src" in segments || "buildSrc" in segments) return null
+            fun related(other: String) = other == dir || other.startsWith("$dir/") || dir.startsWith("$other/")
+            if (declaration.moduleDirs.any { it.isNotEmpty() && related(it) }) return null
+            if ((included + declaration.buildLogicDirs + declaration.sourceDirs).any(::related)) return null
+            return dir
+        }
+        return null
+    }
+
+    /**
+     * The directories the `includeBuild` calls in a settings file's [text] name, as written; null when
+     * one names its build by anything but a plain string literal, which leaves it unknown. A call in
+     * a comment counts: one more build taken for included only keeps more.
+     */
+    fun includedBuilds(text: String): List<String>? {
+        val calls = Regex("""\bincludeBuild\b""").findAll(text).count()
+        val literals = INCLUDE_BUILD.findAll(text).map { it.groupValues[2] }.toList()
+        if (literals.size != calls || literals.any { '$' in it || '\\' in it }) return null
+        return literals
+    }
+
+    private val INCLUDE_BUILD = Regex("""\bincludeBuild\s*\(?\s*(["'])([^"'\n]*)\1""")
+
+    /**
+     * What keeps [path] in the change set whatever matched it, or null when nothing does; [default]
+     * when a default entry matched it rather than the build's own, [entry] the entry that did.
+     */
+    fun protection(path: String, declaration: Declaration, default: Boolean = true, entry: String? = null): Protection? {
         val segments = path.split('/')
         val directories = segments.dropLast(1)
         return when {
@@ -279,9 +422,23 @@ internal object PathIgnore {
             // Android and multiplatform test resources, assets and generator inputs live under one
             // too. The build's own entry may name a file there no module declares as a root, such
             // as the changes plugin's `src/changes/changes.xml`.
-            (default && "src" in directories) || declaration.sourceDirs.any { path.startsWith("$it/") } -> Protection.SOURCE_SET
+            // In a Gradle module that reports all its source sets, `src/<name>/` with no source set of
+            // that name is no source tree (`src/docs/asciidoc`), so documentation there may go.
+            (default && srcProtects(directories, declaration, entry)) || declaration.sourceDirs.any { path.startsWith("$it/") } -> Protection.SOURCE_SET
             path in declaration.sourceFiles -> Protection.SOURCE_SET
             else -> null
+        }
+    }
+
+    private fun srcProtects(directories: List<String>, declaration: Declaration, entry: String?): Boolean {
+        if ("src" !in directories) return false
+        if (declaration.maven || entry !in DOCUMENTATION) return true
+        return directories.indices.filter { directories[it] == "src" }.any { src ->
+            val above = directories.subList(0, src).joinToString("/")
+            val owner = declaration.moduleDirs.filter { it.isEmpty() || above == it || above.startsWith("$it/") }.maxByOrNull { it.length }
+            val names = owner?.let { declaration.sourceSetNames[it] }
+            val below = directories.getOrNull(src + 1)
+            names == null || below == null || below in names
         }
     }
 

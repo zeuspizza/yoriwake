@@ -48,6 +48,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.RuntimeNormalization
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import io.github.zeuspizza.yoriwake.gradle.wiring.TestPatterns
 import io.github.zeuspizza.yoriwake.gradle.wiring.buildLogicDirs
+import io.github.zeuspizza.yoriwake.gradle.wiring.includedBuildDirs
 import io.github.zeuspizza.yoriwake.gradle.wiring.checkEnvironment
 import io.github.zeuspizza.yoriwake.gradle.wiring.environmentRefusal
 import io.github.zeuspizza.yoriwake.gradle.wiring.environmentView
@@ -167,6 +168,15 @@ internal abstract class ExplainTask : DefaultTask() {
 
     @get:Internal("only names where build logic lies; the task is untracked")
     var buildLogicDirs: List<String> = emptyList()
+
+    @get:Internal("only names where other builds lie; the task is untracked")
+    var includedBuildDirs: List<String>? = null
+
+    @get:Internal("only names where source trees lie; the task is untracked")
+    var moduleDirs: List<String> = emptyList()
+
+    @get:Internal("only names where source trees lie; the task is untracked")
+    var sourceSetNames: Map<String, Set<String>> = emptyMap()
 
     /** The build's `fullRunEveryBuilds`; unset when it has none. */
     @get:Input
@@ -601,9 +611,15 @@ internal abstract class ExplainTask : DefaultTask() {
      */
     private fun ignoreDeclaration(paths: List<String>, outsideRoot: () -> Set<String>): PathIgnore.Declaration? {
         val entries = pathIgnore.getOrElse(emptyList())
-        val defaults = if (pathIgnoreDefaults.getOrElse(true)) PathIgnore.DEFAULTS else emptyList()
-        if (paths.none { path -> (entries + defaults).any { PathIgnore.matches(it, path) } }) return null
-        return PathIgnore.Declaration(entries, rootDir, sourceDirs, buildLogicDirs, outsideRoot(), defaults)
+        val defaults = pathIgnoreDefaults.getOrElse(true)
+        val probe = PathIgnore.Declaration(
+            entries, rootDir, sourceDirs, buildLogicDirs, emptySet(), if (defaults) PathIgnore.DEFAULTS else emptyList(),
+            moduleDirs = moduleDirs,
+            includedBuildDirs = includedBuildDirs.takeIf { defaults },
+            sourceSetNames = sourceSetNames,
+        )
+        if (paths.none(probe::matches)) return null
+        return probe.withOutsideRoot(outsideRoot())
     }
 
     internal companion object {
@@ -668,6 +684,11 @@ internal abstract class ExplainTask : DefaultTask() {
                 task.testInputs = test.inputs.files
                 task.testOwned = test.classpath + test.testClassesDirs
                 task.buildLogicDirs = buildLogicDirs(project)
+                if (pathIgnoreDefaults) task.includedBuildDirs = includedBuildDirs(project)
+                projectFacts(project, BuildMemo.of(project)).let { facts ->
+                    task.moduleDirs = facts.moduleDirs.keys.toList()
+                    task.sourceSetNames = facts.sourceSetNames
+                }
                 schedule.builds?.let(task.fullRunEveryBuilds::set)
                 schedule.days?.let(task.fullRunEveryDays::set)
                 task.environment = environment

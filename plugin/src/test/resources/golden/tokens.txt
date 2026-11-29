@@ -91,6 +91,7 @@ path-ignore-evidence	not-read
 path-ignore-evidence	read
 path-ignore-protection	build-file
 path-ignore-protection	git-quoted
+path-ignore-protection	handed-to-tests
 path-ignore-protection	named-in-classes
 path-ignore-protection	no-read-evidence
 path-ignore-protection	outside-root

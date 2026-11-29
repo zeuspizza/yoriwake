@@ -110,6 +110,24 @@ class PathsNoTestReadsFunctionalTest {
     }
 
     @Test
+    fun `a change inside a build no reactor module holds, and to the release notes, runs nothing extra`(@TempDir dir: File) {
+        val standalone = "<project><modelVersion>4.0.0</modelVersion><groupId>x</groupId><artifactId>examples</artifactId><version>1</version></project>\n"
+        val project = captured(
+            dir, "", "examples/pom.xml" to standalone, "examples/infrastructure/shared.yaml" to "stack: one\n",
+            "RELEASE_NOTES.txt" to "1.0\n",
+        )
+        write(project, "examples/pom.xml", standalone.replace("<version>1</version>", "<version>2</version>"))
+        write(project, "examples/infrastructure/shared.yaml", "stack: two\n")
+        write(project, "RELEASE_NOTES.txt", "1.1\n")
+
+        val output = selecting(project)
+
+        assertEquals(emptySet(), ran(output), output)
+        assertContains(output, "pathIgnore left out 3 changed paths (1 by 'default:**/RELEASE_NOTES*', 2 by 'default:nested-build')")
+        assertContains(output, "examples holds a build of its own")
+    }
+
+    @Test
     fun `with the defaults turned off a change to documentation forces as before`(@TempDir dir: File) {
         val project = captured(dir, "<pathIgnoreDefaults>false</pathIgnoreDefaults>")
         write(project, "docs/guide.md", "# Guide, again\n")

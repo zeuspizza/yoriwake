@@ -35,6 +35,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.decideCapture
 import io.github.zeuspizza.yoriwake.gradle.capture.validCaptureStamp
 import io.github.zeuspizza.yoriwake.gradle.capture.widenToMapAge
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
+import io.github.zeuspizza.yoriwake.gradle.change.BuildFileReach
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFilesVerdict
@@ -780,17 +781,21 @@ internal fun pathIgnoreDeclaration(
     paths: List<String>,
     buildMemo: BuildMemo?,
 ): PathIgnore.Declaration? {
-    val defaultEntries = if (defaults) PathIgnore.DEFAULTS else emptyList()
-    if (paths.none { path -> (entries + defaultEntries).any { PathIgnore.matches(it, path) } }) return null
-    val outside = against.map { ChangeDetection.outsideRoot(project.providers, project.rootDir, it, buildMemo) }
-    return PathIgnore.Declaration(
+    val facts = projectFacts(project, buildMemo)
+    val probe = PathIgnore.Declaration(
         entries,
         project.rootDir,
         sourceDirs,
         buildLogicDirs(project),
-        if (null in outside) paths.toSet() else outside.flatMap { it.orEmpty() }.toSet(),
-        defaultEntries,
+        emptySet(),
+        if (defaults) PathIgnore.DEFAULTS else emptyList(),
+        moduleDirs = facts.moduleDirs.keys.toList(),
+        includedBuildDirs = if (defaults) includedBuildDirs(project) else null,
+        sourceSetNames = facts.sourceSetNames,
     )
+    if (paths.none(probe::matches)) return null
+    val outside = against.map { ChangeDetection.outsideRoot(project.providers, project.rootDir, it, buildMemo) }
+    return probe.withOutsideRoot(if (null in outside) paths.toSet() else outside.flatMap { it.orEmpty() }.toSet())
 }
 
 /**
@@ -805,6 +810,32 @@ internal fun extraTaskInputs(rootDir: File, inputs: Set<File>, owned: Set<File>)
         .filter { file -> file.startsWith(root) && ownedDirs.none { file.startsWith(it) } }
         .map { it.relativeTo(root).invariantSeparatorsPath }
         .sorted()
+}
+
+/**
+ * The root-relative directories an `includeBuild` names in the settings file of this build or of a
+ * build it includes, at any depth, `pluginManagement` blocks included: Gradle reports none of the
+ * latter to a project plugin. Null when a settings file names a build by anything but a literal.
+ */
+internal fun includedBuildDirs(project: Project): List<String>? {
+    val root = project.rootDir.absoluteFile.normalize()
+    val found = mutableSetOf<String>()
+    val queue = ArrayDeque(listOf(root) + buildLogicDirs(project).map { File(root, it) })
+    val seen = mutableSetOf<File>()
+    while (queue.isNotEmpty()) {
+        val build = queue.removeFirst().absoluteFile.normalize()
+        if (!seen.add(build)) continue
+        for (name in BuildFileReach.SETTINGS) {
+            val settings = File(build, name).takeIf(File::isFile) ?: continue
+            val named = runCatching { PathIgnore.includedBuilds(settings.readText()) }.getOrNull() ?: return null
+            named.forEach { written ->
+                val dir = File(written).let { if (it.isAbsolute) it else File(build, written) }.absoluteFile.normalize()
+                if (dir.startsWith(root) && dir != root) found += dir.relativeTo(root).invariantSeparatorsPath
+                queue += dir
+            }
+        }
+    }
+    return found.sorted()
 }
 
 /** The root-relative directories of the builds this one includes, which hold build logic. */

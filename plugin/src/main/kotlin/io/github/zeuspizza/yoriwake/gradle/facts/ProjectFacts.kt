@@ -24,6 +24,11 @@ internal class ProjectFacts(
     val allSourceDirs: List<File>,
     /** Gradle path to the project's build file, repository-relative, whether or not it exists. */
     val buildFiles: Map<String, String> = emptyMap(),
+    /**
+     * Module directory to its source sets' names, for each project whose source sets Gradle reports
+     * in full: one with a source set container and no Android or Kotlin Multiplatform plugin.
+     */
+    val sourceSetNames: Map<String, Set<String>> = emptyMap(),
 )
 
 /** [ProjectFacts] for this build, computed once and keyed by the root it was read from. */
@@ -34,6 +39,7 @@ internal fun projectFacts(project: Project, memo: BuildMemo?): ProjectFacts {
         val sourceDirs = mutableListOf<File>()
         val allSourceDirs = mutableListOf<File>()
         val buildFiles = mutableMapOf<String, String>()
+        val sourceSetNames = mutableMapOf<String, Set<String>>()
         project.rootProject.allprojects.forEach { candidate ->
             buildFiles[candidate.path] = candidate.buildFile.relativeTo(project.rootDir).invariantSeparatorsPath
             moduleDirs[
@@ -58,8 +64,15 @@ internal fun projectFacts(project: Project, memo: BuildMemo?): ProjectFacts {
             allSourceDirs += sourceSets?.flatMap { it.allSource.srcDirs }.orEmpty().ifEmpty {
                 File(candidate.projectDir, "src").listFiles()?.filter(File::isDirectory).orEmpty()
             }
+            // Android and multiplatform modules keep source trees under `src` that no source set names.
+            if (sourceSets != null && candidate.extensions.findByName("android") == null &&
+                !candidate.pluginManager.hasPlugin("org.jetbrains.kotlin.multiplatform")
+            ) {
+                sourceSetNames[candidate.projectDir.relativeTo(project.rootDir).invariantSeparatorsPath.trim('/')] =
+                    sourceSets.names.toSet()
+            }
         }
-        ProjectFacts(moduleDirs, buildDirs, sourceDirs, allSourceDirs, buildFiles)
+        ProjectFacts(moduleDirs, buildDirs, sourceDirs, allSourceDirs, buildFiles, sourceSetNames)
     }
     val compute = { memo?.time(YoriwakePlugin.WALK_COUNTER, walk) ?: walk() }
     return if (memo == null) compute() else memo.value(YoriwakePlugin.FACTS_KEY + project.rootDir.path, compute)
