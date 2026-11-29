@@ -9,6 +9,7 @@ import java.lang.reflect.Proxy
 import java.util.ServiceLoader
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -40,12 +41,26 @@ class ScriptClasspathFailureCaptureTest : FunctionalTestSupport() {
             assertContains(report, "Project.class true")
         }
         val files = captures.listFiles()!!.map(File::getName)
-        val properties = files.first { it.endsWith("-properties.txt") }
-        assertContains(File(captures, properties).readText(), "java.home")
+        // Any stale PID that is still a JVM gets a file too; the daemon that ran the build answers.
+        val properties = files.filter { it.endsWith("-properties.txt") }.associateWith { File(captures, it).readText() }
+        assertTrue(properties.values.any { "java.home" in it }, properties.mapValues { it.value.lineSequence().take(2).joinToString(" | ") }.toString())
         // The daemons keep a flight recording only while coverage is on.
         if (System.getProperty("yoriwake.functional.coverage") == "true") {
             assertTrue(files.any { it.endsWith(".jfr") }, files.toString())
             assertTrue(files.any { it.endsWith("-archive-exceptions.txt") }, files.toString())
+        }
+    }
+
+    @Test
+    fun `only a process running a java executable counts as a daemon to attach to`() {
+        val capture = ScriptClasspathFailureCapture()
+        assertTrue(capture.isJava(ProcessHandle.current()))
+        // A stale daemon log's PID can name any process; one the JDK ships needs no per-OS command.
+        val other = ProcessBuilder(File(System.getProperty("java.home"), "bin/jshell").path).start()
+        try {
+            assertFalse(capture.isJava(other.toHandle()))
+        } finally {
+            other.destroyForcibly()
         }
     }
 

@@ -17,6 +17,8 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 - Robolectric's native runtime (SDK 34 and lower) is a reviewed native library: its load no longer runs every later test of its JVM. Map: left alone.
 - Mocking inline inside Robolectric's sandbox no longer runs every later test of its JVM: Byte Buddy's attacher is reviewed there too. Map: left alone.
+- Contributors: CI skips the Central mirror for builds with dependency verification, and mvnw downloads Maven through it. Map: left alone.
+- Contributors: the script classpath failure capture skips daemon PIDs Windows reused for another process. Map: left alone.
 - A capture records which system properties each test JVM's tests read, by name only; nothing selects by it yet. Map: left alone; the next capture adds the properties tests read.
 - Maven: a changed class no test executed, loaded or names selects nothing by default, as on Gradle. Map: left alone; the next capture adds the union.
 - Contributors: Maven 3.8 builds in the functional and break suites read CI's dependency seed; guards that fail only on a dependency fetch run once more. Map: left alone.

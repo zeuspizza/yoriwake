@@ -903,6 +903,9 @@ CENTRAL_MIRROR_INIT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "
 # the installed init script for each TestKit home and the Gradle seed.
 CENTRAL_MIRROR_ENV = "YORIWAKE_CENTRAL_MIRROR"
 CENTRAL_MIRROR_INIT_ENV = "YORIWAKE_CENTRAL_MIRROR_INIT"
+# mvnw downloads its Maven distribution from this base (the wrapper appends /org/apache/maven/...),
+# else from Central, which the mirror does not cover.
+MVNW_REPOURL_ENV = "MVNW_REPOURL"
 
 # Maven guests: an active profile that lists the mirror before every repository of the build.
 # Maven tries the next repository when one fails, so Central, from the super POM, stays the fallback.
@@ -969,7 +972,8 @@ def install_central_mirror(gradle_home, maven_home, reachable=mirror_reachable):
         with open(settings, "w", encoding="utf-8") as handle:
             handle.write(existing[:at] + CENTRAL_MIRROR_PROFILE + existing[at:])
     print(f"Gradle and Maven builds ask {CENTRAL_MIRROR} before Central", file=sys.stderr)
-    return [f"{CENTRAL_MIRROR_ENV}={CENTRAL_MIRROR}", f"{CENTRAL_MIRROR_INIT_ENV}={installed}"]
+    return [f"{CENTRAL_MIRROR_ENV}={CENTRAL_MIRROR}", f"{CENTRAL_MIRROR_INIT_ENV}={installed}",
+            f"{MVNW_REPOURL_ENV}={CENTRAL_MIRROR.rstrip('/')}"]
 
 
 # The one code-scanning result left out of the upload: the release check's matrix runs the commit a
