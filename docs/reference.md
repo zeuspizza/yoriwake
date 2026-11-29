@@ -2010,6 +2010,13 @@ field equals its own (its classpath looked at again after the task's own `doFirs
 [Generated files on the test classpath](#generated-files-on-the-test-classpath)) and its working
 tree is clean, so a test is left out only when it already ran on this code, this way. A test that ran on other code says nothing about this code.
 
+The classpath digest names a dependency in Gradle's module cache by its path below that cache,
+which names its content, whether the cache is the Gradle user home's or the read-only dependency
+cache `GRADLE_RO_DEP_CACHE` names: the two runs may read it from caches at other places, or one
+from each. On Maven, a dependency from a read-only tail repository (`maven.repo.local.tail`) is
+named by its path below that repository, as one in the local repository is, and read by its
+content.
+
 The configuration is read again right before the test JVM starts, after the task's own `doFirst`
 actions, in both runs; the complement uses the record only when that reading equals the selecting
 run's too. A system property or JVM argument that a `doFirst` sets differently in the two runs, or

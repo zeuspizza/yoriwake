@@ -246,7 +246,8 @@ internal object SelectionRecord {
 
     /**
      * A digest of [files] in order, each named relative to [rootDir] or [gradleUserHome] when under
-     * one, so the same resolution on another machine digests alike.
+     * one, so the same resolution on another machine digests alike. A file under one of
+     * [readOnlyHomes] is named as its copy in [gradleUserHome] would be, wherever that cache lies.
      *
      * A file or directory outside [rootDir] is digested by its content too, unless it is in Gradle's
      * module cache or its transform cache, whose paths name their content and the transform's inputs
@@ -276,6 +277,11 @@ internal object SelectionRecord {
         projectArtifacts: Set<File> = emptySet(),
         /** The file budget, shared as [ClasspathFiles.table] shares it. */
         maxFiles: Int = ClasspathFiles.MAX_FILES,
+        /**
+         * Read-only caches laid out as part of [gradleUserHome]: each root, with the path below
+         * [gradleUserHome] its files take. On Gradle, the read-only dependency cache's module cache.
+         */
+        readOnlyHomes: Map<File, String> = ClasspathFiles.readOnlyModuleCache()?.let { mapOf(it to "caches/modules-2") }.orEmpty(),
     ): String {
         val projects = projectArtifacts.mapTo(hashSetOf(), File::getAbsoluteFile)
         // The files read in directories from outside the build: any directory may be put there.
@@ -286,7 +292,11 @@ internal object SelectionRecord {
         val named = files.map { file ->
             // The walk reads only what is beneath the root, so the root itself would be named only.
             if (file.absoluteFile == rootDir.absoluteFile) return unmatched("the build's root directory is on it")
-            val inHome = file.relativeToOrNull(gradleUserHome)?.takeUnless { it.path.startsWith("..") }?.invariantSeparatorsPath
+            val inHome = (sequenceOf(gradleUserHome to "") + readOnlyHomes.entries.asSequence().map { it.toPair() })
+                .firstNotNullOfOrNull { (home, prefix) ->
+                    file.relativeToOrNull(home)?.takeUnless { it.path.startsWith("..") }?.invariantSeparatorsPath
+                        ?.let { if (prefix.isEmpty() || it.isEmpty()) prefix + it else "$prefix/$it" }
+                }
             // Before the root, as the classpath-files table does, for a Gradle user home kept in the checkout.
             // A fresh Gradle user home runs a transform again, and its output need not come out byte for
             // byte alike; the workspace's name is a hash of the transform's inputs.
