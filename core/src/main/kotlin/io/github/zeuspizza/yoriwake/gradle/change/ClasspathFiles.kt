@@ -845,8 +845,14 @@ internal object ClasspathFiles {
      */
     private fun inModuleCache(file: File, gradleUserHome: File?) =
         gradleUserHome != null && file.startsWith(File(gradleUserHome.absoluteFile.normalize(), "caches/modules-2")) ||
-            System.getenv("GRADLE_RO_DEP_CACHE")?.takeIf(String::isNotEmpty)
-                ?.let { file.startsWith(File(File(it).absoluteFile.normalize(), "modules-2")) } == true
+            readOnlyModuleCache()?.let(file::startsWith) == true
+
+    /**
+     * The module cache of the read-only dependency cache [root] names (`GRADLE_RO_DEP_CACHE`), laid
+     * out as the Gradle user home's `caches/modules-2`; null when it names none.
+     */
+    fun readOnlyModuleCache(root: String? = System.getenv("GRADLE_RO_DEP_CACHE")): File? =
+        root?.takeIf(String::isNotEmpty)?.let { File(File(it).absoluteFile.normalize(), "modules-2") }
 
     private fun budgetSpent(maxFiles: Int) =
         Walk.Refused("the build-produced files on the classpath exceed the $maxFiles-file budget")

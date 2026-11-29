@@ -7,7 +7,9 @@ import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.MessageDigest
 import java.util.jar.Attributes
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
@@ -298,6 +300,75 @@ class ComplementFunctionalTest : FunctionalTestSupport() {
         runner(dir, "test", SELECT, BASE).build()
 
         val output = runner(dir, "test", COMPLEMENT, "-Pslf4j=2.0.12").build().output
+
+        assertRecordedInFull(dir, output, AgentContract.COMPLEMENT_RECORD_MISMATCH_KIND)
+        assertContains(output, "classpath")
+    }
+
+    /** A jar of `dev.vendor:ro:1.0` holding [flavor], laid out as Gradle's module cache lays it out under [modules]. */
+    private fun moduleCacheJar(modules: File, flavor: String): File {
+        val bytes = ByteArrayOutputStream().also { out ->
+            JarOutputStream(out, Manifest().apply { mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0" }).use {
+                it.putNextEntry(JarEntry("vendor.properties"))
+                it.write("flavor=$flavor\n".toByteArray())
+                it.closeEntry()
+            }
+        }.toByteArray()
+        val sha1 = MessageDigest.getInstance("SHA-1").digest(bytes).joinToString("") { "%02x".format(it) }
+        return File(modules, "files-2.1/dev.vendor/ro/1.0/$sha1/ro-1.0.jar").apply { parentFile.mkdirs(); writeBytes(bytes) }
+    }
+
+    /** A run whose test classpath takes [jar], with `GRADLE_RO_DEP_CACHE` naming [readOnly], or nothing. */
+    private fun withVendorJar(dir: File, jar: File, readOnly: File?, vararg args: String): BuildResult =
+        runner(dir, "test", *args, "-PvendorJar=${jar.absolutePath}").withEnvironment(
+            System.getenv().filterKeys { it != "GRADLE_RO_DEP_CACHE" } +
+                listOfNotNull(readOnly?.let { "GRADLE_RO_DEP_CACHE" to it.absolutePath }),
+        ).build()
+
+    /** [selected], over a jar from the read-only dependency cache [readOnly] holds. */
+    private fun selectedOverReadOnlyCache(dir: File, jar: File, readOnly: File) {
+        writeSample(dir, extraBuild = "\ndependencies { testRuntimeOnly(files(providers.gradleProperty(\"vendorJar\").get())) }\n")
+        committed(dir)
+        withVendorJar(dir, jar, readOnly)
+        changeAlpha(dir)
+        commit(dir, "change alpha")
+        withVendorJar(dir, jar, readOnly, SELECT, BASE)
+        assertEquals(setOf("XrayTest", "ZuluTest"), selectionRecord(dir)?.let(::ranIn), "the selecting run left no record")
+    }
+
+    @Test
+    fun `a read-only dependency cache moved, or swapped for the Gradle home's cache, leaves out what the selecting run ran`(
+        @TempDir root: File,
+    ) {
+        val dir = File(root, "build")
+        val first = File(root, "ro-first")
+        val jar = moduleCacheJar(File(first, "modules-2"), "a")
+        val relative = jar.relativeTo(File(first, "modules-2")).invariantSeparatorsPath
+        selectedOverReadOnlyCache(dir, jar, first)
+        val second = File(root, "ro-second").also { first.copyRecursively(it) }
+
+        val moved = withVendorJar(dir, File(second, "modules-2/$relative"), second, COMPLEMENT).output
+
+        assertEquals(early, ranTests(dir), moved)
+        assertContains(moved, "2 tests left out as already run, 4 run")
+
+        val inHome = jar.copyTo(File(FunctionalGradle.testKitDir(), "caches/modules-2/$relative"), overwrite = true)
+        // Gradle compares a classpath by content, so the test task would otherwise be up to date.
+        File(dir, "build/test-results").deleteRecursively()
+        val swapped = withVendorJar(dir, inHome, null, COMPLEMENT).output
+
+        assertEquals(early, ranTests(dir), swapped)
+        assertContains(swapped, "2 tests left out as already run, 4 run")
+    }
+
+    @Test
+    fun `a jar the read-only dependency cache holds with other content runs every test, naming the classpath`(@TempDir root: File) {
+        val dir = File(root, "build")
+        val first = File(root, "ro-first")
+        selectedOverReadOnlyCache(dir, moduleCacheJar(File(first, "modules-2"), "a"), first)
+        val second = File(root, "ro-second")
+
+        val output = withVendorJar(dir, moduleCacheJar(File(second, "modules-2"), "b"), second, COMPLEMENT).output
 
         assertRecordedInFull(dir, output, AgentContract.COMPLEMENT_RECORD_MISMATCH_KIND)
         assertContains(output, "classpath")

@@ -15,6 +15,7 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+- A complement run accepts a dependency from a read-only cache at another place (`GRADLE_RO_DEP_CACHE`, Maven's tail repository). Map: left alone.
 - Contributors: a change to the shipped sources proves only the guards it can affect, per test class; every guard runs daily on `main`. Map: left alone.
 - A class whose synthetic methods only moved (the AspectJ weaver's accessors) runs no test for it. Map: one file added.
 - Contributors: sweep and history runs name every arm that measured nothing, with its cause, and end red. Map: left alone.

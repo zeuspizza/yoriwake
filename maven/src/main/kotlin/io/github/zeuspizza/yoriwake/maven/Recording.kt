@@ -492,6 +492,7 @@ internal class Recording(
     ) = MavenStamp.observe(
         selection.git, root, key, project.id, classpath,
         File(session.localRepository?.basedir ?: File(System.getProperty("user.home"), ".m2/repository").path),
+        MavenStamp.tails(session.userProperties.getProperty("maven.repo.local.tail") ?: session.systemProperties.getProperty("maven.repo.local.tail")),
         // Surefire promotes the invocation's user properties to the test JVM's system properties.
         session.userProperties.stringPropertyNames().associateWith { session.userProperties.getProperty(it) } +
             configuration.getChild("systemPropertyVariables")?.children.orEmpty()

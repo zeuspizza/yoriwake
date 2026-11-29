@@ -24,6 +24,8 @@ internal object MavenStamp {
         buildPath: String,
         classpath: List<File>,
         localRepository: File,
+        /** The read-only repositories Maven resolves from after [localRepository]; see [tails]. */
+        tails: List<File>,
         systemProperties: Map<String, String>,
         hostArguments: List<String>,
         filters: List<String>,
@@ -45,6 +47,14 @@ internal object MavenStamp {
                 filters.sorted(),
                 null,
             ),
-        ) { SelectionRecord.classpathDigest(classpath, root, localRepository, text) }
+        ) {
+            // A jar resolved from a tail is named as its copy in the local repository would be: the
+            // same repository at another location digests alike. Its content is still digested.
+            SelectionRecord.classpathDigest(classpath, root, localRepository, text, readOnlyHomes = tails.associateWith { "" })
+        }
     }
+
+    /** The read-only tail repositories (`maven.repo.local.tail`, Maven 3.9+) a comma-separated [value] names. */
+    fun tails(value: String?): List<File> =
+        value.orEmpty().split(',').map(String::trim).filter(String::isNotEmpty).map { File(it).absoluteFile.normalize() }
 }

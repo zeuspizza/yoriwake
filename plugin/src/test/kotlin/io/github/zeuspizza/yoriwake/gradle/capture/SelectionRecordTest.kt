@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.capture
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.makeReadable
 import io.github.zeuspizza.yoriwake.gradle.makeUnreadable
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -257,6 +258,46 @@ class SelectionRecordTest {
 
         assertEquals(digest(here, home, "2.0.13"), digest(there, File(root, "elsewhere/.gradle"), "2.0.13"))
         assertNotEquals(digest(here, home, "2.0.13"), digest(here, home, "2.0.12"))
+    }
+
+    @Test
+    fun `the classpath digest names a read-only dependency cache's jars as the Gradle home's, wherever it lies`(@TempDir root: File) {
+        val home = File(root, "home/.gradle")
+        val here = File(root, "here")
+        val module = "files-2.1/org.slf4j/slf4j-api/2.0.13/0a1b2c/slf4j-api-2.0.13.jar"
+        fun cache(base: File, path: String = module, content: String = "a") =
+            File(base, path).apply { parentFile.mkdirs(); writeText(content) }
+        fun digest(jar: File, readOnly: File?) = SelectionRecord.classpathDigest(
+            listOf(jar), here, home,
+            readOnlyHomes = ClasspathFiles.readOnlyModuleCache(readOnly?.path)?.let { mapOf(it to "caches/modules-2") }.orEmpty(),
+        )
+        val first = File(root, "ro-first")
+        val second = File(root, "ro-second")
+        val atFirst = digest(cache(File(first, "modules-2")), first)
+
+        assertEquals(atFirst, digest(cache(File(second, "modules-2")), second))
+        assertEquals(atFirst, digest(cache(File(home, "caches/modules-2")), null))
+        val other = module.replace("0a1b2c", "3d4e5f")
+        assertNotEquals(atFirst, digest(cache(File(second, "modules-2"), other), second))
+        // Only the module cache names its content; elsewhere in the read-only cache the content is read.
+        val elsewhere = { content: String -> digest(cache(first, "transforms/x/lib.jar", content), first) }
+        assertNotEquals(elsewhere("a"), elsewhere("b"))
+        val moduleCacheItself = { content: String -> cache(File(first, "modules-2"), content = content); digest(File(first, "modules-2"), first) }
+        assertNotEquals(moduleCacheItself("a"), moduleCacheItself("b"))
+        assertEquals(ClasspathFiles.readOnlyModuleCache(""), null)
+    }
+
+    @Test
+    fun `the classpath digest names a jar from a Maven tail repository as the local repository's, by its content`(@TempDir root: File) {
+        val local = File(root, "m2/repository")
+        val tail = File(root, "shared/repository")
+        val here = File(root, "here")
+        val path = "org/slf4j/slf4j-api/2.0.13/slf4j-api-2.0.13.jar"
+        fun jar(base: File, content: String) = File(base, path).apply { parentFile.mkdirs(); writeText(content) }
+        fun digest(jar: File) = SelectionRecord.classpathDigest(listOf(jar), here, local, readOnlyHomes = mapOf(tail to ""))
+
+        assertEquals(digest(jar(local, "a")), digest(jar(tail, "a")))
+        assertNotEquals(digest(jar(local, "a")), digest(jar(tail, "b")))
     }
 
     @Test
