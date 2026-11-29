@@ -28,6 +28,8 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ### Changed
 
+- A trusted-map list written before this version names no map now; the default branch's next run writes one. Map: left alone.
+- README and reference: what each setting runs and misses, measured at 0.7.0, and optimistic mode's cost again. Map: left alone.
 - `isolatedCaptureBudget` records on a build that reads its test tasks' Java launcher as it configures them. Map: left alone.
 - A map table an older yoriwake left behind is ignored, not believed. Map: left alone; the next recording stamps it.
 - A map captured one test class per JVM no longer runs the test JVM out of heap, failing every test. Map: left alone.
