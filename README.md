@@ -26,6 +26,28 @@ extension that records which code each test executes, then on later runs skips t
 change does not affect. When it cannot prove that skipping is safe, it runs the whole suite and
 tells you why. It runs locally, inside your build: no service, no account.
 
+## Results
+
+The best of what 0.7.0 measured on open-source projects, each replayed over its own consecutive
+commits: every commit selected against its parent's map and checked against its own full run.
+The shares count test executions, not time; a narrowed run keeps its configuration, compilation and JVM
+start.
+
+- **commons-io:** 40.5% fewer test executions over 174 real commits; 0 of the 181 test failures
+  those commits caused were missed.
+- **grpc-java:** 58.0% fewer over 50 commits, 63.6% with
+  [isolated recording](docs/reference.md#recording-each-test-class-in-its-own-jvm). None of those
+  commits broke a test, so this says nothing about misses.
+- **resilience4j:** 53.9% fewer over 50 commits; 0 of 1 failure missed.
+- **All eight projects replayed:** from 0% (shenyu, whose commits never narrowed) to 58.0%, 23.2%
+  pooled; 0 of 370 failures missed, most of them in commons-io and in shenyu, which ran everything.
+- **Edits generated to break tests,** in 41 projects: 2 of 1,007 failures missed where a miss was
+  possible, both order-dependent tests that pass alone and fail only in the narrowed order.
+
+On most projects, most changes still run the whole suite.
+[Per project](docs/reference.md#real-commits-per-project),
+[each setting](docs/reference.md#what-each-setting-buys-measured), and [what the sample cannot show](docs/benchmarks.md).
+
 ## Why
 
 Gradle reruns a test task whenever any of its inputs changed, and then it runs all of it. On a
