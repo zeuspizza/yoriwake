@@ -16,10 +16,15 @@ import java.util.List;
  * where the hooks see them. It matches on the class that started it, on Byte Buddy's version read
  * beside that class, and on the whole command; a JVM whose environment adds options to every
  * launcher the child inherits does not match.
+ *
+ * <p>A loader that defines Byte Buddy from bytes it read itself, as Robolectric's sandbox does, gives
+ * the class no code source. Its jar is then the one whose entry for the class, as that loader
+ * resolves it, holds exactly the bytes the loader defined.
  */
 final class ReviewedChildren {
 
     private static final String CALLER = "net.bytebuddy.agent.ByteBuddyAgent";
+    private static final String CALLER_INTERNAL = CALLER.replace('.', '/');
     private static final String VERSION_FILE = "META-INF/maven/net.bytebuddy/byte-buddy-agent/pom.properties";
     /** Every release whose attacher command and {@code Attacher} were checked to be the ones matched here. */
     private static final String[] VERSIONS = {
@@ -45,7 +50,32 @@ final class ReviewedChildren {
     private static final boolean LAUNCHER_OPTIONS = System.getenv("JAVA_TOOL_OPTIONS") != null
         || System.getenv("JDK_JAVA_OPTIONS") != null || System.getenv("_JAVA_OPTIONS") != null;
 
+    /** The bytes each loader defined Byte Buddy's caller classes from, for those defined with no code source. */
+    private static final java.util.Map<ClassLoader, java.util.Map<String, byte[]>> DEFINED = new java.util.WeakHashMap<>();
+
     private ReviewedChildren() {}
+
+    /**
+     * Keeps the bytes {@code loader} defines a caller class from when the class gets no code source,
+     * so {@link #reviewed} can tie it to a jar. Any other definition is ignored.
+     */
+    static void defined(ClassLoader loader, String internalName, java.security.ProtectionDomain domain, byte[] bytes) {
+        // Asked of every class defined, so in the internal name's form, without building another.
+        if (loader == null || !internalName.startsWith(CALLER_INTERNAL)
+                || internalName.length() > CALLER_INTERNAL.length() && internalName.charAt(CALLER_INTERNAL.length()) != '$') {
+            return;
+        }
+        java.security.CodeSource source = domain != null ? domain.getCodeSource() : null;
+        if (source != null && source.getLocation() != null) {
+            return;
+        }
+        synchronized (DEFINED) {
+            // A second definition of the name in the loader (one that failed) with other bytes leaves
+            // nothing that can equal a jar entry.
+            DEFINED.computeIfAbsent(loader, l -> new java.util.HashMap<>()).merge(internalName.replace('/', '.'),
+                bytes.clone(), (kept, now) -> Arrays.equals(kept, now) ? kept : new byte[0]);
+        }
+    }
 
     /**
      * The first class below the hooked call that is neither the agent's nor the JDK's, the one that
@@ -91,7 +121,12 @@ final class ReviewedChildren {
             if (!"false".equals(c[8])) {
                 return false;
             }
-            java.net.URL source = caller.getProtectionDomain().getCodeSource().getLocation();
+            java.security.CodeSource codeSource = caller.getProtectionDomain().getCodeSource();
+            java.net.URL source = codeSource != null && codeSource.getLocation() != null ? codeSource.getLocation()
+                : definedFrom(caller);
+            if (source == null) {
+                return false;
+            }
             File home = canonical(new File(source.toURI()).getPath());
             if (!ownOrTemporary(c[3], home, "byteBuddyAttacher") || !ownOrTemporary(c[7], home, "byteBuddyAgent")) {
                 return false;
@@ -100,6 +135,43 @@ final class ReviewedChildren {
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    /**
+     * The jar or directory whose entry for {@code caller}, as its loader resolves the class file,
+     * holds exactly the bytes the loader defined it from, or null.
+     */
+    private static java.net.URL definedFrom(Class<?> caller) throws Exception {
+        ClassLoader loader = caller.getClassLoader();
+        byte[] defined;
+        synchronized (DEFINED) {
+            java.util.Map<String, byte[]> byName = DEFINED.get(loader);
+            defined = byName != null ? byName.get(caller.getName()) : null;
+        }
+        if (defined == null) {
+            return null;
+        }
+        String entry = caller.getName().replace('.', '/') + ".class";
+        java.net.URL resource = loader.getResource(entry);
+        if (resource == null) {
+            return null;
+        }
+        java.net.URLConnection connection = resource.openConnection();
+        // A cached jar would stay open, and a test that rewrites it would be read from the old copy.
+        connection.setUseCaches(false);
+        byte[] held;
+        try (java.io.InputStream in = connection.getInputStream()) {
+            held = in.readAllBytes();
+        }
+        if (!Arrays.equals(defined, held)) {
+            return null;
+        }
+        if (connection instanceof java.net.JarURLConnection) {
+            return ((java.net.JarURLConnection) connection).getJarFileURL();
+        }
+        String path = resource.toString();
+        return "file".equals(resource.getProtocol()) && path.endsWith("/" + entry)
+            ? new java.net.URL(path.substring(0, path.length() - entry.length())) : null;
     }
 
     /**
