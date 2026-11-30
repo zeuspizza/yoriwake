@@ -43,6 +43,13 @@ internal object DependencyRule {
         val ownBuildFile: (String) -> Boolean,
         /** On Maven, the reactor's POMs, which are the only build files a bump may change; see [Maven]. */
         val maven: Maven? = null,
+        /**
+         * The build files of the tested module and the ones above it (the root's script, a Maven
+         * parent): the only module build files judged by their effect. A sibling's stays with the
+         * rules that drop it or keep it forcing, since its plugins and extensions act on the whole
+         * build. Null judges every one [ownBuildFile] confirms.
+         */
+        val effectBuildFiles: Set<String>? = null,
         /** Whether `narrowDependencies` is set: only then is a bump judged by its text, see [decide]. */
         val narrowDependencies: Boolean = true,
         /**
@@ -98,6 +105,12 @@ internal object DependencyRule {
         val against: String,
         val mapDir: File,
         val context: Context,
+        /**
+         * The changed paths that stay paths coverage cannot see once the rest of the change set's
+         * rules ran: only those are judged by their effect. A sibling's script the classpath scope
+         * drops is no change already. Null judges every changed build file.
+         */
+        val unmappable: Set<String>? = null,
     ) {
         val git get() = context.git
     }
@@ -148,8 +161,9 @@ internal object DependencyRule {
      * build itself, where no record of the test task sees it.
      */
     private fun judgedByEffect(path: String, context: Context): Boolean {
-        if (context.maven != null) return runCatching { context.ownBuildFile(path) }.getOrDefault(false)
-        return path in ROOT_BUILD_FILES || ROOT_CATALOG.matches(path) || runCatching { context.ownBuildFile(path) }.getOrDefault(false)
+        val module = runCatching { context.ownBuildFile(path) }.getOrDefault(false) && context.effectBuildFiles?.contains(path) != false
+        if (context.maven != null) return module
+        return path in ROOT_BUILD_FILES || ROOT_CATALOG.matches(path) || module
     }
 
     private val ROOT_BUILD_FILES = setOf("settings.gradle", "settings.gradle.kts", "gradle.properties")
@@ -161,7 +175,7 @@ internal object DependencyRule {
      * hands an unrecorded effect to the text rule when `narrowDependencies` is set.
      */
     private fun byEffect(inputs: Inputs, effect: () -> Effect): Verdict? {
-        val candidates = inputs.paths.filter { judgedByEffect(it, inputs.context) }
+        val candidates = inputs.paths.filter { judgedByEffect(it, inputs.context) && inputs.unmappable?.contains(it) != false }
         if (candidates.isEmpty()) return Verdict.NotApplicable
         val named = candidates.joinToString()
         when (val judged = runCatching(effect).getOrElse { Effect.Unrecorded("what the test task runs its tests with could not be read ($it)") }) {

@@ -88,8 +88,12 @@ class BuildEditByEffectFunctionalTest : FunctionalTestSupport() {
         val script = minimalBuild.replace(
             "tasks.test { useJUnitPlatform() }",
             """
-            val flag = rootDir.parentFile.resolve(rootDir.name + "-flag.txt")
-            tasks.test { useJUnitPlatform(); systemProperty("flag", flag.absolutePath); doFirst { flag.writeText("1") } }
+            tasks.test {
+                useJUnitPlatform()
+                val flag = rootDir.parentFile.resolve(rootDir.name + "-flag.txt")
+                systemProperty("flag", flag.absolutePath)
+                doFirst { flag.writeText("1") }
+            }
             """.trimIndent(),
         )
         captured(dir, script, reader)
@@ -173,7 +177,7 @@ class BuildEditByEffectFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
-    fun `a map recorded without the test task's inputs runs every test on a build edit, and its capture records them`(@TempDir dir: File) {
+    fun `a map recorded without the test task's inputs runs every test on a build edit, and the next capture records them`(@TempDir dir: File) {
         captured(dir)
         val mapDir = File(dir, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory)
         File(mapDir, "test-inputs.tsv").delete()
@@ -185,6 +189,7 @@ class BuildEditByEffectFunctionalTest : FunctionalTestSupport() {
         assertEquals(all, ranTests(dir), first)
         assertEquals("build-edit-inputs-unrecorded", refusal(dir), first)
 
+        runner(dir, "test").build()
         File(dir, "build.gradle.kts").appendText("// two\n")
         val second = selecting(dir)
 

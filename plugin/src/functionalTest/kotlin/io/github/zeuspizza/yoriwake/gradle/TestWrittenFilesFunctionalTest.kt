@@ -448,10 +448,14 @@ class TestWrittenFilesFunctionalTest : FunctionalTestSupport() {
         assertEquals(withLogWriter, ranTests(app(dir)), output)
         val explained = explainedOrigins(dir)
         assertEquals("written-during-capture", explained["app/run.log"])
-        assertTrue("app/build.gradle.kts" in explained, explained.toString())
+        // Judged by what it does to the test task, which it leaves as recorded: no forcing path at all.
         assertNull(explained["app/build.gradle.kts"])
         assertNamedWithRemedy(output, "app/run.log")
-        assertEquals(emptyList(), linesNaming(output, "app/build.gradle.kts"), output)
+        assertEquals(
+            emptyList(),
+            linesNaming(output, "app/build.gradle.kts").filterNot { "leave what the test task runs its tests with" in it },
+            output,
+        )
     }
 
     @Test
@@ -487,12 +491,12 @@ class TestWrittenFilesFunctionalTest : FunctionalTestSupport() {
 
     @Test
     fun `explain gives each kind of forcing path its own token and counts the rest`(@TempDir dir: File) {
-        fixture(dir, infoGenerator, logWriterTest, "../gradle/libs.versions.toml" to "[versions]\n")
+        fixture(dir, infoGenerator, logWriterTest, "../gradle/wrapper/gradle-wrapper.properties" to "distributionUrl=x\n")
         runner(dir, ":app:processResources", "-Pinfo=a").build()
         capture(dir, "-Pinfo=a")
         runner(dir, ":app:processResources", "-Pinfo=b").build()
         File(app(dir), "fixtures/data.json").apply { parentFile.mkdirs() }.writeText("{}")
-        File(dir, "gradle/libs.versions.toml").appendText("# touched\n")
+        File(dir, "gradle/wrapper/gradle-wrapper.properties").appendText("# touched\n")
 
         val output = explain(dir, "-Pinfo=b")
 
@@ -500,8 +504,8 @@ class TestWrittenFilesFunctionalTest : FunctionalTestSupport() {
         assertEquals("written-during-capture", explained["app/run.log"], explained.toString())
         assertEquals("generated-in-sources", explained["app/gen/main/resources/info.properties"], explained.toString())
         assertEquals("untracked", explained["app/fixtures/data.json"], explained.toString())
-        assertTrue("gradle/libs.versions.toml" in explained, explained.toString())
-        assertNull(explained["gradle/libs.versions.toml"])
+        assertTrue("gradle/wrapper/gradle-wrapper.properties" in explained, explained.toString())
+        assertNull(explained["gradle/wrapper/gradle-wrapper.properties"])
         assertNamedWithRemedy(output, "app/run.log")
         assertNamedWithoutRemedy(output, "app/gen/**")
         assertNamedWithoutRemedy(output, "app/fixtures/**")

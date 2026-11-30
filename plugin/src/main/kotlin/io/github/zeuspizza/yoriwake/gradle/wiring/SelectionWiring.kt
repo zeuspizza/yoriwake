@@ -255,7 +255,13 @@ internal fun TestTaskWiring.configureSelection(
             current = { ClasspathRecord.of(classpath.files, identities.get(), buildDirs, rootDir, homes) },
             jvmArguments = { test.allJvmArgs + test.systemProperties.values.map { it.toString() } },
             configurations = { configurations.get() },
-            ownBuildFile = moduleScript(classpathFacts.moduleDirs.keys),
+            // The script Gradle reads for a module, not one beside it under the conventional name.
+            ownBuildFile = moduleScript(classpathFacts.moduleDirs.keys).let { named ->
+                val read = classpathFacts.buildFiles.values.toSet()
+                val own: (String) -> Boolean = { path -> named(path) && path in read }
+                own
+            },
+            effectBuildFiles = setOfNotNull(classpathFacts.buildFiles[classpathFacts.ownPath], classpathFacts.buildFiles[":"]),
             narrowDependencies = narrowDependencies,
             effect = {
                 val written = outputs.orNull

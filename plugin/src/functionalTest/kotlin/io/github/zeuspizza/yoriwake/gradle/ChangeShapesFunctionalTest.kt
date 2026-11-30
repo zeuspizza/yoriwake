@@ -5,6 +5,7 @@ import org.gradle.testkit.runner.GradleRunner
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
@@ -744,12 +745,11 @@ class ChangeShapesFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
-    fun `a version changed in the version catalog runs everything`(@TempDir dir: File) {
+    fun `a version changed in the version catalog runs the tests that reached the moved jars`(@TempDir dir: File) {
         val catalogBuild = minimalBuild.replace(
             "platform(\"org.junit:junit-bom:5.11.4\")", "platform(libs.junit.bom)",
         )
-        // The catalog's path runs everything whether or not the build reads it, so an unwired
-        // catalog would still pass.
+        // Judged by what it moved on the classpath, so an unwired catalog would run nothing.
         check("libs.junit.bom" in catalogBuild) { "the build does not read the catalog" }
         val catalog = "gradle/libs.versions.toml" to """
             [versions]
@@ -762,6 +762,7 @@ class ChangeShapesFunctionalTest : FunctionalTestSupport() {
             edit(dir, catalog.first, "\"5.11.4\"", "\"5.11.3\"")
         })
 
-        assertFullRun(dir, "unmappable-paths", both, output)
+        assertEquals(both, ranTests(dir), output)
+        assertContains(output, "gradle/libs.versions.toml leave what the test task runs its tests with as the map recorded it")
     }
 }

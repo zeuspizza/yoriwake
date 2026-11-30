@@ -6226,7 +6226,7 @@ MUTATIONS = [
     ("a map without the test-input record matches", TEST_INPUTS,
      "        val rows = EnvironmentFingerprint.readTable(File(mapDir, FILE), 2)?.associate { it[0] to it[1] }\n            ?: return Verdict.Unrecorded(UNRECORDED)",
      "        val rows = EnvironmentFingerprint.readTable(File(mapDir, FILE), 2)?.associate { it[0] to it[1] }\n            ?: return Verdict.Matches",
-     functional_suite, "a map recorded without the test task's inputs runs every test on a build edit, and its capture records them"),
+     functional_suite, "a map recorded without the test task's inputs runs every test on a build edit, and the next capture records them"),
     ("a catalog version key a plugin shares is accepted", DEPENDENCY_RULE,
      "                if (pluginsUsing(text, key)) {",
      "                if (false) {",

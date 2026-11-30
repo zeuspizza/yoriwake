@@ -139,7 +139,7 @@ class IsolatedCaptureFunctionalTest : FunctionalTestSupport() {
 
         // With what forced it gone, the next selecting run narrows from the map it left alone. The
         // change is committed, so only the base widened back to the map's older stamp still sees it.
-        File(dir, "build.gradle.kts").writeText(hostBuild())
+        File(dir, "config.yaml").delete()
         commit(dir, "beta")
         selecting(dir)
 

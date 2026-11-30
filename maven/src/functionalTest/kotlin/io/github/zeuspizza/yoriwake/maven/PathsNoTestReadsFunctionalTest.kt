@@ -254,7 +254,10 @@ class PathsNoTestReadsFunctionalTest {
     @Test
     fun `a declared pom stays in the change set as a build file`(@TempDir dir: File) {
         val project = captured(dir, "<pathIgnore><path>**/*.xml</path></pathIgnore>")
-        File(project, "lib/pom.xml").apply { writeText(readText().replace("<artifactId>lib</artifactId>", "<artifactId>lib</artifactId>\n  <!-- touched -->")) }
+        // An edit to what Surefire runs with, which keeps the POM forcing.
+        File(project, "lib/pom.xml").apply {
+            writeText(readText().replace("<artifactId>lib</artifactId>", "<artifactId>lib</artifactId>\n  <properties><surefire.timeout>60</surefire.timeout></properties>"))
+        }
 
         val output = selecting(project)
 

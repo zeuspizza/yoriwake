@@ -290,6 +290,8 @@ internal class Recording(
                     }
                 },
             ),
+            effectBuildFiles = generateSequence(project) { it.parent }.mapNotNull { it.file }
+                .mapNotNull { pom -> pom.absoluteFile.relativeToOrNull(root.absoluteFile)?.invariantSeparatorsPath }.toSet(),
             narrowDependencies = narrowDependencies,
             effect = {
                 val rules = environment?.second

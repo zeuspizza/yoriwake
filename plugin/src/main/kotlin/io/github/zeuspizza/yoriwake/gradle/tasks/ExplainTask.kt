@@ -499,7 +499,12 @@ internal abstract class ExplainTask : DefaultTask() {
                     },
                     jvmArguments = { held.jvmArguments.get() },
                     configurations = { held.configurations.get() },
-                    ownBuildFile = moduleScript(facts.moduleDirs.keys),
+                    ownBuildFile = moduleScript(facts.moduleDirs.keys).let { named ->
+                        val read = facts.buildFiles.values.toSet()
+                        val own: (String) -> Boolean = { path -> named(path) && path in read }
+                        own
+                    },
+                    effectBuildFiles = setOfNotNull(facts.buildFiles[facts.ownPath], facts.buildFiles[":"]),
                     narrowDependencies = held.narrowDependencies,
                     effect = {
                         val read = held.testInputs?.orNull
