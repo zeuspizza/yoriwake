@@ -138,6 +138,9 @@ internal class DecodeRun(
         // The environment the test JVMs started in, read once and removed as the walk above.
         val environment = EnvironmentFingerprint.readPending(mapDir)
             .also { runCatching { File(mapDir, EnvironmentFingerprint.PENDING_FILE).delete() } }
+        // What the test task ran the tests with, read once and removed as the walk above.
+        val testInputs = TestInputs.readPending(mapDir)
+            .also { runCatching { File(mapDir, TestInputs.PENDING_FILE).delete() } }
         val pending = CaptureStart.Pending.decode(
             pendingHead(mapDir).takeIf(File::isFile)?.let { runCatching { it.readText() }.getOrNull() }
         )
@@ -437,6 +440,7 @@ internal class DecodeRun(
                 },
                 isolated = isolated,
                 environment = environment,
+                testInputs = testInputs,
                 // Which classpath files each JVM read, by the paths the classpath digests name.
                 rootDir = rootDir,
                 jarModules = jarModules,

@@ -25,14 +25,14 @@ internal class AfterTest(private val pending: File, private val steps: List<Step
     }
 
     fun attachTo(test: Test) {
-        test.doFirst {
+        test.doFirst(YORIWAKE_ACTION) {
             if (declinedUnderDevelocity(test)) return@doFirst
             runCatching {
                 pending.parentFile.mkdirs()
                 pending.writeText("pending")
             }
         }
-        test.doLast {
+        test.doLast(YORIWAKE_ACTION) {
             if (declinedUnderDevelocity(test)) return@doLast
             run(test.path, test.logger)
         }

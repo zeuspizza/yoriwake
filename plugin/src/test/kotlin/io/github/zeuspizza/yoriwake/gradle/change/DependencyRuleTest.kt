@@ -96,6 +96,8 @@ class DependencyRuleTest {
         configurations: Set<String>? = setOf("implementation", "runtimeClasspath", "testRuntimeClasspath"),
         ownBuildFile: (String) -> Boolean = { it == "app/build.gradle.kts" },
         git: ChangeDetection.Runner = ChangeDetection.directRunner(root),
+        narrowDependencies: Boolean = true,
+        effect: (() -> DependencyRule.Effect)? = null,
     ) = DependencyRule.decide(
         DependencyRule.Inputs(
             root, paths, "HEAD", mapDir,
@@ -106,6 +108,8 @@ class DependencyRuleTest {
                 jvmArguments = { jvmArguments ?: error("unreadable") },
                 configurations = { configurations },
                 ownBuildFile = ownBuildFile,
+                narrowDependencies = narrowDependencies,
+                effect = effect,
             ),
         )
     )
@@ -615,5 +619,133 @@ class DependencyRuleTest {
     fun `braces inside a multi-line string do not hide the block a reader is in`() {
         val text = groovyValue("subprojects {\n    def banner = \"\"\"\n}\n\"\"\"\n    dependencies {\n        implementation \"dev.lib:lib-math:${d}mathVersion\"\n    }\n}")
         assertIs<Verdict.Unaccepted>(decideValue(mapOf("build.gradle" to text), mapOf("build.gradle" to bumpGroovy(text))))
+    }
+
+    /** A map whose one test JVM recorded its reads: [reads] by path. */
+    private fun readsInMap(vararg reads: String) {
+        val jvm = "run/w1"
+        val contract = io.github.zeuspizza.yoriwake.agent.contract.AgentContract::class.java
+        fun file(name: String) = File(mapDir, contract.getField(name).get(null) as String)
+        file("COVERAGE_FILE").writeText("SUCCESSFUL\t1\tdev.T\tdev.T#t\n")
+        file("POSITIONS_FILE").writeText("$jvm\t1\tdev.T#t\n")
+        file("FIRST_TOUCH_FILE").writeText("")
+        file("NAMED_TOUCH_FILE").writeText("")
+        file("MAP_SCHEMA_VERSION_FILE").writeText("${io.github.zeuspizza.yoriwake.agent.contract.AgentContract.MAP_SCHEMA_VERSION}")
+        file("RESOURCE_TOUCH_FILE").writeText(
+            "$jvm\t0\trecorded\tsources\n" + reads.joinToString("") { "$jvm\t1\tread\t$it\n" }
+        )
+    }
+
+    private val same: () -> DependencyRule.Effect = { DependencyRule.Effect.Same }
+
+    @Test
+    fun `an edit that leaves the test task's inputs as recorded is accepted by effect, whatever its text, flag or not`() {
+        recordInMap(record(own, jsonOld, math))
+        readsInMap()
+        inputsInMap()
+        write("app/build.gradle.kts", script + "\ntasks.test { useJUnitPlatform { } }\n")
+        write("settings.gradle.kts", "include(\"app\")\nrootProject.name = \"x\"\n")
+
+        val paths = listOf("app/build.gradle.kts", "settings.gradle.kts")
+        val verdict = assertIs<Verdict.Accepted>(decide(paths, record(own, jsonOld, math), narrowDependencies = false, effect = same))
+
+        assertEquals(paths, verdict.paths)
+        assertEquals(true, verdict.byEffect)
+        assertEquals(emptyList(), verdict.modules)
+    }
+
+    @Test
+    fun `an edit judged by effect still forces a module new to the classpath`() {
+        recordInMap(record(own, jsonOld))
+        bumpJson()
+
+        val verdict = assertIs<Verdict.Forced>(decide(listOf("gradle/libs.versions.toml"), record(own, jsonOld, math), effect = same))
+
+        assertEquals(RefusalKind.DEPENDENCY_ADDED, verdict.kind)
+    }
+
+    @Test
+    fun `an effect that differs forces under its kind, naming the component`() {
+        recordInMap(record(own, jsonOld, math))
+        bumpJson()
+        val cases = mapOf(
+            RefusalKind.BUILD_EDIT_INPUTS_CHANGED to "property:filter.includePatterns",
+            RefusalKind.BUILD_EDIT_TASK_ACTIONS to "Execute doFirst {} action",
+            RefusalKind.BUILD_EDIT_DEPENDENCY_OUTPUTS to "out:build/fixtures/beta.jar",
+        )
+        cases.forEach { (kind, component) ->
+            val verdict = assertIs<Verdict.Forced>(
+                decide(listOf("gradle/libs.versions.toml"), record(own, jsonNew, math), effect = { DependencyRule.Effect.Differs(kind, component) }),
+            )
+            assertEquals(kind, verdict.kind)
+            assertContains(verdict.reason, component)
+        }
+    }
+
+    @Test
+    fun `an unrecorded effect forces without the flag and falls to the text rule with it`() {
+        recordInMap(record(own, jsonOld, math))
+        bumpJson()
+        val unrecorded = { DependencyRule.Effect.Unrecorded("the map records no test inputs") }
+
+        val forced = assertIs<Verdict.Forced>(decide(listOf("gradle/libs.versions.toml"), record(own, jsonNew, math), narrowDependencies = false, effect = unrecorded))
+        assertEquals(RefusalKind.BUILD_EDIT_INPUTS_UNRECORDED, forced.kind)
+
+        val text = assertIs<Verdict.Accepted>(decide(listOf("gradle/libs.versions.toml"), record(own, jsonNew, math), effect = unrecorded))
+        assertEquals(false, text.byEffect)
+    }
+
+    @Test
+    fun `the wrapper, buildSrc and an included build are never judged by effect`() {
+        val paths = listOf("gradle/wrapper/gradle-wrapper.properties", "buildSrc/build.gradle.kts", "logic/build.gradle.kts")
+        assertEquals(Verdict.NotApplicable, decide(paths, record(own), narrowDependencies = false, effect = same))
+    }
+
+    @Test
+    fun `without the flag or an effect a changed build file is none of this rule's`() {
+        bumpJson()
+        assertEquals(Verdict.NotApplicable, decide(listOf("gradle/libs.versions.toml"), record(own), narrowDependencies = false))
+    }
+
+    /** The map's record of the test inputs for its one JVM, with the files its reads name that the build wrote. */
+    private fun inputsInMap() {
+        val rules = io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint.Rules(emptyList(), emptyList(), root.path, "/g", "/h")
+        val inputs = io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
+        inputs.writePending(mapDir, io.github.zeuspizza.yoriwake.gradle.capture.TestInputs.View(mapOf("setting:failFast" to "false")), rules)
+        val touches = File(mapDir, "resource-touch.tsv").readLines().filter(String::isNotEmpty)
+        inputs.write(mapDir, emptyList(), listOf("run/w1"), inputs.withBuiltReads(mapDir, inputs.readPending(mapDir)!!, touches, root, listOf(own)))
+    }
+
+    @Test
+    fun `a file the build wrote off the classpath that a test read runs its readers when it changed, and unrecorded reads force`() {
+        recordInMap(record(own, jsonOld, math))
+        bumpJson()
+        File(root, ".gitignore").writeText("build/\n")
+        write("build/fixtures/data.txt", "1")
+        write("build/fixtures/same.txt", "1")
+        write("app/build/classes/dev/T.txt", "x")
+        readsInMap("build/fixtures/data.txt", "build/fixtures/same.txt", "app/build/classes/dev/T.txt", "gradle/libs.versions.toml")
+        inputsInMap()
+        write("build/fixtures/data.txt", "2")
+
+        val verdict = assertIs<Verdict.Accepted>(decide(listOf("gradle/libs.versions.toml"), record(own, jsonNew, math), effect = same))
+
+        assertEquals(listOf("build/fixtures/data.txt"), verdict.builtReads)
+
+        File(mapDir, "resource-touch.tsv").writeText("")
+        val forced = assertIs<Verdict.Forced>(decide(listOf("gradle/libs.versions.toml"), record(own, jsonNew, math), effect = same))
+        assertEquals(RefusalKind.BUILD_EDIT_INPUTS_UNRECORDED, forced.kind)
+    }
+
+    @Test
+    fun `a module's actions, inputs and outputs map to the effect's kinds`() {
+        val inputs = io.github.zeuspizza.yoriwake.gradle.capture.TestInputs.Verdict.Changed("out:build/x")
+        assertEquals(DependencyRule.Effect.Differs(RefusalKind.BUILD_EDIT_TASK_ACTIONS, "a"), DependencyRule.effectOf("a", inputs))
+        assertEquals(DependencyRule.Effect.Differs(RefusalKind.BUILD_EDIT_DEPENDENCY_OUTPUTS, "out:build/x"), DependencyRule.effectOf(null, inputs))
+        assertEquals(
+            DependencyRule.Effect.Differs(RefusalKind.BUILD_EDIT_INPUTS_CHANGED, "jvm-args"),
+            DependencyRule.effectOf(null, io.github.zeuspizza.yoriwake.gradle.capture.TestInputs.Verdict.Changed("jvm-args")),
+        )
+        assertEquals(DependencyRule.Effect.Same, DependencyRule.effectOf(null, io.github.zeuspizza.yoriwake.gradle.capture.TestInputs.Verdict.Matches))
     }
 }

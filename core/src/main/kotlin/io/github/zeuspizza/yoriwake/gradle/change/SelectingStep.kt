@@ -133,7 +133,15 @@ internal object SelectingStep {
         val against = inputs.against
         val changeSetFile = File(mapDir, AgentContract.CHANGE_SET_FILE)
         val dependency = inputs.dependencies?.let { context ->
-            DependencyRule.decide(DependencyRule.Inputs(rootDir, paths, against, mapDir, context))
+            // What the change set's other rules leave unmappable, read without a word on the console:
+            // a build file they drop or leave out is not judged by its effect.
+            val unmappable = if (context.effect == null) null else runCatching {
+                scopedChange(
+                    paths, classpathFacts, inputs.notReadByTests, inputs.ignore, mapDir,
+                    bases = listOfNotNull(against, inputs.stamp), moved = inputs.moved, taskInputs = inputs.taskInputs,
+                ).change.unmappablePaths.toSet()
+            }.getOrNull()
+            DependencyRule.decide(DependencyRule.Inputs(rootDir, paths, against, mapDir, context, unmappable))
         }
         val bump = dependency as? DependencyRule.Verdict.Accepted
         reportDependencies(host, dependency)
@@ -197,7 +205,7 @@ internal object SelectingStep {
         ) { message -> host.lifecycle("[yoriwake] ${host.name}: $message") }
             // An accepted build file left the change set, yet a test may read it as a file: it runs
             // the tests from each JVM's first read of it on, as a moved classpath file does.
-            .let { if (bump == null) it else it.withMovedFiles((it.movedFiles + bump.paths).distinct().sorted()) }
+            .let { if (bump == null) it else it.withMovedFiles((it.movedFiles + bump.paths + bump.builtReads).distinct().sorted()) }
         // Only now are the classes that inlined a changed source known, and the scan's answer with them.
         val established = establishAfterWidening(
             beforeWidening, mapDir, classpathFacts, widening, scoped.change.inlineOnly, scoped.change::movedFrom,
@@ -370,9 +378,11 @@ internal object SelectingStep {
                 "${verdict.path} is not a dependency version bump narrowDependencies accepts (${verdict.why}), so it stays a path coverage cannot see"
             is DependencyRule.Verdict.Forced -> "${verdict.reason}, so the whole suite runs"
             is DependencyRule.Verdict.Accepted ->
-                "${verdict.paths.joinToString()} change dependency versions only: " +
-                    if (verdict.modules.isEmpty()) "no module on this task's classpath moved"
-                    else "${verdict.modules.size} module(s) moved (${verdict.modules.joinToString()}); the tests that reached them run"
+                (if (verdict.byEffect) "${verdict.paths.joinToString()} leave what the test task runs its tests with as the map recorded it: "
+                else "${verdict.paths.joinToString()} change dependency versions only: ") +
+                    (if (verdict.modules.isEmpty()) "no module on this task's classpath moved"
+                    else "${verdict.modules.size} module(s) moved (${verdict.modules.joinToString()}); the tests that reached them run") +
+                    if (verdict.builtReads.isEmpty()) "" else "; the tests that read ${verdict.builtReads.size} file(s) the build writes run from that read"
         }
         host.lifecycle("[yoriwake] ${host.name}: $line")
     }

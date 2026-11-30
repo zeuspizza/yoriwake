@@ -1,0 +1,119 @@
+package io.github.zeuspizza.yoriwake.maven
+
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+
+/**
+ * A changed POM is judged by what it does to the Surefire execution: one that runs its tests as the
+ * map recorded leaves the classpath and the class bytes to decide what runs; one whose Surefire
+ * configuration or the properties it reads differ runs every test; `.mvn` keeps forcing.
+ */
+class BuildEditByEffectFunctionalTest {
+
+    private val maven = FunctionalMaven.MATRIX[1]
+
+    private fun git(project: File, vararg arguments: String) {
+        val process = ProcessBuilder(listOf("git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false") + arguments)
+            .directory(project).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        check(process.waitFor() == 0) { "git ${arguments.joinToString(" ")} failed:\n$output" }
+    }
+
+    private fun write(project: File, path: String, text: String) = File(project, path).apply { parentFile.mkdirs() }.writeText(text)
+
+    private fun edit(project: File, path: String, from: String, to: String) = File(project, path).let { file ->
+        val text = file.readText()
+        check(from in text) { "$from not in $path" }
+        file.writeText(text.replace(from, to))
+    }
+
+    /** The demo with [files], committed, and lib captured. */
+    private fun captured(dir: File, vararg files: Pair<String, String>): File =
+        FunctionalMaven.copy(FunctionalMaven.demo, dir).also { project ->
+            File(project, ".gitignore").writeText("target/\n")
+            files.forEach { (path, text) -> write(project, path, text) }
+            git(project, "init", "-q")
+            git(project, "add", ".")
+            git(project, "commit", "-q", "-m", "demo")
+            FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
+        }
+
+    private fun selecting(project: File): String =
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD").succeeded().output
+
+    private fun notes(project: File): Map<String, String> =
+        File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }
+            .listFiles { file -> file.name.startsWith("decisions.tsv") }.orEmpty()
+            .flatMap { it.readLines() }.filter { it.startsWith("#!") }
+            .associate { line -> line.removePrefix("#!").split("\t", limit = 2).let { it[0] to it.getOrElse(1) { "" } } }
+
+    private fun ran(output: String): Set<String> =
+        Regex("Running (dev\\.demo\\.lib\\.\\w+)").findAll(output).map { it.groupValues[1] }.toSet()
+
+    private val all = setOf("dev.demo.lib.GreeterTest", "dev.demo.lib.CounterTest")
+
+    @Test
+    fun `a POM edit that leaves the Surefire execution as recorded runs nothing extra`(@TempDir dir: File) {
+        val project = captured(dir)
+        edit(project, "lib/pom.xml", "<artifactId>lib</artifactId>", "<artifactId>lib</artifactId>\n  <description>The library</description>")
+        edit(project, "pom.xml", "<packaging>pom</packaging>", "<packaging>pom</packaging>\n  <url>https://example.com</url>")
+
+        val output = selecting(project)
+
+        assertEquals(emptySet(), ran(output), output)
+        assertContains(output, "leave what the test task runs its tests with as the map recorded it")
+    }
+
+    @Test
+    fun `a POM edit to Surefire's configuration or a property it reads runs every test`(@TempDir dir: File) {
+        val edits = listOf(
+            "<artifactId>lib</artifactId>" to
+                "<artifactId>lib</artifactId>\n  <build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId>" +
+                "<configuration><excludedGroups>slow</excludedGroups></configuration></plugin></plugins></build>",
+            "<artifactId>lib</artifactId>" to "<artifactId>lib</artifactId>\n  <properties><surefire.timeout>600</surefire.timeout></properties>",
+        )
+        edits.forEachIndexed { index, (from, to) ->
+            val project = captured(File(dir, "case$index"))
+            edit(project, "lib/pom.xml", from, to)
+
+            val output = selecting(project)
+
+            assertEquals(all, ran(output), "$to: $output")
+            assertEquals("build-edit-inputs-changed", notes(project)["refusal-kind"], "$to: $output")
+        }
+    }
+
+    @Test
+    fun `a POM property Surefire's configuration reads through an expression runs every test when it changes`(@TempDir dir: File) {
+        val project = captured(dir)
+        edit(
+            project, "lib/pom.xml", "<artifactId>lib</artifactId>",
+            "<artifactId>lib</artifactId>\n  <properties><demo.flag>one</demo.flag></properties>\n" +
+                "  <build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><configuration>" +
+                "<environmentVariables><DEMO_FLAG>${'$'}{demo.flag}</DEMO_FLAG></environmentVariables>" +
+                "</configuration></plugin></plugins></build>",
+        )
+        git(project, "commit", "-q", "-am", "flag")
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
+        edit(project, "lib/pom.xml", "<demo.flag>one</demo.flag>", "<demo.flag>two</demo.flag>")
+
+        val output = selecting(project)
+
+        assertEquals(all, ran(output), output)
+        assertEquals("build-edit-inputs-changed", notes(project)["refusal-kind"], output)
+    }
+
+    @Test
+    fun `an edit under mvn keeps forcing`(@TempDir dir: File) {
+        val project = captured(dir, ".mvn/jvm.config" to "-Xmx512m\n")
+        write(project, ".mvn/jvm.config", "-Xmx600m\n")
+
+        val output = selecting(project)
+
+        assertEquals(all, ran(output), output)
+        assertEquals("unmappable-paths", notes(project)["full-run-kind"], output)
+    }
+}

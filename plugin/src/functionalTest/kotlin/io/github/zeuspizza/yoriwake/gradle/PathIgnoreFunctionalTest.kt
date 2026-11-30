@@ -393,6 +393,93 @@ class PathIgnoreFunctionalTest : FunctionalTestSupport() {
         assertEquals(setOf("dev.sample.AlphaTest", "dev.sample.BetaTest"), ranTests(dir), output)
     }
 
+    /** A build of its own beside the root build's sources, as grails-core keeps `grails-forge`. */
+    private val forge = arrayOf(
+        "forge/settings.gradle" to "rootProject.name = 'forge'\n",
+        "forge/sub/build.gradle" to "plugins { id 'java' }\n",
+        "forge/infrastructure/shared.yaml" to "stack: one\n",
+        "forge/sub/src/main/java/forge/Page.rocker.raw" to "@args ()\n",
+    )
+
+    private fun editForge(dir: File) {
+        File(dir, "forge/infrastructure/shared.yaml").writeText("stack: two\n")
+        File(dir, "forge/sub/build.gradle").writeText("plugins { id 'java-library' }\n")
+        File(dir, "forge/sub/src/main/java/forge/Page.rocker.raw").writeText("@args (String title)\n")
+    }
+
+    @Test
+    fun `a change inside another build the build does not include runs nothing extra`(@TempDir dir: File) {
+        captured(dir, minimalBuild, *forge)
+        editForge(dir)
+
+        val output = selecting(dir)
+
+        assertEquals(emptySet(), ranTests(dir), output)
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+        assertContains(output, "pathIgnore left out 3 changed paths (3 by 'default:nested-build')")
+        assertContains(output, "forge holds a build of its own that this build neither includes nor builds")
+    }
+
+    @Test
+    fun `a change inside another build forces when the build includes it, even for plugins only`(@TempDir dir: File) {
+        captured(dir, minimalBuild, *forge, "settings.gradle.kts" to "pluginManagement { includeBuild(\"forge\") }\nrootProject.name = \"sample\"\n")
+        editForge(dir)
+
+        val output = selecting(dir)
+
+        assertEquals("unmappable-paths", decisionNotes(dir)["full-run-kind"], output)
+        assertEquals(setOf("dev.sample.AlphaTest", "dev.sample.BetaTest"), ranTests(dir), output)
+    }
+
+    @Test
+    fun `a change inside another build forces when a test names it, the test task hands it over, or the defaults are off`(@TempDir dir: File) {
+        val names = "src/test/java/dev/sample/ForgeTest.java" to """
+            package dev.sample;
+            import java.nio.file.Files;
+            import java.nio.file.Paths;
+            import org.junit.jupiter.api.Test;
+            class ForgeTest { @Test void runsIt() { Files.exists(Paths.get("forge")); } }
+        """.trimIndent()
+        val cases = listOf(
+            "named-in-classes" to Triple(minimalBuild, arrayOf(names), true),
+            "handed-to-tests" to Triple(minimalBuild + "\ntasks.test { systemProperty(\"samples\", file(\"forge\").absolutePath) }\n", emptyArray<Pair<String, String>>(), true),
+            "defaults off" to Triple(minimalBuild + "\nyoriwake { pathIgnoreDefaults.set(false) }\n", emptyArray(), false),
+        )
+        cases.forEach { (case, setup) ->
+            val (script, extra, matched) = setup
+            val root = File(dir, case.replace(' ', '-')).also { it.mkdirs() }
+            captured(root, script, *forge, *extra)
+            editForge(root)
+
+            val output = selecting(root)
+
+            assertEquals("unmappable-paths", decisionNotes(root)["full-run-kind"], "$case: $output")
+            assertContains(ranTests(root), "dev.sample.AlphaTest", "$case: $output")
+            if (matched) assertContains(output, "which stays in the change set ($case)", message = case)
+        }
+    }
+
+    @Test
+    fun `asciidoc under a src directory no source set names, and release notes, run nothing extra`(@TempDir dir: File) {
+        captured(
+            dir, minimalBuild,
+            "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"doc\", \"mongo\")\n",
+            "doc/build.gradle.kts" to "plugins { java }\n",
+            "doc/src/en/guide/upgrading.adoc" to "= Upgrading\n",
+            "mongo/build.gradle.kts" to "plugins { java }\n",
+            "mongo/docs/src/docs/asciidoc/index.adoc" to "= Mongo\n",
+            "RELEASE_NOTES.txt" to "1.0\n",
+        )
+        File(dir, "doc/src/en/guide/upgrading.adoc").writeText("= Upgrading, again\n")
+        File(dir, "mongo/docs/src/docs/asciidoc/index.adoc").writeText("= Mongo, again\n")
+        File(dir, "RELEASE_NOTES.txt").writeText("1.1\n")
+
+        val output = selecting(dir)
+
+        assertEquals(emptySet(), ranTests(dir), output)
+        assertContains(output, "pathIgnore left out 3 changed paths (1 by 'default:**/RELEASE_NOTES*', 2 by 'default:**/*.adoc')")
+    }
+
     @Test
     fun `an entry outside the grammar fails the build naming pathIgnore and the entry`(@TempDir dir: File) {
         build(dir, "build.gradle.kts" to declaring("!docs/**"), oneClass, oneTest)

@@ -60,7 +60,7 @@ class MapProvenanceTest {
     private val digestUpTo050 = "965cdb082c9b16416f782c73b99086925df47091ee6bbc0eac7353c6d06dde73"
     private val digestOf060 = "d2b179ea4235ed4027ea6c7486f8dde4afc8803206d5d7eb2cebd6cb8db4973b"
     private val digestOf070 = "d810d9470c31ea0398435f7613e3faf07c1906388a9b59fdb17e928ec31ccf62"
-    private val currentDigest = "bd13e430845ef98d7ab50c35390ca0492b9fa98e2aa2379065f6748f2c8dd99c"
+    private val currentDigest = "7f42f0c253fbf15c69fe5bbcf1fb8be41c023d2f1c6ec15d86e8f9650bcf13c7"
 
     @Test
     fun `each digest scheme gives the digest its release wrote`(@TempDir dir: File) {

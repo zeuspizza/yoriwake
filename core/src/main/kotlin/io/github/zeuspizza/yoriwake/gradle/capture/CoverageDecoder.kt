@@ -289,6 +289,8 @@ internal object CoverageDecoder {
         isolated: Boolean = false,
         /** This capture's environment; see [EnvironmentFingerprint]. Null leaves its JVMs without one. */
         environment: Map<String, String>? = null,
+        /** What this capture's test task ran its tests with; see [TestInputs]. Null leaves its JVMs without a record. */
+        testInputs: Map<String, String>? = null,
         /**
          * The root project's directory, which [RESOURCE_TOUCH_FILE] paths are relative to. Null
          * leaves every decoded JVM's reads unknown.
@@ -373,6 +375,10 @@ internal object CoverageDecoder {
         val decodedJvms = workers.map { "$run/${it.name}" }
         val retainedJvms = positions.map { Tsv.split(it).first() }.filterNot { it in decodedJvms }.distinct()
         EnvironmentFingerprint.write(mapDir, retainedJvms, decodedJvms, environment)
+        TestInputs.write(
+            mapDir, retainedJvms, decodedJvms,
+            testInputs?.let { TestInputs.withBuiltReads(mapDir, it, resourceTouches, rootDir, classpathRecord?.entries?.mapNotNull { entry -> entry.file }) },
+        )
         writeEnvironmentReads(mapDir, workers)
         writePropertyReads(mapDir, workers.map { "$run/${it.name}" to it }, retainedJvms.toSet())
         writeJvmSeconds(mapDir, workers.map { "$run/${it.name}" to it }, retainedJvms.toSet())

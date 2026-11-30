@@ -353,6 +353,119 @@ class PathIgnoreTest {
         assertEquals(PathIgnore.DEFAULTS, declare(listOf("docs/x.md"), true)!!.defaults)
     }
 
+    private fun nested(
+        root: File,
+        included: List<String>? = emptyList(),
+        moduleDirs: List<String> = listOf("", "lib"),
+        sourceDirs: List<String> = emptyList(),
+        maven: Boolean = false,
+    ) = PathIgnore.Declaration(
+        emptyList(), root, sourceDirs, emptyList(), emptySet(), PathIgnore.DEFAULTS,
+        maven = maven, moduleDirs = moduleDirs, includedBuildDirs = included,
+    )
+
+    private fun file(root: File, path: String) = File(root, path).also { it.parentFile.mkdirs() }.writeText("")
+
+    private val handsNothing: () -> Collection<File> = { emptyList() }
+
+    @Test
+    fun `the files of another build the build does not include are left out by default, build files too`(@TempDir root: File) {
+        file(root, "forge/settings.gradle")
+        val paths = listOf("forge/infrastructure/shared.yaml", "forge/sub/build.gradle", "forge/sub/src/main/java/a/T.rocker.raw", "lib/src/main/java/A.java")
+        val applied = PathIgnore.apply(paths, nested(root), handsNothing, namesNothing)
+        assertEquals(listOf("lib/src/main/java/A.java"), applied.kept)
+        assertEquals(setOf("default:nested-build"), applied.ignored.map { it.label }.toSet())
+        assertEquals(setOf("forge"), applied.ignored.map { it.nestedRoot }.toSet())
+        assertTrue(PathIgnoreReport.lines(applied, File(root, "map")).any { it.startsWith("forge holds a build of its own") })
+    }
+
+    @Test
+    fun `a nested build any includeBuild names, or holding a project or a source directory, stays a build file`(@TempDir root: File) {
+        file(root, "forge/settings.gradle")
+        val path = listOf("forge/build.gradle")
+        assertEquals(path, PathIgnore.apply(path, nested(root, included = listOf("forge")), handsNothing, namesNothing).kept)
+        assertEquals(path, PathIgnore.apply(path, nested(root, moduleDirs = listOf("", "forge/app")), handsNothing, namesNothing).kept)
+        assertEquals(path, PathIgnore.apply(path, nested(root, sourceDirs = listOf("forge/src/main/java")), handsNothing, namesNothing).kept)
+        val doc = listOf("forge/notes.md")
+        assertEquals(Protection.BUILD_FILE, PathIgnore.apply(doc, nested(root, included = null), handsNothing, namesNothing).notIgnored.single().protection)
+    }
+
+    @Test
+    fun `a build under src, under buildSrc or inside a module is no nested build to leave out`(@TempDir root: File) {
+        listOf("src/test/resources/projects/x", "buildSrc/x", "lib/samples/x").forEach { file(root, "$it/settings.gradle") }
+        val paths = listOf("src/test/resources/projects/x/build.gradle", "buildSrc/x/build.gradle", "lib/samples/x/build.gradle")
+        assertEquals(paths, PathIgnore.apply(paths, nested(root), handsNothing, namesNothing).kept)
+    }
+
+    @Test
+    fun `a nested build a test class names or the test task hands over keeps every file in it`(@TempDir root: File) {
+        file(root, "forge/settings.gradle")
+        val paths = listOf("forge/app/shared.yaml")
+        val named = PathIgnore.apply(paths, nested(root), handsNothing) { candidates -> candidates.filter { it == "forge" }.toSet() }
+        assertEquals(Protection.NAMED_IN_CLASSES, named.notIgnored.single().protection)
+        file(root, "tools/forge/settings.gradle")
+        val above = PathIgnore.apply(listOf("tools/forge/x.yaml"), nested(root), handsNothing) { candidates -> candidates.filter { it == "tools" }.toSet() }
+        assertEquals(Protection.NAMED_IN_CLASSES, above.notIgnored.single().protection)
+        val handed = PathIgnore.apply(paths, nested(root), { listOf(File(root, "forge/samples")) }, namesNothing)
+        assertEquals(Protection.HANDED_TO_TESTS, handed.notIgnored.single().protection)
+        val unknown = PathIgnore.apply(paths, nested(root), { null }, namesNothing)
+        assertEquals(Protection.HANDED_TO_TESTS, unknown.notIgnored.single().protection)
+        assertEquals(paths, PathIgnore.apply(paths, nested(root), { listOf(root, File(root, "lib")) }, namesNothing).ignored.map { it.path })
+    }
+
+    @Test
+    fun `on Maven a directory with a pom of no reactor module is another build, unless it lies under src`(@TempDir root: File) {
+        file(root, "examples/pom.xml")
+        file(root, "lib/pom.xml")
+        file(root, "lib/src/it/case/pom.xml")
+        val declaration = nested(root, maven = true)
+        val applied = PathIgnore.apply(listOf("examples/pom.xml", "lib/pom.xml", "lib/src/it/case/pom.xml", "lib/src/it/case/x.md"), declaration, handsNothing, namesNothing)
+        assertEquals(listOf("examples/pom.xml"), applied.ignored.map { it.path })
+        assertEquals(listOf("lib/pom.xml", "lib/src/it/case/pom.xml", "lib/src/it/case/x.md"), applied.kept)
+        assertEquals(setOf(Protection.BUILD_FILE), applied.notIgnored.map { it.protection }.toSet())
+        assertEquals(listOf("examples/pom.xml"), PathIgnore.apply(listOf("examples/pom.xml"), nested(root, maven = true, moduleDirs = listOf("", "examples")), handsNothing, namesNothing).kept)
+    }
+
+    @Test
+    fun `includeBuild names its build by literals only`() {
+        assertEquals(listOf("forge", "../logic", "x"), PathIgnore.includedBuilds("includeBuild('forge')\npluginManagement { includeBuild(\"../logic\") }\nincludeBuild 'x'"))
+        assertEquals(emptyList(), PathIgnore.includedBuilds("include(\"a\")\ngradle.includedBuilds"))
+        assertNull(PathIgnore.includedBuilds("includeBuild(file(\"forge\"))"))
+        assertNull(PathIgnore.includedBuilds("includeBuild(\"${'$'}rootDir/forge\")"))
+    }
+
+    @Test
+    fun `asciidoc and release notes are defaults`(@TempDir root: File) {
+        val paths = listOf("guide/x.adoc", "RELEASE_NOTES.txt", "RELEASE-NOTES.md", "sub/RELEASE_NOTES")
+        assertEquals(paths.sorted(), PathIgnore.apply(paths, withDefaults(root), namesNothing).ignored.map { it.path })
+    }
+
+    @Test
+    fun `documentation under a src directory that names no source set of a fully reported module is left out`(@TempDir root: File) {
+        val declaration = PathIgnore.Declaration(
+            emptyList(), root, emptyList(), emptyList(), emptySet(), PathIgnore.DEFAULTS,
+            moduleDirs = listOf("", "doc", "mongo", "app"),
+            sourceSetNames = mapOf("" to setOf("main", "test"), "doc" to setOf("main", "test"), "mongo" to setOf("main", "test")),
+        )
+        val left = listOf("doc/src/en/guide/x.adoc", "mongo/docs/src/docs/asciidoc/x.adoc", "src/docs/x.md")
+        val kept = listOf("doc/src/test/resources/x.md", "app/src/foo/x.md", "doc/src/en/notes.txt", "doc/src/x.md", "doc/src/en/README.txt")
+        val applied = PathIgnore.apply(left + kept, declaration, namesNothing)
+        assertEquals(left.sorted(), applied.ignored.map { it.path })
+        assertTrue(kept.all { it in applied.kept })
+        val maven = PathIgnore.Declaration(emptyList(), root, emptyList(), emptyList(), emptySet(), PathIgnore.DEFAULTS, maven = true, moduleDirs = listOf(""))
+        assertEquals(listOf("src/changes/x.md"), PathIgnore.apply(listOf("src/changes/x.md"), maven, namesNothing).kept)
+    }
+
+    @Test
+    fun `defaults off turn the nested build off with the others`(@TempDir root: File) {
+        file(root, "forge/settings.gradle")
+        val project = ProjectBuilder.builder().withProjectDir(root).build()
+        file(root, "settings.gradle")
+        assertNull(io.github.zeuspizza.yoriwake.gradle.wiring.pathIgnoreDeclaration(project, emptyList(), false, emptyList(), listOf("HEAD"), listOf("forge/x.yaml"), null))
+        val on = io.github.zeuspizza.yoriwake.gradle.wiring.pathIgnoreDeclaration(project, emptyList(), true, emptyList(), listOf("HEAD"), listOf("forge/x.yaml"), null)
+        assertEquals(emptyList(), on!!.includedBuildDirs)
+    }
+
     @Test
     fun `a default entry is written with its prefix in the change set`() {
         assertEquals("docs/x.md\tdefault:docs/", PathIgnore.encode(PathIgnore.Ignored("docs/x.md", "docs/", default = true)))

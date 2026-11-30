@@ -22,7 +22,7 @@ internal object LargeChange {
      */
     fun counted(changed: List<String>, declaration: PathIgnore.Declaration?, notReadByTests: List<String> = emptyList()): Int {
         val declared = NotRead.declared(notReadByTests)
-        return PathIgnore.apply(changed.distinct(), declaration) { emptySet() }.kept.count { !declared(it) }
+        return PathIgnore.apply(changed.distinct(), declaration, { emptySet() }) { emptySet() }.kept.count { !declared(it) }
     }
 
     /** Why [count] changed paths against [base] are not selected on, or null at or below [threshold]. */

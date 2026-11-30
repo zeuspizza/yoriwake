@@ -4,10 +4,12 @@
   {"run": 43377912747, "commit": "99ad9fc2", "modes": ["fast"]}
  ],
  "estimated": [
+  "functional/BuildEditByEffectFunctionalTest",
   "functional/ChangeShapesFunctionalTest",
   "functional/InJvmParallelismCharacterizationTest",
   "functional/IsolatedCaptureBudgetFunctionalTest",
   "functional/KoverFunctionalTest",
+  "maven/BuildEditByEffectFunctionalTest",
   "maven/PathsNoTestReadsFunctionalTest"
  ],
  "suites": {
@@ -68,6 +70,7 @@
   "functional/AuditAndExplainFunctionalTest": {"baseline": 21, "guard": 20},
   "functional/BootClassPathFunctionalTest": {"baseline": 40, "guard": 31},
   "functional/BranchPolicyFunctionalTest": {"baseline": 38, "guard": 32},
+  "functional/BuildEditByEffectFunctionalTest": {"baseline": 60, "guard": 60},
   "functional/CaptureFunctionalTest": {"baseline": 27, "guard": 29},
   "functional/ChangeShapesFunctionalTest": {"baseline": 50, "guard": 50},
   "functional/ChangedBytesFunctionalTest": {"baseline": 30, "guard": 14},
@@ -116,6 +119,7 @@
   "functional/UninstrumentedTestClassFunctionalTest": {"baseline": 45, "guard": 41},
   "maven/AuditAndExplainFunctionalTest": {"baseline": 11, "guard": 10},
   "maven/BuildCacheFunctionalTest": {"baseline": 58, "guard": 50},
+  "maven/BuildEditByEffectFunctionalTest": {"baseline": 40, "guard": 40},
   "maven/CaptureFunctionalTest": {"baseline": 12, "guard": 12},
   "maven/DeclineFunctionalTest": {"baseline": 51, "guard": 52},
   "maven/DevelocityFunctionalTest": {"baseline": 32, "guard": 19},

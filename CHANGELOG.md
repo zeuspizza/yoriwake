@@ -15,6 +15,8 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+- A changed build file that leaves what the test task runs its tests with as recorded no longer runs every test; the classpath and class bytes decide. Map: left alone; the next capture records the test task's inputs.
+- The defaults leave out AsciiDoc and release-notes files, documentation under `src/<name>/` that is no source set, and another build below the root that this one does not include. Map: left alone.
 - Robolectric's native runtime (SDK 34 and lower) is a reviewed native library: its load no longer runs every later test of its JVM. Map: left alone.
 - Mocking inline inside Robolectric's sandbox no longer runs every later test of its JVM: Byte Buddy's attacher is reviewed there too. Map: left alone.
 - Contributors: CI skips the Central mirror for builds with dependency verification, and mvnw downloads Maven through it. Map: left alone.

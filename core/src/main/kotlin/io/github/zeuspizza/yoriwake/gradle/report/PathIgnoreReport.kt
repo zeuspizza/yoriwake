@@ -21,6 +21,9 @@ internal object PathIgnoreReport {
                 "pathIgnore left out ${applied.ignored.size} changed paths ($perEntry): " +
                     named(applied.ignored.map { it.path })
             )
+            applied.ignored.mapNotNull { it.nestedRoot }.distinct().take(NAMED).forEach { root ->
+                add("$root holds a build of its own that this build neither includes nor builds, so its files are left out")
+            }
             val evidence = evidence(applied, mapDir)
             applied.ignored.filter { evidence[it.path] == PathIgnore.Evidence.READ }.take(NAMED).forEach { ignored ->
                 add(

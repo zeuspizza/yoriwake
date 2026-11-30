@@ -149,8 +149,8 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   Four kinds of file are no change: an IDE's state (anything under an `.idea`, `.vscode` or
   `.fleet` directory at any depth, and `*.iml` files); a file the build's `notReadByTests` lists
   (see [Properties and tasks](#properties-and-tasks)); a path the build's `pathIgnore` declares, or
-  one of its [defaults](#the-defaults) matches (README and Markdown files, `docs/` and
-  `.github/`), unless kept (see [Paths no test reads](#paths-no-test-reads)); and a Java or Kotlin source of a module that is not
+  one of its [defaults](#the-defaults) matches (README, Markdown, AsciiDoc and release-notes files, `docs/`,
+  `.github/` and another build this one does not include), unless kept (see [Paths no test reads](#paths-no-test-reads)); and a Java or Kotlin source of a module that is not
   on the task's runtime classpath, which no compiled class of the task names, or that module's build
   script or other file under `src/` when nothing carries it to a test (see [How it
   works](#how-it-works)). The console counts the first two and names each of the third, and each
@@ -1731,12 +1731,51 @@ What it does not show:
 - A task off the JUnit Platform never asks the filter: its outcome is `not-decided`, and its tests
   are counted in `testsWithoutVerdict`.
 
+## Build file edits
+
+A changed build file is judged by what it does to the test task. Every capture records what the
+test task runs its tests with apart from its classpath and its test classes: on Gradle, the Gradle
+version, the task's input properties, its working directory, `failFast`, include and exclude
+patterns and test framework, its JVM arguments other than system properties, the files it declares
+as inputs, its environment where it differs from the daemon's, and what the tasks it depends on
+write off its classpath; on Maven, the Maven and Surefire or Failsafe versions, the execution's
+configuration as the POM sets it, the properties Surefire reads by name and the resolved `argLine`.
+Values are kept as digests salted per map. System properties, the JDK and the listed variables are
+the [environment fingerprint](#the-environment-fingerprint)'s. Left out, as yoriwake's
+own: its properties and agent, JaCoCo's agent options, a selecting run's relaxed empty-run checks,
+and `forkEvery` and `maxParallelForks`, which an isolated capture sets.
+
+A selecting run whose changed paths include a module's own build script, the root's settings
+script, `gradle.properties` or version catalog under `gradle/`, or a reactor POM compares that
+record with its own, flag or not. When they match, those files leave the change set and the
+classpath and the class bytes decide what runs, as for an accepted
+[dependency bump](#dependency-bumps): a library new to the classpath still runs every test, moved
+libraries run the tests that reached them, and changed classes run the tests that loaded them.
+Each test that ran at or after its JVM first read an accepted file, or a file the build wrote beneath
+the root (one git does not track and no classpath entry holds) whose content changed since the
+capture, runs too. The console names the accepted files.
+
+Otherwise every test runs, naming why:
+
+- A component differs (`build-edit-inputs-changed`); the console names it, never its value.
+- The test task runs an action of the build's or a plugin's, whose code no record shows
+  (`build-edit-task-actions`): anything but Gradle's own test execution, yoriwake's actions and the
+  one action JaCoCo adds.
+- What a task the test task depends on wrote off its classpath differs
+  (`build-edit-dependency-outputs`).
+- The map records no such record, or some test JVM's file reads were not recorded
+  (`build-edit-inputs-unrecorded`), as a map recorded before this release; the next capture
+  records them. With `narrowDependencies`, such a map judges a bump by its text instead.
+
+The wrapper, `buildSrc`, an included build's files and anything under `.mvn` stay paths coverage
+cannot see (`unmappable-paths`): their code runs in the build itself.
+
 ## Dependency bumps
 
-A changed build script or version catalog is a path coverage cannot see, so a commit that only
-bumps library versions runs every test. With `narrowDependencies = true` in the extension (or
-`-Pyoriwake.narrowDependencies` for one invocation), a selecting run narrows it instead: it runs
-the tests whose JVM reached a jar the bump moved. Off by default.
+With `narrowDependencies = true` in the extension (or `-Pyoriwake.narrowDependencies` for one
+invocation), a selecting run whose map holds no record of the test task's inputs (see
+[Build file edits](#build-file-edits)) judges a build file by its text instead: it runs the tests
+whose JVM reached a jar the bump moved. Off by default.
 
 A changed build file is accepted when every line it changes is one of these, identical to the line
 it replaces but for one version literal:
@@ -1904,7 +1943,10 @@ compiles or what the build reads. The run names each, with the protection that k
   module's source roots and resource and test-resource directories). So a Markdown fixture under
   `src/test/resources` keeps forcing with `**/*.md` declared. A default entry also keeps out of any
   directory named `src`; the build's own entry may name a file there that no source set holds,
-  such as the changes plugin's `src/changes/changes.xml`;
+  such as the changes plugin's `src/changes/changes.xml`. On Gradle, the documentation defaults
+  (`**/*.md`, `**/*.adoc`) may leave out a file under `src/<name>/` when `<name>` is no source set
+  of the project that holds it and that project has no Android or Kotlin Multiplatform plugin, such
+  as `docs/src/docs/asciidoc/index.adoc`;
 - `build-file`: a build script (`*.gradle`, `*.gradle.kts`), `gradle.properties`, a version
   catalog, anything under a `gradle` directory, the wrapper, and build logic: `buildSrc`, a build
   this one includes, and any directory below the root that holds its own settings file. On Maven:
@@ -1913,7 +1955,11 @@ compiles or what the build reads. The run names each, with the protection that k
 - `outside-root`: a path in the repository outside the root project's directory, when the build
   lives in a subdirectory;
 - `named-in-classes`: a path whose full path or file name a compiled class of the task holds as a
-  string, such as a `ReadmeTest` naming `README.md`;
+  string, such as a `ReadmeTest` naming `README.md`; for a file `default:nested-build` matches, the
+  other build's directory, by its path or its name;
+- `handed-to-tests`: a file `default:nested-build` matches, when the test task hands its test JVM
+  the other build's directory, or a directory above it below the root (a JVM argument, a system
+  property, an environment value), or when what it hands over cannot be read;
 - `git-quoted`: a path git printed in quotes, as it does a name with bytes it escapes, which no
   rule above can be judged on.
 
@@ -1947,10 +1993,22 @@ each failing test selection would have left out.
 
 ### The defaults
 
-A build that sets nothing ignores four entries, matched after its own: `.github/`, `docs/`
-(the root project's `docs` directory only), `**/README*` and `**/*.md`. So a commit that touches
-only documentation or CI configuration runs nothing extra. A default entry has every protection
-above and the same read check, and two rules a declared entry does not, since nobody vouched for it:
+A build that sets nothing ignores these entries, matched after its own: `.github/`, `docs/`
+(the root project's `docs` directory only), `**/README*`, `**/*.md`, `**/*.adoc`,
+`**/RELEASE-NOTES*` and `**/RELEASE_NOTES*`. So a commit that touches only documentation or CI
+configuration runs nothing extra.
+
+One more default, `default:nested-build`, leaves out every file inside another build below the
+root: a directory with its own settings file (on Maven, its own `pom.xml`) that this build neither
+includes nor builds, build files included, as a sample or a tool kept beside the build. It does not
+apply to a directory that an `includeBuild` names in any settings file of this build or of a build
+it includes (`pluginManagement` blocks too), that holds or lies inside a project, a reported source
+directory or an included build, or that lies under `src` or `buildSrc`; on Maven, to a module of
+the reactor or a directory under `src`, such as an invoker test's project. A settings file that
+names an included build by anything but a plain string leaves every such directory a build file.
+
+A default entry has every protection above and the same read check, and two rules a declared entry
+does not, since nobody vouched for it:
 
 - `no-read-evidence`: every path a default matches stays in the change set unless the map recorded
   the reads of every test JVM. A declared entry is left as made instead.
@@ -2443,7 +2501,7 @@ The extension, `yoriwake { }` in the build script of each project that applies t
 | `fullRunEveryDays` | `Int` | unset | Run every test once this many days have passed since a task's last full run; with both set, whichever comes first. |
 | `notReadByTests` | `List<String>` | empty | Deprecated: use `pathIgnore`. Globs of files no test or build reads: a changed one is no change. |
 | `pathIgnore` | `List<String>` | empty | Ant-style globs of paths no test reads: a changed one leaves the change set, unless protected. Matched before the defaults. See [Paths no test reads](#paths-no-test-reads). |
-| `pathIgnoreDefaults` | `Boolean` | `true` | Ignore README and Markdown files, `docs/` and `.github/` without listing them. See [The defaults](#the-defaults). |
+| `pathIgnoreDefaults` | `Boolean` | `true` | Ignore README, Markdown, AsciiDoc and release-notes files, `docs/`, `.github/` and builds this one does not include without listing them. See [The defaults](#the-defaults). |
 | `stampedFiles` | `List<String>` | empty | Globs of build output on the test classpath stamped on every build that no test depends on: a changed one is no change. See [Generated files on the test classpath](#generated-files-on-the-test-classpath). |
 | `stampedConstants` | `List<String>` | empty | `<class>#<field>` compile-time constants stamped on every build that no test depends on: a class whose only change is their values is no change. See [Constants stamped on every build](#constants-stamped-on-every-build). |
 | `environmentInclude` | `List<String>` | empty | Environment variables compared besides `TZ`, `LANG` and `LC_ALL`. See [The environment fingerprint](#the-environment-fingerprint). |

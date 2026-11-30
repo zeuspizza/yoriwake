@@ -443,8 +443,8 @@ class AuditAndExplainFunctionalTest : FunctionalTestSupport() {
 
         runner(dir, "test", "-Pyoriwake.internal.loaded").build()
 
-        // A build script is a build input: it changes what compiles, so it must keep forcing.
-        File(dir, "build.gradle.kts").appendText(System.lineSeparator() + "// touched")
+        // A build script edit that changes what the test task runs with must keep forcing.
+        File(dir, "build.gradle.kts").appendText(System.lineSeparator() + "tasks.test { environment(\"TOUCHED\", \"1\") }")
 
         val output = runner(dir, "yoriwakeExplainTest").build().output
 

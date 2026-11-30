@@ -113,7 +113,7 @@ class IsolatedCaptureFunctionalTest : FunctionalTestSupport() {
     /** A change coverage can learn from, beside one it cannot see, so the run falls back and would capture. */
     private fun forceAFallback(dir: File) {
         changeBeta(dir)
-        File(dir, "build.gradle.kts").appendText("\n// forces a full run\n")
+        File(dir, "config.yaml").writeText("forces a full run\n")
     }
 
     private fun selecting(dir: File, vararg extra: String): String {
@@ -139,7 +139,7 @@ class IsolatedCaptureFunctionalTest : FunctionalTestSupport() {
 
         // With what forced it gone, the next selecting run narrows from the map it left alone. The
         // change is committed, so only the base widened back to the map's older stamp still sees it.
-        File(dir, "build.gradle.kts").writeText(hostBuild())
+        File(dir, "config.yaml").delete()
         commit(dir, "beta")
         selecting(dir)
 
