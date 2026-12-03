@@ -361,8 +361,8 @@ internal class DecodeRun(
                     artifacts?.constantDigests()
                 }.onFailure {
                     logger.warn(
-                        "[yoriwake] $taskPath: could not record constants ($it); every change to " +
-                            "a constant holder forces until the next capture succeeds"
+                        "[yoriwake] $taskPath: could not record constants ($it); a change to a constant " +
+                            "holder forces whenever the compiled classes cannot be compared, until the next capture succeeds"
                     )
                 }.getOrNull(),
                 // A digest of every class, so a later run can see changes `git diff`

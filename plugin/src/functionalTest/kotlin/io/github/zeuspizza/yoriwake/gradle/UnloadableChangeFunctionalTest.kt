@@ -1,0 +1,108 @@
+package io.github.zeuspizza.yoriwake.gradle
+
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+
+/**
+ * A changed class no entry of a test task's classpath carries, such as another module's test class,
+ * is no change for that task: its test JVM cannot load the class by any name.
+ */
+class UnloadableChangeFunctionalTest : FunctionalTestSupport() {
+
+    /** `:b` tests against `:a`'s main output, with [extra] in its build script. */
+    private fun twoModules(dir: File, extra: String = "", fixtures: Boolean = false) {
+        File(dir, "settings.gradle.kts").writeText("rootProject.name = \"two\"\ninclude(\"a\", \"b\")\n")
+        val junit = """
+            repositories { mavenCentral() }
+            tasks.test { useJUnitPlatform() }
+        """.trimIndent()
+        val deps = """
+            testImplementation(platform("org.junit:junit-bom:5.11.4"))
+            testImplementation("org.junit.jupiter:junit-jupiter")
+            testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+        """.trimIndent()
+        write(dir, "a/build.gradle.kts", """
+            plugins { `java-library`; jacoco; id("io.github.zeuspizza.yoriwake")${if (fixtures) "; `java-test-fixtures`" else ""} }
+            dependencies {
+            $deps
+            }
+            $junit
+        """.trimIndent())
+        write(dir, "b/build.gradle.kts", """
+            plugins { java; jacoco; id("io.github.zeuspizza.yoriwake") }
+            dependencies {
+            $deps
+                implementation(project(":a"))
+                ${if (fixtures) "testImplementation(testFixtures(project(\":a\")))" else ""}
+            }
+            $junit
+            $extra
+        """.trimIndent())
+        write(dir, "a/src/main/java/dev/a/Thing.java", "package dev.a;\npublic class Thing { public int n() { return 1; } }\n")
+        write(dir, "a/src/test/java/dev/a/ThingTest.java", test("dev.a", "ThingTest", "assertEquals(1, new Thing().n());"))
+        write(dir, "b/src/main/java/dev/b/User.java", "package dev.b;\npublic class User { public int n() { return new dev.a.Thing().n(); } }\n")
+        write(dir, "b/src/test/java/dev/b/UserTest.java", test("dev.b", "UserTest", "assertEquals(1, new User().n());"))
+        if (fixtures) write(dir, "a/src/testFixtures/java/dev/a/Fixture.java", "package dev.a;\npublic class Fixture { public static int one() { return 1; } }\n")
+        ignoreBuildOutputs(dir)
+        git(dir, "init", "-q")
+        commit(dir, "base")
+        runner(dir, "test").build()
+    }
+
+    private fun test(pkg: String, name: String, body: String) = """
+        package $pkg;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertEquals;
+        class $name { @Test void passes() { $body } }
+    """.trimIndent() + "\n"
+
+    private fun write(dir: File, path: String, text: String) =
+        File(dir, path).apply { parentFile.mkdirs() }.writeText(text)
+
+    /** Selects `:b:test` after `a`'s test output is built, so the changed class is compiled. */
+    private fun selectB(dir: File): String {
+        File(dir, "b/build/test-results").deleteRecursively()
+        return runner(dir, ":a:testClasses", ":b:test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+    }
+
+    private fun ranInB(dir: File): Set<String> =
+        File(dir, "b/build/test-results/test").listFiles { f: File -> f.name.endsWith(".xml") }.orEmpty()
+            .mapTo(sortedSetOf()) { it.name.removePrefix("TEST-").removeSuffix(".xml") }
+
+    @Test
+    fun `another module's changed test class is no change for a task that cannot load it`(@TempDir dir: File) {
+        twoModules(dir)
+        write(dir, "a/src/test/java/dev/a/ThingTest.java", test("dev.a", "ThingTest", "assertEquals(2, new Thing().n() + 1);"))
+
+        val output = selectB(dir)
+
+        assertEquals(emptySet(), ranInB(dir), output)
+        assertContains(output, "1 compiled to classes no entry of this task's classpath carries")
+    }
+
+    @Test
+    fun `another module's changed test class a path handed to the test JVM reaches still forces`(@TempDir dir: File) {
+        twoModules(dir, extra = "tasks.test { systemProperty(\"a.tests\", rootDir.resolve(\"a/build/classes/java/test\").path) }")
+        write(dir, "a/src/test/java/dev/a/ThingTest.java", test("dev.a", "ThingTest", "assertEquals(2, new Thing().n() + 1);"))
+
+        val output = selectB(dir)
+
+        assertEquals(setOf("dev.b.UserTest"), ranInB(dir), output)
+        assertFalse("no entry of this task's classpath carries" in output, output)
+    }
+
+    @Test
+    fun `another module's changed test fixture on the classpath is still judged`(@TempDir dir: File) {
+        twoModules(dir, fixtures = true)
+        write(dir, "a/src/testFixtures/java/dev/a/Fixture.java", "package dev.a;\npublic class Fixture { public static int one() { return 2 - 1; } }\n")
+
+        val output = selectB(dir)
+
+        // Judged by coverage and absence as before, whatever that decides.
+        assertFalse("no entry of this task's classpath carries" in output, output)
+    }
+}

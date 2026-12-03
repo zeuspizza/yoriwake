@@ -93,6 +93,7 @@ Every line carries the `[yoriwake]` prefix.
 | `:test would run everything: <reason>` | from `yoriwakeExplain<Task>`: what forced it |
 | `:test: <paths> changed during :test's last capture build …` | on a forced run: untracked files that force it, by where they came from, and how to list them in `pathIgnore`; see [Files written into the source tree](#files-written-into-the-source-tree) |
 | `:test: N changed file(s) of modules this task neither loads nor reaches, … are no change: <paths>` | another module's build script or files under `src/` left out of the change set, as nothing carries them to a test; see [How it works](#how-it-works) |
+| `:test N changed class source(s) compiled to classes no entry of this task's classpath carries, … are no change: <paths>` | another module's class sources, such as its tests, whose compiled classes the test JVM cannot load by any name, left out of the change set as nothing else carries them to a test; see [How it works](#how-it-works) |
 | `pathIgnore left out N changed paths (…): <paths>` | the changed paths `pathIgnore` took out of the change set, counted by entry; see [Paths no test reads](#paths-no-test-reads) |
 | `pathIgnore entry '<entry>' matches <path>, which stays in the change set (<protection>)` | a declared path that is protected, and why |
 | `<path> was read at capture, … despite pathIgnore entry '<entry>' …` | a test JVM read a declared path when the map was recorded, so the tests from that read on run |
@@ -222,9 +223,9 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   test task's own `doFirst` actions from the build script, since Gradle runs yoriwake's actions
   first, so a file such an action writes into the source tree is not compared. Untracked files
   under build output and Gradle's own state are never a change, by design;
-- a changed class declaring a compile-time constant another class could reference, when the value
-  differs from the map's and the compiled classes could not be compared with the map's digests
-  (`constant-changed`), or when the map never recorded the constant (`constant-unrecorded`). When
+- a changed class declaring a compile-time constant another class could reference, when the
+  compiled classes could not be compared with the map's digests and the value differs from the
+  map's (`constant-changed`) or the map never recorded the constant (`constant-unrecorded`). When
   they were compared, the classes compiled with the new value are the ones whose bytes changed,
   and their tests run as for any other changed bytes;
 - a changed Kotlin source in a build that emits no `SourceDebugExtension` (see [Kotlin](#kotlin));
@@ -1056,7 +1057,9 @@ Three things differ:
   or walks the tree to the file is skipped when nothing else selects it. So is one that holds a
   middle part of the path, which neither starts at the module's name nor ends in the file's name
   (`src/main/java/dev/beta`), and joins the rest. Write the path from the module, or from `src` to
-  the file's name, as one string, or pin the test. The same holds for that module's build script
+  the file's name, as one string, or pin the test. The same holds for a class source of a module the
+  task does reach whose compiled classes no classpath entry carries, such as that module's test
+  class, for that module's build script
   and other files under `src/`, and for a test handed the repository root, or a directory above
   it, that walks to one of them. So does a convention plugin, already applied and unchanged, that
   configures the test from a value the module's build script sets, a script of the tested module,

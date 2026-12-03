@@ -71,4 +71,22 @@ class MapReaderReasonTest {
 
         assertEquals(MapReader.Result.Reason.UNREADABLE, MapReader.read(dir).reason())
     }
+
+    @Test
+    fun `the cheap no-map answer agrees with the reader`(@TempDir root: File) {
+        val cases = mapOf(
+            "absent" to { _: File -> },
+            "empty" to { d: File -> map(d, "${AgentContract.MAP_SCHEMA_VERSION}", "\n") },
+            "usable" to { d: File -> map(d, "${AgentContract.MAP_SCHEMA_VERSION}", "SUCCESSFUL\t1\tcom.acme.A\tt\n") },
+            "unversioned" to { d: File -> map(d, null, "SUCCESSFUL\t1\tcom.acme.A\tt\n") },
+            "other version" to { d: File -> map(d, "999", "") },
+            "unreadable" to { d: File -> map(d, "${AgentContract.MAP_SCHEMA_VERSION}", "this is not a record\n") },
+        )
+        for ((name, write) in cases) {
+            val dir = File(root, name).also(write)
+
+            assertEquals(MapReader.read(dir).reason() == MapReader.Result.Reason.NO_MAP, MapReader.noMap(dir), name)
+        }
+        assertEquals(true, MapReader.noMap(null))
+    }
 }

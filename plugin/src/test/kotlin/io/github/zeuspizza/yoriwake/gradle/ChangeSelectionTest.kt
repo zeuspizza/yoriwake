@@ -1330,16 +1330,16 @@ class ChangeSelectionTest {
             ).value!!
         )
 
-        // The map recorded no constant for the holder, which forces beside a comparison that ran.
+        // The map records no annotations, which forces beside a comparison that ran.
         val widening = widenForInlining(
             listOf("com.acme.Holder"), facts,
             recordedConstants = emptyMap(),
             digestRule = DigestRule(recorded, bytesAreFresh = true),
-            recordedAnnotations = emptyMap(),
+            recordedAnnotations = null,
         )
 
-        assertTrue(widening.forces, "a holder the map recorded no constant for must still force")
-        assertEquals(RefusalKind.CONSTANT_UNRECORDED, widening.refusalKind)
+        assertTrue(widening.forces, "a map with no annotations table must still force")
+        assertEquals(RefusalKind.ANNOTATIONS_UNRECORDED, widening.refusalKind)
         assertEquals(setOf("com.acme.Holder"), widening.digest!!.added,
             "the forced run recorded nothing about what the digest rule could see")
     }
@@ -1403,14 +1403,53 @@ class ChangeSelectionTest {
     }
 
     @Test
-    fun `a constant the map never recorded forces though the bytes were compared`() {
+    fun `a constant the map never recorded stands down when the bytes were compared`() {
         val name = "io.github.zeuspizza.yoriwake.gradle.fixtures.HasConstant"
 
         val refusal = constantHolderRefusal(setOf(name), emptyMap(), DigestWidening()) { prefix ->
             listOf(prefix to bytesOf(prefix))
         }
 
-        assertEquals(RefusalKind.CONSTANT_UNRECORDED, refusal?.refusalKind)
+        assertNull(refusal, "a compared build forced on a constant the capture never held: ${refusal?.refusal}")
+    }
+
+    @Test
+    fun `a constant the map never recorded forces when the bytes were not compared`() {
+        val name = "io.github.zeuspizza.yoriwake.gradle.fixtures.HasConstant"
+        val silences = listOf(DigestSilence.TABLE_ABSENT, DigestSilence.WALK_UNREADABLE, DigestSilence.WALK_BUDGET_SPENT)
+        for (comparison in listOf(null) + silences.map { DigestWidening(silence = it.token) }) {
+            val refusal = constantHolderRefusal(setOf(name), emptyMap(), comparison) { prefix ->
+                listOf(prefix to bytesOf(prefix))
+            }
+
+            assertEquals(RefusalKind.CONSTANT_UNRECORDED, refusal?.refusalKind, "after ${comparison?.silence}")
+            comparison?.silence?.let { assertContains(refusal!!.refusal!!, it) }
+        }
+    }
+
+    @Test
+    fun `a new constant holder hands the classes compiled with it to the selector when the bytes were compared`(
+        @TempDir dir: File,
+    ) {
+        // The holder is new since the capture, so the map holds no constant digest for it.
+        val facts = oneModule(
+            dir,
+            "com.acme.Holder" to javaClassBytes("com.acme.Holder", "LIMIT", 11),
+            "com.acme.Consumer" to javaClassBytes("com.acme.Consumer", "COPY", 11),
+        )
+        val recorded = mapOf(
+            "com.acme.Consumer" to Recordability.classDigest(javaClassBytes("com.acme.Consumer", "COPY", 10)).value!!,
+        )
+
+        val widening = widenForInlining(
+            listOf("com.acme.Holder"), facts,
+            recordedConstants = emptyMap(),
+            digestRule = DigestRule(recorded, bytesAreFresh = true),
+            recordedAnnotations = emptyMap(),
+        )
+
+        assertFalse(widening.forces, "a compared build forced on a new holder: ${widening.refusal}")
+        assertEquals(setOf("com.acme.Consumer"), widening.changedBytes)
     }
 
     @Test

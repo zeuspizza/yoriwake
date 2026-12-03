@@ -17,6 +17,9 @@ package io.github.zeuspizza.yoriwake.gradle.change
  * So each drops only when no class or resource of the task names it, the task neither hands its
  * module's directory to the test JVM nor depends on a task of it, and no build script reaches
  * across ([BuildFileReach]). Every other file of the module keeps forcing.
+ *
+ * A class source of a module that is on the classpath drops when no entry of it carries any class
+ * the file compiled to ([unloadable]).
  */
 internal object ClasspathScope {
 
@@ -93,6 +96,72 @@ internal object ClasspathScope {
         present: Set<String>,
         namedInClasses: (Collection<String>) -> Set<String>?,
     ): Restriction = restrict(paths, moduleDirs, present, namedInClasses, null)
+
+    /**
+     * What a class source of a module on the classpath must clear before it drops as one no test of
+     * the task can load. Each answer that cannot be had (null, or a throw) keeps the path.
+     */
+    class Loadability(
+        /** The binary names of the classes [path] compiled to under its module's build directory, on the classpath or not. */
+        val compiled: (path: String) -> List<String>?,
+        /** Which of these class names some entry of the classpath carries, a library's included. */
+        val carried: (Collection<String>) -> Set<String>?,
+        /** Which of these paths a compiled class of the task names. */
+        val namedInClasses: (Collection<String>) -> Set<String>?,
+        /** Which of these class names a resource the task can read names. */
+        val namedInResources: (Collection<String>) -> Set<String>?,
+        /** Which of these paths a capturing test JVM may have read as a source file. */
+        val readAsSource: (Collection<String>) -> Set<String>?,
+        /** Which of these class names a capturing test JVM may have loaded, by a class loader of its own say. */
+        val loaded: (Collection<String>) -> Set<String>?,
+        /** Whether the task hands its test JVM a path beyond its classpath that reaches this module directory. */
+        val handsOver: (moduleDir: String) -> Boolean?,
+        /** Whether the task runs code in JVMs the agent cannot see, whose classpath is another one. */
+        val unobservedJvm: () -> Boolean?,
+    )
+
+    /**
+     * The class sources of [present] modules whose every compiled class no classpath entry carries,
+     * such as another module's test class: a test JVM resolves a class name only against its
+     * classpath, so no test of the task can execute, load or reflect on them. Each must also clear
+     * [loadability]: no class or resource of the task names it, no capturing JVM read it as a
+     * source or loaded one of its classes, no path handed to the test JVM reaches its module, and
+     * the task runs no JVM of another classpath. A class whose compiled output cannot be found
+     * keeps forcing. [present] holds only other modules with an entry on the test runtime
+     * classpath: the task's own module, and one it reaches only at compile time or through a task,
+     * are judged as before.
+     */
+    fun unloadable(
+        paths: Collection<String>,
+        moduleDirs: Map<String, String>,
+        present: Set<String>,
+        loadability: Loadability,
+    ): List<String> = runCatching {
+        if (present.isEmpty()) return emptyList()
+        val owned = paths.mapNotNull { path ->
+            val (dir, module) = ownerOf(path, moduleDirs) ?: return@mapNotNull null
+            if (module !in present || !isClassSource(path, dir)) null else path to dir
+        }
+        if (owned.isEmpty() || loadability.unobservedJvm() != false) return emptyList()
+        val classes = owned.mapNotNull { (path, dir) -> loadability.compiled(path)?.let { Triple(path, dir, it) } }
+            .filter { (_, _, names) -> names.isNotEmpty() }
+        if (classes.isEmpty()) return emptyList()
+        val carried = loadability.carried(classes.flatMap { it.third }.distinct()) ?: return emptyList()
+        var candidates = classes.filter { (_, _, names) -> names.none { it in carried } }
+        if (candidates.isEmpty()) return emptyList()
+        val named = loadability.namedInClasses(candidates.map { it.first }) ?: return emptyList()
+        val inResources = loadability.namedInResources(candidates.flatMap { it.third }.distinct()) ?: return emptyList()
+        val read = loadability.readAsSource(candidates.map { it.first }) ?: return emptyList()
+        val loaded = loadability.loaded(candidates.flatMap { it.third }.distinct()) ?: return emptyList()
+        candidates = candidates.filter { (path, dir, names) ->
+            path !in named &&
+                path !in read &&
+                names.none { it in loaded } &&
+                names.none { it in inResources } &&
+                loadability.handsOver(dir) == false
+        }
+        candidates.map { it.first }
+    }.getOrDefault(emptyList())
 
     /** The build files and other `src` files of absent modules that clear [others]. */
     private fun droppedOthers(

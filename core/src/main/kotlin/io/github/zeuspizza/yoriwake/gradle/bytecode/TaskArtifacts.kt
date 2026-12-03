@@ -225,6 +225,51 @@ internal class TaskArtifacts(
         found.toList()
     }.getOrNull()
 
+    /**
+     * The binary names of the classes one source file compiled to anywhere under [buildDir], on this
+     * task's classpath or not: in [packageName]'s directory of each class directory there whose
+     * `SourceFile` is [fileName]. Null when none is found or a class there could not be read: the
+     * file may not be compiled yet, which is not an absence.
+     */
+    fun classesCompiledUnder(buildDir: String, packageName: String, fileName: String): List<String>? = runCatching {
+        val base = File(buildDir)
+        if (!base.isDirectory) return null
+        val packageDir = packageName.replace('.', '/')
+        val prefix = if (packageName.isEmpty()) "" else "$packageName."
+        val found = sortedSetOf<String>()
+        base.walkTopDown().maxDepth(CLASS_ROOT_DEPTH).filter(File::isDirectory).forEach { root ->
+            val dir = if (packageDir.isEmpty()) root else File(root, packageDir)
+            for (candidate in dir.listFiles().orEmpty()) {
+                if (!candidate.isFile || !candidate.name.endsWith(".class")) continue
+                val source = sourceFileOf(candidate.readBytes()) ?: return null
+                if (source == fileName) found += prefix + candidate.name.removeSuffix(".class")
+            }
+        }
+        found.toList().ifEmpty { null }
+    }.getOrNull()
+
+    /**
+     * Which of [names] (binary class names) some entry of the classpath carries: a class directory,
+     * this task's test output, or any jar, a library's included, versioned entries too. Null when an
+     * entry could not be read.
+     */
+    fun carried(names: Collection<String>): Set<String>? = runCatching {
+        val entries = names.associateBy { it.replace('.', '/') + ".class" }
+        val found = mutableSetOf<String>()
+        for (root in (directories + testOutputs).distinct()) {
+            entries.forEach { (entry, name) -> if (File(root, entry).isFile) found += name }
+        }
+        for (jar in jars) {
+            ZipFile(jar).use { zip ->
+                for (entry in zip.entries()) {
+                    val path = entry.name.replace(VERSIONED_ENTRY, "")
+                    entries[path]?.let { found += it }
+                }
+            }
+        }
+        found
+    }.getOrNull()
+
     /** A class's `SourceFile` attribute; "" when it has none, null when the bytes cannot be read. */
     private fun sourceFileOf(bytes: ByteArray): String? = runCatching {
         var source = ""
@@ -1089,6 +1134,15 @@ internal class TaskArtifacts(
             .replace('/', '.')
 
     private companion object {
+        /**
+         * How deep below a module's build directory a class directory is looked for: Gradle's
+         * `classes/<language>/<sourceSet>` is three, Maven's `test-classes` one.
+         */
+        const val CLASS_ROOT_DEPTH = 4
+
+        /** A multi-release jar's `META-INF/versions/<n>/` prefix. */
+        val VERSIONED_ENTRY = Regex("^META-INF/versions/[0-9]+/")
+
         /** Gradle TestKit's jars, and those of the libraries a test uses to run a Maven build in its own JVM. */
         val UNOBSERVED_JVM_RUNNERS = listOf(
             "gradle-testkit", "maven-verifier", "maven-invoker", "takari-plugin-integration-testing", "itf-jupiter-extension",

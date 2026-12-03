@@ -33,7 +33,10 @@ internal enum class RefusalKind(val token: String, val requested: Boolean = fals
     /** In-JVM parallelism: the one refusal that also suppresses capture. */
     IN_JVM_PARALLELISM("in-jvm-parallelism"),
 
-    /** The map holds no digest for a changed constant holder. A capture fixes this. */
+    /**
+     * The map holds no digest for a changed constant holder, and the compiled classes could not be
+     * compared with the map's digests to name the ones compiled with its value.
+     */
     CONSTANT_UNRECORDED("constant-unrecorded"),
 
     /**

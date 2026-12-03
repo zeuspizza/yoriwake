@@ -554,6 +554,8 @@ def unit_suite():
          # new ones, so the registry cost below is re-measured rather than adjusted.
          # The digest primitive and the walk that feeds it.
          "--tests", "*RecordabilityTest*", "--tests", "*TaskArtifactsTest*",
+         # Which changed class sources no test of a task can load.
+         "--tests", "*ClasspathScopeTest*",
          # The regex that decides whether a changed path yields a class name at all -- the first
          # decision in the whole pipeline.
          "--tests", "*ChangeDetectionTest*",
@@ -1477,8 +1479,8 @@ MUTATIONS = [
      "        if (false) {",
      agent_suite, "a test whose declared dependency matches a changed path is selected"),
     ("a task's declared dependency no longer runs it in full", SELECTING_STEP,
-     "        if (declaredHit != null && !widening.forces) {",
-     "        if (false && declaredHit != null && !widening.forces) {",
+     "        if (declaredHit != null && !widening.forces && !noMap) {",
+     "        if (false && declaredHit != null && !widening.forces && !noMap) {",
      functional_suite, "a path the build declares for a task runs that task in full"),
     # A changed path reaches the test JVM in a comma-joined list, so a comma in its name must be
     # escaped there and undone before a declared glob is matched against it.
@@ -2246,6 +2248,19 @@ MUTATIONS = [
      "    val compared = comparison != null && comparison.silence == null",
      "    val compared = comparison != null",
      unit_suite, "a constant that moved forces when the map holds no digest table to compare the bytes with"),
+    # A constant the capture never recorded did not exist then, or the map predates the table: no
+    # class the capture ran holds a copy the bytes comparison misses. Forcing on it anyway runs every
+    # test for each new holder, which no capture can fix.
+    ("an unrecorded constant forces though the compiled classes were compared", SELECTION,
+     "            if (compared && digest != null) {",
+     "            if (compared && digest != null && recorded != null) {",
+     unit_suite, "a constant the map never recorded stands down when the bytes were compared"),
+    # With no map the test JVM runs everything and names the missing map; a rule that reads the map
+    # refusing first names a table instead, and the record no longer says what the user can act on.
+    ("a run with no map names a table", SELECTING_STEP,
+     "        val noMap = io.github.zeuspizza.yoriwake.agent.select.MapReader.noMap(mapDir)",
+     "        val noMap = false",
+     functional_suite, "a selecting run with no map names the missing map and the next one narrows"),
     # A changed annotation on a class the map holds selects the tests that loaded the class or read
     # its class file. A class the map never saw has no such record: a scan finds it by listing a
     # directory. Reading every annotation as one the compiler wrote lets a new `@Profile` class
@@ -4721,9 +4736,39 @@ MUTATIONS = [
     # A changed file no class or build script names may still be read: found by a pattern, walked
     # to, listed in another file, or handed over by path. Dropping it skips the test that reads it.
     ("a changed path outside a source tree is dropped as unread again", SELECTION,
-     "        ChangeDetection.split(restriction.kept, facts.rootDir),",
-     '        ChangeDetection.split(restriction.kept.filter { "src/" in it }, facts.rootDir),',
+     "        ChangeDetection.split(restriction.kept - unloadable.toSet(), facts.rootDir),",
+     '        ChangeDetection.split((restriction.kept - unloadable.toSet()).filter { "src/" in it }, facts.rootDir),',
      functional_suite, "a file the build script finds by its extension and hands to the tests forces the run"),
+    # A changed class no classpath entry carries cannot be loaded by the test JVM, so it is no
+    # change for the task; each way a test can still reach it keeps it. Dropping it past one of
+    # them skips the test that reaches it that way.
+    ("an unloadable class drops though a class of the task names its path", CLASSPATH_SCOPE,
+     "            path !in named &&\n", "            true &&\n",
+     unit_suite, "a class source a gate names or cannot answer for stays"),
+    ("an unloadable class drops though a capturing JVM read it as a source", CLASSPATH_SCOPE,
+     "                path !in read &&\n", "",
+     unit_suite, "a class source a gate names or cannot answer for stays"),
+    ("an unloadable class drops though a capturing JVM loaded one of its classes", CLASSPATH_SCOPE,
+     "                names.none { it in loaded } &&\n", "",
+     unit_suite, "a class source a gate names or cannot answer for stays"),
+    ("an unloadable class drops though a resource names it", CLASSPATH_SCOPE,
+     "                names.none { it in inResources } &&\n", "",
+     unit_suite, "a class source a gate names or cannot answer for stays"),
+    ("an unloadable class drops though a handed path reaches its module", CLASSPATH_SCOPE,
+     "                loadability.handsOver(dir) == false\n", "                true\n",
+     unit_suite, "a class source a gate names or cannot answer for stays"),
+    ("an unloadable class drops though the task runs JVMs the agent cannot see", CLASSPATH_SCOPE,
+     "        if (owned.isEmpty() || loadability.unobservedJvm() != false) return emptyList()",
+     "        if (owned.isEmpty()) return emptyList()",
+     unit_suite, "a class source a gate names or cannot answer for stays"),
+    ("a class a jar on the classpath carries reads as unloadable", TASK_ARTIFACTS,
+     "        for (jar in jars) {\n            ZipFile(jar).use { zip ->\n                for (entry in zip.entries()) {\n                    val path",
+     "        for (jar in emptyList<File>()) {\n            ZipFile(jar).use { zip ->\n                for (entry in zip.entries()) {\n                    val path",
+     unit_suite, "a class name is carried by a class directory or by any jar, a library's included"),
+    ("another module's test class forces a task that cannot load it again", SELECTION,
+     "    val unloadable = ClasspathScope.unloadable(",
+     "    val unloadable = emptyList<String>()\n    if (false) ClasspathScope.unloadable(",
+     functional_suite, "another module's changed test class is no change for a task that cannot load it"),
     ("any file under an absent module's src drops again", CLASSPATH_SCOPE,
      "            owner != null && owner.second !in present && isClassSource(path, owner.first)",
      '            owner != null && owner.second !in present && path.startsWith("${owner.first}/src/")',

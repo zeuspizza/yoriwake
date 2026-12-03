@@ -15,6 +15,8 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+- A changed class no test of a task can load, such as another module's test class, no longer runs that task's whole suite. Map: left alone.
+- A new constant, or one the map never recorded, no longer runs every test when the compiled classes were compared; a selecting run with no map names the missing map, not a table of it. Map: left alone.
 - Maven: a build that compiles its tests with a `testCompile` goal bound to the compile phase is captured and selected; it ran every test with "did not compile". Map: left alone.
 - A changed build file that leaves what the test task runs its tests with as recorded no longer runs every test; the classpath and class bytes decide. Map: left alone; the next capture records the test task's inputs.
 - The defaults leave out AsciiDoc and release-notes files, documentation under `src/<name>/` that is no source set, and another build below the root that this one does not include. Map: left alone.

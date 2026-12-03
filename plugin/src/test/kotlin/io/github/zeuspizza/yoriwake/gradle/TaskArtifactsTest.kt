@@ -966,4 +966,50 @@ class TaskArtifactsTest {
         assertEquals(2, scan.counts.digested)
         assertEquals(0, scan.counts.unreadable)
     }
+
+    /** A class whose `SourceFile` is [source]. */
+    private fun classFrom(name: String, source: String): ByteArray {
+        val writer = org.objectweb.asm.ClassWriter(0)
+        writer.visit(org.objectweb.asm.Opcodes.V1_8, org.objectweb.asm.Opcodes.ACC_PUBLIC, name.replace('.', '/'), null, "java/lang/Object", null)
+        writer.visitSource(source, null)
+        writer.visitEnd()
+        return writer.toByteArray()
+    }
+
+    @Test
+    fun `the classes a source compiled to are found under its module's build directory, off the classpath too`(@TempDir dir: File) {
+        val build = File(dir, "a/build")
+        val testClasses = File(build, "classes/java/test/dev/a").apply { mkdirs() }
+        File(testClasses, "ATest.class").writeBytes(classFrom("dev.a.ATest", "ATest.java"))
+        File(testClasses, "ATest\$Nested.class").writeBytes(classFrom("dev.a.ATest\$Nested", "ATest.java"))
+        File(testClasses, "Other.class").writeBytes(classFrom("dev.a.Other", "Other.java"))
+        val artifacts = TaskArtifacts(listOf(File(dir, "b/build/classes/java/test")), listOf(build.path))
+
+        assertEquals(
+            listOf("dev.a.ATest", "dev.a.ATest\$Nested"),
+            artifacts.classesCompiledUnder(build.path, "dev.a", "ATest.java"),
+        )
+        assertNull(artifacts.classesCompiledUnder(build.path, "dev.a", "Missing.java"), "a file never compiled is no absence")
+    }
+
+    @Test
+    fun `a class name is carried by a class directory or by any jar, a library's included`(@TempDir dir: File) {
+        val classes = File(dir, "classes/dev/a").apply { mkdirs() }
+        File(classes, "Main.class").writeBytes(plainClass("dev.a.Main"))
+        val jar = File(dir, "a-1.0-tests.jar")
+        ZipOutputStream(jar.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("dev/a/ATest.class"))
+            zip.write(plainClass("dev.a.ATest"))
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("META-INF/versions/11/dev/a/Versioned.class"))
+            zip.write(plainClass("dev.a.Versioned"))
+            zip.closeEntry()
+        }
+        val artifacts = TaskArtifacts(listOf(File(dir, "classes"), jar), emptyList())
+
+        assertEquals(
+            setOf("dev.a.Main", "dev.a.ATest", "dev.a.Versioned"),
+            artifacts.carried(listOf("dev.a.Main", "dev.a.ATest", "dev.a.Versioned", "dev.a.Absent")),
+        )
+    }
 }

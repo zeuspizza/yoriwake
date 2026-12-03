@@ -484,6 +484,47 @@ class SelectionFunctionalTest {
         assertContains(output, "Running dev.demo.app.AppTest")
     }
 
+    @Test
+    fun `a changed test class of a module this execution depends on is no change when no classpath entry carries it`(@TempDir dir: File) {
+        val project = captured(dir)
+        File(project, "lib/src/test/java/dev/demo/lib/CounterTest.java").edit { it.replace("assertEquals(4, new Counter().twice(2))", "assertEquals(6, new Counter().twice(3))") }
+        git(project, "commit", "-q", "-am", "a test edit")
+
+        val output = FunctionalMaven.run(maven, project, "verify", "-pl", "lib,app", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1")
+            .succeeded().output
+
+        assertContains(selectingLine(output, "app"), "1 compiled to classes no entry of this task's classpath carries", message = output)
+        assertFalse("Running dev.demo.app.AppTest" in output, output)
+        assertContains(output, "Running dev.demo.lib.CounterTest")
+    }
+
+    @Test
+    fun `a changed test class a test-jar puts on the classpath is still judged`(@TempDir dir: File) {
+        val project = committed(dir)
+        intoPom(
+            project, "lib",
+            "<build><plugins><plugin><artifactId>maven-jar-plugin</artifactId>" +
+                "<executions><execution><goals><goal>test-jar</goal></goals></execution></executions></plugin></plugins></build>",
+        )
+        File(project, "app/pom.xml").edit {
+            it.replace(
+                "</dependencies>",
+                "<dependency><groupId>dev.demo</groupId><artifactId>lib</artifactId><version>1.0</version>" +
+                    "<type>test-jar</type><scope>test</scope></dependency>\n  </dependencies>",
+            )
+        }
+        git(project, "commit", "-q", "-am", "app tests against lib's test-jar")
+        FunctionalMaven.run(maven, project, "verify").succeeded()
+        File(project, "lib/src/test/java/dev/demo/lib/CounterTest.java").edit { it.replace("assertEquals(4, new Counter().twice(2))", "assertEquals(6, new Counter().twice(3))") }
+        git(project, "commit", "-q", "-am", "a test edit")
+
+        val output = FunctionalMaven.run(maven, project, "verify", "-pl", "lib,app", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1")
+            .succeeded().output
+
+        // Judged by coverage and absence as before, whatever that decides.
+        assertFalse("no entry of this task's classpath carries" in selectingLine(output, "app"), output)
+    }
+
     /** Writes [text] at [path] under [project], with the directories it needs. */
     private fun write(project: File, path: String, text: String) =
         File(project, path).apply { parentFile.mkdirs() }.writeText(text)

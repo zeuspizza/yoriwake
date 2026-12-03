@@ -102,8 +102,11 @@ class ObservationFunctionalTest : FunctionalTestSupport() {
 
     @Test
     fun `a run the plugin refuses observes a full run, naming the refusal`(@TempDir dir: File) {
-        build(dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest, secondClass, secondTest, classOrderByName)
-        committed(dir)
+        captured(dir)
+        changeBeta(dir)
+        commit(dir, "change beta")
+        val digests = File(mapDir(dir), CoverageDecoder.CLASS_DIGESTS_FILE)
+        check(digests.delete()) { "the capture recorded no digest table" }
 
         val output = observe(dir).output
 
@@ -112,7 +115,7 @@ class ObservationFunctionalTest : FunctionalTestSupport() {
         assertEquals("full-run\tdaemon-refused\t$refusal", notes[AgentContract.OBSERVED_OUTCOME_NOTE], output)
         assertEquals(setOf("DAEMON_REFUSED"), observations(dir).values.map { it[1] }.toSet(), output)
         assertEquals(bothTests, ranTests(dir), output)
-        assertTrue(File(mapDir(dir), AgentContract.COVERAGE_FILE).isFile, "the refused observing run captured nothing")
+        assertTrue(digests.isFile, "the refused observing run captured nothing")
     }
 
     @Test

@@ -398,6 +398,34 @@ public final class MapReader {
         return readEffectiveScope(mapDir) == null ? ScopeProvenance.UNKNOWN : ScopeProvenance.RECORDED;
     }
 
+    /**
+     * Whether {@link #read} would answer {@link Result.Reason#NO_MAP} for this directory, without
+     * parsing more of the coverage file than its first entry.
+     */
+    public static boolean noMap(File mapDir) {
+        if (mapDir == null) {
+            return true;
+        }
+        File coverage = new File(mapDir, COVERAGE_FILE);
+        if (!coverage.isFile()) {
+            return true;
+        }
+        if (checkVersion(mapDir) != null) {
+            return false;
+        }
+        try (BufferedReader reader = Files.newBufferedReader(coverage.toPath(), StandardCharsets.UTF_8)) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (!line.isEmpty()) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     /** The recorded scopes verbatim, or null when the map names none. */
     public static String recordedScopeOf(File mapDir) {
         return mapDir == null ? null : readEffectiveScope(mapDir);
