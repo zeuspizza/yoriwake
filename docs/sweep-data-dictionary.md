@@ -64,7 +64,10 @@ or "does not apply", never zero. Figures derived from these fields carry the cav
   refused, as it would have recorded shared. Each slice then asks the budget map about its rows
   last (`--isolated-budget 2x --pair-with <its shared slice> --shard K/N`), as the isolated arm
   does; `merge.py --budget` writes `<project>.budget.json` and `budget.<project>` and `budget_arm`
-  in `sweep.json`. The header stamps `capture_budget` and `capture_picked_classes`. Gradle only.
+  in `sweep.json`. The header stamps `capture_budget`, `capture_picked_classes` and
+  `capture_picks`. Gradle only. With `budget_recordings` above 1 (`--budget-recordings N`) the
+  budget map is recorded N times in a row on one commit, each over the last, under `replay_only`
+  too; an empty pick is then kept rather than refused, and a slice refuses to measure rows on it.
 - **What measured nothing** (`sweep.json`'s `not_measured`, from `merge.py`): one entry per
   planned project and arm (`shared`, `isolated`, `budget`, `replay`) that measured nothing, also
   per slice where the rest of the arm did: `project`, `arm`, `slice` (`k/n`, null for the whole
@@ -205,6 +208,7 @@ failure would save more hours and keep fewer of those rows.
 |---|---|---|
 | `capture_mode` | the arm run.py was asked for | every per-arm comparison |
 | `capture_budget`, `capture_picked_classes` | `--isolated-budget`, and the classes the plugin's pick (`isolated-pick` in the map) named; None on the other arms | the budget arm against the shared one |
+| `capture_picks` | one entry per budgeted recording, in order: its picked `classes` (sorted), its pick's `isolated_wall_seconds` and `predicted_extra`, the `recording-wall` record after it (`shared_wall_seconds`, `budgeted_wall_seconds`, `wall_isolated_seconds`; the record's budgeted figures are the last recording's whose isolated task ran, so they belong to this one only when `wall_isolated_seconds` equals `isolated_wall_seconds`) and the invocation's `capture_seconds`; None on the other arms | whether the pick holds from recording to recording, and within its budget |
 | `capture_max_parallel_forks` | `--isolated-forks` (default: cores); never above `max_parallel_forks`; None on the shared arm | overhead shared vs isolated (the isolated figure is not the host's layout) |
 | `max_parallel_forks` | the project file's cap on every build's test forks, both arms and every phase alike (`fork-cap.init.gradle`, which only lowers); None: the guest's own forks | which files ran fewer forks than the guest's CI would |
 | `paired_with` | `--pair-with`; each row is matched to its paired row per mutation, `(target, kind, index)`, and a paired file holding one mutation twice is refused (files written before 2026-10-08 matched by label, so two declarations of one name could take each other's ground truth) | provenance of the isolated rows' ground truth |

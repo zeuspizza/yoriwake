@@ -5745,7 +5745,10 @@ def case_the_budget_arm_records_over_the_shared_map_or_measures_paired_rows_only
                               "--recapture would discard it"),
                              (["--isolated-budget", "2x", "--capture-only", "--isolated-capture"],
                               "two arms; one at a time"),
-                             (["--pair-with", "x.json"], "--isolated-budget")):
+                             (["--pair-with", "x.json"], "--isolated-budget"),
+                             (["--budget-recordings", "0"], "at least 1"),
+                             (["--isolated-budget", "2x", "--pair-with", "x.json",
+                               "--budget-recordings", "2"], "--isolated-budget and --capture-only")):
         saved, err, said = sys.argv, io.StringIO(), ""
         sys.argv = ["run.py", "bench/projects/none.toml", *flags]
         try:
@@ -5850,6 +5853,41 @@ def case_the_budget_arm_takes_a_multiple_above_one_and_refuses_an_empty_pick():
     args = run.argument_parser().parse_args(["bench/projects/demo.toml", "--isolated-budget", "2x"])
     if "--isolated-budget" not in (run.maven_refusal(args) or ""):
         failures += fail("a Maven project took --isolated-budget")
+    return failures
+
+
+def case_repeated_budget_recordings_keep_each_pick():
+    """`--budget-recordings` records the budget map again only as a capture-only budget arm, and
+    each recording is kept as the map's pick names it and its wall record stands after it."""
+    failures = 0
+    parse = run.argument_parser().parse_args
+    demo = "bench/projects/demo.toml"
+    for given in (["--budget-recordings", "1"], ["--isolated-budget", "2x", "--capture-only",
+                                                 "--budget-recordings", "4"]):
+        if run.budget_recordings_refusal(parse([demo] + given)) is not None:
+            failures += fail(f"{given} was refused")
+    for given in (["--budget-recordings", "0"], ["--budget-recordings", "2"],
+                  ["--isolated-budget", "2x", "--budget-recordings", "2"],
+                  ["--isolated-budget", "2x", "--pair-with", "x.json", "--budget-recordings", "2"]):
+        if run.budget_recordings_refusal(parse([demo] + given)) is None:
+            failures += fail(f"{given} was taken")
+    with tempfile.TemporaryDirectory() as map_dir:
+        empty = run.capture_pick(map_dir, 12.5)
+        if empty["classes"] != [] or empty["budgeted_wall_seconds"] is not None \
+                or empty["capture_seconds"] != 12.5:
+            failures += fail(f"a map with no pick or wall record read as {empty}")
+        with open(os.path.join(map_dir, run.ISOLATED_PICK_FILE), "w", encoding="utf-8") as handle:
+            handle.write("budget\t2.0\npredicted-extra\t4.0\nisolated-wall-seconds\t5.5\n"
+                         "class\t12\tp.B\nclass\t7\tp.A\t1.5\n")
+        with open(os.path.join(map_dir, run.RECORDING_WALL_FILE), "w", encoding="utf-8") as handle:
+            handle.write("shared-wall-seconds\t10.0\nbudgeted-wall-seconds\t19.0\n"
+                         "isolated-wall-seconds\t5.5\n")
+        got = run.capture_pick(map_dir, 30.0)
+        want = {"classes": ["p.A", "p.B"], "isolated_wall_seconds": 5.5, "predicted_extra": 4.0,
+                "shared_wall_seconds": 10.0, "budgeted_wall_seconds": 19.0,
+                "wall_isolated_seconds": 5.5, "capture_seconds": 30.0}
+        if got != want:
+            failures += fail(f"the pick read as {got}")
     return failures
 
 
@@ -6131,6 +6169,7 @@ CASES = (case_every_case_in_this_file_is_registered,
          case_a_mutation_row_counts_the_files_and_modules_it_changed,
          case_a_named_shape_set_writes_its_own_results_and_scratch,
          case_the_budget_arm_takes_a_multiple_above_one_and_refuses_an_empty_pick,
+         case_repeated_budget_recordings_keep_each_pick,
          case_the_budget_arm_records_over_the_shared_map_or_measures_paired_rows_only,
          case_narrow_dependencies_is_on_once_for_the_run_and_writes_its_own_folder,
          case_narrow_dependencies_is_a_shared_arm_unsharded_forcing_run_on_gradle,

@@ -15,6 +15,7 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+- Contributors: the benchmark can record the budget map several times in a row and keep each pick, to check the pick holds. Map: left alone.
 - Contributors: the commit replay no longer reads a fresh explanation as missing when the filesystem's clock lags. Map: left alone.
 - Contributors: the benchmark's isolated recording runs until its job's time is up and past a guest's test timeout, fails without a map, and keeps its logs. Map: left alone.
 - Benchmark reports count order-dependent misses apart from the others, and name tests that fail on unrelated changes; nothing is subtracted from the missed count. Map: left alone.
