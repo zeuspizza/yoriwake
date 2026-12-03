@@ -130,9 +130,10 @@ class IsolatedPickTest {
         val next = IsolatedPick.rank(measuredMap(File(dir, "next").apply { mkdirs() }, sharedJvm = 12.0, cJvm = 30.0))!!
 
         // Picked from scratch (a stamp that predates the sticky pick): alone it took 30 s, more than
-        // the 20 s the budget allows over the 20 s it was picked against.
+        // the 20 s the budget allows over the 20 s it was picked against, so BTest, next by score, is
+        // taken in its place.
         val older = first.copy(candidateClasses = null)
-        assertEquals(emptyMap(), pick(next, 2.0, previous = older).classes)
+        assertEquals(mapOf("dev.sample.BTest" to 1L), pick(next, 2.0, previous = older).classes)
         assertEquals(mapOf("dev.sample.CTest" to 5L), pick(next, 2.6, previous = older).classes)
     }
 
@@ -154,9 +155,10 @@ class IsolatedPickTest {
     }
 
     /**
-     * Budgeted recordings in a row, on 4 JVMs, of 40 classes estimated at 3 s each whose own JVMs
+     * Budgeted recordings in a row, on 4 JVMs, of 40 classes with 0.4 s of tests each, whose own JVMs
      * report 2 s and each take 5 s of an isolated JVM's wall time. The shared recording takes 20 s,
-     * 4 s of it outside its JVMs. Returns each pick's size and its recording's wall time.
+     * 4 s of it outside its JVMs; a class recorded alone takes its tests out of it. Returns each
+     * pick's size and its recording's wall time.
      */
     private fun stickyRecordings(count: Int = 5): List<Pair<Int, Double>> {
         val names = (0 until 40).map { "dev.sample.T${it.toString().padStart(2, '0')}" }
@@ -167,14 +169,14 @@ class IsolatedPickTest {
             val ranking = IsolatedPick.Ranking(
                 scores = names.filter { it !in alone }.associateWith { 100L - names.indexOf(it) },
                 isolated = alone,
-                seconds = names.associateWith { 1.0 },
+                seconds = names.associateWith { 0.4 },
                 isolatedSeconds = alone.associateWith { 2.0 },
                 startOverhead = 1.0,
                 sharedJvmSeconds = 16.0,
             )
             val pick = IsolatedPick.pick(ranking, previous, 2.0, hostForks = 1, isolatedForks = 4, processors = 8, wall = wall) { true }
             val isolatedWall = 5.0 * Math.ceil(pick.classes.size / 4.0)
-            val took = 20.0 + isolatedWall
+            val took = 20.0 - 0.4 * pick.classes.size + isolatedWall
             previous = if (pick.classes.isEmpty()) pick else IsolatedPick.measured(pick, isolatedWall, 4)
             wall = if (pick.classes.isEmpty()) wall else wall.copy(budgetedSeconds = took, predictedExtra = pick.predictedExtra, isolatedWallSeconds = isolatedWall)
             pick.classes.size to took
@@ -183,19 +185,24 @@ class IsolatedPickTest {
 
     @Test
     fun `after a first recording over the budget, the pick settles within it and stays`() {
-        val runs = stickyRecordings()
+        val runs = stickyRecordings(6)
         assertTrue(runs.first().second > 40.0, "the first recording is expected over the budget: $runs")
         runs.drop(1).forEach { (_, took) -> assertTrue(took <= 40.0 + 1e-9, "over budget: $runs") }
-        runs.drop(1).zipWithNext().forEach { (a, b) -> assertEquals(a.first, b.first, "moves: $runs") }
+        // It may still grow within the budget, never shrink, and ends where it was.
+        runs.drop(1).zipWithNext().forEach { (a, b) -> assertTrue(b.first >= a.first, "drops: $runs") }
+        runs.takeLast(3).zipWithNext().forEach { (a, b) -> assertEquals(a.first, b.first, "moves: $runs") }
         assertTrue(runs.last().first > 0, "picks nothing: $runs")
     }
 
-    /** Three picked classes of a 10 s shared recording under 2x, D left shared, after a recording that took [took]. */
-    private fun after(took: Double, slot: Double? = null, candidates: Int = 4): IsolatedPick.Stamp {
+    /**
+     * Three picked classes of a 10 s shared recording under 2x, D left shared, after a recording that
+     * took [took], [isolatedWall] of it in the isolated task.
+     */
+    private fun after(took: Double, slot: Double? = null, candidates: Int = 4, isolatedWall: Double = 12.0, forks: Int = 4): IsolatedPick.Stamp {
         val previous = IsolatedPick.Stamp(
             budget = 2.0, startSeconds = 1.0, pickedSeconds = 3.0,
             classes = mapOf("dev.sample.A" to 100L, "dev.sample.B" to 100L, "dev.sample.C" to 50L),
-            sharedSeconds = 10.0, overheadSeconds = 0.0, isolatedWallSeconds = 12.0, slotSeconds = slot, candidateClasses = candidates,
+            sharedSeconds = 10.0, overheadSeconds = 0.0, isolatedWallSeconds = isolatedWall, slotSeconds = slot, candidateClasses = candidates,
         )
         val ranking = IsolatedPick.Ranking(
             scores = mapOf("dev.sample.D" to 10L, "dev.sample.E" to 5L),
@@ -205,15 +212,16 @@ class IsolatedPickTest {
             startOverhead = 1.0,
             sharedJvmSeconds = 10.0,
         )
-        val wall = IsolatedPick.Wall(sharedSeconds = 10.0, budgetedSeconds = took, isolatedWallSeconds = 12.0)
-        return IsolatedPick.pick(ranking, previous, 2.0, 1, 4, 8, wall) { true }
+        val wall = IsolatedPick.Wall(sharedSeconds = 10.0, budgetedSeconds = took, isolatedWallSeconds = isolatedWall)
+        return IsolatedPick.pick(ranking, previous, 2.0, 1, forks, 8, wall) { true }
     }
 
     @Test
     fun `over the budget, the classes that free the fewest changes per second go first`() {
-        // B frees as many changes as A but took four times as long: its 8 s share of the isolated
-        // task's 12 s goes first, which brings 26 s under the 20 s budget less its headroom.
-        assertEquals(setOf("dev.sample.A", "dev.sample.C"), after(took = 26.0).classes.keys)
+        // On one isolated JVM, B frees as many changes as A but took four times as long: it goes
+        // first, then C, which frees half A's in as long. Then 23 s is predicted 19 s, the 20 s
+        // budget less its headroom.
+        assertEquals(setOf("dev.sample.A"), after(took = 23.0, isolatedWall = 6.0, forks = 1).classes.keys)
     }
 
     @Test
@@ -229,7 +237,7 @@ class IsolatedPickTest {
     @Test
     fun `a pick whose isolated run was never measured is picked from scratch`() {
         val previous = after(took = 19.0, slot = 2.0)
-        val unmeasured = previous.copy(isolatedWallSeconds = null, candidateClasses = 5)
+        val unmeasured = previous.copy(isolatedWallSeconds = null, candidateClasses = 5, beyondSeconds = null)
         val ranking = IsolatedPick.Ranking(
             scores = mapOf("dev.sample.D" to 10L, "dev.sample.E" to 5L),
             isolated = unmeasured.classes.keys,
@@ -237,7 +245,7 @@ class IsolatedPickTest {
             startOverhead = 1.0,
             sharedJvmSeconds = 10.0,
         )
-        // From scratch at 2 s a class, four fit the 10 s allowance; kept as it was, three would stay.
+        // From scratch at 1 to 4 s a class, four fit the 10 s allowance; kept as it was, three would stay.
         assertEquals(4, IsolatedPick.pick(ranking, unmeasured, 2.0, 1, 4, 8, IsolatedPick.Wall(sharedSeconds = 10.0)) { true }.classes.size)
     }
 
@@ -354,6 +362,153 @@ class IsolatedPickTest {
         assertEquals(first.classes, second.classes)
         assertEquals(first.sharedSeconds, second.sharedSeconds)
         assertEquals(first.classSeconds, second.classSeconds)
+    }
+
+    /**
+     * The pick after a budgeted recording of 2x a [shared] s shared one, on one host fork and 4
+     * isolated JVMs: the classes it picked ran alone ([own], each its own JVM's seconds, [cold] its
+     * tests' seconds there, [warm] as a shared JVM had recorded them), the test task took [testTask]
+     * s and the isolated task [isolatedWall] s. [candidates] ran shared, each with its score and
+     * test seconds; a class scoring 0 stays shared too.
+     */
+    private fun afterBudgeted(
+        own: Map<String, Double>,
+        scores: Map<String, Long>,
+        warm: Map<String, Double>,
+        cold: Map<String, Double>,
+        shared: Double,
+        testTask: Double,
+        isolatedWall: Double,
+        candidates: Map<String, Pair<Long, Double>> = emptyMap(),
+        coldSeconds: Double? = null,
+        warmTotalSeconds: Double? = null,
+    ): IsolatedPick.Stamp {
+        val previous = IsolatedPick.Stamp(
+            budget = 2.0, startSeconds = 1.0, pickedSeconds = cold.values.sum(), classes = scores,
+            sharedSeconds = shared, overheadSeconds = 0.0, isolatedWallSeconds = isolatedWall,
+            slotSeconds = isolatedWall * minOf(4, own.size) / own.size, candidateClasses = own.size + candidates.size + 1,
+            warmSeconds = warm, coldSeconds = coldSeconds, warmTotalSeconds = warmTotalSeconds,
+        )
+        val ranking = IsolatedPick.Ranking(
+            scores = candidates.mapValues { it.value.first } + ("dev.sample.Z" to 0L),
+            isolated = own.keys,
+            seconds = cold + candidates.mapValues { it.value.second } + ("dev.sample.Z" to 1.0),
+            isolatedSeconds = own,
+            startOverhead = 1.0,
+            sharedJvmSeconds = shared,
+        )
+        val wall = IsolatedPick.Wall(sharedSeconds = shared, budgetedSeconds = testTask + isolatedWall, isolatedWallSeconds = isolatedWall)
+        return IsolatedPick.pick(ranking, previous, 2.0, hostForks = 1, isolatedForks = 4, processors = 8, wall = wall) { true }
+    }
+
+    private fun names(count: Int) = (0 until count).map { "dev.sample.T${it.toString().padStart(2, '0')}" }
+
+    @Test
+    fun `after a first recording far over the budget, the drop keeps the classes that fit`() {
+        // 54 classes, each 3.6 s in its own JVM for 0.26 s of tests in a shared one, took 198 s on 4
+        // JVMs: about 14.7 s a class. The recording took 4.4 times the 52 s shared one.
+        val picked = names(54)
+        val pick = afterBudgeted(
+            own = picked.associateWith { 3.6 }, scores = picked.associateWith { 10L }, warm = picked.associateWith { 0.26 },
+            cold = picked.associateWith { 2.7 }, shared = 52.1, testTask = 32.7, isolatedWall = 198.2,
+        )
+        assertTrue(pick.classes.isNotEmpty() && pick.classes.size < 54, "${pick.classes.size} classes kept")
+        assertTrue(52.1 + pick.predictedExtra!! <= 2 * 52.1 * 0.95, "predicted ${pick.predictedExtra}")
+    }
+
+    @Test
+    fun `a drop ends predicted within the budget, its classes' tests back in the test task at their shared seconds`() {
+        // Each class's tests took 8 s alone, 0.5 s shared: the test task gets 0.5 s back for each
+        // class dropped, not the 4 s half of what they took alone would give.
+        val picked = names(10)
+        val pick = afterBudgeted(
+            own = picked.associateWith { 2.0 }, scores = picked.associateWith { 10L }, warm = picked.associateWith { 0.5 },
+            cold = picked.associateWith { 8.0 }, shared = 20.0, testTask = 28.0, isolatedWall = 20.0,
+        )
+        assertEquals(4, pick.classes.size)
+        assertTrue(20.0 + pick.predictedExtra!! <= 38.0, "predicted ${pick.predictedExtra}")
+    }
+
+    @Test
+    fun `a drop predicts the classes it keeps by the slowest isolated JVM, not by their shares of its time`() {
+        // One class took the isolated task's whole 12 s; three more took 2 s beside it. Dropping the
+        // three shortens nothing; dropping the long one leaves 2 s.
+        val short = listOf("dev.sample.S1", "dev.sample.S2", "dev.sample.S3")
+        val all = short + "dev.sample.L"
+        val pick = afterBudgeted(
+            own = short.associateWith { 2.0 } + ("dev.sample.L" to 12.0),
+            scores = short.associateWith { 5L } + ("dev.sample.L" to 100L),
+            warm = all.associateWith { 0.2 }, cold = all.associateWith { 0.4 },
+            shared = 10.0, testTask = 9.5, isolatedWall = 12.0,
+        )
+        assertEquals(short.toSet(), pick.classes.keys)
+    }
+
+    @Test
+    fun `an added class is charged its own tests, at how much slower tests ran alone, not the last class's share`() {
+        // K took 11 s alone for 2.5 s of tests shared: 4 times as slow, after a 1 s start. C has 20 s
+        // of tests: about 81 s alone, far over what the budget leaves.
+        val pick = afterBudgeted(
+            own = mapOf("dev.sample.K" to 11.0), scores = mapOf("dev.sample.K" to 100L), warm = mapOf("dev.sample.K" to 2.5),
+            cold = mapOf("dev.sample.K" to 10.0), shared = 30.8, testTask = 28.3, isolatedWall = 11.5,
+            candidates = mapOf("dev.sample.C" to (50L to 20.0)),
+        )
+        assertEquals(setOf("dev.sample.K"), pick.classes.keys)
+    }
+
+    @Test
+    fun `how much slower tests run alone is measured over every class recorded alone under the budget`() {
+        // A 54-class pick measured 540 s alone for 54 s shared; the two classes kept since took 2.6 s
+        // alone (beyond a 1 s start) for 0.08 s shared. Together, 10 times as slow, not 32: C, with 1 s
+        // of tests, costs about 11 s and fits.
+        val kept = listOf("dev.sample.A", "dev.sample.B")
+        val pick = afterBudgeted(
+            own = kept.associateWith { 3.6 }, scores = kept.associateWith { 10L }, warm = kept.associateWith { 0.08 },
+            cold = kept.associateWith { 2.6 }, shared = 20.0, testTask = 19.84, isolatedWall = 3.7,
+            candidates = mapOf("dev.sample.C" to (50L to 1.0)), coldSeconds = 540.0, warmTotalSeconds = 54.0,
+        )
+        assertEquals(setOf("dev.sample.A", "dev.sample.B", "dev.sample.C"), pick.classes.keys)
+        assertEquals(545.2, pick.coldSeconds!!, 1e-9)
+        assertEquals(54.16, pick.warmTotalSeconds!!, 1e-9)
+    }
+
+    @Test
+    fun `an empty pick adds a class only if it fits with the test task's time outside its JVMs`() {
+        // The shared recording took 13.5 s, 4.5 s of it outside its JVMs. A class with 8 s of tests
+        // costs 1 + 2 x 8 s alone, 8 s back in the test task, and 4.5 s for its task: 27 s in all,
+        // over 2x less the headroom. One with 4 s of tests fits.
+        val empty = IsolatedPick.Stamp(budget = 2.0, startSeconds = 1.0, pickedSeconds = 0.0, classes = emptyMap(), sharedSeconds = 13.5, candidateClasses = 2)
+        val wall = IsolatedPick.Wall(sharedSeconds = 13.5)
+        val ranking = { seconds: Double ->
+            IsolatedPick.Ranking(
+                scores = mapOf("dev.sample.C" to 50L, "dev.sample.Z" to 0L), isolated = emptySet(),
+                seconds = mapOf("dev.sample.C" to seconds, "dev.sample.Z" to 1.0), startOverhead = 1.0, sharedJvmSeconds = 9.0,
+            )
+        }
+        assertEquals(emptyMap(), IsolatedPick.pick(ranking(8.0), empty, 2.0, 1, 4, 8, wall) { true }.classes)
+        assertEquals(setOf("dev.sample.C"), IsolatedPick.pick(ranking(4.0), empty, 2.0, 1, 4, 8, wall) { true }.classes.keys)
+    }
+
+    @Test
+    fun `from scratch, a class that does not fit leaves room for the cheaper ones after it`() {
+        // T0 costs 1 + 2 x 10 s, over the 10 s 2x allows; T1 costs 3 s.
+        assertEquals(listOf("dev.sample.T1"), pick(ranking(10.0, 1.0, 1.0), 2.0).classes.keys.toList())
+    }
+
+    @Test
+    fun `a stamp keeps each class's shared seconds and the cold sums, and one without them still reads`(@TempDir dir: File) {
+        val stamp = IsolatedPick.Stamp(
+            2.0, 1.0, 3.0, mapOf("dev.sample.A" to 3L, "dev.sample.B" to 1L), classSeconds = mapOf("dev.sample.A" to 4.0, "dev.sample.B" to 5.0),
+            warmSeconds = mapOf("dev.sample.A" to 0.5), coldSeconds = 30.0, warmTotalSeconds = 3.0, beyondSeconds = 1.5,
+        )
+        val file = File(dir, "stamp").apply { writeText(stamp.encode()) }
+        assertEquals(stamp, IsolatedPick.Stamp.read(file))
+
+        file.writeText("budget\t2.0\nstart-seconds\t1.0\npicked-seconds\t1.0\nclass\t5\tdev.sample.A\t3.0\n")
+        val older = IsolatedPick.Stamp.read(file)!!
+        assertEquals(mapOf("dev.sample.A" to 3.0), older.classSeconds)
+        assertEquals(emptyMap(), older.warmSeconds)
+        assertNull(older.coldSeconds)
     }
 
     @Test

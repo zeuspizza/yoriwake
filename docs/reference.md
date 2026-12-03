@@ -1520,25 +1520,26 @@ records shared, with one line saying the budget is Gradle-only for now.
   test covers itself. That counts the changes that would select the test only because of its JVM.
   The first recording of a task has no map, records shared and says so; the next one picks.
 - **The budget is wall clock.** The first budgeted recording, and one whose task's test classes
-  changed by more than a quarter, picks from scratch: a class costs what one class took of an
-  isolated JVM's time when a recording measured it, else what its own JVM took when recorded
-  alone, else a shared JVM's start overhead (its time less its tests') plus twice its tests'
-  recorded time, as a fresh JVM runs them cold (1 second plus twice, on a map recorded before JVM
-  times were). The picked classes are shared out over the JVMs the isolated part runs at once (4,
-  or `-Pyoriwake.isolatedCaptureForks`, and never more than the machine's processors), each to the
-  least busy, and take as long as the busiest. Classes are taken by score while that stays within
+  changed by more than a quarter, picks from scratch: a class costs what its own JVM took when
+  recorded alone, else a shared JVM's start overhead (its time less its tests') plus its tests'
+  recorded time times how much slower tests ran alone than shared, measured over every class
+  recorded alone under the budget (twice until a recording has measured it, so the first budgeted
+  recording may run over), plus what an isolated JVM took beyond its own clock, as last measured.
+  The picked classes are shared out over the JVMs the isolated part runs at once (4, or
+  `-Pyoriwake.isolatedCaptureForks`, and never more than the machine's processors), each to the
+  least busy, and take as long as the busiest. Classes are taken by score, each that fits within
   (n - 1) times the shared recording: its test task's wall time, recorded by every recording (its
   JVMs' time over the task's `maxParallelForks` until one is). The test task's time outside its
   JVMs is charged once. Your task always keeps at least one class.
 - **The pick is sticky.** Every later recording keeps the classes the last one picked, a pick of
   none included (a pick whose isolated part never finished starts over). When the last recording
   took more than n times the shared recording, it drops the classes that free the fewest changes
-  per second of their own JVM's time first, each taken to save its share of the isolated part's
-  wall time less what its tests take back in your task, until it is 5% under. When it took 15% or
-  more under, it adds a few classes, by score: a tenth of those picked, at least one, each costing
-  what it adds to the busiest isolated JVM (what one class took of an isolated JVM, or its own
-  JVM's time where more) less its tests' time in your task, while it stays 5% under. In between,
-  nothing moves. A class recorded alone has no shared JVM left to score it, so it keeps the
+  per second of their own JVM's time first, skipping one whose drop would not shorten the
+  recording while another's would, until what it keeps is predicted 5% under: your task as it
+  took, with the dropped classes' tests back in it, and the kept classes on the isolated JVMs.
+  When it took 15% or more under, it adds a few classes, by score: a tenth of those picked, at
+  least one, each costing what it adds to the busiest isolated JVM less its tests' time in your
+  task, while it stays 5% under. In between, nothing moves. A class recorded alone has no shared JVM left to score it, so it keeps the
   score it was picked with, stamped beside the map in `isolated-pick` with the budget, its cost and
   the shared recording it was picked against.
 - **The picked classes run in `<task>YoriwakeIsolated`**, a test task the plugin registers beside
