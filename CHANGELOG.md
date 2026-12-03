@@ -15,6 +15,7 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+- Maven: a build that compiles its tests with a `testCompile` goal bound to the compile phase is captured and selected; it ran every test with "did not compile". Map: left alone.
 - A changed build file that leaves what the test task runs its tests with as recorded no longer runs every test; the classpath and class bytes decide. Map: left alone; the next capture records the test task's inputs.
 - The defaults leave out AsciiDoc and release-notes files, documentation under `src/<name>/` that is no source set, and another build below the root that this one does not include. Map: left alone.
 - Robolectric's native runtime (SDK 34 and lower) is a reviewed native library: its load no longer runs every later test of its JVM. Map: left alone.
