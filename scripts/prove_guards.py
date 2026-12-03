@@ -1479,8 +1479,8 @@ MUTATIONS = [
      "        if (false) {",
      agent_suite, "a test whose declared dependency matches a changed path is selected"),
     ("a task's declared dependency no longer runs it in full", SELECTING_STEP,
-     "        if (declaredHit != null && !widening.forces) {",
-     "        if (false && declaredHit != null && !widening.forces) {",
+     "        if (declaredHit != null && !widening.forces && !noMap) {",
+     "        if (false && declaredHit != null && !widening.forces && !noMap) {",
      functional_suite, "a path the build declares for a task runs that task in full"),
     # A changed path reaches the test JVM in a comma-joined list, so a comma in its name must be
     # escaped there and undone before a declared glob is matched against it.
