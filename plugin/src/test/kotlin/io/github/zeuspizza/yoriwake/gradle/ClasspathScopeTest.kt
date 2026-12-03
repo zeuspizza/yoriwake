@@ -304,4 +304,67 @@ class ClasspathScopeTest {
         assertEquals(listOf("webserver/pom.xml"), ClasspathScope.restrict(listOf("webserver/pom.xml"), modules, onlyCore, nothingNamed, others(emptySet())).dropped)
         assertEquals(listOf("webserver/pom.xml"), ClasspathScope.restrict(listOf("webserver/pom.xml"), modules, onlyCore, nothingNamed, others(null)).kept)
     }
+
+    /** `core`'s test class, which no classpath entry of `webserver`'s task carries, cleared by every gate. */
+    private val upstreamTest = "core/src/test/java/io/kestra/core/ATest.java"
+
+    private fun loadability(
+        compiled: (String) -> List<String>? = { listOf("io.kestra.core.ATest", "io.kestra.core.ATest\$Nested") },
+        carried: Set<String>? = emptySet(),
+        namedInClasses: Set<String>? = emptySet(),
+        namedInResources: Set<String>? = emptySet(),
+        readAsSource: Set<String>? = emptySet(),
+        loaded: Set<String>? = emptySet(),
+        handsOver: Boolean? = false,
+        unobservedJvm: Boolean? = false,
+    ) = ClasspathScope.Loadability(
+        compiled, { carried }, { namedInClasses }, { namedInResources }, { readAsSource }, { loaded }, { handsOver }, { unobservedJvm },
+    )
+
+    private fun unloadable(loadability: ClasspathScope.Loadability, paths: List<String> = listOf(upstreamTest)) =
+        ClasspathScope.unloadable(paths, modules, setOf(":core", ":webserver"), loadability)
+
+    @Test
+    fun `a class source whose classes no classpath entry carries drops`() {
+        assertEquals(listOf(upstreamTest), unloadable(loadability()))
+    }
+
+    @Test
+    fun `a class source one of whose classes a classpath entry carries stays`() {
+        // A test-jar, a stale tests jar in the local repository, or a test fixture handed over.
+        assertEquals(emptyList(), unloadable(loadability(carried = setOf("io.kestra.core.ATest\$Nested"))))
+    }
+
+    @Test
+    fun `a class source whose compiled output cannot be found stays`() {
+        assertEquals(emptyList(), unloadable(loadability(compiled = { null })))
+        assertEquals(emptyList(), unloadable(loadability(compiled = { emptyList() })))
+    }
+
+    @Test
+    fun `a class source a gate names or cannot answer for stays`() {
+        val kept = mapOf(
+            "named by a class" to loadability(namedInClasses = setOf(upstreamTest)),
+            "named by a resource" to loadability(namedInResources = setOf("io.kestra.core.ATest")),
+            "read as a source" to loadability(readAsSource = setOf(upstreamTest)),
+            "a class of it loaded" to loadability(loaded = setOf("io.kestra.core.ATest\$Nested")),
+            "loads unknown" to loadability(loaded = null),
+            "its module handed over" to loadability(handsOver = true),
+            "an unobserved JVM" to loadability(unobservedJvm = true),
+            "carried unknown" to loadability(carried = null),
+            "classes unknown" to loadability(namedInClasses = null),
+            "resources unknown" to loadability(namedInResources = null),
+            "reads unknown" to loadability(readAsSource = null),
+            "handed paths unknown" to loadability(handsOver = null),
+            "JVM runner unknown" to loadability(unobservedJvm = null),
+        )
+        kept.forEach { (why, loadability) -> assertEquals(emptyList(), unloadable(loadability), why) }
+    }
+
+    @Test
+    fun `only class sources of modules on the classpath are judged`() {
+        val paths = listOf("ui/src/main/java/io/kestra/ui/Page.java", "core/src/test/resources/a.txt", "build.gradle.kts")
+
+        assertEquals(emptyList(), unloadable(loadability(), paths))
+    }
 }

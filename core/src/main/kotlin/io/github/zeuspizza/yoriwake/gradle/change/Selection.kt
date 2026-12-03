@@ -9,6 +9,7 @@ import io.github.zeuspizza.yoriwake.gradle.bytecode.Recordability
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
+import io.github.zeuspizza.yoriwake.gradle.facts.modulesHolding
 import io.github.zeuspizza.yoriwake.gradle.facts.modulesOnClasspath
 import java.io.File
 
@@ -1040,6 +1041,8 @@ internal data class ScopedChange(
     val ignore: PathIgnore.Applied = PathIgnore.Applied.none(emptyList()),
     /** The dropped paths that are not class sources: build files and other `src` files, named on the console. */
     val droppedFiles: List<String> = emptyList(),
+    /** Class sources of modules on the classpath whose classes no classpath entry carries ([ClasspathScope.unloadable]). */
+    val unloadable: Int = 0,
 ) {
     /** Whether every path was dropped as off-classpath, as opposed to an empty change set. */
     val everythingWasOffClasspath: Boolean
@@ -1080,6 +1083,18 @@ private fun moduleBuildDirs(facts: ClasspathView): Map<String, String> {
         moduleDir to (if (dir.startsWith(root)) dir.relativeTo(root) else dir).invariantSeparatorsPath
     }.toMap()
 }
+
+/**
+ * The modules with an entry of the test runtime classpath, or this task's test output, under their
+ * build directory: a module present only at compile time or through a task is not among them.
+ */
+private fun runtimeModules(facts: ClasspathView): Set<String> = runCatching {
+    val entries = (facts.classpathFiles() + facts.testOutputFiles()).map { it.absoluteFile.normalize().path }
+    facts.buildDirs.filterValues { dir ->
+        val prefix = File(dir).absoluteFile.normalize().path + File.separator
+        entries.any { it.startsWith(prefix) }
+    }.keys
+}.getOrDefault(emptySet())
 
 /**
  * The build directory of the module whose directory holds [path] (the longest match; the root
@@ -1181,8 +1196,48 @@ internal fun scopedChange(
     val restriction = ClasspathScope.restrict(read, facts.moduleDirs, present, { candidates ->
         artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.CLASS_SOURCE)
     }, others)
+    val unloadable = ClasspathScope.unloadable(
+        restriction.kept, facts.moduleDirs, runtimeModules(facts) - facts.ownPath,
+        ClasspathScope.Loadability(
+            compiled = { path ->
+                val buildDir = compiledOutputOf(path, facts)
+                val packageName = ChangeDetection.packageOf(rootDir, path)
+                if (buildDir == null || packageName == null) null
+                else artifacts.classesCompiledUnder(buildDir, packageName, path.substringAfterLast('/'))
+            },
+            carried = artifacts::carried,
+            namedInClasses = { candidates -> artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.CLASS_SOURCE) },
+            namedInResources = { names ->
+                val found = artifacts.namedInResources(names + names.map { it.replace('.', '/') })
+                names.filterTo(mutableSetOf()) { it in found || it.replace('.', '/') in found }
+            },
+            loaded = { names -> readAsSource(mapDir, names) },
+            readAsSource = { candidates ->
+                val pathNames = candidates.associateWith { ChangeDetection.pathName(it) }
+                if (null in pathNames.values) null
+                else readAsSource(mapDir, pathNames.values.filterNotNull()).let { read ->
+                    pathNames.filterValues { it in read }.keys
+                }
+            },
+            handsOver = { moduleDir ->
+                facts.handedPaths()?.let { handed ->
+                    val classpath = facts.classpathFiles().map { it.absoluteFile.normalize() }.toSet()
+                    modulesHolding(handed.filter { it.absoluteFile.normalize() !in classpath }, rootDir, mapOf(moduleDir to moduleDir))
+                        .isNotEmpty()
+                }
+            },
+            unobservedJvm = { artifacts.runsCodeInUnobservedJvms() },
+        ),
+    )
+    if (unloadable.isNotEmpty()) {
+        report(
+            "${unloadable.size} changed class source(s) compiled to classes no entry of this task's classpath carries, " +
+                "which no class, resource or handed path of it names, are no change: " +
+                unloadable.take(5).joinToString() + if (unloadable.size > 5) ", ..." else ""
+        )
+    }
     val resolved = CompiledNames.resolve(
-        ChangeDetection.split(restriction.kept, facts.rootDir),
+        ChangeDetection.split(restriction.kept - unloadable.toSet(), facts.rootDir),
         rootDir,
         { path, packageName, fileName ->
             compiledOutputOf(path, facts)?.let { buildDir -> artifacts.classesCompiledFrom(buildDir, packageName, fileName) }
@@ -1208,6 +1263,7 @@ internal fun scopedChange(
         resolved.change,
         restriction.dropped.size,
         ideState = ideState,
+        unloadable = unloadable.size,
         notReadByTests = paths.size - read.size - ideState,
         ignore = applied,
         droppedFiles = restriction.droppedFiles,

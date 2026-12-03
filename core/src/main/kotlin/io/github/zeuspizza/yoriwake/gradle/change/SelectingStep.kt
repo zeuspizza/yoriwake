@@ -333,6 +333,8 @@ internal object SelectingStep {
                 "${scoped.change.unmappablePaths.size} paths coverage cannot see" +
                 (if (scoped.dropped == 0) "" else
                     ", ${scoped.dropped} in modules that are not on this task's classpath") +
+                (if (scoped.unloadable == 0) "" else
+                    ", ${scoped.unloadable} compiled to classes no entry of this task's classpath carries") +
                 (if (scoped.ideState == 0) "" else ", ${scoped.ideState} an IDE's state") +
                 (if (scoped.notReadByTests == 0) "" else ", ${scoped.notReadByTests} notReadByTests lists")
         )
