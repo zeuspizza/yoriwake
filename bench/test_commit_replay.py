@@ -280,9 +280,11 @@ def case_a_file_written_since_the_capture_is_gone_before_the_explain_and_the_map
     return failures
 
 
-def explained(repo, commits, answer):
+def explained(repo, commits, answer, stamped_behind=0.0):
     """`replay_project` over the fixture with the build stubbed: the result, and per explain log
-    what the tree held. `answer(n)` is what the n-th explain writes, or None for nothing."""
+    what the tree held. `answer(n)` is what the n-th explain writes, or None for nothing;
+    `stamped_behind` seconds is how far the file's time lags the clock, as a filesystem that
+    stamps from a coarse clock leaves it."""
     monkey, undo = patched()
     held = {}
     try:
@@ -294,8 +296,12 @@ def explained(repo, commits, answer):
                 held[os.path.basename(log_path)] = {
                     path: repo.read(path) for path in ("core/src/Gone.java", "core/src/Added.java")}
                 if written is not None:
-                    with open(os.path.join(map_dir, "explain.json"), "w", encoding="utf-8") as out:
+                    path = os.path.join(map_dir, "explain.json")
+                    with open(path, "w", encoding="utf-8") as out:
                         json.dump(written, out)
+                    if stamped_behind:
+                        stamp = time.time() - stamped_behind
+                        os.utime(path, (stamp, stamp))
             return 0, 1.0
 
         monkey(run, "gradle", gradle)
@@ -325,6 +331,17 @@ def case_an_explanation_left_by_the_commit_before_is_not_this_commits_answer():
     if rows["code"]["outcome"] != "forced" or rows["docs"].get("reason") != "unanswered":
         failures += fail(f"the second commit was answered from the first's file: {rows}")
     return failures
+
+
+def case_an_explanation_stamped_a_clock_tick_behind_the_question_is_still_its_answer():
+    # Linux stamps a file from a clock that lags the wall clock by up to a tick (4 ms at 250 Hz),
+    # so an explain that answers at once can leave a file older than the moment it was asked.
+    repo = history()
+    result, _ = explained(repo, 2, lambda n: UNMAPPABLE, stamped_behind=0.004)
+    rows = by_name(repo, result["rows"])
+    if any(row["outcome"] != "forced" for row in rows.values()):
+        return fail(f"an answer stamped behind the clock was not read: {rows}")
+    return 0
 
 
 def case_a_stalled_compile_is_not_a_commit_that_does_not_compile():

@@ -100,10 +100,11 @@ def classify(explanation):
     return UNRECORDED, None
 
 
-def read_explanation(path, since):
-    """The explanation written at or after `since`, or None: an older file is another run's."""
+def read_explanation(path, since=None):
+    """The explanation at `path`, or None; with `since`, only one written at or after it, as an
+    older file is another run's."""
     try:
-        if os.path.getmtime(path) < since:
+        if since is not None and os.path.getmtime(path) < since:
             return None
         with open(path, encoding="utf-8") as handle:
             return json.load(handle)
@@ -440,11 +441,17 @@ def replay_project(project, checkout, commits, budget_minutes, scratch=None, pub
         # The compile may have written an ignored file the selector would read as a change.
         if snapshot is not None:
             run.reset_untracked(checkout, project, set(snapshot) | created)
-        since = time.time()
+        # The commit before's answer is removed, not told apart by its time: a filesystem stamps
+        # a file from a clock that can lag `time.time()`, so a fresh answer could read as older.
+        answer = os.path.join(map_dir, "explain.json")
+        try:
+            os.remove(answer)
+        except FileNotFoundError:
+            pass
         run.gradle(checkout, project,
                    [*run.INIT_SCRIPT_ARGS, explain_task(task_path), "-Pyoriwake.base=HEAD",
                     *run.TIMING_ARM_FLAGS, *flags], os.path.join(logs, f"{stem}-{sha[:12]}.log"))
-        return read_explanation(os.path.join(map_dir, "explain.json"), since)
+        return read_explanation(answer)
 
     def explain_narrow(sha):
         return explain(sha, [run.NARROW_DEPENDENCIES_FLAG], "explain-narrow-dependencies")
