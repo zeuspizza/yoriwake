@@ -149,7 +149,14 @@ internal class Recording(
         if (phase == "compile" || phase == "test-compile") {
             // A compile that failed built nothing to vouch for, even when `-fn` goes on.
             if (succeeded && !skipped(event.project, execution)) {
-                compiled.computeIfAbsent(event.project.id) { ConcurrentHashMap.newKeySet() } += phase
+                // The compiler's goal says what it built: a build may compile its tests in the compile phase.
+                val built = when {
+                    execution.artifactId != "maven-compiler-plugin" -> phase
+                    execution.goal == "testCompile" -> "test-compile"
+                    execution.goal == "compile" -> "compile"
+                    else -> null
+                }
+                if (built != null) compiled.computeIfAbsent(event.project.id) { ConcurrentHashMap.newKeySet() } += built
             }
             return
         }

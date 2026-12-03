@@ -161,6 +161,29 @@ class CaptureFunctionalTest {
         assertTrue(libMap(project) == null || captureCommit(project) == null)
     }
 
+    @Test
+    fun `tests compiled by a testCompile goal in the compile phase are captured`(@TempDir dir: File) {
+        val project = committed(dir)
+        // The default executions off, one execution in the compile phase compiles both.
+        File(project, "lib/pom.xml").edit {
+            it.replace(
+                "<artifactId>lib</artifactId>",
+                "<artifactId>lib</artifactId>\n  <build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><executions>" +
+                    "<execution><id>default-compile</id><phase>none</phase></execution>" +
+                    "<execution><id>default-testCompile</id><phase>none</phase></execution>" +
+                    "<execution><id>compile-all</id><phase>compile</phase><goals><goal>compile</goal><goal>testCompile</goal></goals></execution>" +
+                    "</executions></plugin></plugins></build>",
+            )
+        }
+        git(project, "commit", "-q", "-am", "compile the tests in the compile phase")
+
+        val output = FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded().output
+
+        assertFalse("did not compile" in output, output)
+        assertContains(output, "[yoriwake] lib surefire:test (default-test) map updated: ")
+        assertEquals(git(project, "rev-parse", "HEAD"), captureCommit(project))
+    }
+
     private val loaded = "-Dyoriwake.internal.loaded"
 
     /** lib's loaded-class union, or null when its map holds none. */
