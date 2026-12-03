@@ -4994,10 +4994,33 @@ def case_each_project_s_slices_follow_its_own_record_and_the_merge_follows_them_
     return problems
 
 
-def _sweep_merge(root, plan, arm="full", split_bytes=None, isolated="off", not_measured=()):
+def _release_stub(root):
+    """Python source for a `gh` stub's release calls in sweep.yml's merge step: `release create`
+    adds a draft to `root/releases.json` and prints its URL, the listing runs its --jq through the
+    real jq over that file, and an asset POSTed to an upload URL is recorded in `root/uploads`."""
+    return (f"import json, subprocess, sys\nargs = sys.argv[1:]\n"
+            f"releases = {root!r} + '/releases.json'\n"
+            f"if args[:2] == ['release', 'create']:\n"
+            f"    listed = json.load(open(releases))\n"
+            f"    new = 900 + len(listed)\n"
+            f"    url = f'https://github.com/o/r/releases/tag/untagged-{{new}}'\n"
+            f"    listed.append({{'tag_name': args[2], 'draft': True, 'created_at': '2026-11-01T00:00:00Z',\n"
+            f"                   'html_url': url, 'assets': [],\n"
+            f"                   'upload_url': f'https://uploads.github.com/repos/o/r/releases/{{new}}/assets{{{{?name,label}}}}'}})\n"
+            f"    json.dump(listed, open(releases, 'w'))\n"
+            f"    print(url)\n"
+            f"elif '--paginate' in args:\n"
+            f"    subprocess.run(['jq', '-r', args[args.index('--jq') + 1], releases], check=True)\n"
+            f"elif args[:3] == ['api', '-X', 'POST']:\n"
+            f"    open({root!r} + '/uploads', 'a').write(args[3] + ' ' + args[args.index('--input') + 1] + '\\n')\n")
+
+
+def _sweep_merge(root, plan, arm="full", split_bytes=None, isolated="off", not_measured=(),
+                 releases=()):
     """sweep.yml's merge step over `root/downloaded`, `merge.py` stubbed to record its arguments,
     to refuse a reduced arm short of a member, as the real one does, and to report `not_measured`;
-    `split_bytes` replaces the evidence parts' size."""
+    `split_bytes` replaces the evidence parts' size, and `releases` is what the releases API lists
+    before this attempt's draft."""
     with open(os.path.join(WORKFLOWS, "sweep.yml"), encoding="utf-8") as handle:
         merge = _sweep_step(handle.read(), "\n      - name: merge, and attach to a draft release")
     if split_bytes:
@@ -5006,8 +5029,12 @@ def _sweep_merge(root, plan, arm="full", split_bytes=None, isolated="off", not_m
     os.makedirs(bin_dir, exist_ok=True)
     os.makedirs(bench, exist_ok=True)
     shutil.copy(os.path.join(os.path.dirname(WORKFLOWS), "..", "bench", "sweep_parts.py"), bench)
+    with open(os.path.join(root, "releases.json"), "w", encoding="utf-8") as handle:
+        json.dump(list(releases), handle)
     with open(os.path.join(bin_dir, "gh"), "w", encoding="utf-8") as handle:
-        handle.write(f'#!/bin/sh\nprintf "%s\\n" "$@" >> "{root}/gh-args"\necho "$*" >> "{root}/gh-calls"\n')
+        handle.write(f"#!{sys.executable}\n{_release_stub(root)}"
+                     f"open({root!r} + '/gh-args', 'a').write(''.join(a + '\\n' for a in args))\n"
+                     f"open({root!r} + '/gh-calls', 'a').write(' '.join(args) + '\\n')\n")
     os.chmod(os.path.join(bin_dir, "gh"), 0o755)
     with open(os.path.join(bench, "merge.py"), "w", encoding="utf-8") as handle:
         handle.write(f"import json, os, sys\njson.dump(sys.argv[1:], open({root!r} + '/merge-args', 'w'))\n"
@@ -5017,7 +5044,7 @@ def _sweep_merge(root, plan, arm="full", split_bytes=None, isolated="off", not_m
                      "open('merged/sweep.json', 'w'))\n")
     env = {**os.environ, "PATH": bin_dir + os.pathsep + os.environ.get("PATH", ""),
            "PLAN": json.dumps([{"project": n} for n in plan]), "ARM": arm, "RUN": "7",
-           "ISOLATED": isolated}
+           "ISOLATED": isolated, "REPO": "o/r"}
     return subprocess.run(["bash", "-c", merge], cwd=root, env=env, capture_output=True, text=True)
 
 
@@ -5110,7 +5137,7 @@ def case_an_arm_that_measured_nothing_makes_the_sweep_partial_and_red_after_its_
         if (done.returncode != 0) is not red or ("PARTIAL" in notes) is not red \
                 or ("okio budget (recording-failed)" in notes) is not red:
             problems += fail(f"{[e['status'] for e in entries]}: exit {done.returncode}, {notes!r}")
-        if calls[-1:] != ["release upload sweep-7 sweep-7.tar.gz"]:
+        if [c.split()[-1] for c in calls[-1:]] != ["sweep-7.tar.gz"]:
             problems += fail(f"{[e['status'] for e in entries]}: the release was not up first: {calls}")
     return problems
 
@@ -5140,7 +5167,7 @@ def case_each_release_asset_of_a_sweep_stays_under_github_s_limit():
         if len(parts) < 2 or any(name not in uploaded for name in ["sweep-7.tar.gz", *parts]):
             problems += fail(f"the release does not carry the tarball and every part: {parts} {uploaded}")
         calls = open(os.path.join(root, "gh-calls")).read().splitlines()
-        if calls[-1] != "release upload sweep-7 sweep-7.tar.gz":
+        if not calls[-1].startswith("api -X POST") or calls[-1].split()[-1] != "sweep-7.tar.gz":
             problems += fail(f"the tarball, which marks a complete upload, is not uploaded last: {calls}")
         if any(path.startswith("evidence/") for path in listed):
             problems += fail("the tarball still holds the evidence")
@@ -5156,6 +5183,35 @@ def case_each_release_asset_of_a_sweep_stays_under_github_s_limit():
                                 "evidence/shard-okio-2-of-2-e.tar.gz"]:
             problems += fail(f"the parts put together hold {evidence}")
     return problems
+
+
+def case_a_re_run_merge_uploads_its_tarball_to_the_draft_it_created():
+    """Each merge attempt of a run creates its own draft under one tag, so a re-run's tarball goes
+    to the draft that attempt created: by the tag it went to the earlier attempt's, which already
+    held one, and the upload failed (0.7.0's sweep)."""
+    earlier = {"tag_name": "sweep-7", "draft": True, "created_at": "2026-10-01T00:00:00Z",
+               "html_url": "https://github.com/o/r/releases/tag/untagged-1",
+               "upload_url": "https://uploads.github.com/repos/o/r/releases/1/assets{?name,label}",
+               "assets": [{"name": "sweep-7.tar.gz", "id": 11}]}
+    with tempfile.TemporaryDirectory() as root:
+        _recorded(root, "okio", 1, (1,))
+        done = _sweep_merge(root, ("okio",), releases=[earlier])
+        uploads = open(os.path.join(root, "uploads")).read().splitlines() \
+            if os.path.exists(os.path.join(root, "uploads")) else []
+        calls = open(os.path.join(root, "gh-calls")).read().splitlines()
+    expected = ["https://uploads.github.com/repos/o/r/releases/901/assets?name=sweep-7.tar.gz "
+                "sweep-7.tar.gz"]
+    if done.returncode or uploads != expected or any("release upload" in c for c in calls):
+        return fail(f"a re-run's tarball: exit {done.returncode}, uploaded {uploads}, calls {calls}")
+    # A created draft the listing does not name exactly once (here twice) gets no tarball.
+    with tempfile.TemporaryDirectory() as root:
+        _recorded(root, "okio", 1, (1,))
+        done = _sweep_merge(root, ("okio",), releases=[
+            {**earlier, "html_url": "https://github.com/o/r/releases/tag/untagged-901"}])
+        if done.returncode == 0 or "not listed once" not in done.stdout \
+                or os.path.exists(os.path.join(root, "uploads")):
+            return fail(f"a draft listed twice: exit {done.returncode}, {done.stdout[-300:]!r}")
+    return 0
 
 
 def _replay(root, split, damage=None):
@@ -5363,12 +5419,10 @@ def _sweep_completion_merge(root, releases, missing_after):
         json.dump(releases, handle)
     with open(os.path.join(bin_dir, "gh"), "w", encoding="utf-8") as handle:
         # The listing through the real jq, as gh's --jq would apply it; an asset by its id.
-        handle.write(f"#!{sys.executable}\nimport json, shutil, subprocess, sys\nargs = sys.argv[1:]\n"
-                     f"if '--paginate' in args:\n"
-                     f"    subprocess.run(['jq', '-r', args[args.index('--jq') + 1], {root!r} + '/releases.json'], check=True)\n"
+        handle.write(f"#!{sys.executable}\nimport shutil\n{_release_stub(root)}"
                      f"elif args[0] == 'api':\n"
                      f"    shutil.copyfileobj(open({root!r} + '/asset-' + args[-1].rsplit('/', 1)[1] + '.tar.gz', 'rb'), sys.stdout.buffer)\n"
-                     f"elif args[:2] == ['release', 'create']:\n"
+                     f"if args[:2] == ['release', 'create']:\n"
                      f"    json.dump(args, open({root!r} + '/gh-args', 'w'))\n")
     os.chmod(os.path.join(bin_dir, "gh"), 0o755)
     with open(os.path.join(bench, "merge.py"), "w", encoding="utf-8") as handle:
@@ -6239,6 +6293,7 @@ CASES = (
     case_a_completion_publishes_both_runs_from_the_earlier_runs_newest_draft,
     case_a_completion_of_a_run_with_no_draft_is_refused_and_publishes_nothing,
     case_each_release_asset_of_a_sweep_stays_under_github_s_limit,
+    case_a_re_run_merge_uploads_its_tarball_to_the_draft_it_created,
     case_the_replay_reads_a_sweep_s_evidence_from_its_tarball_or_its_parts,
     case_a_missing_or_short_evidence_part_fails_its_reader_before_it_extracts,
     case_the_machine_sampler_logs_memory_disk_and_the_largest_processes,

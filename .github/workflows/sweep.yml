@@ -633,10 +633,18 @@ jobs:
           Not measured: $(printf '%s; ' "${unmeasured[@]}")"
           fi
           # The tarball last: a draft holding it holds every part, so a completion never reads a
-          # draft whose upload broke off.
-          gh release create "sweep-$RUN" --draft --title "$title" \
-            --notes "$notes" "sweep-$RUN"-evidence.tar.part-*
-          gh release upload "sweep-$RUN" "sweep-$RUN.tar.gz"
+          # draft whose upload broke off. It goes to the draft this attempt created, named by the
+          # URL it printed: a re-run attempt adds a draft under the same tag, so the tag may name
+          # an earlier attempt's.
+          CREATED=$(gh release create "sweep-$RUN" --draft --title "$title" \
+            --notes "$notes" "sweep-$RUN"-evidence.tar.part-*)
+          export CREATED
+          upload=$(gh api --paginate "repos/$REPO/releases" \
+            --jq '.[] | select(.html_url == env.CREATED) | .upload_url')
+          [ -n "$upload" ] && [[ $upload != *$'\n'* ]] \
+            || { echo "::error::the draft created as '$CREATED' is not listed once"; exit 1; }
+          gh api -X POST "${upload%%\{*}?name=sweep-$RUN.tar.gz" -H 'Content-Type: application/gzip' \
+            --input "sweep-$RUN.tar.gz" > /dev/null
           if [ "${#declared[@]}" -gt 0 ]; then
             echo "::error::missing from this sweep: $(printf '%s; ' "${declared[@]}")"
           fi
