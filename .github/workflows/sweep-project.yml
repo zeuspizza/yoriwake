@@ -191,10 +191,11 @@ jobs:
           last="$RUNNER_TEMP/published-rows/$NAME.json"
           [ -f "$last" ] && priced=(--priced-from "$last")
           # A slice that measures its rows against both maps holds fewer of them. A Maven project
-          # has one map only.
+          # has one map only, and a project whose toml skips the isolated arm has no isolated one.
           paired=()
           build=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("build", "gradle"))' "${args[0]}")
-          [ "${ISOLATED:-off}" != paired ] || [ "$build" = maven ] || paired=(--isolated)
+          skipped=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("isolated_capture_skipped", ""))' "${args[0]}")
+          [ "${ISOLATED:-off}" != paired ] || [ "$build" = maven ] || [ -n "$skipped" ] || paired=(--isolated)
           [ "${BUDGET:-off}" != paired ] || [ "$build" = maven ] || paired+=(--budget)
           # The dispatch input's default, for a run that has none.
           shards=$(python3 bench/shard.py "bench/logs/$NAME/accepted.json" --factor "${FACTOR:-1.5}" \
@@ -264,6 +265,7 @@ jobs:
           ARGS: ${{ toJSON(fromJSON(inputs.project).args) }}
           GITHUB_TOKEN: ${{ fromJSON(inputs.project).project == 'bitwarden-android' && github.token || '' }}
           CHECKOUT: ${{ fromJSON(inputs.project).checkout }}
+          ISOLATED: ${{ inputs.isolated }}
         run: |
           set -euo pipefail
           unset GITHUB_STEP_SUMMARY
@@ -275,6 +277,7 @@ jobs:
           }
           toml=$(jq -r '.[0]' <<< "$ARGS")
           build=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("build", "gradle"))' "$toml")
+          skipped=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("isolated_capture_skipped", ""))' "$toml")
           if [ "$build" = maven ]; then
             echo "$NAME is a Maven project, which has no isolated-capture budget"
             outcome budget by-design maven "a Maven project, which has no isolated-capture budget"
@@ -283,10 +286,13 @@ jobs:
           left=$(( $(cat "$RUNNER_TEMP/record-start") + 340 * 60 - $(date +%s) ))
           # The isolated recording after it keeps the time it had before this arm existed: about
           # four shared recordings (0.6.0's isolated arm took 3.3 times the shared one), and this
-          # one takes at most three (2x and the pick), each with ten minutes to spare.
+          # one takes at most three (2x and the pick), each with ten minutes to spare. Nothing is
+          # kept back for an isolated recording that will not run.
           capture=$(jq -r '.capture_seconds // 0 | floor' "bench/results/$NAME.json")
           cap=$(( 3 * capture + 600 ))
-          left=$(( left - 4 * capture - 600 ))
+          if [ "${ISOLATED:-off}" = paired ] && [ -z "$skipped" ]; then
+            left=$(( left - 4 * capture - 600 ))
+          fi
           [ "$left" -le "$cap" ] || left=$cap
           if [ "$left" -lt 600 ]; then
             echo "::warning::$NAME: $((left / 60)) minutes left beside the isolated recording, too few for a budget recording"
@@ -354,6 +360,12 @@ jobs:
             outcome isolated by-design maven "a Maven project, which has no isolated capture"
             exit 0
           fi
+          skipped=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("isolated_capture_skipped", ""))' "$toml")
+          if [ -n "$skipped" ]; then
+            echo "::warning::$NAME: isolated arm skipped ($skipped)"
+            outcome isolated by-design skipped "$(cut -c 1-300 <<< "$skipped")"
+            exit 0
+          fi
           # The job ends at 360 minutes; 20 are kept for packing and uploading the map.
           left=$(( $(cat "$RUNNER_TEMP/record-start") + 340 * 60 - $(date +%s) ))
           if [ "$left" -lt 600 ]; then
@@ -365,8 +377,19 @@ jobs:
           trap 'kill "$sampler" 2>/dev/null || true' EXIT
           mapfile -t shapes < <(jq -r 'index("--shapes") as $at | if $at then .[$at], .[$at + 1] else empty end' <<< "$ARGS")
           code=0
+          # The capture build gets the step's time but for 5 minutes, for run.py's work after it,
+          # rather than every build's fixed hour: the timeout around run.py stays the backstop.
           timeout --kill-after=60 "$left" python3 bench/run.py "$toml" "${shapes[@]+"${shapes[@]}"}" \
-            --isolated-capture --recapture --capture-only 2>&1 | tee "$RUNNER_TEMP/isolated.log" || code=$?
+            --isolated-capture --recapture --capture-only --capture-timeout $(( left - 300 )) \
+            2>&1 | tee "$RUNNER_TEMP/isolated.log" || code=$?
+          # A recording that did not finish keeps its capture.log and thread dumps, in an artifact of
+          # its own: the slices measure against `isolated-<project>`, never against this.
+          if [ "$code" != 0 ] && [ -d "bench/logs/$NAME.isolated" ]; then
+            mkdir -p "$RUNNER_TEMP/isolated-failed/$NAME"
+            # A daemon outliving a killed run.py may still write there: tar then exits 1, archive made.
+            tar -czf "$RUNNER_TEMP/isolated-failed/$NAME/logs.tar.gz" -C bench "logs/$NAME.isolated" || true
+            [ ! -s "$RUNNER_TEMP/isolated-failed/$NAME/logs.tar.gz" ] || echo "failed_logs=true" >> "$GITHUB_OUTPUT"
+          fi
           # 124 and 137 are timeout's own: the time ran out (an out-of-memory kill of run.py also
           # exits 137 and reads as this). Anything else is run.py's refusal or fault, which its
           # last lines above name.
@@ -396,6 +419,16 @@ jobs:
           name: isolated-${{ fromJSON(inputs.project).project }}
           retention-days: 3
           path: ${{ runner.temp }}/isolated/
+      # What a failed isolated recording left: its capture.log and the thread dumps its TIMED OUT
+      # line names. From the step's output, not `failure()`: the step continues on error, and one
+      # that ran out of time exits 0.
+      - if: ${{ !cancelled() && steps.isolated.outputs.failed_logs == 'true' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: isolated-failed-${{ fromJSON(inputs.project).project }}
+          retention-days: 3
+          path: ${{ runner.temp }}/isolated-failed/
       # A failed record job measures none of its arms, and the steps above that would have said so
       # did not run: each planned arm without its outcome is named with the line run.py ended on.
       - name: name the arms a failed record leaves unmeasured

@@ -166,6 +166,14 @@ def case_a_record_without_a_map_stops_and_quotes_the_plugin(tmp):
     if not declined or "[yoriwake] :core declined, no-host-plugin" not in declined:
         print(f"  FAIL: the project's decline line was not quoted: {declined!r}")
         failures += 1
+    # kestra's isolated recording: the guest's test timeout killed two workers, and the decode kept
+    # nothing. A capture-only recording passes True, having no accepted file.
+    with open(log, "a", encoding="utf-8") as handle:
+        handle.write("[yoriwake] :core:test: worker-822, worker-823 did not finish, so this run's "
+                     "coverage was not kept and the map is as it was.\n")
+    unkept = run.record_without_map(True, None, log, "core", ":core:test")
+    if not unkept or "worker-822, worker-823 did not finish" not in unkept:
+        failures += fail(f"a capture-only recording's unkept decode was not quoted: {unkept!r}")
     unmerged = run.record_without_map("accepted.json", None, log, "core", unfinished="/m/core-test-1")
     if not unmerged or "never merged" not in unmerged:
         print(f"  FAIL: a capture that was never merged was not said to be one: {unmerged!r}")
@@ -3965,6 +3973,39 @@ def case_every_harness_build_recompiles_in_full_what_it_compiles():
     return failures
 
 
+def case_a_build_given_a_timeout_hands_it_to_process_run_and_others_keep_its_own():
+    """The isolated recording is bounded by its job's time left, not by every build's fixed limit:
+    spring-security's took 3,000 s on one runner and was killed at 3,600 s on a slower one."""
+    failures = 0
+    seen = []
+    original = run.run, run.test_progress_paths
+    run.run = lambda argv, *args, **kwargs: seen.append(kwargs) or (0, 0.0)
+    run.test_progress_paths = lambda checkout, project: []
+    try:
+        run.gradle(run.ROOT, {}, [":m:test"], os.devnull, timeout=9000)
+        run.gradle(run.ROOT, {}, [":m:test"], os.devnull)
+    finally:
+        run.run, run.test_progress_paths = original
+    if len(seen) != 2 or seen[0].get("timeout") != 9000:
+        failures += fail(f"a build given 9000 s ran with {seen[:1]}")
+    elif "timeout" in seen[1]:
+        failures += fail(f"a build given no timeout overrode process.run's own: {seen[1]}")
+    return failures
+
+
+def case_the_isolated_recording_lifts_the_guests_own_test_timeout():
+    """kestra's 30-minute `Test.timeout` ended its isolated recording halfway through the suite;
+    the arm multiplies the shared run's time on purpose, so the guest's limit does not apply."""
+    failures = 0
+    with open(run.sweep_data.ISOLATED_FORKS_INIT, encoding="utf-8") as handle:
+        script = handle.read()
+    guarded = script[script.find("if (forks != null)"):]
+    if "task.timeout.set((java.time.Duration) null)" not in guarded:
+        failures += fail("the isolated-forks init script does not clear each test task's timeout "
+                         "inside its isolated-arm guard")
+    return failures
+
+
 def case_a_killed_build_stops_its_daemons_before_the_harness_goes_on():
     """A killed client leaves its daemon finishing the build and decoding into the map; the next
     thing the harness does is copy that map."""
@@ -6076,6 +6117,8 @@ def case_a_family_is_redrawn_only_until_it_is_refused_whatever_follows():
 
 
 CASES = (case_every_case_in_this_file_is_registered,
+         case_a_build_given_a_timeout_hands_it_to_process_run_and_others_keep_its_own,
+         case_the_isolated_recording_lifts_the_guests_own_test_timeout,
          case_rows_under_another_fork_cap_are_not_resumed_or_paired,
          case_a_slice_takes_an_isolated_arm_only_paired_with_its_own_rows,
          case_a_change_known_to_force_takes_the_paired_full_arm_as_its_selected_arm,
