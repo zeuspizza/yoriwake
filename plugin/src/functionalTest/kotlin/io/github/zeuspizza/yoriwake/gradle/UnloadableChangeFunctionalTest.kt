@@ -36,7 +36,7 @@ class UnloadableChangeFunctionalTest : FunctionalTestSupport() {
             plugins { java; jacoco; id("io.github.zeuspizza.yoriwake") }
             dependencies {
             $deps
-                testImplementation(project(":a"))
+                implementation(project(":a"))
                 ${if (fixtures) "testImplementation(testFixtures(project(\":a\")))" else ""}
             }
             $junit
