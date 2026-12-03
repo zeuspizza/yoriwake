@@ -40,7 +40,10 @@ name: sweep
 # With `budget` at `paired` (off by default; the release check turns it on), a full sweep measures
 # every row once more against a map recorded with `-Pyoriwake.isolatedCaptureBudget=2x` over the
 # shared one, the first budgeted recording after a shared one, as a user's would be. Extra in the
-# same way, beside the isolated arm, into `<project>.budget.json`.
+# same way, beside the isolated arm, into `<project>.budget.json`. `budget_recordings` above 1
+# records that map several times in a row, each over the last; with `replay_only` and `commits` 0
+# that is all the run does, and the merge keeps each project's picks in a draft
+# `budget-recordings-<run>`.
 #
 # Dispatched in each release check on the gate commit, and again on a candidate whose diff touches
 # product code (`RELEASING.md`), never on a schedule: a full sweep of every
@@ -93,6 +96,10 @@ on:
         type: choice
         options: ['off', paired]
         default: 'off'
+      budget_recordings:
+        description: budgeted recordings in a row, each over the last; above 1 with replay_only and commits 0 records them alone
+        type: string
+        default: '1'
 
 permissions:
   contents: read
@@ -149,6 +156,7 @@ jobs:
           REPLAY_ONLY: ${{ inputs.replay_only }}
           ISOLATED: ${{ inputs.isolated }}
           BUDGET: ${{ inputs.budget }}
+          RECORDINGS: ${{ inputs.budget_recordings }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
@@ -165,12 +173,19 @@ jobs:
           case ${COMMITS:-8} in
             *[!0-9]*) echo "commits takes a count, not '$COMMITS'"; exit 1 ;;
           esac
+          case ${RECORDINGS:-1} in
+            ''|*[!0-9]*|0) echo "budget_recordings takes a count of at least 1, not '$RECORDINGS'"; exit 1 ;;
+          esac
+          # Budgeted recordings in a row, with no row measured: the pick's stability alone.
+          recordings_only=false
+          [ "${RECORDINGS:-1}" -gt 1 ] && [ "${BUDGET:-off}" = paired ] && recordings_only=true
           if [ "$REPLAY_ONLY" = true ]; then
             # Refused here: any other tier would measure rows, or nothing, under a name that says
             # commits; and a completion joins rows, of which this run has none.
             [ "$TIER" = full ] || { echo "replay_only takes tier full, not $TIER"; exit 1; }
             [ -z "$COMPLETES" ] || { echo "replay_only completes no earlier run"; exit 1; }
-            [ "${COMMITS:-8}" != 0 ] || { echo "replay_only with commits 0 asks nothing"; exit 1; }
+            [ "${COMMITS:-8}" != 0 ] || [ "$recordings_only" = true ] || {
+              echo "replay_only with commits 0 asks nothing (or pass budget paired and budget_recordings above 1)"; exit 1; }
           fi
           # Refused here rather than after hours of measuring: a completion's rows join the earlier
           # run's only if both measured the same selector.
@@ -233,7 +248,7 @@ jobs:
           echo "isolated=$isolated" >> "$GITHUB_OUTPUT"
           echo "isolated arm: $isolated"
           budget=off
-          [ "$TIER" = full ] && [ "$REPLAY_ONLY" != true ] && budget=${BUDGET:-off}
+          [ "$TIER" = full ] && { [ "$REPLAY_ONLY" != true ] || [ "$recordings_only" = true ]; } && budget=${BUDGET:-off}
           echo "budget=$budget" >> "$GITHUB_OUTPUT"
           echo "budget arm: $budget"
           projects='[]'
@@ -421,6 +436,7 @@ jobs:
       replay_only: ${{ inputs.replay_only }}
       isolated: ${{ needs.plan.outputs.isolated }}
       budget: ${{ needs.plan.outputs.budget }}
+      budget_recordings: ${{ inputs.budget_recordings }}
 
   merge:
     needs: [plan, publish, project]
@@ -454,6 +470,24 @@ jobs:
         run: |
           set -euo pipefail
           names=$(jq -r '.[].project' <<< "$PLAN")
+          if [ "$REPLAY_ONLY" = true ] && [ "${COMMITS:-8}" = 0 ]; then
+            # Budgeted recordings alone: each project's `capture_picks` and how its arm ended, kept
+            # in a draft past the artifacts' three days.
+            mkdir -p budget-recordings
+            for name in $names; do
+              for kept in downloaded/budget-"$name"/"$name"/recording.json downloaded/arms-"$name"/"$name"/budget.json; do
+                [ -f "$kept" ] || continue
+                mkdir -p "budget-recordings/$name" && cp "$kept" "budget-recordings/$name/"
+              done
+            done
+            recorded=$(find budget-recordings -name recording.json | wc -l)
+            tar -czf budget-recordings.tar.gz budget-recordings
+            gh release create "budget-recordings-$RUN" --draft --title "Budgeted recordings, run $RUN" \
+              --notes "Each project's budget map recorded several times in a row, from run $RUN. No row measured. Recorded: $recorded projects." \
+              budget-recordings.tar.gz
+            [ "$recorded" != 0 ] || { echo "::error::no project recorded its budget map"; exit 1; }
+            exit 0
+          fi
           if [ "$REPLAY_ONLY" = true ]; then
             # No row was measured: the figure alone, under a tag no reader of sweeps takes for one.
             python3 bench/commit_replay.py --merge downloaded --planned $names --out commit-replay.json
