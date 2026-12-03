@@ -15,6 +15,7 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+- Contributors: the commit replay no longer reads a fresh explanation as missing when the filesystem's clock lags. Map: left alone.
 - Contributors: the benchmark's isolated recording runs until its job's time is up and past a guest's test timeout, fails without a map, and keeps its logs. Map: left alone.
 - Benchmark reports count order-dependent misses apart from the others, and name tests that fail on unrelated changes; nothing is subtracted from the missed count. Map: left alone.
 - A changed class no test of a task can load, such as another module's test class, no longer runs that task's whole suite. Map: left alone.
