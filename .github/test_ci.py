@@ -4761,8 +4761,9 @@ if code == 0:
         open(os.path.join(logs, "shard-1-of-2.json"), "w").close()
 sys.exit(code)
 """
-# Stands in for `python3`: the step asks it only which build tool the project file names.
-STUB_BUILD = 'import os\nprint(os.environ.get("STUB_BUILD", "gradle"))\n'
+# Answers a step's reads of the project file: its skip of the isolated arm, else its build tool.
+STUB_BUILD = ('import os, sys\nprint(os.environ.get("STUB_SKIP", "") if "isolated_capture_skipped" in '
+              '" ".join(sys.argv) else os.environ.get("STUB_BUILD", "gradle"))\n')
 
 
 def _isolated_step(text, opener, started_minutes_ago, **env):
@@ -4821,6 +4822,7 @@ def _isolated_steps_keep_inside_their_job(project):
             (recording, 0, {"STUB_EXIT": "124"}, 0, 340 * 60, "", []),
             (recording, 0, {"STUB_EXIT": "1"}, 1, 340 * 60, "", []),
             (recording, 0, {"STUB_BUILD": "maven"}, 0, None, "", []),
+            (recording, 100, {"STUB_SKIP": "too many classes"}, 0, None, "", []),
             (second, 100, {}, 0, 240 * 60, "", ["temp/isolated-slice/shard-1-of-2.json"]),
             (second, 337, {}, 0, None, "", []),
             (second, 0, {"STUB_EXIT": "124"}, 124, 340 * 60, "", [])):

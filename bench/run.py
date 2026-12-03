@@ -1195,8 +1195,9 @@ def ci_environment(task_args, base=None):
     return {**(os.environ if base is None else base), **values}
 
 
-def gradle(checkout, project, task_args, log_path):
-    """Drives one Gradle build for the harness, with the build cache off.
+def gradle(checkout, project, task_args, log_path, timeout=None):
+    """Drives one Gradle build for the harness, with the build cache off. `timeout` replaces
+    `process.run`'s own limit when given.
 
     Not a way to flatter the tool -- both arms lose the cache equally, and the selected arm is the
     one that benefits more from having it. It is that a cached test task DOES NOT RUN, and a
@@ -1218,7 +1219,7 @@ def gradle(checkout, project, task_args, log_path):
     """
     if maven_build.is_maven(project):
         return _maven_build(checkout, project, task_args, log_path)
-    result, record = _build_once(checkout, project, task_args, log_path)
+    result, record = _build_once(checkout, project, task_args, log_path, timeout)
     retries = 0
     if result[0] not in (0, STALLED):
         why = download_failure(log_path)
@@ -1231,7 +1232,7 @@ def gradle(checkout, project, task_args, log_path):
             pause = network_retry_pause(why)
             print(f"    rerunning in {pause}s, once: a dependency download failed: {why}", flush=True)
             time.sleep(pause)
-            result, record = _build_once(checkout, project, task_args, log_path)
+            result, record = _build_once(checkout, project, task_args, log_path, timeout)
             retries = 1
     if result[0] == STALLED:
         stop_daemons(checkout)
@@ -1307,7 +1308,7 @@ def download_failure(log_path):
     return found
 
 
-def _build_once(checkout, project, task_args, log_path):
+def _build_once(checkout, project, task_args, log_path, timeout=None):
     """One build and its record; see `gradle`."""
     # WHAT THE ARM COST BESIDE ITS WALL CLOCK, kept per log path so no caller's signature moves:
     # task durations from a build-event listener, the plugin's own timers, and the test JVMs'
@@ -1336,7 +1337,8 @@ def _build_once(checkout, project, task_args, log_path):
                      ["--no-build-cache", "--console=plain"],
                      checkout, log_path,
                      progress_paths=test_progress_paths(checkout, project),
-                     env=ci_environment(task_args))
+                     env=ci_environment(task_args),
+                     **({"timeout": timeout} if timeout is not None else {}))
     ended = time.time()
     # THE LISTENER'S LAST LINES CAN LAND AFTER THE CLIENT RETURNS: build events reach the service
     # asynchronously, and a selecting arm's `:test` line was missing when read at once. Waited for
@@ -5167,6 +5169,12 @@ def argument_parser():
     parser.add_argument("--capture-only", action="store_true",
                         help="with --isolated-capture: record the isolated map, write its header "
                              "to results/<project>.isolated.json and measure no row")
+    # THE CAPTURE'S OWN LIMIT, in place of every build's fixed one: the sweep's isolated recording
+    # takes most of what its job has left, which a constant would only move the next project past.
+    # A hang is still the stall guard's to end.
+    parser.add_argument("--capture-timeout", type=int, metavar="SECONDS",
+                        help="kill the capture build after this many seconds (default: every "
+                             "build's own limit)")
     parser.add_argument("--keep-exec", action="store_true",
                         help="keep JaCoCo .exec blobs for every row's raw records, not only capture's")
     # ONLY FOR REPRODUCING A SETUP-FORCED PROJECT as the 0.1 sweep measured it: without the reset,
@@ -5201,6 +5209,8 @@ def argument_parser():
 def main():
     parser = argument_parser()
     args = parser.parse_args()
+    if args.capture_timeout is not None and args.capture_timeout <= 0:
+        parser.error("--capture-timeout takes a number of seconds above 0")
     if args.isolated_capture and args.isolated_budget:
         parser.error("--isolated-capture and --isolated-budget are two arms; one at a time")
     if args.isolated_budget and not (args.capture_only or args.pair_with):
@@ -5727,7 +5737,7 @@ def main():
             checkout, project,
             [*INIT_SCRIPT_ARGS, "-Pyoriwake.internal.loaded", task_path,
              "--rerun-tasks"] + isolated_args + TIMING_ARM_FLAGS,
-            capture_log)
+            capture_log, timeout=args.capture_timeout)
         # A killed capture leaves a partial map and no failure banner, so every row after it would
         # measure a map nobody meant to build. Said as itself rather than as "never reached the
         # tests", which sends the reader to look at the wrong thing.
@@ -5751,7 +5761,9 @@ def main():
         # records are kept whole, `.exec` included: they are what every later question about this
         # map is answered from, and the next instrumented build clears them.
         capture_map = seams.find_map()
-        refusal = seams.record_without_map(args.accepted_out, capture_map, capture_log)
+        # A capture-only recording hands its map to the slices as the recording job's does.
+        refusal = seams.record_without_map(args.accepted_out or args.capture_only, capture_map,
+                                           capture_log)
         if refusal:
             print(refusal, flush=True)
             return 1

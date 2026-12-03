@@ -67,3 +67,10 @@ sources = ["app/src/main/kotlin"]
 # tests on the default daemon heap and left a map with no scope file, which then forced
 # every later run.
 daemon_jvmargs = "-Xmx4g"
+
+# NO ISOLATED RECORDING: the module has 474 test classes, each in a fresh Robolectric JVM on the 2
+# forks above. 36 of them took 85 JVM-seconds each; at a third of that the arm needs over 6,500 s,
+# most of the 9,500 s a recording job has left when it starts, and every attempt so far was killed
+# before it ended. The sweep skips the arm with this reason and keeps no time back for it; the
+# budget arm still runs. Remove the key to try it again.
+isolated_capture_skipped = "474 test classes, each in a fresh Robolectric JVM on 2 forks, need more time than the recording job has left"

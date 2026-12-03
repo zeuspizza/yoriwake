@@ -7,6 +7,11 @@
  * because that is how a nightly recording job would run it. Its recording time is therefore NOT
  * the host's configuration and is stamped as such (`capture_max_parallel_forks`).
  *
+ * It also lifts the guest's own test timeout. A guest sets one for its shared-JVM run; this arm
+ * multiplies that run's time on purpose, so the guest's limit says nothing about it (kestra's
+ * 30 minutes ended its recording halfway through the suite). A hang is the harness's stall guard's
+ * to end.
+ *
  * Set when the task graph is ready, after every build script's own `configureEach`, for the same
  * reason as guest-selection-off.init.gradle.
  */
@@ -15,6 +20,7 @@ if (forks != null) {
     gradle.taskGraph.whenReady { graph ->
         graph.allTasks.findAll { it instanceof Test }.each { task ->
             task.maxParallelForks = forks as int
+            task.timeout.set((java.time.Duration) null)
         }
     }
 }

@@ -69,11 +69,12 @@ or "does not apply", never zero. Figures derived from these fields carry the cav
   planned project and arm (`shared`, `isolated`, `budget`, `replay`) that measured nothing, also
   per slice where the rest of the arm did: `project`, `arm`, `slice` (`k/n`, null for the whole
   arm), `status` (`not-measured`, or `by-design` for a skip that is no failure: a Maven project's
-  isolated and budget arms, a replay of a project with no upstream history, a fixture or a Maven
+  isolated and budget arms, the isolated arm of a project whose file sets
+  `isolated_capture_skipped`, a replay of a project with no upstream history, a fixture or a Maven
   project), `cause` and `cause_detail` (at most 300 characters, or null). The cause is what the
   arm's job wrote where it wrote one (`record-failed`, `recording-failed` with the exit and the
   last line `run.py` printed, `out-of-time`, `too-few-minutes`, `slice-failed`, `replay-failed`,
-  `maven`), else what the merge reads: `no-outcome` (no file says how the arm ended; a project
+  `maven`, `skipped` with the file's reason), else what the merge reads: `no-outcome` (no file says how the arm ended; a project
   declared missing has its reason as the detail), `upload-failed` (the arm ran and its file did
   not arrive), `not-merged` (its files are under other stamps or cannot be read), `not-replayed`
   (`commit-replay.json`'s reason). A project declared missing has one entry per planned arm. A
