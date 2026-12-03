@@ -4745,17 +4745,25 @@ def case_a_full_run_measures_each_row_against_an_isolated_map_too_and_loses_no_r
     return problems
 
 
-# Stands in for `timeout`: records what it was asked, and on success leaves what `run.py` would.
+# Stands in for `timeout`: records what it was asked, prints STUB_PRINT, and on success leaves what
+# `run.py` would; a failed run leaves its log directory when STUB_LOGS is set.
 STUB_TIMEOUT = r"""import json, os, sys
 root, name = os.environ["STUB_ROOT"], os.environ["NAME"]
 json.dump(sys.argv[1:], open(os.path.join(root, "timeout-args"), "w"))
 code = int(os.environ.get("STUB_EXIT", "0"))
+if os.environ.get("STUB_PRINT"):
+    print(os.environ["STUB_PRINT"])
+arm = ".budget" if "--isolated-budget" in sys.argv else ".isolated"
+if code != 0 and os.environ.get("STUB_LOGS"):
+    logs = os.path.join("bench", "logs", name + arm)
+    os.makedirs(logs, exist_ok=True)
+    open(os.path.join(logs, "capture.log"), "w").close()
 if code == 0:
-    logs = os.path.join("bench", "logs", name + ".isolated")
+    logs = os.path.join("bench", "logs", name + arm)
     os.makedirs(logs, exist_ok=True)
     if "--capture-only" in sys.argv:
         os.makedirs(os.path.join("bench", "results"), exist_ok=True)
-        open(os.path.join("bench", "results", name + ".isolated.json"), "w").close()
+        open(os.path.join("bench", "results", name + arm + ".json"), "w").close()
         os.makedirs(os.path.join("bench", "checkouts", name, ".gradle", "yoriwake"), exist_ok=True)
     else:
         open(os.path.join(logs, "shard-1-of-2.json"), "w").close()
@@ -4766,14 +4774,19 @@ STUB_BUILD = ('import os, sys\nprint(os.environ.get("STUB_SKIP", "") if "isolate
               '" ".join(sys.argv) else os.environ.get("STUB_BUILD", "gradle"))\n')
 
 
-def _isolated_step(text, opener, started_minutes_ago, **env):
-    """One of the two isolated steps, run in a scratch checkout: `(exit, what timeout was asked or
-    None, the step's outputs, the scratch root's files)`."""
+def _isolated_step(text, opener, started_minutes_ago, capture_seconds=None, **env):
+    """One of the isolated or budget steps, run in a scratch checkout: `(exit, what timeout was
+    asked or None, the step's outputs, the scratch root's files)`. `capture_seconds` is the shared
+    recording's, which the budget step reads."""
     with tempfile.TemporaryDirectory() as root:
         bin_dir, temp = os.path.join(root, "bin"), os.path.join(root, "temp")
         os.makedirs(bin_dir)
         os.makedirs(os.path.join(root, "bench"))
         os.makedirs(temp)
+        if capture_seconds is not None:
+            os.makedirs(os.path.join(root, "bench", "results"))
+            with open(os.path.join(root, "bench", "results", "okio.json"), "w", encoding="utf-8") as handle:
+                json.dump({"capture_seconds": capture_seconds}, handle)
         _stub(bin_dir, "timeout", STUB_TIMEOUT)
         _stub(bin_dir, "python3", STUB_BUILD)
         _stub(os.path.join(root, "bench"), "machine_sampler.sh", "")
@@ -4821,6 +4834,10 @@ def _isolated_steps_keep_inside_their_job(project):
             (recording, 335, {}, 0, None, "", []),
             (recording, 0, {"STUB_EXIT": "124"}, 0, 340 * 60, "", []),
             (recording, 0, {"STUB_EXIT": "1"}, 1, 340 * 60, "", []),
+            # A failed recording hands on its logs; one its own capture limit ended is out of time.
+            (recording, 0, {"STUB_EXIT": "1", "STUB_LOGS": "1"}, 1, 340 * 60, "failed_logs=true\n", []),
+            (recording, 0, {"STUB_EXIT": "1", "STUB_PRINT": "  TIMED OUT: still running after 9000s; "
+                            "killed."}, 0, 340 * 60, "", []),
             (recording, 0, {"STUB_BUILD": "maven"}, 0, None, "", []),
             (recording, 100, {"STUB_SKIP": "too many classes"}, 0, None, "", []),
             (second, 100, {}, 0, 240 * 60, "", ["temp/isolated-slice/shard-1-of-2.json"]),
@@ -4835,6 +4852,16 @@ def _isolated_steps_keep_inside_their_job(project):
         elif asked and not (asked[0] == "--kill-after=60"
                             and seconds - 30 <= int(asked[1]) <= seconds):
             problems += fail(f"{about}: the run was given {asked[:2]}, not {seconds} s")
+    # The budget recording keeps four shared recordings and ten minutes back for an isolated one
+    # only when that one will run: 3000 s recorded, so 7800 s with it and the 9600 s cap without.
+    budget = "\n      - name: record the budget map"
+    for env, seconds in (({"ISOLATED": "paired"}, 7800), ({"ISOLATED": "off"}, 9600),
+                         ({"ISOLATED": "paired", "STUB_SKIP": "too many classes"}, 9600)):
+        code, asked, wrote, _ = _isolated_step(project, budget, 0, capture_seconds=3000, **env)
+        if code or wrote != "recorded=true\n" or not asked \
+                or not seconds - 30 <= int(asked[1]) <= seconds:
+            problems += fail(f"the budget recording under {env}: exit {code}, outputs {wrote!r}, "
+                             f"given {asked and asked[:2]}, not {seconds} s")
     return problems
 
 

@@ -74,10 +74,10 @@ or "does not apply", never zero. Figures derived from these fields carry the cav
   project), `cause` and `cause_detail` (at most 300 characters, or null). The cause is what the
   arm's job wrote where it wrote one (`record-failed`, `recording-failed` with the exit and the
   last line `run.py` printed, `out-of-time`, `too-few-minutes`, `slice-failed`, `replay-failed`,
-  `maven`, `skipped` with the file's reason), else what the merge reads: `no-outcome` (no file says how the arm ended; a project
-  declared missing has its reason as the detail), `upload-failed` (the arm ran and its file did
-  not arrive), `not-merged` (its files are under other stamps or cannot be read), `not-replayed`
-  (`commit-replay.json`'s reason). A project declared missing has one entry per planned arm. A
+  `maven`, `skipped` with the file's reason), else what the merge reads: `no-outcome` (no file
+  says how the arm ended; a project declared missing has its reason as the detail),
+  `upload-failed` (the arm ran and its file did not arrive), `not-merged` (its files are under
+  other stamps or cannot be read), `not-replayed` (`commit-replay.json`'s reason). A project declared missing has one entry per planned arm. A
   completion keeps the earlier sweep's entries for the projects it did not re-run. Any entry other
   than `by-design` makes the run red and its release PARTIAL; `missing` stays as it was. Absent
   from a sweep merged before the field existed.
