@@ -9,7 +9,7 @@ import java.io.File
  * it, so a test that baked in the old value names the declaring class nowhere and coverage records
  * no edge to it. A changed constant that can leave its class narrows to the classes compiled with
  * the new value when the compiled classes were compared with the map's, and forces when they were
- * not or the map never recorded the constant; an exempt one narrows to the tests that execute it.
+ * not; an exempt one narrows to the tests that execute it.
  */
 class CompileTimeConstantsAttempts : BreakAttempt() {
 
@@ -152,11 +152,30 @@ class CompileTimeConstantsAttempts : BreakAttempt() {
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
 
-    // Track: code reading. Boundary: only an exact match against a recorded constant digest licenses
-    // a skip. The changed file gains a nested class that holds a constant, so the holder is a class
-    // the capture never saw, not a recorded one whose value moved.
+    // Track: code reading. Boundary: the changed file gains a nested class that holds a constant,
+    // so the holder is a class the capture never saw. The compiled classes were compared with the
+    // map's, so every class compiled with the value is among the changed bytes, and the target
+    // executes the changed class.
     @Test
-    fun `a constant moved into a nested class the capture never saw forces`(@TempDir dir: File) {
+    fun `a constant moved into a nested class the capture never saw selects the test of its reader`(@TempDir dir: File) {
+        val result = movedIntoNestedClass(dir, Aim.Row("reaches-change")) { }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: as above, with no digest table in the map to compare the
+    // compiled classes with, so nothing names the classes compiled with the value.
+    @Test
+    fun `a constant moved into a nested class the capture never saw forces when the bytes cannot be compared`(@TempDir dir: File) {
+        val result = movedIntoNestedClass(dir, Aim.Forced("constant-unrecorded")) { root ->
+            val mapDir = File(root, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory)
+            check(File(mapDir, "class-digests").delete()) { "the capture recorded no digest table" }
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    private fun movedIntoNestedClass(dir: File, aim: Aim, alsoChange: (File) -> Unit): Result {
         val limits = source(
             "src/main/java/dev/sample/Limits.java",
             """
@@ -167,10 +186,7 @@ class CompileTimeConstantsAttempts : BreakAttempt() {
             """,
         )
         val target = testClass("A1LimitsTest", "@Test void max() { assertEquals(10, new Limits().max()); }")
-        val result = attempt(
-            dir, "dev.sample.A1LimitsTest", Aim.Forced("constant-unrecorded"),
-            listOf(limits, target, third, thirdTest, classOrderByName),
-        ) {
+        return attempt(dir, "dev.sample.A1LimitsTest", aim, listOf(limits, target, third, thirdTest, classOrderByName)) {
             File(it, limits.first).writeText(
                 """
                 package dev.sample;
@@ -180,9 +196,8 @@ class CompileTimeConstantsAttempts : BreakAttempt() {
                 }
                 """.trimIndent(),
             )
+            alsoChange(it)
         }
-
-        assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
 
     // Track: code reading. Boundary: a private constant that is never written into a field is

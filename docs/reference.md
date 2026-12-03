@@ -222,9 +222,9 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   test task's own `doFirst` actions from the build script, since Gradle runs yoriwake's actions
   first, so a file such an action writes into the source tree is not compared. Untracked files
   under build output and Gradle's own state are never a change, by design;
-- a changed class declaring a compile-time constant another class could reference, when the value
-  differs from the map's and the compiled classes could not be compared with the map's digests
-  (`constant-changed`), or when the map never recorded the constant (`constant-unrecorded`). When
+- a changed class declaring a compile-time constant another class could reference, when the
+  compiled classes could not be compared with the map's digests and the value differs from the
+  map's (`constant-changed`) or the map never recorded the constant (`constant-unrecorded`). When
   they were compared, the classes compiled with the new value are the ones whose bytes changed,
   and their tests run as for any other changed bytes;
 - a changed Kotlin source in a build that emits no `SourceDebugExtension` (see [Kotlin](#kotlin));

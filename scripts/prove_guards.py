@@ -2246,6 +2246,19 @@ MUTATIONS = [
      "    val compared = comparison != null && comparison.silence == null",
      "    val compared = comparison != null",
      unit_suite, "a constant that moved forces when the map holds no digest table to compare the bytes with"),
+    # A constant the capture never recorded did not exist then, or the map predates the table: no
+    # class the capture ran holds a copy the bytes comparison misses. Forcing on it anyway runs every
+    # test for each new holder, which no capture can fix.
+    ("an unrecorded constant forces though the compiled classes were compared", SELECTION,
+     "            if (compared && digest != null) {",
+     "            if (compared && digest != null && recorded != null) {",
+     unit_suite, "a constant the map never recorded stands down when the bytes were compared"),
+    # With no map the test JVM runs everything and names the missing map; a rule that reads the map
+    # refusing first names a table instead, and the record no longer says what the user can act on.
+    ("a run with no map names a table", SELECTING_STEP,
+     "        val noMap = io.github.zeuspizza.yoriwake.agent.select.MapReader.noMap(mapDir)",
+     "        val noMap = false",
+     functional_suite, "a selecting run with no map names the missing map and the next one narrows"),
     # A changed annotation on a class the map holds selects the tests that loaded the class or read
     # its class file. A class the map never saw has no such record: a scan finds it by listing a
     # directory. Reading every annotation as one the compiler wrote lets a new `@Profile` class

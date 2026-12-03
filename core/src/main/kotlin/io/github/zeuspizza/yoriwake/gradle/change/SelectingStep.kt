@@ -132,6 +132,9 @@ internal object SelectingStep {
         val classpathFacts = inputs.classpathFacts
         val against = inputs.against
         val changeSetFile = File(mapDir, AgentContract.CHANGE_SET_FILE)
+        // With no map the test JVM runs every test and names that itself; a rule that reads the map
+        // would otherwise refuse on the first table it lacks and hide why.
+        val noMap = io.github.zeuspizza.yoriwake.agent.select.MapReader.noMap(mapDir)
         val dependency = inputs.dependencies?.let { context ->
             // What the change set's other rules leave unmappable, read without a word on the console:
             // a build file they drop or leave out is not judged by its effect.
@@ -224,20 +227,25 @@ internal object SelectingStep {
 
         // The build declared that every test of this run depends on such a path, which coverage cannot see.
         val declaredHit = paths.firstOrNull { path -> inputs.declared.any { PathGlob.matches(it.first, path) } }
-        if (declaredHit != null && !widening.forces) {
+        if (declaredHit != null && !widening.forces && !noMap) {
             val entry = inputs.declared.first { PathGlob.matches(it.first, declaredHit) }
             val why = "$declaredHit changed, which dependsOn declares every test of this task depends on (${entry.second})"
             host.lifecycle("[yoriwake] ${host.name}: $why")
             host.refuse(RefusalKind.DECLARED_PATH_CHANGED, why)
         }
-        if (dependency is DependencyRule.Verdict.Forced && declaredHit == null && !widening.forces) {
+        if (dependency is DependencyRule.Verdict.Forced && declaredHit == null && !widening.forces && !noMap) {
             host.refuse(dependency.kind, dependency.reason)
+        }
+        if (noMap) {
+            host.lifecycle("[yoriwake] ${host.name}: no map was found at $mapDir, so every test runs and this run builds one")
         }
         val changed = if (widening.forces) {
             // Unknown, not "nothing": selection is switched off and everything executes, as
             // SelectionFilter does for a missing select flag.
-            host.lifecycle("[yoriwake] ${host.name}: ${widening.refusal}")
-            host.refuse(widening.refusalKind ?: RefusalKind.UNNAMED, widening.refusal.orEmpty())
+            if (!noMap) {
+                host.lifecycle("[yoriwake] ${host.name}: ${widening.refusal}")
+                host.refuse(widening.refusalKind ?: RefusalKind.UNNAMED, widening.refusal.orEmpty())
+            }
             scoped.change.classPrefixes
         } else {
             if (widening.inliners.isNotEmpty()) {

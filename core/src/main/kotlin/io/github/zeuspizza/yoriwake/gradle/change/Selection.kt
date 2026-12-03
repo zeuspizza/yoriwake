@@ -578,15 +578,15 @@ internal const val INLINE_SCAN_REFUSAL: String =
  * Widens a change set to the classes that inlined it, and refuses when it cannot.
  *
  * - The scan did not finish: "nothing inlines this" from an unfinished scan would be a silent skip.
- * - A changed class declares a compile-time constant whose value moved, and the bytes comparison
- *   did not run: the value is copied into every consumer, so a test that baked in the old value
- *   records no coverage edge to the holder. A comparison that ran names every consumer compiled
- *   with the new value, and the selector runs the tests that recorded one.
+ * - A changed class declares a compile-time constant whose value moved or the map never recorded,
+ *   and the bytes comparison did not run: the value is copied into every consumer, so a test that
+ *   baked in the old value records no coverage edge to the holder. A comparison that ran names every
+ *   consumer compiled with the new value, and the selector runs the tests that recorded one.
  */
 internal fun widenForInlining(
     prefixes: Collection<String>,
     facts: ClasspathView,
-    /** The map's recorded constant digests; empty forces on every holder. */
+    /** The map's recorded constant digests; empty forces on every holder only without the bytes comparison. */
     recordedConstants: Map<String, String> = emptyMap(),
     /** False only for a Java-only change set, which skips the missing-SMAP refusal. */
     inlinableSourceChanged: Boolean = true,
@@ -805,13 +805,15 @@ private fun kindOf(kind: InlineScan.Kind): RefusalKind = when (kind) {
  * The constant-holder refusal, or null when no changed class declares one. Classes that cannot
  * be established, or a throw, refuse: empty is not unknown.
  *
- * A recorded constant whose value moved refuses only when [comparison] did not run. One that ran
- * walked every class the test JVM can load from this build, so a class compiled with the new value
- * is among its changed bytes, and a class that was not recompiled runs the bytes the capture ran.
+ * A constant whose value moved, or one the map never recorded, refuses only when [comparison] did
+ * not run. One that ran walked every class the test JVM can load from this build, so a class
+ * compiled with the new value is among its changed bytes, and a class that was not recompiled runs
+ * the bytes the capture ran. A constant the capture never recorded did not exist then, or the map
+ * predates the table: either way no class the capture ran can hold a copy the comparison misses.
  */
 internal fun constantHolderRefusal(
     prefixes: Collection<String>,
-    /** Recorded constant digests; empty forces on every holder. [classesOf] stays last. */
+    /** Recorded constant digests; empty forces on every holder only without [comparison]. [classesOf] stays last. */
     recordedConstants: Map<String, String> = emptyMap(),
     /** The bytes comparison of this call; null when none was asked for. */
     comparison: DigestWidening? = null,
@@ -839,22 +841,25 @@ internal fun constantHolderRefusal(
             if (!Recordability.declaresEscapableConstant(bytes)) {
                 continue
             }
-            // The question is whether a constant changed, not whether one exists. A class the map
-            // never recorded, or one whose digest cannot be computed now, still forces; only an
-            // exact match licenses skipping.
+            // The question is whether a constant changed, not whether one exists. Without the bytes
+            // comparison only an exact match licenses skipping; a digest that cannot be computed now
+            // forces either way.
             val recorded = recordedConstants[recordedAs(name)]
             if (digest != null && recorded == digest) {
                 continue
             }
-            if (compared && digest != null && recorded != null) {
+            if (compared && digest != null) {
                 continue
             }
             return@runCatching InlineWidening.refuse(
                 if (recorded == null) {
                     "$prefix declares a compile-time constant the map did not record, so whether it " +
                         "changed cannot be established. The compiler copies such a value into every " +
-                        "consumer, and a test that baked in the old one names the holder nowhere. " +
-                        "The whole suite runs."
+                        "consumer, and a test that baked in the old one names the holder nowhere, and " +
+                        "this build's compiled classes " +
+                        (comparison?.silence?.let { "could not be compared with the map's ($it)" }
+                            ?: "were not compared with the map's") +
+                        ", which would have named the classes compiled with it. The whole suite runs."
                 } else {
                     "$prefix declares a compile-time constant whose value differs from the one the " +
                         "map was captured under. The compiler copies it into every consumer, so a " +
