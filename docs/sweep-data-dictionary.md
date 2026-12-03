@@ -48,7 +48,8 @@ or "does not apply", never zero. Figures derived from these fields carry the cav
   `<project>.isolated.json` beside the shared file and, in `sweep.json`, `isolated.<project>`:
   `status` (`ran`, `did-not-finish`, `not run`) with a `reason`, or `slices_measured` of `slices`,
   `paired_rows` of `shared_rows`, and for each arm over the rows both measured `rows`, `narrowed`,
-  `tests_run`, `selected_seconds` (null when a row has none) and `recording_seconds`. Those
+  `tests_run`, `selected_seconds` (null when a row has none), `recording_seconds`, and `missed`
+  with its `order_dependent` part (missed tests that are also in the row's `order_dependent`). Those
   seconds are single untimed runs on shared runners. `sweep.json`'s `isolated_arm` is the best of
   those states: `ran` once one project has its file. A recording or a slice's second pass that
   fails or runs out of time costs the shared arm nothing: the slices' shared rows are uploaded
@@ -79,6 +80,20 @@ or "does not apply", never zero. Figures derived from these fields carry the cav
   completion keeps the earlier sweep's entries for the projects it did not re-run. Any entry other
   than `by-design` makes the run red and its release PARTIAL; `missing` stays as it was. Absent
   from a sweep merged before the field existed.
+- **Recall, split** (`sweep.json`'s `recall`, from `merge.py`): the shared arm over every merged
+  project, fixtures included: `changes` where a miss was possible and the failures `induced` on
+  them (`full_failures`), `missed` over every row, its `order_dependent` part (missed tests also in
+  the row's `order_dependent`, each of which passed alone against the same mutated tree), `other`
+  (`missed` less `order_dependent`), and `undetermined` (`undetermined` plus `shared_key`). Nothing
+  is subtracted: `missed` is the whole count, the split names its parts. `readme_charts.py
+  --headline` prints the same split over the projects it is given. A completion recomputes it over
+  both runs' projects. Absent from a sweep merged before the field existed.
+- **Unstable tests** (`sweep.json`'s `unstable`, from `merge.py`): per project, the tests induced
+  on changes to 3 or more distinct source files (the target before its first `::`) and run and
+  passed by the selected arm on at least one of those rows (`ran_but_passed`), every row of the
+  project counted, forced ones included; a project with none is left out. Within one sweep only.
+  A report: such a test stays in `missed`, in the failures induced and in every figure; the run
+  page lists it and the headline tags it.
 - **Setup errors fail fast** (from 0.2): every row and the preflight start from the
   untracked and ignored files present when the checkout was prepared plus those the capture wrote
   (`logs/<project>/untracked-snapshot.json`); files a baseline or an earlier row wrote are removed,

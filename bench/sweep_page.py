@@ -17,6 +17,10 @@ Where the run measured a paired isolated or budget arm, the page has one table p
 the shared arm over the rows both measured (rows narrowed, tests run, selected seconds, recording
 seconds), and names each project whose arm did not run or did not finish, with the reason.
 
+Under the results line, the shared arm's recall over every merged project with its missed count
+split into order-dependent and other misses (`sweep.json`'s `recall`); each project's missed counts
+carry their order-dependent part, and a project with tests `sweep.json` flags `unstable` names them.
+
 "Not measured" lists each project and arm that measured nothing, with its cause
 (`sweep.json`'s `not_measured`); skips by design are left to the file.
 
@@ -34,6 +38,10 @@ import json
 import os
 import sys
 from collections import Counter
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import merge  # noqa: E402  (one split of a row's missed tests)
 
 # The induced failures the selected arm did not catch, or that count as neither caught nor missed.
 # One test can sit in two of them (a test failing unmutated is also one that ran but passed).
@@ -81,6 +89,22 @@ def caught(row):
     return max(induced - len(lost), 0)
 
 
+def _missed(count, order_dependent):
+    """A missed count with its order-dependent part beside it, when it has one."""
+    return f"{count} ({order_dependent} order-dependent)" if order_dependent else str(count)
+
+
+def recall_line(recall):
+    """The shared arm's recall over every merged project, split; nothing when the merge wrote no
+    split (a sweep merged before it)."""
+    if not isinstance(recall, dict):
+        return []
+    return [f"Recall: {recall.get('missed')} missed ({recall.get('order_dependent')} "
+            f"order-dependent, {recall.get('other')} other) of {recall.get('induced')} failures "
+            f"induced across {recall.get('changes')} changes where a miss was possible, fixture "
+            f"projects included; {recall.get('undetermined')} undetermined.", ""]
+
+
 def row_line(position, row):
     skipped = bool(row.get("full_arm_skipped"))
     if skipped and row.get("complement_classes") is not None:
@@ -96,7 +120,8 @@ def row_line(position, row):
              _cell(row.get("decision_outcome") or row.get("status")),
              _cell(row.get("selected_distinct")), _cell(caught(row)),
              _seconds(row.get("selected_seconds")), full_tests, failed, full_seconds,
-             "" if not isinstance(missed, list) else str(len(missed))]
+             "" if not isinstance(missed, list)
+             else _missed(len(missed), len(merge.order_dependent_misses(row)))]
     return "| " + " | ".join(cells) + " |"
 
 
@@ -144,7 +169,7 @@ def already_failing(unpacked_dir, name, data):
         f"- {_code(test)}" for test in sorted(names)]
 
 
-def project_section(name, path, unpacked_dir):
+def project_section(name, path, unpacked_dir, unstable=()):
     try:
         with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
@@ -156,8 +181,10 @@ def project_section(name, path, unpacked_dir):
                 f"({type(error).__name__}).", ""]
     narrowed = sum(1 for row in rows if row.get("decision_outcome") == "narrowed")
     missed = sum(len(row.get("missed") or []) for row in rows)
+    alone = sum(len(merge.order_dependent_misses(row)) for row in rows)
+    missed = f"{missed} missed" + (f" ({alone} order-dependent)" if alone else "")
     lines = ["<details>",
-             f"<summary>{name}: {len(rows)} rows, {narrowed} narrowed, {missed} missed</summary>",
+             f"<summary>{name}: {len(rows)} rows, {narrowed} narrowed, {missed}</summary>",
              "", record_line(data), "",
              "| # | target | outcome | selected tests | caught | selected s | full tests "
              "| failed (induced + already) | full s | missed |",
@@ -166,6 +193,9 @@ def project_section(name, path, unpacked_dir):
     lines.append("")
     if any(row.get("full_arm_skipped") for row in rows):
         lines += [SKIPPED_NOTE, ""]
+    if unstable:
+        # Failed on changes to 3 or more files and passed once in the selected arm: still counted.
+        lines += [f"Unstable: {', '.join(_code(test) for test in unstable)}.", ""]
     lines += already_failing(unpacked_dir, name, data)
     lines += ["", "</details>", ""]
     return lines
@@ -217,8 +247,8 @@ def isolated_section(states, arm="isolated"):
         lines += [f"Each row's change measured a second time against {recorded}, shared arm → "
                   f"{arm} arm, over the rows both measured. The seconds are single untimed runs.",
                   "",
-                  "| Project | Rows | Narrowed | Tests run | Selected s | Recording s |",
-                  "|---|---:|---:|---:|---:|---:|"]
+                  "| Project | Rows | Narrowed | Tests run | Selected s | Recording s | Missed |",
+                  "|---|---:|---:|---:|---:|---:|---:|"]
         for name, state in ran.items():
             shared, isolated = state["shared"], state[arm]
             pair = lambda field, show=_cell: (  # noqa: E731
@@ -228,9 +258,12 @@ def isolated_section(states, arm="isolated"):
                 # Fewer slices than the shared arm's: say so where the figures are read.
                 rows += (f" ({_cell(state.get('slices_measured'))} of "
                          f"{_cell(state.get('slices'))} slices)")
+            missed = lambda side: ("" if side.get("missed") is None  # noqa: E731
+                                   else _missed(side["missed"], side.get("order_dependent")))
             lines.append(f"| {name} | {rows} | {pair('narrowed')} | "
                          f"{pair('tests_run')} | {pair('selected_seconds', _seconds)} | "
-                         f"{pair('recording_seconds', _seconds)} |")
+                         f"{pair('recording_seconds', _seconds)} | "
+                         f"{missed(shared)} → {missed(isolated)} |")
         lines.append("")
     lines += [f"- **{name}**: {arm} arm {_cell((state or {}).get('status')) or 'unknown'}"
               f"{': ' + str(state['reason']) if (state or {}).get('reason') else ''}"
@@ -278,6 +311,7 @@ def page(merged_dir, unpacked_dir, run=None):
         where += (f"; the draft release `sweep-{run}`, once the merge step has created it, holds them "
                   f"with the maps and decision records")
     lines += [f"Results: {where}.", ""]
+    lines += recall_line(sweep.get("recall"))
     for paired in ARM_TITLES:
         try:
             lines += isolated_section(sweep.get(paired), paired)
@@ -290,7 +324,8 @@ def page(merged_dir, unpacked_dir, run=None):
     for name in projects:
         path = os.path.join(folder, f"{name}.json")
         try:
-            lines += project_section(name, path, unpacked_dir)
+            lines += project_section(name, path, unpacked_dir,
+                                     (sweep.get("unstable") or {}).get(name) or ())
         except Exception as error:  # noqa: BLE001 -- one odd file must not cost the others their sections
             lines += [f"- **{name}**: {_code(os.path.basename(path))} could not be shown "
                       f"({type(error).__name__}).", ""]

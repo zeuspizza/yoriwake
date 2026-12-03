@@ -1063,6 +1063,41 @@ def case_the_breakdown_by_codebase_folds_projects_that_share_one():
     return 0 if table == expected else fail(f"breakdown {table}")
 
 
+def case_the_headline_names_order_dependent_and_unstable_misses_and_keeps_them_counted():
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import readme_charts  # noqa: PLC0415
+    failures = 0
+
+    def miss(member, missed, order_dependent=(), **extra):
+        return _row("narrowed", target=f"src/{member}.java::body::m", full_failures=1,
+                    missed=list(missed), induced=list(missed),
+                    order_dependent=list(order_dependent), **extra)
+
+    both = {"demo": {"rows": [miss("A", ["T::a"], ["T::a"]), miss("B", ["T::b"], ["T::b"])]}}
+    text = readme_charts.headline(both, {"demo": "demo"})
+    if "2 missed (2 order-dependent, 0 other) of 2 failures" not in text or \
+            "Missed: T::a (order-dependent), T::b (order-dependent)." not in text:
+        failures += fail(f"two order-dependent misses: {text}")
+    one = {"demo": {"rows": [miss("A", ["T::a"])]}}
+    text = readme_charts.headline(one, {"demo": "demo"})
+    if "1 missed (0 order-dependent, 1 other) of 1 failures" not in text or \
+            "Missed: T::a." not in text:
+        failures += fail(f"one miss that is not order-dependent: {text}")
+    none = {"demo": {"rows": [_row("narrowed", full_failures=2, missed=[])]}}
+    text = readme_charts.headline(none, {"demo": "demo"})
+    if "0 missed of 2 failures" not in text or "(" in text.split("missed")[1].split("of")[0]:
+        failures += fail(f"no miss grew a split: {text}")
+    # Induced on three files and passed once in the selected arm: tagged, still missed.
+    flaky = {"demo": {"rows": [miss("A", ["T::b"], ["T::b"]),
+                               miss("B", [], ran_but_passed=["T::b"]) | {"induced": ["T::b"]},
+                               miss("C", []) | {"induced": ["T::b"]}]}}
+    text = readme_charts.headline(flaky, {"demo": "demo"})
+    if "1 missed (1 order-dependent, 0 other) of 3 failures" not in text or \
+            "Missed: T::b (order-dependent, unstable)." not in text:
+        failures += fail(f"an unstable miss: {text}")
+    return failures
+
+
 def case_a_named_set_is_swept_and_summarised_under_its_own_name():
     failures = 0
     command = sweep_corpus.shared_arm_command("demo", "bench/projects/demo.toml", 4, False, False,
