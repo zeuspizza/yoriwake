@@ -15,6 +15,7 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+- `isolatedCaptureBudget`: repeated recordings settle on one set of classes within the budget. Map: left alone.
 - Contributors: the benchmark can record the budget map several times in a row and keep each pick, to check the pick holds. Map: left alone.
 - Contributors: the commit replay no longer reads a fresh explanation as missing when the filesystem's clock lags. Map: left alone.
 - Contributors: the benchmark's isolated recording runs until its job's time is up and past a guest's test timeout, fails without a map, and keeps its logs. Map: left alone.

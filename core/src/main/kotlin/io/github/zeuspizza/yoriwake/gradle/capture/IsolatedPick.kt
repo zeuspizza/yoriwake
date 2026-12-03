@@ -206,6 +206,17 @@ internal object IsolatedPick {
         val candidateClasses: Int? = null,
         /** The wall time the isolated task took, once it ran. */
         val isolatedWallSeconds: Double? = null,
+        /** Each picked class's test seconds in a shared JVM, as the map it was picked from recorded them. */
+        val warmSeconds: Map<String, Double> = emptyMap(),
+        /**
+         * Over every class recorded alone under this budget: what its own JVM took less a JVM's start
+         * ([coldSeconds]), and its tests' seconds in a shared JVM ([warmTotalSeconds]). Their ratio is
+         * how much slower a class's tests run alone than shared.
+         */
+        val coldSeconds: Double? = null,
+        val warmTotalSeconds: Double? = null,
+        /** What an isolated JVM took beyond its own clock, its start and hand-back, as last measured. */
+        val beyondSeconds: Double? = null,
     ) {
         fun encode(): String = buildString {
             append(Tsv.join("budget", budget.toString())).append('\n')
@@ -218,9 +229,18 @@ internal object IsolatedPick {
             slotSeconds?.let { append(Tsv.join("slot-seconds", it.toString())).append('\n') }
             candidateClasses?.let { append(Tsv.join("candidate-classes", it.toString())).append('\n') }
             isolatedWallSeconds?.let { append(Tsv.join("isolated-wall-seconds", it.toString())).append('\n') }
+            coldSeconds?.let { append(Tsv.join("factor-cold-seconds", it.toString())).append('\n') }
+            warmTotalSeconds?.let { append(Tsv.join("factor-warm-seconds", it.toString())).append('\n') }
+            beyondSeconds?.let { append(Tsv.join("beyond-seconds", it.toString())).append('\n') }
             classes.forEach { (name, score) ->
                 val seconds = classSeconds[name]
-                append(if (seconds == null) Tsv.join("class", score.toString(), name) else Tsv.join("class", score.toString(), name, seconds.toString())).append('\n')
+                val warm = warmSeconds[name]
+                val row = when {
+                    seconds == null -> Tsv.join("class", score.toString(), name)
+                    warm == null -> Tsv.join("class", score.toString(), name, seconds.toString())
+                    else -> Tsv.join("class", score.toString(), name, seconds.toString(), warm.toString())
+                }
+                append(row).append('\n')
             }
         }
 
@@ -243,6 +263,11 @@ internal object IsolatedPick {
                     slotSeconds = value("slot-seconds"),
                     candidateClasses = value("candidate-classes")?.toInt(),
                     isolatedWallSeconds = value("isolated-wall-seconds"),
+                    warmSeconds = rows.filter { it[0] == "class" && it.size >= 5 }
+                        .mapNotNull { row -> row[4].toDoubleOrNull()?.let { row[2] to it } }.toMap(),
+                    coldSeconds = value("factor-cold-seconds"),
+                    warmTotalSeconds = value("factor-warm-seconds"),
+                    beyondSeconds = value("beyond-seconds"),
                 )
             }.getOrNull()
         }
@@ -309,19 +334,26 @@ internal object IsolatedPick {
      * scratch, or [REPICK] of the picked ones are gone, or [previous] picked classes whose isolated
      * run was never measured:
      * - when [previous]'s recording (its [wall] record) took more than the budget, it drops the
-     *   classes that free the fewest changes per second of their own JVM's time first, each taken to
-     *   save its share of the isolated task's wall time less what its tests take back in the test
-     *   task, until it is back under the budget less [HEADROOM];
+     *   classes that free the fewest changes per second of their own JVM's time first, skipping one
+     *   whose drop would not shorten the recording while another's would, until what it keeps is
+     *   predicted under the budget less [HEADROOM]: its test task as measured, with the dropped
+     *   classes' tests back in it at their shared seconds over [hostForks], plus the kept classes'
+     *   costs shared out over the isolated JVMs and what else the isolated task took; nothing kept
+     *   is predicted at the shared recording;
      * - when it took less than the budget less [ADD_MARGIN], it adds up to a tenth more classes (at
      *   least one), by score, each costing what it adds to the busiest isolated JVM less what its
-     *   tests took in the test task, while that stays under the budget less [HEADROOM].
+     *   tests took in the test task, the time outside the JVMs included when the pick was empty,
+     *   while that stays under the budget less [HEADROOM].
      *
-     * From scratch (the first budgeted recording, or a changed task), classes are taken by score
-     * while their cost fits: a measured class's share of an isolated JVM, or what its own JVM took
-     * when the map measured it alone where that is more, else a shared JVM's measured start
-     * overhead plus twice its recorded test time, cold as a fresh JVM runs (1 second plus twice,
-     * where nothing was measured). They are taken to run on min([isolatedForks], [processors]) JVMs,
-     * each to the least loaded, and to take as long as the slowest of those.
+     * From scratch (the first budgeted recording, or a changed task), classes are taken by score,
+     * each that fits: they are taken to run on min([isolatedForks], [processors]) JVMs, each to the
+     * least loaded, and to take as long as the slowest of those.
+     *
+     * A class costs what its own JVM took when the map measured it alone, else a shared JVM's
+     * measured start overhead (1 second where nothing was measured) plus its recorded test time
+     * times how much slower tests ran alone than shared, over every class recorded alone under
+     * this budget (twice until one was); plus what an isolated JVM took beyond its own clock, as
+     * the last isolated task measured it.
      *
      * The budget allows (budget - 1) times the shared recording: its test task's wall time when
      * [wall] has it, else its JVMs' measured time, else its tests' recorded time, over [hostForks].
@@ -343,10 +375,27 @@ internal object IsolatedPick {
         val scores = HashMap(ranking.scores)
         val carried = previous?.classes?.keys.orEmpty().filter { it in ranking.isolated }.toSet()
         carried.forEach { scores[it] = previous!!.classes.getValue(it) }
+        val sameBudget = previous != null && previous.budget == budget
+        // How much slower tests run alone than shared, summed over every class measured alone under
+        // this budget, so a later pick of a few cheap classes does not replace what a larger one measured.
+        var coldSeconds = previous?.coldSeconds?.takeIf { sameBudget } ?: 0.0
+        var warmTotalSeconds = previous?.warmTotalSeconds?.takeIf { sameBudget } ?: 0.0
+        carried.sorted().forEach { name ->
+            val warm = previous!!.warmSeconds[name] ?: return@forEach
+            val alone = ranking.isolatedSeconds[name] ?: return@forEach
+            coldSeconds += maxOf(0.0, alone - startSeconds)
+            warmTotalSeconds += warm
+        }
+        val cold = if (warmTotalSeconds > 0) maxOf(1.0, coldSeconds / warmTotalSeconds) else COLD
+        // A class's tests in a shared JVM: as the stamp kept them while it ran alone, else as the map recorded them shared.
+        val warmOf = { name: String ->
+            previous?.warmSeconds?.get(name)?.takeIf { name in carried }
+                ?: ranking.seconds[name]?.takeIf { name !in ranking.isolated }
+        }
         val estimate = { name: String ->
             ranking.isolatedSeconds[name]
                 ?: previous?.classSeconds?.get(name)?.takeIf { name in carried }
-                ?: (startSeconds + COLD * (ranking.seconds[name] ?: 0.0))
+                ?: (startSeconds + (warmOf(name)?.let { cold * it } ?: (COLD * (ranking.seconds[name] ?: 0.0))))
         }
         val shared = wall.sharedSeconds
             ?: previous?.sharedSeconds?.takeIf { carried.isNotEmpty() }
@@ -360,8 +409,16 @@ internal object IsolatedPick {
         val parallel = maxOf(1, minOf(isolatedForks, processors))
         val left = (ranking.scores.keys + ranking.isolated).count(runnable)
         val slot = previous?.slotSeconds
-        // A class's share of an isolated JVM: the measured slot, or more where its own JVM took more.
-        val slotOf = { name: String -> listOfNotNull(slot, ranking.isolatedSeconds[name]).maxOrNull() ?: estimate(name) }
+        // What an isolated JVM takes beyond its own clock: what the previous isolated task took beyond
+        // its classes' own JVM times and the time a test task takes outside its JVMs, shared out over
+        // them; else as last measured under this budget.
+        // What a picked class's own JVM took.
+        val own = { name: String -> ranking.isolatedSeconds[name] ?: previous?.classSeconds?.get(name) ?: estimate(name) }
+        val beyond = previous?.isolatedWallSeconds?.takeIf { carried.isNotEmpty() }?.let { took ->
+            beyondOf(previous.classes.keys.map(own), took - overhead, parallel)
+        } ?: previous?.beyondSeconds?.takeIf { sameBudget }
+        // A class's share of an isolated JVM.
+        val slotOf = { name: String -> estimate(name) + (beyond ?: 0.0) }
         // What a class's tests take back in the test task, warm and spread over its JVMs.
         val sharedPart = { warm: Double -> warm / maxOf(1, hostForks) }
         val order = compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key }
@@ -369,13 +426,16 @@ internal object IsolatedPick {
             Stamp(
                 budget, startSeconds, picked.keys.sumOf { ranking.seconds[it] ?: 0.0 }, picked, sharedSeconds = shared,
                 classSeconds = costs, overheadSeconds = overhead, predictedExtra = extra, slotSeconds = slot,
-                candidateClasses = previous?.candidateClasses?.takeIf { previous.budget == budget } ?: left,
+                candidateClasses = previous?.candidateClasses?.takeIf { sameBudget } ?: left,
+                warmSeconds = picked.keys.mapNotNull { name -> warmOf(name)?.let { name to it } }.toMap(),
+                coldSeconds = coldSeconds.takeIf { warmTotalSeconds > 0 }, warmTotalSeconds = warmTotalSeconds.takeIf { it > 0 },
+                beyondSeconds = beyond,
             )
         }
 
         val kept = previous?.classes.orEmpty().filterKeys(runnable)
-        val sticky = previous != null && previous.budget == budget && previous.candidateClasses != null &&
-            Math.abs(left - previous.candidateClasses) <= REPICK * previous.candidateClasses &&
+        val sticky = sameBudget && previous!!.candidateClasses != null &&
+            Math.abs(left - previous.candidateClasses!!) <= REPICK * previous.candidateClasses &&
             previous.classes.size - kept.size <= REPICK * previous.classes.size &&
             (previous.classes.isEmpty() || previous.isolatedWallSeconds != null)
         if (sticky) {
@@ -387,26 +447,39 @@ internal object IsolatedPick {
                 previous.isolatedWallSeconds != null && wall.isolatedWallSeconds == previous.isolatedWallSeconds -> wall.budgetedSeconds
                 else -> null
             }
-            val own = { name: String -> ranking.isolatedSeconds[name] ?: previous.classSeconds[name] ?: estimate(name) }
             val picked = LinkedHashMap(kept)
             var took = measured ?: ceiling
             val over = measured != null && previous.isolatedWallSeconds != null && measured > ceiling
-            if (over || picked.size >= left) {
-                // Each picked class is taken to have cost its share of the isolated task's wall time.
-                val total = previous.classes.keys.sumOf(own).takeIf { it > 0 } ?: 1.0
-                val share = { name: String -> previous.isolatedWallSeconds!! * own(name) / total }
-                for (name in kept.keys.sortedWith(compareBy<String> { kept.getValue(it) / maxOf(own(it), 1e-9) }.thenBy { it })) {
-                    val forBudget = over && took > ceiling * (1 - HEADROOM)
-                    if (!forBudget && picked.size < left) break
-                    if (forBudget) {
-                        // Its tests go back to the test task, cold seconds as they ran alone, warm there.
-                        val gain = share(name) - sharedPart((ranking.seconds[name] ?: 0.0) / COLD)
-                        if (gain <= 0 && picked.size < left) continue
-                        took -= gain
-                    }
+            val dropOrder = kept.keys.sortedWith(compareBy<String> { kept.getValue(it) / maxOf(own(it), 1e-9) }.thenBy { it })
+            if (over) {
+                // Its tests go back to the test task at their shared seconds; an older stamp did not keep
+                // them, so the seconds they took alone, halved.
+                val returned = { name: String -> sharedPart(previous.warmSeconds[name] ?: ((ranking.seconds[name] ?: 0.0) / COLD)) }
+                val testTask = measured!! - previous.isolatedWallSeconds!!
+                val shareOf = { name: String -> own(name) + (beyond ?: 0.0) }
+                // What else the isolated task took, once its classes' shares are shared out over its JVMs.
+                val outside = maxOf(overhead, previous.isolatedWallSeconds - makespan(previous.classes.keys.map(shareOf), parallel))
+                val predict = { keep: Set<String> ->
+                    if (keep.isEmpty()) shared else testTask + previous.classes.keys.filter { it !in keep }.sumOf(returned) +
+                        outside + makespan(keep.map(shareOf), parallel)
+                }
+                // Where the test task alone, every class back in it, would still be over, the overrun
+                // is not the pick's: only a drop that shortens the recording is made.
+                val testTaskOver = testTask + previous.classes.keys.sumOf(returned) > ceiling * (1 - HEADROOM)
+                took = predict(picked.keys)
+                while (picked.isNotEmpty() && took > ceiling * (1 - HEADROOM)) {
+                    val live = dropOrder.filter { it in picked }
+                    val drop = live.firstOrNull { predict(picked.keys - it) < took } ?: live.first().takeUnless { testTaskOver } ?: break
+                    picked.remove(drop)
+                    took = predict(picked.keys)
+                }
+            }
+            if (picked.size >= left) {
+                for (name in dropOrder) {
+                    if (picked.size < left) break
                     picked.remove(name)
                 }
-            } else if (measured != null && measured <= ceiling * (1 - ADD_MARGIN)) {
+            } else if (!over && measured != null && measured <= ceiling * (1 - ADD_MARGIN)) {
                 val cap = maxOf(1, picked.size / 10)
                 var added = 0
                 for ((name, score) in scores.entries.sortedWith(order)) {
@@ -414,7 +487,7 @@ internal object IsolatedPick {
                     if (name in picked || score <= 0 || !runnable(name)) continue
                     val slots = picked.keys.map(slotOf)
                     val cost = makespan(slots + slotOf(name), parallel) - makespan(slots, parallel) -
-                        sharedPart(ranking.seconds[name] ?: 0.0)
+                        sharedPart(ranking.seconds[name] ?: 0.0) + (if (picked.isEmpty()) overhead else 0.0)
                     if (took + cost > ceiling * (1 - HEADROOM)) break
                     took += cost
                     picked[name] = score
@@ -424,16 +497,16 @@ internal object IsolatedPick {
             return stamp(picked, picked.keys.associateWith { previous.classSeconds[it] ?: own(it) }, took - shared)
         }
 
-        val cost = slotOf
         val allowance = (budget - 1.0) * shared - overhead
         val picked = LinkedHashMap<String, Long>()
         val costs = LinkedHashMap<String, Double>()
         for ((name, score) in scores.entries.sortedWith(order)) {
             if (score <= 0 || !runnable(name)) continue
             if (picked.size + 1 >= left) break
-            if (makespan(costs.values + cost(name), parallel) > allowance) break
+            // One that does not fit leaves room for a cheaper one after it.
+            if (makespan(costs.values + slotOf(name), parallel) > allowance) continue
             picked[name] = score
-            costs[name] = cost(name)
+            costs[name] = slotOf(name)
         }
         return stamp(picked, costs, makespan(costs.values, parallel)).copy(candidateClasses = left)
     }
@@ -454,7 +527,22 @@ internal object IsolatedPick {
         return loads.maxOrNull() ?: 0.0
     }
 
-    /** How much slower a class's tests are taken to run in a fresh JVM than in a warm shared one. */
+    /**
+     * What each of [own] JVM times takes beyond it for them to take [wallSeconds] on [parallel] JVMs:
+     * 0 when they take that long already.
+     */
+    private fun beyondOf(own: List<Double>, wallSeconds: Double, parallel: Int): Double {
+        if (own.isEmpty() || makespan(own, parallel) >= wallSeconds) return 0.0
+        var low = 0.0
+        var high = wallSeconds
+        repeat(50) {
+            val middle = (low + high) / 2
+            if (makespan(own.map { it + middle }, parallel) < wallSeconds) low = middle else high = middle
+        }
+        return low
+    }
+
+    /** How much slower a class's tests are taken to run in a fresh JVM than in a warm shared one, until a recording measured it. */
     private const val COLD = 2.0
 
     /**
