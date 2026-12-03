@@ -5745,7 +5745,10 @@ def case_the_budget_arm_records_over_the_shared_map_or_measures_paired_rows_only
                               "--recapture would discard it"),
                              (["--isolated-budget", "2x", "--capture-only", "--isolated-capture"],
                               "two arms; one at a time"),
-                             (["--pair-with", "x.json"], "--isolated-budget")):
+                             (["--pair-with", "x.json"], "--isolated-budget"),
+                             (["--budget-recordings", "0"], "at least 1"),
+                             (["--isolated-budget", "2x", "--pair-with", "x.json",
+                               "--budget-recordings", "2"], "--isolated-budget and --capture-only")):
         saved, err, said = sys.argv, io.StringIO(), ""
         sys.argv = ["run.py", "bench/projects/none.toml", *flags]
         try:
