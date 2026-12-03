@@ -393,7 +393,10 @@ jobs:
           # 124 and 137 are timeout's own: the time ran out (an out-of-memory kill of run.py also
           # exits 137 and reads as this). Anything else is run.py's refusal or fault, which its
           # last lines above name.
-          if [ "$code" = 124 ] || [ "$code" = 137 ]; then
+          # The capture's own limit ran out too: process.run's TIMED OUT line, then run.py exits 1.
+          timed_out=false
+          grep -q '^  TIMED OUT: still running after' "$RUNNER_TEMP/isolated.log" && timed_out=true
+          if [ "$code" = 124 ] || [ "$code" = 137 ] || { [ "$code" != 0 ] && [ "$timed_out" = true ]; }; then
             echo "::warning::$NAME: the isolated recording did not finish in $((left / 60)) minutes; its slices measure the shared arm only"
             outcome isolated not-measured out-of-time "did not finish in $((left / 60)) minutes"
             exit 0
@@ -444,6 +447,8 @@ jobs:
           set -eu
           build=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("build", "gradle"))' \
             "$(jq -r '.[0]' <<< "$ARGS")" || echo gradle)
+          skipped=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("isolated_capture_skipped", ""))' \
+            "$(jq -r '.[0]' <<< "$ARGS")" || true)
           last=$(tail -n 1 "$RUNNER_TEMP/record.log" 2>/dev/null | cut -c 1-300 || true)
           arms=()
           if [ "$REPLAY_ONLY" != true ]; then
@@ -459,6 +464,9 @@ jobs:
             if [ "$build" = maven ] && { [ "$arm" = isolated ] || [ "$arm" = budget ]; }; then
               jq -n --arg arm "$arm" --arg status by-design --arg cause maven \
                 --arg cause_detail "a Maven project, which has no isolated capture" '$ARGS.named' > "$out"
+            elif [ -n "$skipped" ] && [ "$arm" = isolated ]; then
+              jq -n --arg arm "$arm" --arg status by-design --arg cause skipped \
+                --arg cause_detail "$(cut -c 1-300 <<< "$skipped")" '$ARGS.named' > "$out"
             else
               jq -n --arg arm "$arm" --arg status not-measured --arg cause record-failed \
                 --arg cause_detail "$last" '$ARGS.named' > "$out"
