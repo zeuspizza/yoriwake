@@ -273,10 +273,13 @@ def _paired(row, narrowed):
 def case_a_paired_isolated_arm_merges_beside_the_shared_file_with_both_arms_figures():
     shared = [{**_row(i, narrowed=i == 0, broke=i == 0), "selected_seconds": 9.0,
                "decision_outcome": "narrowed" if i == 0 else "full-run"} for i in range(3)]
+    shared[0].update(missed=["T::a", "T::b"], order_dependent=["T::a"])
+    isolated = [_paired(row, narrowed=True) for row in shared]
+    isolated[0].update(missed=["T::a"], order_dependent=["T::a"])
     with tempfile.TemporaryDirectory() as root:
         art, out = os.path.join(root, "art"), os.path.join(root, "out")
         _project(art, "demo", shared)
-        _isolated(art, "demo", [_paired(row, narrowed=True) for row in shared])
+        _isolated(art, "demo", isolated)
         code, summary = _merge([art, "--planned", "demo", "--arm", "full", "--isolated",
                                 "--out", out])
         if code != 0:
@@ -289,10 +292,10 @@ def case_a_paired_isolated_arm_merges_beside_the_shared_file_with_both_arms_figu
             (state["slices_measured"], state["slices"], state["shared_rows"]) != (1, 1, 3):
         failures += fail(f"the arm's state: {state}")
     if state["shared"] != {"rows": 3, "narrowed": 1, "tests_run": 11, "selected_seconds": 27.0,
-                           "recording_seconds": 10.0}:
+                           "recording_seconds": 10.0, "missed": 2, "order_dependent": 1}:
         failures += fail(f"the shared arm's figures: {state['shared']}")
     if state["isolated"] != {"rows": 3, "narrowed": 3, "tests_run": 3, "selected_seconds": 6.0,
-                             "recording_seconds": 30.0}:
+                             "recording_seconds": 30.0, "missed": 1, "order_dependent": 1}:
         failures += fail(f"the isolated arm's figures: {state['isolated']}")
     if [row["index"] for row in written["mutations"]] != [0, 1, 2] or \
             written["baseline_seconds"] != 4.0 or written["paired_with"] != "demo.json":
@@ -752,6 +755,88 @@ def case_a_sweep_of_both_build_tools_merges_and_two_maven_plugins_do_not():
         arm="full", isolated=False))
     if not why or "maven_digest" not in why:
         failures += fail(f"two Maven plugins in one sweep: {why}")
+    return failures
+
+
+def _missing(position, missed, order_dependent=(), forced=False):
+    """A row that broke its tests and missed `missed`, narrowed unless `forced`."""
+    return {**_row(position, narrowed=not forced), "full_failures": max(len(missed), 1),
+            "missed": list(missed), "order_dependent": list(order_dependent)}
+
+
+def case_the_recall_block_splits_the_missed_into_order_dependent_and_other():
+    merged = {"demo": {**_recording(), "mutations": [
+                  _missing(0, ["T::a", "T::b"], ["T::a"]),
+                  {**_missing(1, []), "full_failures": 3, "undetermined": ["T::u"],
+                   "shared_key": ["T::k"]}]},
+              "okio": {**_recording(), "mutations": [_missing(0, ["U::a"], ["U::other"])]}}
+    recall = merge.check_sweep(["demo", "okio"], merged, arm="full", isolated=False)["recall"]
+    # A name in `order_dependent` that is not missed takes nothing from the other misses.
+    want = {"changes": 3, "induced": 6, "missed": 3, "order_dependent": 1, "other": 2,
+            "undetermined": 2}
+    return 0 if recall == want else fail(f"the recall block: {recall}")
+
+
+def case_a_forced_row_s_failures_are_not_among_the_failures_induced():
+    merged = {"demo": {**_recording(), "mutations": [_missing(0, ["T::a"], ["T::a"])]},
+              "okio": {**_recording(), "mutations": [_missing(0, [], forced=True)] * 2}}
+    recall = merge.check_sweep(["demo", "okio"], merged, arm="full", isolated=False)["recall"]
+    return 0 if (recall["changes"], recall["induced"], recall["missed"], recall["other"]) == \
+        (1, 1, 1, 0) else fail(f"the recall block over forced rows: {recall}")
+
+
+def case_a_completion_s_recall_block_covers_both_runs_projects():
+    failures = 0
+    with tempfile.TemporaryDirectory() as root:
+        _earlier(root, {"okio": [_missing(0, ["U::a"], ["U::a"])]}, {"demo": "its job failed"})
+        _project(os.path.join(root, "art"), "demo", [_missing(0, ["T::a"])])
+        code, summary = _completion(root, ["demo"])
+        if code != 0:
+            return fail(f"a completion was refused: {summary}")
+        recall = summary.get("recall") or {}
+        if (recall.get("missed"), recall.get("order_dependent"), recall.get("other")) != (2, 1, 1):
+            failures += fail(f"the completed sweep's recall block: {recall}")
+    return failures
+
+
+def _induced(position, test, target=None, ran_but_passed=None):
+    return {"target": target or f"src/A{position}.java::body::{position}", "induced": [test],
+            "ran_but_passed": ran_but_passed}
+
+
+def case_a_test_failing_on_three_files_and_passing_once_in_the_selected_arm_is_unstable():
+    failures = 0
+    flaky = [_induced(0, "T::x", ran_but_passed=["T::x"]), _induced(1, "T::x", ran_but_passed=[]),
+             _induced(2, "T::x")]
+    if merge.unstable(flaky) != ["T::x"]:
+        failures += fail(f"three files, passed once: {merge.unstable(flaky)}")
+    two_files = flaky[:2] + [_induced(2, "T::x", target="src/A1.java::constant::C")]
+    if merge.unstable(two_files):
+        failures += fail(f"two targets of one file are one file: {merge.unstable(two_files)}")
+    never = [_induced(i, "T::x", ran_but_passed=[]) for i in range(4)]
+    if merge.unstable(never):
+        failures += fail(f"four files, never passed in the selected arm: {merge.unstable(never)}")
+    # A row that did not measure `ran_but_passed` counts toward the files, never as the pass.
+    unmeasured = [_induced(0, "T::x", ran_but_passed=["T::x"])] + [
+        _induced(i, "T::x") for i in (1, 2)]
+    if merge.unstable(unmeasured) != ["T::x"] or merge.unstable(unmeasured[1:]):
+        failures += fail("a row with no `ran_but_passed` counted as a pass or not as a file")
+    return failures
+
+
+def case_an_unstable_test_that_is_missed_stays_missed():
+    rows = [{**_missing(0, ["T::x"], ["T::x"]), "induced": ["T::x"]},
+            *[{**_missing(i, []), "induced": ["T::x"], "ran_but_passed": ["T::x"]}
+              for i in (1, 2)]]
+    summary = merge.check_sweep(["demo"], {"demo": {**_recording(), "mutations": rows}},
+                                arm="full", isolated=False)
+    failures = 0
+    if summary["unstable"] != {"demo": ["T::x"]}:
+        failures += fail(f"the flagged tests: {summary['unstable']}")
+    recall = summary["recall"]
+    if (recall["missed"], recall["order_dependent"], recall["other"], recall["induced"]) != \
+            (1, 1, 0, 3):
+        failures += fail(f"a flagged test changed the recall block: {recall}")
     return failures
 
 

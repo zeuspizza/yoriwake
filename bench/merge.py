@@ -174,7 +174,8 @@ RAN, DID_NOT_FINISH, NOT_RUN = "ran", "did-not-finish", "not run"
 
 def arm_figures(data, keys):
     """One arm's figures over the rows `keys` names: how many, how many narrowed, the tests and
-    seconds of their selected arms, and what recording the arm's map took."""
+    seconds of their selected arms, what recording the arm's map took, and the tests missed with
+    their order-dependent part."""
     rows = [row for row in data.get("mutations") or [] if run.row_key(row) in keys]
     seconds = [row.get("selected_seconds") for row in rows]
     return {"rows": len(rows),
@@ -183,7 +184,54 @@ def arm_figures(data, keys):
             # None when a row has no time: a sum over the others would read as the arm's.
             "selected_seconds": (round(sum(seconds), 1)
                                  if all(isinstance(s, (int, float)) for s in seconds) else None),
-            "recording_seconds": data.get("capture_seconds")}
+            "recording_seconds": data.get("capture_seconds"),
+            "missed": sum(len(row.get("missed") or []) for row in rows),
+            "order_dependent": sum(len(order_dependent_misses(row)) for row in rows)}
+
+
+def order_dependent_misses(row):
+    """The row's missed tests that passed alone against the same mutated tree: a name in
+    `order_dependent` that is not missed counts for nothing, so the other misses stay whole."""
+    alone = set(row.get("order_dependent") or [])
+    return [test for test in row.get("missed") or [] if test in alone]
+
+
+def recall(rows):
+    """The recall figures over `rows`: the changes where a miss was possible and the failures
+    induced on them, the tests missed (over every row; a forced one has none), of which
+    order-dependent and other, and the undetermined. Order-dependent misses stay among the missed:
+    the split names them, it never takes them out."""
+    possible = [row for row in rows if corpus_state.miss_was_possible(row)]
+    missed = sum(len(row.get("missed") or []) for row in rows)
+    order_dependent = sum(len(order_dependent_misses(row)) for row in rows)
+    return {"changes": len(possible),
+            "induced": sum(row.get("full_failures") or 0 for row in possible),
+            "missed": missed, "order_dependent": order_dependent,
+            "other": missed - order_dependent,
+            "undetermined": sum(len(row.get("undetermined") or [])
+                                + len(row.get("shared_key") or []) for row in rows)}
+
+
+# A test induced on changes to this many distinct files of one project, and seen passing in the
+# selected arm on one of them, fails on more than the change: flagged, never subtracted.
+UNSTABLE_FILES = 3
+
+
+def unstable(rows):
+    """The tests of one project's rows that fail on changes unrelated to each other: induced on
+    changes to `UNSTABLE_FILES` or more distinct files, and run and passed by the selected arm on
+    at least one of those rows. Every row counts, forced ones included; a row that did not measure
+    `ran_but_passed` adds no pass. A report only: no figure leaves such a test out."""
+    files, passed = {}, set()
+    for row in rows:
+        path = str(row.get("target") or "").split("::")[0]
+        ran = set(row.get("ran_but_passed") or [])
+        for test in row.get("induced") or []:
+            files.setdefault(test, set()).add(path)
+            if test in ran:
+                passed.add(test)
+    return sorted(test for test, paths in files.items()
+                  if len(paths) >= UNSTABLE_FILES and test in passed)
 
 
 def merge_isolated(merged, recording, shards, arm="isolated"):
@@ -424,9 +472,13 @@ def check_sweep(planned, merged, arm, isolated, missing=None):
         raise Refused(f"the {arm} arm has no row that could have missed a failure, so its recall "
                       f"figure would be a statement about nothing")
     commits = sorted({data.get("plugin_commit") for data in merged.values()} - {None})
+    flagged = {name: unstable(data.get("mutations") or []) for name, data in sorted(merged.items())}
     return {"arm": arm, "projects": sorted(merged), "missing": dict(sorted(missing.items())),
             "miss_possible_rows": possible, "isolated_arm": RAN if isolated else NOT_RUN,
-            "plugin_commits": commits}
+            "plugin_commits": commits,
+            "recall": recall([row for data in merged.values()
+                              for row in data.get("mutations") or []]),
+            "unstable": {name: tests for name, tests in flagged.items() if tests}}
 
 
 def complete(directory, arm, planned, merged, missing):

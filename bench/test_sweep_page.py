@@ -159,6 +159,36 @@ def case_failed_reads_induced_plus_already_and_missed_counts_the_misses():
     return problems
 
 
+def case_order_dependent_misses_are_named_beside_the_missed_count_never_taken_from_it():
+    problems = 0
+    with tempfile.TemporaryDirectory() as root:
+        rows = [_row("alone", missed=["a.T::x", "a.T::y"], order_dependent=["a.T::x", "a.T::z"]),
+                _row("plain", missed=["a.T::y"])]
+        merged = _sweep(root, {"demo": _project("demo", rows)})
+        without = _page(root, merged)
+        path = os.path.join(merged, "sweep.json")
+        with open(path, encoding="utf-8") as handle:
+            sweep = json.load(handle)
+        recall = {"changes": 86, "induced": 1018, "missed": 2, "order_dependent": 2, "other": 0,
+                  "undetermined": 2}
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({**sweep, "recall": recall, "unstable": {"demo": ["a.T::y"]}}, handle)
+        text = _page(root, merged)
+    table = _table(_section(text, "demo"))
+    if (_cells(table[0])[9], _cells(table[1])[9]) != ("2 (1 order-dependent)", "1"):
+        problems += fail(f"the missed cells: {_cells(table[0])[9]!r}, {_cells(table[1])[9]!r}")
+    if "demo: 2 rows, 2 narrowed, 3 missed (1 order-dependent)" not in text:
+        problems += fail("the summary line does not split its misses")
+    if "Recall: 2 missed (2 order-dependent, 0 other) of 1018 failures induced across 86 changes " \
+            "where a miss was possible, fixture projects included; 2 undetermined." not in text:
+        problems += fail(f"the recall line: {text.split('### Projects')[0]}")
+    if "Unstable: `a.T::y`." not in _section(text, "demo"):
+        problems += fail("the project's unstable tests are not named")
+    if "Recall:" in without or "Unstable:" in without:
+        problems += fail("a sweep without the split has a line for it")
+    return problems
+
+
 def case_caught_is_induced_less_the_missed_and_the_neither_sets():
     problems = 0
     with tempfile.TemporaryDirectory() as root:
@@ -355,8 +385,10 @@ def case_a_paired_isolated_arm_is_shown_beside_the_shared_one_or_its_reason_is()
     arm = lambda narrowed, tests, seconds, recording: {  # noqa: E731
         "rows": 3, "narrowed": narrowed, "tests_run": tests, "selected_seconds": seconds,
         "recording_seconds": recording}
-    states = {"demo": {"status": "ran", "paired_rows": 3, "shared": arm(1, 24, 37.2, 61.2),
-                       "isolated": arm(3, 9, None, 140.0)},
+    states = {"demo": {"status": "ran", "paired_rows": 3,
+                       "shared": {**arm(1, 24, 37.2, 61.2), "missed": 1, "order_dependent": 0},
+                       "isolated": {**arm(3, 9, None, 140.0), "missed": 2,
+                                    "order_dependent": 2}},
               "part": {"status": "ran", "paired_rows": 2, "slices_measured": 1, "slices": 2,
                        "shared": arm(1, 8, 4.0, 61.2), "isolated": arm(2, 2, 3.0, 140.0)},
               "okio": {"status": "did-not-finish", "reason": "1 of 2 slices measured their "
@@ -380,7 +412,8 @@ def case_a_paired_isolated_arm_is_shown_beside_the_shared_one_or_its_reason_is()
                 failures += fail("an odd isolated entry cost the page its projects")
     if "Isolated capture" in without:
         failures += fail("a run without the arm has a section for it")
-    if "| demo | 3 | 1 → 3 | 24 → 9 | 37 →  | 61 → 140 |" not in shown:
+    if "| demo | 3 | 1 → 3 | 24 → 9 | 37 →  | 61 → 140 | 1 → 2 (2 order-dependent) |" \
+            not in shown:
         failures += fail(f"both arms of demo: {shown.split('### Projects')[0]}")
     if "| part | 2 (1 of 2 slices) | 1 → 2 |" not in shown:
         failures += fail(f"a partly measured arm: {shown.split('### Projects')[0]}")
@@ -518,6 +551,7 @@ CASES = (
     case_each_project_is_a_section_in_sweep_order_holding_its_rows,
     case_a_skipped_full_arm_shows_the_complement_marked,
     case_failed_reads_induced_plus_already_and_missed_counts_the_misses,
+    case_order_dependent_misses_are_named_beside_the_missed_count_never_taken_from_it,
     case_caught_is_induced_less_the_missed_and_the_neither_sets,
     case_a_row_missing_fields_is_empty_cells_and_the_page_still_exits_0,
     case_a_row_without_arms_names_its_status,

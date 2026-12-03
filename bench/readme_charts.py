@@ -33,6 +33,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import corpus_state  # noqa: E402  (one definition of a row where a miss was possible)
+import merge  # noqa: E402  (one split of the missed count, one rule for an unstable test)
 RESULTS = os.path.join(HERE, "results")
 
 # The reference palette's single series hue and surfaces, per mode (dataviz references/palette.md).
@@ -134,7 +135,9 @@ def _plural(count, word):
 def headline(projects, codebases):
     """The recall headline: missed failures against the failures induced, over the changes where a
     miss was possible, with the undetermined count, and projects counted with their codebases.
-    No time figure: time is quoted per project, as a ratio of two arms from one job."""
+    The missed count is whole; beside it, how many were order-dependent and how many not, and each
+    missed test is tagged order-dependent or unstable where it is. No time figure: time is quoted
+    per project, as a ratio of two arms from one job."""
     absent = sorted(name for name in projects if name not in codebases)
     if absent:
         raise SystemExit(f"no codebase for {', '.join(absent)} in codebases.json; a headline counts "
@@ -145,20 +148,29 @@ def headline(projects, codebases):
     if not asked:
         raise SystemExit("no change where a miss was possible; a recall headline over none says "
                          "nothing")
-    rows = [r for p in projects.values() for r in p["rows"]]
-    missed = sorted(test for r in rows for test in r.get("missed") or [])
     # Over the changes that could miss only: a forced change's failures were never at risk.
-    induced = sum(r.get("full_failures") or 0 for rows_ in possible.values() for r in rows_)
-    undetermined = sum(len(r.get("undetermined") or []) + len(r.get("shared_key") or [])
-                       for r in rows)
+    recall = merge.recall([r for p in projects.values() for r in p["rows"]])
+    missed = []
+    for p in projects.values():
+        unstable = set(merge.unstable(p["rows"]))
+        for r in p["rows"]:
+            alone = set(merge.order_dependent_misses(r))
+            for test in r.get("missed") or []:
+                tags = [tag for tag, holds in (("order-dependent", test in alone),
+                                               ("unstable", test in unstable)) if holds]
+                missed.append(test + (f" ({', '.join(tags)})" if tags else ""))
+    missed.sort()
+    split = (f" ({recall['order_dependent']} order-dependent, {recall['other']} other)"
+             if recall["missed"] else "")
     where = [name for name, rows in possible.items() if rows]
     text = (f"{_plural(len(projects), 'project')} from "
             f"{_plural(len(set(codebases[n] for n in projects)), 'codebase')}: "
-            f"{len(missed)} missed of {induced} failures the edits induced, across "
+            f"{recall['missed']} missed{split} of {recall['induced']} failures the edits "
+            f"induced, across "
             f"{_plural(asked, 'change')} where a miss was possible (in "
             f"{_plural(len(where), 'project')} from "
             f"{_plural(len(set(codebases[n] for n in where)), 'codebase')}); "
-            f"{undetermined} undetermined.")
+            f"{recall['undetermined']} undetermined.")
     return text + (f" Missed: {', '.join(missed)}." if missed else "")
 
 

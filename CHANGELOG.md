@@ -15,6 +15,7 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+- Benchmark reports count order-dependent misses apart from the others, and name tests that fail on unrelated changes; nothing is subtracted from the missed count. Map: left alone.
 - A changed class no test of a task can load, such as another module's test class, no longer runs that task's whole suite. Map: left alone.
 - A new constant, or one the map never recorded, no longer runs every test when the compiled classes were compared; a selecting run with no map names the missing map, not a table of it. Map: left alone.
 - Maven: a build that compiles its tests with a `testCompile` goal bound to the compile phase is captured and selected; it ran every test with "did not compile". Map: left alone.
