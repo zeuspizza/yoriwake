@@ -62,6 +62,9 @@ ISOLATED_CAPTURE_BUDGET_FLAG = "-Pyoriwake.isolatedCaptureBudget"
 # The plugin's record of the classes a budgeted recording ran in their own JVM, in the map
 # directory (IsolatedPick.STAMP_FILE): one `class` line per picked class.
 ISOLATED_PICK_FILE = "isolated-pick"
+# Beside it, the wall time of the task's last shared and last budgeted recording
+# (IsolatedPick.WALL_FILE).
+RECORDING_WALL_FILE = "recording-wall"
 
 # The two timing arms differ in one thing that is not instrumentation: the capture arm applies the
 # plugin and the baseline does not, so the capture arm alone pays to STORE a configuration-cache
@@ -1526,6 +1529,44 @@ def picked_classes(map_dir):
             return sum(1 for line in handle if line.split("\t", 1)[0] == "class")
     except OSError:
         return 0
+
+
+def budget_recordings_refusal(args):
+    """Why `--budget-recordings` cannot run as given, or None."""
+    if args.budget_recordings < 1:
+        return "--budget-recordings takes a count of at least 1"
+    if args.budget_recordings > 1 and not (args.isolated_budget and args.capture_only):
+        return ("--budget-recordings records the budget map again: pass --isolated-budget and "
+                "--capture-only")
+    return None
+
+
+def capture_pick(map_dir, capture_seconds):
+    """One budgeted recording, as `capture_picks` keeps it: the classes the map's pick names, the
+    pick stamp's isolated wall seconds and predicted extra (which tie it to this recording), the
+    recording-wall record's figures as it stands after it, and the whole invocation's seconds."""
+    def rows(name):
+        try:
+            with open(os.path.join(map_dir or "", name), encoding="utf-8") as handle:
+                return [line.rstrip("\n").split("\t") for line in handle if line.strip()]
+        except OSError:
+            return []
+
+    def number(table, key):
+        value = next((row[1] for row in table if row[0] == key and len(row) > 1), None)
+        try:
+            return float(value) if value is not None else None
+        except ValueError:
+            return None
+
+    stamp, wall = rows(ISOLATED_PICK_FILE), rows(RECORDING_WALL_FILE)
+    return {"classes": sorted(row[2] for row in stamp if row[0] == "class" and len(row) > 2),
+            "isolated_wall_seconds": number(stamp, "isolated-wall-seconds"),
+            "predicted_extra": number(stamp, "predicted-extra"),
+            "shared_wall_seconds": number(wall, "shared-wall-seconds"),
+            "budgeted_wall_seconds": number(wall, "budgeted-wall-seconds"),
+            "wall_isolated_seconds": number(wall, "isolated-wall-seconds"),
+            "capture_seconds": capture_seconds}
 
 
 def isolated_forks(requested, project):
@@ -5154,6 +5195,12 @@ def argument_parser():
     parser.add_argument("--isolated-budget", metavar="NX", type=budget_value,
                         help="record with -Pyoriwake.isolatedCaptureBudget=NX over the shared "
                              "arm's map; writes results/<project>.budget.json")
+    # THE PICK'S STEADY STATE. The first budgeted recording picks from scratch and may overshoot;
+    # the ones after it keep its classes (the sticky pick), which is what a CI recording runs in.
+    # Recorded in a row on one commit, each pick kept in `capture_picks`; rows, if any, on the last.
+    parser.add_argument("--budget-recordings", type=int, default=1, metavar="N",
+                        help="with --isolated-budget --capture-only: record N budgeted maps in a "
+                             "row, each over the last (default 1)")
     parser.add_argument("--isolated-forks", type=int, default=os.cpu_count() or 1, metavar="N",
                         help="maxParallelForks for the isolated recording only (default: cores)")
     # THE SAME TARGETS, AND ONE GROUND TRUTH FOR BOTH ARMS. The full arm asks which tests the mutated
@@ -5216,6 +5263,9 @@ def main():
     if args.isolated_budget and not (args.capture_only or args.pair_with):
         parser.error("--isolated-budget records its map with --capture-only over the shared arm's "
                      "map, and measures rows with --pair-with; one of them")
+    refusal = budget_recordings_refusal(args)
+    if refusal:
+        parser.error(refusal)
     if args.isolated_budget and args.recapture:
         parser.error("--isolated-budget records over the shared arm's map; --recapture would "
                      "discard it")
@@ -5731,27 +5781,37 @@ def main():
                          if args.isolated_capture else [])
         if args.isolated_budget:
             isolated_args = [f"{ISOLATED_CAPTURE_BUDGET_FLAG}={args.isolated_budget}"]
-        capture_log = os.path.join(scratch, "capture.log")
-        capture_started = time.time()
-        capture_code, capture_seconds = gradle(
-            checkout, project,
-            [*INIT_SCRIPT_ARGS, "-Pyoriwake.internal.loaded", task_path,
-             "--rerun-tasks"] + isolated_args + TIMING_ARM_FLAGS,
-            capture_log, timeout=args.capture_timeout)
-        # A killed capture leaves a partial map and no failure banner, so every row after it would
-        # measure a map nobody meant to build. Said as itself rather than as "never reached the
-        # tests", which sends the reader to look at the wrong thing.
-        if capture_code == STALLED:
-            print("capture STALLED and was killed; aborting rather than measuring a partial map",
-                  flush=True)
-            return 1
-        refusal = seams.arm_refusal(capture_log)
-        if refusal:
-            print(f"REFUSING: the capture {refusal}", flush=True)
-            return 1
-        if not seams.ran(capture_log):
-            print("capture never reached the tests; aborting", flush=True)
-            return 1
+        recordings = args.budget_recordings
+        capture_picks = []
+        for recording in range(1, recordings + 1):
+            capture_log = os.path.join(
+                scratch, "capture.log" if recording == 1 else f"capture-{recording}.log")
+            capture_started = time.time()
+            capture_code, capture_seconds = gradle(
+                checkout, project,
+                [*INIT_SCRIPT_ARGS, "-Pyoriwake.internal.loaded", task_path,
+                 "--rerun-tasks"] + isolated_args + TIMING_ARM_FLAGS,
+                capture_log, timeout=args.capture_timeout)
+            # A killed capture leaves a partial map and no failure banner, so every row after it
+            # would measure a map nobody meant to build. Said as itself rather than as "never
+            # reached the tests", which sends the reader to look at the wrong thing.
+            if capture_code == STALLED:
+                print("capture STALLED and was killed; aborting rather than measuring a partial "
+                      "map", flush=True)
+                return 1
+            refusal = seams.arm_refusal(capture_log)
+            if refusal:
+                print(f"REFUSING: the capture {refusal}", flush=True)
+                return 1
+            if not seams.ran(capture_log):
+                print("capture never reached the tests; aborting", flush=True)
+                return 1
+            if args.isolated_budget:
+                capture_picks.append(capture_pick(seams.find_map(), capture_seconds))
+                if recordings > 1:
+                    entry = capture_picks[-1]
+                    print(f"  budget recording {recording} of {recordings}: "
+                          f"{len(entry['classes'])} classes picked, {capture_seconds}s", flush=True)
         # WHAT THE CAPTURE WROTE IS PART OF THE MAP: it hashed those files, so they stay. What the
         # baselines and the rows write after this point is what the reset removes.
         write_untracked_snapshot(snapshot_path, wanted_stamp,
@@ -5787,9 +5847,12 @@ def main():
             shutil.rmtree(capture_raw, ignore_errors=True)
         # A BUDGET THAT PICKED NOTHING RECORDED SHARED: its rows would repeat the shared arm's
         # under the budget's name.
+        # With more than one recording an empty pick is a state to record, since the next
+        # recording's sticky rule may add a class; rows over it are refused where they are paired.
         if args.isolated_budget:
             RUN_STAMPS["capture_picked_classes"] = picked_classes(capture_map)
-            if not RUN_STAMPS["capture_picked_classes"]:
+            RUN_STAMPS["capture_picks"] = capture_picks
+            if not RUN_STAMPS["capture_picked_classes"] and recordings == 1:
                 print(f"REFUSING: the budget recording picked no test class to isolate (no "
                       f"{ISOLATED_PICK_FILE} class in the map); its arm would be the shared one",
                       flush=True)
@@ -5874,6 +5937,12 @@ def main():
             print(f"  no untracked-file snapshot saved with this capture; the files present now "
                   f"({len(prepared)}) are what every row starts from", flush=True)
             write_untracked_snapshot(snapshot_path, wanted_stamp, prepared)
+    # A budget map whose last recording picked nothing is the shared one: its rows would repeat the
+    # shared arm's under the budget's name. Refused at the recording when it was the only one.
+    if args.isolated_budget and args.pair_with and not picked_classes(map_dir):
+        print(f"REFUSING: the budget map picked no test class to isolate (no {ISOLATED_PICK_FILE} "
+              f"class in the map); its arm would be the shared one", flush=True)
+        return 1
     snapshot = (None if args.no_untracked_reset
                 else read_untracked_snapshot(snapshot_path, wanted_stamp))
     if args.capture_only:
