@@ -230,7 +230,7 @@ class IsolatedPickTest {
     }
 
     @Test
-    fun `well within the budget, a class is added by score at a measured class's share of a JVM`() {
+    fun `well within the budget, a class is added by score`() {
         assertEquals(setOf("dev.sample.A", "dev.sample.B", "dev.sample.C", "dev.sample.D"), after(took = 15.0, slot = 2.0, candidates = 5).classes.keys)
     }
 
@@ -427,6 +427,27 @@ class IsolatedPickTest {
         )
         assertEquals(4, pick.classes.size)
         assertTrue(20.0 + pick.predictedExtra!! <= 38.0, "predicted ${pick.predictedExtra}")
+    }
+
+    @Test
+    fun `from an older stamp, a drop takes back half what the dropped classes' tests took alone`() {
+        val picked = names(10)
+        val pick = afterBudgeted(
+            own = picked.associateWith { 2.0 }, scores = picked.associateWith { 10L }, warm = emptyMap(),
+            cold = picked.associateWith { 1.0 }, shared = 20.0, testTask = 28.0, isolatedWall = 20.0,
+        )
+        assertEquals(4, pick.classes.size)
+    }
+
+    @Test
+    fun `a test task over the budget on its own does not empty the pick`() {
+        // The test task alone took the whole 2x: no drop shortens the recording, so none is made.
+        val picked = names(4)
+        val pick = afterBudgeted(
+            own = picked.associateWith { 2.0 }, scores = picked.associateWith { 10L }, warm = picked.associateWith { 0.5 },
+            cold = picked.associateWith { 1.0 }, shared = 20.0, testTask = 40.0, isolatedWall = 3.0,
+        )
+        assertEquals(picked.toSet(), pick.classes.keys)
     }
 
     @Test

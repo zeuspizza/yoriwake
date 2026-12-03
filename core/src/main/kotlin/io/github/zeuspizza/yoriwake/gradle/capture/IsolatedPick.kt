@@ -412,9 +412,10 @@ internal object IsolatedPick {
         // What an isolated JVM takes beyond its own clock: what the previous isolated task took beyond
         // its classes' own JVM times and the time a test task takes outside its JVMs, shared out over
         // them; else as last measured under this budget.
+        // What a picked class's own JVM took.
+        val own = { name: String -> ranking.isolatedSeconds[name] ?: previous?.classSeconds?.get(name) ?: estimate(name) }
         val beyond = previous?.isolatedWallSeconds?.takeIf { carried.isNotEmpty() }?.let { took ->
-            val own = previous.classes.keys.map { ranking.isolatedSeconds[it] ?: previous.classSeconds[it] ?: estimate(it) }
-            beyondOf(own, took - overhead, parallel)
+            beyondOf(previous.classes.keys.map(own), took - overhead, parallel)
         } ?: previous?.beyondSeconds?.takeIf { sameBudget }
         // A class's share of an isolated JVM.
         val slotOf = { name: String -> estimate(name) + (beyond ?: 0.0) }
@@ -446,7 +447,6 @@ internal object IsolatedPick {
                 previous.isolatedWallSeconds != null && wall.isolatedWallSeconds == previous.isolatedWallSeconds -> wall.budgetedSeconds
                 else -> null
             }
-            val own = { name: String -> ranking.isolatedSeconds[name] ?: previous.classSeconds[name] ?: estimate(name) }
             val picked = LinkedHashMap(kept)
             var took = measured ?: ceiling
             val over = measured != null && previous.isolatedWallSeconds != null && measured > ceiling
@@ -463,10 +463,13 @@ internal object IsolatedPick {
                     if (keep.isEmpty()) shared else testTask + previous.classes.keys.filter { it !in keep }.sumOf(returned) +
                         outside + makespan(keep.map(shareOf), parallel)
                 }
+                // Where the test task alone, every class back in it, would still be over, the overrun
+                // is not the pick's: only a drop that shortens the recording is made.
+                val testTaskOver = testTask + previous.classes.keys.sumOf(returned) > ceiling * (1 - HEADROOM)
                 took = predict(picked.keys)
                 while (picked.isNotEmpty() && took > ceiling * (1 - HEADROOM)) {
                     val live = dropOrder.filter { it in picked }
-                    val drop = live.firstOrNull { predict(picked.keys - it) < took } ?: live.first()
+                    val drop = live.firstOrNull { predict(picked.keys - it) < took } ?: live.first().takeUnless { testTaskOver } ?: break
                     picked.remove(drop)
                     took = predict(picked.keys)
                 }
