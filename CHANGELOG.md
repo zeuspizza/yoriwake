@@ -15,6 +15,7 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+- Contributors: the changed-dependencies functional tests take their fixture library only from the fixture's own repository, never Maven Central. Map: left alone.
 - Maven: a POM edit to a plugin run before the tests, or to Surefire's or Failsafe's plugin dependencies, runs every test. Map: left alone.
 - Contributors: the Gradle break attempts reach the rules they aim at again, and two fixtures compile. Map: left alone.
 - On Windows, another build below the root is left out too: a test JVM argument with a colon kept it. Map: left alone.

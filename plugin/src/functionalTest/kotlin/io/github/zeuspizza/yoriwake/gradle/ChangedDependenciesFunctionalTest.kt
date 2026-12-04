@@ -302,7 +302,14 @@ class ChangedDependenciesFunctionalTest : FunctionalTestSupport() {
                 println("[stamp] transformed into " + out.absolutePath)
             }
         }
-        repositories { maven { url = uri("${repository.invariantSeparatorsPath}") } }
+        // dev.vendor exists only in this file repository: asking Central for it first made the suite
+        // fail whenever Central rate-limited the runner.
+        repositories {
+            exclusiveContent {
+                forRepository { maven { url = uri("${repository.invariantSeparatorsPath}") } }
+                filter { includeGroup("dev.vendor") }
+            }
+        }
         val vendor by configurations.creating { isCanBeConsumed = false }
         dependencies {
             attributesSchema { attribute(stamped) }
