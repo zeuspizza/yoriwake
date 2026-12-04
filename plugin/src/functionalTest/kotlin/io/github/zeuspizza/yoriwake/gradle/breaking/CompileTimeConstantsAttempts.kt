@@ -39,7 +39,9 @@ class CompileTimeConstantsAttempts : BreakAttempt() {
 
     // Track: code reading. Boundary: an interface constant beside a default method: the file maps,
     // and the field is public by the language, so the constant can leave it. The test that copied
-    // it was recompiled with the new value, and its own changed class file is what selects it.
+    // it was recompiled with the new value, and its own changed class file is what selects it. Each
+    // test class runs in its own JVM: a test class's changed bytes reach every test of the JVM that
+    // discovers it.
     @Test
     fun `a constant on an interface with a default method that a test baked in selects that test`(@TempDir dir: File) {
         val limits = source(
@@ -56,7 +58,8 @@ class CompileTimeConstantsAttempts : BreakAttempt() {
         val executes = testClass("A2LimitsTest", "@Test void max() { assertEquals(10, new Limits() { }.max()); }")
         val result = attempt(
             dir, "dev.sample.A1BakedTest", Aim.Row("changed-bytes"),
-            listOf(limits, baked, executes, third, firstTest, classOrderByName),
+            listOf(limits, baked, executes, third, thirdTest),
+            buildScript = forkingBuild,
         ) { File(it, limits.first).writeText(limits.second.replace("MAX = 10", "MAX = 11")) }
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
@@ -64,7 +67,8 @@ class CompileTimeConstantsAttempts : BreakAttempt() {
 
     // Track: code reading. Boundary: a file that declares no method is judged by the class it
     // compiled to, as any changed class is. Its one static initialiser ran under a test, so the
-    // holder is covered; the test that copied the constant was recompiled with the new value.
+    // holder is covered; the test that copied the constant was recompiled with the new value. In
+    // its own JVM, as above.
     @Test
     fun `a constant on an interface of constants alone that a test baked in selects that test`(@TempDir dir: File) {
         val limits = source(
@@ -81,7 +85,8 @@ class CompileTimeConstantsAttempts : BreakAttempt() {
         val initialises = testClass("A2LimitsTest", "@Test void label() { assertNotNull(Limits.LABEL); }")
         val result = attempt(
             dir, "dev.sample.A1BakedTest", Aim.Row("changed-bytes"),
-            listOf(limits, baked, initialises, third, firstTest, classOrderByName),
+            listOf(limits, baked, initialises, third, thirdTest),
+            buildScript = forkingBuild,
         ) { File(it, limits.first).writeText(limits.second.replace("MAX = 10", "MAX = 11")) }
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
@@ -152,13 +157,14 @@ class CompileTimeConstantsAttempts : BreakAttempt() {
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
 
-    // Track: code reading. Boundary: the changed file gains a nested class that holds a constant,
-    // so the holder is a class the capture never saw. The compiled classes were compared with the
-    // map's, so every class compiled with the value is among the changed bytes, and the target
-    // executes the changed class.
+    // Track: code reading. Boundary: a covered class gains a constant, so the map recorded no
+    // constant digest for its holder. The compiled classes were compared with the map's, so every
+    // class compiled with the value is among the changed bytes, and the target executes the
+    // changed class. A constant in a nested class the capture never saw is not this boundary: a
+    // class holding a constant cannot prove its absence, so a new one forces as uncovered.
     @Test
-    fun `a constant moved into a nested class the capture never saw selects the test of its reader`(@TempDir dir: File) {
-        val result = movedIntoNestedClass(dir, Aim.Row("reaches-change")) { }
+    fun `a constant the capture never saw selects the test of its reader`(@TempDir dir: File) {
+        val result = constantNeverSeen(dir, Aim.Row("reaches-change")) { }
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
@@ -166,8 +172,8 @@ class CompileTimeConstantsAttempts : BreakAttempt() {
     // Track: code reading. Boundary: as above, with no digest table in the map to compare the
     // compiled classes with, so nothing names the classes compiled with the value.
     @Test
-    fun `a constant moved into a nested class the capture never saw forces when the bytes cannot be compared`(@TempDir dir: File) {
-        val result = movedIntoNestedClass(dir, Aim.Forced("constant-unrecorded")) { root ->
+    fun `a constant the capture never saw forces when the bytes cannot be compared`(@TempDir dir: File) {
+        val result = constantNeverSeen(dir, Aim.Forced("constant-unrecorded")) { root ->
             val mapDir = File(root, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory)
             check(File(mapDir, "class-digests").delete()) { "the capture recorded no digest table" }
         }
@@ -175,7 +181,7 @@ class CompileTimeConstantsAttempts : BreakAttempt() {
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
 
-    private fun movedIntoNestedClass(dir: File, aim: Aim, alsoChange: (File) -> Unit): Result {
+    private fun constantNeverSeen(dir: File, aim: Aim, alsoChange: (File) -> Unit): Result {
         val limits = source(
             "src/main/java/dev/sample/Limits.java",
             """
@@ -186,13 +192,13 @@ class CompileTimeConstantsAttempts : BreakAttempt() {
             """,
         )
         val target = testClass("A1LimitsTest", "@Test void max() { assertEquals(10, new Limits().max()); }")
-        return attempt(dir, "dev.sample.A1LimitsTest", aim, listOf(limits, target, third, thirdTest, classOrderByName)) {
+        return attempt(dir, "dev.sample.A1LimitsTest", aim, listOf(limits, target, third, thirdTest), buildScript = forkingBuild) {
             File(it, limits.first).writeText(
                 """
                 package dev.sample;
                 public class Limits {
-                    public static class Values { public static final int MAX = 11; }
-                    public int max() { return Values.MAX; }
+                    public static final int MAX = 11;
+                    public int max() { return MAX; }
                 }
                 """.trimIndent(),
             )
