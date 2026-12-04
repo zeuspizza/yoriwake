@@ -16,6 +16,10 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 ## [Unreleased]
 
 - Contributors: the benchmark builds a Maven guest whose wrapper (3.1.1) drops the mirror's path from `MVNW_REPOURL`; Maven comes from Central. Map: left alone.
+- Contributors: the synthetic-method-order test's fixture reads JDK 25 class files. Map: left alone.
+- Contributors: the dependency-bump functional tests take their fixture libraries only from the fixture's own repository, never Maven Central. Map: left alone.
+- Contributors: the benchmark builds spring-boot without its buildSrc tests, which fail where Maven Central refuses the machine. Map: left alone.
+- The reference and contributor docs match 0.8's code: build-file edits, the test-inputs record, `narrowDependencies`, guards CI; upgrading from 0.7.0 has its note. Map: left alone.
 - `isolatedCaptureBudget`: repeated recordings settle on one set of classes within the budget. Map: left alone.
 - Contributors: the benchmark can record the budget map several times in a row and keep each pick, to check the pick holds. Map: left alone.
 - Contributors: the commit replay no longer reads a fresh explanation as missing when the filesystem's clock lags. Map: left alone.

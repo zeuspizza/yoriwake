@@ -87,7 +87,8 @@ internal object TestInputs {
     /**
      * Rewrites the map's two tables: the rows of the [retained] JVMs and the records they name, and
      * a row per JVM of this capture for [pending]. With no [pending], this capture's JVMs get no row,
-     * and a build file's edit forces until the next capture records one.
+     * and until the next capture records one a build file's edit forces, or with `narrowDependencies`
+     * is judged by its text.
      */
     fun write(mapDir: File, retained: Collection<String>, decodedJvms: List<String>, pending: Map<String, String>?) {
         val keep = retained.toHashSet()
@@ -136,7 +137,8 @@ internal object TestInputs {
      * [pending] with each file beneath [rootDir] a test JVM read ([resourceTouches], the decode's
      * rows) that git does not track and none of [classpath] holds, by its content, digested with the
      * map's salt: an archive's entry stands for the archive. yoriwake's own state, under `.gradle`
-     * and `.yoriwake`, is left out. When git cannot tell, a marker makes every later check unrecorded.
+     * and `.yoriwake`, is left out. When git cannot tell, or [rootDir] or [classpath] is unknown, a
+     * marker makes [builtReads] null, so a later acceptance by effect is forced; [check] ignores it.
      */
     fun withBuiltReads(
         mapDir: File,
