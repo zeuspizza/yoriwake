@@ -1409,7 +1409,8 @@ def maven_arm(checkout, project, task_args):
                          f"{refused}. Refusing rather than running a different build.")
     command = ([maven_build.executable(checkout)] + arguments
                + maven_build.fork_cap_flags(fork_cap(project)) + guest_flags(project))
-    return command, ci_environment(task_args, maven_build.environment(project, find_jdk))
+    env = maven_build.environment(project, find_jdk, checkout=checkout)
+    return command, ci_environment(task_args, env)
 
 
 # The Maven plugin's version, which every Maven arm passes to the staged POM: the one
@@ -5597,7 +5598,8 @@ def main():
                                            sweep_data.gradle_version(wrapper(checkout))),
                         **({"maven_version": maven_build.maven_version(
                             maven_build.executable(checkout),
-                            maven_build.environment(project, find_jdk))} if maven else {}),
+                            maven_build.environment(project, find_jdk, checkout=checkout))}
+                           if maven else {}),
                         "daemon_java_version": project.get("daemon_java_version"),
                         "daemon_jvmargs": project.get("daemon_jvmargs"),
                         "checkout_schema_version": sweep_data.checkout_schema_version(SOURCE)},

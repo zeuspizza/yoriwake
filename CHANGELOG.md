@@ -15,6 +15,7 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+- Contributors: the benchmark builds a Maven guest whose wrapper (3.1.1) drops the mirror's path from `MVNW_REPOURL`; Maven comes from Central. Map: left alone.
 - Contributors: the synthetic-method-order test's fixture reads JDK 25 class files. Map: left alone.
 - Contributors: the dependency-bump functional tests take their fixture libraries only from the fixture's own repository, never Maven Central. Map: left alone.
 - Contributors: the benchmark builds spring-boot without its buildSrc tests, which fail where Maven Central refuses the machine. Map: left alone.
