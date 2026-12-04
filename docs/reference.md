@@ -977,7 +977,7 @@ Three things differ:
 
 ## What is not supported
 
-- **Known in 0.6.0 and 0.7.0, not fixed yet.** Each can leave out a test that should run. Until
+- **Known in 0.6.0 to 0.8.0, not fixed yet.** Each can leave out a test that should run. Until
   they are, pin the tests concerned with `alwaysRun`.
   - A complement run compares a jar under the project's `.gradle` by its content, except one named
     `yoriwake-agent.jar`, which it takes for its own wherever it lies: a jar of your build's own by
@@ -1271,7 +1271,7 @@ release named after the plugin's (`v0.3.0` for `0.3.0`), in place of the step th
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: '21' }
-      - uses: zeuspizza/yoriwake-action@v0.7.0
+      - uses: zeuspizza/yoriwake-action@v0.8.0
 ```
 
 In one step it caches the map, fetches the history selection needs, records on the default branch,
@@ -1310,7 +1310,7 @@ allprojects {
 
 ```yaml
 env:
-  YORIWAKE_VERSION: 0.7.0       # the version your build applies
+  YORIWAKE_VERSION: 0.8.0       # the version your build applies
 
 jobs:
   test:
