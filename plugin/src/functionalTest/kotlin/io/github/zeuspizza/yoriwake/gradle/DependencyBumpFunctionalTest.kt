@@ -66,7 +66,17 @@ class DependencyBumpFunctionalTest : FunctionalTestSupport() {
 
     private fun buildScript(extra: String = "") = minimalBuild.replace(
         "repositories { mavenCentral() }",
-        "repositories {\n    mavenCentral()\n    maven { url = uri(\"repo\") }\n}",
+        // dev.lib exists only in the fixture's file repository: asking Central for it first made the
+        // suite fail whenever Central rate-limited the runner.
+        """
+        repositories {
+            mavenCentral()
+            exclusiveContent {
+                forRepository { maven { url = uri("repo") } }
+                filter { includeGroup("dev.lib") }
+            }
+        }
+        """.trimIndent(),
     ) + """
 
         val agent by configurations.creating
