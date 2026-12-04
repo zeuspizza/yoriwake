@@ -20,7 +20,7 @@ import org.objectweb.asm.tree.TableSwitchInsnNode
 
 /**
  * Feeds one class file into a [MessageDigest], visit by visit. Constructed only by `Recordability`'s
- * digests, which document what belongs in each.
+ * digests, which document what belongs in each, and by itself for each method of the unordered one.
  *
  * Every callback the reader emits is fed or explicitly suppressed with a reason: one not
  * overridden contributes nothing, silently, and two different classes digest the same.
