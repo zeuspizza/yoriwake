@@ -9,10 +9,13 @@ import kotlin.test.assertEquals
 /**
  * A changed POM is judged by what it does to the Surefire execution: one that runs its tests as the
  * map recorded leaves the classpath and the class bytes to decide what runs; one whose Surefire
- * configuration or the properties it reads differ runs every test; `.mvn` keeps forcing.
+ * configuration or the properties it reads differ runs every test, and so does one to a plugin
+ * that runs before the tests or to Surefire's own plugin dependencies; `.mvn` keeps forcing.
  */
 class BuildEditByEffectFunctionalTest {
 
+    // Not Maven 4 yet: there a selecting run refuses on its environment record
+    // (`sys:session.rootDirectory` set on one run only) before any case here is reached.
     private val maven = FunctionalMaven.MATRIX[1]
 
     private fun git(project: File, vararg arguments: String) {
@@ -41,8 +44,8 @@ class BuildEditByEffectFunctionalTest {
             FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
         }
 
-    private fun selecting(project: File): String =
-        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD").succeeded().output
+    private fun selecting(project: File, vararg goals: String = arrayOf("verify")): String =
+        FunctionalMaven.run(maven, project, *goals, "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD").succeeded().output
 
     private fun notes(project: File): Map<String, String> =
         File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }
@@ -57,14 +60,17 @@ class BuildEditByEffectFunctionalTest {
 
     @Test
     fun `a POM edit that leaves the Surefire execution as recorded runs nothing extra`(@TempDir dir: File) {
-        val project = captured(dir)
-        edit(project, "lib/pom.xml", "<artifactId>lib</artifactId>", "<artifactId>lib</artifactId>\n  <description>The library</description>")
-        edit(project, "pom.xml", "<packaging>pom</packaging>", "<packaging>pom</packaging>\n  <url>https://example.com</url>")
+        // A clean the capture did not run leaves the record as it was.
+        listOf(arrayOf("verify"), arrayOf("clean", "verify")).forEachIndexed { index, goals ->
+            val project = captured(File(dir, "case$index"))
+            edit(project, "lib/pom.xml", "<artifactId>lib</artifactId>", "<artifactId>lib</artifactId>\n  <description>The library</description>")
+            edit(project, "pom.xml", "<packaging>pom</packaging>", "<packaging>pom</packaging>\n  <url>https://example.com</url>")
 
-        val output = selecting(project)
+            val output = selecting(project, goals = goals)
 
-        assertEquals(emptySet(), ran(output), output)
-        assertContains(output, "leave what the test task runs its tests with as the map recorded it")
+            assertEquals(emptySet(), ran(output), output)
+            assertContains(output, "leave what the test task runs its tests with as the map recorded it", message = output)
+        }
     }
 
     @Test
@@ -78,6 +84,29 @@ class BuildEditByEffectFunctionalTest {
         edits.forEachIndexed { index, (from, to) ->
             val project = captured(File(dir, "case$index"))
             edit(project, "lib/pom.xml", from, to)
+
+            val output = selecting(project)
+
+            assertEquals(all, ran(output), "$to: $output")
+            assertEquals("build-edit-inputs-changed", notes(project)["refusal-kind"], "$to: $output")
+        }
+    }
+
+    @Test
+    fun `a POM edit to a plugin run before the tests or to Surefire's plugin dependencies runs every test`(@TempDir dir: File) {
+        val lib = "<artifactId>lib</artifactId>"
+        // lib has no resources: the classpath stays as recorded, only the plugin's configuration moves.
+        val resources = "$lib\n  <build><plugins><plugin><artifactId>maven-resources-plugin</artifactId>" +
+            "<configuration><escapeString>\\</escapeString></configuration></plugin></plugins></build>"
+        // The version the tests already run with, so the run itself is as before.
+        val pluginDependency = "$lib\n  <build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><dependencies><dependency>" +
+            "<groupId>org.opentest4j</groupId><artifactId>opentest4j</artifactId><version>1.3.0</version>" +
+            "</dependency></dependencies></plugin></plugins></build>"
+        // Read by the resources mojo only through its own parameter's expression.
+        val skip = "$lib\n  <properties><maven.resources.skip>true</maven.resources.skip></properties>"
+        listOf(resources, pluginDependency, skip).forEachIndexed { index, to ->
+            val project = captured(File(dir, "case$index"))
+            edit(project, "lib/pom.xml", lib, to)
 
             val output = selecting(project)
 

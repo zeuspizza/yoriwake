@@ -1750,13 +1750,18 @@ patterns, test framework, `forkEvery` and `maxParallelForks` (as the build sets 
 isolated capture raises them), its JVM arguments and system properties, the files it declares
 as inputs, its environment where it differs from the daemon's, and what the tasks it depends on
 write off its classpath; on Maven, the Maven and Surefire or Failsafe versions, the execution's
-configuration as the POM sets it, the properties Surefire reads by name and the resolved `argLine`.
+configuration as the POM sets it, its plugin dependencies, the properties Surefire reads by name,
+the resolved `argLine`, and each plugin execution of the module that ran before it in the default
+lifecycle: its version, plugin dependencies and configuration (JaCoCo's left out), expressions
+resolved against the properties set before any plugin ran. A value that differs on every build, such as
+`${maven.build.timestamp}` in a jar manifest, makes every POM edit run the tests of the executions
+after it.
 The versions are kept as they are, every other value as a digest salted per map. System properties
 are in this record as well as the [environment fingerprint](#the-environment-fingerprint), those
 `systemPropertyIgnore` leaves out included: a build edit that changes one gives
 `build-edit-inputs-changed`. The JDK and the listed variables are the fingerprint's alone. Left
-out, as yoriwake's own: its properties and agent, JaCoCo's agent options and a selecting run's
-relaxed empty-run checks.
+out, as yoriwake's own: its properties and agent, JaCoCo's agent options, a selecting run's
+relaxed empty-run checks, and `forkEvery` and `maxParallelForks`, which an isolated capture sets.
 
 A selecting run whose changed paths include the tested module's build script or the root
 project's, the root's settings script, `gradle.properties` or version catalog under `gradle/`, or,

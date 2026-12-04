@@ -97,6 +97,8 @@ internal class Recording(
     /** Each module's environment lists and whether it records one test at a time, read now for the same reason. */
     private val environments = session.projects.associate { it.id to Settings.environmentOf(it, session) }
     private val fork = ForkEnvironment(session, root)
+
+    private val earlier = EarlierExecutions(session)
     private val sequential = session.projects.associate { it.id to Settings.recordSequentiallyOf(it, session) }
     private val captureForks = session.projects.associate { it.id to Settings.isolatedCaptureForksOf(it, session) }
     private val budgets = session.projects.associate { it.id to Settings.isolatedCaptureBudgetOf(it, session) }
@@ -123,6 +125,16 @@ internal class Recording(
 
     fun started(event: ExecutionEvent) {
         val execution = event.mojoExecution ?: return
+        // Read before wiring edits a configuration: an execution after this one compares it as the POM set it.
+        val noted = earlier.noteOf(event.project, execution)
+        try {
+            startedTest(event, execution)
+        } finally {
+            if (noted != null) earlier.add(event.project, noted)
+        }
+    }
+
+    private fun startedTest(event: ExecutionEvent, execution: MojoExecution) {
         val key = keyOf(event.project, execution)
         val outcome = wired[key]
         if (outcome == null) {
@@ -274,7 +286,13 @@ internal class Recording(
         val hostArguments = arguments(resolved(project, host).orEmpty())
         val inputs = File(mapDir, TestInputs.PENDING_FILE).let { pending ->
             pending.delete()
-            runCatching { fork.testInputs(project, ForkEnvironment.Execution(execution.artifactId == FAILSAFE, execution.version, execution.artifactId), pomConfiguration, hostArguments) }
+            runCatching {
+                fork.testInputs(
+                    project,
+                    ForkEnvironment.Execution(execution.artifactId == FAILSAFE, execution.version, execution.artifactId, EarlierExecutions.dependenciesOf(execution)),
+                    pomConfiguration, hostArguments, earlier.of(project),
+                )
+            }
                 .onFailure { log.debug("[yoriwake] ${project.artifactId}: no test inputs recorded ($it)") }.getOrNull()
                 ?.also { view -> environment?.let { (_, rules) -> runCatching { TestInputs.writePending(mapDir, view, rules) } } }
         }
@@ -779,20 +797,30 @@ internal class Recording(
     class ForkEnvironment(private val session: MavenSession, private val root: File) {
 
         /** What the reading needs of an execution: whether Failsafe runs it, at which version, and the plugin's name. */
-        class Execution(val failsafe: Boolean, val version: String?, val plugin: String? = null)
+        class Execution(val failsafe: Boolean, val version: String?, val plugin: String? = null, val dependencies: String = "")
 
         /**
          * What the execution runs its tests with apart from its classpath and test classes; see
          * [TestInputs]. [configuration] is [canonical] of the execution's configuration as the POM
-         * set it; [hostArguments] its argLine resolved. Left out: yoriwake's own properties and agent,
+         * set it; [hostArguments] its argLine resolved; [earlier] each execution of the module that
+         * started before it, by name, with its record, null when it could not be read, which fails the
+         * reading. Left out: yoriwake's own properties and agent,
          * and the options of JaCoCo's agent, which yoriwake shapes; its jar stays, which names its version.
          */
-        fun testInputs(project: MavenProject, execution: Execution, configuration: String, hostArguments: List<String>): TestInputs.View {
+        fun testInputs(
+            project: MavenProject,
+            execution: Execution,
+            configuration: String,
+            hostArguments: List<String>,
+            earlier: List<Pair<String, String?>> = emptyList(),
+        ): TestInputs.View {
             val components = sortedMapOf<String, String>()
             components[MAVEN_VERSION] = session.systemProperties.getProperty("maven.version")
                 ?: MavenSession::class.java.`package`?.implementationVersion ?: "unknown"
             components[PLUGIN_VERSION] = "${execution.plugin}:${execution.version}"
             components["configuration"] = configuration
+            components["plugin-dependencies"] = execution.dependencies
+            earlier.forEach { (name, record) -> components[name] = record ?: error("$name could not be read") }
             (project.properties.stringPropertyNames() + session.userProperties.stringPropertyNames())
                 .filter { name -> !name.startsWith("yoriwake.") && SUREFIRE_PROPERTY.matches(name) }
                 .forEach { name -> components["property:$name"] = Declines.property(project, session, name).orEmpty() }
@@ -888,6 +916,7 @@ internal class Recording(
     companion object {
 
         private const val MAVEN_VERSION = "maven.version"
+
         private val YORIWAKE_AGENT = Regex("""^-javaagent:\S*yoriwake-agent[^/\\]*\.jar""")
         private val JACOCO_AGENT = Regex("""^-javaagent:("[^"]*|\S*)(jacocoagent|org\.jacoco\.agent)[^/\\]*\.jar""")
         private const val PLUGIN_VERSION = "plugin.version"
