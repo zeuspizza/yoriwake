@@ -98,14 +98,7 @@ internal class Recording(
     private val environments = session.projects.associate { it.id to Settings.environmentOf(it, session) }
     private val fork = ForkEnvironment(session, root)
 
-    /** Each module's properties before any mojo ran, which an earlier execution's record resolves against. */
-    private val propertiesBefore = session.projects.associate { it.id to Properties().apply { putAll(it.properties) } }
-
-    /**
-     * Per module, each default-lifecycle execution started so far, in order, with its record; a null
-     * record could not be read. A test execution compares those started before it; see [ForkEnvironment.testInputs].
-     */
-    private val ranBefore = ConcurrentHashMap<String, MutableList<Pair<String, String?>>>()
+    private val earlier = EarlierExecutions(session)
     private val sequential = session.projects.associate { it.id to Settings.recordSequentiallyOf(it, session) }
     private val captureForks = session.projects.associate { it.id to Settings.isolatedCaptureForksOf(it, session) }
     private val budgets = session.projects.associate { it.id to Settings.isolatedCaptureBudgetOf(it, session) }
@@ -133,38 +126,12 @@ internal class Recording(
     fun started(event: ExecutionEvent) {
         val execution = event.mojoExecution ?: return
         // Read before wiring edits a configuration: an execution after this one compares it as the POM set it.
-        val noted = noteOf(event.project, execution)
+        val noted = earlier.noteOf(event.project, execution)
         try {
             startedTest(event, execution)
         } finally {
-            if (noted != null) ranBefore.computeIfAbsent(event.project.id) { java.util.Collections.synchronizedList(mutableListOf()) } += noted
+            if (noted != null) earlier.add(event.project, noted)
         }
-    }
-
-    /**
-     * [execution]'s name and record, or null when it is not of the default lifecycle: a mojo typed on
-     * the command line, or the clean or site lifecycle, which a selecting run may add or leave out.
-     * The record is the plugin's version, its plugin dependencies and its configuration; expressions
-     * resolve against the properties set before any mojo ran, so a property an earlier mojo sets at
-     * run time stays as written. JaCoCo's configuration is left out: yoriwake shapes it.
-     */
-    private fun noteOf(project: MavenProject, execution: MojoExecution): Pair<String, String?>? {
-        val phase = execution.lifecyclePhase?.substringAfter(':') ?: return null
-        if (phase in OTHER_LIFECYCLES) return null
-        val name = "$EARLIER_EXECUTION${execution.groupId}:${execution.artifactId}:${execution.goal}@${execution.executionId}"
-        val properties = propertiesBefore[project.id] ?: Properties()
-        return name to runCatching {
-            val configuration = if (execution.groupId == JACOCO_GROUP) "" else (execution.configuration as? Xpp3Dom)?.let { node ->
-                ForkEnvironment.canonical(node) { value ->
-                    PROPERTY_EXPRESSION.replace(value) { m ->
-                        val property = m.groupValues[1]
-                        session.userProperties.getProperty(property) ?: session.systemProperties.getProperty(property)
-                            ?: properties.getProperty(property) ?: m.value
-                    }
-                }
-            }.orEmpty()
-            listOf(execution.version.orEmpty(), ForkEnvironment.dependenciesOf(execution), configuration).joinToString("\u0000")
-        }.getOrNull()
     }
 
     private fun startedTest(event: ExecutionEvent, execution: MojoExecution) {
@@ -320,11 +287,10 @@ internal class Recording(
         val inputs = File(mapDir, TestInputs.PENDING_FILE).let { pending ->
             pending.delete()
             runCatching {
-                val earlier = ranBefore[project.id]?.let { synchronized(it) { it.toList() } }.orEmpty()
                 fork.testInputs(
                     project,
-                    ForkEnvironment.Execution(execution.artifactId == FAILSAFE, execution.version, execution.artifactId, ForkEnvironment.dependenciesOf(execution)),
-                    pomConfiguration, hostArguments, earlier,
+                    ForkEnvironment.Execution(execution.artifactId == FAILSAFE, execution.version, execution.artifactId, EarlierExecutions.dependenciesOf(execution)),
+                    pomConfiguration, hostArguments, earlier.of(project),
                 )
             }
                 .onFailure { log.debug("[yoriwake] ${project.artifactId}: no test inputs recorded ($it)") }.getOrNull()
@@ -929,12 +895,6 @@ internal class Recording(
             resolveExpressions(value) { Declines.property(project, session, it) }
 
         companion object {
-            /** The plugin dependencies of [execution]'s plugin, sorted, as coordinates with their versions. */
-            fun dependenciesOf(execution: MojoExecution): String =
-                execution.plugin?.dependencies.orEmpty()
-                    .map { "${it.groupId}:${it.artifactId}:${it.type}:${it.classifier.orEmpty()}:${it.version}" }
-                    .sorted().joinToString(",")
-
             /**
              * [node] as text: element and attribute order kept, each value's `${'$'}{...}` expressions
              * [resolve]d, as a property the POM sets reaches the fork through them, and its whitespace
@@ -957,15 +917,6 @@ internal class Recording(
 
         private const val MAVEN_VERSION = "maven.version"
 
-        /** The name a component of an execution that ran before the test execution starts with. */
-        private const val EARLIER_EXECUTION = "mojo:"
-
-        private const val JACOCO_GROUP = "org.jacoco"
-
-        /** Phases of the clean and site lifecycles, Maven 3's and Maven 4's names. */
-        private val OTHER_LIFECYCLES = setOf("pre-clean", "clean", "post-clean", "pre-site", "site", "post-site", "site-deploy")
-
-        private val PROPERTY_EXPRESSION = Regex("""\$\{([^}]+)}""")
         private val YORIWAKE_AGENT = Regex("""^-javaagent:\S*yoriwake-agent[^/\\]*\.jar""")
         private val JACOCO_AGENT = Regex("""^-javaagent:("[^"]*|\S*)(jacocoagent|org\.jacoco\.agent)[^/\\]*\.jar""")
         private const val PLUGIN_VERSION = "plugin.version"

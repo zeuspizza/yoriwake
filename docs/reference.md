@@ -1746,7 +1746,9 @@ write off its classpath; on Maven, the Maven and Surefire or Failsafe versions, 
 configuration as the POM sets it, its plugin dependencies, the properties Surefire reads by name,
 the resolved `argLine`, and each plugin execution of the module that ran before it in the default
 lifecycle: its version, plugin dependencies and configuration (JaCoCo's left out), expressions
-resolved against the properties set before any plugin ran.
+resolved against the properties set before any plugin ran. A value that differs on every build, such as
+`${maven.build.timestamp}` in a jar manifest, makes every POM edit run the tests of the executions
+after it.
 Values are kept as digests salted per map. System properties, the JDK and the listed variables are
 the [environment fingerprint](#the-environment-fingerprint)'s. Left out, as yoriwake's
 own: its properties and agent, JaCoCo's agent options, a selecting run's relaxed empty-run checks,

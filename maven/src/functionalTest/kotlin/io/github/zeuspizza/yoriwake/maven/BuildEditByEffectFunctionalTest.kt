@@ -42,8 +42,8 @@ class BuildEditByEffectFunctionalTest {
             FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
         }
 
-    private fun selecting(project: File, maven: String = this.maven): String =
-        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD").succeeded().output
+    private fun selecting(project: File, maven: String = this.maven, vararg goals: String = arrayOf("verify")): String =
+        FunctionalMaven.run(maven, project, *goals, "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD").succeeded().output
 
     private fun notes(project: File): Map<String, String> =
         File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }
@@ -58,14 +58,17 @@ class BuildEditByEffectFunctionalTest {
 
     @Test
     fun `a POM edit that leaves the Surefire execution as recorded runs nothing extra`(@TempDir dir: File) {
-        val project = captured(dir)
-        edit(project, "lib/pom.xml", "<artifactId>lib</artifactId>", "<artifactId>lib</artifactId>\n  <description>The library</description>")
-        edit(project, "pom.xml", "<packaging>pom</packaging>", "<packaging>pom</packaging>\n  <url>https://example.com</url>")
+        // On Maven 4 too, and under a clean the capture did not run: neither changes the record.
+        listOf(maven to arrayOf("verify"), FunctionalMaven.PRE_RELEASE to arrayOf("clean", "verify")).forEachIndexed { index, (version, goals) ->
+            val project = captured(File(dir, "case$index"), maven = version)
+            edit(project, "lib/pom.xml", "<artifactId>lib</artifactId>", "<artifactId>lib</artifactId>\n  <description>The library</description>")
+            edit(project, "pom.xml", "<packaging>pom</packaging>", "<packaging>pom</packaging>\n  <url>https://example.com</url>")
 
-        val output = selecting(project)
+            val output = selecting(project, version, *goals)
 
-        assertEquals(emptySet(), ran(output), output)
-        assertContains(output, "leave what the test task runs its tests with as the map recorded it")
+            assertEquals(emptySet(), ran(output), "$version: $output")
+            assertContains(output, "leave what the test task runs its tests with as the map recorded it", message = "$version: $output")
+        }
     }
 
     @Test
