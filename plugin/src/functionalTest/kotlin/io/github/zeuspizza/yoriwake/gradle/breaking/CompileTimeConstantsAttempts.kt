@@ -181,6 +181,39 @@ class CompileTimeConstantsAttempts : BreakAttempt() {
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
 
+    // Track: code reading. Boundary: the constant moves into a nested class the capture never saw.
+    // The change set names that class, which holds no code a probe could fire in, so nothing proves
+    // no test ran it: a changed class the map holds no coverage of runs everything.
+    @Test
+    fun `a constant moved into a nested class the capture never saw forces as uncovered`(@TempDir dir: File) {
+        val limits = source(
+            "src/main/java/dev/sample/Limits.java",
+            """
+            package dev.sample;
+            public class Limits {
+                public int max() { return 10; }
+            }
+            """,
+        )
+        val target = testClass("A1LimitsTest", "@Test void max() { assertEquals(10, new Limits().max()); }")
+        val result = attempt(
+            dir, "dev.sample.A1LimitsTest", Aim.Forced("no-coverage-for-changed"),
+            listOf(limits, target, third, thirdTest), buildScript = forkingBuild,
+        ) {
+            File(it, limits.first).writeText(
+                """
+                package dev.sample;
+                public class Limits {
+                    public static class Values { public static final int MAX = 11; }
+                    public int max() { return Values.MAX; }
+                }
+                """.trimIndent(),
+            )
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
     private fun constantNeverSeen(dir: File, aim: Aim, alsoChange: (File) -> Unit): Result {
         val limits = source(
             "src/main/java/dev/sample/Limits.java",
