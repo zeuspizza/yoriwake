@@ -35,7 +35,12 @@ url = "https://github.com/spring-projects/spring-boot.git"
 # was written into eleven of these files and into a commit message before anyone checked it.
 commit = "93b23c40c28a331a16530c34189e27781b367aec"
 module = "core:spring-boot"
-flags = []
+# buildSrc's jar depends on its `check`, so building buildSrc runs its tests: once per fresh
+# checkout, in the first build of all. Their TestKit builds resolve from Maven Central in a Gradle
+# home of their own, which no mirror reaches: on a machine Central refuses, all 64 of them that
+# resolve a dependency fail and the build stops before this module compiles. Nothing measured here
+# is in buildSrc.
+flags = ["-x", ":buildSrc:test"]
 # See bench/projects/moshi.toml for what an EMPTY list does and why the harness caught it: the
 # mutation grammar finds zero targets and the sweep asks nothing while exiting on a refusal.
 #
