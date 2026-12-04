@@ -135,27 +135,31 @@ class IgnoredPathsAttempts : BreakAttempt() {
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
 
-    // Track: fixtures. Row: IP2, IP4.
+    // Track: fixtures. Row: IP2, IP4. A build file the protection keeps is judged by its effect on
+    // the test task: here an action of the test task's own writes the property where the test reads
+    // it, and no record shows what an action does. Had the entry dropped the file, nothing would
+    // name the edit as a build file's.
     @Test
     fun `a double star leaves gradle properties in the change set`(@TempDir dir: File) {
         val result = attempt(
-            dir, "dev.sample.A1ResourceTest", Aim.Forced("unmappable-paths"),
-            listOf(
-                other, first, resourceReader("greeting.txt", "hello"),
-                "src/test/resources/greeting.txt" to "@greeting@", "gradle.properties" to "greeting=hello\n",
-                classOrderByName,
-            ),
+            dir, "dev.sample.A1ReaderTest", Aim.Forced("build-edit-task-actions"),
+            listOf(other, first, reader("build/greeting.txt", "hello"), "gradle.properties" to "greeting=hello\n", classOrderByName),
             buildScript = ignoring(
                 "**",
                 extra = """
-                    val greeting = providers.gradleProperty("greeting").get()
-                    tasks.processTestResources { inputs.property("greeting", greeting); filter(mapOf("tokens" to mapOf("greeting" to greeting)), org.apache.tools.ant.filters.ReplaceTokens::class.java) }
+                    tasks.test {
+                        val greeting = providers.gradleProperty("greeting").get()
+                        val greetingFile = layout.buildDirectory.file("greeting.txt").get().asFile
+                        doFirst { greetingFile.writeText(greeting) }
+                    }
                 """.trimIndent(),
             ),
         ) { File(it, "gradle.properties").writeText("greeting=bye\n") }
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)
-        assertKept(dir, "**", "build-file")
+        // A refused run's explain.json lists no kept paths; its console names them.
+        val output = runner(dir, "yoriwakeExplainTest", "-Pyoriwake.base=HEAD").build().output
+        assertContains(output, "pathIgnore entry '**' matches gradle.properties, which stays in the change set (build-file)")
     }
 
     // Track: fixtures. Row: IP3.
@@ -706,7 +710,7 @@ class IgnoredPathsAttempts : BreakAttempt() {
         val result = attempt(
             dir, "dev.sample.A1ResourceTest", Aim.Row("shares-jvm-moved-classpath-file"),
             listOf(other, first, resourceReader("sample.md", "v1"), "docs/sample.md" to "v1", classOrderByName),
-            buildScript = minimalBuild + """\ntasks.processTestResources { from("docs/sample.md") }\n""",
+            buildScript = minimalBuild + "\ntasks.processTestResources { from(\"docs/sample.md\") }\n",
         ) { File(it, "docs/sample.md").writeText("v2") }
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
@@ -749,7 +753,7 @@ class IgnoredPathsAttempts : BreakAttempt() {
         val result = attempt(
             dir, "dev.sample.A1PropertyTest", Aim.Forced("environment-changed"),
             listOf(other, first, property, "docs/sample.md" to "v1", classOrderByName),
-            buildScript = minimalBuild + """\ntasks.test { systemProperty("sample", file("docs/sample.md").readText()) }\n""",
+            buildScript = minimalBuild + "\ntasks.test { systemProperty(\"sample\", file(\"docs/sample.md\").readText()) }\n",
         ) { File(it, "docs/sample.md").writeText("v2") }
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)

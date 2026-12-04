@@ -1077,8 +1077,11 @@ class ResourcesAndFilesAttempts : BreakAttempt() {
         @TempDir vendor: File,
     ) {
         // Canonical, as Gradle lists it: a temporary directory behind a link would name another path.
-        manifestJar(File(vendor, "vendor.jar"), urlOf(File(dir.canonicalFile, "build/classes/java/main"), directory = true))
-        val build = buildWith("", after = "dependencies { testRuntimeOnly(files(\"${File(vendor, "vendor.jar").invariantSeparatorsPath}\")) }")
+        // The vendor jar too: under a link (macOS's `/var`) its Class-Path is also followed from its
+        // real path, which names the classes directory a second time, by the link's spelling.
+        val vendorJar = File(vendor.canonicalFile, "vendor.jar")
+        manifestJar(vendorJar, urlOf(File(dir.canonicalFile, "build/classes/java/main"), directory = true))
+        val build = buildWith("", after = "dependencies { testRuntimeOnly(files(\"${vendorJar.invariantSeparatorsPath}\")) }")
         val result = attempt(
             dir, "dev.sample.A9CodecTest", Aim.Row("reaches-change"),
             listOf(codec, other, first, codecTest, classOrderByName), buildScript = build,
