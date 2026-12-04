@@ -15,6 +15,21 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-04
+
+**Your map:** left alone; the next capture adds what the test task runs its tests with and, on Maven, the loaded-class union. A changed build file is judged by its effect only after that capture; until then it runs every test. A trusted-map list names no 0.8.0 map until the default branch's next run writes one ([From 0.7.0 to 0.8.0](docs/reference.md#from-070-to-080)).
+
+### Known limitations
+
+Known since 0.6.0 and not fixed in this release; each can leave out a test that should run ([What is not supported](https://github.com/zeuspizza/yoriwake/blob/v0.8.0/docs/reference.md#what-is-not-supported)).
+
+- A complement run misses a change to a jar of your own under the project's `.gradle` named `yoriwake-agent.jar`.
+- A JUnit 4 class's `@AfterClass`, when a JUnit Jupiter class runs next in its JVM, is credited to that class: a change only the teardown reaches misses the JUnit 4 class.
+- Maven: a test that loads another module's classes from a path in Surefire's `configurationParameters` misses that module's edits.
+- Another module's file named only by a UTF-16 (or other non-ASCII-compatible) resource of the tested module is not kept.
+
+### Changed
+
 - Contributors: the changed-dependencies functional tests take their fixture library only from the fixture's own repository, never Maven Central. Map: left alone.
 - Maven: a POM edit to a plugin run before the tests, or to Surefire's or Failsafe's plugin dependencies, runs every test. Map: left alone.
 - Contributors: the Gradle break attempts reach the rules they aim at again, and two fixtures compile. Map: left alone.
@@ -385,7 +400,8 @@ First release. **Your map:** none exists yet; the first full run records one.
 - Pinning with `@Tag("yoriwake-always-run")`, `yoriwake { alwaysRun }` and `-Pyoriwake.alwaysRun`.
 - `-Pyoriwake.isolatedCapture`, which records the map with a fresh test JVM per test class.
 
-[Unreleased]: https://github.com/zeuspizza/yoriwake/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/zeuspizza/yoriwake/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/zeuspizza/yoriwake/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/zeuspizza/yoriwake/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/zeuspizza/yoriwake/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/zeuspizza/yoriwake/compare/v0.4.0...v0.5.0
