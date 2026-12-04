@@ -219,13 +219,6 @@ internal object PathIgnore {
     fun apply(
         paths: List<String>,
         declaration: Declaration?,
-        namedInClasses: (Collection<String>) -> Set<String>?,
-    ): Applied = apply(paths, declaration, { null }, namedInClasses)
-
-    /** As [apply], with [handed] the paths the test task hands its test JVM. */
-    fun apply(
-        paths: List<String>,
-        declaration: Declaration?,
         handed: () -> Collection<File>?,
         namedInClasses: (Collection<String>) -> Set<String>?,
     ): Applied {
