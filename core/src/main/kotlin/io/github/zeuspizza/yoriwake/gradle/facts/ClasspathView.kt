@@ -120,7 +120,7 @@ internal fun modulesHolding(paths: Collection<File>, rootDir: File, moduleDirs: 
  * [file] as a normalised absolute path; a glob or another name the file system refuses is taken up
  * to its first such character, as a glob's directory part is still a path the test reads.
  */
-private fun pathOf(file: File): java.nio.file.Path? {
+internal fun pathOf(file: File): java.nio.file.Path? {
     fun of(f: File) = runCatching { f.absoluteFile.toPath().normalize() }.getOrNull()
     return of(file) ?: of(File(file.path.substringBefore('*').substringBefore('?').takeWhile { it !in "<>|\"" }))
 }

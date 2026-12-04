@@ -15,6 +15,7 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+- On Windows, another build below the root is left out too: a test JVM argument with a colon kept it. Map: left alone.
 - `isolatedCaptureBudget`: repeated recordings settle on one set of classes within the budget. Map: left alone.
 - Contributors: the benchmark can record the budget map several times in a row and keep each pick, to check the pick holds. Map: left alone.
 - Contributors: the commit replay no longer reads a fresh explanation as missing when the filesystem's clock lags. Map: left alone.
