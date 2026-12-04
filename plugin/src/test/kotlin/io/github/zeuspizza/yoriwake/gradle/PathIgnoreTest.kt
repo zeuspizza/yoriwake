@@ -417,6 +417,18 @@ class PathIgnoreTest {
     }
 
     @Test
+    fun `a handed value the file system refuses as a path hands over no nested build, a glob still does`(@TempDir root: File) {
+        file(root, "forge/settings.gradle")
+        val paths = listOf("forge/app/shared.yaml")
+        // Windows refuses a colon past the drive letter (`-XX:+UseG1GC`, `https://...`), as every
+        // file system refuses a NUL character: such a value names no directory a test reads.
+        val refused = File(root, "-XX:+UseG1GC\u0000")
+        assertEquals(paths, PathIgnore.apply(paths, nested(root), { listOf(refused) }, namesNothing).ignored.map { it.path })
+        val glob = PathIgnore.apply(paths, nested(root), { listOf(refused, File(root, "forge/*\u0000")) }, namesNothing)
+        assertEquals(Protection.HANDED_TO_TESTS, glob.notIgnored.single().protection)
+    }
+
+    @Test
     fun `on Maven a directory with a pom of no reactor module is another build, unless it lies under src`(@TempDir root: File) {
         file(root, "examples/pom.xml")
         file(root, "lib/pom.xml")

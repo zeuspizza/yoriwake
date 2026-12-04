@@ -15,6 +15,7 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+- On Windows, another build below the root is left out too: a test JVM argument with a colon kept it. Map: left alone.
 - A selecting run with no changed build file no longer reads the change set twice; run and explain share one definition of which build files are judged by their effect. Map: left alone.
 - Contributors: the benchmark builds a Maven guest whose wrapper (3.1.1) drops the mirror's path from `MVNW_REPOURL`; Maven comes from Central. Map: left alone.
 - Contributors: the synthetic-method-order test's fixture reads JDK 25 class files. Map: left alone.
