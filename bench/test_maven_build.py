@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from types import SimpleNamespace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -726,7 +727,49 @@ def case_a_project_file_can_take_the_pinned_maven_over_the_guests_wrapper():
     return failures
 
 
+def case_a_wrapper_that_drops_the_repository_paths_downloads_maven_from_central():
+    """Maven Wrapper 3.1.1 resolves the distribution path against MVNW_REPOURL's host, dropping
+    the mirror's path, so its download fails; that wrapper gets no MVNW_REPOURL and uses its
+    distributionUrl. Other wrappers keep the mirror."""
+    failures = 0
+    mirror = "https://mirror.example/maven2"
+    central = "https://repo.maven.apache.org/maven2/org/apache/maven"
+    for what, files, kept in (
+            # dubbo's properties: the script downloads the jar wrapperUrl names.
+            ("a 3.1.1 wrapperUrl", {".mvn/wrapper/maven-wrapper.properties":
+                                    f"distributionUrl={central}/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip\n"
+                                    f"wrapperUrl={central}/wrapper/maven-wrapper/3.1.1/maven-wrapper-3.1.1.jar\n"},
+             False),
+            ("the 3.1.1 script's own jar", {".mvn/wrapper/maven-wrapper.properties": "distributionUrl=x\n",
+                                            "mvnw": f'wrapperUrl="{central}/wrapper/maven-wrapper/3.1.1/'
+                                                    f'maven-wrapper-3.1.1.jar"\n'}, False),
+            ("a 3.2.0 wrapperUrl", {".mvn/wrapper/maven-wrapper.properties":
+                                    f"wrapperUrl={central}/wrapper/maven-wrapper/3.2.0/maven-wrapper-3.2.0.jar\n"},
+             True),
+            ("no wrapper", {}, True)):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in files.items():
+                _write(os.path.join(tmp, name), text)
+            env = maven_build.environment(PROJECT, lambda version: None, base={"MVNW_REPOURL": mirror},
+                                          checkout=tmp)
+            if ("MVNW_REPOURL" in env) != kept:
+                failures += fail(f"{what}: MVNW_REPOURL {'dropped' if kept else 'kept'}: {env}")
+    with tempfile.TemporaryDirectory() as tmp:
+        # A committed jar is the one that runs, whatever wrapperUrl says.
+        _write(os.path.join(tmp, ".mvn", "wrapper", "maven-wrapper.properties"),
+               f"wrapperUrl={central}/wrapper/maven-wrapper/3.2.0/maven-wrapper-3.2.0.jar\n")
+        with zipfile.ZipFile(os.path.join(tmp, ".mvn", "wrapper", "maven-wrapper.jar"), "w") as jar:
+            jar.writestr("META-INF/maven/org.apache.maven.wrapper/maven-wrapper/pom.properties",
+                         "groupId=org.apache.maven.wrapper\nversion=3.1.1\n")
+        env = maven_build.environment(PROJECT, lambda version: None, base={"MVNW_REPOURL": mirror},
+                                      checkout=tmp)
+        if "MVNW_REPOURL" in env:
+            failures += fail(f"a committed 3.1.1 jar kept MVNW_REPOURL: {env}")
+    return failures
+
+
 CASES = [
+    case_a_wrapper_that_drops_the_repository_paths_downloads_maven_from_central,
     case_a_project_file_can_take_the_pinned_maven_over_the_guests_wrapper,
     case_staging_writes_the_projects_own_declarations_into_the_plugins_configuration,
     case_staging_changes_no_line_it_did_not_edit,

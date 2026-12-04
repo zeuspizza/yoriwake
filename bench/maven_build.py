@@ -35,6 +35,7 @@ import tempfile
 import tomllib
 import urllib.request
 import xml.etree.ElementTree as ET
+import zipfile
 
 # The project file's key, and the value that selects this module.
 BUILD_KEY = "build"
@@ -548,11 +549,44 @@ def invocation(project, task_args, *, staged_jacoco, version):
     return command
 
 
-def environment(project, find_jdk, base=None):
+# Maven Wrapper jars that resolve the distribution's path against MVNW_REPOURL's host, dropping the
+# repository's own path (`.../maven2`): the CI mirror's URL then names no file, and the download fails.
+MVNW_REPOURL_DROPS_PATH = {"3.1.1"}
+
+
+def wrapper_jar_version(checkout):
+    """The Maven Wrapper jar version the checkout's `mvnw` runs: a committed jar's own, else the one
+    its properties' `wrapperUrl` names, else the script's default; None without one."""
+    wrapper = os.path.join(checkout, ".mvn", "wrapper")
+    try:
+        with zipfile.ZipFile(os.path.join(wrapper, "maven-wrapper.jar")) as jar:
+            pom = jar.read("META-INF/maven/org.apache.maven.wrapper/maven-wrapper/pom.properties")
+        found = re.search(r"^version=(\S+)", pom.decode("utf-8", "replace"), re.M)
+        return found.group(1) if found else None
+    except (OSError, KeyError, zipfile.BadZipFile):
+        pass
+    for path, pattern in ((os.path.join(wrapper, "maven-wrapper.properties"),
+                           r"^wrapperUrl\s*=.*maven-wrapper-([^/\s]+)\.jar"),
+                          (os.path.join(checkout, "mvnw"), r"maven-wrapper-([^/\s\"']+)\.jar")):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                found = re.search(pattern, handle.read(), re.M)
+        except OSError:
+            continue
+        if found:
+            return found.group(1)
+    return None
+
+
+def environment(project, find_jdk, base=None, checkout=None):
     """The environment an arm's Maven runs in: the project's JDK (`daemon_java_version`) as
     JAVA_HOME and its heap (`daemon_jvmargs`) as MAVEN_OPTS, the two settings the Gradle daemon
-    takes as properties."""
+    takes as properties. A `checkout` whose wrapper would build a wrong URL from MVNW_REPOURL gets
+    none, and downloads Maven from its own `distributionUrl`."""
     env = dict(os.environ if base is None else base)
+    if checkout is not None and "MVNW_REPOURL" in env \
+            and wrapper_jar_version(checkout) in MVNW_REPOURL_DROPS_PATH:
+        del env["MVNW_REPOURL"]
     version = project.get("daemon_java_version")
     if version:
         home = find_jdk(int(version))
