@@ -592,7 +592,8 @@ class Builds:
                     *maven_build.GUEST_OFF, *maven_build.fork_cap_flags(self.run.fork_cap(self.project)),
                     *self.run.guest_flags(self.project)])
         env = self.run.ci_environment(["-Pyoriwake.select"] if select else [],
-                                      maven_build.environment(self.project, self.run.find_jdk))
+                                      maven_build.environment(self.project, self.run.find_jdk,
+                                                             checkout=self.checkout))
         code, seconds = self.run.run(command, self.checkout, log, timeout=timeout,
                                      env=env)
         status = OK if code == 0 else TIMED_OUT if code == STALLED else BUILD_FAILED
