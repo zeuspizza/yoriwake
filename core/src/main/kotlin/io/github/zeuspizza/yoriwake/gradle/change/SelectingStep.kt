@@ -138,12 +138,14 @@ internal object SelectingStep {
         val dependency = inputs.dependencies?.let { context ->
             // What the change set's other rules leave unmappable, read without a word on the console:
             // a build file they drop or leave out is not judged by its effect.
-            val unmappable = if (context.effect == null) null else runCatching {
-                scopedChange(
-                    paths, classpathFacts, inputs.notReadByTests, inputs.ignore, mapDir,
-                    bases = listOfNotNull(against, inputs.stamp), moved = inputs.moved, taskInputs = inputs.taskInputs,
-                ).change.unmappablePaths.toSet()
-            }.getOrNull()
+            val unmappable = {
+                runCatching {
+                    scopedChange(
+                        paths, classpathFacts, inputs.notReadByTests, inputs.ignore, mapDir,
+                        bases = listOfNotNull(against, inputs.stamp), moved = inputs.moved, taskInputs = inputs.taskInputs,
+                    ).change.unmappablePaths.toSet()
+                }.getOrNull()
+            }
             DependencyRule.decide(DependencyRule.Inputs(rootDir, paths, against, mapDir, context, unmappable))
         }
         val bump = dependency as? DependencyRule.Verdict.Accepted

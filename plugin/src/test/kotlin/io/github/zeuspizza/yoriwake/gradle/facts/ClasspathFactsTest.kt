@@ -7,6 +7,7 @@ import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 
 /**
@@ -168,6 +169,13 @@ class ClasspathFactsTest {
     }
 
     @Test
+    fun `a file URL the task hands reaches the directory it names`(@TempDir dir: File) {
+        val forge = File(dir, "forge samples")
+
+        assertContains(handedPathTokens(listOf("-Dforge.url=${forge.toURI()}"), File(dir, "app")), forge.absoluteFile)
+    }
+
+    @Test
     fun `the repository root, a directory above it, and the plugin's own properties reach nothing`(@TempDir dir: File) {
         val values = listOf(
             "-Droot=${dir.absolutePath}",
@@ -246,5 +254,29 @@ class ClasspathFactsTest {
 
         assertEquals(change, unnamed.droppedFiles)
         assertEquals(change, named.change.unmappablePaths)
+    }
+
+    @Test
+    fun `a module's build script counts as its own only when Gradle reads it, and only its own and the root's are judged by effect`(
+        @TempDir dir: File,
+    ) {
+        val project = ProjectBuilder.builder().withProjectDir(dir).build()
+        val facts = ClasspathFacts(
+            rootDir = dir,
+            moduleDirs = mapOf("" to ":", "app" to ":app", "lib" to ":lib"),
+            buildDirs = emptyMap(),
+            declared = project.provider { null },
+            compileTime = project.files(),
+            ownPath = ":app",
+            testOutputs = project.files(),
+            classpath = project.files(),
+            buildFiles = mapOf(":" to "build.gradle.kts", ":app" to "app/build.gradle.kts", ":lib" to "lib/build.gradle"),
+        )
+        val own = ownBuildFile(facts)
+        assertEquals(
+            listOf("build.gradle.kts", "app/build.gradle.kts", "lib/build.gradle"),
+            listOf("build.gradle.kts", "app/build.gradle.kts", "app/build.gradle", "lib/build.gradle", "docs/build.gradle").filter(own),
+        )
+        assertEquals(setOf("app/build.gradle.kts", "build.gradle.kts"), effectBuildFiles(facts))
     }
 }
