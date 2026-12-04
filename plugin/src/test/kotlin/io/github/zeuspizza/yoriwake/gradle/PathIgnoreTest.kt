@@ -115,10 +115,13 @@ class PathIgnoreTest {
 
     private val namesNothing: (Collection<String>) -> Set<String> = { emptySet() }
 
+    /** Nothing can tell which paths the test task hands its test JVM. */
+    private val handsUnknown: () -> Collection<File>? = { null }
+
     @Test
     fun `a matched path leaves the change set with the entry that matched it`(@TempDir root: File) {
         val applied = PathIgnore.apply(
-            listOf("docs/guide.md", "core/src/main/java/a/Calc.java"), declaration(root, "docs/**"), namesNothing,
+            listOf("docs/guide.md", "core/src/main/java/a/Calc.java"), declaration(root, "docs/**"), handsUnknown, namesNothing,
         )
         assertEquals(listOf("core/src/main/java/a/Calc.java"), applied.kept)
         assertEquals(listOf(PathIgnore.Ignored("docs/guide.md", "docs/**")), applied.ignored)
@@ -128,15 +131,15 @@ class PathIgnoreTest {
     @Test
     fun `no declaration leaves every path in place`(@TempDir root: File) {
         val paths = listOf("docs/guide.md", "README.md")
-        assertEquals(paths, PathIgnore.apply(paths, null, namesNothing).kept)
-        assertEquals(paths, PathIgnore.apply(paths, declaration(root), namesNothing).kept)
+        assertEquals(paths, PathIgnore.apply(paths, null, handsUnknown, namesNothing).kept)
+        assertEquals(paths, PathIgnore.apply(paths, declaration(root), handsUnknown, namesNothing).kept)
     }
 
     @Test
     fun `a file under any src directory is kept from a default as source-set`(@TempDir root: File) {
         val applied = PathIgnore.apply(
             listOf("core/src/test/resources/expected.md", "app/src/test/resources/fixture.md", "docs/src/docs/x.md"),
-            withDefaults(root), namesNothing,
+            withDefaults(root), handsUnknown, namesNothing,
         )
         assertTrue(applied.ignored.isEmpty())
         assertEquals(setOf(Protection.SOURCE_SET), applied.notIgnored.map { it.protection }.toSet())
@@ -147,7 +150,7 @@ class PathIgnoreTest {
     fun `the build's own entry leaves out a file under src that no declared root holds`(@TempDir root: File) {
         val applied = PathIgnore.apply(
             listOf("src/changes/changes.xml", "src/main/resources/changes.xml"),
-            declaration(root, "**/changes.xml", sourceDirs = listOf("src/main/java", "src/main/resources")), namesNothing,
+            declaration(root, "**/changes.xml", sourceDirs = listOf("src/main/java", "src/main/resources")), handsUnknown, namesNothing,
         )
         assertEquals(listOf(PathIgnore.Ignored("src/changes/changes.xml", "**/changes.xml")), applied.ignored)
         assertEquals(
@@ -159,7 +162,7 @@ class PathIgnoreTest {
     @Test
     fun `a file under a source directory Gradle reports is kept as source-set`(@TempDir root: File) {
         val applied = PathIgnore.apply(
-            listOf("lib/fixtures/data.md"), declaration(root, "**", sourceDirs = listOf("lib/fixtures")), namesNothing,
+            listOf("lib/fixtures/data.md"), declaration(root, "**", sourceDirs = listOf("lib/fixtures")), handsUnknown, namesNothing,
         )
         assertEquals(listOf("lib/fixtures/data.md"), applied.kept)
         assertEquals(Protection.SOURCE_SET, applied.notIgnored.single().protection)
@@ -173,7 +176,7 @@ class PathIgnoreTest {
             "gradle/wrapper/gradle-wrapper.properties", "gradlew", "buildSrc/README.md", "conventions.gradle",
             "logic/README.md", "tools/README.md", "libs.versions.toml",
         )
-        val applied = PathIgnore.apply(paths, declaration(root, "**", buildLogicDirs = listOf("logic")), namesNothing)
+        val applied = PathIgnore.apply(paths, declaration(root, "**", buildLogicDirs = listOf("logic")), handsUnknown, namesNothing)
         assertTrue(applied.ignored.isEmpty(), "${applied.ignored}")
         assertEquals(setOf(Protection.BUILD_FILE), applied.notIgnored.map { it.protection }.toSet())
     }
@@ -185,7 +188,7 @@ class PathIgnoreTest {
         val maven = PathIgnore.Declaration(listOf("**"), root, emptyList(), emptyList(), emptySet(), maven = true, moduleDirs = listOf("", "lib"))
         val kept = listOf("pom.xml", "lib/pom.xml", ".mvn/maven.config", ".mvn/extensions.xml", "mvnw", "mvnw.cmd", "lib/pom.yml", "tools/standalone/notes.md")
 
-        val applied = PathIgnore.apply(kept + "lib/README.md", maven, namesNothing)
+        val applied = PathIgnore.apply(kept + "lib/README.md", maven, handsUnknown, namesNothing)
 
         assertEquals(kept.toSet(), applied.notIgnored.filter { it.protection == Protection.BUILD_FILE }.map { it.path }.toSet())
         assertEquals(listOf("lib/README.md"), applied.ignored.map { it.path })
@@ -193,14 +196,14 @@ class PathIgnoreTest {
 
     @Test
     fun `under a Gradle declaration a pom is no build file`(@TempDir root: File) {
-        val applied = PathIgnore.apply(listOf("pom.xml"), declaration(root, "**/*.xml"), namesNothing)
+        val applied = PathIgnore.apply(listOf("pom.xml"), declaration(root, "**/*.xml"), handsUnknown, namesNothing)
         assertEquals(listOf("pom.xml"), applied.ignored.map { it.path })
     }
 
     @Test
     fun `a path outside the Gradle root is kept as outside-root`(@TempDir root: File) {
         val applied = PathIgnore.apply(
-            listOf("docs/x.md"), declaration(root, "docs/**", outsideRoot = setOf("docs/x.md")), namesNothing,
+            listOf("docs/x.md"), declaration(root, "docs/**", outsideRoot = setOf("docs/x.md")), handsUnknown, namesNothing,
         )
         assertEquals(listOf("docs/x.md"), applied.kept)
         assertEquals(Protection.OUTSIDE_ROOT, applied.notIgnored.single().protection)
@@ -209,7 +212,7 @@ class PathIgnoreTest {
     @Test
     fun `a path a compiled class names is kept as named-in-classes`(@TempDir root: File) {
         val applied = PathIgnore.apply(
-            listOf("README.md", "docs/guide.md"), declaration(root, "**/*.md"), { setOf("README.md") },
+            listOf("README.md", "docs/guide.md"), declaration(root, "**/*.md"), handsUnknown, { setOf("README.md") },
         )
         assertEquals(listOf("README.md"), applied.kept)
         assertEquals(PathIgnore.Kept("README.md", "**/*.md", Protection.NAMED_IN_CLASSES), applied.notIgnored.single())
@@ -218,15 +221,15 @@ class PathIgnoreTest {
     @Test
     fun `classes that cannot be searched keep every matched path`(@TempDir root: File) {
         val failing: (Collection<String>) -> Set<String>? = { error("no classes") }
-        assertEquals(listOf("README.md"), PathIgnore.apply(listOf("README.md"), declaration(root, "*.md"), failing).kept)
-        assertEquals(listOf("README.md"), PathIgnore.apply(listOf("README.md"), declaration(root, "*.md")) { null }.kept)
+        assertEquals(listOf("README.md"), PathIgnore.apply(listOf("README.md"), declaration(root, "*.md"), handsUnknown, failing).kept)
+        assertEquals(listOf("README.md"), PathIgnore.apply(listOf("README.md"), declaration(root, "*.md"), handsUnknown) { null }.kept)
     }
 
     @Test
     fun `a double star alone leaves out only unprotected paths`(@TempDir root: File) {
         val paths = listOf("src/main/java/a/A.java", "src/main/resources/app.yml", "build.gradle.kts", "README.md")
         val applied = PathIgnore.apply(
-            paths, declaration(root, "**", sourceDirs = listOf("src/main/java", "src/main/resources")), namesNothing,
+            paths, declaration(root, "**", sourceDirs = listOf("src/main/java", "src/main/resources")), handsUnknown, namesNothing,
         )
         assertEquals(listOf("README.md"), applied.ignored.map { it.path })
         assertEquals(paths - "README.md", applied.kept)
@@ -235,14 +238,14 @@ class PathIgnoreTest {
     @Test
     fun `a path git printed in quotes is kept as git-quoted`(@TempDir root: File) {
         val quoted = "\"docs/\\303\\274bersicht.md\""
-        val applied = PathIgnore.apply(listOf(quoted, "docs/a.md"), declaration(root, "**"), namesNothing)
+        val applied = PathIgnore.apply(listOf(quoted, "docs/a.md"), declaration(root, "**"), handsUnknown, namesNothing)
         assertEquals(listOf(quoted), applied.kept)
         assertEquals(PathIgnore.Kept(quoted, "**", Protection.GIT_QUOTED), applied.notIgnored.single())
     }
 
     @Test
     fun `a map that records no reads is said to give no read evidence`(@TempDir root: File) {
-        val applied = PathIgnore.apply(listOf("docs/a.md"), declaration(root, "docs/**"), namesNothing)
+        val applied = PathIgnore.apply(listOf("docs/a.md"), declaration(root, "docs/**"), handsUnknown, namesNothing)
         val lines = PathIgnoreReport.lines(applied, File(root, "no-map"))
         assertTrue(lines.any { "nothing can show that the paths pathIgnore left out are unread" in it }, "$lines")
         assertEquals(PathIgnore.Evidence.NO_READ_EVIDENCE, PathIgnoreReport.evidence(applied, File(root, "no-map"))["docs/a.md"])
@@ -257,7 +260,7 @@ class PathIgnoreTest {
 
     @Test
     fun `a build's own entry wins over a default that matches the same path`(@TempDir root: File) {
-        val applied = PathIgnore.apply(listOf("docs/guide.md", "README.md"), withDefaults(root, "docs/**"), namesNothing)
+        val applied = PathIgnore.apply(listOf("docs/guide.md", "README.md"), withDefaults(root, "docs/**"), handsUnknown, namesNothing)
         assertEquals(
             listOf(PathIgnore.Ignored("README.md", "**/README*", default = true), PathIgnore.Ignored("docs/guide.md", "docs/**")),
             applied.ignored,
@@ -266,14 +269,14 @@ class PathIgnoreTest {
 
     @Test
     fun `the docs default is the top-level directory only`(@TempDir root: File) {
-        val applied = PathIgnore.apply(listOf("docs/a/b.txt", "core/docs/a.txt"), withDefaults(root), namesNothing)
+        val applied = PathIgnore.apply(listOf("docs/a/b.txt", "core/docs/a.txt"), withDefaults(root), handsUnknown, namesNothing)
         assertEquals(listOf(PathIgnore.Ignored("docs/a/b.txt", "docs/", default = true)), applied.ignored)
         assertEquals(listOf("core/docs/a.txt"), applied.kept)
     }
 
     @Test
     fun `a readme under src is kept from a default as source-set`(@TempDir root: File) {
-        val applied = PathIgnore.apply(listOf("src/test/resources/README.txt"), withDefaults(root), namesNothing)
+        val applied = PathIgnore.apply(listOf("src/test/resources/README.txt"), withDefaults(root), handsUnknown, namesNothing)
         assertEquals(
             PathIgnore.Kept("src/test/resources/README.txt", "**/README*", Protection.SOURCE_SET, default = true),
             applied.notIgnored.single(),
@@ -286,14 +289,14 @@ class PathIgnoreTest {
     ) {
         val noMap = File(root, "no-map")
         val byDefault = PathIgnore.gated(
-            PathIgnore.apply(listOf("docs/x.md"), withDefaults(root), namesNothing),
+            PathIgnore.apply(listOf("docs/x.md"), withDefaults(root), handsUnknown, namesNothing),
             { PathIgnore.recordsEveryJvm(noMap) }, noInputs,
         )
         assertEquals(listOf("docs/x.md"), byDefault.kept)
         assertEquals(PathIgnore.Kept("docs/x.md", "docs/", Protection.NO_READ_EVIDENCE, default = true), byDefault.notIgnored.single())
 
         val declared = PathIgnore.gated(
-            PathIgnore.apply(listOf("docs/x.md"), withDefaults(root, "docs/**"), namesNothing),
+            PathIgnore.apply(listOf("docs/x.md"), withDefaults(root, "docs/**"), handsUnknown, namesNothing),
             { PathIgnore.recordsEveryJvm(noMap) }, noInputs,
         )
         assertEquals(emptyList(), declared.kept)
@@ -302,14 +305,14 @@ class PathIgnoreTest {
 
     @Test
     fun `a default-matched path stays left out when the map recorded every test JVM's reads`(@TempDir root: File) {
-        val applied = PathIgnore.gated(PathIgnore.apply(listOf("docs/x.md"), withDefaults(root), namesNothing), everyJvmRecorded, noInputs)
+        val applied = PathIgnore.gated(PathIgnore.apply(listOf("docs/x.md"), withDefaults(root), handsUnknown, namesNothing), everyJvmRecorded, noInputs)
         assertEquals(listOf(PathIgnore.Ignored("docs/x.md", "docs/", default = true)), applied.ignored)
     }
 
     @Test
     fun `a default-matched path stays when some test JVM's reads went unrecorded, whatever another JVM read`(@TempDir root: File) {
         // A read in a recorded JVM opens no window in an unrecorded one, so it cannot leave a default standing.
-        val applied = PathIgnore.gated(PathIgnore.apply(listOf("docs/x.md"), withDefaults(root), namesNothing), { false }, noInputs)
+        val applied = PathIgnore.gated(PathIgnore.apply(listOf("docs/x.md"), withDefaults(root), handsUnknown, namesNothing), { false }, noInputs)
         assertEquals(emptyList(), applied.ignored)
         assertEquals(PathIgnore.Kept("docs/x.md", "docs/", Protection.NO_READ_EVIDENCE, default = true), applied.notIgnored.single())
     }
@@ -317,7 +320,7 @@ class PathIgnoreTest {
     @Test
     fun `a test task input of its own under the root keeps every default-matched path`(@TempDir root: File) {
         val applied = PathIgnore.gated(
-            PathIgnore.apply(listOf("docs/x.md", "README.md", "notes/a.txt"), withDefaults(root, "notes/**"), namesNothing),
+            PathIgnore.apply(listOf("docs/x.md", "README.md", "notes/a.txt"), withDefaults(root, "notes/**"), handsUnknown, namesNothing),
             everyJvmRecorded, { listOf("docs/x.md") },
         )
         assertEquals(listOf(PathIgnore.Ignored("notes/a.txt", "notes/**")), applied.ignored)
@@ -327,7 +330,7 @@ class PathIgnoreTest {
 
     @Test
     fun `no default left a path out, so neither the map nor the task's inputs are asked`(@TempDir root: File) {
-        val applied = PathIgnore.apply(listOf("notes/a.txt"), withDefaults(root, "notes/**"), namesNothing)
+        val applied = PathIgnore.apply(listOf("notes/a.txt"), withDefaults(root, "notes/**"), handsUnknown, namesNothing)
         assertTrue(applied === PathIgnore.gated(applied, { error("map asked") }, { error("inputs asked") }))
     }
 
@@ -414,6 +417,18 @@ class PathIgnoreTest {
     }
 
     @Test
+    fun `a handed value the file system refuses as a path hands over no nested build, a glob still does`(@TempDir root: File) {
+        file(root, "forge/settings.gradle")
+        val paths = listOf("forge/app/shared.yaml")
+        // Windows refuses a colon past the drive letter (`-XX:+UseG1GC`, `https://...`), as every
+        // file system refuses a NUL character: such a value names no directory a test reads.
+        val refused = File(root, "-XX:+UseG1GC\u0000")
+        assertEquals(paths, PathIgnore.apply(paths, nested(root), { listOf(refused) }, namesNothing).ignored.map { it.path })
+        val glob = PathIgnore.apply(paths, nested(root), { listOf(refused, File(root, "forge/*\u0000")) }, namesNothing)
+        assertEquals(Protection.HANDED_TO_TESTS, glob.notIgnored.single().protection)
+    }
+
+    @Test
     fun `on Maven a directory with a pom of no reactor module is another build, unless it lies under src`(@TempDir root: File) {
         file(root, "examples/pom.xml")
         file(root, "lib/pom.xml")
@@ -437,7 +452,7 @@ class PathIgnoreTest {
     @Test
     fun `asciidoc and release notes are defaults`(@TempDir root: File) {
         val paths = listOf("guide/x.adoc", "RELEASE_NOTES.txt", "RELEASE-NOTES.md", "sub/RELEASE_NOTES")
-        assertEquals(paths.sorted(), PathIgnore.apply(paths, withDefaults(root), namesNothing).ignored.map { it.path })
+        assertEquals(paths.sorted(), PathIgnore.apply(paths, withDefaults(root), handsUnknown, namesNothing).ignored.map { it.path })
     }
 
     @Test
@@ -449,11 +464,11 @@ class PathIgnoreTest {
         )
         val left = listOf("doc/src/en/guide/x.adoc", "mongo/docs/src/docs/asciidoc/x.adoc", "src/docs/x.md")
         val kept = listOf("doc/src/test/resources/x.md", "app/src/foo/x.md", "doc/src/en/notes.txt", "doc/src/x.md", "doc/src/en/README.txt")
-        val applied = PathIgnore.apply(left + kept, declaration, namesNothing)
+        val applied = PathIgnore.apply(left + kept, declaration, handsUnknown, namesNothing)
         assertEquals(left.sorted(), applied.ignored.map { it.path })
         assertTrue(kept.all { it in applied.kept })
         val maven = PathIgnore.Declaration(emptyList(), root, emptyList(), emptyList(), emptySet(), PathIgnore.DEFAULTS, maven = true, moduleDirs = listOf(""))
-        assertEquals(listOf("src/changes/x.md"), PathIgnore.apply(listOf("src/changes/x.md"), maven, namesNothing).kept)
+        assertEquals(listOf("src/changes/x.md"), PathIgnore.apply(listOf("src/changes/x.md"), maven, handsUnknown, namesNothing).kept)
     }
 
     @Test

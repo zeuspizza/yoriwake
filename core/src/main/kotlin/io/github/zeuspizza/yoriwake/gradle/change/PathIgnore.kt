@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.gradle.change
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.select.MapReader
 import io.github.zeuspizza.yoriwake.agent.select.Selector
+import io.github.zeuspizza.yoriwake.gradle.facts.pathOf
 import java.io.File
 
 /**
@@ -57,7 +58,7 @@ internal object PathIgnore {
 
         /**
          * A compiled class of the task holds the path or its file name; for a path inside another
-         * build, the nested build's directory or its name.
+         * build, the nested build's directory, its name, or a directory above it below the root.
          */
         NAMED_IN_CLASSES("named-in-classes"),
 
@@ -219,13 +220,6 @@ internal object PathIgnore {
     fun apply(
         paths: List<String>,
         declaration: Declaration?,
-        namedInClasses: (Collection<String>) -> Set<String>?,
-    ): Applied = apply(paths, declaration, { null }, namedInClasses)
-
-    /** As [apply], with [handed] the paths the test task hands its test JVM. */
-    fun apply(
-        paths: List<String>,
-        declaration: Declaration?,
         handed: () -> Collection<File>?,
         namedInClasses: (Collection<String>) -> Set<String>?,
     ): Applied {
@@ -354,7 +348,7 @@ internal object PathIgnore {
         val root = rootDir.absoluteFile.toPath().normalize()
         val dir = root.resolve(nestedRoot).normalize()
         return handed.any { file ->
-            val path = runCatching { file.absoluteFile.toPath().normalize() }.getOrNull() ?: return true
+            val path = pathOf(file) ?: return@any false
             path.startsWith(dir) || (dir.startsWith(path) && path.startsWith(root) && path != root)
         }
     }

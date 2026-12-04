@@ -141,21 +141,27 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
 - the map is missing, empty, unfinished, or from a different format version;
 - the map's age cannot be established (no capture stamp, or one that cannot be related to the
   base);
-- a changed path coverage cannot see: a build script, a settings file, a version catalog, a
+- a changed build file whose edit changes what the test task runs its tests with, or that the map
+  cannot compare (`build-edit-inputs-changed`, `build-edit-task-actions`,
+  `build-edit-dependency-outputs`, `build-edit-inputs-unrecorded`); one that leaves it as recorded
+  is no change, see [Build file edits](#build-file-edits);
+- a changed path coverage cannot see: a build script that section does not judge, a
   resource, or any other file, a README or a CI workflow included. Nothing named in the code is
   needed: a test or the build can find a file by a pattern, by walking a directory, or through
   another file that lists it. That includes a file your tests or your build write into the source
   tree outside `build/`, such as a `derby.log`: untracked and ignored files count. The run names
   each such file; see [Files written into the source tree](#files-written-into-the-source-tree).
-  Four kinds of file are no change: an IDE's state (anything under an `.idea`, `.vscode` or
+  Five kinds of file are no change: an IDE's state (anything under an `.idea`, `.vscode` or
   `.fleet` directory at any depth, and `*.iml` files); a file the build's `notReadByTests` lists
   (see [Properties and tasks](#properties-and-tasks)); a path the build's `pathIgnore` declares, or
   one of its [defaults](#the-defaults) matches (README, Markdown, AsciiDoc and release-notes files, `docs/`,
   `.github/` and another build this one does not include), unless kept (see [Paths no test reads](#paths-no-test-reads)); and a Java or Kotlin source of a module that is not
   on the task's runtime classpath, which no compiled class of the task names, or that module's build
   script or other file under `src/` when nothing carries it to a test (see [How it
-  works](#how-it-works)). The console counts the first two and names each of the third, and each
-  build script or other file of the fourth;
+  works](#how-it-works)); and a Java or Kotlin source of another module on the task's runtime
+  classpath compiled to classes no entry of that classpath carries, such as the module's test
+  classes, which no class, resource or path the task hands its tests names. The console counts the first two and names each
+  of the third, each build script or other file of the fourth, and each source of the fifth;
 - a changed path a `dependsOn` entry matches, for that entry's task (`declared-path-changed`); see
   [Properties and tasks](#properties-and-tasks);
 - a changed class the map has never recorded (`no-coverage-for-changed`), because uncovered and
@@ -1740,7 +1746,8 @@ What it does not show:
 A changed build file is judged by what it does to the test task. Every capture records what the
 test task runs its tests with apart from its classpath and its test classes: on Gradle, the Gradle
 version, the task's input properties, its working directory, `failFast`, include and exclude
-patterns and test framework, its JVM arguments other than system properties, the files it declares
+patterns, test framework, `forkEvery` and `maxParallelForks` (as the build sets them, before an
+isolated capture raises them), its JVM arguments and system properties, the files it declares
 as inputs, its environment where it differs from the daemon's, and what the tasks it depends on
 write off its classpath; on Maven, the Maven and Surefire or Failsafe versions, the execution's
 configuration as the POM sets it, its plugin dependencies, the properties Surefire reads by name,
@@ -1749,14 +1756,18 @@ lifecycle: its version, plugin dependencies and configuration (JaCoCo's left out
 resolved against the properties set before any plugin ran. A value that differs on every build, such as
 `${maven.build.timestamp}` in a jar manifest, makes every POM edit run the tests of the executions
 after it.
-Values are kept as digests salted per map. System properties, the JDK and the listed variables are
-the [environment fingerprint](#the-environment-fingerprint)'s. Left out, as yoriwake's
-own: its properties and agent, JaCoCo's agent options, a selecting run's relaxed empty-run checks,
-and `forkEvery` and `maxParallelForks`, which an isolated capture sets.
+The versions are kept as they are, every other value as a digest salted per map. System properties
+are in this record as well as the [environment fingerprint](#the-environment-fingerprint), those
+`systemPropertyIgnore` leaves out included: a build edit that changes one gives
+`build-edit-inputs-changed`. The JDK and the listed variables are the fingerprint's alone. Left
+out, as yoriwake's own: its properties and agent, JaCoCo's agent options, a selecting run's
+relaxed empty-run checks, and `forkEvery` and `maxParallelForks`, which an isolated capture sets.
 
-A selecting run whose changed paths include a module's own build script, the root's settings
-script, `gradle.properties` or version catalog under `gradle/`, or a reactor POM compares that
-record with its own, flag or not. When they match, those files leave the change set and the
+A selecting run whose changed paths include the tested module's build script or the root
+project's, the root's settings script, `gradle.properties` or version catalog under `gradle/`, or,
+on Maven, the tested module's POM or one of its parent POMs, compares that record with its own,
+flag or not. Another module's build script or POM is not judged this way, and changed on its own
+not by its text either: its plugins can act on the whole build. When they match, those files leave the change set and the
 classpath and the class bytes decide what runs, as for an accepted
 [dependency bump](#dependency-bumps): a library new to the classpath still runs every test, moved
 libraries run the tests that reached them, and changed classes run the tests that loaded them.
@@ -1774,7 +1785,8 @@ Otherwise every test runs, naming why:
   (`build-edit-dependency-outputs`).
 - The map records no such record, or some test JVM's file reads were not recorded
   (`build-edit-inputs-unrecorded`), as a map recorded before this release; the next capture
-  records them. With `narrowDependencies`, such a map judges a bump by its text instead.
+  records them. With `narrowDependencies`, a map with no such record judges a bump by its text
+  instead; unrecorded file reads force all the same.
 
 The wrapper, `buildSrc`, an included build's files and anything under `.mvn` stay paths coverage
 cannot see (`unmappable-paths`): their code runs in the build itself.
@@ -1784,7 +1796,8 @@ cannot see (`unmappable-paths`): their code runs in the build itself.
 With `narrowDependencies = true` in the extension (or `-Pyoriwake.narrowDependencies` for one
 invocation), a selecting run whose map holds no record of the test task's inputs (see
 [Build file edits](#build-file-edits)) judges a build file by its text instead: it runs the tests
-whose JVM reached a jar the bump moved. Off by default.
+whose JVM reached a jar the bump moved. Another module's build script or POM is judged so only
+when it changed beside a file that section judges by effect. Off by default.
 
 A changed build file is accepted when every line it changes is one of these, identical to the line
 it replaces but for one version literal:
@@ -2479,7 +2492,7 @@ Every property is a Gradle project property: `-P<name>` on the command line or i
 | `yoriwake.trustedMaps=<file>` | Narrow only from a map whose digest the file lists. See [Who can write the map you restore](#who-can-write-the-map-you-restore). |
 | `yoriwake.disabled` | Leave the build entirely alone: nothing scoped, injected, captured or selected. |
 | `yoriwake.narrowPlainRunners` | Let a selecting run of a plain JUnit 4 task leave out whole test classes. Overrides the build's `narrowPlainRunners`; `=false` turns it off. See [Narrowing plain JUnit 4 by class](#narrowing-plain-junit-4-by-class). |
-| `yoriwake.narrowDependencies` | Let a selecting run narrow a commit that only bumps library versions. Overrides the build's `narrowDependencies`; `=false` turns it off. See [Dependency bumps](#dependency-bumps). |
+| `yoriwake.narrowDependencies` | Judge a changed build file by its text when the map records no test inputs. Overrides the build's `narrowDependencies`; `=false` turns it off. See [Dependency bumps](#dependency-bumps). |
 | `yoriwake.narrowLineOnlyChanges` | Let a selecting run narrow an edit that changes only comments, blank lines or line breaks. Overrides the build's `narrowLineOnlyChanges`; `=false` turns it off. See [Line-only changes](#line-only-changes). |
 | `yoriwake.isolatedCapture` | Record the map with a fresh test JVM per test class. Slower to record, narrower to select; a selecting run is unchanged. See [Recording each test class in its own JVM](#recording-each-test-class-in-its-own-jvm). |
 | `yoriwake.isolatedCaptureForks=<N>` | With `yoriwake.isolatedCapture`: run up to `<N>` test JVMs at a time, or the machine's processors for `cores`, while recording in isolation; never fewer than the build's own. Off by default, and does nothing without `isolatedCapture`. See [Recording each test class in its own JVM](#recording-each-test-class-in-its-own-jvm). |
@@ -2519,7 +2532,7 @@ The extension, `yoriwake { }` in the build script of each project that applies t
 | `largeChangeThreshold` | `Int` | `5000` | Above this many changed paths, run every test without analysing the change. |
 | `narrowPlainRunners` | `Boolean` | `false` | Let a selecting run of a plain JUnit 4 task (`useJUnit()`) leave out whole test classes. |
 | `recordSequentially` | `Boolean` | `false` | Record in-JVM parallel suites one test at a time, so they can be selected on. |
-| `narrowDependencies` | `Boolean` | `false` | Let a selecting run narrow a commit that only bumps library versions. See [Dependency bumps](#dependency-bumps). |
+| `narrowDependencies` | `Boolean` | `false` | Judge a changed build file by its text when the map records no test inputs. See [Dependency bumps](#dependency-bumps). |
 | `narrowLineOnlyChanges` | `Boolean` | `false` | Let a selecting run narrow an edit that changes only line information. See [Line-only changes](#line-only-changes). |
 
 For example:
@@ -2712,6 +2725,23 @@ format versioning.
 - **What runs changes without a new flag (Maven):** a change to README or Markdown files, `docs/`
   or `.github/` alone runs nothing extra, as on Gradle since 0.6.0; see [The
   defaults](#the-defaults).
+
+### From 0.7.0 to 0.8.0
+
+- **Your map is left alone.** The format stays at 7. The next capture adds the record of what the
+  test task runs its tests with (`test-inputs.tsv`, `test-inputs-blocks.tsv`) and, on Maven, the
+  loaded-class union.
+- **A trusted-map list names no 0.8.0 map:** the files the digest covers changed (`test-inputs.tsv`,
+  `test-inputs-blocks.tsv` and `class-digests-unordered` were added), so each pull request runs
+  everything as `map-untrusted` until the default branch has re-recorded its map on 0.8.0 and
+  written a new list.
+- **A changed build file is judged by its effect only after the first 0.8.0 capture:** until then it
+  runs every test (`build-edit-inputs-unrecorded`), or with `narrowDependencies` is judged by its
+  text. With `narrowDependencies`, a bump in another module's build script or POM alone is no
+  longer judged by its text: it runs every test. See [Build file edits](#build-file-edits).
+- **Maven records the loaded-class union by default:** `-Dyoriwake.internal.loaded` takes only
+  `true` or `false` (`=false` opts out); any other value, `=1` included, fails the build.
+- **A hand-written CI recipe:** set `YORIWAKE_VERSION` to `0.8.0`, one ordinary cache miss.
 
 ## Prior art
 

@@ -67,45 +67,20 @@ internal object TestInputs {
 
     /** Writes [view]'s record for the decode to fold in, creating the map's salt if it has none. */
     fun writePending(mapDir: File, view: View, rules: EnvironmentFingerprint.Rules) {
-        val components = compute(view, EnvironmentFingerprint.saltOf(mapDir), rules)
-        writeAtomically(File(mapDir, PENDING_FILE), components.entries.joinToString("") { Tsv.join(it.key, it.value) + "\n" })
+        records.writePending(mapDir, compute(view, EnvironmentFingerprint.saltOf(mapDir), rules))
     }
 
     /** The pending record, or null when there is none or it cannot be read whole. */
-    fun readPending(mapDir: File): Map<String, String>? = runCatching {
-        val text = File(mapDir, PENDING_FILE).takeIf(File::isFile)?.readText() ?: return null
-        if (!text.endsWith("\n")) return null
-        val components = sortedMapOf<String, String>()
-        text.trimEnd('\n').split('\n').forEach { line ->
-            val parts = Tsv.split(line)
-            if (parts.size != 2 || parts[0].isEmpty()) return null
-            components[parts[0]] = parts[1]
-        }
-        components.takeIf { it.isNotEmpty() }
-    }.getOrNull()
+    fun readPending(mapDir: File): Map<String, String>? = records.readPending(mapDir)
 
     /**
      * Rewrites the map's two tables: the rows of the [retained] JVMs and the records they name, and
      * a row per JVM of this capture for [pending]. With no [pending], this capture's JVMs get no row,
-     * and a build file's edit forces until the next capture records one.
+     * and until the next capture records one a build file's edit forces, or with `narrowDependencies`
+     * is judged by its text.
      */
-    fun write(mapDir: File, retained: Collection<String>, decodedJvms: List<String>, pending: Map<String, String>?) {
-        val keep = retained.toHashSet()
-        val rows = EnvironmentFingerprint.readTable(File(mapDir, FILE), 2).orEmpty().filter { it[0] in keep }
-        val blocks = readBlocks(mapDir).orEmpty()
-        val kept = rows.map { it[1] }.toHashSet()
-        val table = blocks.filterKeys { it in kept }.toMutableMap()
-        val newRows = rows.map { Tsv.join(it[0], it[1]) }.toMutableList()
-        if (pending != null) {
-            val id = EnvironmentFingerprint.idOf(pending)
-            table[id] = pending
-            decodedJvms.forEach { newRows += Tsv.join(it, id) }
-        }
-        writeAtomically(File(mapDir, BLOCKS_FILE), table.entries.sortedBy { it.key }.joinToString("") { (id, components) ->
-            components.entries.sortedBy { it.key }.joinToString("") { Tsv.join(id, it.key, it.value) + "\n" }
-        })
-        writeAtomically(File(mapDir, FILE), newRows.distinct().sorted().joinToString("") { "$it\n" })
-    }
+    fun write(mapDir: File, retained: Collection<String>, decodedJvms: List<String>, pending: Map<String, String>?) =
+        records.write(mapDir, retained, decodedJvms, pending)
 
     /**
      * Compares [view] with the record of every JVM of the map that ran a test. A JVM without one, a
@@ -116,9 +91,9 @@ internal object TestInputs {
             ?: return Verdict.Unrecorded("the map's test positions could not be read")
         if (jvms.isEmpty()) return Verdict.Matches
         val salt = EnvironmentFingerprint.readSalt(mapDir) ?: return Verdict.Unrecorded(UNRECORDED)
-        val rows = EnvironmentFingerprint.readTable(File(mapDir, FILE), 2)?.associate { it[0] to it[1] }
+        val rows = records.readRows(mapDir)
             ?: return Verdict.Unrecorded(UNRECORDED)
-        val blocks = readBlocks(mapDir) ?: return Verdict.Unrecorded(UNRECORDED)
+        val blocks = records.readBlocks(mapDir) ?: return Verdict.Unrecorded(UNRECORDED)
         val ids = jvms.map { rows[it] ?: return Verdict.Unrecorded(UNRECORDED) }.toSortedSet()
         val current = compute(view, salt, rules)
         for (id in ids) {
@@ -136,7 +111,8 @@ internal object TestInputs {
      * [pending] with each file beneath [rootDir] a test JVM read ([resourceTouches], the decode's
      * rows) that git does not track and none of [classpath] holds, by its content, digested with the
      * map's salt: an archive's entry stands for the archive. yoriwake's own state, under `.gradle`
-     * and `.yoriwake`, is left out. When git cannot tell, a marker makes every later check unrecorded.
+     * and `.yoriwake`, is left out. When git cannot tell, or [rootDir] or [classpath] is unknown, a
+     * marker makes [builtReads] null, so a later acceptance by effect is forced; [check] ignores it.
      */
     fun withBuiltReads(
         mapDir: File,
@@ -170,8 +146,8 @@ internal object TestInputs {
      */
     fun builtReads(mapDir: File, rootDir: File): Map<String, Boolean>? {
         val jvms = runCatching { EnvironmentFingerprint.jvmsWithPositions(mapDir) }.getOrNull() ?: return null
-        val rows = EnvironmentFingerprint.readTable(File(mapDir, FILE), 2)?.associate { it[0] to it[1] } ?: return null
-        val blocks = readBlocks(mapDir) ?: return null
+        val rows = records.readRows(mapDir) ?: return null
+        val blocks = records.readBlocks(mapDir) ?: return null
         val salt = EnvironmentFingerprint.readSalt(mapDir) ?: return null
         val recorded = mutableMapOf<String, MutableSet<String>>()
         for (id in jvms.map { rows[it] ?: return null }.toSet()) {
@@ -203,7 +179,5 @@ internal object TestInputs {
         "the map records no test inputs for its test JVMs; a map recorded before they were recorded looks like this, " +
             "and the next capture records them"
 
-    private fun readBlocks(mapDir: File): Map<String, Map<String, String>>? =
-        EnvironmentFingerprint.readTable(File(mapDir, BLOCKS_FILE), 3)?.groupBy({ it[0] }, { it[1] to it[2] })
-            ?.mapValues { (_, components) -> components.toMap() }
+    private val records = JvmRecords(PENDING_FILE, FILE, BLOCKS_FILE, naturalOrder())
 }

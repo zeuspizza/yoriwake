@@ -123,7 +123,7 @@ python3 scripts/prove_guards.py --mode fast             # the cheap suites
 python3 scripts/prove_guards.py --changed origin/main   # every guard your change can affect
 python3 scripts/prove_guards.py --guard "<label>"       # one guard
 python3 scripts/prove_guards.py --mode full --shard 3/8 # CI's shard 3 of 8 of every guard, to reproduce it
-python3 scripts/prove_guards.py                         # every guard; the gate for plugin/ and agent/
+python3 scripts/prove_guards.py                         # every guard; what runs daily on main and in each release check
 python3 scripts/test_prove_guards.py                    # the harness's own tests, every anchor included
 python3 scripts/test_guard_costs.py                     # the shard cost table's derivation and report
 ```
@@ -135,12 +135,13 @@ guards run in four worktrees under `sandbox/prove-guards/` and never write your 
 `--jobs 1` they mutate your tree in place, so do not edit while one runs.
 
 On a pull request, CI runs fast mode and the guards the change can affect. A change that leaves
-the guard harness alone (an edit only to the guards' entries in `scripts/prove_guards.py` or to
-`scripts/guard_costs.json` does) and either changes `plugin/src/main`, `core/src/main`, `agent/src/main` or
-`maven/src/main`, or reaches no suite the `verify` workflow runs (`bench/`, the guard harness's
+the guard machinery alone (`GUARD_MACHINERY` in `.github/ci.py`: the harness, its cost and shard
+scripts, `guards.yml`, `bench/checkout.py` and `ci.py` itself; an edit only to the guards' entries
+in `scripts/prove_guards.py` or to `scripts/guard_costs.json` leaves it alone) and either changes
+`plugin/src/main`, `core/src/main`, `agent/src/main` or `maven/src/main`, or reaches no suite the `verify` workflow runs (`bench/`, the guard harness's
 tests, workflows other than `verify` and `guards`), runs only the guards it can affect, on as few
 shards as their projected cost needs, and the benchmark's tests; one to those sources and the guard
-harness runs every guard. Every guard also runs each day on `main` when it moved since the last
+machinery runs every guard. Every guard also runs each day on `main` when it moved since the last
 green run of every guard (a red one names the commits since), and on dispatch in each release check.
 Otherwise each of these runs in 8 shards of its
 selected guards, balanced by the costs CI measured (`--shard I/8`, with the same `--mode` and `--changed` as the job, reproduces one), and a

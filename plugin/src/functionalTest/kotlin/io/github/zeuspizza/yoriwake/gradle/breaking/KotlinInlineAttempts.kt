@@ -97,7 +97,8 @@ class KotlinInlineAttempts : BreakAttempt() {
     // are vouched for with the Kotlin refusal waived. A `sequence {}` lambda in an inline function
     // that calls a `crossinline` parameter compiles to a template class no test loads, since every
     // caller gets its own copy, and kotlinc writes `DebugMetadata` on it. The lambda's body changes; the test that runs the caller's copy
-    // must still run.
+    // must still run. Kotlin's incremental compilation is off: it leaves the caller's copy of the
+    // lambda with the old body, so the change would fail no test.
     @Test
     fun `an inline function's sequence lambda no test loads selects the caller its copy is in`(@TempDir dir: File) {
         val kept = source(
@@ -116,7 +117,7 @@ class KotlinInlineAttempts : BreakAttempt() {
         val limitTest = kotlinTest("A3LimitTest", "@Test fun limit() { assertEquals(1, limitOf(1)) }")
         val result = attempt(
             dir, "dev.demokt.A1CounterTest", Aim.Row("reaches-change"),
-            listOf(kept, counter, target, limitTest, alpha, alphaTest),
+            listOf(kept, counter, target, limitTest, alpha, alphaTest, "gradle.properties" to "kotlin.incremental=false\n"),
             buildScript = forkedKotlinBuild,
         ) {
             val file = File(it, kept.first)
@@ -390,8 +391,8 @@ class KotlinInlineAttempts : BreakAttempt() {
 
     // Track: code reading. Boundary: the SMAP names the class that holds the inlined body, and the
     // scan matches it against the changed file's prefixes. `@file:JvmName` gives the file's functions
-    // a class named after neither, so the scan finds no caller: the caller, recompiled with the new
-    // body, is held by the bytes comparison instead, which this attempt keeps watching.
+    // a class named after neither the file nor its classes; the change set names the classes the
+    // file compiled to, the facade among them, so the scan still finds the caller.
     @Test
     fun `an inline function in a file renamed by JvmName selects the test it was copied into`(@TempDir dir: File) {
         val renamed = source(
@@ -412,6 +413,6 @@ class KotlinInlineAttempts : BreakAttempt() {
             buildScript = forkedKotlinBuild,
         ) { changeAboveZero(it) }
 
-        assertOutcome(Outcome.OFF_TARGET, result)
+        assertOutcome(Outcome.HELD_BY_RULE, result)
     }
 }
