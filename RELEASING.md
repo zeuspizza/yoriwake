@@ -38,8 +38,8 @@ published version cannot be taken back, so no `v*` tag exists until every gate b
 - **Minor.** A commit of `main` with every change for the release merged. Before it, a pull request
   moves the functional suite's 9.x version to Gradle's newest release, with the cells of
   `.github/workflows/matrix.yml` and the reference's [supported matrix](docs/reference.md#supported-matrix).
-  Step 7b's dispatched `matrix.yml` run proves the gate commit; no workflow runs on a
-  schedule.
+  Step 7b's dispatched `matrix.yml` run proves the gate commit; `matrix.yml` runs on no
+  schedule (only `guards.yml` does, every guard daily on `main`).
 - **Patch.** A commit on `release/<major>.<minor>`, which is pushed with each patch's tag. Step 7b
   is its matrix run, as for a minor. If the
   branch exists neither locally nor on `origin`, create it from the line's latest tag

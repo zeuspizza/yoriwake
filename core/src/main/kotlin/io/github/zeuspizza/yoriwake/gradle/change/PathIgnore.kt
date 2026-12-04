@@ -58,7 +58,7 @@ internal object PathIgnore {
 
         /**
          * A compiled class of the task holds the path or its file name; for a path inside another
-         * build, the nested build's directory or its name.
+         * build, the nested build's directory, its name, or a directory above it below the root.
          */
         NAMED_IN_CLASSES("named-in-classes"),
 

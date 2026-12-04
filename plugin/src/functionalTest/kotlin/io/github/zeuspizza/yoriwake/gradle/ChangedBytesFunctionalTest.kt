@@ -39,6 +39,10 @@ class ChangedBytesFunctionalTest : FunctionalTestSupport() {
         }
     """.trimIndent()
 
+    private val asmVersion = requireNotNull(System.getProperty("yoriwake.asmVersion")) {
+        "the build did not pass yoriwake.asmVersion; run this through Gradle"
+    }
+
     /**
      * Stands in for the AspectJ weaver, which writes its synthetic accessors in a different order on
      * each build: with `-Pshuffle=<Class>`, compileJava swaps that class's two synthetic methods,
@@ -47,7 +51,8 @@ class ChangedBytesFunctionalTest : FunctionalTestSupport() {
     private val shufflingBuild = """
         buildscript {
             repositories { mavenCentral() }
-            dependencies { classpath("org.ow2.asm:asm-tree:9.7.1") }
+            // The plugin's own ASM, so the fixture reads class files from every JDK the plugin supports.
+            dependencies { classpath("org.ow2.asm:asm-tree:$asmVersion") }
         }
     """.trimIndent() + "\n" + minimalBuild + "\n" + """
         tasks.compileJava {

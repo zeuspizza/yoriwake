@@ -13,6 +13,7 @@ collected by pytest and pass however many checks failed.
 import os
 import sys
 import tempfile
+import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -95,12 +96,29 @@ def case_a_missing_project_file_is_reported_not_treated_as_empty():
     return problems
 
 
+def case_spring_boot_builds_without_its_buildsrc_tests():
+    """spring-boot's buildSrc makes its jar depend on `check`, so every build of a fresh checkout runs
+    buildSrc's tests, and their TestKit builds resolve from Maven Central in a Gradle home of their
+    own that no mirror reaches. Where Central refuses the machine, the build fails before any of the
+    project's own code compiles. Both project files share that checkout."""
+    problems = 0
+    for name in ("spring-boot", "spring-boot-webmvc-test"):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "projects", f"{name}.toml")
+        with open(path, "rb") as handle:
+            produced = project_flags.guest_flags(tomllib.load(handle))
+        pairs = list(zip(produced, produced[1:]))
+        if ("-x", ":buildSrc:test") not in pairs:
+            problems += fail(f"{name} runs buildSrc's tests on every build: {produced}")
+    return problems
+
+
 CASES = (
     case_flags_are_passed_through_in_order,
     case_a_project_with_nothing_to_add_yields_nothing,
     case_daemon_jvmargs_becomes_a_gradle_property,
     case_a_missing_daemon_jdk_stops_rather_than_replaying_on_the_wrong_one,
     case_a_missing_project_file_is_reported_not_treated_as_empty,
+    case_spring_boot_builds_without_its_buildsrc_tests,
 )
 
 
