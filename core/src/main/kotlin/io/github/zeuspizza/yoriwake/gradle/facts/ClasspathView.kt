@@ -140,6 +140,8 @@ internal fun handedPathTokens(values: Collection<String>, workingDir: File): Set
             if (':' in value) pieces += value.substringAfter(':')
             if ('=' in value) pieces += value.substringAfter('=')
         }
+        // A file URL names its directory only once decoded: on Windows no token of it is a path.
+        pieces.filter { it.startsWith("file:") }.forEach { url -> runCatching { File(java.net.URI(url)) }.getOrNull()?.let { tokens += it } }
         pieces.flatMap { piece ->
             piece.split(File.pathSeparatorChar, '=', ',') + piece.split(File.pathSeparatorChar, '=', ',', ' ', '\t', '\n')
         }.map { it.trim().trim('"', '\'') }.filter { it.isNotEmpty() }.forEach { token ->

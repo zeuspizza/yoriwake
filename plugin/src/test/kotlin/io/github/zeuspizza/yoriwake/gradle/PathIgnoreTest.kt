@@ -421,7 +421,7 @@ class PathIgnoreTest {
         // file system refuses a NUL character: such a value names no directory a test reads.
         val refused = File(root, "-XX:+UseG1GC\u0000")
         assertEquals(paths, PathIgnore.apply(paths, nested(root), { listOf(refused) }, namesNothing).ignored.map { it.path })
-        val glob = PathIgnore.apply(paths, nested(root), { listOf(File(root, "forge/*\u0000")) }, namesNothing)
+        val glob = PathIgnore.apply(paths, nested(root), { listOf(refused, File(root, "forge/*\u0000")) }, namesNothing)
         assertEquals(Protection.HANDED_TO_TESTS, glob.notIgnored.single().protection)
     }
 

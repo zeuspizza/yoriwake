@@ -7,6 +7,7 @@ import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 
 /**
@@ -165,6 +166,13 @@ class ClasspathFactsTest {
         assertEquals(setOf(":lib", ":lib:nested"), reaching(dir, handedPathTokens(values, app)).reachedModules())
         // A directory above a module, below the root, reaches every module under it.
         assertEquals(setOf(":lib", ":lib:nested"), reaching(dir, handedPathTokens(listOf("-Dlib=../lib"), app)).reachedModules())
+    }
+
+    @Test
+    fun `a file URL the task hands reaches the directory it names`(@TempDir dir: File) {
+        val forge = File(dir, "forge samples")
+
+        assertContains(handedPathTokens(listOf("-Dforge.url=${forge.toURI()}"), File(dir, "app")), forge.absoluteFile)
     }
 
     @Test
