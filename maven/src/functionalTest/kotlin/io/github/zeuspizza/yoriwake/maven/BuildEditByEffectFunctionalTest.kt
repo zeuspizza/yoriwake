@@ -9,7 +9,8 @@ import kotlin.test.assertEquals
 /**
  * A changed POM is judged by what it does to the Surefire execution: one that runs its tests as the
  * map recorded leaves the classpath and the class bytes to decide what runs; one whose Surefire
- * configuration or the properties it reads differ runs every test; `.mvn` keeps forcing.
+ * configuration or the properties it reads differ runs every test, and so does one to a plugin
+ * that runs before the tests or to Surefire's own plugin dependencies; `.mvn` keeps forcing.
  */
 class BuildEditByEffectFunctionalTest {
 
@@ -31,7 +32,7 @@ class BuildEditByEffectFunctionalTest {
     }
 
     /** The demo with [files], committed, and lib captured. */
-    private fun captured(dir: File, vararg files: Pair<String, String>): File =
+    private fun captured(dir: File, vararg files: Pair<String, String>, maven: String = this.maven): File =
         FunctionalMaven.copy(FunctionalMaven.demo, dir).also { project ->
             File(project, ".gitignore").writeText("target/\n")
             files.forEach { (path, text) -> write(project, path, text) }
@@ -41,7 +42,7 @@ class BuildEditByEffectFunctionalTest {
             FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
         }
 
-    private fun selecting(project: File): String =
+    private fun selecting(project: File, maven: String = this.maven): String =
         FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD").succeeded().output
 
     private fun notes(project: File): Map<String, String> =
@@ -83,6 +84,28 @@ class BuildEditByEffectFunctionalTest {
 
             assertEquals(all, ran(output), "$to: $output")
             assertEquals("build-edit-inputs-changed", notes(project)["refusal-kind"], "$to: $output")
+        }
+    }
+
+    @Test
+    fun `a POM edit to a plugin run before the tests or to Surefire's plugin dependencies runs every test`(@TempDir dir: File) {
+        val lib = "<artifactId>lib</artifactId>"
+        // lib has no resources: the classpath stays as recorded, only the plugin's configuration moves.
+        val resources = "$lib\n  <build><plugins><plugin><artifactId>maven-resources-plugin</artifactId>" +
+            "<configuration><escapeString>\\</escapeString></configuration></plugin></plugins></build>"
+        val launcher = "$lib\n  <build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><dependencies><dependency>" +
+            "<groupId>org.junit.platform</groupId><artifactId>junit-platform-launcher</artifactId><version>1.11.4</version>" +
+            "</dependency></dependencies></plugin></plugins></build>"
+        // Read by the resources mojo only through its own parameter's expression.
+        val skip = "$lib\n  <properties><maven.resources.skip>true</maven.resources.skip></properties>"
+        listOf(resources to maven, resources to FunctionalMaven.PRE_RELEASE, launcher to maven, skip to maven).forEachIndexed { index, (to, version) ->
+            val project = captured(File(dir, "case$index"), maven = version)
+            edit(project, "lib/pom.xml", lib, to)
+
+            val output = selecting(project, version)
+
+            assertEquals(all, ran(output), "$version $to: $output")
+            assertEquals("build-edit-inputs-changed", notes(project)["refusal-kind"], "$version $to: $output")
         }
     }
 

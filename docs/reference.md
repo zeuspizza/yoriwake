@@ -1743,7 +1743,10 @@ version, the task's input properties, its working directory, `failFast`, include
 patterns and test framework, its JVM arguments other than system properties, the files it declares
 as inputs, its environment where it differs from the daemon's, and what the tasks it depends on
 write off its classpath; on Maven, the Maven and Surefire or Failsafe versions, the execution's
-configuration as the POM sets it, the properties Surefire reads by name and the resolved `argLine`.
+configuration as the POM sets it, its plugin dependencies, the properties Surefire reads by name,
+the resolved `argLine`, and each plugin execution of the module that ran before it in the default
+lifecycle: its version, plugin dependencies and configuration (JaCoCo's left out), expressions
+resolved against the properties set before any plugin ran.
 Values are kept as digests salted per map. System properties, the JDK and the listed variables are
 the [environment fingerprint](#the-environment-fingerprint)'s. Left out, as yoriwake's
 own: its properties and agent, JaCoCo's agent options, a selecting run's relaxed empty-run checks,
