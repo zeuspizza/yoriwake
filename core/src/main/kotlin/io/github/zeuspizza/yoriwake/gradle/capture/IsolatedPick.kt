@@ -409,11 +409,11 @@ internal object IsolatedPick {
         val parallel = maxOf(1, minOf(isolatedForks, processors))
         val left = (ranking.scores.keys + ranking.isolated).count(runnable)
         val slot = previous?.slotSeconds
+        // What a picked class's own JVM took.
+        val own = { name: String -> ranking.isolatedSeconds[name] ?: previous?.classSeconds?.get(name) ?: estimate(name) }
         // What an isolated JVM takes beyond its own clock: what the previous isolated task took beyond
         // its classes' own JVM times and the time a test task takes outside its JVMs, shared out over
         // them; else as last measured under this budget.
-        // What a picked class's own JVM took.
-        val own = { name: String -> ranking.isolatedSeconds[name] ?: previous?.classSeconds?.get(name) ?: estimate(name) }
         val beyond = previous?.isolatedWallSeconds?.takeIf { carried.isNotEmpty() }?.let { took ->
             beyondOf(previous.classes.keys.map(own), took - overhead, parallel)
         } ?: previous?.beyondSeconds?.takeIf { sameBudget }

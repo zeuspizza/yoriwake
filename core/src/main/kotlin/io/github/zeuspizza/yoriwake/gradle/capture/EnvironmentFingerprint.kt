@@ -242,8 +242,7 @@ internal object EnvironmentFingerprint {
 
     /** Writes [view]'s fingerprint for the decode to fold in, creating the map's salt if it has none. */
     fun writePending(mapDir: File, view: View, rules: Rules) {
-        val components = compute(view, saltOf(mapDir), rules).components
-        writeAtomically(File(mapDir, PENDING_FILE), components.entries.joinToString("") { Tsv.join(it.key, it.value) + "\n" })
+        records.writePending(mapDir, compute(view, saltOf(mapDir), rules).components)
     }
 
     /** The map's salt, created when it has none. */
@@ -256,40 +255,15 @@ internal object EnvironmentFingerprint {
     }
 
     /** The pending fingerprint, or null when there is none or it cannot be read whole. */
-    fun readPending(mapDir: File): Map<String, String>? = runCatching {
-        val text = File(mapDir, PENDING_FILE).takeIf(File::isFile)?.readText() ?: return null
-        if (!text.endsWith("\n")) return null
-        val components = sortedMapOf<String, String>(ORDER)
-        text.trimEnd('\n').split('\n').forEach { line ->
-            val parts = Tsv.split(line)
-            if (parts.size != 2 || parts[0].isEmpty()) return null
-            components[parts[0]] = parts[1]
-        }
-        components.takeIf { it.isNotEmpty() }
-    }.getOrNull()
+    fun readPending(mapDir: File): Map<String, String>? = records.readPending(mapDir)
 
     /**
      * Rewrites the map's two tables: the rows of the [retained] JVMs and the blocks they name, and a
      * row per JVM of this capture for [pending]. With no [pending], this capture's JVMs get no row,
      * and the next selecting run runs everything.
      */
-    fun write(mapDir: File, retained: Collection<String>, decodedJvms: List<String>, pending: Map<String, String>?) {
-        val keep = retained.toHashSet()
-        val rows = readTable(File(mapDir, ENVIRONMENT_FILE), 2).orEmpty().filter { it[0] in keep }
-        val blocks = readBlocks(mapDir).orEmpty()
-        val kept = rows.map { it[1] }.toHashSet()
-        val table = blocks.filterKeys { it in kept }.toMutableMap()
-        val newRows = rows.map { Tsv.join(it[0], it[1]) }.toMutableList()
-        if (pending != null) {
-            val id = idOf(pending)
-            table[id] = pending
-            decodedJvms.forEach { newRows += Tsv.join(it, id) }
-        }
-        writeAtomically(File(mapDir, ENVIRONMENT_FINGERPRINTS_FILE), table.entries.sortedBy { it.key }.joinToString("") { (id, components) ->
-            components.inOrder().joinToString("") { Tsv.join(id, it.key, it.value) + "\n" }
-        })
-        writeAtomically(File(mapDir, ENVIRONMENT_FILE), newRows.distinct().sorted().joinToString("") { "$it\n" })
-    }
+    fun write(mapDir: File, retained: Collection<String>, decodedJvms: List<String>, pending: Map<String, String>?) =
+        records.write(mapDir, retained, decodedJvms, pending)
 
     private const val UNRECORDED =
         "the map holds no readable environment fingerprint for its test JVMs; a map recorded before " +
@@ -305,6 +279,9 @@ internal object EnvironmentFingerprint {
             else -> 4
         }
     }.thenBy { it }
+
+    /** Declared after [ORDER], which it holds. */
+    private val records = JvmRecords(PENDING_FILE, ENVIRONMENT_FILE, ENVIRONMENT_FINGERPRINTS_FILE, ORDER)
 
     /**
      * A system property `systemPropertyIgnore` can leave out. Not a marker for an argument file that
@@ -402,14 +379,10 @@ internal object EnvironmentFingerprint {
         }
     }.getOrNull()
 
-    private fun readBlocks(mapDir: File): Map<String, Map<String, String>>? =
-        readTable(File(mapDir, ENVIRONMENT_FINGERPRINTS_FILE), 3)?.groupBy({ it[0] }, { it[1] to it[2] })
-            ?.mapValues { (_, components) -> components.toMap() }
-
     /** The distinct fingerprints of [jvms], or null when any has none or a table cannot be read. */
     private fun readRecorded(mapDir: File, jvms: Set<String>): List<Map<String, String>>? {
-        val rows = readTable(File(mapDir, ENVIRONMENT_FILE), 2)?.associate { it[0] to it[1] } ?: return null
-        val blocks = readBlocks(mapDir) ?: return null
+        val rows = records.readRows(mapDir) ?: return null
+        val blocks = records.readBlocks(mapDir) ?: return null
         val ids = jvms.map { rows[it] ?: return null }.toSortedSet()
         return ids.map { id -> blocks[id]?.takeIf { idOf(it) == id } ?: return null }
     }

@@ -33,7 +33,8 @@ import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.change.DependencyRule
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathConfigurations
 import io.github.zeuspizza.yoriwake.gradle.facts.moduleIdentities
-import io.github.zeuspizza.yoriwake.gradle.facts.moduleScript
+import io.github.zeuspizza.yoriwake.gradle.facts.effectBuildFiles
+import io.github.zeuspizza.yoriwake.gradle.facts.ownBuildFile
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
@@ -499,12 +500,8 @@ internal abstract class ExplainTask : DefaultTask() {
                     },
                     jvmArguments = { held.jvmArguments.get() },
                     configurations = { held.configurations.get() },
-                    ownBuildFile = moduleScript(facts.moduleDirs.keys).let { named ->
-                        val read = facts.buildFiles.values.toSet()
-                        val own: (String) -> Boolean = { path -> named(path) && path in read }
-                        own
-                    },
-                    effectBuildFiles = setOfNotNull(facts.buildFiles[facts.ownPath], facts.buildFiles[":"]),
+                    ownBuildFile = ownBuildFile(facts),
+                    effectBuildFiles = effectBuildFiles(facts),
                     narrowDependencies = held.narrowDependencies,
                     effect = {
                         val read = held.testInputs?.orNull

@@ -82,3 +82,18 @@ internal fun classpathConfigurations(project: Project): Provider<Set<String>> = 
 internal fun moduleScript(moduleDirs: Set<String>): (String) -> Boolean = { path ->
     path.substringAfterLast('/') in setOf("build.gradle", "build.gradle.kts") && path.substringBeforeLast('/', "") in moduleDirs
 }
+
+/**
+ * Whether a changed path is a module's build script Gradle reads, not one beside it under the
+ * conventional name. The selecting run and its explanation both take it from here, so they judge
+ * the same build files.
+ */
+internal fun ownBuildFile(facts: ClasspathFacts): (String) -> Boolean {
+    val named = moduleScript(facts.moduleDirs.keys)
+    val read = facts.buildFiles.values.toSet()
+    return { path -> named(path) && path in read }
+}
+
+/** The build files whose edit the test task's recorded inputs can vouch for: its module's and the root's. */
+internal fun effectBuildFiles(facts: ClasspathFacts): Set<String> =
+    setOfNotNull(facts.buildFiles[facts.ownPath], facts.buildFiles[":"])
