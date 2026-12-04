@@ -441,7 +441,8 @@ jobs:
   merge:
     needs: [plan, publish, project]
     # Also when a project's record or shard job failed: it is declared missing, and the merge fails
-    # the run after publishing the rest, as it does for any arm that measured nothing. Not on a run that planned no project, nor one whose plugin
+    # the run after publishing the rest, as it does for any arm that measured nothing other than by
+    # design. Not on a run that planned no project, nor one whose plugin
     # under test was never published: every project would read as missing for the wrong reason.
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.publish.result == 'success' && needs.plan.outputs.projects != '[]' }}
     runs-on: ubuntu-24.04

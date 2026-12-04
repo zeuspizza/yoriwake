@@ -644,7 +644,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
             // None recorded: the next selecting run runs everything and records one.
             runCatching { EnvironmentFingerprint.writePending(mapDir, environmentView(test), rules) }
                 .onFailure { test.logger.info("[yoriwake] ${test.path}: no environment fingerprint recorded ($it)") }
-            // None recorded: a build file's edit forces until the next capture records one.
+            // None recorded: until the next capture records one, a build file's edit forces, or with
+            // narrowDependencies is judged by its text.
             runCatching { TestInputs.writePending(mapDir, testInputsView(test, rootDir, outputs.orNull), rules) }
                 .onFailure { test.logger.info("[yoriwake] ${test.path}: no test inputs recorded ($it)") }
         }
@@ -1433,7 +1434,10 @@ internal fun validNames(names: List<String>, property: String, owner: String): L
     return names.map(String::trim)
 }
 
-/** The name of every action yoriwake adds to a test task, so [untrustedAction] can tell them from the build's own. */
+/**
+ * The name of the actions yoriwake adds to a test task, so [untrustedAction] can tell them from the
+ * build's own; the last look is added as [LastLook.NAME] instead.
+ */
 internal const val YORIWAKE_ACTION = "yoriwake"
 
 /** How Gradle names an action added with `doFirst` and no name of its own, as JaCoCo's is. */
@@ -1563,7 +1567,8 @@ internal fun testInputsView(test: Test, rootDir: File, dependencyOutputs: Set<Fi
         inRoot.flatMap { file -> if (file.isDirectory) file.walk().filter(File::isFile).toList() else listOf(file) }
             .forEach { file -> components[TestInputs.DEPENDENCY_OUTPUT + file.relativeTo(root).invariantSeparatorsPath] = TestInputs.contentOf(file) }
         // Outside the root by path and content alike, homes replaced by the record's rules; a task
-        // with no outputs by its path alone, so a task that starts writing nothing shows.
+        // with no outputs by its path and a digest of its inputs, so a task that starts writing
+        // nothing shows, and so does a change to its inputs.
         val outside = elsewhere.flatMap { file -> if (file.isDirectory) file.walk().filter(File::isFile).toList() else listOf(file) }
             .map { it.path + "=" + TestInputs.contentOf(it) }.sorted()
         if (outside.isNotEmpty()) components[TestInputs.DEPENDENCY_OUTPUT + "outside-root"] = outside.joinToString("\u0000")
