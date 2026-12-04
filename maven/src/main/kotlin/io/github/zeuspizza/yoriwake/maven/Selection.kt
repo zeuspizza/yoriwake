@@ -370,13 +370,11 @@ internal class Selection(private val session: MavenSession, private val root: Fi
     private fun declaration(ignore: Settings.Ignore, against: List<String>, paths: List<String>): PathIgnore.Declaration? {
         val defaults = ignore.defaultEntries
         val moduleDirs = session.allProjects.mapNotNull { module -> module.basedir?.relativeToOrNull(root)?.invariantSeparatorsPath }
-        val nested = ignore.defaults && paths.any { path ->
-            PathIgnore.nestedBuildRoot(
-                path,
-                PathIgnore.Declaration(ignore.entries, root, emptyList(), emptyList(), emptySet(), maven = true, moduleDirs = moduleDirs, includedBuildDirs = emptyList()),
-            ) != null
-        }
-        if (!nested && paths.none { path -> (ignore.entries + defaults).any { PathIgnore.matches(it, path) } }) return null
+        val probe = PathIgnore.Declaration(
+            ignore.entries, root, emptyList(), emptyList(), emptySet(), defaults, maven = true, moduleDirs = moduleDirs,
+            includedBuildDirs = if (ignore.defaults) emptyList() else null,
+        )
+        if (paths.none(probe::matches)) return null
         val outside = against.map { ChangeDetection.outsideRoot(git, root, it) }
         return PathIgnore.Declaration(
             entries = ignore.entries,

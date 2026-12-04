@@ -98,6 +98,7 @@ class DependencyRuleTest {
         git: ChangeDetection.Runner = ChangeDetection.directRunner(root),
         narrowDependencies: Boolean = true,
         effect: (() -> DependencyRule.Effect)? = null,
+        unmappable: () -> Set<String>? = { null },
     ) = DependencyRule.decide(
         DependencyRule.Inputs(
             root, paths, "HEAD", mapDir,
@@ -111,6 +112,7 @@ class DependencyRuleTest {
                 narrowDependencies = narrowDependencies,
                 effect = effect,
             ),
+            unmappable,
         )
     )
 
@@ -699,6 +701,33 @@ class DependencyRuleTest {
     fun `the wrapper, buildSrc and an included build are never judged by effect`() {
         val paths = listOf("gradle/wrapper/gradle-wrapper.properties", "buildSrc/build.gradle.kts", "logic/build.gradle.kts")
         assertEquals(Verdict.NotApplicable, decide(paths, record(own), narrowDependencies = false, effect = same))
+    }
+
+    @Test
+    fun `what the other rules leave unmappable is not worked out when no changed path is judged by effect`() {
+        val notAsked = { error("asked for what is unmappable") }
+        assertEquals(
+            Verdict.NotApplicable,
+            decide(listOf("gradle/wrapper/gradle-wrapper.properties"), record(own), narrowDependencies = false, effect = same, unmappable = notAsked),
+        )
+    }
+
+    @Test
+    fun `a build file the other rules drop is not judged by effect, one they leave unmappable is`() {
+        recordInMap(record(own, jsonOld, math))
+        readsInMap()
+        inputsInMap()
+        write("app/build.gradle.kts", script + "\ntasks.test { useJUnitPlatform { } }\n")
+        val paths = listOf("app/build.gradle.kts")
+
+        assertEquals(
+            Verdict.NotApplicable,
+            decide(paths, record(own, jsonOld, math), narrowDependencies = false, effect = same, unmappable = { emptySet() }),
+        )
+        val kept = assertIs<Verdict.Accepted>(
+            decide(paths, record(own, jsonOld, math), narrowDependencies = false, effect = same, unmappable = { paths.toSet() }),
+        )
+        assertEquals(true, kept.byEffect)
     }
 
     @Test

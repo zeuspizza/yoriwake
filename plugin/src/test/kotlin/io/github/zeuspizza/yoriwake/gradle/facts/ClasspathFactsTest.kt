@@ -255,4 +255,28 @@ class ClasspathFactsTest {
         assertEquals(change, unnamed.droppedFiles)
         assertEquals(change, named.change.unmappablePaths)
     }
+
+    @Test
+    fun `a module's build script counts as its own only when Gradle reads it, and only its own and the root's are judged by effect`(
+        @TempDir dir: File,
+    ) {
+        val project = ProjectBuilder.builder().withProjectDir(dir).build()
+        val facts = ClasspathFacts(
+            rootDir = dir,
+            moduleDirs = mapOf("" to ":", "app" to ":app", "lib" to ":lib"),
+            buildDirs = emptyMap(),
+            declared = project.provider { null },
+            compileTime = project.files(),
+            ownPath = ":app",
+            testOutputs = project.files(),
+            classpath = project.files(),
+            buildFiles = mapOf(":" to "build.gradle.kts", ":app" to "app/build.gradle.kts", ":lib" to "lib/build.gradle"),
+        )
+        val own = ownBuildFile(facts)
+        assertEquals(
+            listOf("build.gradle.kts", "app/build.gradle.kts", "lib/build.gradle"),
+            listOf("build.gradle.kts", "app/build.gradle.kts", "app/build.gradle", "lib/build.gradle", "docs/build.gradle").filter(own),
+        )
+        assertEquals(setOf("app/build.gradle.kts", "build.gradle.kts"), effectBuildFiles(facts))
+    }
 }

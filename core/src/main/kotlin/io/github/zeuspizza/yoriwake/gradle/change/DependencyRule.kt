@@ -108,9 +108,10 @@ internal object DependencyRule {
         /**
          * The changed paths that stay paths coverage cannot see once the rest of the change set's
          * rules ran: only those are judged by their effect. A sibling's script the classpath scope
-         * drops is no change already. Null judges every changed build file.
+         * drops is no change already. Null judges every changed build file. Asked only when a
+         * changed path is a build file judged by its effect: working it out reads the change set again.
          */
-        val unmappable: Set<String>? = null,
+        val unmappable: () -> Set<String>? = { null },
     ) {
         val git get() = context.git
     }
@@ -175,7 +176,10 @@ internal object DependencyRule {
      * hands an unrecorded effect to the text rule when `narrowDependencies` is set.
      */
     private fun byEffect(inputs: Inputs, effect: () -> Effect): Verdict? {
-        val candidates = inputs.paths.filter { judgedByEffect(it, inputs.context) && inputs.unmappable?.contains(it) != false }
+        val buildFiles = inputs.paths.filter { judgedByEffect(it, inputs.context) }
+        if (buildFiles.isEmpty()) return Verdict.NotApplicable
+        val unmappable = inputs.unmappable()
+        val candidates = buildFiles.filter { unmappable?.contains(it) != false }
         if (candidates.isEmpty()) return Verdict.NotApplicable
         val named = candidates.joinToString()
         when (val judged = runCatching(effect).getOrElse { Effect.Unrecorded("what the test task runs its tests with could not be read ($it)") }) {
