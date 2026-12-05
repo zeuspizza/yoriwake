@@ -311,6 +311,30 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
         }
     """.trimIndent()
 
+    /** [libDirReader], taking the path from the JUnit Platform configuration parameter `lib.dir`. */
+    private val libDirParameterReader = "LibDirTest" to """
+        package dev.demo.modp;
+
+        import static org.junit.jupiter.api.Assertions.assertTrue;
+
+        import java.io.File;
+        import org.junit.jupiter.api.Test;
+        import org.junit.jupiter.api.extension.BeforeAllCallback;
+        import org.junit.jupiter.api.extension.RegisterExtension;
+
+        class LibDirTest {
+            static String dir;
+
+            @RegisterExtension
+            static BeforeAllCallback parameter = context -> dir = context.getConfigurationParameter("lib.dir").orElseThrow();
+
+            @Test
+            void readsLib() {
+                assertTrue(new File(dir).isDirectory());
+            }
+        }
+    """.trimIndent()
+
     private fun surefireConfigured(configuration: String) =
         "<plugin><artifactId>maven-surefire-plugin</artifactId><configuration>$configuration</configuration></plugin>"
 
@@ -329,6 +353,14 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
     fun `a sibling's path in systemProperties keeps its edits`(@TempDir dir: File) {
         val configuration = surefireConfigured("<systemProperties><lib.dir>../lib/src/main/java</lib.dir></systemProperties>")
         assertLibDirKeepsEdits(modpWith(dir, configuration, libDirReader))
+    }
+
+    @Test
+    fun `a sibling's path in Surefire's configurationParameters keeps its edits`(@TempDir dir: File) {
+        val configuration = surefireConfigured(
+            "<properties><configurationParameters>lib.dir=../lib/src/main/java</configurationParameters></properties>",
+        )
+        assertLibDirKeepsEdits(modpWith(dir, configuration, libDirParameterReader))
     }
 
     @Test

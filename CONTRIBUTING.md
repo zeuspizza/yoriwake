@@ -167,8 +167,9 @@ Python one). Then run `--guard "<label>"` and watch it fire, before and after th
 - Keep a pull request to one change.
 - Say in the description what the change does to an existing map: left alone, repaired on the next
   build, or discarded (see [Upgrading and your map](docs/reference.md#upgrading-and-your-map)). It
-  goes into [CHANGELOG.md](CHANGELOG.md), under `## [Unreleased]`; CI fails a line added under a
-  version already released.
+  goes into a file of its own, `changelog.d/<branch name>.md`, which the release joins into
+  [CHANGELOG.md](CHANGELOG.md): see [changelog.d/README.md](changelog.d/README.md). CI checks the
+  file's format.
 - No figures without the conditions that produced them: the project, the commit, what was
   measured against what.
 

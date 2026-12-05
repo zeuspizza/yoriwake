@@ -46,7 +46,8 @@ guess.
   does the module's build directory wherever it lies (`build/beta`). A test that builds the path from
   single names or walks the tree to it is not seen. The module's build script and its other files
   under `src/` are left out too when nothing else can carry them to a test: no class or resource
-  of the task holds their path or file name, the task hands its test JVM no path into the module
+  of the task holds their path or file name (a resource as ASCII or UTF-16 text; one in another
+  encoding, or compressed, is not read for it), the task hands its test JVM no path into the module
   (in a JVM argument, an environment value, a declared input or its working directory) and depends
   on no task of it, and no build script reaches across. The build script reaches across when either
   revision configures another project or the build at large (`project(":x") {}`, `rootProject`,
@@ -2389,7 +2390,8 @@ the Gradle plugin.
 - **Other modules**: an execution reaches a reactor module its build names anywhere: a dependency
   of any scope, an annotation processor path, a plugin, extension or plugin dependency, coordinates
   in any plugin's configuration, or a path into it, or above it, among what the fork is handed: its
-  `argLine`, added classpath, classes directories, working directory, system properties and
+  `argLine`, added classpath, classes directories, working directory, system properties, the
+  provider's `<properties>` (JUnit Platform's `configurationParameters` among them) and
   environment, and the invocation's `-D` properties, or a source or resource root of its own or of
   a module it reaches (build-helper's, the compiler's `compileSourceRoots`, `<sourceDirectory>`,
   `<resources>`) that lies in it or above it. Edits to the others' sources are left out as on

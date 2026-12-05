@@ -17,6 +17,7 @@ report the test task up to date and leave the previous run's results for the ass
     python .github/ci.py narrows-guards <base-sha> <head-sha>
     python .github/ci.py reuse-shards <earlier-artifacts> <out-dir> --run ID --head SHA --event E --workflow PATH --shards 3,6 --count 8
     python .github/ci.py changelog <base-sha> <head-sha>
+    python .github/ci.py changelog-join
     python .github/ci.py rerun-on-download-failure -- ./gradlew build --console=plain
     python .github/ci.py list-test-kit-homes plugin/build/tmp
     python .github/ci.py seed-maven-repo maven/build/functional-m2 ~/.m2/yoriwake-seed-1
@@ -633,6 +634,195 @@ def changelog_problems(before, after, added):
             problems.append(f"{CHANGELOG}:{number}: {text!r} is under [{version}], released before this "
                             f"change; it belongs under ## [Unreleased]")
     return problems
+# Each pull request records its entry as its own file here, so two open at once never edit the same
+# lines; the release joins them into CHANGELOG.md's Unreleased section (RELEASING.md, step 7).
+FRAGMENTS = "changelog.d"
+FRAGMENTS_README = "README.md"
+# Keep a Changelog's sections, in its order. Known limitations is the release entry's own, written at
+# release time above these.
+FRAGMENT_SECTIONS = ("Added", "Changed", "Deprecated", "Removed", "Fixed", "Security")
+
+
+def fragment_changes(base, head, cwd=None):
+    """Each fragment `head` adds or edits since the merge base, as (path, text at `head`), the text
+    None when it is not UTF-8; None when git cannot say. A deleted fragment is not listed: the
+    release commit deletes them all."""
+    try:
+        merge_base = _git(["merge-base", base, head], cwd).strip()
+        listed = _git(["diff", "--name-only", "--no-renames", "--diff-filter=d", "-z",
+                       f"{merge_base}..{head}", "--", f":(top){FRAGMENTS}"], cwd)
+        changes = []
+        for path in filter(None, listed.split("\0")):
+            try:
+                changes.append((path, _git(["show", f"{head}:{path}"], cwd)))
+            except UnicodeDecodeError:
+                changes.append((path, None))
+    except (OSError, subprocess.CalledProcessError, UnicodeDecodeError):
+        return None
+    return changes
+
+
+def fragment_problems(path, text):
+    """What keeps a fragment from joining into the changelog as written: a file outside the
+    directory's own level or not Markdown, which the join would never read, or a line that is neither
+    a known `### ` heading, a `- ` entry under one, nor an indented continuation of that entry."""
+    folder, _, name = path.rpartition("/")
+    if folder != FRAGMENTS or not name.endswith(".md") or name == ".md":
+        return [f"{path}: a changelog fragment is a file {FRAGMENTS}/<name>.md, directly in {FRAGMENTS}/"]
+    if name == FRAGMENTS_README:
+        return []
+    if text is None:
+        return [f"{path}: not UTF-8"]
+    if "\r" in text:
+        return [f"{path}: holds a carriage return; write it with Unix line endings"]
+    problems = []
+    section, entries, item = None, {}, False
+    for number, line in enumerate(text.split("\n"), 1):
+        if not line.strip():
+            continue
+        if line.startswith("### "):
+            section = line[4:].strip()
+            item = False
+            if section not in FRAGMENT_SECTIONS:
+                problems.append(f"{path}:{number}: {line!r} is not one of the sections "
+                                f"{', '.join(FRAGMENT_SECTIONS)}")
+                section = None
+                continue
+            entries.setdefault(section, 0)
+        elif line.startswith("- ") and line[2:].strip():
+            if section is None:
+                problems.append(f"{path}:{number}: {line!r} is under no ### section heading")
+                continue
+            entries[section] += 1
+            item = True
+        elif line.startswith("  ") and item:
+            continue
+        else:
+            problems.append(f"{path}:{number}: {line!r} is neither a ### section heading, a '- ' entry "
+                            f"nor an indented continuation of one")
+    problems += [f"{path}: ### {heading} holds no entry" for heading, count in entries.items() if not count]
+    if not entries and not problems:
+        problems.append(f"{path}: holds no entry")
+    return problems
+
+
+def fragment_entries(text):
+    """A valid fragment's entries by section, each entry its lines without trailing blank ones."""
+    sections = {}
+    current = None
+    for line in text.split("\n"):
+        if line.startswith("### "):
+            current = sections.setdefault(line[4:].strip(), [])
+        elif line.startswith("- "):
+            current.append([line])
+        elif current:
+            current[-1].append(line)
+    for entries in sections.values():
+        for entry in entries:
+            while entry and not entry[-1].strip():
+                entry.pop()
+    return sections
+
+
+def join_fragments(changelog, fragments):
+    """`changelog` with each fragment's entries appended under its section of `## [Unreleased]`, as
+    if each pull request had added its lines there by hand. A missing section is created in Keep a
+    Changelog's order, after any heading not among them. `fragments` are texts in the order to join;
+    none leaves the text as it is. Raises ValueError when there is no Unreleased section."""
+    joined = {}
+    for text in fragments:
+        for section, entries in fragment_entries(text).items():
+            joined.setdefault(section, []).extend(entries)
+    if not joined:
+        return changelog
+    lines = changelog.split("\n")
+    start = next((n for n, line in enumerate(lines) if line.startswith("## [Unreleased]")), None)
+    if start is None:
+        raise ValueError(f"{CHANGELOG} has no ## [Unreleased] section to join into")
+    end = next((n for n in range(start + 1, len(lines))
+                if lines[n].startswith("## ") or LINK_REFERENCE.match(lines[n])), len(lines))
+    body = lines[start + 1:end]
+    # The lines before the first ### heading, then each heading with the lines under it.
+    cut = [n for n, line in enumerate(body) if line.startswith("### ")]
+    preamble = body[:cut[0]] if cut else body
+    blocks = [[body[n][4:].strip(), body[n], body[n + 1:after]]
+              for n, after in zip(cut, cut[1:] + [len(body)])]
+
+    def ended(content):
+        while content and not content[-1].strip():
+            content.pop()
+        return content
+
+    for section in FRAGMENT_SECTIONS:
+        if section not in joined:
+            continue
+        added = [line for entry in joined[section] for line in entry]
+        block = next((block for block in blocks if block[0] == section), None)
+        if block:
+            block[2] = ended(block[2]) + added + [""]
+            continue
+        order = FRAGMENT_SECTIONS.index(section)
+        at = next((n for n, block in enumerate(blocks)
+                   if block[0] in FRAGMENT_SECTIONS and FRAGMENT_SECTIONS.index(block[0]) > order), len(blocks))
+        blocks.insert(at, [section, f"### {section}", [""] + added + [""]])
+    if not preamble or preamble[-1].strip():
+        preamble = preamble + [""]
+    for block in blocks[:-1]:
+        if not block[2] or block[2][-1].strip():
+            block[2] = block[2] + [""]
+    if end < len(lines) and blocks and (not blocks[-1][2] or blocks[-1][2][-1].strip()):
+        blocks[-1][2] = blocks[-1][2] + [""]
+    rebuilt = preamble + [line for block in blocks for line in [block[1], *block[2]]]
+    return "\n".join(lines[:start + 1] + rebuilt + lines[end:])
+
+
+def fragment_paths(top):
+    """The fragments under `top`, in the order they join: by file name."""
+    folder = os.path.join(top, FRAGMENTS)
+    if not os.path.isdir(folder):
+        return []
+    return sorted(os.path.join(folder, name) for name in os.listdir(folder)
+                  if name.endswith(".md") and name != FRAGMENTS_README
+                  and os.path.isfile(os.path.join(folder, name)))
+
+
+def changelog_join(top):
+    """Joins every fragment under `top` into its CHANGELOG.md and deletes them; prints what it joined.
+    Changes nothing when any fragment is invalid."""
+    paths = fragment_paths(top)
+    texts, problems = [], []
+    for path in paths:
+        relative = f"{FRAGMENTS}/{os.path.basename(path)}"
+        try:
+            with open(path, encoding="utf-8", newline="") as handle:
+                text = handle.read()
+        except UnicodeDecodeError:
+            text = None
+        problems += fragment_problems(relative, text)
+        texts.append(text)
+    if problems:
+        print("\n".join(problems), file=sys.stderr)
+        return 1
+    if not paths:
+        print(f"no fragment in {FRAGMENTS}/; {CHANGELOG} left as it is")
+        return 0
+    changelog_path = os.path.join(top, CHANGELOG)
+    with open(changelog_path, encoding="utf-8", newline="") as handle:
+        changelog = handle.read()
+    try:
+        joined = join_fragments(changelog, texts)
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 1
+    with open(changelog_path, "w", encoding="utf-8", newline="") as handle:
+        handle.write(joined)
+    for path in paths:
+        os.remove(path)
+    print(f"joined {len(paths)} fragment(s) into {CHANGELOG}'s Unreleased section and deleted them: "
+          + ", ".join(os.path.basename(path) for path in paths))
+    return 0
+
+
 # A download that failed in transit: a dropped connection or a TLS handshake the server ended (which
 # no Gradle setting retries), a timeout, or a 408, 429 or 5xx that outlasted Gradle's own retries.
 # Gradle's wording: when it moves, nothing matches and the build fails as it did before.
@@ -1064,9 +1254,13 @@ def main(argv=None):
     pushed.add_argument("--tree", required=True)
 
     changelog = sub.add_parser("changelog",
-                               help="fail when a change adds a changelog line under a released version")
+                               help="fail when a change adds a changelog line under a released version "
+                                    "or a changelog fragment that does not join")
     changelog.add_argument("base")
     changelog.add_argument("head")
+
+    sub.add_parser("changelog-join",
+                   help="join every changelog.d fragment into CHANGELOG.md's Unreleased section and delete them")
 
     seeded = sub.add_parser("seed-maven-repo",
                             help="copy what a Maven local repository downloaded into a seed; print added=")
@@ -1130,12 +1324,26 @@ def main(argv=None):
         print(f"bytes={size}")
         return 0
 
+    if args.command == "changelog-join":
+        try:
+            top = _git(["rev-parse", "--show-toplevel"], None).strip()
+        except (OSError, subprocess.CalledProcessError):
+            print("changelog-join runs inside the repository", file=sys.stderr)
+            return 1
+        return changelog_join(top)
+
     if args.command == "changelog":
         change = changelog_change(args.base, args.head)
         if change is None:
             print(f"git could not read {CHANGELOG} between {args.base} and {args.head}", file=sys.stderr)
             return 1
         problems = changelog_problems(*change)
+        fragments = fragment_changes(args.base, args.head)
+        if fragments is None:
+            print(f"git could not read {FRAGMENTS}/ between {args.base} and {args.head}", file=sys.stderr)
+            return 1
+        for path, text in fragments:
+            problems += fragment_problems(path, text)
         for problem in problems:
             print(problem)
         return 1 if problems else 0

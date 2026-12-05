@@ -987,4 +987,56 @@ class MavenAndSurefireAttempts : MavenBreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
+
+    // Track: code reading. Boundary: an edit to a sibling's class sources is dropped for an
+    // execution that neither has the sibling on its classpath nor names it by coordinates, by a
+    // source or resource root, or by a path in what the fork is handed: its argLine, added
+    // classpath, classes directories, working directory, system properties, provider properties,
+    // environment and the invocation's user properties. Here a test loads the sibling's classes
+    // from a path one of Surefire's `configurationParameters` gives the fork's JUnit launcher.
+    @Test
+    fun `a sibling's classes loaded from a path in Surefire's configurationParameters keep its edits`(@TempDir dir: File) {
+        val loader = source(
+            "b/src/test/java/dev/sample/LoaderTest.java",
+            """
+            package dev.sample;
+            import java.io.File;
+            import java.net.URL;
+            import java.net.URLClassLoader;
+            import org.junit.jupiter.api.Test;
+            import org.junit.jupiter.api.extension.BeforeAllCallback;
+            import org.junit.jupiter.api.extension.RegisterExtension;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class LoaderTest {
+                static String classes;
+                @RegisterExtension static BeforeAllCallback parameter = context -> classes = context.getConfigurationParameter("alpha.classes").orElseThrow();
+                @Test void doubles() throws Exception {
+                    try (URLClassLoader loader = new URLClassLoader(new URL[] { new File(classes).toURI().toURL() }, LoaderTest.class.getClassLoader())) {
+                        Class<?> alpha = loader.loadClass("dev.sample.Alpha");
+                        assertEquals(2, alpha.getMethod("twice", int.class).invoke(alpha.getConstructor().newInstance(), 1));
+                    }
+                }
+            }
+            """,
+        )
+        val b = module(
+            "dev.sample", "b", "",
+            "<build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><configuration><properties><configurationParameters>" +
+                "alpha.classes=\${project.basedir}/../a/target/classes</configurationParameters></properties></configuration></plugin></plugins></build>",
+        )
+        val sources = listOf(
+            "a/pom.xml" to module("dev.sample", "a", ""),
+            "b/pom.xml" to b,
+            "a/${oneClass.first}" to oneClass.second, "a/${oneTest.first}" to oneTest.second,
+            "b/${secondClass.first}" to secondClass.second, "b/${secondTest.first}" to secondTest.second, loader,
+        )
+
+        val result = attempt(dir, "dev.sample.LoaderTest", Aim.Row("reaches-change"), sources, reactor(minimalPom, "a", "b")) {
+            File(it, "a/src/main/java/dev/sample/Alpha.java").writeText(
+                "package dev.sample;\npublic class Alpha { public int twice(int n) { return n * 2 + 1; } }",
+            )
+        }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
 }

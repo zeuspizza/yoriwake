@@ -4860,6 +4860,10 @@ MUTATIONS = [
      "    ) + added?.children.orEmpty().mapNotNull { it.value }",
      "    )",
      maven_suite, "a sibling's classes added to the fork's classpath keep its edits"),
+    ("Maven reads no path in the provider's properties", MAVEN_CLASSPATH_VIEWS,
+     "        forked.filter { it.fromPom }.map { it.value } + provider +",
+     "        forked.filter { it.fromPom }.map { it.value } +",
+     maven_suite, "a sibling's path in Surefire's configurationParameters keeps its edits"),
     # A sibling's sources compiled in, or its files copied in, through a module's own roots.
     ("Maven names no module by a source root", MAVEN_CLASSPATH_VIEWS,
      "            dirs.filter { (_, dir) -> path.startsWith(dir) || dir.startsWith(path) }.forEach { (holder, _) -> named += holder }",
@@ -5510,6 +5514,19 @@ MUTATIONS = [
     ("a push to main reuses a run that tested another tree", ".github/ci.py",
      "    if tested_tree(log) != tree:", "    if tested_tree(log) is None:", ci_suite,
      "the run tested another tree:"),
+    # Changelog fragments: the check that reads each one a change adds, the join at release, and the
+    # tag that refuses one left unjoined.
+    ("the changelog check stops reading fragments", ".github/ci.py",
+     "            problems += fragment_problems(path, text)", "            pass", ci_suite,
+     "the changelog check passed an added invalid fragment"),
+    ("a fragment passes under a section the changelog does not use", ".github/ci.py",
+     "            if section not in FRAGMENT_SECTIONS:", "            if False:", ci_suite,
+     "should fail with 'is not one of the sections'"),
+    ("the join leaves its fragments behind", ".github/ci.py",
+     "        os.remove(path)", "        pass", ci_suite, "the join left fragments behind"),
+    ("a tag publishes with a fragment left unjoined", ".github/workflows/release.yml",
+     '            [ -z "$left" ] || {', "            true || {", ci_suite,
+     "holding ['a.md'] was let through"),
     ("the changelog workflow stops running the check", ".github/workflows/changelog.yml",
      '        run: python3 .github/ci.py changelog "$BASE" "$HEAD"', "        run: true", ci_suite,
      "no step runs the changelog check"),
@@ -6528,6 +6545,12 @@ MUTATIONS = [
      '                if (it.startsWith(".gradle/") && !it.endsWith("/${AgentJar.DIRECTORY}/${AgentJar.RESOURCE}")) when {\n',
      '                if (it.startsWith(".gradle/") && file.name != AgentJar.RESOURCE) when {\n',
      unit_suite, "the classpath digest follows the content of a build's jar under the root's gradle directory named like the plugin's agent"),
+    # A build task may write the list of files its tests read in UTF-16, where a sibling's path has
+    # no ASCII form: searched as ASCII alone, the sibling's file left the change set.
+    ("this build's own resources are searched for a path as ASCII alone", TASK_ARTIFACTS,
+     "        val OWN_RESOURCE_CHARSETS = listOf(Charsets.ISO_8859_1, Charsets.UTF_16LE, Charsets.UTF_16BE)",
+     "        val OWN_RESOURCE_CHARSETS = listOf(Charsets.ISO_8859_1)",
+     unit_suite, "a path one of this build's own resources lists in UTF-16 is found, in either byte order"),
 ]
 # THE TESTS EACH SUITE RUNS, so a change to a test selects the guards that test is what proves.
 SUITE_TESTS = {
