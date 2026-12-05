@@ -2393,7 +2393,8 @@ the Gradle plugin.
 - **Other modules**: an execution reaches a reactor module its build names anywhere: a dependency
   of any scope, an annotation processor path, a plugin, extension or plugin dependency, coordinates
   in any plugin's configuration, or a path into it, or above it, among what the fork is handed: its
-  `argLine`, added classpath, classes directories, working directory, system properties and
+  `argLine`, added classpath, classes directories, working directory, system properties, the
+  provider's `<properties>` (JUnit Platform's `configurationParameters` among them) and
   environment, and the invocation's `-D` properties, or a source or resource root of its own or of
   a module it reaches (build-helper's, the compiler's `compileSourceRoots`, `<sourceDirectory>`,
   `<resources>`) that lies in it or above it. Edits to the others' sources are left out as on
