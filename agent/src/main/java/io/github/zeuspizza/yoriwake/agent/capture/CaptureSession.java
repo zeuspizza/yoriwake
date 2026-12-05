@@ -93,6 +93,8 @@ public final class CaptureSession implements TestEvents {
 
     /** The class scope of the test that last opened a window, so a between-tests window names both sides. */
     private String previousScope;
+    /** Whether a test has opened, so a null {@link #previousScope} reads as a class-less test, not as none. */
+    private boolean testOpened;
     private boolean startupRecorded;
     private boolean runFinished;
     private boolean ended;
@@ -166,6 +168,7 @@ public final class CaptureSession implements TestEvents {
             }
             unattributable.add(id);
             previousScope = classScopeOf(id);
+            testOpened = true;
             open.add(new Open(id, thread, System.nanoTime(), false));
             return;
         }
@@ -176,6 +179,7 @@ public final class CaptureSession implements TestEvents {
             recordStartup();
         }
         previousScope = scope;
+        testOpened = true;
         open.add(new Open(id, thread, System.nanoTime(), false));
     }
 
@@ -491,7 +495,11 @@ public final class CaptureSession implements TestEvents {
         // If the starting class is unknown (the vintage engine emits [runner:...]), blaming the
         // previous class alone would never select the test that actually ran the code.
         boolean nextScopeUnknown = !isTail && startingClass == null;
-        if ((endingClass == null && startingClass == null) || nextScopeUnknown) {
+        // If the ending class is unknown, its class-level teardown runs here: naming the next class
+        // alone would never select the class whose teardown it was. Before the first test there is
+        // no ending class, and the window is the first class's setup.
+        boolean endingScopeUnknown = testOpened && endingClass == null;
+        if ((endingClass == null && startingClass == null) || nextScopeUnknown || endingScopeUnknown) {
             capture(UNATTRIBUTED_RECORD_ID);
             return;
         }
