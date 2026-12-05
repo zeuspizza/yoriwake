@@ -3477,8 +3477,9 @@ def case_a_failed_history_preflight_takes_no_shard_out():
 # A step that sets a job up for builds, and one that builds: Gradle, Maven, or a script that runs them.
 SETUP_STEP = re.compile(r"- uses: (?:gradle/actions/setup-gradle|(?:actions|oracle-actions)/setup-java)@")
 BUILD_STEP = re.compile(r"\./gradlew|gradlew\.bat|\bmvn\b|bench/|scripts/|ci\.py (?:gradle-seed|rerun-on-download-failure)")
-# The release builds the shipped jar, which shades third-party code, from Central alone.
-CENTRAL_ONLY_WORKFLOWS = ("release.yml",)
+# The release builds the shipped jar, which shades third-party code, from Central alone; its later
+# jobs only sign and upload that build's files.
+CENTRAL_ONLY_JOBS = (("release.yml", "verify"),)
 
 
 def central_mirror_problems(workflows):
@@ -3486,9 +3487,9 @@ def central_mirror_problems(workflows):
     mirror first, or whose mirror step could fail it."""
     problems = []
     for name, jobs in workflows.items():
-        if name in CENTRAL_ONLY_WORKFLOWS:
-            continue
         for job_name, job in jobs.items():
+            if (name, job_name) in CENTRAL_ONLY_JOBS:
+                continue
             steps = _steps(job)
             setups = [i for i, step in enumerate(steps) if SETUP_STEP.search(step)]
             if not setups:
@@ -3514,8 +3515,12 @@ def case_every_job_with_a_jdk_asks_central_s_mirror_before_central():
                       ("a step that can fail the job", required)):
         if not central_mirror_problems({"x.yml": {"j": "  j:\n    steps:\n" + job}}):
             problems += fail(f"{what} passed")
-    if central_mirror_problems({"release.yml": {"j": "  j:\n    steps:\n" + unmirrored}}):
-        problems += fail("the release is held to the mirror")
+    if central_mirror_problems({"release.yml": {"verify": "  verify:\n    steps:\n" + unmirrored}}):
+        problems += fail("the release's build is held to the mirror")
+    if not central_mirror_problems({"release.yml": {"publish": "  publish:\n    steps:\n" + unmirrored}}):
+        problems += fail("a release job that only signs and uploads passed without the mirror")
+    if any(".github/ci.py central-mirror" in step for step in _steps(workflows["release.yml"]["verify"])):
+        problems += fail("the release's build asks the mirror")
     return problems
 
 
@@ -3541,6 +3546,9 @@ def case_the_mirror_step_installs_for_gradle_and_maven_or_nothing():
             settings = handle.read()
         if f"<url>{ci.CENTRAL_MIRROR}</url>" not in settings or "<activeProfile>yoriwake-central-mirror<" not in settings:
             problems += fail(f"the Maven settings do not list the mirror in an active profile: {settings}")
+        # Maven merges every repository's versions for a range: Central's id is taken over, not kept behind.
+        if "<mirrorOf>central</mirrorOf>" not in settings:
+            problems += fail(f"the Maven settings leave the central id to Central: {settings}")
         ci.install_central_mirror(gradle, maven, reachable=lambda: True)
         with open(os.path.join(maven, "settings.xml"), encoding="utf-8") as handle:
             if handle.read() != settings:
@@ -3553,15 +3561,16 @@ def case_the_mirror_step_installs_for_gradle_and_maven_or_nothing():
         with open(os.path.join(maven, "settings.xml"), encoding="utf-8") as handle:
             merged = handle.read()
         if "<id>github</id>" not in merged or "<activeProfile>yoriwake-central-mirror<" not in merged \
-                or not merged.rstrip().endswith("</settings>"):
+                or "<mirrorOf>central</mirrorOf>" not in merged or not merged.rstrip().endswith("</settings>"):
             problems += fail(f"the profile did not join setup-java's settings: {merged}")
-        own = "<settings><profiles><profile><id>mine</id></profile></profiles></settings>"
-        with open(os.path.join(maven, "settings.xml"), "w", encoding="utf-8") as handle:
-            handle.write(own)
-        ci.install_central_mirror(gradle, maven, reachable=lambda: True)
-        with open(os.path.join(maven, "settings.xml"), encoding="utf-8") as handle:
-            if handle.read() != own:
-                problems += fail("a settings file with profiles of its own was changed")
+        for own in ("<settings><profiles><profile><id>mine</id></profile></profiles></settings>",
+                    "<settings><mirrors><mirror><id>mine</id></mirror></mirrors></settings>"):
+            with open(os.path.join(maven, "settings.xml"), "w", encoding="utf-8") as handle:
+                handle.write(own)
+            ci.install_central_mirror(gradle, maven, reachable=lambda: True)
+            with open(os.path.join(maven, "settings.xml"), encoding="utf-8") as handle:
+                if handle.read() != own:
+                    problems += fail(f"a settings file with its own mirrors or profiles was changed: {own}")
         ran = []
         with open(os.path.join(root, "listing.txt"), "w", encoding="utf-8") as handle:
             handle.write("")
@@ -3599,11 +3608,23 @@ def case_the_init_script_and_the_harnesses_agree_with_the_mirror_step():
     # it too, listed or the implicit one a build without plugin repositories resolves from.
     with open(ci.CENTRAL_MIRROR_INIT, encoding="utf-8") as handle:
         script = handle.read()
-    for text in ("uri.host == 'plugins.gradle.org' && path == '/m2'",
+    for text in ("uri.host == 'plugins.gradle.org' && path(uri) == '/m2'",
                  "CentralMirror.mirrorFirst(settings.pluginManagement.repositories)",
                  "settings.pluginManagement.repositories.gradlePluginPortal()"):
         if text not in script:
             problems += fail(f"the init script leaves the Plugin Portal's way to Central open: {text} is gone")
+    # Gradle lists a dynamic version's candidates from every repository: a Central entry gets the
+    # mirror's URL in its place, while the Portal, which serves plugins of its own, keeps the mirror
+    # before it.
+    mirror_first = script.split("static void mirrorFirst", 1)[1].split("repositories.toList()", 1)[0]
+    central = mirror_first.split("if (isCentral(repository.url))", 1)[-1].split("}", 1)[0]
+    portal = mirror_first.split("isPortal(repository.url)", 1)[-1]
+    if "repository.url = URL" not in central or "return" not in central:
+        problems += fail("the init script keeps Central behind the mirror instead of replacing its URL")
+    if "repositories.add(repositories.indexOf(repository), mirror)" not in portal:
+        problems += fail("the init script no longer puts the mirror before the Plugin Portal")
+    if "repo.maven.apache.org', 'repo1.maven.org'" not in script.split("static boolean isCentral", 1)[-1].split("}", 1)[0]:
+        problems += fail("the init script no longer knows both of Central's hosts")
     # A build with dependency verification resolves unmirrored, in settings and in every project,
     # and so do its included builds and buildSrc, which the root build's file checks.
     skip = script.split("gradle.beforeSettings", 1)[1].split("CentralMirror.mirrorFirst", 1)[0]

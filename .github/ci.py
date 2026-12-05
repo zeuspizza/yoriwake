@@ -1108,9 +1108,9 @@ def gradle_seed_size(home):
     return files, size
 
 
-# Google's mirror of Maven Central, which every CI job asks before Central: Central answers a runner
-# pool's shared address with 429 under load, and one such answer failed whole jobs. The init script
-# names the same URL.
+# Google's mirror of Maven Central, which every CI job asks instead of Central: Central answers a
+# runner pool's shared address with 429 under load, and one such answer failed whole jobs. The init
+# script names the same URL.
 CENTRAL_MIRROR = "https://maven-central.storage-download.googleapis.com/maven2/"
 # What the probe asks for: a file Central will always hold.
 CENTRAL_MIRROR_PROBE = "org/apache/maven/apache-maven/3.9.0/apache-maven-3.9.0.pom"
@@ -1123,9 +1123,18 @@ CENTRAL_MIRROR_INIT_ENV = "YORIWAKE_CENTRAL_MIRROR_INIT"
 # else from Central, which the mirror does not cover.
 MVNW_REPOURL_ENV = "MVNW_REPOURL"
 
-# Maven guests: an active profile that lists the mirror before every repository of the build.
-# Maven tries the next repository when one fails, so Central, from the super POM, stays the fallback.
-CENTRAL_MIRROR_PROFILE = f"""  <profiles>
+# Maven guests: an active profile that lists the mirror before every repository of the build, and a
+# mirror of the `central` id, the super POM's and the one a build redeclares Central under: Maven
+# merges every repository's metadata for a version range or a plugin prefix, so a Central left behind
+# the mirror is still asked. A Central URL under another id is not covered.
+CENTRAL_MIRROR_SETTINGS = f"""  <mirrors>
+    <mirror>
+      <id>yoriwake-central-mirror-of-central</id>
+      <mirrorOf>central</mirrorOf>
+      <url>{CENTRAL_MIRROR}</url>
+    </mirror>
+  </mirrors>
+  <profiles>
     <profile>
       <id>yoriwake-central-mirror</id>
       <repositories>
@@ -1162,8 +1171,8 @@ def install_central_mirror(gradle_home, maven_home, reachable=mirror_reachable):
     """Points this machine's Gradle and Maven builds at the mirror first; the environment lines the
     job's later steps need, or none when the mirror did not answer and nothing was installed.
 
-    The profile joins a Maven `settings.xml` already there, as setup-java writes one; a file with
-    profiles of its own is left alone."""
+    The mirror and the profile join a Maven `settings.xml` already there, as setup-java writes one;
+    a file with mirrors or profiles of its own is left alone."""
     if not reachable():
         print(f"the Central mirror {CENTRAL_MIRROR} did not answer: builds resolve from Central", file=sys.stderr)
         return []
@@ -1179,14 +1188,15 @@ def install_central_mirror(gradle_home, maven_home, reachable=mirror_reachable):
         existing = "<settings>\n</settings>\n"
     if "yoriwake-central-mirror" in existing:
         pass
-    elif "<profiles>" in existing or "<activeProfiles>" in existing or "</settings>" not in existing:
-        print(f"{settings} has profiles of its own: Maven builds resolve as it says", file=sys.stderr)
+    elif any(own in existing for own in ("<mirrors>", "<profiles>", "<activeProfiles>")) \
+            or "</settings>" not in existing:
+        print(f"{settings} has mirrors or profiles of its own: Maven builds resolve as it says", file=sys.stderr)
     else:
-        # setup-java writes one holding only its <servers>: the profile joins it.
+        # setup-java writes one holding only its <servers>: the mirror and the profile join it.
         at = existing.rindex("</settings>")
         os.makedirs(maven_home, exist_ok=True)
         with open(settings, "w", encoding="utf-8") as handle:
-            handle.write(existing[:at] + CENTRAL_MIRROR_PROFILE + existing[at:])
+            handle.write(existing[:at] + CENTRAL_MIRROR_SETTINGS + existing[at:])
     print(f"Gradle and Maven builds ask {CENTRAL_MIRROR} before Central", file=sys.stderr)
     return [f"{CENTRAL_MIRROR_ENV}={CENTRAL_MIRROR}", f"{CENTRAL_MIRROR_INIT_ENV}={installed}",
             f"{MVNW_REPOURL_ENV}={CENTRAL_MIRROR.rstrip('/')}"]
