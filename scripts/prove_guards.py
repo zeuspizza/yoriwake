@@ -6516,6 +6516,12 @@ MUTATIONS = [
     ("touch rows stop sharing their names", MAP_READER,
      "                indexes.put(name, index);\n", "",
      agent_suite, "a map with a row per class per JVM reads every touch, in order, sharing repeated names"),
+    # A JUnit 4 class's teardown runs in the window before the next class: filed under that class
+    # alone, nothing selects the class whose teardown it was.
+    ("a window after a test whose id names no class is filed under the next class", CAPTURE_SESSION,
+     "        if ((endingClass == null && startingClass == null) || nextScopeUnknown || endingScopeUnknown) {",
+     "        if ((endingClass == null && startingClass == null) || nextScopeUnknown) {",
+     agent_suite, "a window after a vintage test and before a Jupiter class belongs to no test"),
     # A build may keep a jar of its own named like the plugin's agent under the root's `.gradle`:
     # told by name, it would be named only, and its replacement left the complement's record equal.
     ("the complement's stamp tells the plugin's agent jar by its path", SELECTION_RECORD,

@@ -243,6 +243,66 @@ class CaptureSessionTest {
         assertEquals(listOf(alpha), session.inProgress())
     }
 
+    // The window between two tests holds the earlier class's teardown and the next class's setup,
+    // so it is filed under the classes either side; a side whose id names no class leaves it no
+    // test's, or a change only that side reaches would never select its class.
+
+    private val vintage = "[engine:junit-vintage]/[runner:com.acme.OldTest]/[test:t(com.acme.OldTest)]"
+    private val kotest = "[engine:kotest]/[spec:com.acme.KoSpec]/[test:runs]"
+    private val alphaClass = "[yoriwake:class][engine:junit-jupiter]/[class:com.acme.AlphaTest]"
+    private val betaClass = "[yoriwake:class][engine:junit-jupiter]/[class:com.acme.BetaTest]"
+
+    private val unattributed = AgentContract.UNATTRIBUTED_RECORD_ID
+
+    /** The window ids recorded, in order, for tests run one after another after the plan's start. */
+    private fun windowsAround(vararg tests: String): List<String> {
+        val session = session()
+        session.startupEnded()
+        for (test in tests) {
+            session.started(test)
+            session.finished(test, "SUCCESSFUL")
+        }
+        session.endRun()
+        return recorded().filter { it.first == AgentContract.OUTCOME_NOT_A_TEST }.map { it.second }
+    }
+
+    @Test
+    fun `a window after a vintage test and before a Jupiter class belongs to no test`() {
+        assertEquals(listOf(unattributed, unattributed, unattributed, alphaClass), windowsAround(vintage, alpha))
+    }
+
+    @Test
+    fun `a window after a Kotest spec and before a Jupiter class belongs to no test`() {
+        assertEquals(listOf(unattributed, unattributed, unattributed, alphaClass), windowsAround(kotest, alpha))
+    }
+
+    @Test
+    fun `a window after a Jupiter class and before a vintage test belongs to no test`() {
+        assertEquals(listOf(unattributed, alphaClass, unattributed, unattributed), windowsAround(alpha, vintage))
+    }
+
+    @Test
+    fun `the window before the first test is its class's setup, and the tail its teardown`() {
+        assertEquals(listOf(unattributed, alphaClass, alphaClass), windowsAround(alpha))
+    }
+
+    @Test
+    fun `the windows around a lone vintage test belong to no test`() {
+        assertEquals(listOf(unattributed, unattributed, unattributed), windowsAround(vintage))
+    }
+
+    @Test
+    fun `a window between two classes names both`() {
+        val both = "$alphaClass|${betaClass.removePrefix(AgentContract.CLASS_SCOPED_RECORD_PREFIX)}"
+        assertEquals(listOf(unattributed, alphaClass, both, betaClass), windowsAround(alpha, beta))
+    }
+
+    @Test
+    fun `a window between two tests of one class names it once`() {
+        val alphaTwo = alpha.replace("one()", "three()")
+        assertEquals(listOf(unattributed, alphaClass, alphaClass, alphaClass), windowsAround(alpha, alphaTwo))
+    }
+
     @Test
     fun `the class scope of a test id is read to the closing bracket, and unknown shapes answer null`() {
         assertEquals("[engine:junit-jupiter]/[class:com.acme.AlphaTest]", CaptureSession.classScopeOf(alpha))

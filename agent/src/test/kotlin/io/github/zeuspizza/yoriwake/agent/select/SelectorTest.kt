@@ -477,6 +477,34 @@ class SelectorTest {
     }
 
     @Test
+    fun `a change no test owns touched after a vintage test runs that test's class`(@TempDir dir: File) {
+        // A JUnit 4 class's @AfterClass before a Jupiter class: the vintage id names no class, so
+        // the window is no test's and its JVM's tests run, the class whose teardown it was included.
+        val vintage = "[engine:junit-vintage]/[runner:com.acme.A1]/[test:t(com.acme.A1)]"
+        val m = map(
+            dir,
+            test("com.acme.A0", "com.acme.Other"),
+            Triple(vintage, "SUCCESSFUL", "com.acme.Other"),
+            test("com.acme.A2", "com.acme.Other"),
+            test("com.acme.B0", "com.acme.Other"),
+            Triple(AgentContract.UNATTRIBUTED_RECORD_ID, "NONE", "com.acme.Codec"),
+            positions = listOf(
+                "a\t1\t${placed("com.acme.A0")}",
+                "a\t2\t$vintage",
+                "a\t4\t${placed("com.acme.A2")}",
+                "b\t1\t${placed("com.acme.B0")}",
+            ),
+            firstTouches = listOf("a\t3\tcom.acme.Codec"),
+        )
+
+        val decision = decide(m, changed = listOf("com.acme.Codec"))
+
+        assertFalse(decision.isFullRun, decision.fullRunReason())
+        assertTrue(decision.includes(vintage))
+        assertFalse(decision.includes(placed("com.acme.B0")))
+    }
+
+    @Test
     fun `a startup change runs every test of a JVM that touched every class after its first test`(@TempDir dir: File) {
         // From its touch of every class on, b's touches no longer say what it ran, Startup included.
         val m = startupInJvmA(dir, startupTouch = "com.acme.Other",

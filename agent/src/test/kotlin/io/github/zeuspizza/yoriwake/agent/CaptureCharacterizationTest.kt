@@ -93,7 +93,7 @@ class CaptureCharacterizationTest {
               SKIPPED [engine:junit-jupiter]/[class:com.acme.BTest]/[method:b2()] <- nothing
               NONE [yoriwake:unattributed] <- B-afterAll
               SUCCESSFUL [engine:junit-vintage]/[runner:com.acme.OldTest]/[test:t(com.acme.OldTest)] <- old
-              NONE [yoriwake:class][engine:junit-jupiter]/[class:com.acme.CTest] <- after-old
+              NONE [yoriwake:unattributed] <- after-old
               UNKNOWN [engine:junit-jupiter]/[class:com.acme.CTest]/[method:c1()] <- c1
               NONE [yoriwake:class][engine:junit-jupiter]/[class:com.acme.CTest] <- C-afterAll
             loaded-<pid>.complete
