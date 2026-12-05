@@ -603,6 +603,14 @@ these are the rules that keep them selected:
   class-file order. Any other difference counts: the order of the methods you wrote, of fields, or
   anything inside a synthetic method. A map recorded before 0.8.0 compares as before until the
   next recording.
+
+  Anvil's `@MergeComponent` and `@MergeSubcomponent` can merge contributions in the order the build
+  lists files on disk, and the Dagger components generated from them follow that order: fields,
+  methods and numbered names move with it. On one machine the order holds from build to build;
+  between machines whose file systems list files differently it does not, so a map recorded on one
+  and read on another finds these classes changed and, when no test recorded them, runs every test.
+  The run says so when a changed class is in `anvil.component`. Record the map on the machine, or
+  the kind of machine with the same file system, that runs the selecting builds.
 - **Code a JVM runs once, reflection, and file readers.** A static initialiser, or a context built
   once and cached, is credited to the first test that triggers it. A test that reflects on a class,
   or reads its class or source file (an architecture rule, a class-path scanner, a header check),

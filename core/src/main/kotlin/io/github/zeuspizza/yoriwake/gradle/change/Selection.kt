@@ -514,11 +514,24 @@ internal fun reportDigest(widening: InlineWidening, log: (String) -> Unit) {
                 changed.sorted().take(REPORTED_BYTES).joinToString(", ") +
                 (if (changed.size > REPORTED_BYTES) ", ..." else "") + "). A test that recorded " +
                 "one runs, and one no test recorded runs everything") +
-            stale
+            stale +
+            (if (changed.any { it.startsWith(ANVIL_MERGED) }) ". $ANVIL_REMEDY" else "")
     )
 }
 
 private const val REPORTED_BYTES = 5
+
+/** The package Anvil generates its merged components into. */
+private const val ANVIL_MERGED = "anvil.component."
+
+/**
+ * Why Anvil-merged components, and the Dagger code generated from them, change bytes between
+ * machines with no change behind them, and the only lever a user has: their bytes really differ.
+ */
+private const val ANVIL_REMEDY =
+    "Anvil can merge contributions in the order the build lists files on disk, which differs between " +
+        "machines, and the Dagger components generated from them follow that order: record the map on " +
+        "the machine, or the kind of machine with the same file system, that runs the selecting builds"
 
 /**
  * The refusal for a comparison that could not run: a class rewritten after compilation, with no
