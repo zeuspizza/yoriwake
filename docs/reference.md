@@ -1271,11 +1271,16 @@ applies the same change: `./gradlew -I scripts/junit-vintage.init.gradle.kts tes
   (`class-setup`), and the tests after it in its JVM. Code that ran before the test plan started,
   such as a Spock global extension's `start`, still runs every test of the JVMs that ran it
   (`startup-coverage`). A map recorded before 0.6 keeps that reading for a specification until
-  a run that records afresh.
+  a run that records afresh. A closure added to a feature narrows the same way: only the
+  specification's features reach it.
+- An `@IgnoreIf` or `@Requires` condition runs every test of the JVMs that evaluated it, edited
+  (`startup-coverage`) or added (`annotations-unrecorded`): Spock evaluates it while discovering
+  tests, before any of them starts, even one that reads `instance`, `shared` or `data`, so what it
+  does can reach any test.
 - Groovy shapes that run everything:
-  - an edit that adds a closure or a class: groovyc marks the methods it generates with an
-    annotation, so the new class carries annotations the map never recorded
-    (`annotations-unrecorded`);
+  - an edit that adds a closure or a class outside a specification's features: groovyc marks the
+    methods it generates with an annotation, so the new class carries annotations the map never
+    recorded (`annotations-unrecorded`);
   - a file named after none of the classes it declares: its path names a class no test recorded
     (`no-coverage-for-changed`);
   - a global AST transform edited in another module: it runs in the compiler, never in a test

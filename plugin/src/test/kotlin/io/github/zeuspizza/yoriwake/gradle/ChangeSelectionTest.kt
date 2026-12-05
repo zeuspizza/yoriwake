@@ -1816,6 +1816,95 @@ class ChangeSelectionTest {
         assertEquals(nested, refusal?.refusalDetail)
     }
 
+    /** A Groovy closure class as groovyc writes it: its generated method carries `@Generated`. */
+    private fun groovyClosure(name: String): ByteArray {
+        val writer = org.objectweb.asm.ClassWriter(0)
+        writer.visit(org.objectweb.asm.Opcodes.V1_8, 0, name.replace('.', '/'), null, "groovy/lang/Closure", null)
+        writer.visitMethod(org.objectweb.asm.Opcodes.ACC_ABSTRACT, "doCall", "()Ljava/lang/Object;", null, null).apply {
+            visitAnnotation("Lgroovy/transform/Generated;", true).visitEnd()
+            visitEnd()
+        }
+        writer.visitEnd()
+        return writer.toByteArray()
+    }
+
+    /**
+     * A Spock specification with one feature, or none when [feature] is false; [condition] names a
+     * closure class as the feature's `@IgnoreIf` value.
+     */
+    private fun spockSpec(name: String, feature: Boolean = true, condition: String? = null): ByteArray {
+        val writer = org.objectweb.asm.ClassWriter(0)
+        writer.visit(org.objectweb.asm.Opcodes.V1_8, 0, name.replace('.', '/'), null, "spock/lang/Specification", null)
+        writer.visitMethod(org.objectweb.asm.Opcodes.ACC_ABSTRACT, "\$spock_feature_0_0", "()V", null, null).apply {
+            if (feature) visitAnnotation("Lorg/spockframework/runtime/model/FeatureMetadata;", true).visitEnd()
+            if (condition != null) {
+                visitAnnotation("Lspock/lang/IgnoreIf;", true).apply {
+                    visit("value", org.objectweb.asm.Type.getObjectType(condition.replace('.', '/')))
+                    visitEnd()
+                }
+            }
+            visitEnd()
+        }
+        writer.visitEnd()
+        return writer.toByteArray()
+    }
+
+    @Test
+    fun `a new closure in a feature of a specification this task runs does not force`() {
+        // Only the specification's features reach it, and they run anyway.
+        val spec = "com.acme.ServiceSpec"
+        val closure = "com.acme.ServiceSpec\$__spock_feature_0_0_closure1"
+        val recorded = mapOf(spec to annotationsOf(spockSpec(spec)))
+
+        assertNull(annotationRefusal(setOf(spec), recorded, ownTestClasses = setOf(spec)) {
+            listOf(spec to spockSpec(spec), closure to groovyClosure(closure))
+        })
+    }
+
+    @Test
+    fun `a new condition closure of a specification forces`() {
+        // Spock runs an @IgnoreIf or @Requires closure at discovery, before any test.
+        val spec = "com.acme.ServiceSpec"
+        val closure = "com.acme.ServiceSpec\$_closure1"
+        val nested = "com.acme.ServiceSpec\$_closure1\$_closure2"
+        val recorded = mapOf(spec to annotationsOf(spockSpec(spec)))
+
+        for (added in listOf(closure, nested)) {
+            val refusal = annotationRefusal(setOf(spec), recorded, ownTestClasses = setOf(spec)) {
+                listOf(spec to spockSpec(spec, condition = closure), added to groovyClosure(added))
+            }
+
+            assertEquals(RefusalKind.ANNOTATIONS_UNRECORDED, refusal?.refusalKind, added)
+            assertEquals(added, refusal?.refusalDetail)
+        }
+    }
+
+    @Test
+    fun `a new closure of a test class that declares no test forces`() {
+        val spec = "com.acme.BaseSpec"
+        val closure = "com.acme.BaseSpec\$_helper_closure1"
+
+        val refusal = annotationRefusal(setOf(spec), emptyMap(), ownTestClasses = setOf(spec)) {
+            listOf(spec to spockSpec(spec, feature = false), closure to groovyClosure(closure))
+        }
+
+        assertEquals(RefusalKind.ANNOTATIONS_UNRECORDED, refusal?.refusalKind)
+        assertEquals(closure, refusal?.refusalDetail)
+    }
+
+    @Test
+    fun `a new closure of a class this task does not run forces`() {
+        val spec = "com.acme.ServiceSpec"
+        val closure = "com.acme.ServiceSpec\$__spock_feature_0_0_closure1"
+        val recorded = mapOf(spec to annotationsOf(spockSpec(spec)))
+
+        val refusal = annotationRefusal(setOf(spec), recorded, ownTestClasses = emptySet()) {
+            listOf(spec to spockSpec(spec), closure to groovyClosure(closure))
+        }
+
+        assertEquals(RefusalKind.ANNOTATIONS_UNRECORDED, refusal?.refusalKind)
+    }
+
     // A file of only inline functions whose class no test ran: the classes that inlined it stand
     // in for it, so it leaves the change set the selector checks for coverage.
 

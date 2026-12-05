@@ -327,6 +327,58 @@ internal object Recordability {
         !other
     }.getOrNull()
 
+    /** Whether this class is a Groovy closure (its superclass is `groovy.lang.Closure`). */
+    fun isGroovyClosure(classBytes: ByteArray): Boolean =
+        runCatching { ClassReader(classBytes).superName == "groovy/lang/Closure" }.getOrElse { false }
+
+    /**
+     * The internal names of every class an annotation of this class names as a `Class` value, on
+     * the class itself, a field, a method or a parameter, nested annotations and arrays included.
+     * Spock's `@IgnoreIf` and `@Requires` name their condition closure so. Null when the bytes
+     * cannot be read.
+     */
+    fun annotationClassValues(classBytes: ByteArray): Set<String>? = runCatching {
+        val found = mutableSetOf<String>()
+        val values = object : org.objectweb.asm.AnnotationVisitor(Opcodes.ASM9) {
+            override fun visit(name: String?, value: Any?) {
+                if (value is org.objectweb.asm.Type && value.sort == org.objectweb.asm.Type.OBJECT) {
+                    found += value.internalName
+                }
+            }
+
+            override fun visitAnnotation(name: String?, descriptor: String?) = this
+
+            override fun visitArray(name: String?) = this
+        }
+        ClassReader(classBytes).accept(object : ClassVisitor(Opcodes.ASM9) {
+            override fun visitAnnotation(descriptor: String?, visible: Boolean) = values
+
+            override fun visitField(
+                access: Int,
+                name: String?,
+                descriptor: String?,
+                signature: String?,
+                value: Any?,
+            ) = object : FieldVisitor(Opcodes.ASM9) {
+                override fun visitAnnotation(descriptor: String?, visible: Boolean) = values
+            }
+
+            override fun visitMethod(
+                access: Int,
+                name: String?,
+                descriptor: String?,
+                signature: String?,
+                exceptions: Array<out String>?,
+            ) = object : MethodVisitor(Opcodes.ASM9) {
+                override fun visitAnnotation(descriptor: String?, visible: Boolean) = values
+
+                override fun visitParameterAnnotation(parameter: Int, descriptor: String?, visible: Boolean) =
+                    values
+            }
+        }, ClassReader.SKIP_CODE or ClassReader.SKIP_FRAMES)
+        found
+    }.getOrNull()
+
     /**
      * The annotations kotlinc writes on a class, lambda, continuation or declaration without being
      * asked. A framework reads them only through a loaded class (kotlin-reflect, coroutine stack

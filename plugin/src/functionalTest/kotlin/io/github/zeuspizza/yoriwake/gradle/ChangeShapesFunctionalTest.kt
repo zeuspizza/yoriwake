@@ -616,12 +616,19 @@ class ChangeShapesFunctionalTest : FunctionalTestSupport() {
     private val gammaSpec = spockSpec("Gamma", "new Gamma().four(1)", 4)
 
     /** Three specifications in one JVM, in name order; the edit is to the last one. */
-    private fun selectAfterGammaSpecEdit(dir: File, from: String, to: String): String =
+    private fun selectAfterGammaSpecEdit(
+        dir: File,
+        from: String,
+        to: String,
+        gamma: Pair<String, String> = gammaSpec,
+    ): String =
         selectAfter(
             dir, spockBuild, oneClass, secondClass, gammaClass,
-            spockSpec("Alpha", "new Alpha().twice(1)", 2), spockSpec("Beta", "new Beta().thrice(1)", 3), gammaSpec,
-            edit = { edit(dir, gammaSpec.first, from, to) },
+            spockSpec("Alpha", "new Alpha().twice(1)", 2), spockSpec("Beta", "new Beta().thrice(1)", 3), gamma,
+            edit = { edit(dir, gamma.first, from, to) },
         )
+
+    private val allSpecs = setOf("dev.sample.AlphaSpec", "dev.sample.BetaSpec", "dev.sample.GammaSpec")
 
     @Test
     fun `a line added above a Spock feature runs that specification and the one before it`(@TempDir dir: File) {
@@ -638,6 +645,65 @@ class ChangeShapesFunctionalTest : FunctionalTestSupport() {
         val output = selectAfterGammaSpecEdit(dir, "expect:", "expect:\n        1 == 1")
 
         assertNarrowedTo(dir, setOf("dev.sample.BetaSpec", "dev.sample.GammaSpec"), output)
+    }
+
+    @Test
+    fun `a closure added to a Spock feature body runs that specification and the one before it`(@TempDir dir: File) {
+        // The closure's class is new and groovyc annotates its generated methods, but only the
+        // specification's own features reach it.
+        val output = selectAfterGammaSpecEdit(dir, "expect:", "expect:\n        [1].collect { it } == [1]")
+
+        assertNarrowedTo(dir, setOf("dev.sample.BetaSpec", "dev.sample.GammaSpec"), output)
+    }
+
+    @Test
+    fun `an edited Spock IgnoreIf closure runs everything`(@TempDir dir: File) {
+        // Spock evaluates the condition at discovery, before the test plan, where no specification
+        // owns the coverage.
+        val gamma = gammaSpec.first to gammaSpec.second.replace(
+            "    def \"computes\"()",
+            "    @spock.lang.IgnoreIf({ false })\n    def \"computes\"()",
+        )
+        val output = selectAfterGammaSpecEdit(dir, "{ false }", "{ 1 > 2 }", gamma)
+
+        assertFullRun(dir, "startup-coverage", allSpecs, output)
+    }
+
+    @Test
+    fun `an edited Spock IgnoreIf closure that reads data runs everything`(@TempDir dir: File) {
+        // Spock calls the closure at discovery too, and defers it only once reading data throws.
+        val gamma = "src/test/groovy/dev/sample/GammaSpec.groovy" to """
+            package dev.sample
+
+            import spock.lang.Specification
+
+            class GammaSpec extends Specification {
+                @spock.lang.IgnoreIf({ data.n == 99 })
+                def "computes"() {
+                    expect:
+                    new Gamma().four(n) == n * 4
+
+                    where:
+                    n << [1, 2]
+                }
+            }
+        """.trimIndent()
+        val output = selectAfterGammaSpecEdit(dir, "data.n == 99", "data.n == 98", gamma)
+
+        assertFullRun(dir, "startup-coverage", allSpecs, output)
+    }
+
+    @Test
+    fun `a Spock IgnoreIf closure added to a feature runs everything`(@TempDir dir: File) {
+        // Spock runs the new condition at discovery, which no recorded coverage can account for.
+        val output = selectAfterGammaSpecEdit(
+            dir,
+            "    def \"computes\"()",
+            "    @spock.lang.IgnoreIf({ 1 > 2 })\n    def \"computes\"()",
+        )
+
+        assertFullRun(dir, "daemon-refused", allSpecs, output)
+        assertEquals("annotations-unrecorded", decisionNotes(dir)["refusal-kind"], output)
     }
 
     @Test

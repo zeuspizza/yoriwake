@@ -1333,6 +1333,7 @@ internal fun annotationRefusal(
                 )
             if (recordedAs(name) in recorded) continue
             if (prefix in ownTestClasses && Recordability.declaresTestMethod(bytes)) continue
+            if (prefix in ownTestClasses && closureOfFeatures(name, bytes, prefix, classes)) continue
             if (compilerWritten) continue
             return@runCatching refuse(
                 RefusalKind.ANNOTATIONS_UNRECORDED, name,
@@ -1348,6 +1349,26 @@ internal fun annotationRefusal(
         kind = RefusalKind.SCAN_REFUSED,
         detail = it.toString(),
     )
+}
+
+/**
+ * Whether [name] is a Groovy closure of the test class [prefix] that only its tests reach: the
+ * outer class declares a test method, and none of its annotations names the closure, or a class
+ * enclosing it, as a `Class` value. Spock runs a closure so named (an `@IgnoreIf` or `@Requires`
+ * condition) at discovery, before any test.
+ */
+private fun closureOfFeatures(
+    name: String,
+    bytes: ByteArray,
+    prefix: String,
+    classes: List<Pair<String, ByteArray>>,
+): Boolean {
+    if (!name.startsWith("$prefix$") || !Recordability.isGroovyClosure(bytes)) return false
+    val outer = classes.firstOrNull { it.first == prefix }?.second ?: return false
+    if (!Recordability.declaresTestMethod(outer)) return false
+    val named = Recordability.annotationClassValues(outer) ?: return false
+    val internal = name.replace('.', '/')
+    return named.none { internal == it || internal.startsWith("$it$") }
 }
 
 /** Whether [name] is a class the source behind [prefix] compiles to; mirrors `classesFor`, wider. */
