@@ -28,9 +28,19 @@ def expect(name, actual, expected):
 
 
 def case_a_liquid_span_survives_as_text():
-    text = "key: yoriwake-${{ runner.os }}-{% if x %}\n"
+    text = "# Title\n\n    key: yoriwake-${{ runner.os }}-{% if x %}\n"
     out = prepare.prepare_text(text, "docs/reference.md")
-    return expect("wrapped in raw", out, "{% raw %}\n" + text + "\n{% endraw %}\n") + expect(
+    failed = expect(
+        "only the line is wrapped, so the heading stays the page's title",
+        out,
+        "# Title\n\n{% raw %}    key: yoriwake-${{ runner.os }}-{% if x %}{% endraw %}\n",
+    )
+    try:
+        prepare.prepare_text("{{ x }} endraw\n", "README.md")
+        failed += expect("a line raw cannot wrap is refused", "no error", "ValueError")
+    except ValueError:
+        pass
+    return failed + expect(
         "a file without Liquid is left alone", prepare.prepare_text("plain\n", "README.md"), "plain\n"
     )
 
@@ -74,6 +84,7 @@ def case_a_link_to_a_published_page_points_at_its_html():
 def case_external_links_anchors_and_code_are_left_alone():
     text = (
         "[a](https://example.com/x.md) [b](#ci) [c](mailto:x@example.com) [d](docs/images/logo.svg)\n"
+        "[f](../outside.md)\n"
         "```markdown\n[e](CONTRIBUTING.md)\n```\n"
     )
     return expect("unchanged", prepare.prepare_text(text, "README.md"), text)
@@ -112,6 +123,7 @@ def case_a_complete_site_passes_the_check():
 def case_the_check_reports_what_the_site_lacks():
     broken = dict(SITE)
     broken["index.html"] += '<a href="docs/reference.html#gone">g</a><a href="/other/">o</a><img src="x.svg">'
+    broken["index.html"] += '<source srcset="docs/dark.svg 1x, docs/dark2.svg 2x">'
     broken["CHANGELOG.html"] = ""
     broken["docs/contract.md"] = ""
     llms = LLMS + "- [Gone](https://zeuspizza.github.io/yoriwake/docs/gone.html): g\n"
@@ -124,6 +136,8 @@ def case_the_check_reports_what_the_site_lacks():
             "index.html: docs/reference.html#gone is not in the site",
             "index.html: /other/ is not in the site",
             "index.html: x.svg is not in the site",
+            "index.html: docs/dark.svg is not in the site",
+            "index.html: docs/dark2.svg is not in the site",
             "llms.txt: https://zeuspizza.github.io/yoriwake/docs/gone.html is not a page of the site",
         ]),
     )

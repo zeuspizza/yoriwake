@@ -5,7 +5,7 @@ Markdown do not survive Jekyll as they read on GitHub, so `prepare` fixes them o
 checkout, never in a commit:
 
 - Liquid. `${{ runner.os }}` in a GitHub Actions example is a Liquid tag to Jekyll and renders
-  empty; a file holding one is wrapped in `{% raw %}`.
+  empty; a line holding one is wrapped in `{% raw %}`.
 - Links to files the site does not publish (CONTRIBUTING.md, LICENSE, scripts, sources) would be
   404s on the site; they point at the file on GitHub instead. A link to a published Markdown file
   points at its page: Jekyll rewrites neither a raw HTML `href` nor a link whose text wraps a line.
@@ -72,12 +72,15 @@ def prepare_text(text, page):
         elif not fenced:
             line = MARKDOWN_LINK.sub(lambda m: m.group(1) + rewrite(m.group(2), page), line)
             line = HTML_HREF.sub(lambda m: m.group(1) + rewrite(m.group(2), page), line)
+        # Line by line, not the whole file: a page whose first line is not its heading loses its
+        # title on the site.
+        if "{{" in line or "{%" in line:
+            if "endraw" in line:
+                raise ValueError(f"{page}: holds 'endraw', which a raw block cannot wrap")
+            body = line.rstrip("\r\n")
+            line = "{% raw %}" + body + "{% endraw %}" + line[len(body):]
         out.append(line)
     text = "".join(out)
-    if "{{" in text or "{%" in text:
-        if "endraw" in text:
-            raise ValueError(f"{page}: holds 'endraw', which a raw block cannot wrap")
-        text = "{% raw %}\n" + text + "\n{% endraw %}\n"
     return text
 
 
@@ -108,6 +111,8 @@ class Page(html.parser.HTMLParser):
         for name, value in attrs:
             if name in ("href", "src") and value:
                 self.links.append(value)
+            elif name == "srcset" and value:
+                self.links += [candidate.split()[0] for candidate in value.split(",") if candidate.strip()]
             elif name in ("id", "name") and value:
                 self.ids.add(value)
 

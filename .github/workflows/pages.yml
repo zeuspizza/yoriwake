@@ -1,23 +1,27 @@
 name: pages
 
 # The docs site, https://zeuspizza.github.io/yoriwake/: README.md, docs/ and llms.txt rendered by
-# GitHub Pages' Jekyll, with nothing generated committed. No pull request trigger: a run deploys.
+# GitHub Pages' Jekyll, with nothing generated committed. A pull request builds and checks the site
+# so a broken link fails before merge; only main deploys.
 on:
-  push:
+  pull_request:
     branches: [main]
-    paths:
+    paths: &site
       - README.md
       - docs/**
       - llms.txt
       - _config.yml
       - .github/pages/**
       - .github/workflows/pages.yml
+  push:
+    branches: [main]
+    paths: *site
   workflow_dispatch:
 
-# One deploy at a time; a newer push waits rather than cancelling one half deployed.
+# A newer push to a pull request cancels its older run.
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: pages-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -34,12 +38,18 @@ jobs:
       - uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697 # v1.0.13
       - run: python3 .github/pages/prepare.py check . _site
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        if: github.event_name != 'pull_request'
 
   deploy:
     name: deploy the site
     needs: build
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # One deploy at a time: a newer one waits rather than cancelling one half deployed.
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write
