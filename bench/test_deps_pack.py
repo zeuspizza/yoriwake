@@ -6,6 +6,8 @@ Cases return a count of failed checks; one `test_*` entry point asserts.
     python3 bench/test_deps_pack.py
 """
 
+import contextlib
+import io
 import os
 import sys
 import tarfile
@@ -112,9 +114,13 @@ def case_restore_survives_a_missing_or_broken_pack_and_snapshots_anyway():
             failures += fail("without a pack, the snapshot did not hold what was there")
         downloaded = os.path.join(root, "deps-in")
         _write(downloaded, "deps.tar", "not a tar")
-        deps_pack.restore(trees, downloaded, before)
+        # Captured: printed here, the warning would annotate the CI job that runs this test.
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            deps_pack.restore(trees, downloaded, before)
         if os.path.exists(downloaded) or not os.path.isfile(before):
             failures += fail("a broken pack was kept, or no snapshot was taken after it")
+        if "::warning::the dependency pack did not restore" not in printed.getvalue():
+            failures += fail(f"a broken pack was not warned about: {printed.getvalue()!r}")
     return failures
 
 

@@ -207,12 +207,13 @@ def touches_product(paths):
 #
 # No product suite reads these: the benchmark, the guard harness, and the workflows and scripts
 # verify.yml does not run. test_ci.py is the exception among those it runs, since the one step that
-# runs it runs on every change that is not docs only.
+# runs it, like the workflows' lint beside it, runs on every change that is not docs only.
 NO_SUITE_READS_PREFIXES = ("bench/",)
 NO_SUITE_READS_FILES = {"scripts/prove_guards.py", "scripts/test_prove_guards.py", "scripts/guard_costs.py",
                         "scripts/guard_costs.json", "scripts/test_guard_costs.py", ".github/test_ci.py"}
 VERIFY_READS = {".github/workflows/verify.yml", ".github/ci.py", ".github/assert_selection.py",
                 ".github/functional_shards.py", ".github/functional-shards.json", ".github/run_summary.py",
+                ".github/run_warnings.py", ".github/recorded-warnings.txt",
                 ".github/check_release_signing.sh", ".github/progress.init.gradle"}
 # The Maven suite compiles the Gradle plugin's break-suite verdicts (maven/build.gradle.kts), so a
 # change to them is not the plugin's alone.
@@ -515,10 +516,14 @@ def tested_tree(log):
     return found.pop() if len(found) == 1 else None
 
 
+RUN_SUMMARY = "run summary"
+
+
 def reuse_on_push(sha, tree, pulls, runs, jobs, log):
     """Which of `unit`, `maven` and `gradle` a push of `sha` (whose tree is `tree`) still needs, and
     why, in one line. An answer is taken from a pull request's run only when that pull request
-    merged as `sha`, the newest verify run of its head passed having tested `tree`, and every job
+    merged as `sha`, the newest verify run of its head passed (or failed in its run summary alone)
+    having tested `tree`, and every job
     reading the answer succeeded in it; anything else, or an answer GitHub did not give (None),
     runs everything. `pulls`, `runs` and `jobs` are the API's JSON, `log` the run's `changes` log."""
     def everything(why):
@@ -543,7 +548,7 @@ def reuse_on_push(sha, tree, pulls, runs, jobs, log):
     # The newest run says what a re-run or a superseding push concluded; an older green one does not.
     run = max(found, key=lambda run: (str(run.get("created_at") or ""), run.get("id") or 0))
     name = f"run {run.get('id')}"
-    if run.get("status") != "completed" or run.get("conclusion") != "success":
+    if run.get("status") != "completed" or run.get("conclusion") not in ("success", "failure"):
         return everything(f"{name} of pull request #{number} is {run.get('status')}, {run.get('conclusion')}")
     # A pull request's run tests its head merged with the base of that moment, which the head's
     # own tree, and so this push's, need not be.
@@ -556,6 +561,10 @@ def reuse_on_push(sha, tree, pulls, runs, jobs, log):
     concluded = {}
     for job in listed:
         concluded.setdefault(job.get("name"), set()).add(job.get("conclusion"))
+    # The run summary fails on a warning nobody recorded, which says nothing against the suites.
+    failed = {job for job, ends in concluded.items() if ends - {"success", "skipped"}}
+    if run.get("conclusion") != "success" and failed != {RUN_SUMMARY}:
+        return everything(f"{name} of pull request #{number} is {run.get('status')}, {run.get('conclusion')}")
     answer = {group: not all(concluded.get(job) == {"success"} for job in verify_job_names(group))
               for group in REUSABLE}
     # The coverage gate reads the unit build's data, and a Maven change runs the unit build, as in scope.

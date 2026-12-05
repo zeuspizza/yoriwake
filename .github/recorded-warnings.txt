@@ -1,0 +1,2 @@
+# Warnings a workflow run may leave, each with why it stays: job name | message | reason.
+# Both are fnmatch patterns; a warning matching no line fails the run (.github/run_warnings.py).

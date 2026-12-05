@@ -39,6 +39,7 @@ import functional_shards  # noqa: E402
 import guard_shards  # noqa: E402
 import matrix_check  # noqa: E402
 import run_summary  # noqa: E402
+import run_warnings  # noqa: E402
 
 
 def fail(message):
@@ -2156,7 +2157,8 @@ def verify_scope_problems(text):
             problems.append(f"job {job} runs only when an answer is true, so a failed detector skips it")
     build = _job_block(text, "build") or ""
     for step in re.split(r"\n(?=      - )", build.split("    steps:\n", 1)[-1]):
-        if not step.strip().startswith("- ") or "actions/checkout@" in step or "python3 .github/test_ci.py" in step:
+        if (not step.strip().startswith("- ") or "actions/checkout@" in step or "python3 .github/test_ci.py" in step
+                or "name: actionlint\n" in step):
             continue
         if "needs.changes.outputs.unit != 'false'" not in step:
             problems.append(f"a build step runs when no Gradle suite is needed: {step.strip().splitlines()[0]}")
@@ -2195,8 +2197,11 @@ def push_reuse_problems(text):
         problems.append("the changes job cannot read runs and pull requests")
     holders = [job for job in re.findall(r"^  ([\w-]+):\s*$", text.split("\njobs:\n", 1)[-1], re.M)
                if re.search(r"^\s+(actions|pull-requests): ", _job_block(text, job) or "", re.M)]
-    if holders != ["changes"]:
-        problems.append(f"reading runs or pull requests is granted to {holders}, not to the changes job alone")
+    # The run summary reads its own run's jobs and their warnings, and no pull request.
+    summary = _job_block(text, "run-summary") or ""
+    if holders != ["changes", "run-summary"] or "pull-requests: " in summary:
+        problems.append(f"reading runs or pull requests is granted to {holders}, not to the changes job alone "
+                        "(and the run summary its own run)")
     return problems
 
 
@@ -2242,7 +2247,7 @@ def case_verify_runs_each_job_on_the_answer_its_suites_need():
 PUSHED, PUSHED_TREE, PR_HEAD, OTHER_TREE = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 
 
-def _pr_jobs(skipped=(), failed=(), run_id=7):
+def _pr_jobs(skipped=(), failed=(), run_id=7, summary="success"):
     """A pull request run's jobs as the API lists them: a group skipped at job level shows each of
     its matrix jobs once, under its unexpanded name (as run 44852166450, a Maven-only change, did)."""
     jobs = [("what changed", "success")]
@@ -2254,6 +2259,7 @@ def _pr_jobs(skipped=(), failed=(), run_id=7):
         count = int(shards.group(1)) if shards else 0
         expanded = [ci.SHARD_NAME.sub(f"(shard {i}/{count})", name) for i in range(1, count + 1)] if shards else [name]
         jobs += [(each, "failure" if each in failed else "success") for each in expanded]
+    jobs.append((ci.RUN_SUMMARY, summary))
     return {"total_count": len(jobs), "jobs": [{"name": n, "conclusion": c, "run_id": run_id} for n, c in jobs]}
 
 
@@ -2317,6 +2323,12 @@ def case_a_push_to_main_skips_only_what_its_pull_request_run_proved():
             dict(older_green, conclusion="failure"),
             dict(run, id=7, status="completed", conclusion="success", created_at="2026-11-20T09:00:00Z")]}},
          {"unit": False, "maven": False, "gradle": False}),
+        ("only the run summary failed, on a warning", {"runs": {"workflow_runs": [
+            dict(run, id=7, status="completed", conclusion="failure", created_at="2026-11-20T09:00:00Z")]},
+            "jobs": _pr_jobs(summary="failure")}, {"unit": False, "maven": False, "gradle": False}),
+        ("the run summary and a shard failed", {"runs": {"workflow_runs": [
+            dict(run, id=7, status="completed", conclusion="failure", created_at="2026-11-20T09:00:00Z")]},
+            "jobs": _pr_jobs(failed=("functional on Gradle 9 (shard 2/5)",), summary="failure")}, everything),
         ("a run of another event", {"runs": {"workflow_runs": [dict(older_green, event="push")]}}, everything),
         ("jobs of another run", {"jobs": _pr_jobs(run_id=8)}, everything),
         ("a jobs page short of the total", {"jobs": dict(_pr_jobs(), total_count=40)}, everything),
@@ -4265,7 +4277,7 @@ def release_problems(text):
         if needed not in docs:
             found.append(f"`verify`'s run of the tests that read docs lacks `{needed}`")
     collect = _named_step(verify, "collect the release files")
-    if 'echo "tested-by.json" >> files' not in collect or "release_reuse.py record release/tested-by.json" not in collect:
+    if '    echo "tested-by.json"\n          } >> files' not in collect or "release_reuse.py record release/tested-by.json" not in collect:
         found.append("`verify` lists no `tested-by.json` with the files, so no attestation names the run that tested them")
     if "release/tested-by.json" not in jobs["github-release"]:
         found.append("`github-release` does not attach `tested-by.json`")
@@ -4415,7 +4427,7 @@ def case_a_release_that_rebuilds_or_spreads_a_key_is_reported():
             "&& steps.decision.outputs.checked_docs != 'false'", "&& steps.decision.outputs.checked_docs == 'true'", 1),
         "the doc tests leave a class out": text.replace(" --tests '*PublishedTokensTest'", "", 1),
         "the doc tests leave a case out": text.replace(" case_security_names_the_release_key", "", 1),
-        "the record is not listed": text.replace('          echo "tested-by.json" >> files\n', "", 1),
+        "the record is not listed": text.replace('            echo "tested-by.json"\n', "", 1),
         "the record is not attached": text.replace(" release/tested-by.json\n", "\n", 1),
         "the comparison builds the release version": text.replace(
             "          -PreleaseVersion=0.0.0-rehearsal --console=plain\n", '          -PreleaseVersion="$VERSION" --console=plain\n', 1),
@@ -6924,6 +6936,66 @@ def case_codeql_drops_only_the_excluded_rule_on_its_one_file():
     return 0
 
 
+def case_a_warning_fails_the_run_unless_it_is_recorded():
+    recorded = run_warnings.recorded_warnings(
+        "# comment\nselect on * | Node.js 20 actions are deprecated* | the action has no release on Node 24\n")
+    problems = 0
+    for warnings, expected in (
+        ([], []),
+        ([("select on windows", "Node.js 20 actions are deprecated.\nThe following actions...")], []),
+        ([("build", "Node.js 20 actions are deprecated. x")],
+         [("build", "Node.js 20 actions are deprecated. x")]),
+        ([("select on linux", "No files were found with the provided path: x")],
+         [("select on linux", "No files were found with the provided path: x")]),
+    ):
+        found = run_warnings.unrecorded(warnings, recorded)
+        if found != expected:
+            problems += fail(f"{warnings}: expected {expected}, got {found}")
+    return problems
+
+
+def case_the_run_s_warnings_are_read_from_its_finished_jobs():
+    """Only a finished job's warnings count; a notice or the summary's own running job do not."""
+    pages = {
+        "repos/o/r/actions/runs/1/jobs?filter=latest&per_page=100": [
+            {"id": 1, "name": "build", "status": "completed"}, {"id": 2, "name": ci.RUN_SUMMARY, "status": "in_progress"}],
+        "repos/o/r/check-runs/1/annotations?per_page=100": [
+            {"annotation_level": "warning", "message": "Node.js 20 actions are deprecated."},
+            {"annotation_level": "notice", "message": "runner image moves"}],
+        "repos/o/r/check-runs/2/annotations?per_page=100": [{"annotation_level": "warning", "message": "own step"}],
+    }
+    problems = 0
+    real_gh, real_recorded = run_warnings._gh, run_warnings.RECORDED
+    try:
+        run_warnings._gh = pages.__getitem__
+        with tempfile.TemporaryDirectory() as root:
+            for recorded, expected in (("", 1), ("build | Node.js 20 actions are deprecated* | no release yet\n", 0)):
+                run_warnings.RECORDED = os.path.join(root, "recorded.txt")
+                with open(run_warnings.RECORDED, "w", encoding="utf-8") as handle:
+                    handle.write(recorded)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = run_warnings.main(["o/r", "1"])
+                if code != expected or "1 warning(s)" not in out.getvalue():
+                    problems += fail(f"recorded {recorded!r}: exit {code}, printed {out.getvalue()!r}")
+    finally:
+        run_warnings._gh, run_warnings.RECORDED = real_gh, real_recorded
+    with open(os.path.join(WORKFLOWS, "verify.yml"), encoding="utf-8") as handle:
+        if f"    name: {ci.RUN_SUMMARY}\n" not in (_job_block(handle.read(), "run-summary") or ""):
+            problems += fail("verify.yml's run-summary job is not named as push reuse expects")
+    return problems
+
+
+def case_every_recorded_warning_has_a_reason():
+    with open(run_warnings.RECORDED, encoding="utf-8") as handle:
+        run_warnings.recorded_warnings(handle.read())
+    try:
+        run_warnings.recorded_warnings("build | some warning\n")
+    except SystemExit:
+        return 0
+    return fail("a recorded warning without a reason was accepted")
+
+
 CASES = (
     case_a_captured_jdk_is_named_as_temurin_publishes_the_same_build,
     case_every_functional_shard_keeps_its_evidence_when_it_fails,
@@ -7117,6 +7189,9 @@ CASES = (
     case_a_failed_shard_uploads_its_compile_gate_probe_log,
     case_the_publish_jobs_restore_the_cache_of_the_job_that_publishes_on_main,
     case_codeql_drops_only_the_excluded_rule_on_its_one_file,
+    case_a_warning_fails_the_run_unless_it_is_recorded,
+    case_the_run_s_warnings_are_read_from_its_finished_jobs,
+    case_every_recorded_warning_has_a_reason,
 )
 
 

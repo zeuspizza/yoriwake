@@ -233,8 +233,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/recording-rows"
           cp "bench/results/$PROJECT.isolated.json" "$RUNNER_TEMP/recording-rows/"
       # Read by whoever dispatched the run, beside the last full sweep's shared rows; a week covers that.
+      # Only after the step above succeeded: its last line is what puts a file there.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
         with:
           name: recording-rows-${{ inputs.rows }}
           path: ${{ runner.temp }}/recording-rows/
