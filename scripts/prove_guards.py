@@ -6522,6 +6522,12 @@ MUTATIONS = [
      "        if ((endingClass == null && startingClass == null) || nextScopeUnknown || endingScopeUnknown) {",
      "        if ((endingClass == null && startingClass == null) || nextScopeUnknown) {",
      agent_suite, "a window after a vintage test and before a Jupiter class belongs to no test"),
+    # A build may keep a jar of its own named like the plugin's agent under the root's `.gradle`:
+    # told by name, it would be named only, and its replacement left the complement's record equal.
+    ("the complement's stamp tells the plugin's agent jar by its path", SELECTION_RECORD,
+     '                if (it.startsWith(".gradle/") && !it.endsWith("/${AgentJar.DIRECTORY}/${AgentJar.RESOURCE}")) when {\n',
+     '                if (it.startsWith(".gradle/") && file.name != AgentJar.RESOURCE) when {\n',
+     unit_suite, "the classpath digest follows the content of a build's jar under the root's gradle directory named like the plugin's agent"),
 ]
 # THE TESTS EACH SUITE RUNS, so a change to a test selects the guards that test is what proves.
 SUITE_TESTS = {

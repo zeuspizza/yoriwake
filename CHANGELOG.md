@@ -21,6 +21,10 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 - A JUnit 4 class's `@AfterClass` before a JUnit Jupiter class in the same JVM is no longer filed under the Jupiter class. Map: left alone; the next capture applies it.
 - Maven 4: a selecting run on a project without `.mvn` no longer runs every test after the first build. Map: left alone.
 
+### Fixed
+
+- A complement run reads a jar of your own named `yoriwake-agent.jar` under the project's `.gradle` by its content. Map: left alone.
+
 ## [0.8.0] - 2026-12-04
 
 **Your map:** left alone; the next capture adds what the test task runs its tests with and, on Maven, the loaded-class union. A changed build file is judged by its effect only after that capture; until then it runs every test. A trusted-map list names no 0.8.0 map until the default branch's next run writes one ([From 0.7.0 to 0.8.0](docs/reference.md#from-070-to-080)).

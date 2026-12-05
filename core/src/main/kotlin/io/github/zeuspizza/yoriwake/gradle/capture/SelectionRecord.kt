@@ -307,8 +307,9 @@ internal object SelectionRecord {
             }
             if (inHome != null && TRANSFORM_CACHE.containsMatchIn(inHome)) return@map "gradle:$inHome"
             file.relativeToOrNull(rootDir)?.takeUnless { it.path.startsWith("..") }?.invariantSeparatorsPath?.let {
-                // The walk leaves out the root's `.gradle`, so what the build keeps there is read here.
-                if (it.startsWith(".gradle/") && file.name != AgentJar.RESOURCE) when {
+                // The walk leaves out the root's `.gradle`, so what the build keeps there is read here;
+                // the plugin's own agent jar is told by its path, as a build's jar may share its name.
+                if (it.startsWith(".gradle/") && !it.endsWith("/${AgentJar.DIRECTORY}/${AgentJar.RESOURCE}")) when {
                     inHome == null -> {
                         val digest = ClasspathFiles.contentDigest(file)
                         if (digest == ClasspathFiles.UNREADABLE) return unmatched("$it could not be read")

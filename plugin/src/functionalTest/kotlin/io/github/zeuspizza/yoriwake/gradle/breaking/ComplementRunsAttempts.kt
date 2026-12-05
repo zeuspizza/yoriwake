@@ -4,6 +4,8 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /**
  * Attempts on complement runs. A complement run leaves out the tests a selecting run at the same
@@ -423,6 +425,34 @@ class ComplementRunsAttempts : BreakAttempt() {
             dir, "dev.sample.A9TargetTest", Aim.Forced(AgentContract.COMPLEMENT_RECORD_MISMATCH_KIND),
             listOf(codec, other, first, target, classOrderByName), build,
             narrow = ::rewriteCodec, selecting = listOf("-Pflavor=a"), complementing = listOf("-Pflavor=b"),
+        )
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    /** A jar holding `flavor.properties` with [flavor], at [jar]. */
+    private fun flavorJar(jar: File, flavor: String) {
+        jar.parentFile.mkdirs()
+        ZipOutputStream(jar.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("flavor.properties"))
+            zip.write("flavor=$flavor\n".toByteArray())
+            zip.closeEntry()
+        }
+    }
+
+    // Track: code reading. Boundary: the classpath digest reads by content what the classpath holds
+    // under the root's `.gradle`, but for the plugin's own agent jar, which it names only, told by
+    // its path. Here the build keeps a jar of its own there under that file name, in another
+    // directory, and replaces it between the selecting run and the complement.
+    @Test
+    fun `a jar under the project's gradle directory named like the plugin's agent, replaced between the two runs, is a record mismatch`(@TempDir dir: File) {
+        val jar = File(dir, ".gradle/tools/yoriwake-agent.jar")
+        flavorJar(jar, "a")
+        val build = minimalBuild + "\ndependencies { testRuntimeOnly(files(\".gradle/tools/yoriwake-agent.jar\")) }\n"
+        val result = complementAttempt(
+            dir, "dev.sample.A9TargetTest", Aim.Forced(AgentContract.COMPLEMENT_RECORD_MISMATCH_KIND),
+            listOf(codec, other, first, flavorTarget("flavor.properties"), classOrderByName), build,
+            narrow = ::rewriteCodec, between = { flavorJar(jar, "b") },
         )
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)
