@@ -699,6 +699,7 @@ attempt is not a load only when opening it fails.
 | Gradle file events | `org.gradle.fileevents.FileEvents` | [0.2.8](https://github.com/gradle/gradle-fileevents/tree/0.2.8/src/main/cpp) | nothing; it watches the directories a test names for changes |
 | SQLite JDBC (conditional, below) | `org.sqlite.SQLiteJDBCLoader` | [3.53.4.0](https://github.com/xerial/sqlite-jdbc/tree/3.53.4.0/src/main/java/org/sqlite/core) only | the database files a test names and the journal, WAL and lock files SQLite names after them; random temporary files; `/dev/urandom` |
 | Robolectric native runtime, SDK 34 and lower | `org.robolectric.nativeruntime.DefaultNativeRuntimeLoader` | [nativeruntime-dist-compat 1.0.18](https://android.googlesource.com/platform/superproject/+/c296012b54d9fe7c63f6059bd423f3169ef59c95) (AOSP, android12-hostruntime-dev branch) | the ICU data and hyphenation files its loader extracts; the database files a test names and the journal, WAL and lock files SQLite names after them; font files by a path from Java; ICU's own `.dat` and `.res` files in the directories `ICU_DATA`, `ICU_TIMEZONE_FILES_DIR` and, on Linux, the `ANDROID_*` roots name; `/etc/localtime` and `/usr/share/zoneinfo`. SQLite extension loading and ICU plugins are compiled out |
+| Robolectric runtime from the android-all jar, SDK 36 (conditional, below) | `org.robolectric.nativeruntime.DefaultNativeRuntimeLoader` | [AOSP android-16.0.0_r1](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-16.0.0_r1/core/jni/platform/host/HostRuntime.cpp) (android-all `16-robolectric-13921718`, build `BLR2.250402.052`), for the classes Robolectric 4.16.1 registers | the ICU data and hyphenation files its loader extracts; the database files a test names and the journal, WAL and lock files SQLite names after them; font files and a shader cache file by a path from Java; ICU's own `.dat` and `.res` files in the directories `ICU_DATA`, `ICU_TIMEZONE_FILES_DIR` and the `ANDROID_*` roots name; `/etc/localtime` and `/usr/share/zoneinfo`. SQLite extension loading and ICU plugins are compiled out |
 
 Notes on the list:
 
@@ -717,9 +718,14 @@ Notes on the list:
   entry counts only at the versions listed, read from the classes jar's own version file, and only
   when that method in the loading class's loader takes the check; otherwise the load applies the
   wide rule.
-- Robolectric's loader loads the reviewed runtime for SDK 34 and lower only. From SDK 35 it
-  loads `libandroid_runtime` out of the android-all jar, a build not reviewed, which applies the
-  wide rule.
+- From SDK 35 Robolectric's loader loads `libandroid_runtime` out of the android-all jar. Each
+  SDK's jar ships a different build of that name, holding the natives of the whole framework, jar
+  and APK readers among them; it binds those of the classes named in the system properties
+  `core_native_classes` and `graphics_native_classes` when it loads. It is listed on a condition:
+  the loaded file counts only when its SHA-256 is that of SDK 36's Linux x86_64 or macOS aarch64
+  or x86_64 build, and every class both properties name is one Robolectric 4.16.1 names. Another
+  SDK's build, a list naming any other class or a missing list, and on macOS a set `DYLD_`
+  variable apply the wide rule.
 - Reviewed and left off: netty-tcnative's OpenSSL build, which reads a configuration file and
   loads modules from paths the environment names; and JNA, which calls any native function.
 - netty-tcnative's BoringSSL build is listed by what the file is, not its name, which its OpenSSL

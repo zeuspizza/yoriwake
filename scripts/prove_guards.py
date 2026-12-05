@@ -238,6 +238,7 @@ REVIEWED_LIBRARIES = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/cap
 REVIEWED_CHILDREN = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/ReviewedChildren.java"
 GUARD_HOOKS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/GuardHooks.java"
 JAR_IDENTITY = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/JarIdentity.java"
+LIBRARY_DIGEST = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/LibraryDigest.java"
 ATTACHED_LOADER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/host/AttachedLoader.java"
 CAPTURE_CLAIM = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/CaptureClaim.java"
 PLATFORM_EVENTS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/engines/PlatformEvents.java"
@@ -2924,6 +2925,27 @@ MUTATIONS = [
      '"librobolectric-nativeruntime\\\\.(so|dylib)"',
      '"librobolectric-nativeruntime_struck"',
      agent_suite, "every reviewed entry matches the names its loader gives the file, and nothing else"),
+    # Robolectric's runtime from SDK 35 counts only for a reviewed build's bytes and reviewed classes.
+    ("a library identified by its digest is taken on its name alone", TOUCH_RECORDER,
+     "            return LibraryDigest.unmet(loaded,",
+     "            return true ? null : LibraryDigest.unmet(loaded,",
+     agent_suite, "Robolectric's SDK 35 and later runtime of bytes nobody reviewed touches every class from its load"),
+    ("any build of a library listed by its digest counts", LIBRARY_DIGEST,
+     "        if (!Arrays.asList(digests).contains(digest)) {",
+     "        if (false) {",
+     agent_suite, "another build of the same name does not count"),
+    ("a library listed by its digest may register any class", LIBRARY_DIGEST,
+     "                if (!names.contains(listed)) {",
+     "                if (false) {",
+     agent_suite, "a list naming a class nobody reviewed, or an empty name, does not count"),
+    ("a library listed by its digest counts without its class lists", LIBRARY_DIGEST,
+     '                return name + " is not set";',
+     "                continue;",
+     agent_suite, "a list that is not set does not count"),
+    ("a library listed by its digest ignores DYLD variables", LIBRARY_DIGEST,
+     "        if (redirected != null) {\n            return redirected;\n        }\n        String digest;",
+     "        if (false) {\n            return redirected;\n        }\n        String digest;",
+     agent_suite, "on macOS a set DYLD variable leaves the library uncounted"),
     ("Amazon Corretto Crypto Provider is not reviewed", REVIEWED_LIBRARIES,
      '"libamazonCorrettoCryptoProvider\\\\.(so|dylib)"',
      '"libamazonCorrettoCryptoProvider_struck"',

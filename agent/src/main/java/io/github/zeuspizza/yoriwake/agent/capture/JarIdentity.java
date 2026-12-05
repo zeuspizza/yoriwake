@@ -40,13 +40,9 @@ final class JarIdentity {
         if (!loaded.isAbsolute()) {
             return "the file the JDK loaded is not known, so it cannot be compared";
         }
-        if (System.getProperty("os.name", "").startsWith("Mac")) {
-            for (String variable : new String[] {"DYLD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES",
-                    "DYLD_FALLBACK_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH"}) {
-                if (environment.apply(variable) != null) {
-                    return variable + " is set, which can load another library than the file compared";
-                }
-            }
+        String redirected = dyldSet(environment, System.getProperty("os.name", ""));
+        if (redirected != null) {
+            return redirected;
         }
         String why = "no resource a jar beside " + caller.getName() + " holds is the file loaded";
         for (String name : candidates(loaded.getName())) {
@@ -64,6 +60,20 @@ final class JarIdentity {
             }
         }
         return why;
+    }
+
+    /** On macOS ({@code os}), why a set {@code DYLD_} variable can load another library than the file compared; otherwise null. */
+    static String dyldSet(Function<String, String> environment, String os) {
+        if (os != null && os.startsWith("Mac")) {
+            for (String variable : new String[] {"DYLD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES",
+                    "DYLD_FALLBACK_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH", "DYLD_IMAGE_SUFFIX",
+                    "DYLD_VERSIONED_LIBRARY_PATH"}) {
+                if (environment.apply(variable) != null) {
+                    return variable + " is set, which can load another library than the file compared";
+                }
+            }
+        }
+        return null;
     }
 
     /**
