@@ -50,12 +50,23 @@ class ExplainMojo : AbstractMojo() {
         val home = File(root, Recording.MAPS_HOME)
         val classpath = runCatching { project.testClasspathElements.map(::File) }.getOrDefault(emptyList())
         val selection = Selection(session, root, consoleLog)
+        val ignore = Settings.pathIgnoreOf(project, session)
+        if (ignore.notReadByTests.isNotEmpty()) consoleLog.warn(Settings.notReadByTestsDeprecation(project))
+        val dependsOn = Settings.dependsOnOf(project, session, root, TestExecutions.of(session, session.allProjects).map { it.id }.toSet())
         for (each in TestExecutions.of(session, listOf(project)).filter { execution == null || it.id == execution }) {
-            explain(each, MapLocation.forTask(home, each.key), root, classpath, selection)
+            explain(each, MapLocation.forTask(home, each.key), root, classpath, selection, ignore, dependsOn.filter { it.execution == each.id })
         }
     }
 
-    private fun explain(each: TestExecutions.Found, mapDir: File, root: File, classpath: List<File>, selection: Selection) {
+    private fun explain(
+        each: TestExecutions.Found,
+        mapDir: File,
+        root: File,
+        classpath: List<File>,
+        selection: Selection,
+        ignore: Settings.Ignore,
+        dependsOn: List<Settings.DependsOn>,
+    ) {
         val name = each.name
         // Declined as the build would decline it, in the same order, before any selection step.
         val agentGoal = each.ownAgentGoal.takeIf { JacocoAdoption.executions(project, it).isNotEmpty() }
@@ -109,8 +120,9 @@ class ExplainMojo : AbstractMojo() {
                 worked = { done, base -> worked = done to base },
                 narrowLineOnlyChanges = Settings.narrowLineOnlyChangesOf(project, session),
                 unionFilter = unionFilter,
-                ignore = Settings.pathIgnoreOf(project, session),
+                ignore = ignore,
                 stampedConstants = Settings.stampedConstantsOf(project, session),
+                dependsOn = dependsOn,
             )
             val refused = properties.getProperty(AgentContract.REFUSED_PROPERTY)
             val done = worked

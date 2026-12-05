@@ -91,8 +91,16 @@ internal class Recording(
     /** Each module's pinned tests, read before anything runs so that a pattern it cannot use fails the build. */
     private val pins = session.projects.associate { it.id to Settings.alwaysRunOf(it, session) }
 
-    /** Each module's `pathIgnore`, read now for the same reason. */
-    private val ignores = session.projects.associate { it.id to Settings.pathIgnoreOf(it, session) }
+    /** Each module's `pathIgnore` and `notReadByTests`, read now for the same reason. */
+    private val ignores = session.projects.associate { it.id to Settings.pathIgnoreOf(it, session) }.also { read ->
+        session.projects.filter { read[it.id]?.notReadByTests?.isNotEmpty() == true }
+            .forEach { log.warn(Settings.notReadByTestsDeprecation(it)) }
+    }
+
+    /** Each module's `dependsOn`, read now for the same reason, against every test execution of the reactor. */
+    private val dependsOn = TestExecutions.of(session, session.allProjects).map { it.id }.toSet().let { ids ->
+        session.projects.associate { it.id to Settings.dependsOnOf(it, session, root, ids) }
+    }
 
     /** Each module's environment lists and whether it records one test at a time, read now for the same reason. */
     private val environments = session.projects.associate { it.id to Settings.environmentOf(it, session) }
@@ -343,6 +351,7 @@ internal class Recording(
             narrowLineOnlyChanges = Settings.narrowLineOnlyChangesOf(project, session),
             ignore = ignores[project.id] ?: Settings.pathIgnoreOf(project, session),
             stampedConstants = Settings.stampedConstantsOf(project, session),
+            dependsOn = dependsOn[project.id].orEmpty().filter { it.execution == execution.executionId },
         )
         // A selecting or complement execution may leave out every test, which Surefire would otherwise fail on.
         if (kind == RunPlan.Kind.SELECT || kind == RunPlan.Kind.COMPLEMENT) child(configuration, "failIfNoTests").value = "false"

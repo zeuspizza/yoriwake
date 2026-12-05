@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.maven
 
 import io.github.zeuspizza.yoriwake.agent.select.AlwaysRun
+import io.github.zeuspizza.yoriwake.agent.select.PathGlob
 import io.github.zeuspizza.yoriwake.agent.select.Strictness
 import io.github.zeuspizza.yoriwake.gradle.IsolatedCaptureForks
 import io.github.zeuspizza.yoriwake.gradle.capture.IsolatedPick
@@ -36,13 +37,22 @@ internal class Settings(
     class Environment(val systemPropertyIgnore: List<String>, val environmentInclude: List<String>)
 
     /**
-     * A module's `<pathIgnore>` entries, whether [PathIgnore.DEFAULTS] are matched after them, and
-     * its `<stampedFiles>`: build output whose change alone is no move.
+     * A module's `<pathIgnore>` entries, whether [PathIgnore.DEFAULTS] are matched after them, its
+     * `<stampedFiles>`: build output whose change alone is no move, and its deprecated
+     * `<notReadByTests>`, whose `*` crosses directories and which nothing protects.
      */
-    class Ignore(val entries: List<String>, val defaults: Boolean, val stampedFiles: List<String> = emptyList()) {
+    class Ignore(
+        val entries: List<String>,
+        val defaults: Boolean,
+        val stampedFiles: List<String> = emptyList(),
+        val notReadByTests: List<String> = emptyList(),
+    ) {
         /** The default entries this module matches, none when `<pathIgnoreDefaults>` is false. */
         val defaultEntries: List<String> get() = if (defaults) PathIgnore.DEFAULTS else emptyList()
     }
+
+    /** One `<dependsOn>` entry: the execution id it names, its glob as written, and the glob over root-relative paths. */
+    class DependsOn(val execution: String, val glob: String, val resolved: String)
 
     companion object {
         const val PLUGIN_KEY = "io.github.zeuspizza:yoriwake-maven-plugin"
@@ -173,7 +183,49 @@ internal class Settings(
                 }
             val defaults = configuration?.getChild("pathIgnoreDefaults")?.value
                 ?.let { parseFlag("${project.artifactId}'s <pathIgnoreDefaults>", it.trim()) } ?: true
-            return Ignore(entries("pathIgnore"), defaults, entries("stampedFiles"))
+            val notReadByTests = configuration?.getChild("notReadByTests")?.children
+                ?.map { it.value.orEmpty().trim() }?.filter(String::isNotEmpty).orEmpty()
+            return Ignore(entries("pathIgnore"), defaults, entries("stampedFiles"), notReadByTests)
+        }
+
+        /** The warning every build that sets `<notReadByTests>` gets, as on Gradle. */
+        fun notReadByTestsDeprecation(project: MavenProject): String =
+            "[yoriwake] ${project.artifactId}: notReadByTests is deprecated and will be removed in a later release. " +
+                "Use pathIgnore, whose globs are Ant-style (`docs/**` for everything under docs) and which keeps " +
+                "a path forcing when it is a build file, a source, named in compiled classes or read by a test."
+
+        /**
+         * [project]'s `<dependsOn>` entries, `<execution id>=<glob>` per child element, read where
+         * `<pathIgnore>` is, with globs resolved against the module (the reactor root with a leading
+         * `/`). [executionIds] are the ids of every Surefire and Failsafe execution of the reactor,
+         * not the module's: a parent's entries reach modules without that execution, which leave
+         * them unused. An entry that is not `id=glob`, names no execution, or whose glob the grammar
+         * refuses fails the build. No `-D` form, as for `<pathIgnore>`.
+         */
+        fun dependsOnOf(project: MavenProject, session: MavenSession, root: File, executionIds: Set<String>): List<DependsOn> {
+            val moduleDir = project.basedir?.absoluteFile?.relativeToOrNull(root.absoluteFile)?.invariantSeparatorsPath.orEmpty()
+            return moduleConfiguration(project, session)?.getChild("dependsOn")?.children
+                ?.map { it.value.orEmpty().trim() }?.filter(String::isNotEmpty).orEmpty()
+                .map { entry ->
+                    val id = entry.substringBefore('=', "").trim()
+                    val glob = entry.substringAfter('=', "").trim()
+                    fun refuse(why: String): Nothing = throw MavenExecutionException(
+                        "[yoriwake] ${project.artifactId}: dependsOn holds '$entry', which $why. An entry is a Surefire " +
+                            "or Failsafe execution's id, `=`, and an Ant-style glob relative to this module, or to the " +
+                            "reactor root with a leading `/`: `*` and `?` within a directory, `**` as a whole segment " +
+                            "for any number of directories.",
+                        null as Throwable?,
+                    )
+                    if (id.isEmpty() || '=' !in entry) refuse("is not `id=glob`")
+                    if (id !in executionIds) {
+                        refuse(
+                            "names no Surefire or Failsafe execution of the reactor (it has " +
+                                "${executionIds.sorted().joinToString().ifEmpty { "none" }})"
+                        )
+                    }
+                    PathGlob.problem(glob)?.let { refuse("has a glob that $it") }
+                    DependsOn(id, glob, PathGlob.resolve(glob, moduleDir))
+                }
         }
 
         /**

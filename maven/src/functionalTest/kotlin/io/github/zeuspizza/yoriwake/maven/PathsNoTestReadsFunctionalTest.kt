@@ -11,6 +11,8 @@ import kotlin.test.assertNotEquals
 /**
  * `<pathIgnore>` and its defaults on Maven: a change to only paths no test reads runs nothing
  * extra, a path a test read at capture still runs that test, and what compiles or builds stays.
+ * With them the deprecated `<notReadByTests>`, and `<dependsOn>`: paths an execution's tests
+ * depend on where coverage cannot see.
  */
 class PathsNoTestReadsFunctionalTest {
 
@@ -311,24 +313,80 @@ class PathsNoTestReadsFunctionalTest {
         assertEquals(setOf("dev.demo.lib.GreeterTest"), ran(output), output)
     }
 
+    /** The demo with the plugin given [configuration], committed, and nothing captured. */
+    private fun configured(dir: File, configuration: String): File =
+        FunctionalMaven.copy(FunctionalMaven.demo, dir).also { project ->
+            File(project, "pom.xml").apply {
+                writeText(
+                    readText().replace(
+                        "<extensions>true</extensions>\n      </plugin>",
+                        "<extensions>true</extensions>\n        <configuration>$configuration</configuration>\n      </plugin>",
+                    )
+                )
+            }
+            git(project, "init", "-q")
+            git(project, "add", ".")
+            git(project, "commit", "-q", "-m", "demo")
+        }
+
     @Test
     fun `an entry outside the grammar fails the build naming pathIgnore and the entry`(@TempDir dir: File) {
-        val project = FunctionalMaven.copy(FunctionalMaven.demo, dir)
-        File(project, "pom.xml").apply {
-            writeText(
-                readText().replace(
-                    "<extensions>true</extensions>\n      </plugin>",
-                    "<extensions>true</extensions>\n        <configuration><pathIgnore><path>!docs/**</path></pathIgnore></configuration>\n      </plugin>",
-                )
-            )
-        }
-        git(project, "init", "-q")
-        git(project, "add", ".")
-        git(project, "commit", "-q", "-m", "demo")
+        val project = configured(dir, "<pathIgnore><path>!docs/**</path></pathIgnore>")
 
         val result = FunctionalMaven.run(maven, project, "verify", "-pl", "lib")
 
         assertNotEquals(0, result.exitCode, result.output)
         assertContains(result.output, "pathIgnore holds '!docs/**', which starts with `!`")
+    }
+
+    @Test
+    fun `a changed file notReadByTests lists is no change, with a deprecation warning`(@TempDir dir: File) {
+        val project = captured(dir, "<notReadByTests><path>notes/*</path></notReadByTests>", "notes/deep/plan.txt" to "plan\n")
+        write(project, "notes/deep/plan.txt", "plan, again\n")
+
+        val output = selecting(project)
+
+        assertEquals(emptySet(), ran(output), output)
+        assertEquals("narrowed", notes(project)["outcome"], output)
+        assertContains(output, "lib: notReadByTests is deprecated and will be removed in a later release. Use pathIgnore")
+    }
+
+    @Test
+    fun `a path the pom-packaged root declares for an execution runs its module's execution in full`(@TempDir dir: File) {
+        val project = captured(
+            dir, "<dependsOn><entry>default-test=/docker/**</entry></dependsOn>",
+            "docker/compose.yml" to "services: {}\n",
+        )
+        write(project, "docker/compose.yml", "services: { db: {} }\n")
+
+        val output = selecting(project)
+
+        assertEquals(setOf("dev.demo.lib.GreeterTest", "dev.demo.lib.CounterTest"), ran(output), output)
+        assertEquals("declared-path-changed", notes(project)["refusal-kind"], output)
+        assertContains(output, "docker/compose.yml changed, which dependsOn declares every test of this task depends on (/docker/**)")
+
+        val explained = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:explain", "-pl", "lib", "-Dyoriwake.base=HEAD")
+            .succeeded().output
+        assertContains(File(mapDir(project), "explain.json").readText(), """"refusalKind": "declared-path-changed"""", message = explained)
+    }
+
+    @Test
+    fun `a dependsOn entry naming no execution of the reactor fails the build naming it`(@TempDir dir: File) {
+        val project = configured(dir, "<dependsOn><entry>integration=/docker/**</entry></dependsOn>")
+
+        val result = FunctionalMaven.run(maven, project, "verify", "-pl", "lib")
+
+        assertNotEquals(0, result.exitCode, result.output)
+        assertContains(result.output, "dependsOn holds 'integration=/docker/**', which names no Surefire or Failsafe execution of the reactor")
+    }
+
+    @Test
+    fun `a dependsOn entry that matches every path fails the build naming it`(@TempDir dir: File) {
+        val project = configured(dir, "<dependsOn><entry>default-test=**</entry></dependsOn>")
+
+        val result = FunctionalMaven.run(maven, project, "verify", "-pl", "lib")
+
+        assertNotEquals(0, result.exitCode, result.output)
+        assertContains(result.output, "dependsOn holds 'default-test=**', which has a glob that matches every path")
     }
 }

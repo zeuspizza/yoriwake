@@ -2347,8 +2347,12 @@ the Gradle plugin.
   per child element, `<variable>DB_MODE</variable>`, `<property>build.*</property>`) and
   `<recordSequentially>`, `<narrowDependencies>` and `<narrowLineOnlyChanges>` are read per module
   too, a module with no plugin entry of its own taking the root's; the `-D` of the same name
-  overrides each of the last three. `<pathIgnore>`, `<pathIgnoreDefaults>`, `<stampedFiles>` and
-  `<stampedConstants>` are read the same way, with no `-D` form ([on Maven](#on-maven)).
+  overrides each of the last three. `<pathIgnore>`, `<pathIgnoreDefaults>`, `<stampedFiles>`,
+  `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
+  (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for
+  Gradle's `Test` task) are read the same way, with no `-D` form ([on Maven](#on-maven)). An
+  entry a parent POM hands a module without that execution is unused there; an id no execution
+  of the reactor has fails the build.
 
   ```xml
   <configuration>
@@ -2360,8 +2364,7 @@ the Gradle plugin.
 
 - **`-Dtest`** (or `-Dit.test` for Failsafe) makes a selecting run run every test it names
   (`tests-named`), as `--tests` does on Gradle.
-- **Not on Maven**: `notReadByTests`, `dependsOn` (a test's `yoriwake-depends-on:`
-  tag still selects it) and `narrowPlainRunners`.
+- **Not on Maven**: `narrowPlainRunners`.
 - **Recording a parallel suite**: under `recordSequentially`, a recording run turns Jupiter's and
   Vintage's parallel switches off through `<properties><configurationParameters>`, which outrank
   every other route, and each test JVM confirms it before recording. Any other run (selecting,
