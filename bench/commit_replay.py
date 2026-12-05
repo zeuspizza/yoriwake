@@ -57,6 +57,7 @@ sys.path.insert(0, HERE)
 import forcing_mutations  # noqa: E402
 import revert  # noqa: E402
 from process import STALLED  # noqa: E402
+from progress import Progress  # noqa: E402
 
 SCHEMA = "commit-replay/v1"
 FILE = "commit-replay.json"
@@ -300,6 +301,7 @@ def replay(checkout, drawn, *, reset, compile_tests, explain, budget_seconds, cl
     passed, the commits and asks left are not asked, the commit being compiled included.
     """
     rows, started = [], clock()
+    counter = Progress(len(drawn), "commits", "replay")
     try:
         for commit in drawn:
             row = {"sha": commit["sha"], "outcome": NOT_ASKED}
@@ -324,6 +326,7 @@ def replay(checkout, drawn, *, reset, compile_tests, explain, budget_seconds, cl
             rows.append(row)
             print(f"  {row['sha'][:12]} {row['outcome']} "
                   f"{row.get('cause') or row.get('reason') or ''}".rstrip(), flush=True)
+            counter.step()
     finally:
         # Also on an interrupt or a build that could not be launched: no reverted commit stays.
         restored = reset()

@@ -127,8 +127,11 @@ jobs:
           # Outside the checkout: run.py refuses a checkout with changes it did not make.
           out="$RUNNER_TEMP/recording-cost/$PROJECT"
           mkdir -p "$out"
+          arms=(shared isolated-1 "isolated-$cores")
+          started=$(date +%s)
+          timed=0
           for repeat in $(seq 1 "$REPEATS"); do
-            for arm in shared isolated-1 "isolated-$cores"; do
+            for arm in "${arms[@]}"; do
               case "$arm" in
                 shared) flags=(); results="bench/results/$PROJECT.json" ;;
                 *) flags=(--isolated-capture --isolated-forks "${arm#isolated-}"); results="bench/results/$PROJECT.isolated.json" ;;
@@ -141,6 +144,8 @@ jobs:
                 cp "$results" "$out/$arm-$repeat-$(basename "$results")"
               fi
               git checkout -q HEAD -- "$results" 2>/dev/null || rm -f "$results"
+              timed=$((timed + 1))
+              python3 bench/progress.py "$timed" "$((${#arms[@]} * REPEATS))" arms "$started" "$PROJECT"
             done
           done
           python3 bench/recording_cost.py "$out" | tee -a "$GITHUB_STEP_SUMMARY"

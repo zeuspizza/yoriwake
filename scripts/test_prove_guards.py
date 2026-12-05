@@ -195,6 +195,32 @@ def case_a_suite_that_merely_crashed_proves_no_guard():
     return failures
 
 
+def case_each_verdict_is_counted_and_each_phase_announced():
+    """A shard's log says how many of its guards have a verdict, and which phase it is in."""
+    failures = 0
+    pg.MUTATIONS.append(guard(expect=None))
+    index = len(pg.MUTATIONS) - 1
+    saved = {key: pg._RUN[key] for key in ("progress", "phase", "phases", "outcomes")}
+    out = io.StringIO()
+    try:
+        pg._RUN.update(progress=pg.progress.Progress(2, "guards", "guards, shard 3/8"),
+                       phases={}, outcomes={}, phase=None)
+        with contextlib.redirect_stdout(out):
+            pg._phase("functional")
+            pg._report(index, ["FAIL: the check it names"], None)
+            pg._report(index, None, None)
+    finally:
+        pg.MUTATIONS.pop()
+        pg._RUN.update(saved)
+    lines = [line for line in out.getvalue().splitlines() if line.startswith("progress: ")]
+    if lines[:1] != ["progress: phase: functional classes"]:
+        failures += fail(f"the phase was announced as {lines[:1]}")
+    counts = [line.split("] ")[1].split(",")[0] for line in lines[1:]]
+    if counts != ["1/2 guards", "2/2 guards"] or "guards, shard 3/8: [" not in lines[-1]:
+        failures += fail(f"two verdicts printed {lines[1:]}")
+    return failures
+
+
 def case_an_artifact_central_did_not_serve_is_named_as_infrastructure():
     """A suite that failed unmutated because Central answered 404 for an artifact that exists is
     reported as infrastructure, still not proved; a test that failed for itself is not."""
@@ -1809,6 +1835,7 @@ def case_a_run_whose_only_failures_are_infrastructure_reruns_them_once():
 
 
 CASES = (case_every_case_in_this_file_is_registered,
+         case_each_verdict_is_counted_and_each_phase_announced,
          case_a_suite_stopped_by_a_dirty_tree_names_the_files,
          case_only_the_refusal_block_is_read_as_dirty_files,
          case_a_dirty_tree_crash_is_not_proved_and_its_files_reach_the_results,

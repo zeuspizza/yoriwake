@@ -101,8 +101,24 @@ jobs:
         shell: bash
         run: if [ "$RUNNER_OS" = Windows ]; then python .github/ci.py central-mirror; else python3 .github/ci.py central-mirror; fi
 
+      # Everything but the cell's suite first, with the same properties: the suite step's own start
+      # is then the suite's, and what it built is up to date there.
       # Only the JDKs installed above and the runner's own, by path: auto-detection misses the
       # runner's tool cache, and a JDK found anywhere else would not be the one the cell names.
+      - name: build, without this cell's functional suite
+        shell: bash
+        env:
+          TASK: ${{ matrix.cell.task }}
+          JDK: ${{ matrix.cell.jdk }}
+        run: |
+          set -eu
+          homes=$(printenv | grep -Ei '^JAVA_HOME_[0-9]+_(x64|arm64)=' | cut -d= -f2- | paste -sd, -)
+          py=python3; if [ "$RUNNER_OS" = Windows ]; then py=python; fi
+          # A dependency download that fails in transit costs a rerun, not the cell.
+          "$py" .github/ci.py rerun-on-download-failure -- ./gradlew build -x ":plugin:$TASK" --console=plain \
+            -Pyoriwake.functional.gradle="$TASK" -Pyoriwake.functional.jdk="$JDK" \
+            -Porg.gradle.java.installations.auto-detect=false \
+            -Porg.gradle.java.installations.paths="$homes"
       - name: build, with this cell's functional suite only
         shell: bash
         env:
@@ -116,7 +132,8 @@ jobs:
           "$py" .github/ci.py rerun-on-download-failure -- ./gradlew build --console=plain \
             -Pyoriwake.functional.gradle="$TASK" -Pyoriwake.functional.jdk="$JDK" \
             -Porg.gradle.java.installations.auto-detect=false \
-            -Porg.gradle.java.installations.paths="$homes"
+            -Porg.gradle.java.installations.paths="$homes" \
+            -I .github/progress.init.gradle
 
       - name: collect the cell's results
         if: always()

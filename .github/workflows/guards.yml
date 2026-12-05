@@ -278,7 +278,8 @@ jobs:
           echo "GRADLE_RO_DEP_CACHE=$HOME/.gradle-seed/caches" >> "$GITHUB_ENV"
       - run: mkdir -p results
       # Not on a narrowed pull request: no guard of fast mode mutates what its change touched.
-      - if: needs.changes.outputs.narrow != 'true'
+      - name: the fast guards
+        if: needs.changes.outputs.narrow != 'true'
         run: python3 scripts/prove_guards.py --mode fast --shard ${{ matrix.shard }}/8 --results results/fast.json
       # Every suite, narrowed to the guards whose target, tests or build files the change touched,
       # or whose entry it edits: a change to a suite fast mode leaves out is proved here.
@@ -489,7 +490,8 @@ jobs:
           echo "YORIWAKE_GRADLE_RO_DEP_CACHE=$HOME/.gradle-seed/caches" >> "$GITHUB_ENV"
           echo "GRADLE_RO_DEP_CACHE=$HOME/.gradle-seed/caches" >> "$GITHUB_ENV"
       # With the run and commit its guards ran at, for a later dispatch that takes this shard.
-      - env:
+      - name: this shard's guards
+        env:
           RUN: ${{ github.run_id }}
           SHA: ${{ github.sha }}
         run: |

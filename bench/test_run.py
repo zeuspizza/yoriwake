@@ -5700,6 +5700,46 @@ def case_a_shard_measures_its_slice_and_counts_from_its_start():
     return failures
 
 
+def case_a_pass_prints_counted_lines_as_its_rows_end():
+    """A slice counts its rows, a draw the rows it accepted toward the limit with the items drawn
+    beside them, and a capture waited on prints its minutes until it ends."""
+    import io  # noqa: PLC0415
+    failures = 0
+    now = [0.0]
+
+    def clock():
+        return now[0]
+    out = io.StringIO()
+    ended = run.row_counter("okio", 3, (2, 4), False, 20, lambda: 0, clock=clock, out=out)
+    for _ in range(3):
+        now[0] += 31
+        ended()
+    counts = [line.split("] ")[1].split(",")[0] for line in out.getvalue().splitlines()]
+    if counts != ["1/3 rows", "2/3 rows", "3/3 rows"] or "okio slice 2/4: " not in out.getvalue():
+        failures += fail(f"a slice of 3 rows printed {out.getvalue()!r}")
+    out, accepted = io.StringIO(), [5]
+    ended = run.row_counter("okio", 9, None, False, 20, lambda: accepted[0], clock=clock, out=out)
+    for took in (False, True, False, True):
+        now[0] += 31
+        accepted[0] += took
+        ended()
+    lines = out.getvalue().splitlines()
+    if [line.split(": [")[0] for line in lines] != ["progress: okio draw, 2 drawn",
+                                                    "progress: okio draw, 4 drawn"] \
+            or "6/20 accepted" not in lines[0] or "7/20 accepted" not in lines[1]:
+        failures += fail(f"a draw printed {lines}")
+    out = io.StringIO()
+    ended = run.row_counter("okio", 2, None, True, 20, lambda: 0, clock=clock, out=out)
+    for _ in range(2):
+        now[0] += 31
+        ended()
+    if [line.split(": [")[0] + " " + line.split("] ")[1].split(",")[0]
+            for line in out.getvalue().splitlines()] != ["progress: okio rerun 1/2 reruns",
+                                                          "progress: okio rerun 2/2 reruns"]:
+        failures += fail(f"a rerun pass printed {out.getvalue()!r}")
+    return failures
+
+
 def case_a_shard_warms_up_only_when_its_slice_times_a_row():
     """The warm-up only makes a timed row comparable; a slice of untimed rows skips it."""
     failures = 0
@@ -6201,6 +6241,7 @@ CASES = (case_every_case_in_this_file_is_registered,
          case_a_project_measured_in_another_s_clone_clones_it_at_that_project_s_pin,
          case_a_shard_measures_its_slice_and_counts_from_its_start,
          case_a_sharded_pool_run_refuses_a_timing_cap,
+         case_a_pass_prints_counted_lines_as_its_rows_end,
          case_a_shard_warms_up_only_when_its_slice_times_a_row,
          case_an_unwarmed_shard_suspects_the_runner_only_for_a_build_that_never_reached_the_tests,
          case_a_shard_refuses_a_list_drawn_under_other_stamps,

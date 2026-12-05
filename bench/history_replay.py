@@ -63,6 +63,7 @@ sys.path.insert(0, HERE)
 import commit_replay  # noqa: E402
 import maven_build  # noqa: E402
 from process import STALLED  # noqa: E402
+from progress import Progress  # noqa: E402
 
 SCHEMA = "history-replay/v1"
 MEASURED, EXCLUDED = "measured", "excluded"
@@ -853,6 +854,16 @@ def without_declined(planned, verdicts):
     return [entry for entry in planned if entry["project"] not in declined]
 
 
+def commit_lines(name, total, budget_minutes, **bar):
+    """A walk's `progress` hook printing its counted lines: the initial recording's minutes, then
+    the commits walked of `total`, against the budget."""
+    counter = Progress(total, "commits", f"{name} walk, of a {budget_minutes:g} min budget", **bar)
+
+    def hook(initial, rows):
+        counter.step(len(rows))
+    return hook
+
+
 def replay_project(project, checkout, pairs, budget_minutes, logs, *, explain=True, isolated=False,
                    publish=False, write=None):
     """The shard's file: the initial recording, its rows and their sums. `write(result)`, when
@@ -878,7 +889,10 @@ def replay_project(project, checkout, pairs, budget_minutes, logs, *, explain=Tr
                 "seconds": round(time.monotonic() - started, 1), "initial": initial, "rows": rows,
                 "sums": sums(rows)}
 
+    counted = commit_lines(project["name"], len(pairs), budget_minutes)
+
     def progress(initial, rows):
+        counted(initial, rows)
         if write is not None:
             write(result(initial, with_unwalked(pairs, rows)))
 

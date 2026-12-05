@@ -105,6 +105,19 @@ def case_the_window_is_the_newest_first_parent_commits_and_no_more():
     return failures
 
 
+def case_each_commit_replayed_prints_a_counted_line():
+    import contextlib  # noqa: PLC0415
+    import io  # noqa: PLC0415
+    repo = history()
+    printed = io.StringIO()
+    # The first commit's line and the last's: the throttle holds none between them.
+    with contextlib.redirect_stdout(printed):
+        replayed(repo, 2)
+    counts = [line.split("] ")[1].split(",")[0] for line in printed.getvalue().splitlines()
+              if line.startswith("progress: replay: ")]
+    return 0 if counts == ["1/2 commits", "2/2 commits"] else fail(f"two commits printed {counts}")
+
+
 def case_a_docs_commit_is_forced_by_its_cause_and_a_code_commit_narrows():
     repo = history()
     failures, seen = 0, {}

@@ -179,7 +179,7 @@ jobs:
       # here or in the rehearsal whose files the step above matched.
       - name: build and test
         if: github.event_name == 'workflow_dispatch' || steps.decision.outputs.decision != 'rehearsed'
-        run: ./gradlew build :maven:functionalTest -PreleaseVersion="$VERSION" --console=plain
+        run: ./gradlew build :maven:functionalTest -PreleaseVersion="$VERSION" --console=plain -I .github/progress.init.gradle
       # The suites ran on the rehearsal's files, which differ from these only by the version string; the
       # checks that read the shipped files run again on these.
       - name: build the release files without the suites

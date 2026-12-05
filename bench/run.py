@@ -138,6 +138,7 @@ import family_order  # noqa: E402
 import forcing_mutations  # noqa: E402
 # The explain task: a decision without a test run (lazy on its side, so no cycle).
 import commit_replay  # noqa: E402
+import progress  # noqa: E402  (the counted lines a CI log shows while a step runs)
 from forcing_mutations import FORCING_SET  # noqa: E402
 SHAPE_SETS = SHAPE_SETS + (FORCING_SET,)
 
@@ -5263,6 +5264,25 @@ def argument_parser():
     return parser
 
 
+def row_counter(name, total, shard, rerunning, limit, accepted_now, **bar):
+    """What to call as each item of a pass over `total` items ends, for its counted lines: a slice
+    or a rerun pass counts its items; a draw counts the rows it accepted toward the limit
+    (`accepted_now()` reads the count), with the items drawn so far."""
+    if shard or rerunning:
+        scope = f"{name} rerun" if rerunning else f"{name} slice {shard[0]}/{shard[1]}"
+        return progress.Progress(total, "reruns" if rerunning else "rows", scope, **bar).step
+    counter = progress.Progress(limit, "accepted", f"{name} draw", initial=accepted_now(), **bar)
+    drawn = 0
+
+    def ended():
+        nonlocal drawn
+        drawn += 1
+        if accepted_now() != counter.done:
+            counter.scope = f"{name} draw, {drawn} drawn"
+            counter.step(accepted_now())
+    return ended
+
+
 def main():
     parser = argument_parser()
     args = parser.parse_args()
@@ -5799,15 +5819,19 @@ def main():
             isolated_args = [f"{ISOLATED_CAPTURE_BUDGET_FLAG}={args.isolated_budget}"]
         recordings = args.budget_recordings
         capture_picks = []
+        budget_bar = progress.Progress(recordings, "budget recordings", project["name"], every=0)
         for recording in range(1, recordings + 1):
             capture_log = os.path.join(
                 scratch, "capture.log" if recording == 1 else f"capture-{recording}.log")
             capture_started = time.time()
-            capture_code, capture_seconds = gradle(
-                checkout, project,
-                [*INIT_SCRIPT_ARGS, "-Pyoriwake.internal.loaded", task_path,
-                 "--rerun-tasks"] + isolated_args + TIMING_ARM_FLAGS,
-                capture_log, timeout=args.capture_timeout)
+            # Nothing reaches the guest: the heartbeat is this process's, while it waits.
+            with progress.Heartbeat(f"{project['name']} capture"
+                                    + (f" {recording}/{recordings}" if recordings > 1 else "")):
+                capture_code, capture_seconds = gradle(
+                    checkout, project,
+                    [*INIT_SCRIPT_ARGS, "-Pyoriwake.internal.loaded", task_path,
+                     "--rerun-tasks"] + isolated_args + TIMING_ARM_FLAGS,
+                    capture_log, timeout=args.capture_timeout)
             # A killed capture leaves a partial map and no failure banner, so every row after it
             # would measure a map nobody meant to build. Said as itself rather than as "never
             # reached the tests", which sends the reader to look at the wrong thing.
@@ -5828,6 +5852,7 @@ def main():
                     entry = capture_picks[-1]
                     print(f"  budget recording {recording} of {recordings}: "
                           f"{len(entry['classes'])} classes picked, {capture_seconds}s", flush=True)
+                budget_bar.step()
         # WHAT THE CAPTURE WROTE IS PART OF THE MAP: it hashed those files, so they stay. What the
         # baselines and the rows write after this point is what the reset removes.
         write_untracked_snapshot(snapshot_path, wanted_stamp,
@@ -6357,7 +6382,9 @@ def main():
     while passes and not stop_all:
         phase, items = passes.pop(0)
         rerunning = phase == "rerun"
-        for position, (rel_path, kind, index) in enumerate(items):
+        ended = row_counter(project["name"], len(items), shard, rerunning, args.limit,
+                            lambda: accepted)
+        for position, (rel_path, kind, index) in enumerate(progress.each(items, ended)):
             stamp_rows(findings, stamped, args.control)
             findings[:] = drop_superseded(findings)
             # A REVERT SET STOPS PER STRATUM: each draws up to the limit and its own narrowed
