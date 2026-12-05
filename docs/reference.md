@@ -2394,8 +2394,10 @@ the Gradle plugin.
   provider's `<properties>` (JUnit Platform's `configurationParameters` among them) and
   environment, and the invocation's `-D` properties, or a source or resource root of its own or of
   a module it reaches (build-helper's, the compiler's `compileSourceRoots`, `<sourceDirectory>`,
-  `<resources>`) that lies in it or above it. Edits to the others' sources are left out as on
-  Gradle. An expression there that the build's properties cannot resolve leaves them in. Their POMs
+  `<resources>`) that lies in it or above it. A `<resources>` or `<testResources>` root of the
+  model that lies above it reaches it only when one of its `<includes>` can select a file in it:
+  one without includes, or with a `%regex[...]` include, reaches every module under it; excludes are
+  not read. Edits to the others' sources are left out as on Gradle. An expression there that the build's properties cannot resolve leaves them in. Their POMs
   and other files under `src/` are left out too when no class or resource of the execution names
   them, no path any value of the module's effective `<build>` or `<properties>`, or a file that
   activates a profile of its POM or a parent's, holds lies in them or above them, they are not

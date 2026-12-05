@@ -542,6 +542,81 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
         assertFalse("not on this task's classpath" in selectingLine(output, "modp"), output)
     }
 
+    /**
+     * The parent copies files from the reactor root through a resource root, as Apache's parent POMs
+     * copy NOTICE and LICENSE; with [includes] (none: every file) and [kotlinTest] beside kotlin's
+     * own, committed and captured. The build output and maps under the root are left out.
+     */
+    private fun rootResourceCopying(dir: File, includes: List<String>, kotlinTest: String? = null): File = committed(dir).also { project ->
+        val selected = includes.joinToString("") { "<include>$it</include>" }.let { if (it.isEmpty()) "" else "<includes>$it</includes>" }
+        File(project, "pom.xml").edit {
+            it.replace(
+                "<build>\n    <pluginManagement>",
+                "<build>\n    <resources><resource><directory>\${maven.multiModuleProjectDirectory}</directory>$selected" +
+                    "<excludes><exclude>**/target/**</exclude><exclude>.yoriwake/**</exclude></excludes></resource></resources>\n    <pluginManagement>",
+            )
+        }
+        check("multiModuleProjectDirectory" in File(project, "pom.xml").readText()) { "the parent's build moved" }
+        write(project, "NOTICE", "notice\n")
+        write(project, "LICENSE", "licence\n")
+        write(project, "lib/src/main/resources/x.json", "{}\n")
+        kotlinTest?.let { write(project, "kotlin/src/test/kotlin/dev/demo/kt/CopiedTest.kt", it) }
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "the parent copies root files")
+        FunctionalMaven.run(maven, project, "verify").succeeded()
+    }
+
+    /** A kotlin test that loads lib's resource from the classpath, where only the root's copy puts it. */
+    private val copiedReader = """
+        package dev.demo.kt
+
+        import org.junit.jupiter.api.Assertions.assertNotNull
+        import org.junit.jupiter.api.Test
+
+        class CopiedTest {
+            @Test
+            fun shipsLibResource() {
+                assertNotNull(CopiedTest::class.java.getResource("/lib/src/main/resources/x.json"))
+            }
+        }
+    """.trimIndent()
+
+    @Test
+    fun `a sibling's pom under a resource root whose includes select only root files is no change`(@TempDir dir: File) {
+        val project = rootResourceCopying(dir, listOf("NOTICE", "LICENSE"))
+        File(project, "lib/pom.xml").edit { it.replace("<artifactId>lib</artifactId>", "<artifactId>lib</artifactId>\n  <!-- touched -->") }
+
+        val output = selectingAgainstHead(project, "kotlin")
+
+        assertContains(output, "are no change: lib/pom.xml")
+        assertFalse("Running dev.demo.kt.AreaTest" in output, output)
+    }
+
+    /** lib's resource reaches kotlin's classpath through the parent's root resource, so its edit keeps CopiedTest. */
+    private fun assertCopiedKeepsEdits(project: File) {
+        write(project, "lib/src/main/resources/x.json", "{\"edited\": true}\n")
+
+        val output = selectingAgainstHead(project, "kotlin")
+
+        assertFalse("not on this task's classpath" in selectingLine(output, "kotlin"), output)
+        assertContains(output, "Running dev.demo.kt.CopiedTest")
+    }
+
+    @Test
+    fun `a sibling's file a root resource without includes copies keeps its edits`(@TempDir dir: File) {
+        assertCopiedKeepsEdits(rootResourceCopying(dir, emptyList(), copiedReader))
+    }
+
+    @Test
+    fun `a sibling's file a root resource includes by its directory keeps its edits`(@TempDir dir: File) {
+        assertCopiedKeepsEdits(rootResourceCopying(dir, listOf("lib/**"), copiedReader))
+    }
+
+    @Test
+    fun `a sibling's file a root resource includes by a pattern across directories keeps its edits`(@TempDir dir: File) {
+        assertCopiedKeepsEdits(rootResourceCopying(dir, listOf("**/*.json"), copiedReader))
+    }
+
     @Test
     fun `a sibling's sources a POM sourceDirectory compiles in keep their edits`(@TempDir dir: File) {
         // A module of its own, since the directory replaces the module's own sources.
