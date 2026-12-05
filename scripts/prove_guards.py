@@ -1729,9 +1729,28 @@ MUTATIONS = [
     # by its path, the change matched no class and forced every multiplatform `actual` edit; the
     # SMAP reader must name the file the same way, or the classes that inlined it are never found.
     ("a dotted Kotlin file name maps to its raw path again", CHANGE_DETECTION,
-     "                val prefix = if (path.endsWith(\".kt\")) InlinedSources.kotlinSourcePrefix(fqn) else fqn.replace('/', '.')",
-     "                val prefix = fqn.replace('/', '.')",
+     "        if (path.endsWith(\".kt\")) InlinedSources.kotlinSourcePrefix(fqn) else fqn.replace('/', '.')",
+     "        fqn.replace('/', '.')",
      unit_suite, "a dotted Kotlin file name maps to the class Kotlin names it"),
+    # A source under a root the build compiles beside `src/<set>/java` (a multi-release overlay)
+    # is a class source; without the roots it would force every run, and with a wrong root it
+    # would name a class nothing ran.
+    ("a source under a further compile root is unmappable again", CHANGE_DETECTION,
+     "        val root = compileRoots.map { it.trim('/') }",
+     "        val root = emptyList<String>().map { it.trim('/') }",
+     unit_suite, "a source under a further compile root is named by its path below that root"),
+    # A directory's multi-release variant is loaded through a jar built from it or the versioned
+    # directory handed to the test JVM; reading it as carried by nothing would drop its change.
+    ("a directory's multi-release class is carried by nothing again", TASK_ARTIFACTS,
+     '            val bases = packageDirs(root, "")',
+     "            val bases = listOf(root)",
+     unit_suite, "a class compiled only into a directory's multi-release folder is known by its binary name"),
+    # A class with a base and a variant digests every version: keeping one would read a change to
+    # the other as no change.
+    ("a multi-release class digests one version only", TASK_ARTIFACTS,
+     "            byRelease.values.singleOrNull() ?: Recordability.variantsDigest(byRelease)",
+     "            byRelease.values.last()",
+     unit_suite, "a class and its multi-release variant digest as one name that a change to either moves"),
     # A changed source is named by the classes compiled from it only when they can be listed; a
     # listing that found nothing would otherwise drop every name the file's text gives.
     ("a file whose classes cannot be listed loses every name", COMPILED_NAMES,
@@ -1791,8 +1810,8 @@ MUTATIONS = [
      "pathName in resolved && pairable(pathName)) movedNames[pathName] = old",
      unit_suite, "a moved file that declares a class of its new name keeps that class's own name"),
     ("a moved file is paired with a path outside the change set", COMPILED_NAMES,
-     "movedFrom[path]?.takeIf { it in change.prefixesByPath }?.let(ChangeDetection::pathName)",
-     "movedFrom[path]?.let(ChangeDetection::pathName)",
+     "movedFrom[path]?.takeIf { it in change.prefixesByPath }?.let(::pathNameOf)",
+     "movedFrom[path]?.let(::pathNameOf)",
      unit_suite, "a moved file whose old path is not in the change set keeps its own names"),
     ("a moved file class's constants are read under its new name", SELECTION,
      "            val recorded = recordedConstants[recordedAs(name)]",
@@ -4737,8 +4756,8 @@ MUTATIONS = [
     # A changed file no class or build script names may still be read: found by a pattern, walked
     # to, listed in another file, or handed over by path. Dropping it skips the test that reads it.
     ("a changed path outside a source tree is dropped as unread again", SELECTION,
-     "        ChangeDetection.split(restriction.kept - unloadable.toSet(), facts.rootDir),",
-     '        ChangeDetection.split((restriction.kept - unloadable.toSet()).filter { "src/" in it }, facts.rootDir),',
+     "        ChangeDetection.split(restriction.kept - unloadable.toSet(), facts.rootDir, compileRoots),",
+     '        ChangeDetection.split((restriction.kept - unloadable.toSet()).filter { "src/" in it }, facts.rootDir, compileRoots),',
      functional_suite, "a file the build script finds by its extension and hands to the tests forces the run"),
     # A changed class no classpath entry carries cannot be loaded by the test JVM, so it is no
     # change for the task; each way a test can still reach it keeps it. Dropping it past one of
