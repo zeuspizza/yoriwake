@@ -858,7 +858,8 @@ internal class Recording(
             // Surefire promotes the invocation's user properties to the test JVM's system properties,
             // after the POM's; the core compares a name given twice by every value.
             val userProperties = if (promotesUserProperties(project, execution, configuration)) {
-                session.userProperties.stringPropertyNames().sorted().map { "-D$it=${session.userProperties.getProperty(it)}" }
+                session.userProperties.stringPropertyNames().filter { it != ROOT_DIRECTORY }.sorted()
+                    .map { "-D$it=${session.userProperties.getProperty(it)}" }
             } else emptyList()
             val view = EnvironmentFingerprint.View(
                 // Maven's own JVM forks the tests unless the POM names another, whose version nobody read.
@@ -917,6 +918,13 @@ internal class Recording(
 
         private const val MAVEN_VERSION = "maven.version"
 
+        /**
+         * Maven 4 sets it once the project has a root, and its first build that packages creates
+         * one where it finds none (`.mvn/target/project-local-repo`): compared, the build after
+         * that first one would run every test. Its value is the checkout's root either way.
+         */
+        private const val ROOT_DIRECTORY = "session.rootDirectory"
+
         private val YORIWAKE_AGENT = Regex("""^-javaagent:\S*yoriwake-agent[^/\\]*\.jar""")
         private val JACOCO_AGENT = Regex("""^-javaagent:("[^"]*|\S*)(jacocoagent|org\.jacoco\.agent)[^/\\]*\.jar""")
         private const val PLUGIN_VERSION = "plugin.version"
@@ -954,14 +962,22 @@ internal class Recording(
         /** The id Develocity's Maven extension writes for build scans; no build step or test reads it. */
         const val DEVELOCITY_WORKSPACE_ID = ".mvn/.develocity/develocity-workspace-id"
 
+        /**
+         * Where Maven 4 installs the reactor's artifacts during a build of a project with no root
+         * (no `.mvn`, no `root="true"`): build output, which no test reads from there.
+         */
+        const val PROJECT_LOCAL_REPOSITORY = ".mvn/target/project-local-repo"
+
         /** What yoriwake and the tools beside it write into the project, untracked, on every build. */
-        val BUILD_STATE = listOf(MAPS_HOME, DEVELOCITY_WORKSPACE_ID)
+        val BUILD_STATE = listOf(MAPS_HOME, DEVELOCITY_WORKSPACE_ID, PROJECT_LOCAL_REPOSITORY)
 
         /**
-         * Whether an untracked path git names is the workspace id, relative to the build's root or,
-         * as `git status` names it, to a repository the build lies below.
+         * Whether an untracked path git names is the workspace id or under Maven 4's project local
+         * repository, relative to the build's root or, as `git status` names it, to a repository the
+         * build lies below.
          */
-        fun isBuildState(path: String) = path == DEVELOCITY_WORKSPACE_ID || path.endsWith("/$DEVELOCITY_WORKSPACE_ID")
+        fun isBuildState(path: String) = path == DEVELOCITY_WORKSPACE_ID || path.endsWith("/$DEVELOCITY_WORKSPACE_ID") ||
+            path.startsWith("$PROJECT_LOCAL_REPOSITORY/") || "/$PROJECT_LOCAL_REPOSITORY/" in path
         const val FAILSAFE = "maven-failsafe-plugin"
         const val INTERNAL_LOADED = "yoriwake.internal.loaded"
 

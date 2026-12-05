@@ -2383,6 +2383,10 @@ the Gradle plugin.
   narrowing. An untracked file of that name in a nested module's `.mvn/.develocity/` directory is
   passed over the same way, but counts when it appeared or its content changed since the map was
   captured, as an ignored file does. Tracked, a change to it forces like any other path.
+- **Maven 4's project local repository** (`.mvn/target/project-local-repo`), which Maven 4 writes
+  into a project with no `.mvn` directory and no `root="true"` POM, is build state too. Maven's own
+  `session.rootDirectory`, set once that directory exists, is not compared with the test JVM's
+  environment.
 - **CI**: cache `.yoriwake/` as the [recipe](#without-the-action) caches `.gradle/yoriwake`, leaving
   out `.yoriwake/yoriwake/*/raw` and `.yoriwake/yoriwake/*/selection.tsv`. yoriwake-action runs
   Gradle only.
