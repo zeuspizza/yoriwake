@@ -234,4 +234,61 @@ class ScopeFunctionalTest {
         assertFalse("map updated" in result.output, result.output)
         assertFalse(libMap(project)?.let { File(it, "capture-commit").exists() } == true, "the map was dated")
     }
+
+    @Test
+    fun `a JaCoCo agent only in Maven's own JDK_JAVA_OPTIONS captures and records its scope`(@TempDir dir: File) {
+        // Without the variable the agent is missing; with it in Maven's environment, the fork inherits it.
+        val project = committed(dir) { configureLib(it, "<argLine>-Xmx256m</argLine>") }
+        val declined = FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded().output
+        assertContains(declined, "[yoriwake] lib surefire:test (default-test) declined, no-jacoco-plugin")
+        // Resolved by that build: Maven's own launcher reads the variable too, before it resolves anything.
+        val agent = "-javaagent:${agentJar("0.8.12").invariantSeparatorsPath}=destfile=target/launcher.exec,includes=dev.demo.*"
+
+        val captured = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", environment = mapOf("JDK_JAVA_OPTIONS" to agent))
+            .succeeded().output
+
+        assertFalse("lib surefire:test (default-test) declined" in captured, captured)
+        assertContains(captured, "[yoriwake] lib surefire:test (default-test) map updated: ")
+        assertEquals(listOf("yoriwake-effective-scope 1", "include\tdev.demo.*"), libScope(project))
+    }
+
+    @Test
+    fun `a JaCoCo agent handed to Failsafe only in JDK_JAVA_OPTIONS captures and records its scope`(@TempDir dir: File) {
+        val agent = "-javaagent:${agentJar("0.8.12").invariantSeparatorsPath}=destfile=target/launcher-it.exec,includes=dev.demo.*"
+        val project = committed(dir) {
+            File(it, "lib/pom.xml").edit { pom ->
+                pom.replace(
+                    "<artifactId>lib</artifactId>",
+                    "<artifactId>lib</artifactId><build><plugins><plugin><artifactId>maven-failsafe-plugin</artifactId><version>3.5.6</version>" +
+                        "<configuration><argLine>-Xmx256m</argLine>${launcherOptions(agent)}</configuration>" +
+                        "<executions><execution><goals><goal>integration-test</goal><goal>verify</goal></goals></execution></executions>" +
+                        "</plugin></plugins></build>",
+                )
+            }
+            File(it, "lib/src/test/java/dev/demo/lib/GreeterIT.java").writeText(
+                File(it, "lib/src/test/java/dev/demo/lib/GreeterTest.java").readText().replace("class GreeterTest", "class GreeterIT")
+            )
+        }
+
+        val captured = FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded().output
+
+        assertFalse("lib failsafe:integration-test (default) declined" in captured, captured)
+        assertContains(captured, "[yoriwake] lib failsafe:integration-test (default) map updated: ")
+        val map = File(project, ".yoriwake/yoriwake").listFiles().orEmpty()
+            .single { it.name.startsWith("dev.demo-lib-maven-failsafe-plugin-default-") }
+        assertEquals(listOf("yoriwake-effective-scope 1", "include\tdev.demo.*"), File(map, "effective-scope").readLines())
+    }
+
+    @Test
+    fun `a JaCoCo agent whose destfile is quoted around a space records the options after it`(@TempDir dir: File) {
+        // Surefire, like the java launcher, keeps a quoted run inside an argument in that argument.
+        val agent = "-javaagent:${agentJar("0.8.12").invariantSeparatorsPath}=destfile=\"target/with space.exec\",includes=dev.demo.lib.*"
+        val project = committed(dir) { configureLib(it, "<argLine>$agent</argLine>") }
+
+        val captured = FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded().output
+
+        assertContains(captured, "[yoriwake] lib surefire:test (default-test) map updated: ")
+        assertTrue(File(project, "lib/target/with space.exec").isFile, captured)
+        assertEquals(listOf("yoriwake-effective-scope 1", "include\tdev.demo.lib.*"), libScope(project))
+    }
 }
