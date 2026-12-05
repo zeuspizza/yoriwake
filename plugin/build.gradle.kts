@@ -152,7 +152,7 @@ tasks.withType<PublishToMavenRepository>().configureEach {
 }
 
 gradlePlugin {
-    website = "https://github.com/zeuspizza/yoriwake"
+    website = "https://zeuspizza.github.io/yoriwake/"
     vcsUrl = "https://github.com/zeuspizza/yoriwake.git"
     plugins {
         create("yoriwake") {

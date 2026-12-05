@@ -2048,6 +2048,7 @@ def case_a_change_runs_the_verify_jobs_its_paths_can_affect():
         ("scripts/prove_guards.py",): none,
         (".github/workflows/guards.yml",): none,
         (".github/test_ci.py",): none,
+        ("llms.txt", "_config.yml", ".github/pages/prepare.py", ".github/workflows/pages.yml"): none,
         (".github/workflows/verify.yml",): every,
         (".github/ci.py",): every,
         (".github/functional-shards.json",): every,

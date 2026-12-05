@@ -18,7 +18,8 @@
 </p>
 
 <p align="center">
-  Run only the tests your change can affect.
+  Run only the tests your change can affect.<br>
+  <a href="https://zeuspizza.github.io/yoriwake/">zeuspizza.github.io/yoriwake</a>
 </p>
 
 **yoriwake** (選り分け, *yo-ri-wa-ke*, Japanese for sorting out) is a Gradle plugin and a Maven build

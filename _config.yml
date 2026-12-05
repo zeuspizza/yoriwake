@@ -1,0 +1,45 @@
+# The docs site (GitHub Pages): the repository's README and docs/ as they read on GitHub, built by
+# .github/workflows/pages.yml. Only README.md, docs/ and llms.txt are published.
+title: yoriwake
+description: Run only the tests your change can affect.
+theme: jekyll-theme-primer
+url: https://zeuspizza.github.io
+baseurl: /yoriwake
+# The theme's "Improve this page" link names the branch Pages serves from; the site is built from
+# main by a workflow.
+github:
+  source:
+    branch: main
+    path: /
+# Without these, the source Markdown is published beside each page.
+optional_front_matter:
+  remove_originals: true
+readme_index:
+  remove_originals: true
+# Everything at the root but README.md, docs/ and llms.txt; .github/pages/prepare.py's check
+# fails the build when something new at the root reaches the site.
+exclude:
+  - ACCESSIBILITY.md
+  - CHANGELOG.md
+  - CODE_OF_CONDUCT.md
+  - CONTRIBUTING.md
+  - LICENSE
+  - NOTICE
+  - RELEASE-KEY.asc
+  - RELEASING.md
+  - SECURITY.md
+  - agent
+  - bench
+  - build.gradle.kts
+  - changelog.d
+  - core
+  - fixtures
+  - gradle.properties
+  - gradle
+  - gradlew
+  - gradlew.bat
+  - maven
+  - plugin
+  - samples
+  - scripts
+  - settings.gradle.kts

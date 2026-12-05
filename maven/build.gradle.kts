@@ -194,7 +194,7 @@ publishing {
                 packaging = "maven-plugin"
                 name = "yoriwake"
                 description = "Predictive test selection for Maven builds."
-                url = "https://github.com/zeuspizza/yoriwake"
+                url = "https://zeuspizza.github.io/yoriwake/"
                 licenses {
                     license {
                         name = "The Apache License, Version 2.0"

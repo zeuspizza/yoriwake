@@ -1,0 +1,15 @@
+# yoriwake
+
+> A Gradle plugin and a Maven build extension that record which code each test executes, then run
+> only the tests a change can affect; when skipping cannot be proved safe, they run the whole suite
+> and say why. Local, inside the build: no service, no account.
+
+## Docs
+
+- [Overview](https://zeuspizza.github.io/yoriwake/): what yoriwake does, how to add it to a Gradle or Maven build, and its results
+- [Reference](https://zeuspizza.github.io/yoriwake/docs/reference.html): every property, task and output, the supported matrix, CI setup and when it refuses to select
+- [Benchmarks](https://zeuspizza.github.io/yoriwake/docs/benchmarks.html): recall and narrowing measured on open-source projects, with the method and caveats
+
+## Optional
+
+- [Contract](https://zeuspizza.github.io/yoriwake/docs/contract.html): the versioned decision rules and the formats a map is stored in
