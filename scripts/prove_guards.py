@@ -4860,6 +4860,10 @@ MUTATIONS = [
      "    ) + added?.children.orEmpty().mapNotNull { it.value }",
      "    )",
      maven_suite, "a sibling's classes added to the fork's classpath keep its edits"),
+    ("Maven reads no path in the provider's properties", MAVEN_CLASSPATH_VIEWS,
+     "        forked.filter { it.fromPom }.map { it.value } + provider +",
+     "        forked.filter { it.fromPom }.map { it.value } +",
+     maven_suite, "a sibling's path in Surefire's configurationParameters keeps its edits"),
     # A sibling's sources compiled in, or its files copied in, through a module's own roots.
     ("Maven names no module by a source root", MAVEN_CLASSPATH_VIEWS,
      "            dirs.filter { (_, dir) -> path.startsWith(dir) || dir.startsWith(path) }.forEach { (holder, _) -> named += holder }",
