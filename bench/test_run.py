@@ -5850,6 +5850,25 @@ def case_the_budget_arm_takes_a_multiple_above_one_and_refuses_an_empty_pick():
             handle.write("class\t12\tp.A\nclass\t7\tp.B\t1.5\n")
         if run.picked_classes(map_dir) != 2:
             failures += fail(f"two class lines read as {run.picked_classes(map_dir)}")
+    # A refusal over an empty pick exits EMPTY_PICK, which the sweep reads as by design, only when
+    # the map's pick file says it picked nothing; with no pick file it is a failure like any other.
+    with tempfile.TemporaryDirectory() as map_dir:
+        if run.empty_pick_status(map_dir) != 1:
+            failures += fail("a map with no pick file is refused as an empty pick")
+        with open(os.path.join(map_dir, run.ISOLATED_PICK_FILE), "w", encoding="utf-8") as handle:
+            handle.write("budget\t2.0\n")
+        if run.empty_pick_status(map_dir) != run.EMPTY_PICK:
+            failures += fail("an empty pick file is not refused as an empty pick")
+    with open(run.__file__, encoding="utf-8") as handle:
+        source = handle.read()
+    refusals = re.findall(r"picked no test class to isolate.*?\n\s*return (\S+)", source, re.S)
+    if refusals != ["empty_pick_status(capture_map)", "empty_pick_status(map_dir)"]:
+        failures += fail(f"the two empty-pick refusals return {refusals}")
+    # Its own status: no other exit of run.py, named or not, may read as an empty pick.
+    others = {int(v) for v in re.findall(r"^[A-Z_]*EXIT[A-Z_]* = (\d+)$", source, re.M)}
+    if len(re.findall(r"\bEMPTY_PICK\b(?!`)", source)) != 2 or run.EMPTY_PICK in others | {0, 1, 2} \
+            or re.search(rf"(?:return|exit\()\s*{run.EMPTY_PICK}\b", source):
+        failures += fail(f"run.py exits {run.EMPTY_PICK} from somewhere other than an empty-pick refusal")
     args = run.argument_parser().parse_args(["bench/projects/demo.toml", "--isolated-budget", "2x"])
     if "--isolated-budget" not in (run.maven_refusal(args) or ""):
         failures += fail("a Maven project took --isolated-budget")

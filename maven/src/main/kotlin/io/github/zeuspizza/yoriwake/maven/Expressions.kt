@@ -24,3 +24,25 @@ internal fun promotesUserProperties(value: String?, version: String?): Boolean {
     val major = parts.getOrElse(0) { 0 }
     return major < 3 || (major == 3 && parts.getOrElse(1) { 0 } < 4)
 }
+
+/**
+ * A command line's arguments as Surefire splits an argLine and the `java` launcher splits
+ * `JDK_JAVA_OPTIONS`: whitespace outside quotes separates them, and a single- or double-quoted
+ * run, anywhere in an argument, keeps its whitespace and loses its quotes, so
+ * `destfile="a b"` stays one argument.
+ */
+internal fun splitArguments(line: String): List<String> {
+    val arguments = mutableListOf<String>()
+    val current = StringBuilder()
+    var quote: Char? = null
+    for (c in line) {
+        when {
+            quote != null -> if (c == quote) quote = null else current.append(c)
+            c == '"' || c == '\'' -> quote = c
+            c.isWhitespace() -> if (current.isNotEmpty()) arguments += current.toString().also { current.clear() }
+            else -> current.append(c)
+        }
+    }
+    if (current.isNotEmpty()) arguments += current.toString()
+    return arguments
+}

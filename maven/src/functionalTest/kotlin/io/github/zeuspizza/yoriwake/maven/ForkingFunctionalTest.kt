@@ -137,6 +137,16 @@ class ForkingFunctionalTest {
     }
 
     @Test
+    fun `a command line parallel switch Surefire does not promote leaves the run captured`(@TempDir dir: File) {
+        // With promotion off the fork never gets the command line's true, and runs one test at a time.
+        val project = committed(dir, "<promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>")
+
+        val output = recorded(project, "-Djunit.jupiter.execution.parallel.enabled=true")
+
+        assertFalse("in-jvm-parallelism" in output, output)
+    }
+
+    @Test
     fun `parallel execution enabled in configurationParameters outranks system properties`(@TempDir dir: File) {
         // The launcher's configuration parameters outrank the JVM's system properties.
         val project = committed(
@@ -159,6 +169,31 @@ class ForkingFunctionalTest {
         )
 
         val output = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dpar=true").succeeded().output
+
+        assertContains(output, "[yoriwake] lib surefire:test (default-test) declined, in-jvm-parallelism")
+    }
+
+    @Test
+    fun `parallel execution enabled through a property a plugin sets during the build is declined as well`(@TempDir dir: File) {
+        // Maven leaves `${par}` in the POM as written, since nothing defines it before the build
+        // starts; Surefire resolves it once build-helper has set it, and so must the check.
+        val project = committed(
+            dir,
+            "<systemPropertyVariables><junit.jupiter.execution.parallel.enabled>\${par}</junit.jupiter.execution.parallel.enabled></systemPropertyVariables>",
+        )
+        File(project, "lib/pom.xml").edit {
+            it.replace(
+                "</plugin></plugins></build>",
+                "</plugin>\n" +
+                    "    <plugin><groupId>org.codehaus.mojo</groupId><artifactId>build-helper-maven-plugin</artifactId><version>3.6.0</version>\n" +
+                    "      <executions><execution><id>set-par</id><phase>initialize</phase><goals><goal>regex-property</goal></goals>\n" +
+                    "        <configuration><name>par</name><value>false</value><regex>false</regex><replacement>true</replacement></configuration>\n" +
+                    "      </execution></executions></plugin></plugins></build>",
+            )
+        }
+        git(project, "commit", "-q", "-am", "a property set during the build")
+
+        val output = FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded().output
 
         assertContains(output, "[yoriwake] lib surefire:test (default-test) declined, in-jvm-parallelism")
     }

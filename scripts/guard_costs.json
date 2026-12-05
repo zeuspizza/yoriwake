@@ -6,6 +6,7 @@
  "estimated": [
   "functional/InJvmParallelismCharacterizationTest",
   "functional/KoverFunctionalTest",
+  "maven/DefaultBaseFunctionalTest",
   "maven/SiblingSelectionFunctionalTest"
  ],
  "suites": {
@@ -120,6 +121,7 @@
   "maven/BuildEditByEffectFunctionalTest": {"baseline": 62, "guard": 30},
   "maven/CaptureFunctionalTest": {"baseline": 7, "guard": 8},
   "maven/DeclineFunctionalTest": {"baseline": 16, "guard": 12},
+  "maven/DefaultBaseFunctionalTest": {"baseline": 47, "guard": 51},
   "maven/DevelocityFunctionalTest": {"baseline": 46, "guard": 36},
   "maven/EnvironmentFingerprintFunctionalTest": {"baseline": 51, "guard": 52},
   "maven/FailsafeFunctionalTest": {"baseline": 58, "guard": 46},

@@ -954,9 +954,8 @@ internal class Recording(
             )
         }
 
-        /** A command line's arguments, a double-quoted one kept whole, as Surefire splits an argLine. */
-        fun arguments(line: String): List<String> =
-            Regex(""""([^"]*)"|(\S+)""").findAll(line).map { it.groupValues[1].ifEmpty { it.groupValues[2] } }.toList()
+        /** A command line's arguments; see [splitArguments]. */
+        fun arguments(line: String): List<String> = splitArguments(line)
 
         /** Under the reactor root, beside `.mvn`; it writes its own `.gitignore`, so it is never committed. */
         const val MAPS_HOME = ".yoriwake"

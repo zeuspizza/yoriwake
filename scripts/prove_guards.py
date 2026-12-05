@@ -250,6 +250,7 @@ MAVEN_SELECTION = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Sele
 MAVEN_SETTINGS = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Settings.kt"
 MAVEN_EXPLAIN = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ExplainMojo.kt"
 MAVEN_CLASSPATH_VIEWS = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ClasspathViews.kt"
+MAVEN_EXPRESSIONS = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Expressions.kt"
 MAVEN_FORK_SYSTEM_PROPERTIES = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ForkSystemProperties.kt"
 MAVEN_BUILD_CACHE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/BuildCache.kt"
 MAVEN_DEVELOCITY = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/DevelocityDetection.kt"
@@ -4882,7 +4883,7 @@ MUTATIONS = [
      maven_suite, "a sibling's path in Surefire's configurationParameters keeps its edits"),
     # A sibling's sources compiled in, or its files copied in, through a module's own roots.
     ("Maven names no module by a source root", MAVEN_CLASSPATH_VIEWS,
-     "            dirs.filter { (_, dir) -> path.startsWith(dir) || dir.startsWith(path) }.forEach { (holder, _) -> named += holder }",
+     "            dirs.filter { (_, dir) -> path.startsWith(dir) || dir.startsWith(path) && copies(dir) }.forEach { (holder, _) -> named += holder }",
      "            dirs.filter { false }.forEach { (holder, _) -> named += holder }",
      maven_suite, "a sibling's sources a build-helper source root compiles in keep their edits"),
     ("Maven reads no source root a plugin's configuration names", MAVEN_CLASSPATH_VIEWS,
@@ -4890,9 +4891,16 @@ MUTATIONS = [
      "    val configured = emptyList<String>()",
      maven_suite, "a sibling's sources the compiler's compileSourceRoots compiles in keep their edits"),
     ("Maven reads no source root of the model", MAVEN_CLASSPATH_VIEWS,
-     "    val model = module.compileSourceRoots + module.testCompileSourceRoots + (module.build.resources + module.build.testResources).mapNotNull { it.directory }",
-     "    val model = emptyList<String>()",
+     "    val model = (module.compileSourceRoots + module.testCompileSourceRoots).map { it to null } + (module.build.resources + module.build.testResources).mapNotNull { resource -> resource.directory?.let { it to resource.includes.orEmpty().ifEmpty { null } } }",
+     "    val model = emptyList<Pair<String, List<String>?>>()",
      maven_suite, "a sibling's sources a POM sourceDirectory compiles in keep their edits"),
+    # A resource root above a module copies its files only through its includes; a sibling's own copied
+    # files are kept by their content on the classpath whatever the includes say, so this guards the
+    # narrowing, not the keeping.
+    ("Maven takes every resource root above a module for one that copies from it", MAVEN_CLASSPATH_VIEWS,
+     "            val copies = { dir: Path -> includes?.any { includeReaches(it, path.relativize(dir).invariantSeparatorsPathString) } ?: true }",
+     "            val copies = { _: Path -> true }",
+     maven_suite, "a sibling's pom under a resource root whose includes select only root files is no change"),
     ("Maven reads no source root of a module it reaches", MAVEN_CLASSPATH_VIEWS,
      "        unread += named - read\n",
      "\n",
@@ -5856,6 +5864,42 @@ MUTATIONS = [
      "                arguments(resolved(project, launcherOptionsOf(configuration)).orEmpty())",
      "            hostArguments + arguments(resolved(project, toolOptionsOf(configuration)).orEmpty())",
      maven_suite, "a JaCoCo agent handed over only in JDK_JAVA_OPTIONS captures and records its scope"),
+    # Maven leaves an expression nothing defines before the build as written; a plugin may set it
+    # during the build, and Surefire resolves it then, so the check resolves it as late.
+    ("the Maven parallelism check reads the POM's system properties unresolved", MAVEN_RECORDING,
+     "        forkSystemProperties(project, execution, configuration).forEach { parameters[it.name] = valueOf(project, it) }",
+     "        forkSystemProperties(project, execution, configuration).forEach { parameters[it.name] = it.value }",
+     maven_suite, "parallel execution enabled through a property a plugin sets during the build is declined as well"),
+    # With promotion off the fork never gets the command line's switch: believed anyway, a true
+    # there declines a suite that runs one test at a time.
+    ("Maven believes Surefire promotes user properties whatever the build says", MAVEN_EXPRESSIONS,
+     "    return major < 3 || (major == 3 && parts.getOrElse(1) { 0 } < 4)",
+     "    return true",
+     maven_suite, "a command line parallel switch Surefire does not promote leaves the run captured"),
+    # The fork inherits Maven's own environment: an agent only there instruments the run.
+    ("Maven reads JDK_JAVA_OPTIONS from the execution's environment only", MAVEN_CLASSPATH_VIEWS,
+     'internal fun launcherOptionsOf(configuration: Xpp3Dom?): String? =\n'
+     '    configuration?.getChild("environmentVariables")?.getChild("JDK_JAVA_OPTIONS")?.value ?: System.getenv("JDK_JAVA_OPTIONS")',
+     'internal fun launcherOptionsOf(configuration: Xpp3Dom?): String? =\n'
+     '    configuration?.getChild("environmentVariables")?.getChild("JDK_JAVA_OPTIONS")?.value',
+     maven_suite, "a JaCoCo agent only in Maven's own JDK_JAVA_OPTIONS captures and records its scope"),
+    # Surefire and the java launcher keep a quoted run inside an argument in that argument: split
+    # there, the agent's options after a quoted destfile are lost, and with them its includes.
+    ("Maven splits an argLine at a space inside quotes", MAVEN_EXPRESSIONS,
+     "            c == '\"' || c == '\\'' -> quote = c",
+     "            c == '\"' && current.isEmpty() -> quote = c",
+     maven_suite, "a JaCoCo agent whose destfile is quoted around a space records the options after it"),
+    # Asked again in a later execution, the default base moves with the default branch, and a
+    # change an earlier execution selected on drops out of the change set.
+    ("a Maven invocation reads the default base again in each execution", MAVEN_SELECTION,
+     "        defaultBase ?: synchronized(this) { defaultBase ?: ChangeDetection.defaultBase(git).also { defaultBase = it } }",
+     "        ChangeDetection.defaultBase(git)",
+     maven_suite, "a later execution keeps the default base after main moved"),
+    # Only a run asked to record takes a flagged suite's parallelism away; a complement keeps it.
+    ("a Maven complement run under recordSequentially records one test at a time", MAVEN_SELECTION,
+     "    val asksRecording: Boolean get() = !asked.select && !asked.observe && asked.complement == null",
+     "    val asksRecording: Boolean get() = !asked.select && !asked.observe",
+     maven_suite, "a flagged complement run keeps the suite's scheduling"),
     # JUnit 4 reports a failing @BeforeClass, @AfterClass or @ClassRule against the class: each
     # test beneath it is recorded failed, so a capture that dates the map leaves none known to pass.
     ("a JUnit 4 class-level failure is dropped", JUNIT4_EVENTS,

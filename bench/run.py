@@ -62,6 +62,9 @@ ISOLATED_CAPTURE_BUDGET_FLAG = "-Pyoriwake.isolatedCaptureBudget"
 # The plugin's record of the classes a budgeted recording ran in their own JVM, in the map
 # directory (IsolatedPick.STAMP_FILE): one `class` line per picked class.
 ISOLATED_PICK_FILE = "isolated-pick"
+# The exit status of a budget arm refused because its pick is empty, and of nothing else (3 is a
+# setup-forced stop): the sweep records that arm as skipped by design, any other status a failure.
+EMPTY_PICK = 4
 # Beside it, the wall time of the task's last shared and last budgeted recording
 # (IsolatedPick.WALL_FILE).
 RECORDING_WALL_FILE = "recording-wall"
@@ -1530,6 +1533,12 @@ def picked_classes(map_dir):
             return sum(1 for line in handle if line.split("\t", 1)[0] == "class")
     except OSError:
         return 0
+
+
+def empty_pick_status(map_dir):
+    """The exit status of a refusal over an empty pick: `EMPTY_PICK` when the map's pick file says
+    it picked no class, 1 when there is no pick file to say so."""
+    return EMPTY_PICK if os.path.isfile(os.path.join(map_dir, ISOLATED_PICK_FILE)) else 1
 
 
 def budget_recordings_refusal(args):
@@ -5555,8 +5564,13 @@ def main():
                 print(f"    {key}: {count} rows", flush=True)
             return 1
         if not paired_rows:
+            # The last line names the paired rows, so a slice of nothing points at its shared slice.
+            held = Counter(str(row.get("status")) for row in paired.get("mutations") or [])
             print("the paired results hold no row with a ground truth to reuse; refusing to "
                   "measure an isolated arm of nothing", flush=True)
+            print(f"no paired rows: the paired results hold {sum(held.values())} row(s)"
+                  + "".join(f", {count} {status}" for status, count in sorted(held.items())),
+                  flush=True)
             return 1
         # Its timings are divided by the paired arm's baseline, which a different fork cap changes.
         if fork_cap_changed(paired, project):
@@ -5853,12 +5867,15 @@ def main():
         # recording's sticky rule may add a class; rows over it are refused where they are paired.
         if args.isolated_budget:
             RUN_STAMPS["capture_picked_classes"] = picked_classes(capture_map)
+            # Whether the plugin wrote a pick at all: an empty pick is by design, no pick is not.
+            RUN_STAMPS["capture_pick_written"] = os.path.isfile(
+                os.path.join(capture_map, ISOLATED_PICK_FILE))
             RUN_STAMPS["capture_picks"] = capture_picks
             if not RUN_STAMPS["capture_picked_classes"] and recordings == 1:
                 print(f"REFUSING: the budget recording picked no test class to isolate (no "
                       f"{ISOLATED_PICK_FILE} class in the map); its arm would be the shared one",
                       flush=True)
-                return 1
+                return empty_pick_status(capture_map)
         if args.capture_only:
             # The slices' paired rows bring the baseline and the ground truth with them.
             RUN_STAMPS["baseline_arm"] = None
@@ -5944,7 +5961,7 @@ def main():
     if args.isolated_budget and args.pair_with and not picked_classes(map_dir):
         print(f"REFUSING: the budget map picked no test class to isolate (no {ISOLATED_PICK_FILE} "
               f"class in the map); its arm would be the shared one", flush=True)
-        return 1
+        return empty_pick_status(map_dir)
     snapshot = (None if args.no_untracked_reset
                 else read_untracked_snapshot(snapshot_path, wanted_stamp))
     if args.capture_only:

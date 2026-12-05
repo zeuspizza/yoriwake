@@ -19,7 +19,9 @@ name: sweep
 # the Maven projects, whatever `only` names.
 #
 # A full sweep that lacked some projects is completed by a dispatch that re-runs them, with
-# `completes` naming its run: the draft release then holds both runs' projects as one sweep. It is
+# `completes` naming its run: the draft release then holds both runs' projects as one sweep. A
+# project it merged with an isolated or budget arm that measured nothing may be re-run too, as a
+# whole: the completion's files of it replace the earlier ones. It is
 # refused before measuring unless the selector's sources are the earlier run's, and the merge
 # refuses rows measured under another selector or grammar (bench/merge.py --completes).
 #
@@ -638,9 +640,20 @@ jobs:
           if [ -n "$COMPLETES" ]; then
             # The release stands alone, as the replay job reads it: the earlier run's projects
             # and evidence come along.
+            # A project this run merged keeps this run's files: a redone one replaces the earlier.
             mkdir -p art
-            cp -R previous/art/. art/
-            cp -R previous/evidence/. evidence/
+            for kept in previous/art/*/; do
+              name=$(basename "$kept")
+              [ ! -f "art/$name/recording.json" ] || continue
+              # A redone project that failed again: its earlier merge stands, without this attempt's files.
+              [ ! -f "$kept/recording.json" ] || [ ! -d "art/$name" ] || rm -r "art/$name"
+              mkdir -p "art/$name"
+              cp -R "$kept". "art/$name/"
+            done
+            # Without overwriting: a redone project's evidence is this run's, under the same names.
+            (cd previous/evidence && find . -type f) | while IFS= read -r kept; do
+              [ -e "evidence/$kept" ] || { mkdir -p "evidence/$(dirname "$kept")" && cp "previous/evidence/$kept" "evidence/$kept"; }
+            done
             title="Benchmark sweep $RUN ($ARM arm, completes $COMPLETES)"
             notes="Merged results of sweep run $RUN and of sweep run $COMPLETES, which it completes,"
             notes="$notes with the maps and decision records."

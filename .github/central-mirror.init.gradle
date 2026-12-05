@@ -1,25 +1,41 @@
 // CI only: `.github/ci.py central-mirror` installs this into a job's Gradle user home. Every
-// repository list that asks Maven Central or the Gradle Plugin Portal (which sends a request for a
-// Central artifact on to Central) gets Google's mirror of Central right before that repository,
-// which stays in place, filters and all, for what the mirror does not have. Central rate-limits a
-// runner pool's shared address (429), and one such answer failed whole jobs; the mirror states no
-// limit. Groovy, not Kotlin: it runs in every Gradle a job starts, guests' old ones included.
+// repository that names Maven Central gets Google's mirror of Central as its URL instead, filters and
+// all; a repository list that asks the Gradle Plugin Portal (which sends a request for a Central
+// artifact on to Central) gets the mirror right before the Portal, which stays for its own plugins.
+// Central rate-limits a runner pool's shared address (429), and one such answer failed whole jobs;
+// the mirror states no limit. Groovy, not Kotlin: it runs in every Gradle a job starts, guests' old
+// ones included.
 
 class CentralMirror {
     // ci.py's CENTRAL_MIRROR: the two must name the same URL.
     static final String URL = 'https://maven-central.storage-download.googleapis.com/maven2/'
     static final String NAME = 'yoriwakeCentralMirror'
 
-    static boolean reachesCentral(URI uri) {
-        def path = (uri?.path ?: '').replaceAll('/+$', '')
-        uri != null && (uri.host in ['repo.maven.apache.org', 'repo1.maven.org'] && path == '/maven2' ||
-            uri.host == 'plugins.gradle.org' && path == '/m2')
+    static String path(URI uri) {
+        (uri?.path ?: '').replaceAll('/+$', '')
+    }
+
+    static boolean isCentral(URI uri) {
+        uri != null && uri.host in ['repo.maven.apache.org', 'repo1.maven.org'] && path(uri) == '/maven2'
+    }
+
+    static boolean isPortal(URI uri) {
+        uri != null && uri.host == 'plugins.gradle.org' && path(uri) == '/m2'
     }
 
     static void mirrorFirst(RepositoryHandler repositories) {
         def before = { ArtifactRepository repository ->
-            if (!(repository instanceof MavenArtifactRepository) || repository.name == NAME ||
-                    repositories.findByName(NAME) != null || !reachesCentral(repository.url)) {
+            if (!(repository instanceof MavenArtifactRepository) || repository.name == NAME) {
+                return
+            }
+            // Replaced, not preceded: for a dynamic version (a `+`, a range, `latest.*`) Gradle reads
+            // the versions of every repository listed, so a Central left behind the mirror is still
+            // asked for its `maven-metadata.xml`.
+            if (isCentral(repository.url)) {
+                repository.url = URL
+                return
+            }
+            if (!isPortal(repository.url) || repositories.findByName(NAME) != null) {
                 return
             }
             def mirror = repositories.maven { MavenArtifactRepository it ->
@@ -64,7 +80,7 @@ gradle.beforeSettings { settings ->
 }
 
 // A build that declares no plugin repository resolves its `plugins {}` from the Portal without
-// listing it; listed, the mirror goes before it as above.
+// listing it; listed or added here, it is handled as above.
 gradle.settingsEvaluated { settings ->
     if (settings.pluginManagement.repositories.isEmpty()) {
         settings.pluginManagement.repositories.gradlePluginPortal()
