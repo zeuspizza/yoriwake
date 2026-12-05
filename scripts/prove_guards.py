@@ -6528,6 +6528,10 @@ MUTATIONS = [
      '                if (it.startsWith(".gradle/") && !it.endsWith("/${AgentJar.DIRECTORY}/${AgentJar.RESOURCE}")) when {\n',
      '                if (it.startsWith(".gradle/") && file.name != AgentJar.RESOURCE) when {\n',
      unit_suite, "the classpath digest follows the content of a build's jar under the root's gradle directory named like the plugin's agent"),
+    ("the classpath-files table tells the plugin's agent jar by its path", CLASSPATH_FILES,
+     "    private fun isPluginAgent(entry: File) = entry.name == AgentJar.RESOURCE && entry.parentFile?.name == AgentJar.DIRECTORY\n",
+     "    private fun isPluginAgent(entry: File) = entry.name == AgentJar.RESOURCE\n",
+     unit_suite, "a build's own jar named like the plugin's agent is a dependency, its change seen"),
 ]
 # THE TESTS EACH SUITE RUNS, so a change to a test selects the guards that test is what proves.
 SUITE_TESTS = {

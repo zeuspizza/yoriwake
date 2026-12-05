@@ -254,8 +254,9 @@ internal object ClasspathFiles {
         var outside = 0
         for (entry in classpath.map(File::getAbsoluteFile).distinct()) {
             // The plugin's own agent, not an input of the tests: present or not, it changes nothing they
-            // read, and a task the wiring finds without it already runs everything for that reason.
-            if (entry.name == AgentJar.RESOURCE) continue
+            // read, and a task the wiring finds without it already runs everything for that reason. Told
+            // by its path, as a build's own jar may share its name.
+            if (isPluginAgent(entry)) continue
             val home = homeOf(entry)
             val built = home == null && !state.holds(entry) && roots.any { it.holds(entry) }
             if (built) {
@@ -368,6 +369,8 @@ internal object ClasspathFiles {
     fun outsideBudgetSpent(maxFiles: Int = MAX_FILES) =
         Walk.Refused("the classpath directories from outside the build exceed the $maxFiles-file budget")
 
+    private fun isPluginAgent(entry: File) = entry.name == AgentJar.RESOURCE && entry.parentFile?.name == AgentJar.DIRECTORY
+
     /** How [table] reads a dependency entry for its row; [BUILT] marks build output, which has none. */
     enum class Read { BUILT, NAMED, CONTENT, WHOLE }
 
@@ -390,7 +393,7 @@ internal object ClasspathFiles {
         val repeated = mutableMapOf<String, Int>()
         val keys = mutableListOf<Key>()
         for (entry in classpath.map(File::getAbsoluteFile).distinct()) {
-            if (entry.name == AgentJar.RESOURCE) continue
+            if (isPluginAgent(entry)) continue
             val home = homeOf(entry)
             if (home == null && !state.holds(entry) && roots.any { it.holds(entry) }) {
                 keys += Key(entry, pathOf(rootDir, entry), Read.BUILT)

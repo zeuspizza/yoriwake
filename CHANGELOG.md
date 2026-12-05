@@ -24,6 +24,7 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 ### Fixed
 
 - A complement run reads a jar of your own named `yoriwake-agent.jar` under the project's `.gradle` by its content. Map: left alone.
+- A jar of your own named `yoriwake-agent.jar` on the test classpath is a dependency; replacing it runs every test. Map: left alone.
 
 ## [0.8.0] - 2026-12-04
 
