@@ -511,6 +511,43 @@ class JvmSharedFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a child JVM that alone runs the changed class, started in a class's setup, runs every test`(@TempDir dir: File) {
+        build(
+            dir, "build.gradle.kts" to orderedBuild, other,
+            main("Tool", "public class Tool { public static void main(String[] a) { System.out.print(\"tool\"); } }"),
+            first("B"),
+            // Runs Tool only in a JVM of its own, from the class's setup: no test JVM loads Tool.
+            test(
+                "B1ChildJvmTest",
+                """
+                static String out;
+                @BeforeAll static void runsTheTool() throws Exception {
+                    String java = ProcessHandle.current().info().command().orElseThrow();
+                    String main = new StringBuilder("looT.elpmas.ved").reverse().toString();
+                    Process child = new ProcessBuilder(java, "-cp", System.getProperty("java.class.path"), main).start();
+                    out = new String(child.getInputStream().readAllBytes());
+                    assertEquals(0, child.waitFor());
+                }
+                @Test void toolRan() { assertTrue(out.startsWith("tool"), out); }
+                """.trimIndent(),
+                imports = "import org.junit.jupiter.api.BeforeAll;",
+            ),
+            test("B2LaterTest", "@Test void later() { assertEquals(1, new Other().one()); }"),
+        )
+        committed(dir)
+        runner(dir, "test").build()
+        val tool = File(dir, "src/main/java/dev/sample/Tool.java")
+        tool.writeText(tool.readText().replace("\"tool\"", "\"tool!\""))
+        File(dir, "build/test-results").deleteRecursively()
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+
+        // A JVM with a child in it cannot vouch for what it never loaded, so the class is unknown.
+        assertEquals("no-coverage-for-changed", decisionNotes(dir)[AgentContract.FULL_RUN_KIND_NOTE], output)
+        assertEquals(names("B0UnrelatedTest", "B1ChildJvmTest", "B2LaterTest"), ranTests(dir))
+    }
+
+    @Test
     fun `a test that mocks inline does not select every later test in its JVM`(@TempDir dir: File) {
         val ran = selectedAfter(
             dir, "src/main/java/dev/sample/Tool.java", { it.replace("\"tool\"", "\"tool!\"") },
@@ -829,6 +866,81 @@ class JvmSharedFunctionalTest : FunctionalTestSupport() {
 
         assertEquals(names("O1ZipScanTest", "O2CodecTest"), ran)
     }
+
+    // A container image the test builds from the project's jar (Testcontainers' ImageFromDockerfile):
+    // the test reads the jar and hands its bytes to a socket, as to a Docker daemon. No test JVM
+    // loads Greeter; the read of the archive counts as a read of each class file in it, under
+    // whatever directory the layout puts it.
+
+    @Test
+    fun `a test that hands the project's jar to a socket is selected when a class in it changes`(@TempDir dir: File) {
+        val ran = jarHandedOver(
+            dir, "J",
+            """
+            tasks.test {
+                dependsOn(tasks.jar)
+                systemProperty("app.jar", tasks.jar.get().archiveFile.get().asFile.absolutePath)
+            }
+            """.trimIndent(),
+        )
+
+        assertEquals(names("J1ImageTest", "J2LaterTest"), ran)
+    }
+
+    @Test
+    fun `a test that hands a Spring Boot layout jar to a socket is selected when a class in it changes`(
+        @TempDir dir: File,
+    ) {
+        val ran = jarHandedOver(
+            dir, "Q",
+            """
+            val bootLayoutJar = tasks.register<Jar>("bootLayoutJar") {
+                from(sourceSets.main.get().output) { into("BOOT-INF/classes") }
+                archiveFileName.set("app-boot.jar")
+                destinationDirectory.set(layout.buildDirectory.dir("boot"))
+            }
+            tasks.test {
+                dependsOn(bootLayoutJar)
+                systemProperty("app.jar", layout.buildDirectory.file("boot/app-boot.jar").get().asFile.absolutePath)
+            }
+            """.trimIndent(),
+        )
+
+        assertEquals(names("Q1ImageTest", "Q2LaterTest"), ran)
+    }
+
+    private fun jarHandedOver(dir: File, prefix: String, tasksScript: String): Set<String> = selectedAfter(
+        dir, "src/main/java/dev/sample/Greeter.java", { it.replace("\"hello\"", "\"hello!\"") },
+        main("Greeter", "public class Greeter { public static String greet() { return \"hello\"; } }"),
+        first(prefix),
+        test(
+            "${prefix}1ImageTest",
+            """
+            @Test void handsTheJarOver() throws Exception {
+                byte[] jar = Files.readAllBytes(Paths.get(System.getProperty("app.jar")));
+                try (ServerSocket daemon = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+                    long[] received = new long[1];
+                    Thread sink = new Thread(() -> {
+                        try (Socket s = daemon.accept()) { received[0] = s.getInputStream().readAllBytes().length; }
+                        catch (IOException e) { throw new UncheckedIOException(e); }
+                    });
+                    sink.start();
+                    try (Socket s = new Socket(InetAddress.getLoopbackAddress(), daemon.getLocalPort())) {
+                        s.getOutputStream().write(jar);
+                    }
+                    sink.join();
+                    assertEquals(jar.length, received[0]);
+                }
+            }
+            """.trimIndent(),
+            imports = listOf(
+                "java.io.IOException", "java.io.UncheckedIOException", "java.net.InetAddress", "java.net.ServerSocket",
+                "java.net.Socket", "java.nio.file.Files", "java.nio.file.Paths",
+            ).joinToString("\n") { "import $it;" },
+        ),
+        test("${prefix}2LaterTest", "@Test void later() { assertEquals(1, new Other().one()); }"),
+        buildScript = orderedBuild + "\n" + tasksScript,
+    )
 
     /**
      * A test that reads Codec's class file out of the archive [task] builds as `dist/[archive]`, with

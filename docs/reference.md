@@ -1010,10 +1010,27 @@ Three things differ:
   writes and a later one reads. The agent sees only its own JVM, and a socket or a database
   connection says nothing about which classes the other side depends on; forcing on them would run
   most integration suites in full every time. A child process started from a test JVM is the one
-  case it can see begin, so every later test in that JVM runs after any change. A changed class
-  that no test JVM loaded selects nothing ([When it refuses to select](#when-it-refuses-to-select)),
-  so a class only such an outside process loads, from the build's output rather than through a
-  test JVM, is not protected by a full run; pin the tests that drive it with `alwaysRun`.
+  case it can see begin, so every later test in that JVM runs after any change; a class only that
+  child runs counts as one no test JVM recorded, which runs every test. A changed class that no
+  test JVM loaded otherwise selects nothing ([When it refuses to select](#when-it-refuses-to-select)),
+  so a class only an outside process runs, from the build's output rather than through a test JVM,
+  is not protected by a full run:
+  - A server the build starts before the tests (a task the `Test` task depends on, an async `exec`
+    or `spring-boot:start` in Maven's `pre-integration-test`), or a container run from an image the
+    build made from the project (a `docker build` in an `Exec` task, Jib, `bootBuildImage`). A
+    test that only talks to it is skipped when the change reaches only the classes it runs, over a
+    Unix socket or TCP alike: Testcontainers' connection to Docker records nothing. On Maven,
+    Failsafe keeps no loaded-class union, so such a change runs every integration test unless
+    another one executes the class in its own JVM.
+  - Declare that dependency on the tests that drive such a server or container: `@Tag("yoriwake-depends-on:src/main/**")`
+    (a glob over the server's sources; a leading `/` for another module's) selects them when such a
+    path changes, on Gradle and Maven. On Gradle, `dependsOn("integrationTest", "src/main/**")`
+    runs the whole task in full on such a change, so it suits a task that holds only such tests.
+    `alwaysRun` runs them every time.
+  - A container image the test builds itself from the project's jar (Testcontainers'
+    `ImageFromDockerfile().withFileFromPath(...)`) is different: the test JVM reads the jar, which
+    counts as a read of each class file in it, under `BOOT-INF/classes/` or `WEB-INF/classes/`
+    too, so a change to one selects that test and the later ones of its JVM.
 - **What the agent cannot observe.** The rules in [what coverage does not
   record](#what-coverage-does-not-record) rest on what the agent sees in the test JVM: every class
   a class loader defines and every hidden class your code defines, every file open, copy or link
