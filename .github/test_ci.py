@@ -2111,6 +2111,16 @@ def case_a_change_runs_the_verify_jobs_its_paths_can_affect():
     for path in compiled:
         if not (path.rstrip("/") + "/").startswith(ci.PLUGIN_SHARED_WITH_MAVEN):
             problems += fail(f"maven/build.gradle.kts compiles {path}, which a plugin-only change would skip")
+    # A checked doc runs the unit build alone, so no functional suite may read one.
+    for module in ("plugin", "maven"):
+        for dirpath, _, filenames in os.walk(os.path.join(root, module, "src", "functionalTest")):
+            for name in filenames:
+                with open(os.path.join(dirpath, name), encoding="utf-8", errors="replace") as handle:
+                    text = handle.read()
+                for doc in sorted(ci.CHECKED_DOCS):
+                    if os.path.basename(doc) in text:
+                        problems += fail(f"{os.path.relpath(os.path.join(dirpath, name), root)} reads {doc}, "
+                                         "which a change to it alone would not run")
     return problems
 
 
