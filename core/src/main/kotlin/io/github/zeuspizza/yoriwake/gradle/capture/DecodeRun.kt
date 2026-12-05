@@ -82,6 +82,8 @@ internal class DecodeRun(
     private val unionFilter: String? = null,
     /** Whether the build declares `stampedConstants`, which a capture then records masked digests for. */
     private val stampedConstants: Boolean = false,
+    /** What the host captures, and so the likely cause, when a capture run recorded no coverage. */
+    private val noCoverageCause: String = NO_COVERAGE_CAUSE,
 ) {
 
     /** The host's console, at its three levels. */
@@ -475,10 +477,7 @@ internal class DecodeRun(
                 Audit.TaskFacts.recordCoverage(mapDir, false)
                 logger.warn(
                     "[yoriwake] $taskPath ran but recorded no coverage, so no map was built and " +
-                        "selection will never narrow anything here. The JUnit Platform, " +
-                        "plain JUnit 4 and TestNG are all captured, so a run that records " +
-                        "nothing usually means JaCoCo is not attached to this task, or its " +
-                        "engine is one this tool has not been taught. The previous map at " +
+                        "selection will never narrow anything here. $noCoverageCause The previous map at " +
                         "$mapDir is unchanged."
                 )
             }
@@ -590,5 +589,13 @@ internal class DecodeRun(
             runCatching { File(mapDir, AgentContract.MAP_DIGEST_FILE).delete() }
             logger.warn("[yoriwake] $taskPath could not write the map's digest ($it); a run given a trusted-map list will not narrow from it")
         }
+    }
+
+    companion object {
+        /** Gradle's: it captures plain JUnit 4 as well. */
+        const val NO_COVERAGE_CAUSE =
+            "The JUnit Platform, plain JUnit 4 and TestNG are all captured, so a run that records " +
+                "nothing usually means JaCoCo is not attached to this task, or its " +
+                "engine is one this tool has not been taught."
     }
 }
