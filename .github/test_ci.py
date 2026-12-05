@@ -2200,7 +2200,7 @@ def case_verify_runs_each_job_on_the_answer_its_suites_need():
          "the maven check"),
         (text.replace("\n  run-summary:\n", "\n  extra:\n    if: always()\n\n  run-summary:\n", 1), "extra has no answer"),
         (text.replace("    name: coverage gate\n", "    name: coverage\n", 1), "not 'coverage gate'"),
-        (text.replace("        shard: [1, 2, 3]\n", "        shard: [1, 2]\n", 1), "is not shards 1 to 3"),
+        (text.replace("        shard: [1, 2, 3, 4]\n", "        shard: [1, 2]\n", 1), "is not shards 1 to 4"),
         (text.replace("        if: github.event_name == 'push'\n        continue-on-error: true\n",
                       "        if: github.event_name == 'push'\n", 1), "can fail the changes job"),
         (text.replace("        if: github.event_name == 'push'\n        continue-on-error", "        continue-on-error", 1),
@@ -2275,7 +2275,7 @@ def case_a_push_to_main_skips_only_what_its_pull_request_run_proved():
         ("one shard failed", {"jobs": _pr_jobs(failed=("functional on Gradle 9 (shard 2/5)",))},
          {"unit": True, "maven": False, "gradle": True}),
         ("a shard is missing", {"jobs": {"total_count": len(_pr_jobs()["jobs"]) - 1, "jobs": [
-            job for job in _pr_jobs()["jobs"] if job["name"] != "functional on Maven (shard 3/3)"]}},
+            job for job in _pr_jobs()["jobs"] if job["name"] != "functional on Maven (shard 4/4)"]}},
          {"unit": True, "maven": True, "gradle": False}),
         ("no pull request", {"pulls": []}, everything),
         ("two pull requests", {"pulls": [{"number": n, "merge_commit_sha": PUSHED, "merged_at": "x",
@@ -2356,7 +2356,7 @@ def case_only_the_jobs_that_read_an_answer_prove_it():
     problems = 0
     if ci.verify_job_names("unit") != {"unit and agent suites on windows"}:
         problems += fail(f"unit is proved by {sorted(ci.verify_job_names('unit'))}")
-    if ci.verify_job_names("maven") != {f"functional on Maven (shard {i}/3)" for i in (1, 2, 3)}:
+    if ci.verify_job_names("maven") != {f"functional on Maven (shard {i}/4)" for i in (1, 2, 3, 4)}:
         problems += fail(f"maven is proved by {sorted(ci.verify_job_names('maven'))}")
     jobs = _pr_jobs()
     jobs["jobs"] = [dict(job, conclusion="skipped") if job["name"] == "unit and agent suites on windows" else job

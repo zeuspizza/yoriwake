@@ -467,7 +467,7 @@ def parse_shards(text):
 # with its Gradle steps skipped, so it proves nothing about `unit`.
 VERIFY_JOBS = {
     "build": ("unit and agent suites (build)", "code"),
-    "maven-shard": ("functional on Maven (shard ${{ matrix.shard }}/3)", "maven"),
+    "maven-shard": ("functional on Maven (shard ${{ matrix.shard }}/4)", "maven"),
     "maven": ("unit and agent suites", "code"),
     "functional-shard": ("functional on Gradle 8.14 (shard ${{ matrix.shard }}/5)", "gradle"),
     "functional": ("functional on Gradle 8.14", "gradle"),

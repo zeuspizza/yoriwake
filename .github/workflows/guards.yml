@@ -258,7 +258,12 @@ jobs:
           path: ~/.m2/yoriwake-seed-3
           key: maven-repo-v1-3-${{ github.run_id }}
           restore-keys: maven-repo-v1-3-
-      - run: echo "YORIWAKE_MAVEN_REPO_TAIL=$HOME/.m2/yoriwake-seed-1,$HOME/.m2/yoriwake-seed-2,$HOME/.m2/yoriwake-seed-3" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/yoriwake-seed-4
+          key: maven-repo-v1-4-${{ github.run_id }}
+          restore-keys: maven-repo-v1-4-
+      - run: echo "YORIWAKE_MAVEN_REPO_TAIL=$HOME/.m2/yoriwake-seed-1,$HOME/.m2/yoriwake-seed-2,$HOME/.m2/yoriwake-seed-3,$HOME/.m2/yoriwake-seed-4" >> "$GITHUB_ENV"
       # The fixture builds' seed, as verify saves it on main: read-only behind each TestKit home's
       # own cache, so a guard's Gradle suite asks Central only for what it lacks.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -465,7 +470,12 @@ jobs:
           path: ~/.m2/yoriwake-seed-3
           key: maven-repo-v1-3-${{ github.run_id }}
           restore-keys: maven-repo-v1-3-
-      - run: echo "YORIWAKE_MAVEN_REPO_TAIL=$HOME/.m2/yoriwake-seed-1,$HOME/.m2/yoriwake-seed-2,$HOME/.m2/yoriwake-seed-3" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/yoriwake-seed-4
+          key: maven-repo-v1-4-${{ github.run_id }}
+          restore-keys: maven-repo-v1-4-
+      - run: echo "YORIWAKE_MAVEN_REPO_TAIL=$HOME/.m2/yoriwake-seed-1,$HOME/.m2/yoriwake-seed-2,$HOME/.m2/yoriwake-seed-3,$HOME/.m2/yoriwake-seed-4" >> "$GITHUB_ENV"
       # The fixture builds' seed, as verify saves it on main: read-only behind each TestKit home's
       # own cache, so a guard's Gradle suite asks Central only for what it lacks.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
