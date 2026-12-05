@@ -135,6 +135,18 @@ class TaskArtifactsTest {
     }
 
     @Test
+    fun `a path a resource in this build's own jar lists in UTF-16 is found`(@TempDir dir: File) {
+        val path = "beta/src/main/resources/answer.txt"
+        val build = File(dir, "module/build").apply { mkdirs() }
+        val jar = jar(File(build, "libs/module.jar"), "fixtures.list" to path.toByteArray(Charsets.UTF_16))
+
+        val named = TaskArtifacts(listOf(File(dir, "classes").apply { mkdirs() }, jar), listOf(build.absolutePath))
+            .namedInOwnResources(listOf(path))
+
+        assertEquals(setOf(path), named)
+    }
+
+    @Test
     fun `a path one of this build's own resources lists in UTF-32 is not found`(@TempDir dir: File) {
         // Encodings past ASCII and UTF-16 are a documented limit, not a promise.
         val path = "beta/src/main/resources/answer.txt"
