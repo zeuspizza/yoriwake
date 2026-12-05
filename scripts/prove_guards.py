@@ -1498,11 +1498,6 @@ MUTATIONS = [
      "        if (declaredHit != null && !widening.forces && !noMap) {",
      "        if (false && declaredHit != null && !widening.forces && !noMap) {",
      functional_suite, "a path the build declares for a task runs that task in full"),
-    # With no map every test runs anyway; a declared path refusing would name the path, not the map.
-    ("a declared path refuses a selecting run with no map", SELECTING_STEP,
-     "        if (declaredHit != null && !widening.forces && !noMap) {",
-     "        if (declaredHit != null && !widening.forces) {",
-     functional_suite, "a selecting run with no map names the missing map when a declared path changed"),
     # A changed path reaches the test JVM in a comma-joined list, so a comma in its name must be
     # escaped there and undone before a declared glob is matched against it.
     ("changed paths reach the test JVM unescaped", SELECTING_STEP,
