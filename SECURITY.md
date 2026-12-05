@@ -37,8 +37,11 @@ to Maven Central. From 0.5.0 a tag run either tests its own files, or first rebu
 `0.0.0-rehearsal` files and checks each one byte for byte against an attestation by a green run of
 `release.yml` at the same commit, then builds the release version without running the suites
 again: those files differ from the tested ones only by the version string, and the checks that
-read the shipped files run on them before anything publishes. The run's summary names the runs it
-relied on. You can check, for a version `<version>`:
+read the shipped files run on them before anything publishes. From 0.9.0 that run may be a
+rehearsal of an earlier commit whose difference from the tag is only documentation (top-level
+Markdown, `docs/` and changelog fragments), and `tested-by.json`, attested with the files and
+attached to the GitHub release, names the run whose tests passed on them (step 7). You can check,
+for a version `<version>`:
 
 1. **The jar is the one the release built.** Download it from the Plugin Portal, and `SHA256SUMS`
    from the [GitHub release](https://github.com/zeuspizza/yoriwake/releases):
@@ -129,6 +132,40 @@ relied on. You can check, for a version `<version>`:
    plugin jar `plugin-$v.jar`; its digest, the agent's and the Maven plugin jar's are the three
    that `SHA256SUMS` lists. 0.4.0, built by the release workflow on Temurin 21.0.13 on Linux, gives
    the same bytes rebuilt on Temurin 21.0.12 on macOS; another JDK's compiler may not.
+
+7. **Which run tested it** (from 0.9.0). `tested-by.json` names the run whose `build and test`
+   passed (`tested_by`), the commit it tested (`tested_commit`) and the tagged one (`built_commit`).
+   It is one of the files step 2's attestation covers:
+
+   ```bash
+   curl -fsSLO "https://github.com/zeuspizza/yoriwake/releases/download/v$v/tested-by.json"
+   gh attestation verify tested-by.json -R zeuspizza/yoriwake \
+     --signer-workflow zeuspizza/yoriwake/.github/workflows/release.yml \
+     --source-ref "refs/tags/v$v" --deny-self-hosted-runners
+   ```
+
+   When the two commits differ, the tag reused that run's rehearsal; `changed_since_tested` lists
+   the paths between them, and `compared_0.0.0-rehearsal_files` the SHA-256 of each file the tag
+   rebuilt at the rehearsal's version and found attested by that run. In step 6's clone, after
+   `git fetch --quiet --unshallow`, with `c` the tested commit and each file named in the record:
+
+   ```bash
+   git merge-base --is-ancestor "$c" "v$v" && git diff --no-renames --name-only "$c" "v$v"
+   ./gradlew --quiet --no-build-cache :plugin:publishAllPublicationsToBuildLocalRepository \
+     :maven:publishMavenPluginPublicationToBuildLocalRepository :plugin:bundleAgent :plugin:mergeSbom \
+     -PreleaseVersion=0.0.0-rehearsal
+   gh attestation verify <file> -R zeuspizza/yoriwake \
+     --signer-workflow zeuspizza/yoriwake/.github/workflows/release.yml \
+     --source-digest "$c" --deny-self-hosted-runners --format json \
+     --jq '.[].verificationResult.signature.certificate | .sourceRepositoryRef + " " + .runInvocationURI'
+   ```
+
+   The diff lists only documentation; the files land in `plugin/build/local-repository`,
+   `maven/build/local-repository`, `plugin/build/bundled-agent` and `plugin/build/sbom`, and their
+   SHA-256 are the record's; for each file, one line names `refs/heads/main` or a
+   `refs/heads/release/` branch and the record's `tested_by` run (followed by `/attempts/<n>`). A
+   line naming a tag is that release's own attestation of a file whose bytes do not carry the
+   version, such as the agent jar, and is not the one to look for.
 
 **In your build:** Gradle's [dependency verification](https://docs.gradle.org/current/userguide/dependency_verification.html)
 checks the signature on every resolution when `gradle/verification-metadata.xml` trusts the key for

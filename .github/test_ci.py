@@ -15,6 +15,7 @@ a function that asserted would be collected by pytest and pass however many chec
     python .github/test_ci.py
 """
 
+import concurrent.futures
 import contextlib
 import fnmatch
 import hashlib
@@ -4127,7 +4128,7 @@ def gradle_tasks(job):
                 break
             if skip:
                 skip = False
-            elif token in ("-x", "-I"):
+            elif token in ("-x", "-I", "--tests"):
                 skip = True
             elif not token.startswith("-"):
                 tasks.append(token)
@@ -4141,6 +4142,13 @@ def gradle_tasks(job):
 REHEARSAL_FILES = [":plugin:publishAllPublicationsToBuildLocalRepository",
                    ":maven:publishMavenPluginPublicationToBuildLocalRepository", ":plugin:bundleAgent", ":plugin:mergeSbom"]
 RELEASE_ONLY = REHEARSAL_FILES + [":plugin:checkSbom", ":agent:verifyNoRuntimeDependencies", ":maven:checkShadedStrings"]
+# The unit tests that compare a doc with the code, which a reused rehearsal does not vouch for when the
+# doc changed since: no doc reaches a shipped file.
+DOC_TESTS = [":plugin:test", ":agent:test"]
+DOC_TEST_CLASSES = ("ReferenceTest", "PublishedTokensTest", "AgentContractTest")
+DOC_TEST_CASES = ("case_security_names_the_release_key", "case_the_reference_table_and_the_matrix_cells_agree")
+DOC_TESTS_IF = ("github.event_name == 'push' && steps.decision.outputs.decision == 'rehearsed' && "
+                "steps.decision.outputs.checked_docs != 'false'")
 FULL_BUILD_IF = "github.event_name == 'workflow_dispatch' || steps.decision.outputs.decision != 'rehearsed'"
 RELEASE_ONLY_IF = "github.event_name == 'push' && steps.decision.outputs.decision == 'rehearsed'"
 
@@ -4187,7 +4195,7 @@ def release_problems(text):
     if found:
         return found
     allowed = {
-        "verify": [REHEARSAL_FILES, ["build", ":maven:functionalTest"], RELEASE_ONLY],
+        "verify": [REHEARSAL_FILES, DOC_TESTS, ["build", ":maven:functionalTest"], RELEASE_ONLY],
         "publish": [[":plugin:signReleaseRepository"], [":plugin:publishReleaseRepository"]],
         "attest": [],
         "publish-maven": [[":plugin:signReleaseRepository"]],
@@ -4236,18 +4244,31 @@ def release_problems(text):
                      f"(`if: {RELEASE_ONLY_IF}`)")
     if "-PreleaseVersion=0.0.0-rehearsal" not in _named_step(verify, "build the files a rehearsal lists"):
         found.append("`verify` compares files of another version than the rehearsal's")
-    decision = _named_step(verify, "did a green run of this commit test these files")
-    if not decision.startswith("      - name: did a green run of this commit test these files\n"
+    decision = _named_step(verify, "did a green run test these files")
+    if not decision.startswith("      - name: did a green run test these files\n"
                                "        id: decision\n        if: github.event_name == 'push'\n"):
         found.append("`verify` has no decision step named `decision`, limited to a tag push")
     if "          set +e\n" not in decision or not decision.rstrip().endswith("exit 0"):
         found.append("`verify`'s decision step can fail the job; a failed lookup means the full build")
-    for needed in ('--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"', '--source-digest "$head"',
-                   '--signer-digest "$head"', "--deny-self-hosted-runners", "head=$(git rev-parse HEAD)",
-                   "decision=rehearsed", '[ "$verified" -eq "$total" ]'):
+    for needed in ("head=$(git rev-parse HEAD)", 'python3 .github/release_reuse.py decide "$dir" "$RUNNER_TEMP/compared" '
+                   '--head "$head"', '--repo "$GITHUB_REPOSITORY" --record "$RUNNER_TEMP/tested-by.json"'):
         if needed not in decision:
-            found.append(f"`verify`'s decision step lacks `{needed}`, so a file no green run of this commit "
-                         "tested could pass for tested")
+            found.append(f"`verify`'s decision step lacks `{needed}`, so its answer is not the reuse rules' about "
+                         "this commit's files")
+    if "\n          fetch-depth: 0\n" not in verify.split("actions/checkout@", 1)[-1].split("\n      - ", 1)[0] + "\n":
+        found.append("`verify` checks out one commit, so a tag cannot see a rehearsed ancestor and what changed since")
+    docs = _named_step(verify, "the docs the tests read")
+    if f"        if: {DOC_TESTS_IF}\n" not in docs:
+        found.append(f"`verify` reuses a rehearsal without the tests of a changed doc (`if: {DOC_TESTS_IF}`)")
+    for needed in [f"--tests '*{name}'" for name in DOC_TEST_CLASSES] + [
+            "python3 .github/test_ci.py " + " ".join(DOC_TEST_CASES)]:
+        if needed not in docs:
+            found.append(f"`verify`'s run of the tests that read docs lacks `{needed}`")
+    collect = _named_step(verify, "collect the release files")
+    if 'echo "tested-by.json" >> files' not in collect or "release_reuse.py record release/tested-by.json" not in collect:
+        found.append("`verify` lists no `tested-by.json` with the files, so no attestation names the run that tested them")
+    if "release/tested-by.json" not in jobs["github-release"]:
+        found.append("`github-release` does not attach `tested-by.json`")
     if "is not of version $version" not in _named_step(verify, "collect the release files"):
         found.append("`verify` collects files without refusing one of another version, such as the comparison build's")
     check = verify.find("main|release/*) ;;")
@@ -4387,11 +4408,15 @@ def case_a_release_that_rebuilds_or_spreads_a_key_is_reported():
         "the release-only build drops the SBOM check": text.replace(" :plugin:checkSbom", "", 1),
         "the decision step fails the job": text.replace("          set +e\n", "", 1),
         "the decision step stops on a red lookup": text.replace("          exit 0\n", "          test $decision = rehearsed\n", 1),
-        "the lookup trusts any commit": text.replace(' --source-digest "$head"', "", 1),
-        "the lookup trusts any workflow": text.replace(
-            ' \\\n                --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"', "", 1),
-        "the lookup trusts self-hosted runners": text.replace(" --deny-self-hosted-runners --format json", " --format json", 1),
-        "one attested file is enough": text.replace('[ "$verified" -eq "$total" ]', '[ "$verified" -gt 0 ]', 1),
+        "the decision skips the reuse rules": text.replace(
+            'python3 .github/release_reuse.py decide "$dir"', 'echo decision=rehearsed >> "$GITHUB_OUTPUT" #', 1),
+        "a tag checks out one commit": text.replace("          fetch-depth: 0\n", "", 1),
+        "a changed doc's tests are skipped": text.replace(
+            "&& steps.decision.outputs.checked_docs != 'false'", "&& steps.decision.outputs.checked_docs == 'true'", 1),
+        "the doc tests leave a class out": text.replace(" --tests '*PublishedTokensTest'", "", 1),
+        "the doc tests leave a case out": text.replace(" case_security_names_the_release_key", "", 1),
+        "the record is not listed": text.replace('          echo "tested-by.json" >> files\n', "", 1),
+        "the record is not attached": text.replace(" release/tested-by.json\n", "\n", 1),
         "the comparison builds the release version": text.replace(
             "          -PreleaseVersion=0.0.0-rehearsal --console=plain\n", '          -PreleaseVersion="$VERSION" --console=plain\n', 1),
         "the comparison build's files reach the release": text.replace(
@@ -4523,96 +4548,256 @@ def _stub(directory, name, body):
     os.chmod(path, 0o755)
 
 
-# Answers as `gh attestation verify` does, for files named in STUB_KNOWN only, and only when asked
-# for this repository's release workflow at STUB_HEAD on GitHub-hosted runners. Each file is vouched
-# for by a run numbered by its name's length's parity, so the summary has more than one run to name.
+# Answers as `gh attestation verify` does when asked, without a source digest, for this repository's
+# release workflow on GitHub-hosted runners: the attestations STUB_ANSWERS holds for the file's name,
+# or "no attestations found" for a name it does not hold.
 STUB_GH = r"""import json, os, sys
 args = sys.argv[1:]
-if os.environ.get("STUB_DOWN"):
-    sys.exit("error connecting to api.github.com")
-head, repo = os.environ["STUB_HEAD"], "zeuspizza/yoriwake"
+repo = "zeuspizza/yoriwake"
 def flag(name):
     return args[args.index(name) + 1] if name in args else None
-if (args[:2] != ["attestation", "verify"] or flag("--repo") != repo or flag("--source-digest") != head
-        or flag("--signer-digest") != head or "--deny-self-hosted-runners" not in args
-        or flag("--signer-workflow") != repo + "/.github/workflows/release.yml"):
+if (args[:2] != ["attestation", "verify"] or flag("--repo") != repo or "--deny-self-hosted-runners" not in args
+        or flag("--signer-workflow") != repo + "/.github/workflows/release.yml" or flag("--format") != "json"
+        or flag("--limit") != "200"):
     sys.exit("stub asked something else: " + " ".join(args))
+answers = json.load(open(os.environ["STUB_ANSWERS"]))
+if answers == "down":
+    sys.exit("error connecting to api.github.com")
 name = os.path.basename(args[2])
-if os.environ.get("STUB_NO_RUN"):
-    print("[]")
-    sys.exit(0)
-if name not in os.environ["STUB_KNOWN"].split():
+if name not in answers:
     sys.exit("no attestations found for subject")
-uri = "https://github.com/zeuspizza/yoriwake/actions/runs/%d/attempts/%d"
-print(json.dumps([{"verificationResult": {"signature": {"certificate": {"runInvocationURI": uri % (len(name) % 2, k)}}}}
-                  for k in (1, 2)]))
+print(answers[name] if isinstance(answers[name], str) else json.dumps(answers[name]))
 """
 
+REHEARSED_FILES = ["yoriwake-gradle-plugin-0.0.0-rehearsal.jar", f"yoriwake-gradle-plugin-0.0.0-rehearsal.pom",
+                   "yoriwake-maven-plugin-0.0.0-rehearsal.jar", f"yoriwake-gradle-plugin-0.0.0-rehearsal.cdx.json",
+                   "yoriwake-agent.jar"]
+RELEASE_REUSE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "release_reuse.py")
 
-def _decide(known, down=False, gh=True, missing=(), no_run=False):
-    """Runs the tag's decision step on a fake build of version 0.0.0-rehearsal; returns its exit code,
-    its output file, its summary and its log."""
+
+def _attestation(source, run=7, ref="refs/heads/main", signer=None):  # run may be any text, to forge a URI
+    uri = f"https://github.com/zeuspizza/yoriwake/actions/runs/{run}/attempts/2"
+    return {"verificationResult": {"signature": {"certificate": {
+        "sourceRepositoryDigest": source, "buildSignerDigest": signer or source, "sourceRepositoryRef": ref,
+        "runInvocationURI": uri}}}}
+
+
+def _git_commit(cwd, changes, message):
+    """Writes (path, text) pairs, a text of None deleting the path, and commits; returns the commit."""
+    for path, text in changes:
+        full = os.path.join(cwd, path)
+        if text is None:
+            os.remove(full)
+            continue
+        os.makedirs(os.path.dirname(full) or cwd, exist_ok=True)
+        with open(full, "w", encoding="utf-8") as handle:
+            handle.write(text)
+    subprocess.run(["git", "add", "-A"], cwd=cwd, check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", message],
+                   cwd=cwd, check=True)
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def _decide(answers, changes=(), missing=(), source=None):
+    """Runs the tag's decision step at a tagged commit H, which `changes` made from a commit R; a commit
+    N beside H, off R, changes README.md alone. `answers(R, H, N)` gives the attestations of each
+    compared file by name, or "down". Returns the exit code, the output file, the summary, the log and
+    the reuse record, None if there is none."""
     with open(RELEASE, encoding="utf-8") as handle:
-        script = verify_step(handle.read(), "did a green run of this commit test these files")
+        script = verify_step(handle.read(), "did a green run test these files")
     with tempfile.TemporaryDirectory() as tmp:
+        work = os.path.join(tmp, "work")
+        os.makedirs(os.path.join(work, ".github"))
+        with open(os.path.join(work, ".gitignore"), "w", encoding="utf-8") as handle:
+            handle.write("plugin/build/\nmaven/build/\n")
+        shutil.copy(os.path.join(os.path.dirname(RELEASE_REUSE), "ci.py"), os.path.join(work, ".github"))
+        with open(os.path.join(work, ".github", "release_reuse.py"), "w", encoding="utf-8") as handle:
+            handle.write(source if source is not None else open(RELEASE_REUSE, encoding="utf-8").read())
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=work, check=True)
+        r = _git_commit(work, [("README.md", "readme\n"), ("CHANGELOG.md", "log\n"), ("docs/reference.md", "ref\n"),
+                               ("changelog.d/a-fix.md", "### Fixed\n\n- A fix.\n"), ("src/x.txt", "x\n")], "R")
+        subprocess.run(["git", "checkout", "-q", "-b", "side"], cwd=work, check=True)
+        n = _git_commit(work, [("README.md", "readme, beside\n")], "N")
+        subprocess.run(["git", "checkout", "-q", "main"], cwd=work, check=True)
+        h = _git_commit(work, list(changes), "H") if changes else r
         v = "0.0.0-rehearsal"
-        files = [f"plugin/build/local-repository/io/github/zeuspizza/yoriwake-gradle-plugin/{v}/yoriwake-gradle-plugin-{v}.jar",
-                 f"plugin/build/local-repository/io/github/zeuspizza/yoriwake-gradle-plugin/{v}/yoriwake-gradle-plugin-{v}.pom",
-                 f"plugin/build/local-repository/io/github/zeuspizza/yoriwake-gradle-plugin/maven-metadata.xml",
-                 f"maven/build/local-repository/io/github/zeuspizza/yoriwake-maven-plugin/{v}/yoriwake-maven-plugin-{v}.jar",
-                 f"plugin/build/sbom/yoriwake-gradle-plugin-{v}.cdx.json", "plugin/build/bundled-agent/yoriwake-agent.jar"]
-        for name in files:
+        for name in (f"plugin/build/local-repository/io/github/zeuspizza/yoriwake-gradle-plugin/{v}/yoriwake-gradle-plugin-{v}.jar",
+                     f"plugin/build/local-repository/io/github/zeuspizza/yoriwake-gradle-plugin/{v}/yoriwake-gradle-plugin-{v}.pom",
+                     "plugin/build/local-repository/io/github/zeuspizza/yoriwake-gradle-plugin/maven-metadata.xml",
+                     f"maven/build/local-repository/io/github/zeuspizza/yoriwake-maven-plugin/{v}/yoriwake-maven-plugin-{v}.jar",
+                     f"plugin/build/sbom/yoriwake-gradle-plugin-{v}.cdx.json", "plugin/build/bundled-agent/yoriwake-agent.jar"):
             if os.path.basename(name) in missing:
                 continue
-            os.makedirs(os.path.join(tmp, os.path.dirname(name)), exist_ok=True)
-            with open(os.path.join(tmp, name), "w", encoding="utf-8") as handle:
+            os.makedirs(os.path.join(work, os.path.dirname(name)), exist_ok=True)
+            with open(os.path.join(work, name), "w", encoding="utf-8") as handle:
                 handle.write(name)
-        subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "c"],
-                       cwd=tmp, check=True)
-        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tmp, capture_output=True, text=True).stdout.strip()
         bin_dir, temp = os.path.join(tmp, "bin"), os.path.join(tmp, "runner")
         os.makedirs(bin_dir)
         os.makedirs(temp)
-        _stub(bin_dir, "gh", STUB_GH if gh else "import sys\nsys.exit(127)\n")
+        _stub(bin_dir, "gh", STUB_GH)
+        stub_answers = os.path.join(tmp, "answers.json")
+        with open(stub_answers, "w", encoding="utf-8") as handle:
+            json.dump(answers(r, h, n), handle)
         output, summary = os.path.join(tmp, "output"), os.path.join(tmp, "summary")
-        ran = subprocess.run(["bash", "-eu", "-c", script], cwd=tmp, capture_output=True, text=True,
+        ran = subprocess.run(["bash", "-eu", "-c", script], cwd=work, capture_output=True, text=True,
                              env={**os.environ, "PATH": bin_dir + os.pathsep + os.environ["PATH"],
                                   "RUNNER_TEMP": temp, "GITHUB_OUTPUT": output, "GITHUB_STEP_SUMMARY": summary,
-                                  "GITHUB_REPOSITORY": "zeuspizza/yoriwake", "STUB_HEAD": head,
-                                  "STUB_KNOWN": " ".join(known), **({"STUB_DOWN": "1"} if down else {}),
-                                  **({"STUB_NO_RUN": "1"} if no_run else {})})
+                                  "GITHUB_REPOSITORY": "zeuspizza/yoriwake", "STUB_ANSWERS": stub_answers})
         read = lambda path: open(path, encoding="utf-8").read() if os.path.exists(path) else ""
-        return ran.returncode, read(output), read(summary), ran.stdout + ran.stderr
+        record = os.path.join(temp, "tested-by.json")
+        return (ran.returncode, read(output), read(summary), ran.stdout + ran.stderr,
+                json.loads(read(record)) if os.path.exists(record) else None, (r, h, n))
 
 
-def case_a_tag_skips_its_tests_only_when_a_green_run_of_its_commit_attested_every_file():
-    v = "0.0.0-rehearsal"
-    every = [f"yoriwake-gradle-plugin-{v}.jar", f"yoriwake-gradle-plugin-{v}.pom", f"yoriwake-maven-plugin-{v}.jar",
-             f"yoriwake-gradle-plugin-{v}.cdx.json", "yoriwake-agent.jar"]
+def _every(commit, **kwargs):
+    return {name: [_attestation(commit, **kwargs)] for name in REHEARSED_FILES}
+
+
+DOCS_ONLY = [("CHANGELOG.md", "log, released\n"), ("README.md", "readme, pinned\n"), ("docs/reference.md", "ref, pinned\n"),
+             ("changelog.d/a-fix.md", None)]
+
+# What the tag decides: (what, answers, changes, missing, reused from R or H or neither, checked docs).
+REUSE_SCENARIOS = (
+    ("a rehearsal of the tagged commit", lambda r, h, n: _every(h), (), (), "h", "false"),
+    ("a rehearsal before the release pull request's docs", lambda r, h, n: _every(r), DOCS_ONLY, (), "r", "true"),
+    ("a rehearsal before a fragment's removal alone", lambda r, h, n: _every(r), [("changelog.d/a-fix.md", None)], (),
+     "r", "false"),
+    ("the nearest of two rehearsals", lambda r, h, n: {k: v + [_attestation(r, run=5)] for k, v in _every(h, run=9).items()},
+     DOCS_ONLY, (), "h", "false"),
+    ("a rehearsal on a release branch", lambda r, h, n: _every(r, ref="refs/heads/release/0.9"), DOCS_ONLY, (), "r", "true"),
+    ("a test source changed since", lambda r, h, n: _every(r), [("src/test/XTest.kt", "x\n")], (), None, None),
+    ("a workflow changed since", lambda r, h, n: _every(r), [(".github/ci.yml", "x\n"), ("README.md", "y\n")], (), None, None),
+    ("a nested Markdown file changed since", lambda r, h, n: _every(r), [("src/main/resources/a.md", "x\n")], (), None, None),
+    ("a file moved into docs/", lambda r, h, n: _every(r), [("src/x.txt", None), ("docs/x.txt", "x\n")], (), None, None),
+    ("a file beside the changelog fragments", lambda r, h, n: _every(r), [("changelog.d/notes.txt", "x\n")], (), None, None),
+    ("a run named with a line of its own", lambda r, h, n: _every(h, run="7\ndecision=rehearsed"), (), (), None, None),
+    ("a path with a newline in docs/", lambda r, h, n: _every(r), [("docs/a\ndecision=rehearsed.md", "x\n")], (), None, None),
+    ("a rehearsal of a commit beside the tag", lambda r, h, n: _every(n), DOCS_ONLY, (), None, None),
+    ("a dispatch from a feature branch", lambda r, h, n: _every(h, ref="refs/heads/feature"), (), (), None, None),
+    ("a tag run's attestations", lambda r, h, n: _every(h, ref="refs/tags/v9.8.7"), (), (), None, None),
+    ("a workflow run at another commit than it built", lambda r, h, n: _every(h, signer="f" * 40), (), (), None, None),
+    ("a file attested by another run than the rest",
+     lambda r, h, n: {**_every(r), REHEARSED_FILES[0]: [_attestation(r, run=8)]}, DOCS_ONLY, (), None, None),
+    ("a file nobody attested", lambda r, h, n: {k: v for k, v in _every(h).items() if k != REHEARSED_FILES[2]}, (), (),
+     None, None),
+    ("a file the comparison did not build", lambda r, h, n: _every(h), (), ("yoriwake-agent.jar",), None, None),
+    ("the lookup unanswered", lambda r, h, n: "down", (), (), None, None),
+    ("a lookup answering garbage", lambda r, h, n: {**_every(h), REHEARSED_FILES[1]: "not json"}, (), (), None, None),
+    ("a lookup at its limit", lambda r, h, n: {**_every(h), REHEARSED_FILES[4]: [_attestation(h)] * 200}, (), (), None, None),
+)
+
+
+def _reuse_problems(source=None, first=False):
+    """Each scenario's failures as text, from the decision step running this source of the rules; only
+    the first when `first` (a mutant needs one red scenario, and each costs a git repository)."""
+    found = []
+    for what, answers, changes, missing, reused, checked in REUSE_SCENARIOS:
+        if first and found:
+            break
+        code, output, summary, log, record, (r, h, n) = _decide(answers, changes, missing, source)
+        if reused is None:
+            if code or output != "decision=full\n" or record is not None or "Tests run in full" not in summary:
+                found.append(f"{what} gave exit {code}, {output!r}, record {record}; expected the full build: {log}")
+            continue
+        commit = r if reused == "r" else h
+        run = "https://github.com/zeuspizza/yoriwake/actions/runs/" + ("9" if what.startswith("the nearest") else "7")
+        expected = f"run={run}\ncommit={commit}\nchecked_docs={checked}\ndecision=rehearsed\n"
+        if code or output != expected:
+            found.append(f"{what} gave exit {code} and {output!r}; expected {expected!r}: {log}")
+        elif (not record or record.get("tested_by") != run or record.get("tested_commit") != commit
+              or len(record.get("compared_0.0.0-rehearsal_files", {})) != len(REHEARSED_FILES)):
+            found.append(f"{what}: the record does not name the run and commit: {record}")
+        elif reused == "r" and set(record["changed_since_tested"]) != {p for p, _ in changes}:
+            found.append(f"{what}: the record lists {record['changed_since_tested']} as changed")
+        elif run not in summary:
+            found.append(f"{what}: the summary does not name the run: {summary!r}")
+    return found
+
+
+def case_a_tag_skips_its_tests_only_when_one_green_rehearsal_tested_the_same_code():
+    return sum(fail(problem) for problem in _reuse_problems())
+
+
+def case_a_reuse_rule_left_out_lets_a_tag_skip_its_tests():
+    with open(RELEASE_REUSE, encoding="utf-8") as handle:
+        text = handle.read()
+    mutants = {
+        "any commit": text.replace("        elif is_ancestor(commit, head):\n", "        elif True:\n", 1),
+        "any branch": text.replace(" and REHEARSAL_REF.fullmatch(ref)", "", 1),
+        "a workflow at another commit": text.replace(" and signer == source", "", 1),
+        "any change since": text.replace("refused = [p for p in paths if not is_documentation(p)]", "refused = []", 1),
+        "any Markdown file": text.replace('    if "/" not in path:\n        return path.endswith(".md")\n',
+                                          '    if path.endswith(".md"):\n        return True\n', 1),
+        "a control character in a path": text.replace(" or any(ord(c) < 0x20 or ord(c) == 0x7f for c in path)", "", 1),
+        "files vouched for by different runs": text.replace("common & pairs", "common | pairs", 1),
+        "the lookup's limit": text.replace("    if len(attestations) >= LIMIT:\n", "    if False:\n", 1),
+        "a failed lookup": text.replace("    except Exception as error:", "    except OSError as error:", 1),
+        "the checked docs": text.replace("checked = any(p in CHECKED_DOCS for p in paths)", "checked = False", 1),
+        "fragments of any kind": text.replace(
+            '    return path.startswith("changelog.d/") and path.count("/") == 1 and path.endswith(".md")\n',
+            '    return path.startswith("changelog.d/")\n', 1),
+        "a run URI unchecked": text.replace(" and RUN.fullmatch(run)", "", 1).replace(
+            'patterns = {"run": RUN,', 'patterns = {"run": re.compile(r"(?s).*"),', 1),
+    }
     problems = 0
-    code, output, summary, log = _decide(every)
-    runs = re.findall(r"^- (\S+)$", summary, re.MULTILINE)
-    if code or output != "decision=rehearsed\n":
-        problems += fail(f"every file attested gave {code} {output!r}: {log}")
-    if sorted(runs) != ["https://github.com/zeuspizza/yoriwake/actions/runs/0",
-                        "https://github.com/zeuspizza/yoriwake/actions/runs/1"]:
-        problems += fail(f"the summary does not name each vouching run once: {summary!r}")
-    for what, kwargs, named in (
-            ("one file refused", {"known": every[1:]}, every[0]),
-            ("an extra file nobody attested", {"known": every[:2] + every[3:]}, every[2]),
-            ("a file the comparison did not build", {"known": every, "missing": ("yoriwake-agent.jar",)},
-             "yoriwake-agent.jar: not built"),
-            ("the lookup unanswered", {"known": every, "down": True}, "error connecting"),
-            ("a lookup that names no run", {"known": every, "no_run": True}, "verified, but no run named"),
-            ("gh missing", {"known": every, "gh": False}, "not attested")):
-        code, output, summary, log = _decide(**kwargs)
-        if code or output != "decision=full\n":
-            problems += fail(f"{what} gave exit {code} and {output!r}; expected exit 0 and the full build: {log}")
-        elif named not in log:
-            problems += fail(f"{what}: the log does not name {named!r}: {log}")
-        elif "Tests run in full" not in summary:
-            problems += fail(f"{what}: the summary does not say the tests ran in full: {summary!r}")
+    # Side by side: each mutant runs its scenarios in its own temporary repositories.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        caught = dict(zip(mutants, pool.map(lambda m: m != text and bool(_reuse_problems(m, first=True)),
+                                            mutants.values())))
+    for what, mutant in mutants.items():
+        if mutant == text:
+            problems += fail(f"the reuse mutant `{what}` changed nothing; its anchor moved")
+        elif not caught[what]:
+            problems += fail(f"the reuse rules without `{what}` passed every scenario")
+    return problems
+
+
+def case_the_release_record_names_the_run_that_tested_its_files():
+    """`tested-by.json` names this run when it tested the files, and the reused rehearsal otherwise."""
+    problems = 0
+    head, run = "a" * 40, "https://github.com/zeuspizza/yoriwake/actions/runs/1"
+    reused = {"tested_by": "https://github.com/zeuspizza/yoriwake/actions/runs/7", "tested_commit": "b" * 40,
+              "changed_since_tested": ["README.md"], "compared_0.0.0-rehearsal_files": {"x.jar": "0" * 64}}
+    with tempfile.TemporaryDirectory() as tmp:
+        record, out = os.path.join(tmp, "reused.json"), os.path.join(tmp, "tested-by.json")
+        with open(record, "w", encoding="utf-8") as handle:
+            json.dump(reused, handle)
+        for given, expected in (("", {"built_commit": head, "tested_by": run, "tested_commit": head,
+                                      "changed_since_tested": []}),
+                                (record, {"built_commit": head, **reused})):
+            code = subprocess.run([sys.executable, RELEASE_REUSE, "record", out, "--head", head, "--run", run,
+                                   "--reused", given], capture_output=True, text=True).returncode
+            got = json.load(open(out, encoding="utf-8")) if os.path.exists(out) else None
+            if code or got != expected:
+                problems += fail(f"the record {'from a reused rehearsal' if given else 'of this run'} was {got}, "
+                                 f"exit {code}; expected {expected}")
+    return problems
+
+
+def case_the_doc_tests_cover_every_doc_a_test_reads():
+    """A reused rehearsal does not vouch for a doc changed since, so the tag runs the tests that read
+    it; a doc a build script declares as a test input, or a test opens by path, must be among them."""
+    problems = 0
+    root = REPOSITORY
+    tracked = subprocess.run(["git", "ls-files"], cwd=root, capture_output=True, text=True, check=True).stdout.split("\n")
+    for path in (p for p in tracked if p.endswith(".gradle.kts")):
+        with open(os.path.join(root, path), encoding="utf-8") as handle:
+            for doc in re.findall(r'rootProject\.file\("([^"]+)"\)', handle.read()):
+                if (doc.endswith(".md") or doc.startswith("docs/")) and doc not in ci.CHECKED_DOCS:
+                    problems += fail(f"{path} declares {doc} a test input; it is not in ci.py's CHECKED_DOCS")
+    for path in (p for p in tracked if re.search(r"/src/(?:test|functionalTest)/.*\.(?:kt|java|groovy)$", p)):
+        with open(os.path.join(root, path), encoding="utf-8") as handle:
+            text = handle.read()
+        docs = set(re.findall(r'"(?:\.\./)*(docs/[^"]+)"', text)) | set(re.findall(r'"(?:\.\./)+([^"/]+\.md)"', text))
+        for doc in (d for d in docs if os.path.isfile(os.path.join(root, d))):
+            if doc not in ci.CHECKED_DOCS:
+                problems += fail(f"{path} reads {doc}; it is not in ci.py's CHECKED_DOCS")
+            elif os.path.splitext(os.path.basename(path))[0] not in DOC_TEST_CLASSES:
+                problems += fail(f"{path} reads {doc}; release.yml's step `the docs the tests read` does not run it")
+    names = {case.__name__ for case in CASES}
+    for case in DOC_TEST_CASES:
+        if case not in names:
+            problems += fail(f"release.yml's step `the docs the tests read` runs {case}, which test_ci.py has not")
     return problems
 
 
@@ -4635,8 +4820,15 @@ def case_a_release_collects_only_its_own_versions_files():
                 open(os.path.join(tmp, name), "w").close()
             bin_dir = os.path.join(tmp, "bin")
             os.makedirs(bin_dir)
+            os.makedirs(os.path.join(tmp, ".github"))
+            for name in ("release_reuse.py", "ci.py"):
+                shutil.copy(os.path.join(os.path.dirname(RELEASE_REUSE), name), os.path.join(tmp, ".github"))
+            subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
+            _git_commit(tmp, [], "c")
             _stub(bin_dir, "sha256sum", "import sys\nfor name in sys.stdin.read().split():\n    print('0' * 64 + '  ' + name)\n")
-            got = _run_step(script, cwd=tmp, VERSION="9.8.7", PATH=bin_dir + os.pathsep + os.environ["PATH"]) == 0
+            got = _run_step(script, cwd=tmp, VERSION="9.8.7", PATH=bin_dir + os.pathsep + os.environ["PATH"],
+                            DECISION="", RUNNER_TEMP=tmp, GITHUB_SERVER_URL="https://github.com",
+                            GITHUB_REPOSITORY="zeuspizza/yoriwake", GITHUB_RUN_ID="1") == 0
             if got != accepted:
                 problems += fail(f"files of 9.8.7{' and ' + stray if stray else ''} were "
                                  f"{'refused' if accepted else 'collected'}")
@@ -6865,7 +7057,10 @@ CASES = (
     case_the_changelog_check_finds_exactly_the_section_it_is_given,
     case_a_tag_refuses_a_fragment_left_unjoined,
     case_security_names_the_release_key,
-    case_a_tag_skips_its_tests_only_when_a_green_run_of_its_commit_attested_every_file,
+    case_a_tag_skips_its_tests_only_when_one_green_rehearsal_tested_the_same_code,
+    case_a_reuse_rule_left_out_lets_a_tag_skip_its_tests,
+    case_the_doc_tests_cover_every_doc_a_test_reads,
+    case_the_release_record_names_the_run_that_tested_its_files,
     case_a_release_collects_only_its_own_versions_files,
     case_an_upload_job_re_run_after_its_registry_published_ends_green_before_signing,
     case_a_sweep_of_every_project_can_be_asked_for,
@@ -6937,20 +7132,28 @@ def case_every_case_in_this_file_is_registered():
     return fail(f"defined but not in CASES: {missing}") if missing else 0
 
 
-def main():
+def main(argv=None):
+    """Every case, or only those named on the command line (release.yml runs the ones that read docs)."""
+    names = sys.argv[1:] if argv is None else argv
+    every = CASES + (case_every_case_in_this_file_is_registered,)
+    unknown = [name for name in names if name not in {case.__name__ for case in every}]
+    if unknown:
+        print(f"no such case: {unknown}")
+        return 1
+    chosen = tuple(case for case in every if case.__name__ in names) if names else every
     problems = 0
-    for case in CASES + (case_every_case_in_this_file_is_registered,):
+    for case in chosen:
         print(case.__name__)
         problems += case()
     if problems:
         print(f"\n{problems} failed check(s)")
         return 1
-    print(f"\n{len(CASES) + 1} cases, all green")
+    print(f"\n{len(chosen)} cases, all green")
     return 0
 
 
 def test_ci():
-    assert main() == 0
+    assert main([]) == 0
 
 
 if __name__ == "__main__":

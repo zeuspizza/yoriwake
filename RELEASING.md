@@ -109,10 +109,10 @@ no minutes against a budget.
 | 5 | Every new flag, DSL property, token and file is documented in [docs/reference.md](docs/reference.md) or [docs/contract.md](docs/contract.md). | maintainer | none |
 | 5b | The README's Gradle and Maven snippets and its plugin and action badges, and the reference's CI examples (`YORIWAKE_VERSION`, the action's tag) name `<version>`. A minor sets them in a pull request merged before the candidate is cut, so step 7's diff stays `CHANGELOG.md` alone; a patch leaves the release branch's as they are, and its pull request on `main` after the release sets them. | maintainer | none |
 | 6 | Each native library in [the reviewed list](docs/reference.md#native-libraries) is compared with its latest major release; a re-review issue is opened for each that moved. | maintainer | none |
-| 7 | `CHANGELOG.md`: `python3 .github/ci.py changelog-join` appends every `changelog.d/` fragment under `## [Unreleased]` and deletes them (a tag with a fragment left fails before it builds); then `## [Unreleased]` becomes `## [<version>]` with the date, and the entry states one effect on an existing map, the strongest of any change in it: discarded over repaired over left alone. This change makes the final candidate, the commit that is tagged and recorded: for a minor it reaches `main` through a pull request, for a patch it is committed on the release branch. Before tagging, `changelog.d/` at the final candidate holds only `README.md`, and `git diff --stat <candidate> <final candidate>` lists only `CHANGELOG.md` and fragments deleted from `changelog.d/`, so every earlier run stands; if anything else differs, what it touches runs again on the final candidate, as the candidate rule above says. After a minor's entry merges, every open pull request that touches `CHANGELOG.md` itself, not through a fragment, is updated from `main` before it is merged: its lines under the old `## [Unreleased]` would otherwise squash under the new version, and only the updated diff lets its changelog check see that. A fragment merged after the join waits for the next release. | maintainer | none |
+| 7 | `CHANGELOG.md`: `python3 .github/ci.py changelog-join` appends every `changelog.d/` fragment under `## [Unreleased]` and deletes them (a tag with a fragment left fails before it builds); then `## [Unreleased]` becomes `## [<version>]` with the date, and the entry states one effect on an existing map, the strongest of any change in it: discarded over repaired over left alone. This change makes the final candidate, the commit that is tagged and recorded: for a minor it reaches `main` through a pull request, for a patch it is committed on the release branch. Before tagging, `changelog.d/` at the final candidate holds only `README.md`, and `git diff --stat <candidate> <final candidate>` lists only `CHANGELOG.md` and fragments deleted from `changelog.d/`, so every earlier run stands, step 1a's rehearsal included: the tag run reuses it (Tagging, step 2); if anything else differs, what it touches runs again on the final candidate, as the candidate rule above says. After a minor's entry merges, every open pull request that touches `CHANGELOG.md` itself, not through a fragment, is updated from `main` before it is merged: its lines under the old `## [Unreleased]` would otherwise squash under the new version, and only the updated diff lets its changelog check see that. A fragment merged after the join waits for the next release. | maintainer | none |
 | 7b | `.github/workflows/matrix.yml`, dispatched from the release line with the gate commit's SHA, is green in every job, so every row of the [supported matrix](docs/reference.md#supported-matrix) ran on the release's code. Dispatched again on the candidate when its build files or dependency versions changed. The run's link is recorded with the release. A cell red only on a newly bumped Gradle: revert the bump, which makes a new candidate, and open an issue for that Gradle version; a row never leaves the table because a bump failed. | maintainer dispatches | none on this public repository; about 1.5 hours of wall time, an estimate until a run measures it |
 | 7c | `.github/workflows/jdk-ea.yml`, dispatched from the same line at the gate commit, its head SHA recorded, and again on a candidate whose build files, dependency versions or JDK ceilings changed, is green: the newest early-access JDK refused or narrowed as the code's ceilings predict, and skipped no test that must run. A warning that it ran tests beyond the prediction leaves the run green; it is recorded with the release and gets an issue. | maintainer dispatches | none on this public repository; under 30 minutes |
-| 7d | Optional: `.github/workflows/release.yml`, dispatched as in step 1a on the final candidate, is green in `build and test` and `attest`. With it, the tag run publishes minutes after the tag; without it, the tag run builds and tests in full first. | maintainer dispatches | none on this public repository; its wall time is step 1a's |
+| 7d | Only when the final candidate differs from step 1a's rehearsal in more than top-level Markdown, `docs/` and changelog fragments: `.github/workflows/release.yml`, dispatched as in step 1a on the final candidate, is green in `build and test` and `attest`. Without a rehearsal of the final candidate or of such an ancestor of it, the tag run builds and tests in full first. | maintainer dispatches | none on this public repository; its wall time is step 1a's |
 | 8 | If the Portal description or tags changed: `./gradlew :plugin:publishPlugins --validate-only -PreleaseVersion=<version>` with the Portal keys. | maintainer | none |
 
 A gate that fails, or a confirmed finding left unfixed, stops the release. A campaign finding is open
@@ -126,14 +126,18 @@ release waits for every one.
    patch, also push the release branch: `git push origin release/<major>.<minor>`. A repository
    ruleset lets only the maintainer create `v*` tags, since a tag is what starts a release.
 2. `release.yml` first rebuilds, as version `0.0.0-rehearsal`, every file a rehearsal lists, and
-   asks GitHub whether `release.yml` at this same commit attested each one, which it does only after
-   `build and test` passed on them. If every one was (step 7d: step 1a's rehearsal never qualifies, since step 7 makes a new commit),
-   it builds the release version without running the suites again, with the checks that read the
-   shipped files, and its summary names the runs it relied on; otherwise it builds and tests in
-   full. Either way it then attests the files that build produced and waits for a maintainer to
-   approve the `release` environment, which holds the Portal key (`GRADLE_PUBLISH_KEY`,
-   `GRADLE_PUBLISH_SECRET`), the Central token (`CENTRAL_USERNAME`, `CENTRAL_PASSWORD`) and the
-   signing key (`SIGNING_KEY`, `SIGNING_PASSWORD`) and accepts only `v*` tags. Approve it once:
+   asks GitHub whether one run of `release.yml` attested every one, which it does only after
+   `build and test` passed on them. That run must be a rehearsal from `main` or `release/*`, of the
+   tagged commit or of an ancestor whose difference from it is only top-level Markdown, `docs/` and
+   changelog fragments: step 1a's, when step 7 changed nothing else. If one was, it builds the
+   release version without running the suites again, with the checks that read the shipped files
+   and, when `docs/reference.md`, `docs/contract.md` or `SECURITY.md` changed since, the tests that
+   read them; its summary names the run it relied on. Otherwise it builds and tests in full.
+   Either way `tested-by.json`, listed in `SHA256SUMS`, names that run; the workflow then attests
+   the files that build produced and waits for a maintainer to approve the `release` environment,
+   which holds the Portal key (`GRADLE_PUBLISH_KEY`, `GRADLE_PUBLISH_SECRET`), the Central token
+   (`CENTRAL_USERNAME`, `CENTRAL_PASSWORD`) and the signing key (`SIGNING_KEY`, `SIGNING_PASSWORD`)
+   and accepts only `v*` tags. Approve it once:
    `publish to the Gradle Plugin Portal` and `publish to Maven Central` then run side by side, each
    signing those same files and uploading its plugin; the Central job waits up to an hour for Central
    to publish. Nothing after the build that `attest` vouches for builds anything.
@@ -145,7 +149,7 @@ release waits for every one.
    both. While the Portal reviews the new version, merge only documentation changes.
 4. The last job, once both uploads are green, creates the GitHub release from the tag, with the
    `CHANGELOG.md` section as the notes and the Gradle plugin jar and the Maven plugin jar, each with
-   its signature, the agent jar, the SBOM and `SHA256SUMS` attached. It is marked latest unless a
+   its signature, the agent jar, the SBOM, `SHA256SUMS` and `tested-by.json` attached. It is marked latest unless a
    newer version exists. Check it lists those files.
 
 ## After the release
