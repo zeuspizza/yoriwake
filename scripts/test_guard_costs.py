@@ -317,6 +317,28 @@ def case_shards_prints_the_list_a_guards_job_runs():
                 code = gc.main(["shards", path])
             if code != 0 or json.loads(out.getvalue()) != expected:
                 problems += fail(f"shards over {len(guards)} guard(s) printed {out.getvalue().strip()!r}, not {expected}")
+        # A selection one job would run in well over the target is split to fit it, not half the limit;
+        # under a limit below twice the target, half the limit sizes it.
+        selection = [m for m in pg.MUTATIONS if pg.SUITE_NAMES[m[4]] == "functional"][:80]
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"guards": [{"label": m[0], "suite": "functional"} for m in selection]}, handle)
+        at_target, at_half = gc.shard_count(selection, gc.SIZED_TARGET), gc.shard_count(selection, 600)
+        if not gc.shard_count(selection, 45 * 60) < at_target < at_half:
+            problems += fail("the selection no longer needs more shards at the target than at half the "
+                             "limit, and more again at ten minutes")
+        limit = pg.job_limit
+        for job_limit, count in ((None, at_target), (20, at_half)):
+            if job_limit:
+                pg.job_limit = lambda job, minutes=job_limit: minutes
+            try:
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    gc.main(["shards", path])
+            finally:
+                pg.job_limit = limit
+            if json.loads(out.getvalue()) != list(range(1, count + 1)):
+                problems += fail(f"under {job_limit or 'the workflow'}'s limit the selection printed "
+                                 f"{out.getvalue().strip()!r}, not {count} shards")
     return problems
 
 

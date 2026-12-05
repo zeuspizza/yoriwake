@@ -18,8 +18,8 @@ and the worst shard's margin to the job's `timeout-minutes`.
 
 `shards` reads a `prove_guards.py --list-selection` file and prints, as a JSON list, the shards a
 pull request's guards job runs it on when the selection is its only step: the fewest, at most 8,
-whose projected job, warm-up included, fits in half the job's `timeout-minutes`; none for an empty
-selection.
+whose projected job, warm-up included, fits in 15 minutes (or half the job's `timeout-minutes`, if
+less); none for an empty selection.
 
 `<shards-dir>` holds one directory per shard, named `...-<index>-of-<count>`, each with that shard's
 results in a file called `full.json`. `--file`, repeated in the order the job ran its steps, names
@@ -258,10 +258,13 @@ def report(results, job=None):
     return lines
 
 
-# The most shards a pull request's guards job runs on, and the job whose limit sizes them. Half the
-# limit leaves room for the largest shortfall a projection has shown against a measured shard.
+# The most shards a pull request's guards job runs on, the job whose limit bounds them, and the
+# projected job each is sized to: about as long as the slowest functional shard of verify, so the
+# guards do not set a pull request's wall time. Half the limit, when less, leaves room for the
+# largest shortfall a projection has shown against a measured shard.
 MOST_SHARDS = 8
 SIZED_JOB = "fast-shard"
+SIZED_TARGET = 15 * 60
 
 
 def shard_count(selection, target_seconds, most=MOST_SHARDS):
@@ -305,7 +308,7 @@ def main(argv=None):
         if limit is None:
             print(f"REFUSING: no timeout-minutes for {SIZED_JOB} in {prove_guards.GUARDS_WORKFLOW}", file=sys.stderr)
             return 1
-        print(json.dumps(list(range(1, shard_count(selection, limit * 60 / 2) + 1))))
+        print(json.dumps(list(range(1, shard_count(selection, min(SIZED_TARGET, limit * 60 / 2)) + 1))))
         return 0
     names = args.file or ["full.json"]
     results = shard_results(args.shards_dir, names)

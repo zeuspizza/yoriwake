@@ -1,25 +1,31 @@
 {
  "maven/linux/functionalTest": {
-  "3": {
-   "io.github.zeuspizza.yoriwake.maven.AuditAndExplainFunctionalTest": 2,
-   "io.github.zeuspizza.yoriwake.maven.BuildCacheFunctionalTest": 2,
+  "4": {
+   "io.github.zeuspizza.yoriwake.maven.AbsenceAttemptsFunctionalTest": 1,
+   "io.github.zeuspizza.yoriwake.maven.AuditAndExplainFunctionalTest": 3,
+   "io.github.zeuspizza.yoriwake.maven.BuildCacheFunctionalTest": 3,
+   "io.github.zeuspizza.yoriwake.maven.BuildEditByEffectFunctionalTest": 2,
    "io.github.zeuspizza.yoriwake.maven.CaptureFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.maven.DeclineFunctionalTest": 2,
-   "io.github.zeuspizza.yoriwake.maven.DependencyBumpFunctionalTest": 3,
-   "io.github.zeuspizza.yoriwake.maven.DevelocityFunctionalTest": 3,
+   "io.github.zeuspizza.yoriwake.maven.DependencyBumpFunctionalTest": 2,
+   "io.github.zeuspizza.yoriwake.maven.DevelocityFunctionalTest": 4,
    "io.github.zeuspizza.yoriwake.maven.DistributionFetchFunctionalTest": 2,
    "io.github.zeuspizza.yoriwake.maven.EnvironmentFingerprintFunctionalTest": 2,
-   "io.github.zeuspizza.yoriwake.maven.FailsafeFunctionalTest": 3,
+   "io.github.zeuspizza.yoriwake.maven.FailsafeFunctionalTest": 4,
    "io.github.zeuspizza.yoriwake.maven.ForkingFunctionalTest": 3,
-   "io.github.zeuspizza.yoriwake.maven.LineOnlyChangeFunctionalTest": 2,
-   "io.github.zeuspizza.yoriwake.maven.MapProvenanceFunctionalTest": 3,
-   "io.github.zeuspizza.yoriwake.maven.MavenAttachFunctionalTest": 2,
-   "io.github.zeuspizza.yoriwake.maven.OptimisticModeFunctionalTest": 3,
-   "io.github.zeuspizza.yoriwake.maven.ReleasedDependenciesFunctionalTest": 3,
-   "io.github.zeuspizza.yoriwake.maven.ScopeFunctionalTest": 2,
+   "io.github.zeuspizza.yoriwake.maven.LicenceGoalFunctionalTest": 4,
+   "io.github.zeuspizza.yoriwake.maven.LineOnlyChangeFunctionalTest": 3,
+   "io.github.zeuspizza.yoriwake.maven.MapProvenanceFunctionalTest": 4,
+   "io.github.zeuspizza.yoriwake.maven.MavenAttachFunctionalTest": 4,
+   "io.github.zeuspizza.yoriwake.maven.OptimisticModeFunctionalTest": 4,
+   "io.github.zeuspizza.yoriwake.maven.PathsNoTestReadsFunctionalTest": 4,
+   "io.github.zeuspizza.yoriwake.maven.ReleasedDependenciesFunctionalTest": 2,
+   "io.github.zeuspizza.yoriwake.maven.ScopeFunctionalTest": 3,
+   "io.github.zeuspizza.yoriwake.maven.SeedRepositoriesFunctionalTest": 2,
    "io.github.zeuspizza.yoriwake.maven.SelectionFunctionalTest": 1,
-   "io.github.zeuspizza.yoriwake.maven.SequentialRecordingFunctionalTest": 2,
-   "io.github.zeuspizza.yoriwake.maven.ShadowedJacocoRuntimeFunctionalTest": 3
+   "io.github.zeuspizza.yoriwake.maven.SequentialRecordingFunctionalTest": 1,
+   "io.github.zeuspizza.yoriwake.maven.ShadowedJacocoRuntimeFunctionalTest": 2,
+   "io.github.zeuspizza.yoriwake.maven.SiblingSelectionFunctionalTest": 3
   }
  },
  "plugin/linux/functionalTest": {
