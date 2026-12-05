@@ -56,6 +56,7 @@ import checkout as yoriwake_checkout  # noqa: E402
 import forcing_mutations  # noqa: E402
 import pool_mutations  # noqa: E402
 import run  # noqa: E402
+from progress import Progress  # noqa: E402
 
 EMPTY_CHANGE_SET = "empty-change-set"
 
@@ -494,6 +495,7 @@ def main(argv=None):
     clone = (plant(real, os.path.join(SCRATCH, "yoriwake"), control["plants"])
              if control["plants"] else real)
     results = {}
+    counter = Progress(len(projects), "projects", f"control {args.shapes}", every=0)
     try:
         for name in projects:
             project = os.path.join(HERE, "projects", f"{name}.toml")
@@ -514,6 +516,7 @@ def main(argv=None):
                                stdout=handle, stderr=subprocess.STDOUT, cwd=ROOT,
                                env={**os.environ, yoriwake_checkout.SETTING: clone})
             results[name] = read_control_results(name, args.shapes)
+            counter.step()
     finally:
         # The planted jar is in mavenLocal now; put the real checkout's back, so nothing that
         # resolves the snapshot from there picks up a plugin with a defect planted in it.

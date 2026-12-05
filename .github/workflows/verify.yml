@@ -263,7 +263,12 @@ jobs:
           path: ~/.m2/yoriwake-seed-${{ matrix.shard }}
           key: maven-repo-v1-${{ matrix.shard }}-${{ github.run_id }}
           restore-keys: maven-repo-v1-${{ matrix.shard }}-
-      - run: YORIWAKE_MAVEN_REPO_TAIL="$HOME/.m2/yoriwake-seed-${{ matrix.shard }}" ./gradlew :maven:functionalTest -Pyoriwake.functional.shard=${{ matrix.shard }}/4 -Pyoriwake.functional.shardTable=linux --continue --build-cache --console=plain
+      # What the suite needs, first, in the suite's environment: the suite step's own start is then
+      # the suite's.
+      - name: build what the suite runs on
+        run: YORIWAKE_MAVEN_REPO_TAIL="$HOME/.m2/yoriwake-seed-${{ matrix.shard }}" ./gradlew :maven:functionalTestClasses :maven:publishMavenPluginPublicationToFunctionalRepository --build-cache --console=plain
+      - name: run the suite's shard
+        run: YORIWAKE_MAVEN_REPO_TAIL="$HOME/.m2/yoriwake-seed-${{ matrix.shard }}" ./gradlew :maven:functionalTest -Pyoriwake.functional.shard=${{ matrix.shard }}/4 -Pyoriwake.functional.shardTable=linux --continue --build-cache --console=plain -I .github/progress.init.gradle
       # Saved from main only, and only when the shard downloaded something new: a pull request's
       # caches would crowd the repository's others, and an unchanged seed needs no new copy.
       - id: seed
@@ -355,8 +360,14 @@ jobs:
           path: ~/.gradle-seed/caches/modules-2
           key: gradle-seed-v1-${{ github.run_id }}
           restore-keys: gradle-seed-v1-
-      - shell: bash
-        run: YORIWAKE_GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" ./gradlew :plugin:functionalTest -x functionalTestGradle9 -Pyoriwake.functional.shard=${{ matrix.shard }}/5 -Pyoriwake.functional.shardTable=linux --continue --build-cache --console=plain
+      # What the suite needs, first, in the suite's environment: the suite step's own start is then
+      # the suite's.
+      - name: build what the suite runs on
+        shell: bash
+        run: YORIWAKE_GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" ./gradlew :plugin:functionalTestClasses :plugin:pluginUnderTestMetadata :plugin:publishAllPublicationsToBuildLocalRepository :plugin:mergeSbom --build-cache --console=plain
+      - name: run the suite's shard
+        shell: bash
+        run: YORIWAKE_GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" ./gradlew :plugin:functionalTest -x functionalTestGradle9 -Pyoriwake.functional.shard=${{ matrix.shard }}/5 -Pyoriwake.functional.shardTable=linux --continue --build-cache --console=plain -I .github/progress.init.gradle
       # What each TestKit home downloaded, on every run: the log says how many files, and the
       # gradle-seed job seeds what they name. A flake leaves nothing to diagnose once the runner
       # is gone: the listing tells a dependency that never arrived from one that could not be
@@ -466,8 +477,14 @@ jobs:
           path: ~/.gradle-seed/caches/modules-2
           key: gradle-seed-v1-${{ github.run_id }}
           restore-keys: gradle-seed-v1-
-      - shell: bash
-        run: YORIWAKE_GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" ./gradlew :plugin:functionalTestGradle9 -Pyoriwake.functional.shard=${{ matrix.shard }}/5 -Pyoriwake.functional.shardTable=linux --continue --build-cache --console=plain
+      # What the suite needs, first, in the suite's environment: the suite step's own start is then
+      # the suite's.
+      - name: build what the suite runs on
+        shell: bash
+        run: YORIWAKE_GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" ./gradlew :plugin:functionalTestClasses :plugin:pluginUnderTestMetadata :plugin:publishAllPublicationsToBuildLocalRepository :plugin:mergeSbom --build-cache --console=plain
+      - name: run the suite's shard
+        shell: bash
+        run: YORIWAKE_GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" GRADLE_RO_DEP_CACHE="$HOME/.gradle-seed/caches" ./gradlew :plugin:functionalTestGradle9 -Pyoriwake.functional.shard=${{ matrix.shard }}/5 -Pyoriwake.functional.shardTable=linux --continue --build-cache --console=plain -I .github/progress.init.gradle
       # What each TestKit home downloaded, on every run: the log says how many files, and the
       # gradle-seed job seeds what they name. A flake leaves nothing to diagnose once the runner
       # is gone: the listing tells a dependency that never arrived from one that could not be

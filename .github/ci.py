@@ -213,7 +213,7 @@ NO_SUITE_READS_FILES = {"scripts/prove_guards.py", "scripts/test_prove_guards.py
                         "scripts/guard_costs.json", "scripts/test_guard_costs.py", ".github/test_ci.py"}
 VERIFY_READS = {".github/workflows/verify.yml", ".github/ci.py", ".github/assert_selection.py",
                 ".github/functional_shards.py", ".github/functional-shards.json", ".github/run_summary.py",
-                ".github/check_release_signing.sh"}
+                ".github/check_release_signing.sh", ".github/progress.init.gradle"}
 # The Maven suite compiles the Gradle plugin's break-suite verdicts (maven/build.gradle.kts), so a
 # change to them is not the plugin's alone.
 PLUGIN_SHARED_WITH_MAVEN = ("plugin/src/functionalTest/kotlin/io/github/zeuspizza/yoriwake/gradle/breaking/verdict/",)
@@ -253,7 +253,7 @@ def scope(paths):
 # them: no guard mutates it, so a change to it keeps fast mode, or every guard on the shipped sources.
 GUARD_MACHINERY = {"scripts/prove_guards.py", "scripts/guard_costs.py", "scripts/guard_costs.json",
                    ".github/guard_shards.py", ".github/workflows/guards.yml", "bench/checkout.py",
-                   ".github/ci.py"}
+                   "bench/progress.py", ".github/ci.py"}
 GUARD_HARNESS = "scripts/prove_guards.py"
 # Machinery that is data to a narrowed run: the costs only balance the shards, and the check still
 # requires every selected guard to fire in exactly one.

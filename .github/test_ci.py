@@ -1366,7 +1366,8 @@ def case_every_sharded_suite_runs_all_its_shards():
         if check == "\n":
             problems += fail(f"{name}: no check job gates on it (needs: [changes, {name}])")
             continue
-        task = re.search(r"\./gradlew :(plugin|maven):(\w+)", job)
+        # The suite's own call: the step before it builds what the suite needs, unsharded.
+        task = re.search(r"\./gradlew :(plugin|maven):(\w+)(?=[^\n]*-Pyoriwake\.functional\.shard=)", job)
         module = task.group(1) if task else "plugin"
         flag = " --module maven" if module == "maven" else ""
         if f"--count {n}{flag}\n" not in check:
@@ -2576,7 +2577,7 @@ def case_a_change_no_suite_reads_narrows_the_pull_requests_guards():
         problems += fail("guards.yml: the narrowing step does not ask ci.py narrows-guards")
     elif 'git show "$BASE:.github/ci.py"' not in narrow.group(1) or "python3 .github/ci.py narrows-guards" in narrow.group(1):
         problems += fail("guards.yml: the narrowing step asks the pull request's own ci.py, which may narrow itself")
-    if not re.search(r"      - if: needs\.changes\.outputs\.narrow != 'true'\n        run: python3 scripts/prove_guards\.py --mode fast",
+    if not re.search(r"      - (?:name: [^\n]+\n        )?if: needs\.changes\.outputs\.narrow != 'true'\n        run: python3 scripts/prove_guards\.py --mode fast",
                      shard):
         problems += fail("guards.yml: fast mode is not skipped on a narrowed pull request, or skipped on any other")
     if "needs.changes.outputs.fast_shards != '[]'" not in shard.split("\n    steps:", 1)[0]:
@@ -3948,7 +3949,7 @@ def gradle_seed_problems(text, versions=None):
                                     f"not the suites' Gradle versions {versions}")
             continue
         # `-x :plugin:functionalTest` is the unit build leaving the suite out.
-        runs = [k for k, line in enumerate(job) if re.search(r"(?<!-x ):plugin:functionalTest", line)
+        runs = [k for k, line in enumerate(job) if re.search(r"(?<!-x ):plugin:functionalTest(?!Classes)", line)
                 or ("scripts/prove_guards.py" in line
                     and not any(flag in line for flag in ("--list-selection", "--against")))]
         if not runs:
@@ -4113,8 +4114,8 @@ def release_jobs(text):
 
 
 def gradle_tasks(job):
-    """The tasks each `./gradlew` call in a job's text asks for, one list per call; `-x` exclusions
-    and options left out. A call ends where its `run:` value does."""
+    """The tasks each `./gradlew` call in a job's text asks for, one list per call; `-x` exclusions,
+    `-I` init scripts and options left out. A call ends where its `run:` value does."""
     calls = []
     for match in re.finditer(r"\./gradlew\b", job):
         rest = job[match.end():]
@@ -4126,7 +4127,7 @@ def gradle_tasks(job):
                 break
             if skip:
                 skip = False
-            elif token == "-x":
+            elif token in ("-x", "-I"):
                 skip = True
             elif not token.startswith("-"):
                 tasks.append(token)
@@ -4375,7 +4376,8 @@ def case_a_release_that_rebuilds_or_spreads_a_key_is_reported():
         "the release excludes the Maven suite again": text.replace(
             " :maven:functionalTest -PreleaseVersion", " :maven:functionalTest -x :maven:functionalTest -PreleaseVersion", 1),
         "the release ignores a failed build": text.replace(
-            '-PreleaseVersion="$VERSION" --console=plain\n', '-PreleaseVersion="$VERSION" --console=plain || true\n', 1),
+            '-PreleaseVersion="$VERSION" --console=plain -I .github/progress.init.gradle\n',
+            '-PreleaseVersion="$VERSION" --console=plain -I .github/progress.init.gradle || true\n', 1),
         "a rehearsal runs anywhere": text.replace("            main|release/*) ;;\n", "", 1),
         "a rehearsal skips its tests": text.replace(
             f"        if: {FULL_BUILD_IF}\n", "        if: steps.decision.outputs.decision != 'rehearsed'\n", 1),
@@ -5343,6 +5345,7 @@ def _sweep_merge(root, plan, arm="full", split_bytes=None, isolated="off", not_m
     os.makedirs(bin_dir, exist_ok=True)
     os.makedirs(bench, exist_ok=True)
     shutil.copy(os.path.join(os.path.dirname(WORKFLOWS), "..", "bench", "sweep_parts.py"), bench)
+    shutil.copy(os.path.join(os.path.dirname(WORKFLOWS), "..", "bench", "progress.py"), bench)
     with open(os.path.join(root, "releases.json"), "w", encoding="utf-8") as handle:
         json.dump(list(releases), handle)
     with open(os.path.join(bin_dir, "gh"), "w", encoding="utf-8") as handle:
@@ -5729,6 +5732,7 @@ def _sweep_completion_merge(root, releases, missing_after):
     os.makedirs(bin_dir)
     os.makedirs(bench)
     shutil.copy(os.path.join(os.path.dirname(WORKFLOWS), "..", "bench", "sweep_parts.py"), bench)
+    shutil.copy(os.path.join(os.path.dirname(WORKFLOWS), "..", "bench", "progress.py"), bench)
     with open(os.path.join(root, "releases.json"), "w", encoding="utf-8") as handle:
         json.dump(releases, handle)
     with open(os.path.join(bin_dir, "gh"), "w", encoding="utf-8") as handle:
@@ -6060,6 +6064,93 @@ def _arm_outcomes(folder):
     return found
 
 
+def case_no_log_s_last_line_read_as_a_cause_can_be_a_progress_line():
+    """A step stalled and killed would otherwise report its last progress line as the cause."""
+    with open(os.path.join(WORKFLOWS, "sweep-project.yml"), encoding="utf-8") as handle:
+        text = handle.read()
+    reads = re.findall(r"[^\n]*\"\$RUNNER_TEMP/[^\"]+\.log\"[^\n]*\| tail -n 1[^\n]*", text)
+    problems = sum(fail(f"sweep-project.yml reads a log's last line unfiltered: {line.strip()}")
+                   for line in reads if "sed '/^progress: /d' \"$RUNNER_TEMP/" not in line)
+    problems += sum(fail(f"sweep-project.yml reads a log's last line unfiltered: {line.strip()}")
+                    for line in re.findall(r"[^\n]*tail -n 1 \"\$RUNNER_TEMP[^\n]*", text))
+    if len(reads) < 9:
+        problems += fail(f"sweep-project.yml reads {len(reads)} logs' last lines; this case expects 9 or more")
+    return problems
+
+
+PROGRESS_INIT = ".github/progress.init.gradle"
+
+
+def case_each_long_test_suite_prints_progress_and_no_guest_build_sees_it():
+    """The suite steps give the init script with -I; nothing installs it where a benchmark's guest
+    builds would read it, or hands it to one."""
+    problems = 0
+    texts = {}
+    for name in sorted(os.listdir(WORKFLOWS)):
+        with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as handle:
+            texts[name] = handle.read()
+    expected = {"verify.yml": 3, "matrix.yml": 1, "release.yml": 1}
+    for name, text in texts.items():
+        given = len(re.findall(rf"-I {re.escape(PROGRESS_INIT)}\b", text))
+        if given != expected.get(name, 0) or text.count(PROGRESS_INIT) != given:
+            problems += fail(f"{name} names the progress init script {text.count(PROGRESS_INIT)} time(s), "
+                             f"{given} as -I; expected {expected.get(name, 0)}")
+        if re.search(r"init\.d[^\n]*progress|progress[^\n]*init\.d", text):
+            problems += fail(f"{name} installs the progress init script into init.d")
+    with open(os.path.join(os.path.dirname(WORKFLOWS), "ci.py"), encoding="utf-8") as handle:
+        if "progress.init.gradle" in handle.read().replace(f'"{PROGRESS_INIT}"', ""):
+            problems += fail("ci.py uses the progress init script beyond listing it")
+    for line in texts["verify.yml"].splitlines() + texts["release.yml"].splitlines():
+        if PROGRESS_INIT in line and not re.search(r":(plugin|maven):functionalTest|\bbuild\b", line):
+            problems += fail(f"the progress init script is given to a step that runs no suite: {line.strip()}")
+    return problems
+
+
+def case_a_suite_step_starts_with_its_suite():
+    """The long steps are named, and the step before each sharded suite or matrix cell builds what
+    it needs, so the API's step start is the suite's start."""
+    problems = 0
+    with open(os.path.join(WORKFLOWS, "verify.yml"), encoding="utf-8") as handle:
+        verify = handle.read()
+    for job in ("functional-shard", "functional-gradle9-shard", "maven-shard"):
+        block = _job_block(verify, job) or ""
+        steps = [(step.split("\n", 1)[0][len("name: "):] if step.startswith("name: ") else "", step)
+                 for step in block.split("\n      - ")[1:]]
+        names = [name for name, _ in steps]
+        if "run the suite's shard" not in names:
+            problems += fail(f"verify.yml {job}: no step named `run the suite's shard`")
+            continue
+        at = names.index("run the suite's shard")
+        warm, suite = steps[at - 1], steps[at]
+        if warm[0] != "build what the suite runs on" or "./gradlew :" not in warm[1]:
+            problems += fail(f"verify.yml {job}: the suite step does not follow its build step")
+        elif not re.search(r"-Pyoriwake\.functional\.shard=", suite[1]) \
+                or "-Pyoriwake.functional.shard" in warm[1] or "--build-cache" not in warm[1]:
+            problems += fail(f"verify.yml {job}: the build step is sharded or the suite step is not")
+    with open(os.path.join(WORKFLOWS, "matrix.yml"), encoding="utf-8") as handle:
+        matrix = handle.read()
+    warm = re.search(r"- name: build, without this cell's functional suite\n((?:        [^\n]*\n)*)", matrix)
+    suite = re.search(r"- name: build, with this cell's functional suite only\n((?:        [^\n]*\n)*)", matrix)
+    if not warm or not suite or warm.start() > suite.start():
+        problems += fail("matrix.yml: the cell's suite step does not follow a build without the suite")
+    else:
+        properties = lambda step: sorted(re.findall(r"-P\S+", step))  # noqa: E731
+        if properties(warm.group(1)) != properties(suite.group(1)) \
+                or '-x ":plugin:$TASK"' not in warm.group(1) or "-x " in suite.group(1):
+            problems += fail("matrix.yml: the build before the cell's suite does not leave out the suite "
+                             "alone with the same properties")
+    with open(os.path.join(WORKFLOWS, "guards.yml"), encoding="utf-8") as handle:
+        guards = handle.read()
+    proving = [step for step in guards.split("\n      - ")
+               if re.search(r"prove_guards\.py --mode \w+ [^\n]*--results", step)]
+    if len(proving) < 3:
+        problems += fail(f"guards.yml proves guards in {len(proving)} steps; this case expects 3")
+    for step in proving:
+        if not step.startswith("name: "):
+            problems += fail(f"guards.yml proves guards in an unnamed step: {step.splitlines()[0]}")
+    return problems
+
+
 def case_a_failed_record_names_each_arm_it_leaves_unmeasured():
     """Run as the record job's failure step runs: each planned arm without an outcome gets one,
     the Maven and skipped arms by design, the rest with the record log's last line."""
@@ -6072,7 +6163,8 @@ def case_a_failed_record_names_each_arm_it_leaves_unmeasured():
             arms = os.path.join(temp, "arms", "p")
             os.makedirs(arms)
             with open(os.path.join(temp, "record.log"), "w", encoding="utf-8") as handle:
-                handle.write("capturing p\nREFUSING: Central said 429\n")
+                # A progress line last, as a capture's heartbeat leaves one: never the cause.
+                handle.write("capturing p\nREFUSING: Central said 429\nprogress: p capture: 23 min\n")
             path = os.path.join(temp, "p.toml")
             with open(path, "w", encoding="utf-8") as handle:
                 handle.write(toml)
@@ -6128,7 +6220,10 @@ def case_a_budget_slice_says_an_empty_pick_by_design_and_names_a_slice_of_no_pai
                     handle.write("#!/bin/sh\n")
                 os.chmod(os.path.join(bench, "machine_sampler.sh"), 0o755)
                 with open(os.path.join(bench, "run.py"), "w", encoding="utf-8") as handle:
-                    handle.write(f"import sys\nprint('measuring')\nprint({last!r})\nsys.exit({code})\n")
+                    # A progress line last: the outcome names the line before it.
+                    handle.write(f"import sys\nprint('measuring')\nprint({last!r})\n"
+                                 f"print('progress: p slice 2/3: [#######-------------] 1/3 rows, 1 min')\n"
+                                 f"sys.exit({code})\n")
                 state = os.path.join(temp, prefix, "p")
                 os.makedirs(state)
                 subprocess.run(["tar", "-czf", os.path.join(state, "state.tar.gz"), "-C", bench, "logs"], check=True)
@@ -6783,6 +6878,9 @@ CASES = (
     case_a_record_job_leaves_no_untracked_file_in_the_checkout_its_isolated_recording_builds,
     case_an_isolated_recording_that_fails_is_not_reported_as_one_out_of_time,
     case_every_arm_of_a_sweep_project_says_how_it_ended,
+    case_no_log_s_last_line_read_as_a_cause_can_be_a_progress_line,
+    case_each_long_test_suite_prints_progress_and_no_guest_build_sees_it,
+    case_a_suite_step_starts_with_its_suite,
     case_a_failed_record_names_each_arm_it_leaves_unmeasured,
     case_a_budget_recording_that_picked_nothing_is_skipped_by_design_once,
     case_a_completion_keeps_this_run_s_files_of_a_project_it_redid,

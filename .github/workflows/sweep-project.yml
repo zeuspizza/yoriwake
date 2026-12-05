@@ -324,11 +324,11 @@ jobs:
             exit 0
           elif [ "$code" = 4 ]; then
             echo "$NAME: the budget recording picked no test class; its slices measure no budget arm"
-            outcome budget by-design empty-pick "$(tail -n 1 "$RUNNER_TEMP/budget.log" | cut -c 1-300)"
+            outcome budget by-design empty-pick "$(sed '/^progress: /d' "$RUNNER_TEMP/budget.log" | tail -n 1 | cut -c 1-300)"
             exit 0
           elif [ "$code" != 0 ]; then
             echo "::warning::$NAME: the budget recording failed (exit $code); its slices measure no budget arm"
-            outcome budget not-measured recording-failed "exit $code: $(tail -n 1 "$RUNNER_TEMP/budget.log" | cut -c 1-300)"
+            outcome budget not-measured recording-failed "exit $code: $(sed '/^progress: /d' "$RUNNER_TEMP/budget.log" | tail -n 1 | cut -c 1-300)"
             exit 1
           fi
           # Kept either way: the budget-recordings draft reads each project's picks.
@@ -432,7 +432,7 @@ jobs:
             exit 0
           elif [ "$code" != 0 ]; then
             echo "::warning::$NAME: the isolated recording failed (exit $code); its slices measure the shared arm only"
-            outcome isolated not-measured recording-failed "exit $code: $(tail -n 1 "$RUNNER_TEMP/isolated.log" | cut -c 1-300)"
+            outcome isolated not-measured recording-failed "exit $code: $(sed '/^progress: /d' "$RUNNER_TEMP/isolated.log" | tail -n 1 | cut -c 1-300)"
             exit 1
           fi
           outcome isolated ran
@@ -479,7 +479,7 @@ jobs:
             "$(jq -r '.[0]' <<< "$ARGS")" || echo gradle)
           skipped=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("isolated_capture_skipped", ""))' \
             "$(jq -r '.[0]' <<< "$ARGS")" || true)
-          last=$(tail -n 1 "$RUNNER_TEMP/record.log" 2>/dev/null | cut -c 1-300 || true)
+          last=$(sed '/^progress: /d' "$RUNNER_TEMP/record.log" 2>/dev/null | tail -n 1 | cut -c 1-300 || true)
           arms=()
           if [ "$REPLAY_ONLY" != true ]; then
             arms=(shared)
@@ -696,7 +696,7 @@ jobs:
             outcome "$slice" not-measured out-of-time "did not finish in $((left / 60)) minutes"
             exit "$code"
           elif [ "$code" != 0 ]; then
-            last=$(tail -n 1 "$RUNNER_TEMP/$slice.log" | cut -c 1-300)
+            last=$(sed '/^progress: /d' "$RUNNER_TEMP/$slice.log" | tail -n 1 | cut -c 1-300)
             cause=recording-failed detail="exit $code: $last"
             # The shared slice gave these rows no ground truth: the cause is there, not here.
             case $last in "no paired rows: "*) cause=no-paired-rows detail=$last ;; esac
@@ -761,10 +761,10 @@ jobs:
             exit "$code"
           elif [ "$code" = 4 ]; then
             # The record job reads an empty pick first; this is its backstop.
-            outcome "$slice" by-design empty-pick "$(tail -n 1 "$RUNNER_TEMP/$slice.log" | cut -c 1-300)"
+            outcome "$slice" by-design empty-pick "$(sed '/^progress: /d' "$RUNNER_TEMP/$slice.log" | tail -n 1 | cut -c 1-300)"
             exit 0
           elif [ "$code" != 0 ]; then
-            last=$(tail -n 1 "$RUNNER_TEMP/$slice.log" | cut -c 1-300)
+            last=$(sed '/^progress: /d' "$RUNNER_TEMP/$slice.log" | tail -n 1 | cut -c 1-300)
             cause=recording-failed detail="exit $code: $last"
             case $last in "no paired rows: "*) cause=no-paired-rows detail=$last ;; esac
             outcome "$slice" not-measured "$cause" "$detail"
@@ -794,7 +794,7 @@ jobs:
           BUDGET: ${{ needs.record.outputs.budget }}
         run: |
           set -eu
-          last=$(tail -n 1 "$RUNNER_TEMP/slice.log" 2>/dev/null | cut -c 1-300 || true)
+          last=$(sed '/^progress: /d' "$RUNNER_TEMP/slice.log" 2>/dev/null | tail -n 1 | cut -c 1-300 || true)
           arms=(shared)
           [ "$ISOLATED" != true ] || arms+=(isolated)
           [ "$BUDGET" != true ] || arms+=(budget)
@@ -926,7 +926,7 @@ jobs:
           if [ "$OUTCOME" = success ]; then
             jq -n --arg arm replay --arg status ran '$ARGS.named' > "$RUNNER_TEMP/arms/$NAME/replay.json"
           else
-            last=$(tail -n 1 "$RUNNER_TEMP/replay.log" 2>/dev/null | cut -c 1-300 || true)
+            last=$(sed '/^progress: /d' "$RUNNER_TEMP/replay.log" 2>/dev/null | tail -n 1 | cut -c 1-300 || true)
             jq -n --arg arm replay --arg status not-measured --arg cause replay-failed \
               --arg cause_detail "$OUTCOME: $last" '$ARGS.named' > "$RUNNER_TEMP/arms/$NAME/replay.json"
           fi

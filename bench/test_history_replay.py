@@ -106,6 +106,29 @@ def case_three_commits_are_three_measured_pairs_after_one_recording_at_the_paren
     return failures
 
 
+def case_the_walk_prints_its_commits_counted_as_each_ends():
+    """The initial recording's minutes, then a counted line per commit 30 seconds apart."""
+    import io  # noqa: PLC0415
+    clock, out = Clock(), io.StringIO()
+
+    class Slow(Stubs):
+        def record(self):
+            clock.now += 60
+            return super().record()
+
+    stubs = Slow()
+    hook = hr.commit_lines("okio", 3, 120, clock=clock, out=out)
+    hr.walk(pairs("c1", "c2", "c3"), prepare=stubs.prepare, record=stubs.record,
+            select=stubs.select, rerun_alone=stubs.rerun_alone, budget_seconds=1e9, clock=clock,
+            progress=hook)
+    lines = out.getvalue().splitlines()
+    expected = ["progress: okio walk, of a 120 min budget: [--------------------] 0/3 commits, 1 min",
+                "progress: okio walk, of a 120 min budget: [######--------------] 1/3 commits, 2 min, ~4 min left",
+                "progress: okio walk, of a 120 min budget: [#############-------] 2/3 commits, 3 min, ~2 min left",
+                "progress: okio walk, of a 120 min budget: [####################] 3/3 commits, 4 min"]
+    return 0 if lines == expected else fail(f"the walk printed {lines}")
+
+
 def case_a_failure_new_at_the_commit_is_missed_only_when_not_selected():
     failures = 0
     stubs = Stubs(full={"c1": (hr.OK, ["T::b"]), "c2": (hr.OK, ["T::c"])},

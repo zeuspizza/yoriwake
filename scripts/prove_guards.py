@@ -45,6 +45,7 @@ from xml.etree import ElementTree
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                 "bench"))
 import checkout as yoriwake_checkout  # noqa: E402  (the one place the tree is resolved)
+import progress  # noqa: E402  (the counted lines a CI log shows while a shard runs)
 
 # Every source this script reads or writes is UTF-8, stated rather than inherited. The Kotlin
 # sources carry em-dashes; under a non-UTF-8 default locale the first read of one aborts the run
@@ -7289,6 +7290,7 @@ def _rerun_infrastructure(tree):
     again = _RUN["infrastructure"][:]
     _RUN["infrastructure"].clear()
     _RUN["rerun"] = [MUTATIONS[i][0] for i in again]
+    _RUN["progress"] = progress.Progress(len(again), "guards", "guards rerun")
     _phase("rerun")
     print(f"\nevery failure was INFRASTRUCTURE: {len(again)} guard(s) run once more in {RERUN_WAIT}s, "
           f"in {tree}:", flush=True)
@@ -7306,7 +7308,11 @@ def _not_proof(line):
 # stopped it, so a guard the run never reached is written as not proved, with the reason. Also what
 # it cost: each guard's timings by label, and the seconds of each phase of the run.
 _RUN = {"outcomes": {}, "refused": None, "selection": 0, "timings": {}, "phases": {}, "phase": None,
-        "started": None, "idle_tail": None, "infrastructure": [], "rerun": []}
+        "started": None, "idle_tail": None, "infrastructure": [], "rerun": [], "progress": None}
+
+# Each phase's name in its progress line.
+PHASE_LINES = {"setup": "setup", "warm_up": "warm-up", "parallel": "parallel",
+               "functional": "functional classes", "serial": "alone", "rerun": "rerun"}
 
 
 def _phase(name):
@@ -7316,6 +7322,8 @@ def _phase(name):
         current, since = _RUN["phase"]
         _RUN["phases"][current] = _RUN["phases"].get(current, 0) + now - since
     _RUN["phase"] = (name, now) if name else None
+    if name:
+        print(f"{progress.PREFIX}phase: {PHASE_LINES.get(name, name)}", flush=True)
 
 
 def _refuse(message):
@@ -7328,6 +7336,9 @@ def _report(index, fired, refusal, timing=None):
     """Prints one guard's verdict, and keeps its timing. Returns 1 when it does not count as proved."""
     label, _path, _old, _new, _suite, expect = MUTATIONS[index]
     outcomes = _RUN["outcomes"]
+    # Counted as its verdict comes in, before the verdict's line.
+    if _RUN["progress"]:
+        _RUN["progress"].step()
     if timing:
         _RUN["timings"][label] = timing
     if refusal:
@@ -7821,6 +7832,8 @@ def _main(args, held):
           f"{f', shard {args.shard} of the {len(whole)} selected' if shard else ''}")
     if shard:
         print(projection)
+    _RUN["progress"] = progress.Progress(len(selected), "guards",
+                                         f"guards, shard {args.shard}" if shard else "guards")
     if args.jobs > 1:
         return _run_parallel(args, selected, skipped, reasons)
     # THE BASELINE, FIRST. Every line below reads "the guard fired" from a failing suite, so a suite
