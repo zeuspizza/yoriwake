@@ -2317,6 +2317,18 @@ MUTATIONS = [
      "            if (prefix in ownTestClasses && Recordability.declaresTestMethod(bytes)) continue",
      "            if (prefix in ownTestClasses) continue",
      unit_suite, "a new annotated test helper that declares no test still forces"),
+    # A new Groovy closure of a specification this task runs is reached only by its features, which
+    # run anyway. Without the exemption, a closure added to a feature body runs every test.
+    ("a new closure of an own specification is no longer exempt from the annotation refusal", SELECTION,
+     "            if (prefix in ownTestClasses && closureOfFeatures(name, bytes, prefix, classes)) continue\n", "",
+     unit_suite, "a new closure in a feature of a specification this task runs does not force"),
+    # A condition closure (`@IgnoreIf`, `@Requires`) is named by an annotation of its specification and
+    # run by Spock at discovery, before any test; exempting it narrows past every test its side
+    # effects reach.
+    ("a condition closure named by its specification's annotation is exempt too", SELECTION,
+     "    return classes.all { (_, each) -> Recordability.annotationClassValues(each)?.isEmpty() == true }",
+     "    return classes.all { (_, each) -> Recordability.annotationClassValues(each) != null }",
+     unit_suite, "a new condition closure of a specification forces"),
     # Spock writes each feature's line into an annotation on its method, so a line added above a
     # feature moves the specification's annotations. Not reading its feature annotation as a test
     # method sends every new specification to the annotation refusal and the whole suite.
