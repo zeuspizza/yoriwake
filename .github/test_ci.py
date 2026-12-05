@@ -2056,8 +2056,12 @@ def case_a_change_runs_the_verify_jobs_its_paths_can_affect():
         ("samples/demo/build.gradle.kts",): every,
         ("plugin/build.gradle.kts",): (True, False, True),
         ("docs/plans/x.md",): none,
-        ("docs/reference.md",): every,
-        ("docs/reference.md", "bench/run.py"): every,
+        # Only the unit build reads the checked docs: its tests and this script.
+        ("docs/reference.md",): (True, False, False),
+        ("docs/contract.md", "README.md"): (True, False, False),
+        ("SECURITY.md", "bench/run.py"): (True, False, False),
+        ("docs/reference.md", "plugin/src/main/kotlin/A.kt"): (True, False, True),
+        ("docs/reference.md", "core/src/main/kotlin/A.kt"): every,
         (verdict,): every,
         (): every,
         ("",): every,
@@ -2107,6 +2111,16 @@ def case_a_change_runs_the_verify_jobs_its_paths_can_affect():
     for path in compiled:
         if not (path.rstrip("/") + "/").startswith(ci.PLUGIN_SHARED_WITH_MAVEN):
             problems += fail(f"maven/build.gradle.kts compiles {path}, which a plugin-only change would skip")
+    # A checked doc runs the unit build alone, so no functional suite may read one.
+    for module in ("plugin", "maven"):
+        for dirpath, _, filenames in os.walk(os.path.join(root, module, "src", "functionalTest")):
+            for name in filenames:
+                with open(os.path.join(dirpath, name), encoding="utf-8", errors="replace") as handle:
+                    text = handle.read()
+                for doc in sorted(ci.CHECKED_DOCS):
+                    if os.path.basename(doc) in text:
+                        problems += fail(f"{os.path.relpath(os.path.join(dirpath, name), root)} reads {doc}, "
+                                         "which a change to it alone would not run")
     return problems
 
 

@@ -176,7 +176,7 @@ def discard_results(project_dir, drop_map=False):
 # Docs the checks read: the agent's tests compare their constants with the contract, the plugin's
 # compare the names, flags, tokens and printed lines both docs quote with the code, test_ci.py
 # compares the reference's supported matrix with matrix.yml and SECURITY.md's key fingerprint with
-# RELEASE-KEY.asc.
+# RELEASE-KEY.asc. All of those run in the unit build; no functional suite reads them.
 CHECKED_DOCS = {"docs/contract.md", "docs/reference.md", "SECURITY.md"}
 
 
@@ -227,8 +227,9 @@ def no_suite_reads(path):
 def scope(paths):
     """Which of verify.yml's job groups a change to `paths` needs: `unit` (the Gradle build),
     `maven` (the Maven suite's shards) and `gradle` (the Gradle functional suites, the map jobs and
-    the coverage gate). Docs only needs none; a change only to paths no suite reads needs none; one
-    to `maven/` or `plugin/` besides those needs its own; anything else, or no paths, needs all."""
+    the coverage gate). Docs only needs none; a change only to paths no suite reads needs none; a
+    checked doc needs `unit`; one to `maven/` or `plugin/` besides those needs its own; anything
+    else, or no paths, needs all."""
     paths = [path for path in paths if path.strip()]
     if not paths:
         return {"unit": True, "maven": True, "gradle": True}
@@ -237,10 +238,10 @@ def scope(paths):
     answer = {"unit": False, "maven": False, "gradle": False}
     for path in paths:
         if path in CHECKED_DOCS:
-            return {"unit": True, "maven": True, "gradle": True}
-        if path.endswith(".md") or path.startswith("docs/") or no_suite_reads(path):
+            answer.update(unit=True)
+        elif path.endswith(".md") or path.startswith("docs/") or no_suite_reads(path):
             continue
-        if path.startswith("maven/"):
+        elif path.startswith("maven/"):
             answer.update(unit=True, maven=True)
         elif path.startswith("plugin/") and not path.startswith(PLUGIN_SHARED_WITH_MAVEN):
             answer.update(unit=True, gradle=True)
