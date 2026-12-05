@@ -5097,10 +5097,14 @@ MUTATIONS = [
      "                declared = dependsOn.map { it.resolved to it.glob }, observing = observing, text = text,",
      "                declared = emptyList(), observing = observing, text = text,",
      maven_suite, "a path the pom-packaged root declares for an execution runs its module's execution in full"),
-    ("Maven accepts a dependsOn entry naming no execution of the reactor", MAVEN_SETTINGS,
+    ("Maven names no dependsOn entry whose execution the build lacks", MAVEN_SETTINGS,
      "                    if (id !in executionIds) {",
      "                    if (false) {",
-     maven_suite, "a dependsOn entry naming no execution of the reactor fails the build naming it"),
+     maven_suite, "a dependsOn entry naming no execution of the build is unused and named"),
+    ("Maven counts the paths notReadByTests lists towards largeChangeThreshold", MAVEN_SELECTION,
+     "        ) { base, changed -> LargeChange.counted(changed, declaration(ignore, listOf(base), changed), ignore.notReadByTests) }",
+     "        ) { base, changed -> LargeChange.counted(changed, declaration(ignore, listOf(base), changed)) }",
+     maven_suite, "paths notReadByTests lists are not counted towards largeChangeThreshold"),
     # Gradle's runtime classpath normalization: what it ignores is no move, under stampedFiles'
     # conditions; a manifest compares attribute by attribute against a map that records them.
     ("the build's runtime classpath normalization leaves out nothing", SELECTION,

@@ -1026,8 +1026,9 @@ Three things differ:
     another one executes the class in its own JVM.
   - Declare that dependency on the tests that drive such a server or container: `@Tag("yoriwake-depends-on:src/main/**")`
     (a glob over the server's sources; a leading `/` for another module's) selects them when such a
-    path changes, on Gradle and Maven. On Gradle, `dependsOn("integrationTest", "src/main/**")`
-    runs the whole task in full on such a change, so it suits a task that holds only such tests.
+    path changes, on Gradle and Maven. `dependsOn("integrationTest", "src/main/**")` (on Maven,
+    `<entry>integration-test=src/main/**</entry>`) runs the whole task or execution in full on such
+    a change, so it suits one that holds only such tests.
     `alwaysRun` runs them every time.
   - A container image the test builds itself from the project's jar (Testcontainers'
     `ImageFromDockerfile().withFileFromPath(...)`) is different: the test JVM reads the jar, which
@@ -2351,8 +2352,8 @@ the Gradle plugin.
   `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
   (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for
   Gradle's `Test` task) are read the same way, with no `-D` form ([on Maven](#on-maven)). An
-  entry a parent POM hands a module without that execution is unused there; an id no execution
-  of the reactor has fails the build.
+  entry a parent POM hands a module without that execution is unused there; one whose id no
+  execution of the build has is unused too, with a warning naming it.
 
   ```xml
   <configuration>

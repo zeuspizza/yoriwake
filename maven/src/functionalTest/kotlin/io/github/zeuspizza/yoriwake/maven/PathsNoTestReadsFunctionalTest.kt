@@ -352,18 +352,34 @@ class PathsNoTestReadsFunctionalTest {
     }
 
     @Test
-    fun `a path the pom-packaged root declares for an execution runs its module's execution in full`(@TempDir dir: File) {
+    fun `paths notReadByTests lists are not counted towards largeChangeThreshold`(@TempDir dir: File) {
         val project = captured(
-            dir, "<dependsOn><entry>default-test=/docker/**</entry></dependsOn>",
-            "docker/compose.yml" to "services: {}\n",
+            dir, "<largeChangeThreshold>1</largeChangeThreshold><notReadByTests><path>notes/*</path></notReadByTests>",
+            "notes/a.txt" to "a\n", "notes/b.txt" to "b\n",
         )
-        write(project, "docker/compose.yml", "services: { db: {} }\n")
+        write(project, "notes/a.txt", "a, again\n")
+        write(project, "notes/b.txt", "b, again\n")
+
+        val output = selecting(project)
+
+        assertNotEquals("large-change", notes(project)["full-run-kind"], output)
+        assertEquals(emptySet(), ran(output), output)
+    }
+
+    @Test
+    fun `a path the pom-packaged root declares for an execution runs its module's execution in full`(@TempDir dir: File) {
+        // In the root POM, so the module-relative glob resolves against lib, the module that inherits it.
+        val project = captured(
+            dir, "<dependsOn><entry>default-test=/docker/**</entry><entry>default-test=fixtures/**</entry></dependsOn>",
+            "lib/fixtures/data.json" to "{}\n",
+        )
+        write(project, "lib/fixtures/data.json", "{ \"a\": 1 }\n")
 
         val output = selecting(project)
 
         assertEquals(setOf("dev.demo.lib.GreeterTest", "dev.demo.lib.CounterTest"), ran(output), output)
         assertEquals("declared-path-changed", notes(project)["refusal-kind"], output)
-        assertContains(output, "docker/compose.yml changed, which dependsOn declares every test of this task depends on (/docker/**)")
+        assertContains(output, "lib/fixtures/data.json changed, which dependsOn declares every test of this task depends on (fixtures/**)")
 
         val explained = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:explain", "-pl", "lib", "-Dyoriwake.base=HEAD")
             .succeeded().output
@@ -371,13 +387,13 @@ class PathsNoTestReadsFunctionalTest {
     }
 
     @Test
-    fun `a dependsOn entry naming no execution of the reactor fails the build naming it`(@TempDir dir: File) {
+    fun `a dependsOn entry naming no execution of the build is unused and named`(@TempDir dir: File) {
+        // As in a build of one module, or one without the profile that adds the execution.
         val project = configured(dir, "<dependsOn><entry>integration=/docker/**</entry></dependsOn>")
 
-        val result = FunctionalMaven.run(maven, project, "verify", "-pl", "lib")
+        val output = FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded().output
 
-        assertNotEquals(0, result.exitCode, result.output)
-        assertContains(result.output, "dependsOn holds 'integration=/docker/**', which names no Surefire or Failsafe execution of the reactor")
+        assertContains(output, "dependsOn holds 'integration=/docker/**', whose id names no Surefire or Failsafe execution of this build")
     }
 
     @Test

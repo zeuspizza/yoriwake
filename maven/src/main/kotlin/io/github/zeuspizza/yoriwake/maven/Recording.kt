@@ -99,7 +99,7 @@ internal class Recording(
 
     /** Each module's `dependsOn`, read now for the same reason, against every test execution of the reactor. */
     private val dependsOn = TestExecutions.of(session, session.allProjects).map { it.id }.toSet().let { ids ->
-        session.projects.associate { it.id to Settings.dependsOnOf(it, session, root, ids) }
+        session.projects.associate { it.id to Settings.dependsOnOf(it, session, root, ids) { line -> log.warn(line) } }
     }
 
     /** Each module's environment lists and whether it records one test at a time, read now for the same reason. */

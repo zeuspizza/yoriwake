@@ -52,7 +52,7 @@ class ExplainMojo : AbstractMojo() {
         val selection = Selection(session, root, consoleLog)
         val ignore = Settings.pathIgnoreOf(project, session)
         if (ignore.notReadByTests.isNotEmpty()) consoleLog.warn(Settings.notReadByTestsDeprecation(project))
-        val dependsOn = Settings.dependsOnOf(project, session, root, TestExecutions.of(session, session.allProjects).map { it.id }.toSet())
+        val dependsOn = Settings.dependsOnOf(project, session, root, TestExecutions.of(session, session.allProjects).map { it.id }.toSet()) { consoleLog.warn(it) }
         for (each in TestExecutions.of(session, listOf(project)).filter { execution == null || it.id == execution }) {
             explain(each, MapLocation.forTask(home, each.key), root, classpath, selection, ignore, dependsOn.filter { it.execution == each.id })
         }

@@ -197,12 +197,20 @@ internal class Settings(
         /**
          * [project]'s `<dependsOn>` entries, `<execution id>=<glob>` per child element, read where
          * `<pathIgnore>` is, with globs resolved against the module (the reactor root with a leading
-         * `/`). [executionIds] are the ids of every Surefire and Failsafe execution of the reactor,
-         * not the module's: a parent's entries reach modules without that execution, which leave
-         * them unused. An entry that is not `id=glob`, names no execution, or whose glob the grammar
-         * refuses fails the build. No `-D` form, as for `<pathIgnore>`.
+         * `/`). [executionIds] are the ids of every Surefire and Failsafe execution of the reactor:
+         * a parent's entries reach modules without that execution, which leave them unused. An id
+         * none of them has is unused too, and [warn] names it: a build of one module, or one
+         * without the profile that adds the execution, is still valid. An entry that is not
+         * `id=glob`, or whose glob the grammar refuses, fails the build. No `-D` form, as for
+         * `<pathIgnore>`.
          */
-        fun dependsOnOf(project: MavenProject, session: MavenSession, root: File, executionIds: Set<String>): List<DependsOn> {
+        fun dependsOnOf(
+            project: MavenProject,
+            session: MavenSession,
+            root: File,
+            executionIds: Set<String>,
+            warn: (String) -> Unit,
+        ): List<DependsOn> {
             val moduleDir = project.basedir?.absoluteFile?.relativeToOrNull(root.absoluteFile)?.invariantSeparatorsPath.orEmpty()
             return moduleConfiguration(project, session)?.getChild("dependsOn")?.children
                 ?.map { it.value.orEmpty().trim() }?.filter(String::isNotEmpty).orEmpty()
@@ -218,9 +226,10 @@ internal class Settings(
                     )
                     if (id.isEmpty() || '=' !in entry) refuse("is not `id=glob`")
                     if (id !in executionIds) {
-                        refuse(
-                            "names no Surefire or Failsafe execution of the reactor (it has " +
-                                "${executionIds.sorted().joinToString().ifEmpty { "none" }})"
+                        warn(
+                            "[yoriwake] ${project.artifactId}: dependsOn holds '$entry', whose id names no Surefire or " +
+                                "Failsafe execution of this build (it has ${executionIds.sorted().joinToString().ifEmpty { "none" }}), " +
+                                "so it declares nothing here."
                         )
                     }
                     PathGlob.problem(glob)?.let { refuse("has a glob that $it") }
