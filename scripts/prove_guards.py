@@ -6516,6 +6516,12 @@ MUTATIONS = [
     ("touch rows stop sharing their names", MAP_READER,
      "                indexes.put(name, index);\n", "",
      agent_suite, "a map with a row per class per JVM reads every touch, in order, sharing repeated names"),
+    # A build may keep a jar of its own named like the plugin's agent under the root's `.gradle`:
+    # told by name, it would be named only, and its replacement left the complement's record equal.
+    ("the complement's stamp tells the plugin's agent jar by its path", SELECTION_RECORD,
+     '                if (it.startsWith(".gradle/") && !it.endsWith("/${AgentJar.DIRECTORY}/${AgentJar.RESOURCE}")) when {\n',
+     '                if (it.startsWith(".gradle/") && file.name != AgentJar.RESOURCE) when {\n',
+     unit_suite, "the classpath digest follows the content of a build's jar under the root's gradle directory named like the plugin's agent"),
 ]
 # THE TESTS EACH SUITE RUNS, so a change to a test selects the guards that test is what proves.
 SUITE_TESTS = {

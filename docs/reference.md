@@ -979,10 +979,6 @@ Three things differ:
 
 - **Known in 0.6.0 to 0.8.0, not fixed yet.** Each can leave out a test that should run. Until
   they are, pin the tests concerned with `alwaysRun`.
-  - A complement run compares a jar under the project's `.gradle` by its content, except one named
-    `yoriwake-agent.jar`, which it takes for its own wherever it lies: a jar of your build's own by
-    that name, replaced between the selecting run and the complement, leaves out the tests that ran
-    against the old one.
   - A JUnit 4 class run through the Vintage engine, followed in the same test JVM by a JUnit Jupiter
     class: what its `@AfterClass` runs is recorded as the Jupiter class's setup, so a change only
     that teardown reaches selects the Jupiter class and not the JUnit 4 class.

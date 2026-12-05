@@ -559,6 +559,19 @@ class SelectionRecordTest {
         assertEquals(before, digest())
     }
 
+    @Test
+    fun `the classpath digest follows the content of a build's jar under the root's gradle directory named like the plugin's agent`(@TempDir root: File) {
+        val home = File(root, "home/.gradle")
+        val here = File(root, "here")
+        val tool = File(here, ".gradle/tools/yoriwake-agent.jar").apply { parentFile.mkdirs(); writeText("a") }
+        val digest = { SelectionRecord.classpathDigest(listOf(tool), here, home) }
+        val before = digest()
+
+        tool.writeText("b")
+
+        assertNotEquals(before, digest())
+    }
+
     /** Writes a zip at [target] with one entry stamped [time] holding [flavor]. */
     private fun writeZip(target: File, time: Long, flavor: String) {
         java.util.zip.ZipOutputStream(target.outputStream()).use { zip ->
