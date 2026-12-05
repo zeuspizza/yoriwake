@@ -6532,6 +6532,12 @@ MUTATIONS = [
      '                if (it.startsWith(".gradle/") && !it.endsWith("/${AgentJar.DIRECTORY}/${AgentJar.RESOURCE}")) when {\n',
      '                if (it.startsWith(".gradle/") && file.name != AgentJar.RESOURCE) when {\n',
      unit_suite, "the classpath digest follows the content of a build's jar under the root's gradle directory named like the plugin's agent"),
+    # A build task may write the list of files its tests read in UTF-16, where a sibling's path has
+    # no ASCII form: searched as ASCII alone, the sibling's file left the change set.
+    ("this build's own resources are searched for a path as ASCII alone", TASK_ARTIFACTS,
+     "        val OWN_RESOURCE_CHARSETS = listOf(Charsets.ISO_8859_1, Charsets.UTF_16LE, Charsets.UTF_16BE)",
+     "        val OWN_RESOURCE_CHARSETS = listOf(Charsets.ISO_8859_1)",
+     unit_suite, "a path one of this build's own resources lists in UTF-16 is found, in either byte order"),
 ]
 # THE TESTS EACH SUITE RUNS, so a change to a test selects the guards that test is what proves.
 SUITE_TESTS = {

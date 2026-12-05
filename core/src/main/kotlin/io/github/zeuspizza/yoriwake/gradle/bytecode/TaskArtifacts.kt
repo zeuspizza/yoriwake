@@ -504,7 +504,7 @@ internal class TaskArtifacts(
         if (names.isEmpty()) {
             return emptySet()
         }
-        val needles = names.associateWith { it.toByteArray(Charsets.ISO_8859_1) }
+        val needles = names.associateWith { listOf(it.toByteArray(Charsets.ISO_8859_1)) }
         val found = namedInOwnResources(needles)
         val budget = longArrayOf(MAX_SCAN_BYTES)
         otherJars.forEach { jar ->
@@ -520,19 +520,27 @@ internal class TaskArtifacts(
 
     /**
      * As [namedInResources], over this build's own output alone: for names no dependency can know,
-     * such as a path in this repository.
+     * such as a path in this repository. A name counts in ASCII or in UTF-16 of either byte order (a
+     * file written with a byte order mark is big-endian after it), since a build's own task may
+     * write the list of paths it needs; other encodings and compressed resources are not read.
      */
     fun namedInOwnResources(names: Collection<String>): Set<String> =
-        if (names.isEmpty()) emptySet() else namedInOwnResources(names.associateWith { it.toByteArray(Charsets.ISO_8859_1) })
+        if (names.isEmpty()) {
+            emptySet()
+        } else {
+            namedInOwnResources(
+                names.associateWith { name -> OWN_RESOURCE_CHARSETS.map { name.toByteArray(it) } },
+            )
+        }
 
-    private fun namedInOwnResources(needles: Map<String, ByteArray>): MutableSet<String> {
+    private fun namedInOwnResources(needles: Map<String, List<ByteArray>>): MutableSet<String> {
         val found = mutableSetOf<String>()
         directories.forEach { root -> searchTree(root, needles, found) }
         ownJars.forEach { jar -> searchJar(jar, needles, found) }
         return found
     }
 
-    private fun searchTree(root: File, needles: Map<String, ByteArray>, found: MutableSet<String>) {
+    private fun searchTree(root: File, needles: Map<String, List<ByteArray>>, found: MutableSet<String>) {
         val stack = ArrayDeque(listOf(root))
         var visited = 0
         while (stack.isNotEmpty()) {
@@ -576,7 +584,7 @@ internal class TaskArtifacts(
 
     private fun searchJar(
         jar: File,
-        needles: Map<String, ByteArray>,
+        needles: Map<String, List<ByteArray>>,
         found: MutableSet<String>,
         budget: LongArray? = null,
     ) = searchJarEntries(jar, needles.keys, found, { name -> !name.endsWith(".class") }, budget) { bytes, hits ->
@@ -617,13 +625,13 @@ internal class TaskArtifacts(
     }
 
     /** Null bytes mean a file we could not read, which is a file we cannot rule anything out from. */
-    private fun search(bytes: ByteArray?, needles: Map<String, ByteArray>, found: MutableSet<String>) {
+    private fun search(bytes: ByteArray?, needles: Map<String, List<ByteArray>>, found: MutableSet<String>) {
         if (bytes == null) {
             found += needles.keys
             return
         }
-        needles.forEach { (name, needle) ->
-            if (name !in found && contains(bytes, needle)) {
+        needles.forEach { (name, forms) ->
+            if (name !in found && forms.any { contains(bytes, it) }) {
                 found += name
             }
         }
@@ -1152,6 +1160,9 @@ internal class TaskArtifacts(
         const val MAX_RESOURCE_BYTES = 4L * 1024 * 1024
 
         const val MAX_FILES = 200_000
+
+        /** The encodings a path is searched in among this build's own resources. */
+        val OWN_RESOURCE_CHARSETS = listOf(Charsets.ISO_8859_1, Charsets.UTF_16LE, Charsets.UTF_16BE)
 
         const val MULTI_RELEASE_DIR = "META-INF/versions/"
 

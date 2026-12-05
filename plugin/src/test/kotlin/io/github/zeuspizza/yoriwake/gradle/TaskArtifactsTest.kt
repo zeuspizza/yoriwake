@@ -122,6 +122,40 @@ class TaskArtifactsTest {
     }
 
     @Test
+    fun `a path one of this build's own resources lists in UTF-16 is found, in either byte order`(@TempDir dir: File) {
+        // A build task may write the list of files its tests read in UTF-16; its paths appear in
+        // no ASCII form there. UTF_16 writes a byte order mark and big-endian bytes after it.
+        val path = "beta/src/main/resources/answer.txt"
+        listOf(Charsets.UTF_16LE, Charsets.UTF_16BE, Charsets.UTF_16).forEach { charset ->
+            val root = File(dir, charset.name()).apply { mkdirs() }
+            File(root, "fixtures.list").writeBytes(path.toByteArray(charset))
+
+            assertEquals(setOf(path), TaskArtifacts(listOf(root), emptyList()).namedInOwnResources(listOf(path)), charset.name())
+        }
+    }
+
+    @Test
+    fun `a path a resource in this build's own jar lists in UTF-16 is found`(@TempDir dir: File) {
+        val path = "beta/src/main/resources/answer.txt"
+        val build = File(dir, "module/build").apply { mkdirs() }
+        val jar = jar(File(build, "libs/module.jar"), "fixtures.list" to path.toByteArray(Charsets.UTF_16))
+
+        val named = TaskArtifacts(listOf(File(dir, "classes").apply { mkdirs() }, jar), listOf(build.absolutePath))
+            .namedInOwnResources(listOf(path))
+
+        assertEquals(setOf(path), named)
+    }
+
+    @Test
+    fun `a path one of this build's own resources lists in UTF-32 is not found`(@TempDir dir: File) {
+        // Encodings past ASCII and UTF-16 are a documented limit, not a promise.
+        val path = "beta/src/main/resources/answer.txt"
+        File(dir, "fixtures.list").writeBytes(path.toByteArray(charset("UTF-32")))
+
+        assertTrue(TaskArtifacts(listOf(dir), emptyList()).namedInOwnResources(listOf(path)).isEmpty())
+    }
+
+    @Test
     fun `class files are not searched for class names`(@TempDir dir: File) {
         // Otherwise every referencing class would "name" its dependency and the rule would refuse
         // everything; bytecode references are coverage's question.
