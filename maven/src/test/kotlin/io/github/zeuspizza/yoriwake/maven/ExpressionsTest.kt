@@ -47,4 +47,19 @@ class ExpressionsTest {
         assertNull(resolveExpressions(null, known::get))
         assertFalse(promotesUserProperties(resolveExpressions("\${p}", known::get), "3.5.2"))
     }
+
+    @Test
+    fun `a quoted run inside an argument keeps its whitespace and loses its quotes`() {
+        assertEquals(
+            listOf("-javaagent:/m2/jacocoagent.jar=destfile=/a b/jacoco.exec,includes=dev.*", "-Xmx1g"),
+            splitArguments("-javaagent:/m2/jacocoagent.jar=destfile=\"/a b/jacoco.exec\",includes=dev.* -Xmx1g"),
+        )
+        assertEquals(listOf("-Dname=it is", "-Dq=say \"hi\""), splitArguments("-Dname='it is'  -Dq='say \"hi\"'"))
+    }
+
+    @Test
+    fun `whitespace of any kind separates arguments, and a whole quoted argument is one`() {
+        assertEquals(listOf("-Xmx1g", "-Da=b", "-Dc=d e"), splitArguments("  -Xmx1g\n\t-Da=b \"-Dc=d e\"  "))
+        assertEquals(emptyList<String>(), splitArguments("   "))
+    }
 }

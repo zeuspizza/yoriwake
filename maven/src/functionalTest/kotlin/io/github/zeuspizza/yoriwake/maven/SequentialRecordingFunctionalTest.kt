@@ -182,6 +182,24 @@ class SequentialRecordingFunctionalTest {
     }
 
     @Test
+    fun `a flagged complement run keeps the suite's scheduling, runs what the selecting run left out and records nothing`(@TempDir dir: File) {
+        val project = committed(dir)
+        verify(project, "-Dyoriwake.recordSequentially")
+        editGreeter(project)
+        verify(project, "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1", "-Dyoriwake.recordSequentially")
+        val before = mapDigest(project)
+
+        val output = verify(project, "-Dyoriwake.complement", "-Dyoriwake.recordSequentially")
+
+        assertContains(output, "tests run in parallel as configured")
+        assertFalse("recording one test at a time" in output, output)
+        assertContains(output, "leaving out the 1 tests the selecting run at ")
+        assertContains(output, "in dev.demo.lib.CounterTest")
+        assertFalse("in dev.demo.lib.GreeterTest" in output.substringAfter("leaving out the "), output)
+        assertEquals(before, mapDigest(project), output)
+    }
+
+    @Test
     fun `a flagged parallel suite on JUnit 4 is declined, naming what the setting covers`(@TempDir dir: File) {
         val project = committed(dir, surefire = "")
         File(project, "pom.xml").edit {
