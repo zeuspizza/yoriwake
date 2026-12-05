@@ -437,8 +437,7 @@ internal class Recording(
             facts = view(project, execution, classpath, execution.configuration),
             taskArtifacts = { TaskArtifacts(classpath, buildDirs, listOf(File(project.build.testOutputDirectory))) },
             junitXml = run.reports,
-            unionDiscarded = if (execution.artifactId == FAILSAFE) "Changes to code no test executes run its integration tests."
-            else "Changes to code no test executes will force a full run until a capture of the whole execution keeps one.",
+            unionDiscarded = unionDiscarded(project, execution),
             buildState = { isBuildState(it) },
             logger = object : DecodeRun.Log {
                 override fun lifecycle(message: String) = log.info(message)
@@ -447,10 +446,30 @@ internal class Recording(
             },
             optimistic = run.kind == RunPlan.Kind.SELECT && selection.optimistic,
             fullRunPolicy = selection.fullRunPolicy,
-            notWholeTask = run.notWholeTask.orEmpty(),
+            // A Failsafe execution keeps no union by design: saying so on every verify tells the
+            // user nothing they can act on. The union is still discarded (wholeTask is false).
+            notWholeTask = run.notWholeTask.takeIf { it != failsafeDoubt(execution) }.orEmpty(),
             unionFilter = run.unionFilter,
             stampedConstants = Settings.stampedConstantsOf(project, session).isNotEmpty(),
         ).run()
+    }
+
+    /**
+     * What a capture that kept no union costs, and the way to a union where one applies. Surefire's
+     * JUnit 4 and plain-class providers report no end of their run, so no capture of theirs keeps one;
+     * the text names the JUnit Platform instead of a capture that never comes. Text only: [frameworkOf]
+     * predicts the provider, and a wrong prediction must not cost a union the run could keep.
+     */
+    private fun unionDiscarded(project: MavenProject, execution: MojoExecution): String {
+        if (execution.artifactId == FAILSAFE) return "Changes to code no test executes run its integration tests."
+        val forced = "Changes to code no test executes will force a full run"
+        return when (frameworkOf(project)) {
+            Audit.TaskFacts.PLATFORM, "TestNG" -> "$forced until a capture of the whole execution keeps one."
+            Audit.TaskFacts.JUNIT4 -> "$forced: Surefire's JUnit 4 provider reports no end of its run, which a union needs; " +
+                "run these tests on the JUnit Platform (org.junit.vintage:junit-vintage-engine) to keep one."
+            else -> "$forced: Surefire runs plain test classes on a provider that reports no end of its run, which a union needs; " +
+                "move these tests to the JUnit Platform to keep one."
+        }
     }
 
     private fun view(project: MavenProject, execution: MojoExecution, classpath: List<File>, configuration: Xpp3Dom?): ClasspathView =
