@@ -1880,6 +1880,42 @@ class ChangeSelectionTest {
     }
 
     @Test
+    fun `a new closure of a specification whose source names a closure in an annotation forces`() {
+        // Adding a condition renumbers the file's closures: the recorded name now holds the
+        // condition, and the body closure it used to be turns up new.
+        val spec = "com.acme.ServiceSpec"
+        val condition = "com.acme.ServiceSpec\$__spock_feature_0_0_closure1"
+        val body = "com.acme.ServiceSpec\$__spock_feature_0_0_closure2"
+        val recorded = mapOf(spec to annotationsOf(spockSpec(spec)), condition to annotationsOf(groovyClosure(condition)))
+
+        val renumbered = annotationRefusal(setOf(spec), recorded, ownTestClasses = setOf(spec)) {
+            listOf(spec to spockSpec(spec, condition = condition), condition to groovyClosure(condition), body to groovyClosure(body))
+        }
+
+        assertEquals(RefusalKind.ANNOTATIONS_UNRECORDED, renumbered?.refusalKind)
+        assertEquals(body, renumbered?.refusalDetail)
+
+        // A specification nested in the same file names its own condition on the class.
+        val nested = "com.acme.ServiceSpec\$EdgeSpec"
+        val nestedCondition = "com.acme.ServiceSpec\$EdgeSpec\$_closure1"
+        val writer = org.objectweb.asm.ClassWriter(0)
+        writer.visit(org.objectweb.asm.Opcodes.V1_8, 0, nested.replace('.', '/'), null, "spock/lang/Specification", null)
+        writer.visitAnnotation("Lspock/lang/Requires;", true).apply {
+            visit("value", org.objectweb.asm.Type.getObjectType(nestedCondition.replace('.', '/')))
+            visitEnd()
+        }
+        writer.visitEnd()
+        val withNested = recorded + (nested to annotationsOf(writer.toByteArray()))
+
+        val fromNested = annotationRefusal(setOf(spec), withNested, ownTestClasses = setOf(spec)) {
+            listOf(spec to spockSpec(spec), nested to writer.toByteArray(), nestedCondition to groovyClosure(nestedCondition))
+        }
+
+        assertEquals(RefusalKind.ANNOTATIONS_UNRECORDED, fromNested?.refusalKind)
+        assertEquals(nestedCondition, fromNested?.refusalDetail)
+    }
+
+    @Test
     fun `a new closure of a test class that declares no test forces`() {
         val spec = "com.acme.BaseSpec"
         val closure = "com.acme.BaseSpec\$_helper_closure1"

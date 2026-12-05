@@ -2326,8 +2326,8 @@ MUTATIONS = [
     # run by Spock at discovery, before any test; exempting it narrows past every test its side
     # effects reach.
     ("a condition closure named by its specification's annotation is exempt too", SELECTION,
-     '    return named.none { internal == it || internal.startsWith("$it$") }',
-     '    return named.none { internal.startsWith("$it$") && internal == it }',
+     "    return classes.all { (_, each) -> Recordability.annotationClassValues(each)?.isEmpty() == true }",
+     "    return classes.all { (_, each) -> Recordability.annotationClassValues(each) != null }",
      unit_suite, "a new condition closure of a specification forces"),
     # Spock writes each feature's line into an annotation on its method, so a line added above a
     # feature moves the specification's annotations. Not reading its feature annotation as a test

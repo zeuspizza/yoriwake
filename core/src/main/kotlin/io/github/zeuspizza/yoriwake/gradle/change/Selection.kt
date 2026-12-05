@@ -1353,9 +1353,11 @@ internal fun annotationRefusal(
 
 /**
  * Whether [name] is a Groovy closure of the test class [prefix] that only its tests reach: the
- * outer class declares a test method, and none of its annotations names the closure, or a class
- * enclosing it, as a `Class` value. Spock runs a closure so named (an `@IgnoreIf` or `@Requires`
- * condition) at discovery, before any test.
+ * outer class declares a test method, and no class compiled from its source names any class as an
+ * annotation's `Class` value. Spock runs a closure so named (an `@IgnoreIf` or `@Requires`
+ * condition) at discovery, before any test. Any such value rules the exemption out, not only one
+ * naming [name]: adding a condition renumbers the file's closures, so a recorded name can come to
+ * hold the condition while the body closure it used to be turns up new.
  */
 private fun closureOfFeatures(
     name: String,
@@ -1366,9 +1368,7 @@ private fun closureOfFeatures(
     if (!name.startsWith("$prefix$") || !Recordability.isGroovyClosure(bytes)) return false
     val outer = classes.firstOrNull { it.first == prefix }?.second ?: return false
     if (!Recordability.declaresTestMethod(outer)) return false
-    val named = Recordability.annotationClassValues(outer) ?: return false
-    val internal = name.replace('.', '/')
-    return named.none { internal == it || internal.startsWith("$it$") }
+    return classes.all { (_, each) -> Recordability.annotationClassValues(each)?.isEmpty() == true }
 }
 
 /** Whether [name] is a class the source behind [prefix] compiles to; mirrors `classesFor`, wider. */

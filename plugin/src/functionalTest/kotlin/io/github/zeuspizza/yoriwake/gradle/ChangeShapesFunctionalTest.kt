@@ -707,6 +707,21 @@ class ChangeShapesFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a Spock IgnoreIf closure added to a feature with a closure in its body runs everything`(@TempDir dir: File) {
+        // The condition takes the body closure's recorded name, and the body closure a new one.
+        val gamma = gammaSpec.first to gammaSpec.second.replace("expect:", "expect:\n        [1].collect { it } == [1]")
+        val output = selectAfterGammaSpecEdit(
+            dir,
+            "    def \"computes\"()",
+            "    @spock.lang.IgnoreIf({ 1 > 2 })\n    def \"computes\"()",
+            gamma,
+        )
+
+        assertFullRun(dir, "daemon-refused", allSpecs, output)
+        assertEquals("annotations-unrecorded", decisionNotes(dir)["refusal-kind"], output)
+    }
+
+    @Test
     fun `a change to code a Spock global extension ran at discovery runs everything`(@TempDir dir: File) {
         // A global extension starts before the test plan, where no specification owns the coverage.
         val extension = "src/test/groovy/dev/sample/AlphaExtension.groovy" to """

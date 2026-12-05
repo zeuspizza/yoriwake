@@ -1,4 +1,4 @@
 ### Changed
 
-- A closure added to a Spock feature runs that specification, not every test; a new `@IgnoreIf` or
-  `@Requires` closure still runs everything. Map: left alone.
+- A closure added to a Spock feature runs that specification, not every test, unless its file
+  holds an `@IgnoreIf` or `@Requires` condition. Map: left alone.
