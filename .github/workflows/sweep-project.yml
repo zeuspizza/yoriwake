@@ -261,7 +261,7 @@ jobs:
       # The map recorded again within a 2x isolated-capture budget, for the slices' third pass. Over
       # the shared map, which the plugin picks the classes to isolate from, so before the isolated
       # recording discards it; on this runner, so its seconds compare with the shared recording's.
-      # A pick of no class would record shared: with one recording run.py refuses it (exit 3), with
+      # A pick of no class would record shared: with one recording run.py refuses it (exit 4), with
       # several the last pick is read from its results. Either way the arm is skipped by design,
       # once for the project; its slices measure no budget pass. The same limits as below.
       # With budget_recordings above 1 it records that many in a row, each pick kept in the
@@ -322,7 +322,7 @@ jobs:
             echo "::warning::$NAME: the budget recording did not finish in $((left / 60)) minutes; its slices measure no budget arm"
             outcome budget not-measured out-of-time "did not finish in $((left / 60)) minutes"
             exit 0
-          elif [ "$code" = 3 ]; then
+          elif [ "$code" = 4 ]; then
             echo "$NAME: the budget recording picked no test class; its slices measure no budget arm"
             outcome budget by-design empty-pick "$(tail -n 1 "$RUNNER_TEMP/budget.log" | cut -c 1-300)"
             exit 0
@@ -332,8 +332,13 @@ jobs:
             exit 1
           fi
           # Kept either way: the budget-recordings draft reads each project's picks.
-          picked=$(jq -r '.capture_picked_classes // 0' "bench/results/$NAME.budget.json")
-          if [ "$picked" = 0 ]; then
+          picked=$(jq -r '.capture_picked_classes' "bench/results/$NAME.budget.json")
+          written=$(jq -r '.capture_pick_written' "bench/results/$NAME.budget.json")
+          if [ "$picked" = 0 ] && [ "$written" != true ]; then
+            echo "::warning::$NAME: the budget recording wrote no pick; its slices measure no budget arm"
+            outcome budget not-measured recording-failed "the budget recording wrote no isolated-pick file"
+            exit 1
+          elif [ "$picked" = 0 ]; then
             echo "$NAME: the last of ${RECORDINGS:-1} budget recordings picked no test class; its slices measure no budget arm"
             outcome budget by-design empty-pick "the last of ${RECORDINGS:-1} budget recordings picked no test class to isolate; its arm would be the shared one"
           else
@@ -754,7 +759,7 @@ jobs:
           if [ "$code" = 124 ] || [ "$code" = 137 ]; then
             outcome "$slice" not-measured out-of-time "did not finish in $((left / 60)) minutes"
             exit "$code"
-          elif [ "$code" = 3 ]; then
+          elif [ "$code" = 4 ]; then
             # The record job reads an empty pick first; this is its backstop.
             outcome "$slice" by-design empty-pick "$(tail -n 1 "$RUNNER_TEMP/$slice.log" | cut -c 1-300)"
             exit 0

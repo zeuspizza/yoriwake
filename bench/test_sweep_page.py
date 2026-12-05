@@ -582,7 +582,7 @@ CASES = (
     case_a_row_without_arms_names_its_status,
     case_an_older_sweep_file_names_its_missing_projects_as_not_measured,
     case_each_arm_that_measured_nothing_is_a_line_with_its_cause_and_skips_by_design_are_not,
-         case_the_budget_arm_counts_the_projects_whose_pick_was_empty_by_design,
+    case_the_budget_arm_counts_the_projects_whose_pick_was_empty_by_design,
     case_the_already_failing_tests_are_each_named_once_after_the_table,
     case_no_baseline_cache_says_where_the_set_came_from,
     case_a_project_file_that_is_not_json_is_a_line_and_the_rest_are_written,

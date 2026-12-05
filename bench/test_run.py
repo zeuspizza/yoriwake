@@ -5864,8 +5864,11 @@ def case_the_budget_arm_takes_a_multiple_above_one_and_refuses_an_empty_pick():
     refusals = re.findall(r"picked no test class to isolate.*?\n\s*return (\S+)", source, re.S)
     if refusals != ["empty_pick_status(capture_map)", "empty_pick_status(map_dir)"]:
         failures += fail(f"the two empty-pick refusals return {refusals}")
-    if len(re.findall(r"\bEMPTY_PICK\b(?!`)", source)) != 2 or re.search(r"(?:return|exit\()\s*3\b", source):
-        failures += fail("run.py exits 3 from somewhere other than an empty-pick refusal")
+    # Its own status: no other exit of run.py, named or not, may read as an empty pick.
+    others = {int(v) for v in re.findall(r"^[A-Z_]*EXIT[A-Z_]* = (\d+)$", source, re.M)}
+    if len(re.findall(r"\bEMPTY_PICK\b(?!`)", source)) != 2 or run.EMPTY_PICK in others | {0, 1, 2} \
+            or re.search(rf"(?:return|exit\()\s*{run.EMPTY_PICK}\b", source):
+        failures += fail(f"run.py exits {run.EMPTY_PICK} from somewhere other than an empty-pick refusal")
     args = run.argument_parser().parse_args(["bench/projects/demo.toml", "--isolated-budget", "2x"])
     if "--isolated-budget" not in (run.maven_refusal(args) or ""):
         failures += fail("a Maven project took --isolated-budget")

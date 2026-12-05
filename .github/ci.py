@@ -1123,10 +1123,10 @@ CENTRAL_MIRROR_INIT_ENV = "YORIWAKE_CENTRAL_MIRROR_INIT"
 # else from Central, which the mirror does not cover.
 MVNW_REPOURL_ENV = "MVNW_REPOURL"
 
-# Maven guests: an active profile that lists the mirror before every repository of the build, and a
-# mirror of the `central` id, the super POM's and the one a build redeclares Central under: Maven
-# merges every repository's metadata for a version range or a plugin prefix, so a Central left behind
-# the mirror is still asked. A Central URL under another id is not covered.
+# Maven guests: a mirror of the `central` id, the super POM's and the one a build redeclares Central
+# under, since Maven merges every repository's metadata for a version range or a plugin prefix and a
+# Central left behind the mirror would still be asked; and an active profile that lists the mirror
+# before the build's other repositories. A Central URL under another id is not covered.
 CENTRAL_MIRROR_SETTINGS = f"""  <mirrors>
     <mirror>
       <id>yoriwake-central-mirror-of-central</id>
@@ -1168,7 +1168,7 @@ def mirror_reachable(timeout=20):
 
 
 def install_central_mirror(gradle_home, maven_home, reachable=mirror_reachable):
-    """Points this machine's Gradle and Maven builds at the mirror first; the environment lines the
+    """Points this machine's Gradle and Maven builds at the mirror; the environment lines the
     job's later steps need, or none when the mirror did not answer and nothing was installed.
 
     The mirror and the profile join a Maven `settings.xml` already there, as setup-java writes one;
@@ -1197,7 +1197,7 @@ def install_central_mirror(gradle_home, maven_home, reachable=mirror_reachable):
         os.makedirs(maven_home, exist_ok=True)
         with open(settings, "w", encoding="utf-8") as handle:
             handle.write(existing[:at] + CENTRAL_MIRROR_SETTINGS + existing[at:])
-    print(f"Gradle and Maven builds ask {CENTRAL_MIRROR} before Central", file=sys.stderr)
+    print(f"Gradle and Maven builds ask {CENTRAL_MIRROR} instead of Central", file=sys.stderr)
     return [f"{CENTRAL_MIRROR_ENV}={CENTRAL_MIRROR}", f"{CENTRAL_MIRROR_INIT_ENV}={installed}",
             f"{MVNW_REPOURL_ENV}={CENTRAL_MIRROR.rstrip('/')}"]
 
@@ -1313,7 +1313,7 @@ def main(argv=None):
     sizing.add_argument("home")
 
     sub.add_parser("central-mirror",
-                   help="make this machine's Gradle and Maven builds ask Central's mirror first")
+                   help="make this machine's Gradle and Maven builds ask Central's mirror instead of Central")
 
     excluding = sub.add_parser("codeql-exclude",
                                help="drop the excluded code-scanning rule's results on its one file from a SARIF file")

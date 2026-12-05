@@ -488,9 +488,10 @@ def check_sweep(planned, merged, arm, isolated, missing=None):
             "unstable": {name: tests for name, tests in flagged.items() if tests}}
 
 
-def complete(directory, arm, planned, merged, missing):
+def complete(directory, arm, planned, merged, missing, arms=()):
     """This run's projects folded into the earlier sweep unpacked at `directory`: the plan, the
-    merged files and the missing projects of both, for `check_sweep` to judge as one sweep."""
+    merged files and the missing projects of both, for `check_sweep` to judge as one sweep. `arms`
+    are the paired arms this run measures, which a redone project needs as the earlier run did."""
     found = [os.path.join(root, "sweep.json") for root, _, names
              in os.walk(os.path.join(directory, "merged")) if "sweep.json" in names]
     if len(found) != 1:
@@ -509,6 +510,12 @@ def complete(directory, arm, planned, merged, missing):
     if whole:
         raise Refused(f"the earlier sweep already merged {', '.join(whole)}; only a project whose "
                       f"isolated or budget arm it did not measure is re-run")
+    # Its files replace the earlier ones whole: an arm the earlier run measured and this one does
+    # not would be lost, one it lacked and this one does not run would read as measured.
+    dropped = sorted(a for a in ("isolated", "budget") if a in earlier and a not in arms)
+    if redone and dropped:
+        raise Refused(f"re-running {', '.join(redone)} without the {' and '.join(dropped)} arm the "
+                      f"earlier sweep measured")
     unplanned = sorted(name for name in planned
                        if name not in earlier["missing"] and name not in redone)
     if unplanned:
@@ -520,7 +527,7 @@ def complete(directory, arm, planned, merged, missing):
              for name in earlier["projects"]}
     union.update(merged)
     # A redone project that failed again keeps the earlier merge and what it did not measure.
-    stands = {name for name in redone if name in missing}
+    stands = {name for name in redone if name not in merged}
     missing = {name: reason for name, reason in missing.items() if name not in stands}
     # A project this run planned is missing only if this run says so; the earlier reason would hide
     # one that left no output.
@@ -564,8 +571,9 @@ def main(argv=None):
                   if name not in missing and os.path.isdir(os.path.join(args.artifacts, name))}
         planned, own, declared, earlier = args.planned, sorted(merged), dict(missing), []
         if args.completes:
+            paired = [arm for arm in ("isolated", "budget") if getattr(args, arm)]
             planned, merged, missing, earlier, stands = complete(args.completes, args.arm, planned,
-                                                                 merged, missing)
+                                                                 merged, missing, paired)
             # This run's failure of a project whose earlier merge stands is not that project's word.
             declared = {name: reason for name, reason in declared.items() if name not in stands}
         summary = check_sweep(planned, merged, args.arm, args.isolated, missing)

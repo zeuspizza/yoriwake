@@ -62,9 +62,9 @@ ISOLATED_CAPTURE_BUDGET_FLAG = "-Pyoriwake.isolatedCaptureBudget"
 # The plugin's record of the classes a budgeted recording ran in their own JVM, in the map
 # directory (IsolatedPick.STAMP_FILE): one `class` line per picked class.
 ISOLATED_PICK_FILE = "isolated-pick"
-# The exit status of a budget arm refused because its pick is empty, and of nothing else: the sweep
-# records that arm as skipped by design, every other non-zero status as a failure.
-EMPTY_PICK = 3
+# The exit status of a budget arm refused because its pick is empty, and of nothing else (3 is a
+# setup-forced stop): the sweep records that arm as skipped by design, any other status a failure.
+EMPTY_PICK = 4
 # Beside it, the wall time of the task's last shared and last budgeted recording
 # (IsolatedPick.WALL_FILE).
 RECORDING_WALL_FILE = "recording-wall"
@@ -5867,6 +5867,9 @@ def main():
         # recording's sticky rule may add a class; rows over it are refused where they are paired.
         if args.isolated_budget:
             RUN_STAMPS["capture_picked_classes"] = picked_classes(capture_map)
+            # Whether the plugin wrote a pick at all: an empty pick is by design, no pick is not.
+            RUN_STAMPS["capture_pick_written"] = os.path.isfile(
+                os.path.join(capture_map, ISOLATED_PICK_FILE))
             RUN_STAMPS["capture_picks"] = capture_picks
             if not RUN_STAMPS["capture_picked_classes"] and recordings == 1:
                 print(f"REFUSING: the budget recording picked no test class to isolate (no "

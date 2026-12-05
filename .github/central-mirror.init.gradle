@@ -80,7 +80,7 @@ gradle.beforeSettings { settings ->
 }
 
 // A build that declares no plugin repository resolves its `plugins {}` from the Portal without
-// listing it; listed, the mirror goes before it as above.
+// listing it; listed or added here, it is handled as above.
 gradle.settingsEvaluated { settings ->
     if (settings.pluginManagement.repositories.isEmpty()) {
         settings.pluginManagement.repositories.gradlePluginPortal()

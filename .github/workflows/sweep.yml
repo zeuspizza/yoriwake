@@ -645,10 +645,15 @@ jobs:
             for kept in previous/art/*/; do
               name=$(basename "$kept")
               [ ! -f "art/$name/recording.json" ] || continue
+              # A redone project that failed again: its earlier merge stands, without this attempt's files.
+              [ ! -f "$kept/recording.json" ] || [ ! -d "art/$name" ] || rm -r "art/$name"
               mkdir -p "art/$name"
               cp -R "$kept". "art/$name/"
             done
-            cp -R previous/evidence/. evidence/
+            # Without overwriting: a redone project's evidence is this run's, under the same names.
+            (cd previous/evidence && find . -type f) | while IFS= read -r kept; do
+              [ -e "evidence/$kept" ] || { mkdir -p "evidence/$(dirname "$kept")" && cp "previous/evidence/$kept" "evidence/$kept"; }
+            done
             title="Benchmark sweep $RUN ($ARM arm, completes $COMPLETES)"
             notes="Merged results of sweep run $RUN and of sweep run $COMPLETES, which it completes,"
             notes="$notes with the maps and decision records."

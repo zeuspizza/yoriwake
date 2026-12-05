@@ -28,6 +28,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import xml.etree.ElementTree as ElementTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -3484,7 +3485,7 @@ CENTRAL_ONLY_JOBS = (("release.yml", "verify"),)
 
 def central_mirror_problems(workflows):
     """Each job, over {file: {job: text}}, that sets up a JDK yet builds before asking Central's
-    mirror first, or whose mirror step could fail it."""
+    mirror, or whose mirror step could fail it."""
     problems = []
     for name, jobs in workflows.items():
         for job_name, job in jobs.items():
@@ -3497,13 +3498,13 @@ def central_mirror_problems(workflows):
             mirrors = [i for i, step in enumerate(steps) if ".github/ci.py central-mirror" in step]
             builds = [i for i, step in enumerate(steps) if BUILD_STEP.search(step) and i not in mirrors]
             if not mirrors or mirrors[0] < setups[-1] or (builds and builds[0] < mirrors[0]):
-                problems.append(f"{name} {job_name}: builds before asking Central's mirror first, or never")
+                problems.append(f"{name} {job_name}: builds before asking Central's mirror, or never")
             elif "continue-on-error: true" not in steps[mirrors[0]]:
                 problems.append(f"{name} {job_name}: the mirror step can fail the job")
     return problems
 
 
-def case_every_job_with_a_jdk_asks_central_s_mirror_before_central():
+def case_every_job_with_a_jdk_asks_central_s_mirror():
     names = sorted(os.listdir(WORKFLOWS))
     workflows = {name: _workflow_jobs(name) for name in names if name.endswith(".yml")}
     problems = sum(fail(problem) for problem in central_mirror_problems(workflows))
@@ -3560,8 +3561,13 @@ def case_the_mirror_step_installs_for_gradle_and_maven_or_nothing():
         ci.install_central_mirror(gradle, maven, reachable=lambda: True)
         with open(os.path.join(maven, "settings.xml"), encoding="utf-8") as handle:
             merged = handle.read()
+        try:
+            mirrors = [(m.findtext("mirrorOf"), m.findtext("url"))
+                       for m in ElementTree.fromstring(merged).iter("mirror")]
+        except ElementTree.ParseError:
+            mirrors = None
         if "<id>github</id>" not in merged or "<activeProfile>yoriwake-central-mirror<" not in merged \
-                or "<mirrorOf>central</mirrorOf>" not in merged or not merged.rstrip().endswith("</settings>"):
+                or mirrors != [("central", ci.CENTRAL_MIRROR)]:
             problems += fail(f"the profile did not join setup-java's settings: {merged}")
         for own in ("<settings><profiles><profile><id>mine</id></profile></profiles></settings>",
                     "<settings><mirrors><mirror><id>mine</id></mirror></mirrors></settings>"):
@@ -5071,7 +5077,7 @@ if code == 0:
     os.makedirs(logs, exist_ok=True)
     if "--capture-only" in sys.argv:
         os.makedirs(os.path.join("bench", "results"), exist_ok=True)
-        json.dump({"capture_picked_classes": 1}, open(os.path.join("bench", "results", name + arm + ".json"), "w"))
+        json.dump({"capture_picked_classes": 1, "capture_pick_written": True}, open(os.path.join("bench", "results", name + arm + ".json"), "w"))
         os.makedirs(os.path.join("bench", "checkouts", name, ".gradle", "yoriwake"), exist_ok=True)
     else:
         open(os.path.join(logs, "shard-1-of-2.json"), "w").close()
@@ -6106,13 +6112,15 @@ def case_a_budget_slice_says_an_empty_pick_by_design_and_names_a_slice_of_no_pai
         # The runner's coreutils `timeout`, which macOS lacks: the run alone, its status kept.
         script = "timeout(){ shift 2; \"$@\"; }\n" + _sweep_step(text, f"\n      - name: {step}")
         for code, last, wanted in (
-                (3, "REFUSING: the budget map picked no test class to isolate",
+                (4, "REFUSING: the budget map picked no test class to isolate",
                  (0, ("by-design", "empty-pick", "REFUSING: the budget map picked no test class to isolate"))),
+                # A setup-forced stop (3) is a failure, never an empty pick.
+                (3, "stopping: setup-forced", (3, ("not-measured", "recording-failed", "exit 3: stopping: setup-forced"))),
                 (1, "no paired rows: the paired results hold 1 row(s), 1 stalled",
                  (1, ("not-measured", "no-paired-rows", "no paired rows: the paired results hold 1 row(s), 1 stalled"))),
                 (1, "Traceback: boom", (1, ("not-measured", "recording-failed", "exit 1: Traceback: boom")))):
-            if prefix == "isolated" and code == 3:
-                wanted = (3, ("not-measured", "recording-failed", f"exit 3: {last}"))
+            if prefix == "isolated" and code == 4:
+                wanted = (4, ("not-measured", "recording-failed", f"exit 4: {last}"))
             with tempfile.TemporaryDirectory() as temp:
                 bench = os.path.join(temp, "bench")
                 os.makedirs(os.path.join(bench, "logs", "p"))
@@ -6134,19 +6142,56 @@ def case_a_budget_slice_says_an_empty_pick_by_design_and_names_a_slice_of_no_pai
     return problems
 
 
+def case_a_completion_keeps_this_run_s_files_of_a_project_it_redid():
+    """Run as the merge step copies the earlier release's projects in: one this run merged keeps
+    this run's files alone, every other earlier project comes along whole."""
+    with open(os.path.join(WORKFLOWS, "sweep.yml"), encoding="utf-8") as handle:
+        text = handle.read()
+    found = re.search(r"\n( *)(for kept in previous/art/\*/; do\n.*?\n\1done)\n", text, re.S)
+    if not found:
+        return fail("sweep.yml's merge step no longer copies the earlier release's projects one by one")
+    script = "\n".join(line[len(found.group(1)):] for line in (found.group(1) + found.group(2)).splitlines())
+    problems = 0
+    with tempfile.TemporaryDirectory() as root:
+        files = {"art/okio/recording.json": "new", "art/okio/shard-1-of-1.json": "new",
+                 "previous/art/okio/recording.json": "old", "previous/art/okio/isolated-shard-1-of-2.json": "old",
+                 "previous/art/demo/recording.json": "old", "previous/art/demo/arms/budget.json": "old",
+                 "art/demo/arms/isolated.json": "new",
+                 "previous/art/kafka/arms/shared.json": "old", "art/kafka/arms/shared.json": "new"}
+        for path, content in files.items():
+            os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
+            with open(os.path.join(root, path), "w", encoding="utf-8") as handle:
+                handle.write(content)
+        if _run_step("mkdir -p art\n" + script, cwd=root):
+            return fail("the copy of the earlier projects failed")
+        got = {}
+        for at, _, names in os.walk(os.path.join(root, "art")):
+            for name in names:
+                with open(os.path.join(at, name), encoding="utf-8") as handle:
+                    got[os.path.relpath(os.path.join(at, name), root)] = handle.read()
+        wanted = {"art/okio/recording.json": "new", "art/okio/shard-1-of-1.json": "new",
+                  "art/demo/recording.json": "old", "art/demo/arms/budget.json": "old",
+                  "art/kafka/arms/shared.json": "old"}
+        if got != wanted:
+            problems += fail(f"the release's art after a completion: {got}")
+    return problems
+
+
 def case_a_budget_recording_that_picked_nothing_is_skipped_by_design_once():
     """Run as the record job's budget step runs: an empty last pick, read from the results or
-    refused with exit 3, is by design and gives the slices no budget map; a pick of a class ran."""
+    refused with exit 4, is by design and gives the slices no budget map; a pick of a class ran."""
     with open(os.path.join(WORKFLOWS, "sweep-project.yml"), encoding="utf-8") as handle:
         text = handle.read()
     script = "timeout(){ shift 2; \"$@\"; }\n" + _sweep_step(text, "\n      - name: record the budget map")
     if "steps.budget.outputs.picked == 'true'" not in (_job_block(text, "record") or "").split("steps:")[0]:
         return fail("the record job hands its slices a budget map whatever its pick")
     problems = 0
-    for code, picked, recordings, wanted_outcome, wanted_output in (
-            (0, 0, "4", ("by-design", "empty-pick"), "recorded=true\n"),
-            (0, 2, "4", ("ran", ""), "picked=true\nrecorded=true\n"),
-            (3, 0, "1", ("by-design", "empty-pick"), "")):
+    for code, picked, recordings, wanted_outcome, wanted_output, written, wanted_status in (
+            (0, 0, "4", ("by-design", "empty-pick"), "recorded=true\n", True, 0),
+            (0, 2, "4", ("ran", ""), "picked=true\nrecorded=true\n", True, 0),
+            (4, 0, "1", ("by-design", "empty-pick"), "", True, 0),
+            # No pick file at all is not an empty pick: the plugin never took the budget.
+            (0, 0, "4", ("not-measured", "recording-failed"), "", False, 1)):
         with tempfile.TemporaryDirectory() as temp:
             bench = os.path.join(temp, "bench")
             for folder in ("results", "logs/p.budget", "checkouts/p/.gradle/yoriwake"):
@@ -6158,7 +6203,8 @@ def case_a_budget_recording_that_picked_nothing_is_skipped_by_design_once():
             os.chmod(os.path.join(bench, "machine_sampler.sh"), 0o755)
             with open(os.path.join(bench, "run.py"), "w", encoding="utf-8") as handle:
                 handle.write("import json, sys\n"
-                             f"json.dump({{'capture_picked_classes': {picked}}}, open('bench/results/p.budget.json', 'w'))\n"
+                             f"json.dump({{'capture_picked_classes': {picked}, 'capture_pick_written': {written}}}, "
+                             "open('bench/results/p.budget.json', 'w'))\n"
                              f"print('REFUSING: the budget recording picked no test class')\nsys.exit({code})\n")
             with open(os.path.join(temp, "p.toml"), "w", encoding="utf-8") as handle:
                 handle.write('name = "p"\n')
@@ -6171,10 +6217,10 @@ def case_a_budget_recording_that_picked_nothing_is_skipped_by_design_once():
                                RECORDINGS=recordings)
             outcome = _arm_outcomes(os.path.join(temp, "arms", "p")).get("budget")
             with open(output, encoding="utf-8") as handle:
-                written = handle.read()
-            if status or (outcome or ())[:2] != wanted_outcome or written != wanted_output:
+                wrote = handle.read()
+            if status != wanted_status or (outcome or ())[:2] != wanted_outcome or wrote != wanted_output:
                 problems += fail(f"run.py exit {code}, {picked} picked over {recordings} recording(s): "
-                                 f"{status} {outcome} {written!r}")
+                                 f"{status} {outcome} {wrote!r}")
     return problems
 
 
@@ -6739,6 +6785,7 @@ CASES = (
     case_every_arm_of_a_sweep_project_says_how_it_ended,
     case_a_failed_record_names_each_arm_it_leaves_unmeasured,
     case_a_budget_recording_that_picked_nothing_is_skipped_by_design_once,
+    case_a_completion_keeps_this_run_s_files_of_a_project_it_redid,
     case_a_budget_slice_says_an_empty_pick_by_design_and_names_a_slice_of_no_paired_rows,
     case_the_last_published_sweep_s_rows_reach_the_record_jobs_and_no_sweep_is_no_rows,
     case_a_completion_that_cannot_complete_is_refused_before_it_measures,
@@ -6771,7 +6818,7 @@ CASES = (
     case_a_run_summary_that_misses_a_job_or_gates_is_reported,
     case_every_job_that_measures_restores_the_one_published_plugin,
     case_a_failed_history_preflight_takes_no_shard_out,
-    case_every_job_with_a_jdk_asks_central_s_mirror_before_central,
+    case_every_job_with_a_jdk_asks_central_s_mirror,
     case_the_mirror_step_installs_for_gradle_and_maven_or_nothing,
     case_the_init_script_and_the_harnesses_agree_with_the_mirror_step,
     case_a_failed_shard_uploads_its_compile_gate_probe_log,

@@ -570,6 +570,17 @@ def case_a_completion_redoes_a_merged_project_whose_arm_measured_nothing_as_a_wh
                     or _unmeasured(summary) != [("okio", "isolated", "2/3", "not-measured",
                                                  "slice-failed", "stalled")]:
                 failures += fail(f"a redone project that failed again: {code}, {summary}")
+            # Left no output and not declared: still the earlier merge, its gap kept.
+            code, summary = _completion(root, ["okio"])
+            if code != 0 or [e["project"] for e in summary["not_measured"]] != ["okio"]:
+                failures += fail(f"a redone project that left nothing: {code}, {summary}")
+            # Its files replace the earlier ones whole, so it runs every arm the earlier run did.
+            _project(os.path.join(root, "art"), "okio", MISS, plugin_commit="p2")
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump({**earlier, "not_measured": [entry], "isolated": {}}, handle)
+            code, why = _completion(root, ["okio"])
+            if code == 0 or "without the isolated arm" not in why:
+                failures += fail(f"a redo without the arm the earlier sweep measured: {why}")
     return failures
 
 
