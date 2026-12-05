@@ -60,6 +60,10 @@ class MultiReleaseFunctionalTest : SelectionFunctionalFixture() {
             .flatMap { it.readLines() }.filter { it.startsWith("#!") }
             .associate { line -> line.removePrefix("#!").split("\t", limit = 2).let { it[0] to it.getOrElse(1) { "" } } }
 
+    /** What the selecting execution of lib printed from its selecting line on, its test classes' results included. */
+    private fun ran(output: String): String =
+        output.substringAfter("[yoriwake] lib surefire:test (default-test) selecting against ", "")
+
     private fun select(project: File, message: String): String {
         git(project, "add", ".")
         git(project, "commit", "-q", "-m", message)
@@ -100,15 +104,15 @@ class MultiReleaseFunctionalTest : SelectionFunctionalFixture() {
 
         File(project, "lib/src/main/java17/dev/demo/lib/Overlay.java").edit { it.replace("return \"overlay\";", "return \"over\" + \"lay\";") }
         val main = select(project, "an overlay edit")
-        val mainLine = selectingLine(main, "lib")
-        assertContains(mainLine, "in dev.demo.lib.OverlayTest", message = main)
-        assertFalse("in dev.demo.lib.GreeterTest" in mainLine, main)
+        val mainRun = ran(main)
+        assertContains(mainRun, "in dev.demo.lib.OverlayTest", message = main)
+        assertFalse("in dev.demo.lib.GreeterTest" in mainRun, main)
 
         File(project, "lib/src/test/java17/dev/demo/lib/OverlayTest.java").edit { it.replace("void named()", "void isNamed()") }
         val test = select(project, "an overlay test edit")
-        val testLine = selectingLine(test, "lib")
-        assertContains(testLine, "in dev.demo.lib.OverlayTest", message = test)
-        assertFalse("in dev.demo.lib.CounterTest" in testLine, test)
+        val testRun = ran(test)
+        assertContains(testRun, "in dev.demo.lib.OverlayTest", message = test)
+        assertFalse("in dev.demo.lib.CounterTest" in testRun, test)
 
         // No execution compiles it: a path below no compile root.
         write(project, "lib/src/main/java9/dev/demo/lib/Stray.java", "package dev.demo.lib;\n\nclass Stray {}")
