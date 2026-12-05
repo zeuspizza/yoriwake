@@ -4877,15 +4877,13 @@ MUTATIONS = [
      "    val model = (module.compileSourceRoots + module.testCompileSourceRoots).map { it to null } + (module.build.resources + module.build.testResources).mapNotNull { resource -> resource.directory?.let { it to resource.includes.orEmpty().ifEmpty { null } } }",
      "    val model = emptyList<Pair<String, List<String>?>>()",
      maven_suite, "a sibling's sources a POM sourceDirectory compiles in keep their edits"),
-    # A resource root above a module copies its files only through its includes, every file without any.
-    ("Maven reads no resource root's includes", MAVEN_CLASSPATH_VIEWS,
+    # A resource root above a module copies its files only through its includes; a sibling's own copied
+    # files are kept by their content on the classpath whatever the includes say, so this guards the
+    # narrowing, not the keeping.
+    ("Maven takes every resource root above a module for one that copies from it", MAVEN_CLASSPATH_VIEWS,
      "            val copies = { dir: Path -> includes?.any { includeReaches(it, path.relativize(dir).invariantSeparatorsPathString) } ?: true }",
-     "            val copies = { dir: Path -> includes?.any { false } ?: true }",
-     maven_suite, "a sibling's sources a root resource includes by their directory keep their edits"),
-    ("Maven takes a resource root without includes for one that copies nothing", MAVEN_CLASSPATH_VIEWS,
-     "            val copies = { dir: Path -> includes?.any { includeReaches(it, path.relativize(dir).invariantSeparatorsPathString) } ?: true }",
-     "            val copies = { dir: Path -> includes?.any { includeReaches(it, path.relativize(dir).invariantSeparatorsPathString) } ?: false }",
-     maven_suite, "a sibling's sources a root resource without includes copies keep their edits"),
+     "            val copies = { _: Path -> true }",
+     maven_suite, "a sibling's pom under a resource root whose includes select only root files is no change"),
     ("Maven reads no source root of a module it reaches", MAVEN_CLASSPATH_VIEWS,
      "        unread += named - read\n",
      "\n",
