@@ -14,9 +14,10 @@ import kotlin.test.assertEquals
  */
 class BuildEditByEffectFunctionalTest {
 
-    // Not Maven 4 yet: there a selecting run refuses on its environment record
-    // (`sys:session.rootDirectory` set on one run only) before any case here is reached.
     private val maven = FunctionalMaven.MATRIX[1]
+
+    // Its first build that packages gives a project without `.mvn` a root, which the next build sees.
+    private val maven4 = FunctionalMaven.PRE_RELEASE
 
     private fun git(project: File, vararg arguments: String) {
         val process = ProcessBuilder(listOf("git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false") + arguments)
@@ -34,9 +35,10 @@ class BuildEditByEffectFunctionalTest {
     }
 
     /** The demo with [files], committed, and lib captured. */
-    private fun captured(dir: File, vararg files: Pair<String, String>): File =
+    private fun captured(dir: File, vararg files: Pair<String, String>, maven: String = this.maven): File =
         FunctionalMaven.copy(FunctionalMaven.demo, dir).also { project ->
-            File(project, ".gitignore").writeText("target/\n")
+            // Maven 4's project local repository left untracked, as a project ignoring only module targets has it.
+            File(project, ".gitignore").writeText("target/\n!/.mvn/target/\n")
             files.forEach { (path, text) -> write(project, path, text) }
             git(project, "init", "-q")
             git(project, "add", ".")
@@ -44,7 +46,7 @@ class BuildEditByEffectFunctionalTest {
             FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
         }
 
-    private fun selecting(project: File, vararg goals: String = arrayOf("verify")): String =
+    private fun selecting(project: File, vararg goals: String = arrayOf("verify"), maven: String = this.maven): String =
         FunctionalMaven.run(maven, project, *goals, "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD").succeeded().output
 
     private fun notes(project: File): Map<String, String> =
@@ -61,15 +63,16 @@ class BuildEditByEffectFunctionalTest {
     @Test
     fun `a POM edit that leaves the Surefire execution as recorded runs nothing extra`(@TempDir dir: File) {
         // A clean the capture did not run leaves the record as it was.
-        listOf(arrayOf("verify"), arrayOf("clean", "verify")).forEachIndexed { index, goals ->
-            val project = captured(File(dir, "case$index"))
+        val cases = listOf(maven, maven4).flatMap { version -> listOf(arrayOf("verify"), arrayOf("clean", "verify")).map { version to it } }
+        cases.forEachIndexed { index, (version, goals) ->
+            val project = captured(File(dir, "case$index"), maven = version)
             edit(project, "lib/pom.xml", "<artifactId>lib</artifactId>", "<artifactId>lib</artifactId>\n  <description>The library</description>")
             edit(project, "pom.xml", "<packaging>pom</packaging>", "<packaging>pom</packaging>\n  <url>https://example.com</url>")
 
-            val output = selecting(project, goals = goals)
+            val output = selecting(project, goals = goals, maven = version)
 
-            assertEquals(emptySet(), ran(output), output)
-            assertContains(output, "leave what the test task runs its tests with as the map recorded it", message = output)
+            assertEquals(emptySet(), ran(output), "$version: $output")
+            assertContains(output, "leave what the test task runs its tests with as the map recorded it", message = "$version: $output")
         }
     }
 
@@ -104,14 +107,14 @@ class BuildEditByEffectFunctionalTest {
             "</dependency></dependencies></plugin></plugins></build>"
         // Read by the resources mojo only through its own parameter's expression.
         val skip = "$lib\n  <properties><maven.resources.skip>true</maven.resources.skip></properties>"
-        listOf(resources, pluginDependency, skip).forEachIndexed { index, to ->
-            val project = captured(File(dir, "case$index"))
+        listOf(maven to resources, maven to pluginDependency, maven to skip, maven4 to resources).forEachIndexed { index, (version, to) ->
+            val project = captured(File(dir, "case$index"), maven = version)
             edit(project, "lib/pom.xml", lib, to)
 
-            val output = selecting(project)
+            val output = selecting(project, maven = version)
 
-            assertEquals(all, ran(output), "$to: $output")
-            assertEquals("build-edit-inputs-changed", notes(project)["refusal-kind"], "$to: $output")
+            assertEquals(all, ran(output), "$version $to: $output")
+            assertEquals("build-edit-inputs-changed", notes(project)["refusal-kind"], "$version $to: $output")
         }
     }
 
