@@ -117,4 +117,161 @@ class ChildProcessAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
+
+    private val greeter = source(
+        "src/main/java/dev/sample/Greeter.java",
+        "package dev.sample;\npublic class Greeter { public static String greet() { return \"hello\"; } }",
+    )
+
+    /** Serves Greeter's answer on a loopback port, written with its pid to the file it is given. */
+    private val greeterServer = source(
+        "src/main/java/dev/sample/GreeterServer.java",
+        """
+        package dev.sample;
+        import java.io.OutputStreamWriter;
+        import java.io.Writer;
+        import java.net.InetAddress;
+        import java.net.ServerSocket;
+        import java.net.Socket;
+        import java.nio.file.Files;
+        import java.nio.file.Path;
+        import java.nio.file.Paths;
+        import java.nio.file.StandardCopyOption;
+        public class GreeterServer {
+            public static void main(String[] a) throws Exception {
+                try (ServerSocket server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
+                    Path handle = Paths.get(a[0]);
+                    Path written = Paths.get(a[0] + ".tmp");
+                    Files.writeString(written, server.getLocalPort() + " " + ProcessHandle.current().pid());
+                    Files.move(written, handle, StandardCopyOption.ATOMIC_MOVE);
+                    // Ends on its own if nothing stops it.
+                    server.setSoTimeout(120_000);
+                    while (true) {
+                        try (Socket s = server.accept(); Writer w = new OutputStreamWriter(s.getOutputStream())) {
+                            w.write(Greeter.greet());
+                        }
+                    }
+                }
+            }
+        }
+        """,
+    )
+
+    /** Asks the server the build started for its greeting: the test JVM never loads Greeter. */
+    private fun serverTest(tag: String? = null) = source(
+        "src/test/java/dev/sample/A1ServerTest.java",
+        """
+        package dev.sample;
+        import java.net.InetAddress;
+        import java.net.Socket;
+        import java.nio.file.Files;
+        import java.nio.file.Paths;
+        import org.junit.jupiter.api.Tag;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertEquals;
+        ${tag?.let { "@Tag(\"$it\")" }.orEmpty()}
+        class A1ServerTest {
+            @Test void greets() throws Exception {
+                String handle = Files.readString(Paths.get(System.getProperty("greeter.handle")));
+                int port = Integer.parseInt(handle.split(" ")[0]);
+                try (Socket s = new Socket(InetAddress.getLoopbackAddress(), port)) {
+                    assertEquals("hello", new String(s.getInputStream().readAllBytes()));
+                }
+            }
+        }
+        """,
+    )
+
+    /**
+     * A JVM the build starts from the main classpath before `test` and stops after it: a server, or
+     * a container made from the build's image, which the test JVM only talks to over a socket.
+     */
+    private fun serverBuild(declaration: String = "") = minimalBuild.replace(
+        "tasks.test { useJUnitPlatform() }",
+        """
+        abstract class StartGreeter : DefaultTask() {
+            @get:Classpath abstract val classpath: ConfigurableFileCollection
+            @get:Internal abstract val handle: RegularFileProperty
+            @TaskAction fun start() {
+                val file = handle.get().asFile
+                file.delete()
+                file.parentFile.mkdirs()
+                val java = ProcessHandle.current().info().command().get()
+                ProcessBuilder(java, "-cp", classpath.asPath, "dev.sample.GreeterServer", file.absolutePath)
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start()
+                val deadline = System.currentTimeMillis() + 30_000
+                while (!file.exists()) {
+                    check(System.currentTimeMillis() < deadline) { "the server did not start" }
+                    Thread.sleep(50)
+                }
+            }
+        }
+        abstract class StopGreeter : DefaultTask() {
+            @get:Internal abstract val handle: RegularFileProperty
+            @TaskAction fun stop() {
+                val file = handle.get().asFile
+                if (!file.exists()) return
+                ProcessHandle.of(file.readText().trim().split(" ")[1].toLong()).ifPresent { it.destroy() }
+                file.delete()
+            }
+        }
+        val greeterHandle = layout.buildDirectory.file("greeter/handle")
+        val stopGreeter = tasks.register<StopGreeter>("stopGreeter") { handle.set(greeterHandle) }
+        val startGreeter = tasks.register<StartGreeter>("startGreeter") {
+            classpath.from(sourceSets.main.get().runtimeClasspath)
+            handle.set(greeterHandle)
+        }
+        tasks.test {
+            useJUnitPlatform()
+            dependsOn(startGreeter)
+            finalizedBy(stopGreeter)
+            systemProperty("greeter.handle", greeterHandle.get().asFile.absolutePath)
+        }
+        stopGreeter { mustRunAfter(tasks.test) }
+        $declaration
+        """.trimIndent(),
+    )
+
+    private val serverSuite = listOf(greeter, greeterServer, other, first, codec, codecTest, classOrderByName)
+
+    private fun changeGreeter(dir: File) {
+        val file = File(dir, greeter.first)
+        file.writeText(file.readText().replace("\"hello\"", "\"hello!\""))
+    }
+
+    // Track: code run outside the test JVM. Boundary: a JVM the build starts before `test` runs the
+    // project's classes where no agent sees them, and a socket says nothing about which classes the
+    // other side runs. Greeter is loaded by no test JVM, so its change selects nothing: the test
+    // that drives the server is skipped. A limit, closed by the declarations below.
+    @Test
+    fun `a server the build starts before the test task runs a changed class no test JVM sees`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1ServerTest", Aim.Row("DECLARES_CHANGED_PATH"),
+            serverSuite + serverTest(), buildScript = serverBuild(),
+        ) { changeGreeter(it) }
+
+        assertOutcome(Outcome.GAP, result)
+    }
+
+    @Test
+    fun `a depends-on tag over the main sources selects the test that drives the server`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1ServerTest", Aim.Row("DECLARES_CHANGED_PATH"),
+            serverSuite + serverTest(tag = "yoriwake-depends-on:src/main/**"), buildScript = serverBuild(),
+        ) { changeGreeter(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    @Test
+    fun `dependsOn over the main sources runs the task that drives the server in full`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1ServerTest", Aim.Forced("declared-path-changed"),
+            serverSuite + serverTest(), buildScript = serverBuild("yoriwake { dependsOn(\"test\", \"src/main/**\") }"),
+        ) { changeGreeter(it) }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
 }
