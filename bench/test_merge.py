@@ -10,6 +10,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 
@@ -537,6 +538,41 @@ def case_a_project_still_missing_keeps_the_earlier_reason_unless_this_run_gives_
     return failures
 
 
+def case_a_completion_redoes_a_merged_project_whose_arm_measured_nothing_as_a_whole():
+    """Every file and entry of a redone project comes from the completion; one whose arms all
+    measured stays refused; one that fails again keeps the earlier merge and its entries."""
+    failures = 0
+    for arm_entry, status in (("isolated", "not-measured"), ("budget", "by-design")):
+        with tempfile.TemporaryDirectory() as root:
+            previous = _earlier(root, {"okio": MISS, "demo": MISS}, {})
+            path = os.path.join(previous, "merged", "sweep.json")
+            with open(path, encoding="utf-8") as handle:
+                earlier = json.load(handle)
+            entry = merge._entry("okio", arm_entry, "2/3", status, "slice-failed", "stalled")
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump({**earlier, "not_measured": [entry]}, handle)
+            _project(os.path.join(root, "art"), "okio", MISS, plugin_commit="p2")
+            code, summary = _completion(root, ["okio"])
+            if status == "by-design":
+                if code == 0 or "already merged okio" not in summary:
+                    failures += fail(f"a merged project skipped by design only was re-run: {summary}")
+                continue
+            if code != 0 or summary["projects"] != ["demo", "okio"] or summary["not_measured"]:
+                failures += fail(f"a redone project: {code}, {summary}")
+                continue
+            with open(os.path.join(root, "out", "okio.json"), encoding="utf-8") as handle:
+                if json.load(handle).get("plugin_commit") != "p2":
+                    failures += fail("the redone project's file is the earlier run's")
+            # Failed again: the earlier merge and what it did not measure stand.
+            shutil.rmtree(os.path.join(root, "art", "okio"))
+            code, summary = _completion(root, ["okio"], ["okio=its record job failed"])
+            if code != 0 or summary["projects"] != ["demo", "okio"] or summary["missing"] \
+                    or _unmeasured(summary) != [("okio", "isolated", "2/3", "not-measured",
+                                                 "slice-failed", "stalled")]:
+                failures += fail(f"a redone project that failed again: {code}, {summary}")
+    return failures
+
+
 def case_a_completion_that_is_not_the_same_measurement_or_not_a_completion_is_refused():
     failures = 0
     for what, art, planned, arm, needle in (
@@ -666,6 +702,32 @@ def case_a_maven_project_s_arms_are_skipped_by_design_and_a_complete_sweep_names
               ("demo-maven", "budget", None, "by-design", "maven",
                "demo-maven is a Maven project, which has no isolated-capture budget")]
     return 0 if got == wanted else fail(f"not measured: {got}")
+
+
+def case_an_empty_budget_pick_is_one_entry_by_design_and_a_slice_of_no_paired_rows_is_a_failure():
+    """The record job writes an empty pick once for the project, with its recording uploaded and no
+    budget slice; an isolated slice whose shared slice gave no ground truth is still a failure."""
+    with tempfile.TemporaryDirectory() as root:
+        art = os.path.join(root, "art")
+        _project(art, "okio", MISS)
+        _isolated(art, "okio", MISS)
+        _isolated(art, "okio", MISS, slices=(), arm="budget")
+        _outcome(art, "okio", "budget", "by-design", "empty-pick", "picked no test class")
+        argv = [art, "--planned", "okio", "--arm", "full", "--isolated", "--budget",
+                "--out", os.path.join(root, "out")]
+        code, summary = _merge(argv)
+        if code != 0 or _unmeasured(summary) != [
+                ("okio", "budget", None, "by-design", "empty-pick", "picked no test class")]:
+            return fail(f"an empty pick: {code}, {summary}")
+        os.remove(os.path.join(art, "okio", "isolated-shard-1-of-1.json"))
+        _outcome(art, "okio", "isolated-1-of-1", "not-measured", "no-paired-rows",
+                 "no paired rows: the paired results hold 1 row(s), 1 stalled")
+        code, summary = _merge(argv)
+        statuses = [(e[1], e[3], e[4]) for e in _unmeasured(summary)] if code == 0 else summary
+        if statuses != [("isolated", "not-measured", "no-paired-rows"),
+                        ("budget", "by-design", "empty-pick")]:
+            return fail(f"a slice of no paired rows: {statuses}")
+    return 0
 
 
 def case_the_replay_arm_names_projects_without_a_file_and_those_not_replayed_for_a_fault():
@@ -821,6 +883,12 @@ def case_a_test_failing_on_three_files_and_passing_once_in_the_selected_arm_is_u
         _induced(i, "T::x") for i in (1, 2)]
     if merge.unstable(unmeasured) != ["T::x"] or merge.unstable(unmeasured[1:]):
         failures += fail("a row with no `ran_but_passed` counted as a pass or not as a file")
+    # A revert or commit replay is a change of its own: three of them are three changes, not one.
+    for kind in ("revert", "commit"):
+        commits = [_induced(i, "T::x", target=f"{kind}::{sha}", ran_but_passed=["T::x"])
+                   for i, sha in enumerate(("a1b2c3", "d4e5f6", "0718aa"))]
+        if merge.unstable(commits) != ["T::x"]:
+            failures += fail(f"three {kind} rows count as one change: {merge.unstable(commits)}")
     return failures
 
 

@@ -3645,7 +3645,18 @@ def case_a_failed_shard_uploads_its_compile_gate_probe_log():
     step = next((s for s in _steps(jobs.get("shard", "")) if "name: failed-shard-" in s), "")
     if "if: failure()" not in step or "classes-task.log" not in step:
         return fail("sweep-project.yml's shard job does not upload classes-task.log when it fails")
-    return 0
+    problems = 0
+    # A named shape set's scratch is a sibling folder `<project>.<set>`, which `<project>/**` misses.
+    if "project }}.*/**/classes-task.log" not in step:
+        problems += fail("the failed shard's upload misses a named shape set's scratch folder")
+    # The record job's own probe log comes with its state: gone before the slice's first run.py.
+    script = _sweep_step(jobs.get("shard", ""), "\n      - name: measure this slice")
+    extract = script.find('tar -xzf "$RUNNER_TEMP/record/$NAME/state.tar.gz"')
+    removal = script.find("-name classes-task.log -delete")
+    first_run = script.find("python3 bench/run.py")
+    if not -1 < extract < removal < first_run:
+        problems += fail("a failed shard can upload the record job's classes-task.log as its own")
+    return problems
 
 
 def case_the_publish_jobs_restore_the_cache_of_the_job_that_publishes_on_main():
@@ -5060,7 +5071,7 @@ if code == 0:
     os.makedirs(logs, exist_ok=True)
     if "--capture-only" in sys.argv:
         os.makedirs(os.path.join("bench", "results"), exist_ok=True)
-        open(os.path.join("bench", "results", name + arm + ".json"), "w").close()
+        json.dump({"capture_picked_classes": 1}, open(os.path.join("bench", "results", name + arm + ".json"), "w"))
         os.makedirs(os.path.join("bench", "checkouts", name, ".gradle", "yoriwake"), exist_ok=True)
     else:
         open(os.path.join(logs, "shard-1-of-2.json"), "w").close()
@@ -5155,7 +5166,7 @@ def _isolated_steps_keep_inside_their_job(project):
     for env, seconds in (({"ISOLATED": "paired"}, 7800), ({"ISOLATED": "off"}, 9600),
                          ({"ISOLATED": "paired", "STUB_SKIP": "too many classes"}, 9600)):
         code, asked, wrote, _ = _isolated_step(project, budget, 0, capture_seconds=3000, **env)
-        if code or wrote != "recorded=true\n" or not asked \
+        if code or wrote != "picked=true\nrecorded=true\n" or not asked \
                 or not seconds - 30 <= int(asked[1]) <= seconds:
             problems += fail(f"the budget recording under {env}: exit {code}, outputs {wrote!r}, "
                              f"given {asked and asked[:2]}, not {seconds} s")
@@ -6034,6 +6045,139 @@ def arm_outcome_problems(text):
     return problems
 
 
+def _arm_outcomes(folder):
+    found = {}
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        with open(os.path.join(folder, name), encoding="utf-8") as handle:
+            data = json.load(handle)
+        found[name[:-len(".json")]] = (data.get("status"), data.get("cause"), data.get("cause_detail"))
+    return found
+
+
+def case_a_failed_record_names_each_arm_it_leaves_unmeasured():
+    """Run as the record job's failure step runs: each planned arm without an outcome gets one,
+    the Maven and skipped arms by design, the rest with the record log's last line."""
+    with open(os.path.join(WORKFLOWS, "sweep-project.yml"), encoding="utf-8") as handle:
+        script = _sweep_step(handle.read(), "\n      - name: name the arms a failed record leaves unmeasured")
+    problems = 0
+    with tempfile.TemporaryDirectory() as root:
+        def run(toml, written=None, **env):
+            temp = os.path.join(root, "temp-" + str(len(os.listdir(root))))
+            arms = os.path.join(temp, "arms", "p")
+            os.makedirs(arms)
+            with open(os.path.join(temp, "record.log"), "w", encoding="utf-8") as handle:
+                handle.write("capturing p\nREFUSING: Central said 429\n")
+            path = os.path.join(temp, "p.toml")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(toml)
+            for arm, outcome in (written or {}).items():
+                with open(os.path.join(arms, f"{arm}.json"), "w", encoding="utf-8") as handle:
+                    json.dump(outcome, handle)
+            settings = {"ISOLATED": "paired", "BUDGET": "paired", "REPLAY_ONLY": "false", "COMMITS": "8", **env}
+            code = _run_step(script, cwd=temp, RUNNER_TEMP=temp, NAME="p", ARGS=json.dumps([path]), **settings)
+            return code, _arm_outcomes(arms)
+        failed = ("not-measured", "record-failed", "REFUSING: Central said 429")
+        code, got = run('name = "p"\n')
+        if code or got != {"shared": failed, "isolated": failed, "budget": failed, "replay": failed}:
+            problems += fail(f"a Gradle project's failed record: {code} {got}")
+        maven = "a Maven project, which has no isolated capture"
+        code, got = run('name = "p"\nbuild = "maven"\n')
+        if code or got != {"shared": failed, "isolated": ("by-design", "maven", maven),
+                           "budget": ("by-design", "maven", maven), "replay": failed}:
+            problems += fail(f"a Maven project's failed record: {code} {got}")
+        code, got = run('name = "p"\nisolated_capture_skipped = "its tests share a server"\n', COMMITS="0")
+        if code or got != {"shared": failed, "isolated": ("by-design", "skipped", "its tests share a server"),
+                           "budget": failed}:
+            problems += fail(f"a project that skips the isolated arm: {code} {got}")
+        ran = {"status": "ran", "cause": None, "cause_detail": None}
+        code, got = run('name = "p"\n', written={"budget": ran}, BUDGET="paired", ISOLATED="off", COMMITS="0")
+        if code or got != {"shared": failed, "budget": ("ran", None, None)}:
+            problems += fail(f"an arm already written was not left alone: {code} {got}")
+    return problems
+
+
+def case_a_budget_slice_says_an_empty_pick_by_design_and_names_a_slice_of_no_paired_rows():
+    """Run as the shard job's budget pass runs, over a run.py that exits as the case says."""
+    with open(os.path.join(WORKFLOWS, "sweep-project.yml"), encoding="utf-8") as handle:
+        text = handle.read()
+    problems = 0
+    for step, prefix in (("measure this slice against the budget map", "budget"),
+                         ("measure this slice against the isolated map", "isolated")):
+        # The runner's coreutils `timeout`, which macOS lacks: the run alone, its status kept.
+        script = "timeout(){ shift 2; \"$@\"; }\n" + _sweep_step(text, f"\n      - name: {step}")
+        for code, last, wanted in (
+                (3, "REFUSING: the budget map picked no test class to isolate",
+                 (0, ("by-design", "empty-pick", "REFUSING: the budget map picked no test class to isolate"))),
+                (1, "no paired rows: the paired results hold 1 row(s), 1 stalled",
+                 (1, ("not-measured", "no-paired-rows", "no paired rows: the paired results hold 1 row(s), 1 stalled"))),
+                (1, "Traceback: boom", (1, ("not-measured", "recording-failed", "exit 1: Traceback: boom")))):
+            if prefix == "isolated" and code == 3:
+                wanted = (3, ("not-measured", "recording-failed", f"exit 3: {last}"))
+            with tempfile.TemporaryDirectory() as temp:
+                bench = os.path.join(temp, "bench")
+                os.makedirs(os.path.join(bench, "logs", "p"))
+                with open(os.path.join(bench, "machine_sampler.sh"), "w", encoding="utf-8") as handle:
+                    handle.write("#!/bin/sh\n")
+                os.chmod(os.path.join(bench, "machine_sampler.sh"), 0o755)
+                with open(os.path.join(bench, "run.py"), "w", encoding="utf-8") as handle:
+                    handle.write(f"import sys\nprint('measuring')\nprint({last!r})\nsys.exit({code})\n")
+                state = os.path.join(temp, prefix, "p")
+                os.makedirs(state)
+                subprocess.run(["tar", "-czf", os.path.join(state, "state.tar.gz"), "-C", bench, "logs"], check=True)
+                with open(os.path.join(temp, "slice-start"), "w", encoding="utf-8") as handle:
+                    handle.write(str(int(time.time())))
+                status = _run_step(script, cwd=temp, RUNNER_TEMP=temp, NAME="p", ARGS=json.dumps(["p.toml"]),
+                                   CHECKOUT="checkouts/p", SHARD="2/3", SLICE="shard-2-of-3.json")
+                got = (status, _arm_outcomes(os.path.join(temp, "arms", "p")).get(f"{prefix}-2-of-3"))
+                if got != wanted:
+                    problems += fail(f"{prefix} slice, run.py exit {code} ({last}): {got}, not {wanted}")
+    return problems
+
+
+def case_a_budget_recording_that_picked_nothing_is_skipped_by_design_once():
+    """Run as the record job's budget step runs: an empty last pick, read from the results or
+    refused with exit 3, is by design and gives the slices no budget map; a pick of a class ran."""
+    with open(os.path.join(WORKFLOWS, "sweep-project.yml"), encoding="utf-8") as handle:
+        text = handle.read()
+    script = "timeout(){ shift 2; \"$@\"; }\n" + _sweep_step(text, "\n      - name: record the budget map")
+    if "steps.budget.outputs.picked == 'true'" not in (_job_block(text, "record") or "").split("steps:")[0]:
+        return fail("the record job hands its slices a budget map whatever its pick")
+    problems = 0
+    for code, picked, recordings, wanted_outcome, wanted_output in (
+            (0, 0, "4", ("by-design", "empty-pick"), "recorded=true\n"),
+            (0, 2, "4", ("ran", ""), "picked=true\nrecorded=true\n"),
+            (3, 0, "1", ("by-design", "empty-pick"), "")):
+        with tempfile.TemporaryDirectory() as temp:
+            bench = os.path.join(temp, "bench")
+            for folder in ("results", "logs/p.budget", "checkouts/p/.gradle/yoriwake"):
+                os.makedirs(os.path.join(bench, folder))
+            with open(os.path.join(bench, "results", "p.json"), "w", encoding="utf-8") as handle:
+                json.dump({"capture_seconds": 60}, handle)
+            with open(os.path.join(bench, "machine_sampler.sh"), "w", encoding="utf-8") as handle:
+                handle.write("#!/bin/sh\n")
+            os.chmod(os.path.join(bench, "machine_sampler.sh"), 0o755)
+            with open(os.path.join(bench, "run.py"), "w", encoding="utf-8") as handle:
+                handle.write("import json, sys\n"
+                             f"json.dump({{'capture_picked_classes': {picked}}}, open('bench/results/p.budget.json', 'w'))\n"
+                             f"print('REFUSING: the budget recording picked no test class')\nsys.exit({code})\n")
+            with open(os.path.join(temp, "p.toml"), "w", encoding="utf-8") as handle:
+                handle.write('name = "p"\n')
+            with open(os.path.join(temp, "record-start"), "w", encoding="utf-8") as handle:
+                handle.write(str(int(time.time())))
+            output = os.path.join(temp, "output")
+            open(output, "w").close()
+            status = _run_step(script, cwd=temp, RUNNER_TEMP=temp, GITHUB_OUTPUT=output, NAME="p",
+                               ARGS=json.dumps(["p.toml"]), CHECKOUT="checkouts/p", ISOLATED="off",
+                               RECORDINGS=recordings)
+            outcome = _arm_outcomes(os.path.join(temp, "arms", "p")).get("budget")
+            with open(output, encoding="utf-8") as handle:
+                written = handle.read()
+            if status or (outcome or ())[:2] != wanted_outcome or written != wanted_output:
+                problems += fail(f"run.py exit {code}, {picked} picked over {recordings} recording(s): "
+                                 f"{status} {outcome} {written!r}")
+    return problems
+
+
 def case_every_arm_of_a_sweep_project_says_how_it_ended():
     with open(os.path.join(WORKFLOWS, "sweep-project.yml"), encoding="utf-8") as handle:
         text = handle.read()
@@ -6593,6 +6737,9 @@ CASES = (
     case_a_record_job_leaves_no_untracked_file_in_the_checkout_its_isolated_recording_builds,
     case_an_isolated_recording_that_fails_is_not_reported_as_one_out_of_time,
     case_every_arm_of_a_sweep_project_says_how_it_ended,
+    case_a_failed_record_names_each_arm_it_leaves_unmeasured,
+    case_a_budget_recording_that_picked_nothing_is_skipped_by_design_once,
+    case_a_budget_slice_says_an_empty_pick_by_design_and_names_a_slice_of_no_paired_rows,
     case_the_last_published_sweep_s_rows_reach_the_record_jobs_and_no_sweep_is_no_rows,
     case_a_completion_that_cannot_complete_is_refused_before_it_measures,
     case_a_change_to_the_maven_plugin_alone_sweeps_the_maven_projects,

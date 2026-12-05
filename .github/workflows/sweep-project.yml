@@ -74,7 +74,9 @@ jobs:
       shards: ${{ steps.record.outputs.shards }}
       of: ${{ steps.record.outputs.of }}
       isolated: ${{ steps.isolated-upload.outcome == 'success' }}
-      budget: ${{ steps.budget-upload.outcome == 'success' }}
+      # A budget map the slices measure: uploaded, and its last pick names a class. One that picked
+      # none is uploaded for the merge and says so in its outcome; its slices skip that pass.
+      budget: ${{ steps.budget-upload.outcome == 'success' && steps.budget.outputs.picked == 'true' }}
       deps: ${{ steps.deps-upload.outcome == 'success' && steps.deps.outputs.name || '' }}
       jdk11: ${{ steps.jdks.outputs.jdk11 }}
       jdk17: ${{ steps.jdks.outputs.jdk17 }}
@@ -259,7 +261,9 @@ jobs:
       # The map recorded again within a 2x isolated-capture budget, for the slices' third pass. Over
       # the shared map, which the plugin picks the classes to isolate from, so before the isolated
       # recording discards it; on this runner, so its seconds compare with the shared recording's.
-      # A pick of no class would record shared, and run.py refuses it. The same limits as below.
+      # A pick of no class would record shared: with one recording run.py refuses it (exit 3), with
+      # several the last pick is read from its results. Either way the arm is skipped by design,
+      # once for the project; its slices measure no budget pass. The same limits as below.
       # With budget_recordings above 1 it records that many in a row, each pick kept in the
       # recording's `capture_picks`, under replay_only too: the pick's stability, with no row.
       - name: record the budget map
@@ -318,12 +322,24 @@ jobs:
             echo "::warning::$NAME: the budget recording did not finish in $((left / 60)) minutes; its slices measure no budget arm"
             outcome budget not-measured out-of-time "did not finish in $((left / 60)) minutes"
             exit 0
+          elif [ "$code" = 3 ]; then
+            echo "$NAME: the budget recording picked no test class; its slices measure no budget arm"
+            outcome budget by-design empty-pick "$(tail -n 1 "$RUNNER_TEMP/budget.log" | cut -c 1-300)"
+            exit 0
           elif [ "$code" != 0 ]; then
             echo "::warning::$NAME: the budget recording failed (exit $code); its slices measure no budget arm"
             outcome budget not-measured recording-failed "exit $code: $(tail -n 1 "$RUNNER_TEMP/budget.log" | cut -c 1-300)"
             exit 1
           fi
-          outcome budget ran
+          # Kept either way: the budget-recordings draft reads each project's picks.
+          picked=$(jq -r '.capture_picked_classes // 0' "bench/results/$NAME.budget.json")
+          if [ "$picked" = 0 ]; then
+            echo "$NAME: the last of ${RECORDINGS:-1} budget recordings picked no test class; its slices measure no budget arm"
+            outcome budget by-design empty-pick "the last of ${RECORDINGS:-1} budget recordings picked no test class to isolate; its arm would be the shared one"
+          else
+            outcome budget ran
+            echo "picked=true" >> "$GITHUB_OUTPUT"
+          fi
           mkdir -p "$RUNNER_TEMP/budget/$NAME"
           cp "bench/results/$NAME.budget.json" "$RUNNER_TEMP/budget/$NAME/recording.json"
           tar -czf "$RUNNER_TEMP/budget/$NAME/state.tar.gz" -C bench "logs/$NAME.budget" \
@@ -600,6 +616,9 @@ jobs:
           bench/machine_sampler.sh & sampler=$!
           trap 'kill "$sampler" 2>/dev/null || true' EXIT
           tar -xzf "$RUNNER_TEMP/record/$NAME/state.tar.gz" -C bench
+          # The record's own probe log: a slice that fails before its own probe uploads nothing,
+          # not the record's as its own.
+          find "bench/logs/$NAME" bench/logs/"$NAME".* -name classes-task.log -delete 2>/dev/null || true
           mapfile -t args < <(jq -r '.[] | select(. != "--recapture")' <<< "$ARGS")
           # Its last line is the cause of the slice's arms if it fails, named below.
           python3 bench/run.py "${args[@]}" --accepted "bench/logs/$NAME/accepted.json" \
@@ -616,14 +635,17 @@ jobs:
             bench/logs/${{ fromJSON(inputs.project).project }}/**/*.stall-*.log
             bench/logs/${{ fromJSON(inputs.project).project }}/**/*.network-*.log
       # The compile gate's probe refuses a guest with its reason in classes-task.log; the upload
-      # above does not run once the step has failed.
+      # above does not run once the step has failed. A named shape set's scratch folder is
+      # `<project>.<set>`, beside the project's own.
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: failed-shard-${{ fromJSON(inputs.project).project }}-${{ matrix.shard }}-of-${{ needs.record.outputs.of }}
           retention-days: 3
           if-no-files-found: ignore
-          path: bench/logs/${{ fromJSON(inputs.project).project }}/**/classes-task.log
+          path: |
+            bench/logs/${{ fromJSON(inputs.project).project }}/**/classes-task.log
+            bench/logs/${{ fromJSON(inputs.project).project }}.*/**/classes-task.log
       # The same rows against the isolated map, their ground truth taken from the rows above. The
       # task has one map directory, so the shared map makes way for the isolated one: nothing after
       # this step reads it. A fault or a timeout here leaves the shared rows as they are, uploaded
@@ -669,7 +691,11 @@ jobs:
             outcome "$slice" not-measured out-of-time "did not finish in $((left / 60)) minutes"
             exit "$code"
           elif [ "$code" != 0 ]; then
-            outcome "$slice" not-measured recording-failed "exit $code: $(tail -n 1 "$RUNNER_TEMP/$slice.log" | cut -c 1-300)"
+            last=$(tail -n 1 "$RUNNER_TEMP/$slice.log" | cut -c 1-300)
+            cause=recording-failed detail="exit $code: $last"
+            # The shared slice gave these rows no ground truth: the cause is there, not here.
+            case $last in "no paired rows: "*) cause=no-paired-rows detail=$last ;; esac
+            outcome "$slice" not-measured "$cause" "$detail"
             exit "$code"
           fi
           # Only a pass that ended: one cut short leaves rows the merge would count as the slice's.
@@ -728,8 +754,15 @@ jobs:
           if [ "$code" = 124 ] || [ "$code" = 137 ]; then
             outcome "$slice" not-measured out-of-time "did not finish in $((left / 60)) minutes"
             exit "$code"
+          elif [ "$code" = 3 ]; then
+            # The record job reads an empty pick first; this is its backstop.
+            outcome "$slice" by-design empty-pick "$(tail -n 1 "$RUNNER_TEMP/$slice.log" | cut -c 1-300)"
+            exit 0
           elif [ "$code" != 0 ]; then
-            outcome "$slice" not-measured recording-failed "exit $code: $(tail -n 1 "$RUNNER_TEMP/$slice.log" | cut -c 1-300)"
+            last=$(tail -n 1 "$RUNNER_TEMP/$slice.log" | cut -c 1-300)
+            cause=recording-failed detail="exit $code: $last"
+            case $last in "no paired rows: "*) cause=no-paired-rows detail=$last ;; esac
+            outcome "$slice" not-measured "$cause" "$detail"
             exit "$code"
           fi
           mkdir -p "$RUNNER_TEMP/budget-slice/evidence"
