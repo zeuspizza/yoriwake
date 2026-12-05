@@ -2884,6 +2884,195 @@ def case_a_changelog_workflow_that_skips_or_stops_checking_is_reported():
     return problems
 
 
+FRAGMENT = "### Fixed\n\n- A recording build hashes ignored files once.\n  Map: left alone.\n"
+
+
+def case_a_fragment_in_the_changelogs_own_shape_passes():
+    problems = 0
+    for path, text in (("changelog.d/a-fix.md", FRAGMENT),
+                       ("changelog.d/two.md", "### Added\n\n- An option.\n\n### Fixed\n\n- A fix.\n- Another.\n"),
+                       ("changelog.d/README.md", "Anything: the directory's own note.\n")):
+        found = ci.fragment_problems(path, text)
+        if found:
+            problems += fail(f"a valid fragment {path} was refused: {found}")
+    return problems
+
+
+def case_a_fragment_that_would_not_join_as_written_fails():
+    """The join reads only `changelog.d/*.md` and only headings, entries and their continuations;
+    anything else would vanish from the release notes or land under the wrong heading."""
+    problems = 0
+    for path, text, expected in (
+            ("changelog.d/a.md", "- A fix with no section.\n", "under no ### section heading"),
+            ("changelog.d/a.md", "### Fixes\n\n- A fix.\n", "is not one of the sections"),
+            ("changelog.d/a.md", "### Known limitations\n\n- A limit.\n", "is not one of the sections"),
+            ("changelog.d/a.md", "## [0.9.0]\n\n### Fixed\n\n- A fix.\n", "neither a ### section heading"),
+            ("changelog.d/a.md", "### Fixed\n\nA fix as a paragraph.\n", "neither a ### section heading"),
+            ("changelog.d/a.md", "### Fixed\n\n  - indented before any entry\n", "neither a ### section heading"),
+            ("changelog.d/a.md", "### Fixed\n\n", "holds no entry"),
+            ("changelog.d/a.md", "### Added\n\n### Fixed\n\n- A fix.\n", "### Added holds no entry"),
+            ("changelog.d/a.md", "", "holds no entry"),
+            ("changelog.d/a.md", FRAGMENT.replace("\n", "\r\n"), "carriage return"),
+            ("changelog.d/a.md", None, "not UTF-8"),
+            ("changelog.d/a.txt", FRAGMENT, "directly in changelog.d/"),
+            ("changelog.d/nested/a.md", FRAGMENT, "directly in changelog.d/"),
+            ("changelog.d/.md", FRAGMENT, "directly in changelog.d/")):
+        found = ci.fragment_problems(path, text)
+        if not any(expected in problem for problem in found):
+            problems += fail(f"a fragment {path} of {text!r} should fail with {expected!r}, got {found}")
+    return problems
+
+
+def _fragment_check(files_before, files_after):
+    """`ci.py changelog`'s verdict on a change from one set of files to another, read through git."""
+    with tempfile.TemporaryDirectory() as root:
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e", *args], cwd=root,
+                           check=True, capture_output=True)
+
+        git("init", "-q")
+        for files, message in ((files_before, "base"), (files_after, "head")):
+            for path in list(files_before) + list(files_after):
+                if os.path.exists(os.path.join(root, path)):
+                    os.remove(os.path.join(root, path))
+            for path, text in files.items():
+                os.makedirs(os.path.dirname(os.path.join(root, path)) or root, exist_ok=True)
+                with open(os.path.join(root, path), "wb") as handle:
+                    handle.write(text)
+            git("add", "-A")
+            git("commit", "-q", "--allow-empty", "-m", message)
+        out = io.StringIO()
+        cwd = os.getcwd()
+        os.chdir(root)
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                code = ci.main(["changelog", "HEAD~1", "HEAD"])
+        finally:
+            os.chdir(cwd)
+    return code, out.getvalue()
+
+
+def case_the_changelog_check_reads_each_fragment_a_change_adds_or_edits():
+    good, bad = FRAGMENT.encode(), b"A fix with no section.\n"
+    changelog = {"CHANGELOG.md": CHANGELOG_BEFORE_ENTRY.encode()}
+    problems = 0
+    for before, after, passes, what in (
+            ({}, {"changelog.d/a.md": good}, True, "an added valid fragment"),
+            ({}, {"changelog.d/a.md": bad}, False, "an added invalid fragment"),
+            ({"changelog.d/a.md": good}, {"changelog.d/a.md": bad}, False, "a fragment edited invalid"),
+            ({"changelog.d/a.md": bad}, {}, True, "a deleted fragment, as the release commit deletes them"),
+            ({"changelog.d/a.md": bad}, {"changelog.d/a.md": bad, "README.md": b"x\n"}, True,
+             "an invalid fragment the change leaves alone"),
+            ({}, {"changelog.d/a.md": b"### Fixed\n\n- \xff\n"}, False, "a fragment that is not UTF-8"),
+            ({}, {"changelog.d/a.yml": good}, False, "a file in changelog.d/ the join would never read")):
+        code, out = _fragment_check({**changelog, **before}, {**changelog, **after})
+        if (code == 0) != passes:
+            problems += fail(f"the changelog check {'refused' if passes else 'passed'} {what}: {out!r}")
+    return problems
+
+
+HAND_APPENDED = CHANGELOG_BEFORE_ENTRY.replace(
+    "### Changed\n\n- A changed default. Map: left alone.\n\n",
+    "### Changed\n\n- A changed default. Map: left alone.\n- A second change.\n\n"
+    "### Fixed\n\n- A recording build hashes ignored files once.\n  Map: left alone.\n- Another fix.\n\n")
+
+
+def case_fragments_join_as_if_each_pull_request_had_added_its_lines_by_hand():
+    """Release step 7 joins the fragments; the section it writes is today's format, so the release
+    notes read as before."""
+    problems = 0
+    joined = ci.join_fragments(CHANGELOG_BEFORE_ENTRY, [
+        FRAGMENT, "### Changed\n\n- A second change.\n", "### Fixed\n\n- Another fix.\n"])
+    if joined != HAND_APPENDED:
+        problems += fail(f"the joined changelog differs from the hand-appended one:\n{joined}")
+    empty = CHANGELOG_BEFORE_ENTRY.replace(
+        "### Added\n\n- A new option. Map: left alone.\n\n### Changed\n\n- A changed default. Map: left alone.\n\n", "")
+    joined = ci.join_fragments(empty, ["### Security\n\n- S.\n", "### Added\n\n- A.\n\n### Fixed\n\n- F.\n"])
+    expected = empty.replace("## [Unreleased]\n\n",
+                             "## [Unreleased]\n\n### Added\n\n- A.\n\n### Fixed\n\n- F.\n\n### Security\n\n- S.\n\n")
+    if joined != expected:
+        problems += fail(f"sections created in an empty Unreleased are out of Keep a Changelog's order:\n{joined}")
+    if ci.join_fragments(CHANGELOG_BEFORE_ENTRY, []) != CHANGELOG_BEFORE_ENTRY:
+        problems += fail("joining no fragment changed the changelog")
+    try:
+        ci.join_fragments(CHANGELOG_BEFORE_ENTRY.replace("## [Unreleased]", "## [0.3.0]"), [FRAGMENT])
+        problems += fail("a changelog without an Unreleased section was joined into")
+    except ValueError:
+        pass
+    return problems
+
+
+def case_the_join_deletes_the_fragments_it_joined_and_refuses_an_invalid_one():
+    problems = 0
+    with tempfile.TemporaryDirectory() as root:
+        os.makedirs(os.path.join(root, "changelog.d"))
+
+        def write(path, text):
+            with open(os.path.join(root, path), "w", encoding="utf-8", newline="") as handle:
+                handle.write(text)
+
+        write("CHANGELOG.md", CHANGELOG_BEFORE_ENTRY)
+        write("changelog.d/README.md", "How to write a fragment.\n")
+        write("changelog.d/b.md", "### Fixed\n\n- Another fix.\n")
+        write("changelog.d/a.md", FRAGMENT)
+        write("changelog.d/c.md", "### Changed\n\n- A second change.\n")
+        write("changelog.d/z.md", "A line with no section.\n")
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            refused = ci.changelog_join(root)
+        with open(os.path.join(root, "CHANGELOG.md"), encoding="utf-8", newline="") as handle:
+            untouched = handle.read() == CHANGELOG_BEFORE_ENTRY
+        if refused == 0 or not untouched or len(os.listdir(os.path.join(root, "changelog.d"))) != 5:
+            problems += fail("an invalid fragment did not stop the join before it changed anything")
+        os.remove(os.path.join(root, "changelog.d", "z.md"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = ci.changelog_join(root)
+        with open(os.path.join(root, "CHANGELOG.md"), encoding="utf-8", newline="") as handle:
+            joined = handle.read()
+        left = sorted(os.listdir(os.path.join(root, "changelog.d")))
+    if code != 0 or joined != HAND_APPENDED:
+        problems += fail(f"the join in file-name order did not write the hand-appended changelog:\n{joined}")
+    if left != ["README.md"]:
+        problems += fail(f"the join left fragments behind or took the README: {left}")
+    return problems
+
+
+def case_two_pull_requests_adding_fragments_merge_without_conflict():
+    """Why fragments exist: two lines appended under Unreleased by two open pull requests conflict;
+    two fragment files do not."""
+    with tempfile.TemporaryDirectory() as root:
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e", *args], cwd=root,
+                                  capture_output=True, text=True)
+
+        def commit(branch, path, text):
+            git("checkout", "-q", "-b", branch, "main")
+            os.makedirs(os.path.join(root, "changelog.d"), exist_ok=True)
+            with open(os.path.join(root, path), "w", encoding="utf-8") as handle:
+                handle.write(text)
+            git("add", "-A")
+            git("commit", "-q", "-m", branch)
+
+        git("init", "-q", "-b", "main")
+        with open(os.path.join(root, "CHANGELOG.md"), "w", encoding="utf-8") as handle:
+            handle.write(CHANGELOG_BEFORE_ENTRY)
+        git("add", "-A")
+        git("commit", "-q", "-m", "base")
+        commit("one", "changelog.d/one.md", "### Fixed\n\n- One.\n")
+        commit("two", "changelog.d/two.md", "### Fixed\n\n- Two.\n")
+        lines = CHANGELOG_BEFORE_ENTRY.split("\n")
+        for branch, line in (("old-a", "- Old A."), ("old-b", "- Old B.")):
+            git("checkout", "-q", "-b", branch, "main")
+            at = lines.index("- A changed default. Map: left alone.") + 1
+            with open(os.path.join(root, "CHANGELOG.md"), "w", encoding="utf-8") as handle:
+                handle.write("\n".join(lines[:at] + [line] + lines[at:]))
+            git("commit", "-q", "-am", branch)
+        fragments = git("merge-tree", "--write-tree", "one", "two").returncode
+        appended = git("merge-tree", "--write-tree", "old-a", "old-b").returncode
+    if appended == 0:
+        return fail("two lines appended at the same place merged cleanly: the fixture no longer shows the conflict")
+    return 0 if fragments == 0 else fail("two pull requests each adding a fragment conflict")
+
+
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 
 
@@ -4198,6 +4387,29 @@ def case_the_changelog_check_finds_exactly_the_section_it_is_given():
             if (_run_step(script, cwd=tmp, SECTION=section) == 0) != found:
                 problems += fail(f"the CHANGELOG check {'missed' if found else 'found'} {section!r}")
     return problems
+
+def case_a_tag_refuses_a_fragment_left_unjoined():
+    """A fragment still in changelog.d/ at the tag is an entry the release notes leave out."""
+    with open(RELEASE, encoding="utf-8") as handle:
+        script = verify_step(handle.read(), "the CHANGELOG has this version's section")
+    if script is None:
+        return fail("release.yml: `verify` has no step checking the CHANGELOG section")
+    problems = 0
+    for event, fragments, passes in (("push", [], True), ("push", ["README.md"], True), ("push", ["a.md"], False),
+                                     ("workflow_dispatch", ["a.md"], True)):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "CHANGELOG.md"), "w", encoding="utf-8") as handle:
+                handle.write("# Changelog\n\n## [Unreleased]\n\n## [9.8.7] - 1999-01-01\n")
+            if fragments:
+                os.makedirs(os.path.join(tmp, "changelog.d"))
+            for name in fragments:
+                with open(os.path.join(tmp, "changelog.d", name), "w", encoding="utf-8") as handle:
+                    handle.write("### Fixed\n\n- A fix.\n")
+            if (_run_step(script, cwd=tmp, SECTION="## [9.8.7]", GITHUB_EVENT_NAME=event) == 0) != passes:
+                problems += fail(f"a {event} with changelog.d/ holding {fragments} was "
+                                 f"{'refused' if passes else 'let through'}")
+    return problems
+
 
 
 def _stub(directory, name, body):
@@ -6188,6 +6400,12 @@ CASES = (
     case_a_changelog_git_cannot_read_fails_the_check,
     case_the_changelog_check_runs_on_every_pull_request_and_push_to_main,
     case_a_changelog_workflow_that_skips_or_stops_checking_is_reported,
+    case_a_fragment_in_the_changelogs_own_shape_passes,
+    case_a_fragment_that_would_not_join_as_written_fails,
+    case_the_changelog_check_reads_each_fragment_a_change_adds_or_edits,
+    case_fragments_join_as_if_each_pull_request_had_added_its_lines_by_hand,
+    case_the_join_deletes_the_fragments_it_joined_and_refuses_an_invalid_one,
+    case_two_pull_requests_adding_fragments_merge_without_conflict,
     case_only_a_docs_change_skips_the_checks,
     case_a_change_to_product_sources_is_known_as_one,
     case_every_pull_request_workflow_cancels_its_superseded_run,
@@ -6273,6 +6491,7 @@ CASES = (
     case_a_tag_releases_its_version_and_a_dispatch_rehearses,
     case_a_rehearsal_runs_only_on_a_release_lines_candidate,
     case_the_changelog_check_finds_exactly_the_section_it_is_given,
+    case_a_tag_refuses_a_fragment_left_unjoined,
     case_security_names_the_release_key,
     case_a_tag_skips_its_tests_only_when_a_green_run_of_its_commit_attested_every_file,
     case_a_release_collects_only_its_own_versions_files,

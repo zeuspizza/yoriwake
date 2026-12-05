@@ -92,11 +92,20 @@ jobs:
           cache-read-only: true
           add-job-summary: on-failure
       # Before anything is attested or published: the release notes are this section, and the last
-      # job would otherwise find it missing only after the Portal has the version.
+      # job would otherwise find it missing only after the Portal has the version. A tag also finds
+      # every changelog fragment joined into it (RELEASING.md, step 7): one left in changelog.d/ is an
+      # entry the notes leave out. A rehearsal runs before the join, so it does not ask.
       - name: the CHANGELOG has this version's section
         run: |
           awk -v s="$SECTION" 'index($0, s) == 1 {found = 1} END {exit !found}' CHANGELOG.md ||
             { echo "CHANGELOG.md has no section $SECTION"; exit 1; }
+          if [ "${GITHUB_EVENT_NAME:-}" = push ]; then
+            left=$(find changelog.d -maxdepth 1 -type f -name '*.md' ! -name README.md 2>/dev/null | sort)
+            [ -z "$left" ] || {
+              echo "changelog.d/ still holds fragments; join them (python3 .github/ci.py changelog-join): $left"
+              exit 1
+            }
+          fi
       # A tag first rebuilds, at the rehearsal's version, every file a rehearsal lists. The build is
       # reproducible, so these files equal a rehearsal's of this commit byte for byte when its tests
       # ran on this same code. They stay outside `release/`.

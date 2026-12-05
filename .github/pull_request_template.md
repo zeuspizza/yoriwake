@@ -4,8 +4,8 @@
 
 ## Existing maps
 
-<!-- Left alone, repaired on the next build, or discarded, and your line in CHANGELOG.md under
-     "## [Unreleased]". See https://github.com/zeuspizza/yoriwake/blob/main/CONTRIBUTING.md#pull-requests -->
+<!-- Left alone, repaired on the next build, or discarded, and your entry in
+     changelog.d/<branch name>.md. See https://github.com/zeuspizza/yoriwake/blob/main/CONTRIBUTING.md#pull-requests -->
 
 ## Selection
 
