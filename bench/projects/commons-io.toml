@@ -20,3 +20,9 @@ sources = ["src/main/java"]
 # The maven-changes-plugin's input, edited in about a quarter of the window's commits; no module
 # declares `src/changes` as a source or resource root, and no test reads it.
 path_ignore = ["src/changes/changes.xml"]
+
+# Real commits that fail a test they left unchanged, the failures selection could miss: each is
+# walked alone in every history run, beside the window (bench/history_replay.py plan).
+[[history_red]]
+commit = "6c9f737d9834148da8ccf77c7708ccbe6671a531"
+why = "Changes only ThresholdingOutputStream; fails unchanged DeferredFileOutputStreamTest"

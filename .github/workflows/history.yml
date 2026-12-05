@@ -16,8 +16,10 @@ name: history
 #
 # `window` full walks each project's own window: the four Blastradius windows, as their project
 # files name them, and the last 50 commits up to the pin of a corpus project. `window` latest walks
-# the 20 most recent first-parent commits of each project's default branch. `isolated` names the
-# Gradle projects that also walk a map recorded with a fresh test JVM per class.
+# the 20 most recent first-parent commits of each project's default branch. In either, each commit a
+# project file lists under `history_red` is one more shard, `red-<sha12>`, walking that commit alone.
+# `isolated` names the Gradle projects that also walk a map recorded with a fresh test JVM per class;
+# a Gradle project's red commits always do.
 #
 # Dispatched in a release check on the gate commit, back to back with the sweep, never on a
 # schedule.

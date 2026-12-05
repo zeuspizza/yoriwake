@@ -15,7 +15,13 @@ parameterised or repeated invocation counted; skipped entries are counted apart.
 is a test that failed in C's full run and passed, or did not exist, at the parent; it is missed when
 the selecting run did not run it. Each missed test is re-run alone (its class, without the plugin)
 at C up to three times, and one that passes is listed as flaky and not counted. Tests failing at
-both the parent and C are counted apart, never as missed.
+both the parent and C are counted apart, never as missed. A failure at risk is also unchanged when C
+left its test class's source file alone: selection always runs a test whose own class C changed or
+added, so only an unchanged one could be missed.
+
+A project file's `history_red` lists real commits known to fail a test they left unchanged, each
+with why. Every run walks each of them as a window of one commit, beside the project's window, and
+the page shows them apart: they are chosen because they fail, so they never join the sums.
 
 Optimistic mode is a decision, not a run: before each selecting run, the explain task is asked with
 `yoriwake.mode=optimistic`, and the tests it loosens are taken out of the safe selecting run's
@@ -106,7 +112,11 @@ CAVEATS = (
     "A missed test re-run alone is its class run without the plugin, three times at most; one "
     "that fails at the commit only beside other classes passes alone and is filed flaky.",
     "Commits excluded are counted apart, never as measured.",
+    "Unchanged tests at risk are those whose test class's source file the commit left alone; "
+    "selection always runs a test whose own class changed, so only these could be missed.",
 )
+# The source files a test class may sit in, matched against a commit's changed paths.
+TEST_SOURCE_SUFFIXES = (".java", ".kt", ".groovy", ".scala")
 
 
 class Report:
@@ -188,10 +198,27 @@ def loosened_keys(explanations, ran):
     return {k for k in ran if k in methods or k[0] in classes}
 
 
-def measure(selected, full, parent, rerun_alone, explanations=None, unanswered=None):
+def changed_paths(checkout, parent, sha):
+    """The paths the commit changed, added or deleted against its parent; None when git cannot
+    tell."""
+    out = subprocess.run(["git", "-C", checkout, "diff", "--name-only", "--no-renames", parent,
+                          sha], capture_output=True, text=True)
+    return set(out.stdout.split("\n")) - {""} if out.returncode == 0 else None
+
+
+def class_changed(cls, paths):
+    """Whether a test class's top-level source file is among `paths`: `a.b.Outer$Inner` is
+    `a/b/Outer` with any test source suffix."""
+    stem = cls.split("$")[0].replace(".", "/")
+    return any(path == stem + suffix or path.endswith("/" + stem + suffix)
+               for path in paths for suffix in TEST_SOURCE_SUFFIXES)
+
+
+def measure(selected, full, parent, rerun_alone, explanations=None, unanswered=None, changed=None):
     """A measured pair's fields from the selecting run, C's full run, the parent's full run and,
     when asked, the optimistic explanations (None: not asked; []: none answered, `unanswered`
-    then saying why)."""
+    then saying why). With the commit's `changed` paths, the at-risk failures in test classes it
+    left unchanged too."""
     at_risk = full.failed - parent.failed
     both = full.failed & parent.failed
     missed = at_risk - selected.ran
@@ -218,11 +245,13 @@ def measure(selected, full, parent, rerun_alone, explanations=None, unanswered=N
             "failed_at_parent": len(parent.failed), "failed_at_commit": len(full.failed),
             "failed_at_commit_named": named(full.failed)[:NAMED],
             "at_risk": named(at_risk), "missed": named(missed), "flaky": named(shared_flaky),
-            "failing_both": len(both), "optimistic": optimistic}
+            "failing_both": len(both), "optimistic": optimistic,
+            **({"at_risk_unchanged": named(t for t in at_risk if not class_changed(t[0], changed))}
+               if changed is not None else {})}
 
 
 def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain=None,
-         isolated=None, clock=time.monotonic, progress=None):
+         isolated=None, clock=time.monotonic, progress=None, changed=None):
     """`(initial, rows)`: the recording at the window's first parent and one row per pair, in
     order.
 
@@ -236,6 +265,8 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
     its `select(base)` runs against that map and its `record()` re-records it at the commit.
     Once `budget_seconds` have passed, the pairs left are excluded `budget`.
     `progress(initial, rows)`, when given, is called after the initial recording and each row.
+    `changed(pair)`, when given, returns the paths the commit changed (None: unknown), read before
+    the commit is staged.
     """
     started = clock()
     rows = []
@@ -261,6 +292,7 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
             rows.append({**row, "outcome": EXCLUDED, "reason": "budget"})
             continue
         began = clock()
+        paths = changed(pair) if changed is not None else None
         staged = prepare(pair["sha"])
         if staged is None:
             row.update(outcome=EXCLUDED, reason="not-staged")
@@ -294,7 +326,7 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
             else:
                 row["outcome"] = MEASURED
                 row.update(measure(selected.report, full.report, truth, rerun_alone,
-                                   explanations, unanswered))
+                                   explanations, unanswered, paths))
                 row["forced"] = selected.detail
                 row.update(cause_fields(selected.records, row["selected_executions"],
                                         row["full_executions"], selected.declines,
@@ -397,6 +429,12 @@ def sums(rows):
               "missed_narrowed": sum(len(r["missed"]) for r in narrowed),
               "flaky": sum(len(r["flaky"]) for r in measured),
               "failing_both": sum(r["failing_both"] for r in measured)}
+    # A row written before the split was recorded makes the totals unknown, not smaller.
+    known = all("at_risk_unchanged" in r for r in measured)
+    result["at_risk_unchanged"] = (sum(len(r["at_risk_unchanged"]) for r in measured)
+                                   if known else None)
+    result["at_risk_unchanged_narrowed"] = (sum(len(r["at_risk_unchanged"]) for r in narrowed)
+                                            if known else None)
     result["skipped_share"] = (round(1 - result["selected_executions"] / result["full_executions"], 4)
                                if result["full_executions"] else None)
     answered = [r for r in measured if (r.get("optimistic") or {}).get("executions") is not None]
@@ -552,6 +590,8 @@ class Builds:
         self.module = project.get("module") or ""
         self.task = run.test_task_path(project)
         self.counter = 0
+        # The reports of this commit's lone runs, per (class, module, attempt).
+        self.alone = {}
         os.makedirs(logs, exist_ok=True)
 
     def _log(self, stem):
@@ -683,25 +723,32 @@ class Builds:
 
     def rerun_alone(self, test, module):
         """Whether `test` passed in any of up to `RERUNS` runs of its class alone, without the
-        plugin. A test the re-runs never report did not pass."""
-        cls = test[0]
+        plugin. A test the re-runs never report did not pass. Each run of a class answers every
+        test of it, so a commit runs a class alone at most `RERUNS` times, however many of its
+        tests were missed; staging the next commit clears `alone`."""
         for attempt in range(RERUNS):
-            log = self._log(f"alone-{attempt + 1}")
-            since = time.time()
-            if self.reactor:
-                self._maven((["-pl", module, "-am"] if module else [])
-                            + ["test", f"-Dtest={cls}", "-Dsurefire.failIfNoSpecifiedTests=false",
-                               # JaCoCo stays on: an argLine staged to start with `@{argLine}`
-                               # needs the agent's to be defined.
-                               f"-D{maven_build.ENABLED_PROPERTY}=false",
-                               "-Dmaven.test.failure.ignore=true"], log)
-            else:
-                self.run.gradle(self.checkout, self.project,
-                                [self.task, "--tests", cls, *self.run.TIMING_ARM_FLAGS], log)
-            report = read_reports(self.report_paths(), since)
-            if test in report.counts and test not in report.failed:
+            at = (test[0], module, attempt)
+            if at not in self.alone:
+                self.alone[at] = self._run_alone(test[0], module, attempt)
+            if test in self.alone[at].counts and test not in self.alone[at].failed:
                 return True
         return False
+
+    def _run_alone(self, cls, module, attempt):
+        """The report of one run of a test class alone, without the plugin."""
+        log = self._log(f"alone-{attempt + 1}")
+        since = time.time()
+        if self.reactor:
+            self._maven((["-pl", module, "-am"] if module else [])
+                        + ["test", f"-Dtest={cls}", "-Dsurefire.failIfNoSpecifiedTests=false",
+                           # JaCoCo stays on: an argLine staged to start with `@{argLine}`
+                           # needs the agent's to be defined.
+                           f"-D{maven_build.ENABLED_PROPERTY}=false",
+                           "-Dmaven.test.failure.ignore=true"], log)
+        else:
+            self.run.gradle(self.checkout, self.project,
+                            [self.task, "--tests", cls, *self.run.TIMING_ARM_FLAGS], log)
+        return read_reports(self.report_paths(), since)
 
 
 OWN_ARGLINE = re.compile(r"<argLine>(?![^<]*argLine\})")
@@ -875,6 +922,7 @@ def replay_project(project, checkout, pairs, budget_minutes, logs, *, explain=Tr
     builds = Builds(project, checkout, logs, isolated_map=isolated)
 
     def prepare(sha):
+        builds.alone.clear()
         return stage_commit(project, checkout, sha)
 
     swap = MapSwap(builds, os.path.join(logs, "maps")) if isolated else None
@@ -900,7 +948,8 @@ def replay_project(project, checkout, pairs, budget_minutes, logs, *, explain=Tr
                          rerun_alone=builds.rerun_alone, budget_seconds=budget_minutes * 60,
                          explain=builds.explain if explain else None,
                          isolated={"record": swap.record, "select": swap.select} if swap else None,
-                         progress=progress)
+                         progress=progress,
+                         changed=lambda pair: changed_paths(checkout, pair["parent"], pair["sha"]))
     return result(initial, rows)
 
 
@@ -939,7 +988,10 @@ def window_args(project, mode, tip=default_tip):
 
 
 def plan(names, mode, isolated=(), projects_dir=os.path.join(HERE, "projects"), tip=default_tip):
-    """One entry per shard job: the project, its shard, the window's arguments and the budget."""
+    """One entry per shard job: the project, its shard, the window's arguments and the budget.
+    Each of the project's `history_red` commits is one more entry in either mode, its window that
+    one commit: shard `red-<sha12>`, with `red` and `why`; a Gradle project's also walks the
+    isolated map, whatever `isolated` names, since it costs one pair."""
     entries = []
     for name in names:
         project = load_project(os.path.join(projects_dir, f"{name}.toml"))
@@ -956,6 +1008,12 @@ def plan(names, mode, isolated=(), projects_dir=os.path.join(HERE, "projects"), 
             if name in isolated:
                 entry_args.append("--isolated")
             entries.append({"project": name, "shard": index, "of": count, "args": entry_args})
+        for red in project.get("history_red") or []:
+            sha = red["commit"]
+            entry_args = ["--from", f"{sha}^1", "--to", sha, "--shard", "1/1", "--budget-minutes",
+                          str(budget)] + ([] if maven_build.is_maven(project) else ["--isolated"])
+            entries.append({"project": name, "shard": f"red-{sha[:12]}", "of": 1, "red": sha,
+                            "why": red.get("why"), "args": entry_args})
     return entries
 
 
@@ -968,7 +1026,9 @@ def merge(directory, planned, preflight=None):
     and their sums. A planned shard with no readable file is named missing, never counted zero, and
     so is a project whose every commit was excluded. Each arm that measured nothing is also an entry
     of `not_measured` (`not_measured_entries`), and so is a project the `preflight` verdicts found
-    declined, whose shards never ran and are not missing."""
+    declined, whose shards never ran and are not missing. A red commit's shard (`plan`) is filed
+    under `red`, per project and commit, outside the window's rows and its continuity check; one
+    that left no file or did not measure its commit is named missing."""
     found = {}
     for root, _, files in os.walk(directory):
         for name in files:
@@ -979,8 +1039,12 @@ def merge(directory, planned, preflight=None):
     for name, verdict in sorted(declined.items()):
         not_measured.append(_not_measured(name, "shared", f"declined:{verdict.get('kind')}",
                                           verdict.get("detail")))
+    red = {}
     for entry in without_declined(planned, preflight or []):
         name = shard_file(entry["project"], entry["shard"], entry["of"])
+        if entry.get("red"):
+            _merge_red(entry, found.get(name), red, missing, not_measured)
+            continue
         try:
             with open(found[name], encoding="utf-8") as handle:
                 data = json.load(handle)
@@ -1024,8 +1088,41 @@ def merge(directory, planned, preflight=None):
         # A project that measured nothing is named, or its row of dashes passes for a result.
         if rows and not result[name]["sums"]["measured"]:
             missing.append(f"{name}: none of its {len(rows)} commits measured")
-    return {"schema": SCHEMA, "projects": dict(sorted(result.items())), "missing": missing,
+    return {"schema": SCHEMA, "projects": dict(sorted(result.items())),
+            "red": dict(sorted(red.items())), "missing": missing,
             "not_measured": not_measured, "caveats": list(CAVEATS)}
+
+
+def _merge_red(entry, path, red, missing, not_measured):
+    """Files one red commit's shard under `red[project][sha]`, or names why it measured nothing."""
+    project, sha = entry["project"], entry["red"]
+    try:
+        with open(path or "", encoding="utf-8") as handle:
+            data = json.load(handle)
+        if data.get("schema") != SCHEMA or data.get("project") != project:
+            raise ValueError(path)
+    except (OSError, ValueError):
+        missing.append(f"{project} red {sha[:12]}: no readable file")
+        not_measured.append(_not_measured(project, "red", "shard-failed",
+                                          f"red commit {sha[:12]} left no readable file"))
+        return
+    row = next((r for r in data.get("rows") or [] if r.get("sha") == sha), {})
+    if row.get("outcome") != MEASURED:
+        reason = row.get("reason") or "not-walked"
+        missing.append(f"{project} red {sha[:12]}: excluded {reason}")
+        not_measured.append(_not_measured(project, "red", reason,
+                                          f"{sha[:12]}: {row.get('detail') or reason}"))
+    else:
+        # Its isolated or optimistic arm that measured nothing is named as a window's is.
+        for arm in not_measured_entries(project, {1: {**data, "rows": [row]}}):
+            not_measured.append({**arm, "slice": f"red {sha[:12]}"})
+        if not row.get("at_risk_unchanged"):
+            # Listed because it fails a test it left unchanged; one that no longer does is stale.
+            missing.append(f"{project} red {sha[:12]}: no unchanged test failed")
+            not_measured.append(_not_measured(project, "red", "not-red",
+                                              f"{sha[:12]}: no test it left unchanged failed"))
+    red.setdefault(project, {})[sha] = {"why": entry.get("why"),
+                                        "plugin_commit": data.get("plugin_commit"), "row": row}
 
 
 def _not_measured(project, arm, cause, detail, slice_=None, status=NOT_MEASURED):
@@ -1125,12 +1222,49 @@ def not_measured_lines(merged):
     return lines
 
 
+def _unchanged(s):
+    """A sums' unchanged tests at risk and those on narrowed pairs; `-` when a row predates them."""
+    if s.get("at_risk_unchanged") is None:
+        return "-"
+    return f"{s['at_risk_unchanged']} ({s['at_risk_unchanged_narrowed']})"
+
+
+def red_lines(red):
+    """The "Red commits" table: each listed commit's one-commit walk, kept out of the sums."""
+    lines = []
+    for name, commits in (red or {}).items():
+        for sha, entry in commits.items():
+            row = entry.get("row") or {}
+            if row.get("outcome") == MEASURED:
+                isolated = row.get("isolated") or {}
+                unchanged = row.get("at_risk_unchanged")
+                counts = (f"{len(row['at_risk'])} | "
+                          f"{'-' if unchanged is None else len(unchanged)} | "
+                          f"{'yes' if row.get('narrowed') else 'no'} | {len(row['missed'])} | "
+                          + (str(len(isolated['missed'])) if "missed" in isolated else "-"))
+                outcome = MEASURED
+            else:
+                counts = "- | - | - | - | -"
+                outcome = f"{row.get('outcome') or 'not walked'} {row.get('reason') or ''}".strip()
+            why = entry.get("why") or ""
+            lines.append(f"| {name} | {sha[:12]} | {outcome} | {counts} | {why} |")
+    if not lines:
+        return []
+    return ["", "### Red commits", "",
+            "Each row is one commit walked alone, listed because it fails a test it left "
+            "unchanged; none is in the sums above.", "",
+            "| Project | Commit | Outcome | At risk | Unchanged | Narrowed | Missed "
+            "| Isolated map: missed | Why listed |", "|---|---|---|---:|---:|---|---:|---:|---|",
+            *lines]
+
+
 def page(merged):
     """The run page: one row per project, Blastradius's published figures beside its four."""
     lines = ["## Tests run and missed over consecutive real commits", "",
              "| Project | Commit range | Commits (excluded, why) | Test executions selected / full "
-             "| Skipped | Missed failures (of at risk) | Narrowed pairs: missed (of at risk) |",
-             "|---|---|---|---|---|---|---|"]
+             "| Skipped | Missed failures (of at risk) | Narrowed pairs: missed (of at risk) "
+             "| Unchanged tests at risk (narrowed) |",
+             "|---|---|---|---|---|---|---|---|"]
     for name, project in merged["projects"].items():
         s = project["sums"]
         excluded = ", ".join(f"{n} {why}" for why, n in s["excluded"].items()) or "none"
@@ -1139,11 +1273,12 @@ def page(merged):
         lines.append(f"| {name} | {span} | {s['drawn']} ({excluded}) | "
                      f"{_share(s['selected_executions'], s['full_executions'])} | {skipped} | "
                      f"{s['missed']} of {s['at_risk']} | {s['missed_narrowed']} of "
-                     f"{s['at_risk_narrowed']} |")
+                     f"{s['at_risk_narrowed']} | {_unchanged(s)} |")
         theirs = project.get("blastradius")
         if theirs:
             lines.append(f"| {name}, Blastradius (published) | {theirs['window']} | "
-                         f"{theirs['pairs']} | - / {theirs['full_executions']:,} | | | |")
+                         f"{theirs['pairs']} | - / {theirs['full_executions']:,} | | | | |")
+    lines += red_lines(merged.get("red"))
     extra = [(n, p["sums"]) for n, p in merged["projects"].items()
              if "optimistic" in p["sums"] or "isolated" in p["sums"]]
     if extra:
