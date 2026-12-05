@@ -100,7 +100,7 @@ jobs:
           awk -v s="$SECTION" 'index($0, s) == 1 {found = 1} END {exit !found}' CHANGELOG.md ||
             { echo "CHANGELOG.md has no section $SECTION"; exit 1; }
           if [ "${GITHUB_EVENT_NAME:-}" = push ]; then
-            left=$(find changelog.d -maxdepth 1 -type f -name '*.md' ! -name README.md 2>/dev/null | sort)
+            left=$(find changelog.d -maxdepth 1 -type f -name '*.md' ! -name README.md 2>/dev/null | sort || true)
             [ -z "$left" ] || {
               echo "changelog.d/ still holds fragments; join them (python3 .github/ci.py changelog-join): $left"
               exit 1

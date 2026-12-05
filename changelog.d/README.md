@@ -1,6 +1,6 @@
 # Changelog fragments
 
-A pull request with a user-visible change adds one file here, `<branch name>.md`, instead of a line
+A pull request with a user-visible change adds one file here, named for the change (`<branch name>.md`), instead of a line
 in [CHANGELOG.md](../CHANGELOG.md), so two open at once never edit the same lines. It holds the
 lines it would have added under `## [Unreleased]`: a `### Added`, `Changed`, `Deprecated`,
 `Removed`, `Fixed` or `Security` heading, then `- ` entries, each saying what it does to an

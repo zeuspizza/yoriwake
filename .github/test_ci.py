@@ -2992,6 +2992,14 @@ def case_fragments_join_as_if_each_pull_request_had_added_its_lines_by_hand():
                              "## [Unreleased]\n\n### Added\n\n- A.\n\n### Fixed\n\n- F.\n\n### Security\n\n- S.\n\n")
     if joined != expected:
         problems += fail(f"sections created in an empty Unreleased are out of Keep a Changelog's order:\n{joined}")
+    limited = CHANGELOG_BEFORE_ENTRY.replace("## [Unreleased]\n\n", "## [Unreleased]\n\n### Known limitations\n\n- L.\n\n")
+    joined = ci.join_fragments(limited, ["### Fixed\n\n- F.\n"])
+    if joined != limited.replace("## [0.2.0]", "### Fixed\n\n- F.\n\n## [0.2.0]"):
+        problems += fail(f"a heading the fragments do not use did not stay first:\n{joined}")
+    last = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- Old.\n"
+    joined = ci.join_fragments(last, ["### Fixed\n\n- F.\n"])
+    if joined != "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- Old.\n- F.\n":
+        problems += fail(f"an Unreleased section ending the file was joined into as {joined!r}")
     if ci.join_fragments(CHANGELOG_BEFORE_ENTRY, []) != CHANGELOG_BEFORE_ENTRY:
         problems += fail("joining no fragment changed the changelog")
     try:
@@ -3024,6 +3032,12 @@ def case_the_join_deletes_the_fragments_it_joined_and_refuses_an_invalid_one():
         if refused == 0 or not untouched or len(os.listdir(os.path.join(root, "changelog.d"))) != 5:
             problems += fail("an invalid fragment did not stop the join before it changed anything")
         os.remove(os.path.join(root, "changelog.d", "z.md"))
+        write("CHANGELOG.md", CHANGELOG_BEFORE_ENTRY.replace("## [Unreleased]", "## [0.3.0]"))
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            refused = ci.changelog_join(root)
+        if refused == 0 or len(os.listdir(os.path.join(root, "changelog.d"))) != 4:
+            problems += fail("a changelog without Unreleased did not stop the join with its fragments kept")
+        write("CHANGELOG.md", CHANGELOG_BEFORE_ENTRY)
         with contextlib.redirect_stdout(io.StringIO()):
             code = ci.changelog_join(root)
         with open(os.path.join(root, "CHANGELOG.md"), encoding="utf-8", newline="") as handle:
