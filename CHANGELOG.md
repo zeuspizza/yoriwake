@@ -15,6 +15,8 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+- A JUnit 4 class's `@AfterClass` before a JUnit Jupiter class in the same JVM is no longer filed under the Jupiter class. Map: left alone; the next capture applies it.
+
 ## [0.8.0] - 2026-12-04
 
 **Your map:** left alone; the next capture adds what the test task runs its tests with and, on Maven, the loaded-class union. A changed build file is judged by its effect only after that capture; until then it runs every test. A trusted-map list names no 0.8.0 map until the default branch's next run writes one ([From 0.7.0 to 0.8.0](docs/reference.md#from-070-to-080)).

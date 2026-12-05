@@ -1215,6 +1215,10 @@ applies the same change: `./gradlew -I scripts/junit-vintage.init.gradle.kts tes
   even one the map has never seen.
   `decisions.tsv` records its listed tests as `CLASS_RUNS_WHOLE`. A runner whose first such test
   appears after the map was recorded is judged by its listed tests until the next capture.
+- A vintage test's id names no class, so its class's `@BeforeClass` and `@AfterClass` run in a
+  window no test owns (as a Kotest spec's do), with the setup of the class that runs next: a
+  change only they reach runs every test of their JVM, and every test (`startup-coverage`) when
+  that is all of them.
 - Robolectric suites are unverified. On some projects their classes fail Platform discovery, and
   the vintage engine cannot help them; on others they are discovered and run through it.
   Selection is as safe there as anywhere, but how far it narrows has not been measured.

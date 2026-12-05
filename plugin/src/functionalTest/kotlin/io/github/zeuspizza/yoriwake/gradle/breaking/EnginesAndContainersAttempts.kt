@@ -638,4 +638,74 @@ class EnginesAndContainersAttempts : BreakAttempt() {
         assertOutcome(Outcome.OFF_TARGET, result)
         assertTrue("(CLASS_RUNS_WHOLE, [class-runs-whole])" in result.why, result.why)
     }
+
+    private val vintageBuild = minimalBuild.replace(
+        "testRuntimeOnly(\"org.junit.platform:junit-platform-launcher\")",
+        "testRuntimeOnly(\"org.junit.platform:junit-platform-launcher\")\n" +
+            "testImplementation(\"junit:junit:4.13.2\")\ntestRuntimeOnly(\"org.junit.vintage:junit-vintage-engine\")",
+    )
+
+    /** A JUnit 4 class whose one test runs Other, and whose @AfterClass alone runs Codec. */
+    private val afterClassTarget = source(
+        "src/test/java/dev/sample/A1AfterClassTest.java",
+        """
+        package dev.sample;
+        import org.junit.AfterClass;
+        import org.junit.Test;
+        import static org.junit.Assert.assertEquals;
+        public class A1AfterClassTest {
+            @Test public void usesOther() { assertEquals(1, new Other().one()); }
+            @AfterClass public static void checksCodec() {
+                if (!"cba".equals(new Codec().encode("abc"))) throw new AssertionError("not reversed");
+            }
+        }
+        """,
+    )
+
+    // Track: code reading. Boundary: a window between tests belongs to the classes on either side
+    // of it, read from each test's id. A vintage id names no class, so a window after a vintage
+    // test belongs to no test whatever follows it: a JUnit 4 class whose @AfterClass alone runs
+    // the change, followed in its JVM by a Jupiter class, is not read as that Jupiter class's
+    // setup, and every test of the JVM runs, the class whose teardown it was included.
+    @Test
+    fun `a vintage class whose @AfterClass alone runs the change before a Jupiter class still runs`(@TempDir dir: File) {
+        val build = vintageBuild.replace(
+            "testImplementation(\"junit:junit:4.13.2\")",
+            "testImplementation(\"junit:junit:4.13.2\")\ntestImplementation(\"org.junit.platform:junit-platform-suite\")",
+        ).replace("tasks.test { useJUnitPlatform() }", "tasks.test { useJUnitPlatform { includeEngines(\"junit-platform-suite\") } }")
+        fun suite(name: String, engine: String, selected: String) = source(
+            "src/test/java/dev/sample/$name.java",
+            """
+            package dev.sample;
+            import org.junit.platform.suite.api.IncludeEngines;
+            import org.junit.platform.suite.api.SelectClasses;
+            import org.junit.platform.suite.api.Suite;
+            @Suite
+            @IncludeEngines("$engine")
+            @SelectClasses($selected.class)
+            public class $name {}
+            """,
+        )
+        val jupiterAfter = source(
+            "src/test/java/dev/sample/A2JupiterTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A2JupiterTest { @Test void usesOther() { assertEquals(1, new Other().one()); } }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A1AfterClassTest", Aim.Forced("startup-coverage"),
+            listOf(
+                codec, other, first, afterClassTarget, jupiterAfter,
+                suite("S0FirstSuite", "junit-jupiter", "A0UnrelatedTest"),
+                suite("S1VintageSuite", "junit-vintage", "A1AfterClassTest"),
+                suite("S2JupiterSuite", "junit-jupiter", "A2JupiterTest"),
+            ),
+            buildScript = build,
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
 }
