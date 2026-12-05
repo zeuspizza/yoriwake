@@ -6,6 +6,8 @@ import org.apache.maven.execution.MavenSession
 import org.apache.maven.project.MavenProject
 import org.codehaus.plexus.util.xml.Xpp3Dom
 import java.io.File
+import java.nio.file.Path
+import kotlin.io.path.invariantSeparatorsPathString
 
 /**
  * What the shared rules ask of an execution's classpath, from Maven's model of the reactor.
@@ -181,9 +183,11 @@ internal fun reactorModulesNamed(
         val module = unread.removeFirst()
         if (!read.add(module)) continue
         // Another module's lists may be growing in a parallel build (-T); a failed read is unknown.
-        for (root in runCatching { rootsOf(module, session) }.getOrNull() ?: return null) {
+        for ((root, includes) in runCatching { rootsOf(module, session) }.getOrNull() ?: return null) {
             val path = File(root).let { if (it.isAbsolute) it else File(module.basedir, root) }.toPath().normalize()
-            dirs.filter { (_, dir) -> path.startsWith(dir) || dir.startsWith(path) }.forEach { (holder, _) -> named += holder }
+            // A root above a module copies its files only when an include can select one of them.
+            val copies = { dir: Path -> includes?.any { includeReaches(it, path.relativize(dir).invariantSeparatorsPathString) } ?: true }
+            dirs.filter { (_, dir) -> path.startsWith(dir) || dir.startsWith(path) && copies(dir) }.forEach { (holder, _) -> named += holder }
         }
         unread += named - read
     }
@@ -191,16 +195,48 @@ internal fun reactorModulesNamed(
 }
 
 /**
- * The directories [module] compiles sources or copies resources from: its model's, and those its
- * build plugins' configuration names, which a run without the generating phases has not added to
- * the model. Null when a configured one cannot be resolved here.
+ * The directories [module] compiles sources or copies resources from, each with the includes that
+ * select its files, or null for every file: its model's, and those its build plugins' configuration
+ * names, which a run without the generating phases has not added to the model. A model resource
+ * root's includes are its own; excludes, which only copy fewer, are not read. Null when a configured
+ * one cannot be resolved here.
  */
-private fun rootsOf(module: MavenProject, session: MavenSession): List<String>? {
-    val model = module.compileSourceRoots + module.testCompileSourceRoots + (module.build.resources + module.build.testResources).mapNotNull { it.directory }
+private fun rootsOf(module: MavenProject, session: MavenSession): List<Pair<String, List<String>?>>? {
+    val model = (module.compileSourceRoots + module.testCompileSourceRoots).map { it to null } + (module.build.resources + module.build.testResources).mapNotNull { resource -> resource.directory?.let { it to resource.includes.orEmpty().ifEmpty { null } } }
     val configured = module.buildPlugins.flatMap { plugin -> listOf(plugin.configuration) + plugin.executions.map { it.configuration } }.filterIsInstance<Xpp3Dom>().flatMap { rootValues(it, false) }
     // Each value is one path, which may hold a space; one without a separator lands in the module.
-    return model + configured.mapNotNull { value -> (resolve(module, session, value) ?: return null).trim().ifEmpty { null } }
+    return model + configured.mapNotNull { value -> (resolve(module, session, value) ?: return null).trim().ifEmpty { null }?.let { it to null } }
 }
+
+/**
+ * Whether the resource include [pattern] could select a file in [dir], a directory under the
+ * resource root given relative to it. Errs towards yes: a pattern it cannot read as an Ant pattern
+ * (`%regex[...]`, Maven 4's `glob:` and `regex:` forms and braces, an expression left unresolved)
+ * could select anything, and a pattern that names
+ * [dir] itself, or a directory under it, counts.
+ */
+internal fun includeReaches(pattern: String, dir: String): Boolean {
+    var text = pattern.trim()
+    // Maven 4's path-matcher syntax (`glob:`, `regex:`, braces) is not read here either.
+    if (text.startsWith("%regex[") || text.startsWith("glob:") || text.startsWith("regex:") || '{' in text) return true
+    if (text.startsWith("%ant[") && text.endsWith("]")) text = text.removePrefix("%ant[").removeSuffix("]").trim()
+    text = text.replace('\\', '/')
+    // Maven reads a pattern that ends in a separator as everything under that directory.
+    if (text.endsWith("/")) text += "**"
+    val parts = text.split('/').filter { it.isNotEmpty() && it != "." }
+    for ((index, segment) in dir.split('/').filter { it.isNotEmpty() }.withIndex()) {
+        val part = parts.getOrNull(index) ?: return false
+        if (part == "**") return true
+        if (!glob(part).matches(segment)) return false
+    }
+    return true
+}
+
+/** An Ant pattern's segment as a regular expression for one path segment, in any case. */
+private fun glob(part: String): Regex = Regex(
+    part.split('*').joinToString("[^/]*") { piece -> piece.split('?').joinToString("[^/]") { Regex.escape(it) } },
+    RegexOption.IGNORE_CASE,
+)
 
 /** The values at any depth under an element that names source or resource roots in [node]. */
 private fun rootValues(node: Xpp3Dom, under: Boolean): List<String> {

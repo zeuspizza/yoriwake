@@ -2394,8 +2394,10 @@ the Gradle plugin.
   provider's `<properties>` (JUnit Platform's `configurationParameters` among them) and
   environment, and the invocation's `-D` properties, or a source or resource root of its own or of
   a module it reaches (build-helper's, the compiler's `compileSourceRoots`, `<sourceDirectory>`,
-  `<resources>`) that lies in it or above it. Edits to the others' sources are left out as on
-  Gradle. An expression there that the build's properties cannot resolve leaves them in. Their POMs
+  `<resources>`) that lies in it or above it. A `<resources>` or `<testResources>` root of the
+  model that lies above it reaches it only when one of its `<includes>` can select a file in it:
+  one without includes, or with a `%regex[...]` include, reaches every module under it; excludes are
+  not read. Edits to the others' sources are left out as on Gradle. An expression there that the build's properties cannot resolve leaves them in. Their POMs
   and other files under `src/` are left out too when no class or resource of the execution names
   them, no path any value of the module's effective `<build>` or `<properties>`, or a file that
   activates a profile of its POM or a parent's, holds lies in them or above them, they are not
@@ -2406,7 +2408,12 @@ the Gradle plugin.
   module from a value the POM sets is not seen.
 - **`-pl` and `-am`**: a module built against a module of the same reactor that this invocation
   did not build gets its bytes from a repository, not the checkout, so it neither captures nor
-  selects (`reactor-module-from-repository`). Build it with `-am`.
+  selects (`reactor-module-from-repository`). Build it with `-am`. On Maven 3, which module a
+  changed file belongs to does not depend on `-pl`: every module of the reactor counts, built or
+  not. Run from a module's directory, or with `-f <module>/pom.xml`, the reactor is that module:
+  with a `.mvn/` directory at the reactor root the maps stay the root's and each other module, with
+  a POM of its own, is a build this one does not include, whose files are left out
+  (`default:nested-build`); without one, the module's directory is the root, with maps of its own.
 - **Goals**: `mvn yoriwake:audit` and `mvn test-compile yoriwake:explain` are `yoriwakeAuditTest`
   and `yoriwakeExplain`; `-Dyoriwake.execution=<id>` picks one execution. `explain` compares the
   environment as the selecting run would, so pass it the same `-D` values, and names the variables
