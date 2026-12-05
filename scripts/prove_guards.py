@@ -5992,6 +5992,11 @@ MUTATIONS = [
      '            unionFilter = failsafeDoubt(execution)?.let { UnionTrust.UNVETTED } ?: unionFilter,\n',
      '            unionFilter = unionFilter,\n',
      maven_suite, "a union in a Failsafe map is not trusted"),
+    # Kept from a union by design, a Failsafe execution has nothing to say about it on every verify.
+    ("a Failsafe execution says it keeps no union", MAVEN_RECORDING,
+     "            notWholeTask = run.notWholeTask.takeIf { it != failsafeDoubt(execution) }.orEmpty(),\n",
+     "            notWholeTask = run.notWholeTask.orEmpty(),\n",
+     maven_suite, "a Failsafe execution records no union"),
     # A compiler execution told to skip built no classes: counted as compiled, a capture would
     # record tests over classes this session never built.
     ("a skipped Maven compile counts as compiled", MAVEN_RECORDING,
