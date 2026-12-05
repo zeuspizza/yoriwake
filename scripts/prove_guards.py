@@ -4860,6 +4860,10 @@ MUTATIONS = [
      "    ) + added?.children.orEmpty().mapNotNull { it.value }",
      "    )",
      maven_suite, "a sibling's classes added to the fork's classpath keep its edits"),
+    ("Maven reads no path in the provider's properties", MAVEN_CLASSPATH_VIEWS,
+     "        forked.filter { it.fromPom }.map { it.value } + provider +",
+     "        forked.filter { it.fromPom }.map { it.value } +",
+     maven_suite, "a sibling's path in Surefire's configurationParameters keeps its edits"),
     # A sibling's sources compiled in, or its files copied in, through a module's own roots.
     ("Maven names no module by a source root", MAVEN_CLASSPATH_VIEWS,
      "            dirs.filter { (_, dir) -> path.startsWith(dir) || dir.startsWith(path) }.forEach { (holder, _) -> named += holder }",
@@ -6522,6 +6526,12 @@ MUTATIONS = [
      "        if ((endingClass == null && startingClass == null) || nextScopeUnknown || endingScopeUnknown) {",
      "        if ((endingClass == null && startingClass == null) || nextScopeUnknown) {",
      agent_suite, "a window after a vintage test and before a Jupiter class belongs to no test"),
+    # A build may keep a jar of its own named like the plugin's agent under the root's `.gradle`:
+    # told by name, it would be named only, and its replacement left the complement's record equal.
+    ("the complement's stamp tells the plugin's agent jar by its path", SELECTION_RECORD,
+     '                if (it.startsWith(".gradle/") && !it.endsWith("/${AgentJar.DIRECTORY}/${AgentJar.RESOURCE}")) when {\n',
+     '                if (it.startsWith(".gradle/") && file.name != AgentJar.RESOURCE) when {\n',
+     unit_suite, "the classpath digest follows the content of a build's jar under the root's gradle directory named like the plugin's agent"),
     # A build task may write the list of files its tests read in UTF-16, where a sibling's path has
     # no ASCII form: searched as ASCII alone, the sibling's file left the change set.
     ("this build's own resources are searched for a path as ASCII alone", TASK_ARTIFACTS,

@@ -20,7 +20,12 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 - The reference says what selects a test that drives a server or container built from the project, and what to declare. Map: left alone.
 - A JUnit 4 class's `@AfterClass` before a JUnit Jupiter class in the same JVM is no longer filed under the Jupiter class. Map: left alone; the next capture applies it.
 - Maven 4: a selecting run on a project without `.mvn` no longer runs every test after the first build. Map: left alone.
+- Maven: a path into a sibling module in Surefire's `<properties>` now keeps that module's edits. Map: left alone.
 - A sibling module's file listed by path in a UTF-16 resource of the tested module now selects its test. Map: left alone.
+
+### Fixed
+
+- A complement run reads a jar of your own named `yoriwake-agent.jar` under the project's `.gradle` by its content. Map: left alone.
 
 ## [0.8.0] - 2026-12-04
 

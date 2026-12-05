@@ -136,14 +136,17 @@ internal fun reactorModulesNamed(
     val written = reactor.map { (key, module) -> Regex("""(^|[\s,])${Regex.escape(key)}(:|$|[\s,])""") to module }
     if (!configurations.all { namedIn(it, reactor, written, named) { value -> resolve(project, session, value) } }) return null
 
-    // What the fork is handed by path: its arguments, classes, working directory, system properties
-    // and environment, and what every JVM reads. A system properties file's values are literal; a
-    // file whose path cannot be resolved, or that cannot be read, hands over properties unknown here.
+    // What the fork is handed by path: its arguments, classes, working directory, system properties,
+    // provider properties and environment, and what every JVM reads. A system properties file's
+    // values are literal; a file whose path cannot be resolved, or that cannot be read, hands over
+    // properties unknown here.
     // The parameter's default, an unset property such as `surefire.systemPropertiesFile`, names no file.
     configuration?.getChild(ForkSystemProperty.SYSTEM_PROPERTIES_FILE)?.value?.let { resolveForFork(project, session, it) ?: return null }
     val forked = forkSystemProperties(project, session, configuration, failsafe)
     if (forked.any { it.name == ForkSystemProperty.UNREADABLE_FILE }) return null
     val added = configuration?.getChild("additionalClasspathElements")
+    // The test provider's properties, JUnit Platform's configuration parameters among them.
+    val provider = mutableListOf<String>().also { list -> configuration?.getChild("properties")?.let { domValues(it, list) } }
     val values = listOfNotNull(
         configuration?.getChild("argLine")?.value,
         added?.value,
@@ -153,7 +156,7 @@ internal fun reactorModulesNamed(
         toolOptionsOf(configuration),
         configuration?.getChild("environmentVariables")?.getChild("JDK_JAVA_OPTIONS")?.value ?: System.getenv("JDK_JAVA_OPTIONS"),
     ) + added?.children.orEmpty().mapNotNull { it.value } +
-        forked.filter { it.fromPom }.map { it.value } +
+        forked.filter { it.fromPom }.map { it.value } + provider +
         configuration?.getChild("environmentVariables")?.children.orEmpty().mapNotNull { it.value } +
         // Surefire hands the invocation's user properties to the fork as system properties.
         session.userProperties.stringPropertyNames().map { session.userProperties.getProperty(it) }
