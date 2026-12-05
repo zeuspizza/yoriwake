@@ -5,9 +5,32 @@
 <h1 align="center">yoriwake</h1>
 
 <p align="center">
-  <a href="https://plugins.gradle.org/plugin/io.github.zeuspizza.yoriwake"><img alt="Gradle Plugin Portal" src="https://img.shields.io/badge/gradle%20plugin-v0.8.0-orange"></a>
-  <a href="https://central.sonatype.com/artifact/io.github.zeuspizza/yoriwake-maven-plugin"><img alt="Maven Central" src="https://img.shields.io/badge/maven%20plugin-v0.8.0-orange"></a>
-  <a href="https://github.com/zeuspizza/yoriwake-action"><img alt="GitHub Action" src="https://img.shields.io/badge/action-v0.8.0-orange"></a>
+  <a href="#how-it-works"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/card-coverage-dark.svg">
+    <img alt="Per-test coverage, recorded with JaCoCo" src="docs/images/card-coverage.svg">
+  </picture></a>
+  <a href="#ci"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/card-builds-dark.svg">
+    <img alt="Gradle and Maven, and a GitHub Action" src="docs/images/card-builds.svg">
+  </picture></a>
+  <a href="#how-well-it-works"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/card-local-dark.svg">
+    <img alt="Local only: no server, no account" src="docs/images/card-local.svg">
+  </picture></a>
+  <a href="docs/reference.md#real-commits-per-project"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/card-missed-dark.svg">
+    <img alt="0 of 370 failures missed on 930 real commits" src="docs/images/card-missed.svg">
+  </picture></a>
+  <a href="docs/reference.md#real-commits-per-project"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/card-skipped-dark.svg">
+    <img alt="23.2% of test executions skipped on 930 real commits" src="docs/images/card-skipped.svg">
+  </picture></a>
+</p>
+
+<p align="center">
+  <a href="https://plugins.gradle.org/plugin/io.github.zeuspizza.yoriwake"><img alt="Gradle Plugin Portal" src="https://img.shields.io/gradle-plugin-portal/v/io.github.zeuspizza.yoriwake?label=gradle%20plugin"></a>
+  <a href="https://central.sonatype.com/artifact/io.github.zeuspizza/yoriwake-maven-plugin"><img alt="Maven Central" src="https://img.shields.io/maven-central/v/io.github.zeuspizza/yoriwake-maven-plugin?label=maven%20plugin"></a>
+  <a href="https://github.com/zeuspizza/yoriwake-action"><img alt="GitHub Action" src="https://img.shields.io/github/v/release/zeuspizza/yoriwake-action?label=action"></a>
   <a href="docs/reference.md#supported-matrix"><img alt="Gradle 8.14+, Maven 3.9+" src="https://img.shields.io/badge/builds-gradle%208.14%2B%20%C2%B7%20maven%203.9%2B-informational"></a>
   <a href="docs/reference.md#supported-matrix"><img alt="JDK 21+ for the build, 11+ for tests" src="https://img.shields.io/badge/jdk-21%2B%20build%20%C2%B7%2011%2B%20tests-informational"></a>
   <a href="LICENSE"><img alt="Licence: Apache-2.0" src="https://img.shields.io/badge/licence-Apache--2.0-blue"></a>
@@ -28,21 +51,27 @@ tells you why. It runs locally, inside your build: no service, no account.
 
 ## Results
 
-The best of what 0.7.0 measured on open-source projects, each replayed over its own consecutive
-commits: every commit selected against its parent's map and checked against its own full run.
-The shares count test executions, not time; a narrowed run keeps its configuration, compilation and JVM
-start.
+What 0.7.0 measured on eight open-source projects, each replayed over its own consecutive commits:
+every commit selected against its parent's map and checked against its own full run.
 
-- **commons-io:** 40.5% fewer test executions over 174 real commits; 0 of the 181 test failures
-  those commits caused were missed.
-- **grpc-java:** 58.0% fewer over 50 commits, 63.6% with
-  [isolated recording](docs/reference.md#recording-each-test-class-in-its-own-jvm). None of those
-  commits broke a test, so this says nothing about misses.
-- **resilience4j:** 53.9% fewer over 50 commits; 0 of 1 failure missed.
-- **All eight projects replayed:** from 0% (shenyu, whose commits never narrowed) to 58.0%, 23.2%
-  pooled; 0 of 370 failures missed, most of them in commons-io and in shenyu, which ran everything.
-- **Edits generated to break tests,** in 41 projects: 2 of 1,007 failures missed where a miss was
-  possible, both order-dependent tests that pass alone and fail only in the narrowed order.
+| Project | Commits | Tests skipped % | Missed of at risk |
+|---|--:|--:|--:|
+| commons-io | 174 of 197 | 40.5% | 0 of 181 |
+| grails-core | 50 | 8.0% | 0 of 0 |
+| grpc-java | 50 | 58.0% (63.6% isolated) | 0 of 0 |
+| httpcomponents-client | 166 of 200 | 14.0% | 0 of 0 |
+| jsoup | 200 | 15.3% | 0 of 6 |
+| moshi | 50 | 14.0% | 0 of 0 |
+| resilience4j | 50 | 53.9% | 0 of 1 |
+| shenyu | 190 of 200 | 0.0% | 0 of 182 |
+| All eight | 930 | 23.2% | 0 of 370 |
+
+Tests skipped counts test executions, not time: a narrowed run keeps its configuration,
+compilation and JVM start. At risk are the tests that fail at a commit and passed at its parent;
+"isolated" is [isolated recording](docs/reference.md#recording-each-test-class-in-its-own-jvm).
+shenyu's commits never narrowed, so its 182 could not be missed; most of the rest are commons-io's.
+On edits generated to break tests, in 41 projects, 2 of 1,007 failures were missed where a miss
+was possible, both order-dependent tests that pass alone and fail only in the narrowed order.
 
 On most projects, most changes still run the whole suite.
 [Per project](docs/reference.md#real-commits-per-project),
