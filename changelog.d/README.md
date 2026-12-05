@@ -12,6 +12,7 @@ existing map:
 - A recording build hashes ignored files once. Map: left alone.
 ```
 
-CI checks each fragment a pull request adds or edits. At release, `python3 .github/ci.py
+CI checks each fragment a pull request adds or edits, and refuses a line it adds under
+`## [Unreleased]` in CHANGELOG.md itself. At release, `python3 .github/ci.py
 changelog-join` appends them under `## [Unreleased]` and deletes them ([RELEASING.md](../RELEASING.md),
 step 7).

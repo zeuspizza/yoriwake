@@ -613,12 +613,33 @@ def changelog_change(base, head, cwd=None):
 
 
 def changelog_problems(before, after, added):
-    """Each added line that sits under a version already released before the change.
+    """Each added line that sits under a version already released before the change, or under
+    `## [Unreleased]`, whose entries come from fragments in changelog.d/ alone.
 
     A line belongs to the nearest `## ` heading above it, the heading to its own section. A version
-    the change itself adds is a release entry and passes; so do the preamble, link references and
-    blank lines, which carry no entry. A released version whose heading is gone was renamed, which
-    no added line can show: the renamed heading opens a section of its own."""
+    the change itself adds is a release entry and passes: the release commit joins the fragments
+    and renames Unreleased to its version in one change, so its lines land under that new version,
+    and a patch's section on main is a new version too. So do the preamble, link references, blank
+    lines and the `## [Unreleased]` heading itself, which carry no entry. A released version whose
+    heading is gone was renamed, which no added line can show: the renamed heading opens a section
+    of its own. A line already under Unreleased before the change is not new, wherever git's diff
+    places it: moving one section of Unreleased into a patch's section can show the sections left
+    behind as removed and added again."""
+    def unreleased(text):
+        kept, inside = [], False
+        for row in text.split("\n"):
+            heading = VERSION_HEADING.match(row)
+            if heading:
+                inside = heading.group(1) == "Unreleased"
+            elif inside:
+                kept.append(row)
+        return kept
+
+    already = {}
+    for row in unreleased(before):
+        already[row] = already.get(row, 0) + 1
+    for row in unreleased(after):
+        already[row] = already.get(row, 0) - 1
     released = {match.group(1) for match in map(VERSION_HEADING.match, before.split("\n")) if match}
     released.discard("Unreleased")
     lines = after.split("\n")
@@ -633,7 +654,11 @@ def changelog_problems(before, after, added):
                         if match), None)
         if version in released:
             problems.append(f"{CHANGELOG}:{number}: {text!r} is under [{version}], released before this "
-                            f"change; it belongs under ## [Unreleased]")
+                            f"change; it belongs in a fragment {FRAGMENTS}/<name>.md")
+        elif version == "Unreleased" and not VERSION_HEADING.match(text) and already.get(text, 0) < 0:
+            already[text] += 1
+            problems.append(f"{CHANGELOG}:{number}: {text!r} is added under ## [Unreleased]; put it in a "
+                            f"fragment {FRAGMENTS}/<name>.md instead ({FRAGMENTS}/{FRAGMENTS_README})")
     return problems
 # Each pull request records its entry as its own file here, so two open at once never edit the same
 # lines; the release joins them into CHANGELOG.md's Unreleased section (RELEASING.md, step 7).
@@ -1256,7 +1281,7 @@ def main(argv=None):
 
     changelog = sub.add_parser("changelog",
                                help="fail when a change adds a changelog line under a released version "
-                                    "or a changelog fragment that does not join")
+                                    "or under Unreleased, or a changelog fragment that does not join")
     changelog.add_argument("base")
     changelog.add_argument("head")
 
