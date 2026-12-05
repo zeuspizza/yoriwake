@@ -447,7 +447,9 @@ internal class Recording(
             },
             optimistic = run.kind == RunPlan.Kind.SELECT && selection.optimistic,
             fullRunPolicy = selection.fullRunPolicy,
-            notWholeTask = run.notWholeTask.orEmpty(),
+            // A Failsafe execution keeps no union by design: saying so on every verify tells the
+            // user nothing they can act on. The union is still discarded (wholeTask is false).
+            notWholeTask = run.notWholeTask.takeIf { it != failsafeDoubt(execution) }.orEmpty(),
             unionFilter = run.unionFilter,
             stampedConstants = Settings.stampedConstantsOf(project, session).isNotEmpty(),
         ).run()

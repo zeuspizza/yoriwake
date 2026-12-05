@@ -717,6 +717,20 @@ def decoder_suite():
     return named
 
 
+def maven_unit_suite():
+    """The Maven plugin's unit tests of the classpath digest a Maven build stamps its record with."""
+    done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--rerun"])
+    if done.returncode == 0:
+        return []
+    lines = (done.stdout + done.stderr).splitlines()
+    named = [l.strip() for l in lines if "Test > " in l and "FAILED" in l]
+    if not named:
+        compile_errors = [l.strip() for l in lines if l.startswith("e: ")]
+        return [f"NOT THE GUARD -- the mutation did not compile: {compile_errors[0]}"] \
+            if compile_errors else ["the Maven unit suite failed without naming a test"]
+    return named
+
+
 def dependency_suite():
     """The dependency-bump classifier and rule: which build-file lines are a version bump, and which
     readers of a bumped value refuse."""
@@ -869,6 +883,8 @@ SUITES = [
     # Pure Python over one fixture repository, with javac for the gate's stand-in.
     ("revert", revert_suite, 10.5),
     ("decoder", decoder_suite, 5),
+    # An estimate until a guard run measures it: one class of two tests, as the decoder suite.
+    ("maven unit", maven_unit_suite, 5),
     # An estimate until a guard run measures it: two classes, one of them a few dozen `git init`s.
     ("dependency", dependency_suite, 8),
     # Three classes, javac in-process for one; guard_costs.json carries its measured cost.
@@ -6016,6 +6032,23 @@ MUTATIONS = [
      '            unionFilter = failsafeDoubt(execution)?.let { UnionTrust.UNVETTED } ?: unionFilter,\n',
      '            unionFilter = unionFilter,\n',
      maven_suite, "a union in a Failsafe map is not trusted"),
+    # Kept from a union by design, a Failsafe execution has nothing to say about it on every verify.
+    ("a Failsafe execution says it keeps no union", MAVEN_RECORDING,
+     "            notWholeTask = run.notWholeTask.takeIf { it != failsafeDoubt(execution) }.orEmpty(),\n",
+     "            notWholeTask = run.notWholeTask.orEmpty(),\n",
+     maven_suite, "a Failsafe execution records no union"),
+    # A compiler execution told to skip built no classes: counted as compiled, a capture would
+    # record tests over classes this session never built.
+    ("a skipped Maven compile counts as compiled", MAVEN_RECORDING,
+     "            if (succeeded && !skipped(event.project, execution)) {",
+     "            if (succeeded) {",
+     maven_suite, "a skipped testCompile in the compile phase captures nothing"),
+    # A jar resolved from a read-only tail repository (maven.repo.local.tail) is named as its copy
+    # in the local repository would be, so the same repository at another place stamps alike.
+    ("a Maven tail repository's jar is named by where it lies", "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/MavenStamp.kt",
+     'readOnlyHomes = tails.associateWith { "" })',
+     "readOnlyHomes = emptyMap())",
+     maven_unit_suite, "a jar from a tail repository at another place stamps alike"),
     # A test that runs a Maven build through maven-verifier runs code in JVMs the agent never sees.
     ("a task that forks a Maven build narrows on absence", TASK_ARTIFACTS,
      '"gradle-testkit", "maven-verifier", ',
@@ -6620,6 +6653,7 @@ SUITE_TESTS = {
     "order": ("bench/test_family_order.py", "bench/test_replay_order.py"),
     "revert": ("bench/test_revert.py",),
     "decoder": ("plugin/src/test/",),
+    "maven unit": ("maven/src/test/",),
     "dependency": ("plugin/src/test/",),
     "line only": ("plugin/src/test/",),
     "reference": ("plugin/src/test/", REFERENCE_DOC, CONTRACT_DOC),
@@ -6642,7 +6676,7 @@ SUITE_TESTS = {
     "maven break": ("maven/src/functionalTest/", "plugin/src/functionalTest/kotlin/io/github/zeuspizza/yoriwake/gradle/breaking/verdict/"),
 }
 # A change to how the Gradle suites are BUILT can break any of them, so it selects all of them.
-GRADLE_SUITES = {"decoder", "line only", "agent", "jdk identity", "unit", "configuration guards", "functional",
+GRADLE_SUITES = {"decoder", "maven unit", "line only", "agent", "jdk identity", "unit", "configuration guards", "functional",
                  "replay", "break", "sbom", "portal", "reference", "maven", "maven break"}
 # Run with NOTHING beside them. The functional suite has failed unmutated in a worker while only
 # Python suites ran next to it, and passed alone in the same tree: its TestKit builds compare
@@ -6653,7 +6687,7 @@ EXCLUSIVE_SUITES = {"functional", "configuration guards", "break"}
 # Gradle suites that start no TestKit build and compare no file timestamps, so they run in parallel
 # across the workers, each in its own worktree. Named rather than the locked ones listed, so a
 # suite added later runs under the lock until shown safe.
-UNLOCKED_SUITES = {"agent", "unit", "decoder", "line only", "reference"}
+UNLOCKED_SUITES = {"agent", "unit", "decoder", "maven unit", "line only", "reference"}
 
 
 # Functional guards run two at a time in the alone phase, each class in one tree only, so each of

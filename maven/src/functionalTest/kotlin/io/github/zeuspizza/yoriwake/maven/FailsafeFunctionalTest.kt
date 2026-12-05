@@ -186,11 +186,8 @@ class FailsafeFunctionalTest {
         val unit = maps(project).single { "surefire" in it.name }
         assertFalse(File(integration, "loaded.txt").exists(), "a union in $integration")
         assertTrue(File(unit, "loaded.txt").isFile, "no union in $unit")
-        assertContains(
-            output,
-            "[yoriwake] $name keeps no loaded-class union: integration tests commonly drive an application another JVM " +
-                "runs, which no union sees. Changes to code no test executes run its integration tests.",
-        )
+        // Kept from a union by design, the execution says nothing a user could act on.
+        assertFalse("keeps no loaded-class union" in output, output)
     }
 
     @Test
