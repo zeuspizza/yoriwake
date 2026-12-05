@@ -2752,7 +2752,7 @@ def case_a_line_added_under_a_released_version_fails_naming_it():
         return fail("git could not read a two-commit change")
     if len(problems) != 1:
         return fail(f"a line added under 0.2.0 should be one problem, got {problems}")
-    missing = [part for part in (MISPLACED, "[0.2.0]", "## [Unreleased]", ":20:") if part not in problems[0]]
+    missing = [part for part in (MISPLACED, "[0.2.0]", "changelog.d/", ":20:") if part not in problems[0]]
     return fail(f"the problem does not name {missing}: {problems[0]}") if missing else 0
 
 
@@ -2769,10 +2769,46 @@ def case_a_release_entry_passes():
     return fail(f"a release entry was refused: {problems}") if problems else 0
 
 
-def case_a_fixed_section_added_under_unreleased_passes():
-    after = CHANGELOG_BEFORE_ENTRY.replace("## [0.2.0]", f"### Fixed\n\n{MISPLACED}\n\n## [0.2.0]")
+def case_a_line_added_under_unreleased_fails_pointing_at_the_fragments():
+    """Lines two open pull requests each add under Unreleased conflict; an entry goes into a
+    fragment, so an entry, a section heading or an edited entry under Unreleased is refused."""
+    problems = 0
+    for after, what in (
+            (CHANGELOG_BEFORE_ENTRY.replace("## [0.2.0]", f"### Fixed\n\n{MISPLACED}\n\n## [0.2.0]"),
+             "a new section with an entry"),
+            (CHANGELOG_BEFORE_ENTRY.replace("- A new option. Map: left alone.\n",
+                                            f"- A new option. Map: left alone.\n{MISPLACED}\n"),
+             "an entry appended to a section"),
+            (CHANGELOG_BEFORE_ENTRY.replace("- A new option.", "- A newer option."), "an edited entry")):
+        found = _changelog_problems(CHANGELOG_BEFORE_ENTRY, after)
+        if not found or not all("## [Unreleased]" in p and "changelog.d/" in p for p in found):
+            problems += fail(f"{what} under Unreleased should be refused, pointing at changelog.d/, got {found}")
+    return problems
+
+
+def case_a_patch_section_taking_an_earlier_unreleased_section_passes():
+    """Moving Unreleased's first section into a patch's can make git show the shorter section left
+    behind as removed and added again; those lines are not new."""
+    added = "### Added\n\n" + "".join(f"- Option {n}. Map: left alone.\n" for n in range(4)) + "\n"
+    before = CHANGELOG_BEFORE_ENTRY.replace("### Added\n\n- A new option. Map: left alone.\n\n", added)
+    after = before.replace(added, "").replace("## [0.2.0]", f"## [0.2.1] - 1999-10-20\n\n{added}## [0.2.0]")
+    problems = _changelog_problems(before, after)
+    if problems:
+        return fail(f"a patch section taking Unreleased's first section was refused: {problems}")
+    duplicated = CHANGELOG_BEFORE_ENTRY.replace("- A changed default. Map: left alone.\n",
+                                                "- A changed default. Map: left alone.\n" * 2)
+    problems = _changelog_problems(CHANGELOG_BEFORE_ENTRY, duplicated)
+    return 0 if len(problems) == 1 else fail(f"a second copy of an Unreleased line should be one problem, got {problems}")
+
+
+def case_a_release_commit_made_by_the_join_passes():
+    """Release step 7 joins the fragments and renames Unreleased to the version in one change, with a
+    fresh Unreleased heading above it: every entry it adds lands under the new version."""
+    joined = ci.join_fragments(CHANGELOG_BEFORE_ENTRY, [FRAGMENT, "### Added\n\n- Another option.\n"])
+    after = joined.replace("## [Unreleased]\n", "## [Unreleased]\n\n## [0.3.0] - 1999-10-22\n\n"
+                                                 "**Your map:** left alone.\n")
     problems = _changelog_problems(CHANGELOG_BEFORE_ENTRY, after)
-    return fail(f"a line under Unreleased was refused: {problems}") if problems else 0
+    return fail(f"a release commit made by the join was refused: {problems}") if problems else 0
 
 
 def case_a_patch_section_passes():
@@ -6418,7 +6454,9 @@ CASES = (
     case_a_code_file_moved_into_docs_still_needs_the_checks,
     case_a_line_added_under_a_released_version_fails_naming_it,
     case_a_release_entry_passes,
-    case_a_fixed_section_added_under_unreleased_passes,
+    case_a_line_added_under_unreleased_fails_pointing_at_the_fragments,
+    case_a_patch_section_taking_an_earlier_unreleased_section_passes,
+    case_a_release_commit_made_by_the_join_passes,
     case_a_patch_section_passes,
     case_a_redated_release_fails,
     case_a_release_renamed_to_a_new_version_fails,
