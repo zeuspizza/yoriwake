@@ -49,6 +49,27 @@ class NoMapFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a selecting run with no map names the missing map when a declared path changed`(@TempDir dir: File) {
+        val declaring = minimalBuild + System.lineSeparator() + """yoriwake { dependsOn("test", "/docker/**") }"""
+        build(dir, "build.gradle.kts" to declaring, "docker/fixture.json" to "{\"rows\": 1}\n", oneClass, oneTest, secondClass, secondTest)
+        ignoreBuildOutputs(dir)
+        git(dir, "init", "-q")
+        commit(dir, "base")
+        File(dir, "docker/fixture.json").writeText("{\"rows\": 2}\n")
+        commit(dir, "fixture")
+
+        val output = select(dir, "HEAD~1")
+
+        assertEquals(bothTests, ranTests(dir), output)
+        val notes = decisionNotes(dir)
+        assertFalse("refusal-kind" in notes, "the declared path refused: $notes\n$output")
+        assertEquals("map-unusable", notes["full-run-kind"], output)
+        assertEquals("no-map", notes["rules"], output)
+        assertContains(output, "no map was found")
+        assertFalse("which dependsOn declares" in output, output)
+    }
+
+    @Test
     fun `a map with no digest table still names the table`(@TempDir dir: File) {
         committedWithAlphaChanged(dir)
         runner(dir, "test").build()
