@@ -181,9 +181,9 @@ jobs:
       - name: actionlint
         run: |
           cd "$RUNNER_TEMP"
-          curl -fsSL -o actionlint.tar.gz \
+          curl -fsSL --retry 3 -o actionlint.tar.gz \
             https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
-          curl -fsSL -o shellcheck.tar.gz \
+          curl -fsSL --retry 3 -o shellcheck.tar.gz \
             https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.gz
           sha256sum -c - <<'SUMS'
           8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz
@@ -1149,8 +1149,8 @@ jobs:
         run: ./gradlew --stop
 
   # The run's one summary: each job's result, each functional suite's tests and what failed
-  # (.github/run_summary.py). No required check is on it: it turns red only on a warning nobody
-  # recorded, which the next pull request's lint or a reader fixes, not a gate on this one.
+  # (.github/run_summary.py). No required check is on it: it fails only on a warning nobody
+  # recorded, which turns the run red without blocking the merge or the push's reuse of its suites.
   run-summary:
     name: run summary
     needs: [changes, build, maven-shard, maven, functional-shard, functional, functional-gradle9-shard, functional-gradle9,

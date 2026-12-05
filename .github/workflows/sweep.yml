@@ -472,13 +472,12 @@ jobs:
           BUDGET: ${{ needs.plan.outputs.budget }}
         run: |
           set -euo pipefail
-          names=$(jq -r '.[].project' <<< "$PLAN")
           mapfile -t planned < <(jq -r '.[].project' <<< "$PLAN")
           if [ "$REPLAY_ONLY" = true ] && [ "${COMMITS:-8}" = 0 ]; then
             # Budgeted recordings alone: each project's `capture_picks` and how its arm ended, kept
             # in a draft past the artifacts' three days.
             mkdir -p budget-recordings
-            for name in $names; do
+            for name in "${planned[@]}"; do
               for kept in downloaded/budget-"$name"/"$name"/recording.json downloaded/arms-"$name"/"$name"/budget.json; do
                 [ -f "$kept" ] || continue
                 mkdir -p "budget-recordings/$name" && cp "$kept" "budget-recordings/$name/"
@@ -512,9 +511,9 @@ jobs:
           declared=()
           mkdir -p evidence
           started=$(date +%s)
-          total=$(wc -w <<< "$names")
+          total=${#planned[@]}
           collected=0
-          for name in $names; do
+          for name in "${planned[@]}"; do
             # Each project's files collected so far: the loop's `continue`s skip a count at its end.
             [ "$collected" = 0 ] || python3 bench/progress.py "$collected" "$total" projects "$started" merge
             collected=$((collected + 1))

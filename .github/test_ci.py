@@ -2247,7 +2247,7 @@ def case_verify_runs_each_job_on_the_answer_its_suites_need():
 PUSHED, PUSHED_TREE, PR_HEAD, OTHER_TREE = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 
 
-def _pr_jobs(skipped=(), failed=(), run_id=7):
+def _pr_jobs(skipped=(), failed=(), run_id=7, summary="success"):
     """A pull request run's jobs as the API lists them: a group skipped at job level shows each of
     its matrix jobs once, under its unexpanded name (as run 44852166450, a Maven-only change, did)."""
     jobs = [("what changed", "success")]
@@ -2259,6 +2259,7 @@ def _pr_jobs(skipped=(), failed=(), run_id=7):
         count = int(shards.group(1)) if shards else 0
         expanded = [ci.SHARD_NAME.sub(f"(shard {i}/{count})", name) for i in range(1, count + 1)] if shards else [name]
         jobs += [(each, "failure" if each in failed else "success") for each in expanded]
+    jobs.append((ci.RUN_SUMMARY, summary))
     return {"total_count": len(jobs), "jobs": [{"name": n, "conclusion": c, "run_id": run_id} for n, c in jobs]}
 
 
@@ -2322,6 +2323,12 @@ def case_a_push_to_main_skips_only_what_its_pull_request_run_proved():
             dict(older_green, conclusion="failure"),
             dict(run, id=7, status="completed", conclusion="success", created_at="2026-11-20T09:00:00Z")]}},
          {"unit": False, "maven": False, "gradle": False}),
+        ("only the run summary failed, on a warning", {"runs": {"workflow_runs": [
+            dict(run, id=7, status="completed", conclusion="failure", created_at="2026-11-20T09:00:00Z")]},
+            "jobs": _pr_jobs(summary="failure")}, {"unit": False, "maven": False, "gradle": False}),
+        ("the run summary and a shard failed", {"runs": {"workflow_runs": [
+            dict(run, id=7, status="completed", conclusion="failure", created_at="2026-11-20T09:00:00Z")]},
+            "jobs": _pr_jobs(failed=("functional on Gradle 9 (shard 2/5)",), summary="failure")}, everything),
         ("a run of another event", {"runs": {"workflow_runs": [dict(older_green, event="push")]}}, everything),
         ("jobs of another run", {"jobs": _pr_jobs(run_id=8)}, everything),
         ("a jobs page short of the total", {"jobs": dict(_pr_jobs(), total_count=40)}, everything),
@@ -6947,6 +6954,38 @@ def case_a_warning_fails_the_run_unless_it_is_recorded():
     return problems
 
 
+def case_the_run_s_warnings_are_read_from_its_finished_jobs():
+    """Only a finished job's warnings count; a notice or the summary's own running job do not."""
+    pages = {
+        "repos/o/r/actions/runs/1/jobs?filter=latest&per_page=100": [
+            {"id": 1, "name": "build", "status": "completed"}, {"id": 2, "name": ci.RUN_SUMMARY, "status": "in_progress"}],
+        "repos/o/r/check-runs/1/annotations?per_page=100": [
+            {"annotation_level": "warning", "message": "Node.js 20 actions are deprecated."},
+            {"annotation_level": "notice", "message": "runner image moves"}],
+        "repos/o/r/check-runs/2/annotations?per_page=100": [{"annotation_level": "warning", "message": "own step"}],
+    }
+    problems = 0
+    real_gh, real_recorded = run_warnings._gh, run_warnings.RECORDED
+    try:
+        run_warnings._gh = pages.__getitem__
+        with tempfile.TemporaryDirectory() as root:
+            for recorded, expected in (("", 1), ("build | Node.js 20 actions are deprecated* | no release yet\n", 0)):
+                run_warnings.RECORDED = os.path.join(root, "recorded.txt")
+                with open(run_warnings.RECORDED, "w", encoding="utf-8") as handle:
+                    handle.write(recorded)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = run_warnings.main(["o/r", "1"])
+                if code != expected or "1 warning(s)" not in out.getvalue():
+                    problems += fail(f"recorded {recorded!r}: exit {code}, printed {out.getvalue()!r}")
+    finally:
+        run_warnings._gh, run_warnings.RECORDED = real_gh, real_recorded
+    with open(os.path.join(WORKFLOWS, "verify.yml"), encoding="utf-8") as handle:
+        if f"    name: {ci.RUN_SUMMARY}\n" not in (_job_block(handle.read(), "run-summary") or ""):
+            problems += fail("verify.yml's run-summary job is not named as push reuse expects")
+    return problems
+
+
 def case_every_recorded_warning_has_a_reason():
     with open(run_warnings.RECORDED, encoding="utf-8") as handle:
         run_warnings.recorded_warnings(handle.read())
@@ -7151,6 +7190,7 @@ CASES = (
     case_the_publish_jobs_restore_the_cache_of_the_job_that_publishes_on_main,
     case_codeql_drops_only_the_excluded_rule_on_its_one_file,
     case_a_warning_fails_the_run_unless_it_is_recorded,
+    case_the_run_s_warnings_are_read_from_its_finished_jobs,
     case_every_recorded_warning_has_a_reason,
 )
 
