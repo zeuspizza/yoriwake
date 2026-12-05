@@ -180,6 +180,7 @@ private fun judge(
     recorded: Map<String, String>,
     inScope: (String) -> Boolean,
 ): Kept? {
+    val versioned by lazy { artifacts.versionedNames() }
     for (prefix in prefixes.sorted()) {
         val classes = artifacts.classesFor(prefix)
         if (classes.isNullOrEmpty()) return Kept(LineOnlyKept.CLASS_UNMATCHED, prefix)
@@ -190,7 +191,8 @@ private fun judge(
         for (name in names) {
             // No touch of it was recorded, so no window could date who saw its lines.
             if (!inScope(name)) return Kept(LineOnlyKept.OUT_OF_SCOPE, name)
-            val now = current[name] ?: bytes[name]?.let { Recordability.lineDigest(it).value }
+            // A class with a multi-release variant is in [current] whole; its base's bytes alone are not it.
+            val now = current[name] ?: bytes[name]?.takeIf { versioned?.contains(name) == false }?.let { Recordability.lineDigest(it).value }
             if (now == null || recorded[name] != now) return Kept(LineOnlyKept.CLASS_UNMATCHED, name)
         }
         recorded.keys.filter { compiledFrom(it, prefix) && it !in current }.minOrNull()?.let {

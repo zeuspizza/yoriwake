@@ -34,7 +34,10 @@ internal object CompiledNames {
         readAsSource: (pathNames: Collection<String>) -> Set<String>,
         movedFrom: Map<String, String> = emptyMap(),
         pairable: (pathName: String) -> Boolean = { false },
+        /** The further compile roots [change] was split with, so a path is named as [ChangeDetection.split] named it. */
+        compileRoots: Collection<String> = emptyList(),
     ): Resolved {
+        fun pathNameOf(path: String) = ChangeDetection.pathName(path, compileRoots)
         fun classesOf(path: String): List<String>? {
             val packageName = ChangeDetection.packageOf(projectDir, path) ?: return null
             return listed(path, packageName, path.substringAfterLast('/'))?.takeIf { it.isNotEmpty() }
@@ -45,15 +48,15 @@ internal object CompiledNames {
         val droppedPathNames = linkedMapOf<String, String>()
         val movedNames = linkedMapOf<String, String>()
         fun keepTrack(path: String, resolved: Set<String>) {
-            val pathName = ChangeDetection.pathName(path)?.takeIf { it !in resolved } ?: return
+            val pathName = pathNameOf(path)?.takeIf { it !in resolved } ?: return
             droppedPathNames[path] = pathName
             if (path.endsWith(".kt")) inlineSources += pathName
         }
         val byPath = change.prefixesByPath.mapValuesTo(linkedMapOf()) { (path, names) ->
             val classes = classesOf(path) ?: return@mapValuesTo names
-            val resolved = namesFor(path, names, classes)
-            val pathName = ChangeDetection.pathName(path)
-            val old = movedFrom[path]?.takeIf { it in change.prefixesByPath }?.let(ChangeDetection::pathName)
+            val resolved = namesFor(path, names, classes, compileRoots)
+            val pathName = pathNameOf(path)
+            val old = movedFrom[path]?.takeIf { it in change.prefixesByPath }?.let(::pathNameOf)
             if (old != null && pathName != null && pathName in resolved && pathName !in classes && pairable(pathName)) movedNames[pathName] = old
             if (resolved != names) replaced++
             dropped += (names - resolved).size
@@ -65,7 +68,7 @@ internal object CompiledNames {
         var routed = 0
         for ((path, names) in change.codeLess) {
             val classes = classesOf(path) ?: continue
-            val resolved = namesFor(path, names, classes)
+            val resolved = namesFor(path, names, classes, compileRoots)
             unmappable.remove(path)
             byPath[path] = resolved
             inlinable = inlinable || ChangeDetection.inlinable(path)
@@ -101,8 +104,8 @@ internal object CompiledNames {
      * class or file class was compiled, and the outermost name of any class none of these covers (a
      * `@file:JvmName` facade, a multifile part, the capitalised file class of a lowercase file).
      */
-    fun namesFor(path: String, names: Set<String>, classes: List<String>): Set<String> {
-        val pathName = ChangeDetection.pathName(path)
+    fun namesFor(path: String, names: Set<String>, classes: List<String>, compileRoots: Collection<String> = emptyList()): Set<String> {
+        val pathName = ChangeDetection.pathName(path, compileRoots)
         val result = sortedSetOf<String>()
         for (name in names) {
             if (name == pathName) {

@@ -327,6 +327,7 @@ internal class Selection(private val session: MavenSession, private val root: Fi
             root,
             session.allProjects.flatMap { module ->
                 (module.compileSourceRoots + module.testCompileSourceRoots).map(::File) +
+                    configuredCompileRoots(module, session).map { if (it.isAbsolute) it else File(module.basedir, it.path) } +
                     (module.resources + module.testResources).mapNotNull { it.directory?.let(::File) }
                         .filterNot { it.absoluteFile.normalize() in moduleDirs }
             },

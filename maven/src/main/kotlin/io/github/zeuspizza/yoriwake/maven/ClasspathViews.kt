@@ -46,7 +46,38 @@ internal fun classpathView(
         override fun closureModules(): Set<String>? = runCatching {
             session.projectDependencyGraph.getUpstreamProjects(project, true).mapTo(mutableSetOf()) { it.id }
         }.getOrNull()
+        override fun compileRoots(): List<String> = compileRoots(session, root)
     }
+
+/**
+ * Every directory a reactor module compiles sources from, root-relative: its model's, and those a
+ * `maven-compiler-plugin` execution's configuration names, as a multi-release overlay's second
+ * execution does. One that is some module's resource directory, lies outside [root] or is [root]
+ * itself is left out, and so is a configured one that cannot be resolved here: its files stay
+ * unmappable.
+ */
+internal fun compileRoots(session: MavenSession, root: File): List<String> {
+    val base = root.absoluteFile.toPath().normalize()
+    val resources = session.allProjects.flatMap { module ->
+        (module.build.resources + module.build.testResources).mapNotNull { resource ->
+            resource.directory?.let { File(it).let { dir -> if (dir.isAbsolute) dir else File(module.basedir, it) }.toPath().normalize() }
+        }
+    }.toSet()
+    return session.allProjects.flatMap { module ->
+        ((module.compileSourceRoots + module.testCompileSourceRoots).map(::File) + configuredCompileRoots(module, session))
+            .map { (if (it.isAbsolute) it else File(module.basedir, it.path)).toPath().normalize() }
+    }.filter { it.startsWith(base) && it != base && it !in resources }
+        .map { base.relativize(it).invariantSeparatorsPathString }
+        .distinct()
+}
+
+/** The roots [module]'s `maven-compiler-plugin` configuration names, those that resolve here. */
+internal fun configuredCompileRoots(module: MavenProject, session: MavenSession): List<File> =
+    module.buildPlugins.filter { it.artifactId == "maven-compiler-plugin" }
+        .flatMap { plugin -> listOf(plugin.configuration) + plugin.executions.map { it.configuration } }
+        .filterIsInstance<Xpp3Dom>()
+        .flatMap { config -> COMPILER_ROOT_ELEMENTS.mapNotNull(config::getChild).flatMap { rootValues(it, false) } }
+        .mapNotNull { value -> resolve(module, session, value)?.trim()?.ifEmpty { null }?.let(::File) }
 
 /**
  * The paths [project]'s build reads, whichever plugin reads them: every value of its effective
@@ -243,6 +274,9 @@ private fun rootValues(node: Xpp3Dom, under: Boolean): List<String> {
     val inside = under || node.name in ROOT_ELEMENTS
     return listOfNotNull(node.value?.takeIf { inside }) + node.children.flatMap { rootValues(it, inside) }
 }
+
+/** The compiler's configuration elements that name the roots it compiles. */
+private val COMPILER_ROOT_ELEMENTS = listOf("compileSourceRoots", "testCompileSourceRoots")
 
 /** Configuration elements the compiling plugins (compiler, build-helper, Kotlin, resources) name roots with. */
 private val ROOT_ELEMENTS = setOf(

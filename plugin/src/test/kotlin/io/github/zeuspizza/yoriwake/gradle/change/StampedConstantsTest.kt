@@ -215,4 +215,34 @@ class StampedConstantsTest {
         assertFalse(tracked("dev.Stamp", "Stamp.java"))
         assertFalse(tracked("dev.Other", "Other.java"))
     }
+
+    @Test
+    fun `a class whose multi-release variant changed is never masked by its base's bytes`(@TempDir root: File) {
+        val classes = File(root, "build/classes")
+        javac(classes, buildConfig(1), app(), coded)
+        val then = capture(root, classes)
+        javac(classes, buildConfig(2), app(), coded)
+        val variant = File(root, "variant")
+        javac(variant, buildConfig(2), app("y"))
+        File(variant, "App.class").copyTo(File(classes, "META-INF/versions/11/App.class"))
+
+        val found = assertNotNull(apply(then, root, classes, declared = listOf("BuildConfig#BUILD_TIME")))
+        assertFalse("App" in found.masked, found.masked.toString())
+        assertTrue("App" in found.added)
+    }
+
+    @Test
+    fun `a class whose multi-release variant changed is never read as reordered by its base's bytes`(@TempDir root: File) {
+        val classes = File(root, "build/classes")
+        javac(classes, buildConfig(1), app())
+        // A map recorded before the variant was folded in holds the base's own digest under its name.
+        val recorded = mapOf("App" to assertNotNull(Recordability.unorderedDigest(File(classes, "App.class").readBytes()).value))
+        val variant = File(root, "variant")
+        javac(variant, buildConfig(1), app("y"))
+        File(variant, "App.class").copyTo(File(classes, "META-INF/versions/11/App.class"))
+
+        val kept = withoutReorderedSynthetics(recorded, DigestWidening(added = setOf("App")), emptyList(), artifacts(root, classes))
+        assertEquals(setOf("App"), kept.added)
+        assertEquals(emptySet(), kept.reordered)
+    }
 }
