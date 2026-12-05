@@ -25,6 +25,8 @@ final class ReviewedLibraries {
      * Loading class, then the file name; for a conditional entry, then the guard classes, the
      * version file beside the first, and the versions reviewed, each list comma-separated. For an
      * entry identified by its bytes, {@code identity:<group>}, the artifact, and the versions reviewed.
+     * For an entry identified by its digest, {@code digest:} and the SHA-256 of each build reviewed,
+     * the system properties naming the classes it registers natives for, and the classes reviewed.
      */
     private static final String[][] REVIEWED = {
         // Netty's loader defines this helper into the transport's class loader and loads through it.
@@ -79,9 +81,39 @@ final class ReviewedLibraries {
                 + "6f2b8059d26491bb262815fb44547f418c8258d5d0a14091d1a14ff26d0373f0"},
         // Its file-watching library, which only watches directories it is given.
         {"org.gradle.fileevents.FileEvents", "libgradle-fileevents\\.(so|dylib)"},
-        // Robolectric's native runtime up to SDK 34. From SDK 35 the same class loads the android-all
-        // jar's libandroid_runtime, another build nobody reviewed.
+        // Robolectric's native runtime up to SDK 34.
         {"org.robolectric.nativeruntime.DefaultNativeRuntimeLoader", "librobolectric-nativeruntime\\.(so|dylib)"},
+        // From SDK 35 the android-all jar's libandroid_runtime: every SDK ships a different build of
+        // that name, holding the natives of the whole framework, jar readers included. It registers
+        // only those of the classes two properties name, so it counts for SDK 36's builds (Linux
+        // x86_64, macOS aarch64 and x86_64) and for the classes Robolectric 4.16.1 names.
+        {"org.robolectric.nativeruntime.DefaultNativeRuntimeLoader", "libandroid_runtime\\.(so|dylib)",
+            "digest:adcb2ae1f7037a48651b1274ff27e95ade2d3f45786ddeed437dfd0ee886e4d5,"
+                + "ad739c252c82fad64bca6a500e60b4c1fd8984f01f1a1d9bca4a5ebb2ba40de5,"
+                + "1d78c972d20a529e927e4f7c2481c5f7ffb3f38147c2acbd9d013fcc1f17c89d",
+            "core_native_classes,graphics_native_classes",
+            "android.animation.PropertyValuesHolder,android.database.CursorWindow,"
+                + "android.database.sqlite.SQLiteConnection,android.database.sqlite.SQLiteRawStatement,"
+                + "android.media.ImageReader,android.os.SystemProperties,android.text.Hyphenator,"
+                + "android.view.Surface,com.android.internal.util.VirtualRefBasePtr,"
+                + "libcore.util.NativeAllocationRegistry,"
+                + "android.graphics.Bitmap,android.graphics.BitmapFactory,android.graphics.ByteBufferStreamAdaptor,"
+                + "android.graphics.Camera,android.graphics.Canvas,android.graphics.CanvasProperty,"
+                + "android.graphics.Color,android.graphics.ColorFilter,android.graphics.ColorSpace,"
+                + "android.graphics.CreateJavaOutputStreamAdaptor,android.graphics.DrawFilter,"
+                + "android.graphics.FontFamily,android.graphics.Gainmap,android.graphics.Graphics,"
+                + "android.graphics.HardwareRenderer,android.graphics.HardwareRendererObserver,"
+                + "android.graphics.ImageDecoder,android.graphics.Interpolator,android.graphics.MaskFilter,"
+                + "android.graphics.Matrix,android.graphics.NinePatch,android.graphics.Paint,android.graphics.Path,"
+                + "android.graphics.PathEffect,android.graphics.PathIterator,android.graphics.PathMeasure,"
+                + "android.graphics.Picture,android.graphics.RecordingCanvas,android.graphics.Region,"
+                + "android.graphics.RenderEffect,android.graphics.RenderNode,android.graphics.Shader,"
+                + "android.graphics.Typeface,android.graphics.YuvImage,"
+                + "android.graphics.animation.NativeInterpolatorFactory,android.graphics.animation.RenderNodeAnimator,"
+                + "android.graphics.drawable.AnimatedVectorDrawable,android.graphics.drawable.AnimatedImageDrawable,"
+                + "android.graphics.drawable.VectorDrawable,android.graphics.fonts.Font,"
+                + "android.graphics.fonts.FontFamily,android.graphics.text.LineBreaker,"
+                + "android.graphics.text.MeasuredText,android.graphics.text.TextRunShaper,android.util.PathParser"},
     };
 
     private static final Pattern[] PATTERNS = new Pattern[REVIEWED.length];

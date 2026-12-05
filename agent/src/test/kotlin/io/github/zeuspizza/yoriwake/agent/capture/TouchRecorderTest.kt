@@ -717,6 +717,8 @@ class TouchRecorderTest {
             ),
             "org.robolectric.nativeruntime.DefaultNativeRuntimeLoader" to listOf(
                 "librobolectric-nativeruntime.so", "librobolectric-nativeruntime.dylib",
+                // Conditional: its bytes and the classes it registers then decide.
+                "libandroid_runtime.so", "libandroid_runtime.dylib",
             ),
         )
         for ((loader, files) in reviewed) {
@@ -749,11 +751,27 @@ class TouchRecorderTest {
         assertFalse(ReviewedLibraries.reviewed("net.rubygrapefruit.platform.internal.NativeLibraryLoader",
             "libgradle-fileevents.dylib"))
         assertFalse(ReviewedLibraries.reviewed("org.gradle.fileevents.FileEvents", "gradle-fileevents.dll"))
-        // Robolectric's runtime for SDK 35 and later is another build, and a renamed copy is not the library.
-        for (file in listOf("libandroid_runtime.so", "libandroid_runtime.dylib", "robolectric-nativeruntime.dll",
-            "librobolectric-nativeruntime123.so", "libshaded_robolectric-nativeruntime.so")) {
+        // Neither runtime's Windows build was reviewed, and a renamed copy is not the library.
+        for (file in listOf("robolectric-nativeruntime.dll", "librobolectric-nativeruntime123.so",
+            "libshaded_robolectric-nativeruntime.so", "libandroid_runtime.dll", "android_runtime.dll",
+            "libandroid_runtime123.so", "libshaded_android_runtime.dylib")) {
             assertFalse(ReviewedLibraries.reviewed("org.robolectric.nativeruntime.DefaultNativeRuntimeLoader", file), file)
         }
+    }
+
+    @Test
+    fun `Robolectric's SDK 35 and later runtime of bytes nobody reviewed touches every class from its load`(
+        @TempDir dir: File,
+    ) {
+        val recorder = TouchRecorder()
+        // Another SDK's build: the same name from the same class, other bytes.
+        val file = File(dir, "libandroid_runtime.so").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        recorder.library(arrayOf<Any>(classNamed("org.robolectric.nativeruntime.DefaultNativeRuntimeLoader"), file.path))
+
+        val (kind, why) = drained(recorder).single()
+        assertEquals(AgentContract.TOUCH_ALL, kind)
+        assertTrue(why.startsWith("a reviewed native library was loaded without its condition: libandroid_runtime.so, "
+            + "since its SHA-256 "), why)
     }
 
     @Test

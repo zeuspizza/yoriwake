@@ -591,6 +591,10 @@ public final class TouchRecorder implements CaptureSession.Touches {
         if (entry.length == 2) {
             return null;
         }
+        if (entry[2].startsWith("digest:")) {
+            return LibraryDigest.unmet(loaded, entry[2].substring("digest:".length()).split(","), entry[3].split(","),
+                    entry[4].split(","), System::getenv, System::getProperty);
+        }
         if (entry[2].startsWith("identity:")) {
             return JarIdentity.unmet(caller, loaded, entry[2].substring("identity:".length()), entry[3],
                     entry[4].split(","), System::getenv, name -> {
