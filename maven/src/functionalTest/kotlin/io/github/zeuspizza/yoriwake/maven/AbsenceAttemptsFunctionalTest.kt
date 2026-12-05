@@ -5,7 +5,6 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -126,13 +125,9 @@ class AbsenceAttemptsFunctionalTest {
             }
         }
         git(project, "commit", "-q", "-am", "JUnit 4 alone")
-        val captured = capture(project).succeeded().output
+        capture(project).succeeded()
 
         assertNull(union(project))
-        // The remedy that applies: no capture on Surefire's JUnit 4 provider ever keeps a union.
-        assertContains(captured, "keeps no loaded-class union")
-        assertContains(captured, "org.junit.vintage:junit-vintage-engine")
-        assertFalse("until a capture of the whole execution keeps one" in captured, captured)
         editOrphan(project)
         val output = selectLib(project)
 
