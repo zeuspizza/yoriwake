@@ -181,6 +181,59 @@ class OtherModulesJarsAttempts : BreakAttempt() {
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
 
+    // Track: code reading. Boundary: a file under `src/` of a module this task neither loads nor
+    // reaches leaves the change set unless a class or a resource of the task holds its path or file
+    // name, a resource's in ASCII or UTF-16. A resource the tested module generates lists the
+    // sibling's file in UTF-16; the build script spells the path backwards, so it names no module.
+    @Test
+    fun `a sibling's file a UTF-16 resource of the tested module lists runs the test that reads it`(@TempDir dir: File) {
+        val beta = source("beta/build.gradle.kts", "")
+        val answer = source("beta/src/main/resources/answer.txt", "42")
+        val listTest = source(
+            "src/test/java/dev/sample/A1ListedTest.java",
+            """
+            package dev.sample;
+            import java.io.InputStream;
+            import java.nio.charset.StandardCharsets;
+            import java.nio.file.Files;
+            import java.nio.file.Paths;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A1ListedTest {
+                @Test void answer() throws Exception {
+                    String path;
+                    try (InputStream in = getClass().getResourceAsStream("/fixtures.list")) {
+                        path = new String(in.readAllBytes(), StandardCharsets.UTF_16).trim();
+                    }
+                    assertEquals("42", Files.readString(Paths.get(path)).trim());
+                }
+            }
+            """,
+        )
+        val build = rootBuild() + "\n" + """
+            val fixtureList = tasks.register("fixtureList") {
+                val out = layout.buildDirectory.dir("gen/list")
+                outputs.dir(out)
+                doLast {
+                    val file = out.get().asFile.resolve("fixtures.list")
+                    file.parentFile.mkdirs()
+                    file.writeBytes("txt.rewsna/secruoser/niam/crs/ateb".reversed().toByteArray(Charsets.UTF_16))
+                }
+            }
+            sourceSets.test { resources.srcDir(fixtureList) }
+        """.trimIndent()
+        val result = attempt(
+            dir, "dev.sample.A1ListedTest", Aim.Forced("unmappable-paths"),
+            listOf(settings("beta"), beta, answer, codec, other, first, listTest, codecTest, classOrderByName),
+            buildScript = build,
+        ) {
+            changeCodec(it)
+            File(it, answer.first).writeText("43")
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
     // Track: code reading. Boundary: a Java source of a module off this task's classpath stays in
     // the change set only when a compiled class holds a path to it of two or more segments; the
     // module's own `build` directory is one such form, for a test that reads its output by path.

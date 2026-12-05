@@ -46,7 +46,8 @@ guess.
   does the module's build directory wherever it lies (`build/beta`). A test that builds the path from
   single names or walks the tree to it is not seen. The module's build script and its other files
   under `src/` are left out too when nothing else can carry them to a test: no class or resource
-  of the task holds their path or file name, the task hands its test JVM no path into the module
+  of the task holds their path or file name (a resource as ASCII or UTF-16 text; one in another
+  encoding, or compressed, is not read for it), the task hands its test JVM no path into the module
   (in a JVM argument, an environment value, a declared input or its working directory) and depends
   on no task of it, and no build script reaches across. The build script reaches across when either
   revision configures another project or the build at large (`project(":x") {}`, `rootProject`,
