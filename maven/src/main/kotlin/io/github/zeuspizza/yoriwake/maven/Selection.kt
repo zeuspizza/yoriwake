@@ -170,6 +170,8 @@ internal class Selection(private val session: MavenSession, private val root: Fi
         ignore: Settings.Ignore = Settings.Ignore(emptyList(), defaults = false),
         /** The module's `stampedConstants`, from [Settings.stampedConstantsOf]. */
         stampedConstants: List<String> = emptyList(),
+        /** The module's `dependsOn` entries naming this execution, from [Settings.dependsOnOf]. */
+        dependsOn: List<Settings.DependsOn> = emptyList(),
     ): RunPlan.Kind {
         val host = Host(name, properties)
         // Whatever the run kind, as on Gradle: an observing or complement run reports the pin too.
@@ -238,7 +240,7 @@ internal class Selection(private val session: MavenSession, private val root: Fi
             plan.widening!!,
             { ChangeDetection.changedPaths(git, root, it) { path -> Recording.isBuildState(path) } },
             settings.largeChangeThreshold,
-        ) { base, changed -> LargeChange.counted(changed, declaration(ignore, listOf(base), changed)) }
+        ) { base, changed -> LargeChange.counted(changed, declaration(ignore, listOf(base), changed), ignore.notReadByTests) }
         val selected = when (settled) {
             is SelectionSetup.Outcome.RunEverything -> {
                 host.refuse(settled.kind, settled.reason)
@@ -301,8 +303,8 @@ internal class Selection(private val session: MavenSession, private val root: Fi
         val done = SelectingStep.run(
             SelectingStep.Inputs(
                 mapDir, root, paths, widened.ref, widened.origin, sourceDirs(), view,
-                notReadByTests = emptyList(), ignore = declaration(ignore, listOfNotNull(widened.ref, selected.stamp), paths),
-                declared = emptyList(), observing = observing, text = text,
+                notReadByTests = ignore.notReadByTests, ignore = declaration(ignore, listOfNotNull(widened.ref, selected.stamp), paths),
+                declared = dependsOn.map { it.resolved to it.glob }, observing = observing, text = text,
                 dependencies = dependencies,
                 narrowLineOnlyChanges = narrowLineOnlyChanges, stamp = selected.stamp, moved = selected.moved,
                 unionFilter = unionFilter,

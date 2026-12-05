@@ -1026,8 +1026,9 @@ Three things differ:
     another one executes the class in its own JVM.
   - Declare that dependency on the tests that drive such a server or container: `@Tag("yoriwake-depends-on:src/main/**")`
     (a glob over the server's sources; a leading `/` for another module's) selects them when such a
-    path changes, on Gradle and Maven. On Gradle, `dependsOn("integrationTest", "src/main/**")`
-    runs the whole task in full on such a change, so it suits a task that holds only such tests.
+    path changes, on Gradle and Maven. `dependsOn("integrationTest", "src/main/**")` (on Maven,
+    `<entry>integration-test=src/main/**</entry>`) runs the whole task or execution in full on such
+    a change, so it suits one that holds only such tests.
     `alwaysRun` runs them every time.
   - A container image the test builds itself from the project's jar (Testcontainers'
     `ImageFromDockerfile().withFileFromPath(...)`) is different: the test JVM reads the jar, which
@@ -2347,8 +2348,12 @@ the Gradle plugin.
   per child element, `<variable>DB_MODE</variable>`, `<property>build.*</property>`) and
   `<recordSequentially>`, `<narrowDependencies>` and `<narrowLineOnlyChanges>` are read per module
   too, a module with no plugin entry of its own taking the root's; the `-D` of the same name
-  overrides each of the last three. `<pathIgnore>`, `<pathIgnoreDefaults>`, `<stampedFiles>` and
-  `<stampedConstants>` are read the same way, with no `-D` form ([on Maven](#on-maven)).
+  overrides each of the last three. `<pathIgnore>`, `<pathIgnoreDefaults>`, `<stampedFiles>`,
+  `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
+  (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for
+  Gradle's `Test` task) are read the same way, with no `-D` form ([on Maven](#on-maven)). An
+  entry a parent POM hands a module without that execution is unused there; one whose id no
+  execution of the build has is unused too, with a warning naming it.
 
   ```xml
   <configuration>
@@ -2360,8 +2365,7 @@ the Gradle plugin.
 
 - **`-Dtest`** (or `-Dit.test` for Failsafe) makes a selecting run run every test it names
   (`tests-named`), as `--tests` does on Gradle.
-- **Not on Maven**: `notReadByTests`, `dependsOn` (a test's `yoriwake-depends-on:`
-  tag still selects it) and `narrowPlainRunners`.
+- **Not on Maven**: `narrowPlainRunners`.
 - **Recording a parallel suite**: under `recordSequentially`, a recording run turns Jupiter's and
   Vintage's parallel switches off through `<properties><configurationParameters>`, which outrank
   every other route, and each test JVM confirms it before recording. Any other run (selecting,
