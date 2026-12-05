@@ -1397,4 +1397,25 @@ class ResourcesAndFilesAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
+
+    // Track: code reading. Boundary: the dependency rows leave out the plugin's own agent jar, told
+    // by its path (`.gradle/yoriwake-agent/yoriwake-agent.jar`), not its file name. Here the build
+    // keeps a tool jar of its own under that file name in `.gradle/tools/`, and a newer download
+    // replaces it at the same path.
+    @Test
+    fun `a jar the build keeps under its dot-gradle directory named like the plugin's agent runs every test when it is replaced`(@TempDir dir: File) {
+        val tool = File(dir, ".gradle/tools/yoriwake-agent.jar")
+        manifestJar(tool, null, "tool.properties" to "flavor=a\n")
+        val build = buildWith("", after = "dependencies { testRuntimeOnly(files(\".gradle/tools/yoriwake-agent.jar\")) }")
+        val result = attempt(
+            dir, "dev.sample.A1ToolTest", Aim.Forced("dependencies-changed"),
+            listOf(codec, other, first, propertyTest("A1ToolTest", "tool.properties", "flavor", "a"), codecTest, classOrderByName),
+            buildScript = build,
+        ) {
+            changeCodec(it)
+            manifestJar(tool, null, "tool.properties" to "flavor=b\n")
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
 }

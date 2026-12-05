@@ -6551,6 +6551,12 @@ MUTATIONS = [
      "        val OWN_RESOURCE_CHARSETS = listOf(Charsets.ISO_8859_1, Charsets.UTF_16LE, Charsets.UTF_16BE)",
      "        val OWN_RESOURCE_CHARSETS = listOf(Charsets.ISO_8859_1)",
      unit_suite, "a path one of this build's own resources lists in UTF-16 is found, in either byte order"),
+    # A build may put a jar of its own named like the plugin's agent on the test classpath: told by
+    # name, it got no row in the classpath-files table, and its replacement ran no test.
+    ("the classpath-files table tells the plugin's agent jar by its path", CLASSPATH_FILES,
+     "    private fun isPluginAgent(entry: File) = entry.name == AgentJar.RESOURCE && entry.parentFile?.name == AgentJar.DIRECTORY\n",
+     "    private fun isPluginAgent(entry: File) = entry.name == AgentJar.RESOURCE\n",
+     unit_suite, "a build's own jar named like the plugin's agent is a dependency, its change seen"),
 ]
 # THE TESTS EACH SUITE RUNS, so a change to a test selects the guards that test is what proves.
 SUITE_TESTS = {

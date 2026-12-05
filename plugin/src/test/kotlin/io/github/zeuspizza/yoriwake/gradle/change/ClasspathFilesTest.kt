@@ -638,7 +638,7 @@ class ClasspathFilesTest {
         val tables = listOf("one", "two").map { name ->
             val machine = Machine(File(base, name))
             val module = jar(File(machine.gradleHome, moduleJar), 0L, "a.txt" to "a")
-            val agent = jar(File(machine.root, ".gradle/yoriwake-agent.jar"), 0L, "agent.txt" to "agent")
+            val agent = jar(File(machine.root, ".gradle/yoriwake-agent/yoriwake-agent.jar"), 0L, "agent.txt" to "agent")
             val local = jar(File(machine.home, "libs/local.jar"), 0L, "local.txt" to "local")
             val resources = File(machine.root, "build/resources/test").apply { mkdirs() }
             file(resources, "info.properties", "info=a")
@@ -883,6 +883,22 @@ class ClasspathFilesTest {
         assertTrue(ClasspathFiles.compare(before, found(machine.table(agent))).isEmpty)
         assertTrue(ClasspathFiles.compare(before, found(machine.table())).isEmpty)
         assertTrue(before.keys.none { "yoriwake-agent" in it }, before.toString())
+    }
+
+    @Test
+    fun `a build's own jar named like the plugin's agent is a dependency, its change seen`(@TempDir base: File) {
+        val machine = Machine(base)
+        val tool = jar(File(base, "tools/yoriwake-agent.jar"), 0L, "tool.txt" to "one")
+        val before = found(machine.table(tool))
+
+        jar(tool, 0L, "tool.txt" to "two")
+
+        val moved = ClasspathFiles.compare(before, found(machine.table(tool)))
+        assertEquals(mapOf("dependency:<outside>/yoriwake-agent.jar" to "changed"), moved.files)
+        assertEquals(
+            listOf("dependency:<outside>/yoriwake-agent.jar"),
+            ClasspathFiles.keys(listOf(tool), listOf(), machine.root, machine.homes).map { it.key },
+        )
     }
 
     @Test
