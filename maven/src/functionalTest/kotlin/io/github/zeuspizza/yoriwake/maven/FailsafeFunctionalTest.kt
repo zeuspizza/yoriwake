@@ -214,4 +214,121 @@ class FailsafeFunctionalTest {
 
         assertContains(output.substringAfter("[yoriwake] $name ", ""), "Running dev.demo.app.AppIT")
     }
+
+    /**
+     * The demo's integration tests plus a server Maven starts before them (an async `exec` in
+     * `pre-integration-test`) from `app`'s classpath, and [ApiServerIT] asking it for `App`'s welcome:
+     * the server's JVM runs Greeter where no agent sees it. AppIT executes Greeter in its own JVM,
+     * so a change to it narrows rather than running every integration test; ApiServerIT runs before
+     * it by name, so the first load of Greeter in that JVM does not select it either.
+     */
+    private fun withServer(dir: File, tag: String?): File = withIntegrationTests(dir).also { project ->
+        File(project, "app/pom.xml").edit {
+            it.replace(
+                "    <plugins>\n",
+                "    <plugins>\n" +
+                    "      <plugin>\n" +
+                    "        <groupId>org.codehaus.mojo</groupId><artifactId>exec-maven-plugin</artifactId><version>3.5.0</version>\n" +
+                    "        <executions><execution><id>start-server</id><phase>pre-integration-test</phase><goals><goal>exec</goal></goals>\n" +
+                    "          <configuration>\n" +
+                    "            <executable>java</executable><async>true</async><asyncDestroyOnShutdown>true</asyncDestroyOnShutdown>\n" +
+                    "            <arguments><argument>-classpath</argument><classpath/><argument>dev.demo.app.Server</argument>\n" +
+                    "              <argument>\${project.build.directory}/server.port</argument></arguments>\n" +
+                    "          </configuration>\n" +
+                    "        </execution></executions>\n" +
+                    "      </plugin>\n",
+            )
+        }
+        File(project, "app/src/main/java/dev/demo/app/Server.java").writeText(
+            """
+            package dev.demo.app;
+
+            import java.io.OutputStreamWriter;
+            import java.io.Writer;
+            import java.net.InetAddress;
+            import java.net.ServerSocket;
+            import java.net.Socket;
+            import java.nio.file.Files;
+            import java.nio.file.Path;
+            import java.nio.file.Paths;
+            import java.nio.file.StandardCopyOption;
+
+            public class Server {
+                public static void main(String[] a) throws Exception {
+                    try (ServerSocket server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
+                        Path written = Paths.get(a[0] + ".tmp");
+                        Files.writeString(written, Integer.toString(server.getLocalPort()));
+                        Files.move(written, Paths.get(a[0]), StandardCopyOption.ATOMIC_MOVE);
+                        // Ends on its own if Maven does not stop it.
+                        server.setSoTimeout(120_000);
+                        while (true) {
+                            try (Socket s = server.accept(); Writer w = new OutputStreamWriter(s.getOutputStream())) {
+                                w.write(new App().welcome());
+                            }
+                        }
+                    }
+                }
+            }
+            """.trimIndent() + "\n"
+        )
+        File(project, "app/src/test/java/dev/demo/app/ApiServerIT.java").writeText(
+            """
+            package dev.demo.app;
+
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+
+            import java.net.InetAddress;
+            import java.net.Socket;
+            import java.nio.file.Files;
+            import java.nio.file.Path;
+            import java.nio.file.Paths;
+            import org.junit.jupiter.api.Tag;
+            import org.junit.jupiter.api.Test;
+
+            ${tag?.let { "@Tag(\"$it\")" }.orEmpty()}
+            class ApiServerIT {
+                @Test
+                void welcomes() throws Exception {
+                    Path port = Paths.get("target/server.port");
+                    for (int i = 0; i < 300 && !Files.exists(port); i++) Thread.sleep(100);
+                    try (Socket s = new Socket(InetAddress.getLoopbackAddress(), Integer.parseInt(Files.readString(port)))) {
+                        assertEquals("Hello, app", new String(s.getInputStream().readAllBytes()));
+                    }
+                }
+            }
+            """.trimIndent() + "\n"
+        )
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "a server the build starts")
+        FunctionalMaven.run(maven, project, "verify").succeeded()
+        // The next run's server writes a new one; a stale file would point the test at a closed port.
+        File(project, "app/target/server.port").delete()
+        File(project, "lib/src/main/java/dev/demo/lib/Greeter.java").edit { it.replace("\"Hello, \" + name", "\"Hello, \".concat(name)") }
+        git(project, "commit", "-q", "-am", "an edit")
+    }
+
+    @Test
+    fun `an integration test that drives a server Maven started is skipped when only the server runs the change`(
+        @TempDir dir: File,
+    ) {
+        val project = withServer(dir, tag = null)
+
+        val output = FunctionalMaven.run(maven, project, "verify", *select).succeeded().output
+
+        val integration = output.substringAfter("[yoriwake] $name ", "")
+        assertContains(integration, "Running dev.demo.app.AppIT")
+        assertFalse("Running dev.demo.app.ApiServerIT" in integration, output)
+    }
+
+    @Test
+    fun `a depends-on tag over the server's sources selects the integration test that drives it`(@TempDir dir: File) {
+        val project = withServer(dir, tag = "yoriwake-depends-on:/lib/src/main/**")
+
+        val output = FunctionalMaven.run(maven, project, "verify", *select).succeeded().output
+
+        assertContains(output.substringAfter("[yoriwake] $name ", ""), "Running dev.demo.app.ApiServerIT")
+        val map = maps(project).single { "failsafe" in it.name }
+        val rows = File(map, "decisions.tsv").readLines().filter { "ApiServerIT" in it && !it.startsWith("#") }
+        assertEquals(setOf("included\tDECLARES_CHANGED_PATH"), rows.map { it.substringAfter("\t") }.toSet(), rows.toString())
+    }
 }
