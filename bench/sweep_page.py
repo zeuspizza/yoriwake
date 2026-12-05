@@ -15,7 +15,8 @@ A run that only replayed commits has no `sweep.json`, and its page is that secti
 
 Where the run measured a paired isolated or budget arm, the page has one table per arm of it and
 the shared arm over the rows both measured (rows narrowed, tests run, selected seconds, recording
-seconds), and names each project whose arm did not run or did not finish, with the reason.
+seconds), names each project whose arm did not run or did not finish, with the reason, and counts
+the projects whose budget picked no class to isolate (by design, left out of the budget figure).
 
 Under the results line, the shared arm's recall over every merged project with its missed count
 split into order-dependent and other misses (`sweep.json`'s `recall`); each project's missed counts
@@ -232,10 +233,10 @@ ARM_TITLES = {
 }
 
 
-def isolated_section(states, arm="isolated"):
+def isolated_section(states, arm="isolated", empty_picks=()):
     """Both arms side by side per project, from `sweep.json`'s `isolated` (or `budget`) entry, over
     the rows both arms measured; a project whose arm did not run or finish is a line with its
-    reason."""
+    reason, except those in `empty_picks`, whose budget picked no class: one line counts them."""
     if not isinstance(states, dict) or not states:
         return []
     ran = {name: state for name, state in sorted(states.items())
@@ -268,7 +269,13 @@ def isolated_section(states, arm="isolated"):
     lines += [f"- **{name}**: {arm} arm {_cell((state or {}).get('status')) or 'unknown'}"
               f"{': ' + str(state['reason']) if (state or {}).get('reason') else ''}"
               for name, state in sorted(states.items())
-              if name not in ran and isinstance(state, (dict, type(None)))]
+              if name not in ran and name not in empty_picks
+              and isinstance(state, (dict, type(None)))]
+    empty = sorted(name for name in empty_picks if name in states and name not in ran)
+    if empty:
+        # By design: such a map is the shared one, and its rows would repeat the shared arm's.
+        lines.append(f"- {len(empty)} project(s) picked no test class within the budget, so their "
+                     f"map is the shared one and they are left out: {', '.join(empty)}")
     return lines + [""]
 
 
@@ -312,9 +319,13 @@ def page(merged_dir, unpacked_dir, run=None):
                   f"with the maps and decision records")
     lines += [f"Results: {where}.", ""]
     lines += recall_line(sweep.get("recall"))
+    empty_picks = {entry.get("project") for entry in sweep.get("not_measured") or []
+                   if isinstance(entry, dict) and entry.get("status") == "by-design"
+                   and entry.get("cause") == "empty-pick"}
     for paired in ARM_TITLES:
         try:
-            lines += isolated_section(sweep.get(paired), paired)
+            lines += isolated_section(sweep.get(paired), paired,
+                                      empty_picks if paired == "budget" else ())
         except Exception as error:  # noqa: BLE001 -- an odd entry must not cost the page its rows
             lines += [f"The {paired} arm's figures could not be shown ({type(error).__name__}).",
                       ""]

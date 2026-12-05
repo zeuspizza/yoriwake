@@ -287,6 +287,12 @@ jobs:
         with:
           cache-disabled: true
           add-job-summary: on-failure
+      # This job builds nothing it ships: it signs and uploads the files `verify` built from Central,
+      # so the build's own plugins may come from the mirror. On the 0.8.0 tag, Central's 429 for one
+      # of them failed this signing. Optional by design: without it, Gradle asks Central as before.
+      - name: Central's mirror first
+        continue-on-error: true
+        run: python3 .github/ci.py central-mirror
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-files
@@ -365,6 +371,10 @@ jobs:
         with:
           cache-disabled: true
           add-job-summary: on-failure
+      # As in `publish`: the files it signs were built from Central; its own plugins need not be.
+      - name: Central's mirror first
+        continue-on-error: true
+        run: python3 .github/ci.py central-mirror
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-files

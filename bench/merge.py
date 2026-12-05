@@ -17,9 +17,11 @@ which projects it lacks, and the workflow still fails the run.
 A later run that re-measures some of those projects completes the earlier sweep with
 `--completes DIR`, the earlier run's unpacked release (its `merged/` and `art/`). The result is one
 sweep of both: the earlier run's plan, each project's file from the run that measured it, and a
-project still missing with this run's reason if it declared one. It refuses a project the earlier
-run merged or did not plan, another arm, and, as any sweep does, files measured under more than one
-selector or grammar.
+project still missing with this run's reason if it declared one. A project the earlier run merged
+with an isolated or budget arm it did not measure may be re-run, as a whole: every file and entry of
+it then comes from this run, so the sweep still holds one draw per project, and if it fails again
+the earlier merge stands. It refuses any other project the earlier run merged, one it did not plan,
+another arm, and, as any sweep does, files measured under more than one selector or grammar.
 
 The narrowed target stops a single job once enough of its rows narrowed, which a list fixed before
 measuring cannot know. So shards measure the whole list, and the merge keeps rows in draw order up
@@ -215,16 +217,21 @@ def recall(rows):
 # A test induced on changes to this many distinct files of one project, and seen passing in the
 # selected arm on one of them, fails on more than the change: flagged, never subtracted.
 UNSTABLE_FILES = 3
+# Targets that name a whole commit rather than a file, each `<kind>::<sha>`.
+WHOLE_COMMIT_TARGETS = ("revert::", "commit::")
 
 
 def unstable(rows):
     """The tests of one project's rows that fail on changes unrelated to each other: induced on
     changes to `UNSTABLE_FILES` or more distinct files, and run and passed by the selected arm on
     at least one of those rows. Every row counts, forced ones included; a row that did not measure
-    `ran_but_passed` adds no pass. A report only: no figure leaves such a test out."""
+    `ran_but_passed` adds no pass. A report only: no figure leaves such a test out. A revert or
+    commit replay (`revert::<sha>`, `commit::<sha>`) is a change of its own, keyed by its whole
+    target."""
     files, passed = {}, set()
     for row in rows:
-        path = str(row.get("target") or "").split("::")[0]
+        target = str(row.get("target") or "")
+        path = target if target.startswith(WHOLE_COMMIT_TARGETS) else target.split("::")[0]
         ran = set(row.get("ran_but_passed") or [])
         for test in row.get("induced") or []:
             files.setdefault(test, set()).add(path)
@@ -481,9 +488,10 @@ def check_sweep(planned, merged, arm, isolated, missing=None):
             "unstable": {name: tests for name, tests in flagged.items() if tests}}
 
 
-def complete(directory, arm, planned, merged, missing):
+def complete(directory, arm, planned, merged, missing, arms=()):
     """This run's projects folded into the earlier sweep unpacked at `directory`: the plan, the
-    merged files and the missing projects of both, for `check_sweep` to judge as one sweep."""
+    merged files and the missing projects of both, for `check_sweep` to judge as one sweep. `arms`
+    are the paired arms this run measures, which a redone project needs as the earlier run did."""
     found = [os.path.join(root, "sweep.json") for root, _, names
              in os.walk(os.path.join(directory, "merged")) if "sweep.json" in names]
     if len(found) != 1:
@@ -492,11 +500,24 @@ def complete(directory, arm, planned, merged, missing):
         earlier = json.load(handle)
     if earlier.get("arm") != arm:
         raise Refused(f"the earlier sweep is the {earlier.get('arm')} arm, this one the {arm} arm")
-    # Only what the earlier sweep lacks: a project in both would hold two draws of one sweep.
+    # Only what the earlier sweep lacks. A merged project whose isolated or budget arm measured
+    # nothing is redone whole, its arms on one runner as ever; one fully measured would be a second
+    # draw to choose from.
+    lacking = {entry.get("project") for entry in earlier.get("not_measured") or []
+               if entry.get("status") == NOT_MEASURED and entry.get("arm") in ("isolated", "budget")}
     redone = sorted(name for name in planned if name in earlier["projects"])
-    if redone:
-        raise Refused(f"the earlier sweep already merged {', '.join(redone)}")
-    unplanned = sorted(name for name in planned if name not in earlier["missing"])
+    whole = [name for name in redone if name not in lacking]
+    if whole:
+        raise Refused(f"the earlier sweep already merged {', '.join(whole)}; only a project whose "
+                      f"isolated or budget arm it did not measure is re-run")
+    # Its files replace the earlier ones whole: an arm the earlier run measured and this one does
+    # not would be lost, one it lacked and this one does not run would read as measured.
+    dropped = sorted(a for a in ("isolated", "budget") if a in earlier and a not in arms)
+    if redone and dropped:
+        raise Refused(f"re-running {', '.join(redone)} without the {' and '.join(dropped)} arm the "
+                      f"earlier sweep measured")
+    unplanned = sorted(name for name in planned
+                       if name not in earlier["missing"] and name not in redone)
     if unplanned:
         raise Refused(f"the earlier sweep did not plan {', '.join(unplanned)}")
     unplanned = sorted(name for name in missing if name not in planned)
@@ -505,17 +526,21 @@ def complete(directory, arm, planned, merged, missing):
     union = {name: merge_directory(os.path.join(directory, "art", name))
              for name in earlier["projects"]}
     union.update(merged)
+    # A redone project that failed again keeps the earlier merge and what it did not measure.
+    stands = {name for name in redone if name not in merged}
+    missing = {name: reason for name, reason in missing.items() if name not in stands}
     # A project this run planned is missing only if this run says so; the earlier reason would hide
     # one that left no output.
     still = {name: reason for name, reason in earlier["missing"].items() if name not in planned}
     # What the earlier sweep did not measure stays so for the projects this run did not re-run; a
     # sweep written before the list has its missing projects to go on.
     if "not_measured" in earlier:
-        kept = [e for e in earlier["not_measured"] if e.get("project") not in planned]
+        kept = [e for e in earlier["not_measured"]
+                if e.get("project") not in planned or e.get("project") in stands]
     else:
         kept = [_entry(name, "shared", None, NOT_MEASURED, "no-outcome", reason)
                 for name, reason in sorted(still.items())]
-    return earlier["projects"] + sorted(earlier["missing"]), union, {**still, **missing}, kept
+    return earlier["projects"] + sorted(earlier["missing"]), union, {**still, **missing}, kept, stands
 
 
 def main(argv=None):
@@ -546,8 +571,11 @@ def main(argv=None):
                   if name not in missing and os.path.isdir(os.path.join(args.artifacts, name))}
         planned, own, declared, earlier = args.planned, sorted(merged), dict(missing), []
         if args.completes:
-            planned, merged, missing, earlier = complete(args.completes, args.arm, planned, merged,
-                                                         missing)
+            paired = [arm for arm in ("isolated", "budget") if getattr(args, arm)]
+            planned, merged, missing, earlier, stands = complete(args.completes, args.arm, planned,
+                                                                 merged, missing, paired)
+            # This run's failure of a project whose earlier merge stands is not that project's word.
+            declared = {name: reason for name, reason in declared.items() if name not in stands}
         summary = check_sweep(planned, merged, args.arm, args.isolated, missing)
         arm_files = {"isolated": {}, "budget": {}}
         for arm, ran in (("isolated", args.isolated), ("budget", args.budget)):
