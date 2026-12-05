@@ -10,7 +10,8 @@ import kotlin.test.assertEquals
  * A changed POM is judged by what it does to the Surefire execution: one that runs its tests as the
  * map recorded leaves the classpath and the class bytes to decide what runs; one whose Surefire
  * configuration or the properties it reads differ runs every test, and so does one to a plugin
- * that runs before the tests or to Surefire's own plugin dependencies; `.mvn` keeps forcing.
+ * that runs before the tests or to Surefire's own plugin dependencies; `.mvn` keeps forcing. Another
+ * module's POM keeps forcing too: the record holds the tested module's own plugin executions only.
  */
 class BuildEditByEffectFunctionalTest {
 
@@ -136,6 +137,25 @@ class BuildEditByEffectFunctionalTest {
 
         assertEquals(all, ran(output), output)
         assertEquals("build-edit-inputs-changed", notes(project)["refusal-kind"], output)
+    }
+
+    @Test
+    fun `another module's POM edit the other rules keep runs every test, alone or beside the tested module's`(@TempDir dir: File) {
+        // A plugin app newly runs: the other rules keep a POM whose plugins change.
+        val plugin = "<artifactId>app</artifactId>\n  <build><plugins><plugin><artifactId>maven-help-plugin</artifactId>" +
+            "<executions><execution><phase>validate</phase><goals><goal>active-profiles</goal></goals></execution></executions>" +
+            "</plugin></plugins></build>"
+        listOf(false, true).forEachIndexed { index, beside ->
+            val project = captured(File(dir, "case$index"))
+            edit(project, "app/pom.xml", "<artifactId>app</artifactId>", plugin)
+            if (beside) edit(project, "lib/pom.xml", "<artifactId>lib</artifactId>", "<artifactId>lib</artifactId>\n  <description>The library</description>")
+
+            val output = selecting(project)
+
+            assertEquals(all, ran(output), "beside $beside: $output")
+            assertEquals("unmappable-paths", notes(project)["full-run-kind"], "beside $beside: $output")
+            assertContains(output, "app/pom.xml", message = "beside $beside: $output")
+        }
     }
 
     @Test

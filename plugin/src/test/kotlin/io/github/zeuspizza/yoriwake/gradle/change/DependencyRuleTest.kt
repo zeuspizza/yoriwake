@@ -99,6 +99,8 @@ class DependencyRuleTest {
         narrowDependencies: Boolean = true,
         effect: (() -> DependencyRule.Effect)? = null,
         unmappable: () -> Set<String>? = { null },
+        maven: DependencyRule.Maven? = null,
+        effectBuildFiles: Set<String>? = null,
     ) = DependencyRule.decide(
         DependencyRule.Inputs(
             root, paths, "HEAD", mapDir,
@@ -109,6 +111,8 @@ class DependencyRuleTest {
                 jvmArguments = { jvmArguments ?: error("unreadable") },
                 configurations = { configurations },
                 ownBuildFile = ownBuildFile,
+                maven = maven,
+                effectBuildFiles = effectBuildFiles,
                 narrowDependencies = narrowDependencies,
                 effect = effect,
             ),
@@ -728,6 +732,110 @@ class DependencyRuleTest {
             decide(paths, record(own, jsonOld, math), narrowDependencies = false, effect = same, unmappable = { paths.toSet() }),
         )
         assertEquals(true, kept.byEffect)
+    }
+
+    private val modules: (String) -> Boolean = { it == "app/build.gradle.kts" || it == "lib/build.gradle.kts" }
+
+    /** A sibling module whose script declares lib-math by its notation, committed. */
+    private fun sibling() {
+        write("lib/build.gradle.kts", script)
+        write("settings.gradle.kts", "include(\"app\", \"lib\")\n")
+        git("add", "-A")
+        git("commit", "-q", "-m", "lib")
+    }
+
+    @Test
+    fun `a sibling's script that leaves the test task as recorded is accepted by effect, alone or beside the tested module's`() {
+        sibling()
+        recordInMap(record(own, jsonOld, math))
+        readsInMap()
+        inputsInMap()
+        write("lib/build.gradle.kts", script + "\ntasks.test { useJUnitPlatform { } }\n")
+
+        val alone = assertIs<Verdict.Accepted>(
+            decide(listOf("lib/build.gradle.kts"), record(own, jsonOld, math), ownBuildFile = modules, narrowDependencies = false, effect = same),
+        )
+        assertEquals(listOf("lib/build.gradle.kts"), alone.paths)
+        assertEquals(true, alone.byEffect)
+
+        write("app/build.gradle.kts", script + "\ntasks.test { failFast = false }\n")
+        val paths = listOf("app/build.gradle.kts", "lib/build.gradle.kts")
+        val both = assertIs<Verdict.Accepted>(
+            decide(paths, record(own, jsonOld, math), ownBuildFile = modules, narrowDependencies = false, effect = same),
+        )
+        assertEquals(paths, both.paths)
+    }
+
+    @Test
+    fun `a sibling's script whose effect differs forces under its kind, naming the component`() {
+        sibling()
+        write("lib/build.gradle.kts", script + "\nsubprojects { tasks.withType<Test> { systemProperty(\"x\", \"1\") } }\n")
+
+        val verdict = assertIs<Verdict.Forced>(
+            decide(
+                listOf("lib/build.gradle.kts"), record(own, jsonOld, math), ownBuildFile = modules, narrowDependencies = false,
+                effect = { DependencyRule.Effect.Differs(RefusalKind.BUILD_EDIT_INPUTS_CHANGED, "system-property:x") },
+            ),
+        )
+        assertEquals(RefusalKind.BUILD_EDIT_INPUTS_CHANGED, verdict.kind)
+        assertContains(verdict.reason, "lib/build.gradle.kts")
+        assertContains(verdict.reason, "system-property:x")
+    }
+
+    @Test
+    fun `a sibling's bump with an unrecorded effect is judged by its text with the flag and forces without it`() {
+        sibling()
+        val mathNew = jar("repo/lib-math-1.1.jar", "lib/math/Add.class")
+        recordInMap(record(own, jsonOld, math))
+        write("lib/build.gradle.kts", script.replace("lib-math:1.0", "lib-math:1.1"))
+        val current = record(own, jsonOld, mathNew, identities = identities + (mathNew to "dev.lib:lib-math"))
+        val unrecorded = { DependencyRule.Effect.Unrecorded("the map records no test inputs") }
+
+        val text = assertIs<Verdict.Accepted>(decide(listOf("lib/build.gradle.kts"), current, ownBuildFile = modules, effect = unrecorded))
+        assertEquals(false, text.byEffect)
+        assertEquals(listOf("dev.lib:lib-math"), text.modules)
+
+        val forced = assertIs<Verdict.Forced>(
+            decide(listOf("lib/build.gradle.kts"), current, ownBuildFile = modules, narrowDependencies = false, effect = unrecorded),
+        )
+        assertEquals(RefusalKind.BUILD_EDIT_INPUTS_UNRECORDED, forced.kind)
+    }
+
+    @Test
+    fun `a sibling's script the other rules drop is no change, flag or not, even when the map records no classpath`() {
+        sibling()
+        write("lib/build.gradle.kts", script.replace("lib-math:1.0", "lib-math:1.1"))
+        val dropped = { emptySet<String>() }
+
+        assertEquals(
+            Verdict.NotApplicable,
+            decide(listOf("lib/build.gradle.kts"), record(own, jsonOld, math), ownBuildFile = modules, effect = same, unmappable = dropped),
+        )
+        assertEquals(
+            Verdict.NotApplicable,
+            decide(listOf("lib/build.gradle.kts"), record(own, jsonOld, math), ownBuildFile = modules, unmappable = dropped),
+        )
+    }
+
+    @Test
+    fun `on Maven a sibling's POM is not judged by effect, so only the flag judges it, by its text`() {
+        pomRepository()
+        write("lib/pom.xml", pom)
+        git("add", "-A")
+        git("commit", "-q", "-m", "lib")
+        recordInMap(record(own, jsonOld, math))
+        write("lib/pom.xml", pom.replace("<lib.json.version>1.0<", "<lib.json.version>1.1<"))
+        val poms = listOf("pom.xml", "lib/pom.xml")
+        val maven = DependencyRule.Maven(poms = { poms }, outsideParent = { false })
+        fun decideSibling(narrow: Boolean) = decide(
+            listOf("lib/pom.xml"), record(own, jsonNew, math), configurations = null, ownBuildFile = { it in poms },
+            narrowDependencies = narrow, effect = same, maven = maven, effectBuildFiles = setOf("pom.xml"),
+        )
+
+        val text = assertIs<Verdict.Accepted>(decideSibling(narrow = true))
+        assertEquals(false, text.byEffect)
+        assertEquals(listOf("dev.lib:lib-json"), text.modules)
+        assertEquals(Verdict.NotApplicable, decideSibling(narrow = false))
     }
 
     @Test

@@ -277,6 +277,5 @@ class ClasspathFactsTest {
             listOf("build.gradle.kts", "app/build.gradle.kts", "lib/build.gradle"),
             listOf("build.gradle.kts", "app/build.gradle.kts", "app/build.gradle", "lib/build.gradle", "docs/build.gradle").filter(own),
         )
-        assertEquals(setOf("app/build.gradle.kts", "build.gradle.kts"), effectBuildFiles(facts))
     }
 }

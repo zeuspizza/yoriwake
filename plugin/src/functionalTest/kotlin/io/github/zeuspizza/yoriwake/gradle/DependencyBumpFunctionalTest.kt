@@ -268,6 +268,38 @@ class DependencyBumpFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a notation bump in a sibling's script runs the tests that reached the moved jar, and only with the flag`(@TempDir dir: File) {
+        val beta = """
+            plugins { `java-library` }
+            repositories {
+                exclusiveContent {
+                    forRepository { maven { url = uri(rootDir.resolve("repo")) } }
+                    filter { includeGroup("dev.lib") }
+                }
+            }
+            dependencies {
+                implementation("dev.lib:lib-math:1.0")
+            }
+        """.trimIndent() + "\n"
+        captured(
+            dir, "dependencies {\n    testImplementation(project(\":beta\"))\n}",
+            "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"beta\")\n",
+            "beta/build.gradle.kts" to beta,
+        )
+        File(dir, "beta/build.gradle.kts").writeText(beta.replace("lib-math:1.0", "lib-math:1.1"))
+
+        val narrowed = select(dir, "-Pyoriwake.narrowDependencies")
+
+        assertEquals(setOf("dev.sample.MathTest"), ranTests(dir), narrowed)
+        assertContains(narrowed, "change dependency versions only")
+
+        val withoutFlag = select(dir)
+
+        assertEquals(all, ranTests(dir), withoutFlag)
+        assertEquals("build-edit-inputs-unrecorded", decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE], withoutFlag)
+    }
+
+    @Test
     fun `a version value only notations read runs the tests that reached the moved jar`(@TempDir dir: File) {
         captured(dir, "val mathVersion = \"1.0\"\ndependencies {\n    testImplementation(\"dev.lib:lib-math:${'$'}mathVersion\")\n}")
         bumpScript(dir, "mathVersion = \"1.0\"", "mathVersion = \"1.1\"")

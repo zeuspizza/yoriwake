@@ -1781,11 +1781,14 @@ are in this record as well as the [environment fingerprint](#the-environment-fin
 out, as yoriwake's own: its properties and agent, JaCoCo's agent options, a selecting run's
 relaxed empty-run checks, and `forkEvery` and `maxParallelForks`, which an isolated capture sets.
 
-A selecting run whose changed paths include the tested module's build script or the root
-project's, the root's settings script, `gradle.properties` or version catalog under `gradle/`, or,
-on Maven, the tested module's POM or one of its parent POMs, compares that record with its own,
-flag or not. Another module's build script or POM is not judged this way, and changed on its own
-not by its text either: its plugins can act on the whole build. When they match, those files leave the change set and the
+A selecting run whose changed paths include a module's build script (the tested module's, the
+root's or another module's, when it is still a change after the rules above), the root's settings
+script, `gradle.properties` or version catalog under `gradle/`, or, on Maven, the tested module's
+POM or one of its parent POMs, compares that record with its own, flag or not. On Maven another
+module's POM is not judged this way: the record holds the tested module's own plugin executions
+only, not what another module's write, so it stays a path coverage cannot see
+(`unmappable-paths`), or with `narrowDependencies`, changed without a file judged this way, is judged
+by its text. When they match, those files leave the change set and the
 classpath and the class bytes decide what runs, as for an accepted
 [dependency bump](#dependency-bumps): a library new to the classpath still runs every test, moved
 libraries run the tests that reached them, and changed classes run the tests that loaded them.
@@ -1798,7 +1801,8 @@ Otherwise every test runs, naming why:
 - A component differs (`build-edit-inputs-changed`); the console names it, never its value.
 - The test task runs an action of the build's or a plugin's, whose code no record shows
   (`build-edit-task-actions`): anything but Gradle's own test execution, yoriwake's actions and the
-  one action JaCoCo adds.
+  one action JaCoCo adds. So does a task the test task depends on that runs actions but declares no
+  outputs: nothing shows what it writes.
 - What a task the test task depends on wrote off its classpath differs
   (`build-edit-dependency-outputs`).
 - The map records no such record, or some test JVM's file reads were not recorded
@@ -1814,8 +1818,9 @@ cannot see (`unmappable-paths`): their code runs in the build itself.
 With `narrowDependencies = true` in the extension (or `-Pyoriwake.narrowDependencies` for one
 invocation), a selecting run whose map holds no record of the test task's inputs (see
 [Build file edits](#build-file-edits)) judges a build file by its text instead: it runs the tests
-whose JVM reached a jar the bump moved. Another module's build script or POM is judged so only
-when it changed beside a file that section judges by effect. Off by default.
+whose JVM reached a jar the bump moved. A build file that section never judges, such as another
+module's POM, is judged by its text whatever the map records, when it changed without a file that
+section judges. Off by default.
 
 A changed build file is accepted when every line it changes is one of these, identical to the line
 it replaces but for one version literal:
