@@ -84,3 +84,13 @@ daemon_jvmargs = "-Xmx4g"
 #
 # No staging, so unlike duckduckgo-android this project is measured stock: nothing was removed from
 # the checkout and no condition attaches to a figure taken here.
+
+# NO ISOLATED RECORDING: in a fresh JVM, GlobalTimeoutTest's `coroutineTestScope = true` case hangs
+# for its full 28-day `Thread.sleep`. The global timeout is in force there (the `false` case passes in
+# the same JVM); the 100 ms interrupt that should cut the sleep short is lost. The blocking test runs
+# under `runTest`, whose `runBlocking` clears the thread's interrupt flag when it lands before the
+# test body starts, and then runs the body anyway from its `finally`. In a JVM that has not loaded
+# the `runTest` machinery yet, reaching the body can take longer than 100 ms, and in the one isolated
+# recording it did; the shared recording loads it in earlier classes and the sleep is interrupted. The
+# hang is in the project's own test, not in the recording. Remove the key to try it again.
+isolated_capture_skipped = "GlobalTimeoutTest's blocking runTest case loses its 100 ms interrupt in a cold JVM and sleeps 28 days"
