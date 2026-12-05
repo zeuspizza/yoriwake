@@ -846,6 +846,145 @@ def case_the_preflight_takes_out_only_a_project_the_plugin_declines_outright():
     return failures
 
 
+def case_failures_at_risk_in_tests_the_commit_left_unchanged_are_counted_apart():
+    """Only a failing test whose own class the commit left alone could be missed."""
+    failures = 0
+    root = os.path.join(tempfile.mkdtemp(prefix="history-unchanged-"), "repo")
+    TMP.append(os.path.dirname(root))
+    repo = Repo(root)
+    repo.commit("base", {"src/test/java/a/T.java": "t", "src/test/resources/a/U.txt": "u"})
+    repo.commit("c1", {"src/test/java/a/T.java": "t2", "src/test/kotlin/a/V.kt": "v",
+                       "src/test/resources/a/U.txt": "u2"})
+    paths = hr.changed_paths(root, repo.shas["base"], repo.shas["c1"])
+    if paths != {"src/test/java/a/T.java", "src/test/kotlin/a/V.kt", "src/test/resources/a/U.txt"}:
+        failures += fail(f"the commit's changed paths: {paths}")
+    if hr.changed_paths(root, "absent", repo.shas["c1"]) is not None:
+        failures += fail("an unknown parent did not leave the paths unknown")
+    full = report(["a.T::x", "a.T$Inner::y", "a.V::z", "a.U::w", "a.W::v"],
+                  ["a.T::x", "a.T$Inner::y", "a.V::z", "a.U::w", "a.W::v"])
+    row = hr.measure(report(["a.T::x"]), full, report([]), lambda t, m: False, changed=paths)
+    if row["at_risk_unchanged"] != ["a.U::w", "a.W::v"]:
+        failures += fail("a changed or added class (nested, Kotlin), or a changed resource, was "
+                         f"counted wrongly: {row['at_risk_unchanged']}")
+    if "at_risk_unchanged" in hr.measure(report([]), full, report([]), lambda t, m: False):
+        failures += fail("a pair without its changed paths claimed a split")
+    stubs = Stubs(full={"c1": (hr.OK, ["T::a", "U::d"]), "c2": (hr.OK, ["U::d"])},
+                  selected={"c1": ["T::a", "T::b"]})
+    asked = []
+    _, rows = hr.walk(pairs("c1", "c2"), prepare=stubs.prepare, record=stubs.record,
+                      select=stubs.select, rerun_alone=stubs.rerun_alone, budget_seconds=1e9,
+                      clock=Clock(),
+                      changed=lambda pair: asked.append(pair["sha"]) or {"src/test/java/T.java"})
+    if asked != ["c1", "c2"] or [r["at_risk_unchanged"] for r in rows] != [["U::d"], []]:
+        failures += fail(f"the walk's unchanged split: {asked}, {rows}")
+    sums = hr.sums(rows)
+    if (sums["at_risk_unchanged"], sums["at_risk_unchanged_narrowed"]) != (1, 1):
+        failures += fail(f"the unchanged sums: {sums}")
+    page = hr.page({"projects": {"demo": {"sums": sums, "first": "c1", "last": "c2",
+                                          "rows": rows}}, "missing": [], "caveats": []})
+    if "| Unchanged tests at risk (narrowed) |" not in page or "| 1 of 2 | 1 of 2 | 1 (1) |" \
+            not in page:
+        failures += fail(f"the page's unchanged column:\n{page}")
+    old = [{k: v for k, v in r.items() if k != "at_risk_unchanged"} for r in rows]
+    if hr.sums(old)["at_risk_unchanged"] is not None:
+        failures += fail("rows written before the split summed to a count")
+    return failures
+
+
+def case_red_commits_are_one_commit_shards_kept_apart_from_the_window():
+    failures = 0
+    directory = tempfile.mkdtemp(prefix="history-red-")
+    TMP.append(directory)
+    projects = os.path.join(directory, "projects")
+    os.makedirs(projects)
+    red_sha, other = "a" * 40, "b" * 40
+    with open(os.path.join(projects, "demo.toml"), "w") as handle:
+        handle.write('url = "u"\ncommit = "pin"\n\n[[history_red]]\ncommit = "' + red_sha
+                     + '"\nwhy = "fails T"\n\n[[history_red]]\ncommit = "' + other
+                     + '"\nwhy = "fails U"\n')
+    for mode in ("full", "latest"):
+        planned = hr.plan(["demo"], mode, (), projects_dir=projects, tip=lambda url: "tip")
+        red = [e for e in planned if e.get("red")]
+        if [(e["shard"], e["of"], e["args"][:6], e["why"]) for e in red][:1] != \
+                [("red-aaaaaaaaaaaa", 1, ["--from", f"{red_sha}^1", "--to", red_sha, "--shard",
+                                          "1/1"], "fails T")] or len(red) != 2 \
+                or "--isolated" not in red[0]["args"]:
+            failures += fail(f"the {mode} plan's red entries: {red}")
+    window = [e for e in planned if not e.get("red")]
+    if any("--isolated" in e["args"] for e in window):
+        failures += fail("the window walked the isolated map without being asked")
+    maven = [e for e in hr.plan(["commons-io"], "full", tip=None) if e.get("red")]
+    if not maven or "--isolated" in maven[0]["args"]:
+        failures += fail(f"a Maven project's red commit: {maven}")
+    stubs = Stubs()
+    _, walked = walk(stubs, pairs("c1", "c2"))
+    _shard(directory, "demo", walked, of=window[0]["of"])
+    measured = {"sha": red_sha, "parent": "p", "outcome": hr.MEASURED, "selected_executions": 1,
+                "full_executions": 4, "narrowed": True, "at_risk": ["T::a", "T::b"],
+                "at_risk_unchanged": ["T::a", "T::b"], "missed": ["T::b"], "flaky": [],
+                "failing_both": 0, "isolated": {"missed": []}}
+    with open(os.path.join(directory, hr.shard_file("demo", red[0]["shard"], 1)), "w") as handle:
+        json.dump({"schema": hr.SCHEMA, "project": "demo", "rows": [measured]}, handle)
+    merged = hr.merge(directory, window[:1] + red)
+    if set(merged["red"]["demo"]) != {red_sha} or merged["projects"]["demo"]["sums"]["drawn"] != 2:
+        failures += fail(f"the red row was not kept apart: {merged['red']}, "
+                         f"{merged['projects']['demo']['sums']}")
+    if merged["missing"] != [f"demo red {other[:12]}: no readable file"]:
+        failures += fail(f"a red shard with no file, or the window's continuity: "
+                         f"{merged['missing']}")
+    page = hr.page(merged)
+    if "### Red commits" not in page or \
+            f"| demo | {red_sha[:12]} | measured | 2 | 2 | yes | 1 | 0 | fails T |" not in page \
+            or "- demo red: `shard-failed`" not in page:
+        failures += fail(f"the page's red commits:\n{page}")
+    for isolated, unchanged, cause in (
+            ({"select_status": hr.BUILD_FAILED}, ["T::a"], "select-build-failed"),
+            ({"missed": [], "selected_executions": 1}, [], "not-red")):
+        with open(os.path.join(directory, hr.shard_file("demo", red[0]["shard"], 1)), "w") as handle:
+            json.dump({"schema": hr.SCHEMA, "project": "demo", "isolated": True, "rows": [
+                {**measured, "isolated": isolated, "at_risk_unchanged": unchanged}]}, handle)
+        got = [(e["arm"], e["cause"]) for e in hr.merge(directory, window[:1] + red[:1])
+               ["not_measured"]]
+        if not any(c == cause for _, c in got):
+            failures += fail(f"a red commit's {cause} was not named: {got}")
+    with open(os.path.join(directory, hr.shard_file("demo", red[0]["shard"], 1)), "w") as handle:
+        json.dump({"schema": hr.SCHEMA, "project": "demo", "rows": [measured]}, handle)
+    with open(os.path.join(directory, hr.shard_file("demo", red[1]["shard"], 1)), "w") as handle:
+        json.dump({"schema": hr.SCHEMA, "project": "demo", "rows": [
+            {"sha": other, "parent": "p", "outcome": hr.EXCLUDED, "reason": "does-not-build"}]},
+            handle)
+    merged = hr.merge(directory, window[:1] + red)
+    if merged["missing"] != [f"demo red {other[:12]}: excluded does-not-build"] \
+            or f"| demo | {other[:12]} | excluded does-not-build |" not in hr.page(merged):
+        failures += fail(f"an excluded red commit: {merged['missing']}\n{hr.page(merged)}")
+    return failures
+
+
+def case_many_missed_tests_of_one_class_cost_at_most_three_lone_runs_per_commit():
+    failures = 0
+    builds = hr.Builds.__new__(hr.Builds)
+    builds.reactor, builds.alone, builds.counter, builds.logs = False, {}, 0, "/logs"
+    builds.checkout, builds.project, builds.task = "/c", {}, ":test"
+    builds.report_paths = lambda: []
+    runs = []
+    builds.run = type("Run", (), {"TIMING_ARM_FLAGS": [], "gradle": staticmethod(
+        lambda checkout, project, args, log: runs.append(args[2]) or (1, 1.0))})
+    keys = [("C", f"t{i}") for i in range(50)]
+    saved = hr.read_reports
+    hr.read_reports = lambda paths, since: report([f"C::t{i}" for i in range(50)],
+                                                  [f"C::t{i}" for i in range(50)])
+    try:
+        if any(builds.rerun_alone(k, "") for k in keys) or len(runs) != hr.RERUNS:
+            failures += fail(f"50 failing tests of one class ran it alone {len(runs)} times")
+        builds.alone.clear()
+        builds.rerun_alone(keys[0], "")
+        if len(runs) != 2 * hr.RERUNS:
+            failures += fail("the next commit reused the last commit's lone runs")
+    finally:
+        hr.read_reports = saved
+    return failures
+
+
 def test_history_replay():
     failures = 0
     try:

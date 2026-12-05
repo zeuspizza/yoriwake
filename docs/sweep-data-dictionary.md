@@ -515,6 +515,7 @@ A row:
 | `causes` | on a reactor with more than one map, each map's `{cause, detail}`, by map directory |
 | `failed_at_parent`, `failed_at_commit`, `failed_at_commit_named` | failing tests of the two full runs, and up to 50 of the commit's named |
 | `at_risk` | failing at the commit, passing or absent at the parent |
+| `at_risk_unchanged` | at risk, in a test class whose source file (the top-level class, `.java`, `.kt`, `.groovy` or `.scala`) the commit neither changed nor added: the only failures selection could miss; absent in older files and when git could not list the commit's paths |
 | `missed` | at risk and not run by the selecting run, flaky ones taken out |
 | `flaky` | tests the selecting run missed that passed in one of three runs of their class alone, without the plugin |
 | `failing_both` | tests failing at the parent and the commit, never at risk |
@@ -525,15 +526,19 @@ A row:
 `sums`, per project counted again from its rows: `drawn`, `measured`, `narrowed`, `excluded` (by
 reason), `selected_executions` and `full_executions` over the measured pairs, `skipped_share`
 (1 - selected / full), `at_risk` and `missed` over all measured pairs and `at_risk_narrowed` and
-`missed_narrowed` over the narrowed ones, `flaky`, `failing_both`, the `optimistic` and `isolated`
+`missed_narrowed` over the narrowed ones, `at_risk_unchanged` and `at_risk_unchanged_narrowed`
+likewise (null when a measured row predates them), `flaky`, `failing_both`, the `optimistic` and `isolated`
 blocks over the pairs that answered (`optimistic` also counts the pairs `asked` and the
 `unanswered` ones by cause), and `sums` (measured and excluded make up the drawn, and every
 reason is one of the table's).
 
 The merged file: `projects`, each with `scope`, `first`, `last`, `plugin_commits`, `shards`,
 `initial` per shard, `sums`, `rows` and `blastradius` (its published window, pairs and full-suite
-executions, for the four projects it measured); `missing`, planned shards with no readable file,
-never counted as zero, and any row that does not follow the one before it (two shards that walked different windows); `not_measured`, in the sweep's shape (above), each arm that measured nothing: a missing shard (`shard-failed`, `slice` its `k/n`), a project with no measured commit (its most common exclusion), an isolated walk that measured no pair (the shared walk's cause, `select-<status>` or `map-not-recorded`), an optimistic ask that answered no pair (its most common unanswered cause), a commit excluded `up-to-date`, and a Maven project the preflight found declined (`declined:<kind>`, the plugin's line as detail), whose shards never ran and are not missing; any entry fails the merge and titles the release PARTIAL; `caveats`, what the table may claim.
+executions, for the four projects it measured); `red`, per project and commit, each commit its
+file's `history_red` lists, walked alone (shard `red-<sha12>`, its file
+`history-<project>-red-<sha12>of1.json`): `why`, `plugin_commit` and its `row`, never in `sums` nor
+in the window's continuity; `missing`, a red commit with no readable file or not measured among them, planned shards with no readable file,
+never counted as zero, and any row that does not follow the one before it (two shards that walked different windows); `not_measured`, in the sweep's shape (above), each arm that measured nothing: a missing shard (`shard-failed`, `slice` its `k/n`), a project with no measured commit (its most common exclusion), an isolated walk that measured no pair (the shared walk's cause, `select-<status>` or `map-not-recorded`), an optimistic ask that answered no pair (its most common unanswered cause), a commit excluded `up-to-date`, a red commit not measured (arm `red`, `shard-failed` or its exclusion reason) or no longer failing a test it left unchanged (`not-red`), a red commit's isolated or optimistic arm that measured nothing (`slice` `red <sha12>`), and a Maven project the preflight found declined (`declined:<kind>`, the plugin's line as detail), whose shards never ran and are not missing; any entry fails the merge and titles the release PARTIAL; `caveats`, what the table may claim.
 
 `preflight.json`, the preflight job's artifact: per Maven project, `project`, `sha` (the commit its
 walk starts from), `verdict` (`attached`, `declined`, or `undecided`, which takes nothing out),
