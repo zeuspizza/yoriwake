@@ -7,7 +7,8 @@ name: verify
 # tests check its constants against it, the plugin's its published tokens), docs/reference.md (the
 # plugin's tests check the names, flags and printed lines it quotes against the code, test_ci.py its
 # supported matrix against matrix.yml) and SECURITY.md (test_ci.py checks its key fingerprint
-# against RELEASE-KEY.asc) count as code. A pull request that changes only paths no suite reads
+# against RELEASE-KEY.asc) count as code, but only the build job reads them, so a change to them
+# alone skips the functional suites. A pull request that changes only paths no suite reads
 # (the benchmark, the guard harness, the workflows and scripts this one does not run) runs
 # test_ci.py alone; one that changes only maven/ or only plugin/ besides those skips the other's
 # suites (.github/ci.py scope). A push to main keeps the path filter, and runs only the job groups
