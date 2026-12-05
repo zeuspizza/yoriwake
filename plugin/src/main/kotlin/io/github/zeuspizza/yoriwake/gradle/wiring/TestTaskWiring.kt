@@ -1511,6 +1511,14 @@ private fun inputsOf(task: org.gradle.api.Task): String {
 private const val NO_OUTPUTS = "\u0000no-outputs"
 
 /**
+ * A task the test task depends on that runs actions but declares no outputs, among [dependencyOutputs]'
+ * files; null when there is none. Its inputs stand for it in the record, not its code: an edit to
+ * what its action writes outside the build, or where nothing records a read, would match the record.
+ */
+internal fun untrustedDependency(dependencyOutputs: Set<File>): String? =
+    dependencyOutputs.firstOrNull { it.parent == NO_OUTPUTS }?.let { "${it.name.substringBefore('@')}, which declares no outputs" }
+
+/**
  * What [test] runs its tests with apart from its classpath and test classes, as it is about to start
  * them; see [TestInputs]. [dependencyOutputs] are [dependencyOutputs]' files, null when unknown.
  *

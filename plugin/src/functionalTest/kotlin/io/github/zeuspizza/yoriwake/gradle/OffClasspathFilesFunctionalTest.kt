@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle
 
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -70,6 +71,12 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
     private fun assertForcedAndFailed(output: String, dir: File, failed: String) {
         assertContains(output, "$failed FAILED")
         assertEquals("unmappable-paths", decisionNotes(dir)["full-run-kind"], output)
+    }
+
+    /** A sibling's script edit is judged by its effect on the test task, which names what differs. */
+    private fun assertChangedInputsAndFailed(output: String, dir: File, failed: String) {
+        assertContains(output, "$failed FAILED")
+        assertEquals("build-edit-inputs-changed", decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE], output)
     }
 
     /**
@@ -263,7 +270,7 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
             appendToBeta(it, "project(\":\") { tasks.withType<Test>().configureEach { environment(\"FROM_BETA\", \"2\") } }")
         }
 
-        assertForcedAndFailed(output, dir, "EnvironmentTest > variable()")
+        assertChangedInputsAndFailed(output, dir, "EnvironmentTest > variable()")
     }
 
     /** The base revision reaches across, the working tree no longer does. */
@@ -276,7 +283,7 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
             environmentTest("1"),
         ) { File(it, "beta/build.gradle.kts").writeText("plugins { java }\n") }
 
-        assertForcedAndFailed(output, dir, "EnvironmentTest > variable()")
+        assertChangedInputsAndFailed(output, dir, "EnvironmentTest > variable()")
     }
 
     @Test
@@ -285,7 +292,7 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
             appendToBeta(it, "rootProject.tasks.withType<Test>().configureEach { environment(\"FROM_BETA\", \"2\") }")
         }
 
-        assertForcedAndFailed(output, dir, "EnvironmentTest > variable()")
+        assertChangedInputsAndFailed(output, dir, "EnvironmentTest > variable()")
     }
 
     /** The sibling newly applies a convention plugin of the build's own, whose code configures every test task. */
@@ -299,7 +306,7 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
             environmentTest(null),
         ) { File(it, "beta/build.gradle.kts").writeText("plugins { java; id(\"local.convention\") }\n") }
 
-        assertForcedAndFailed(output, dir, "EnvironmentTest > variable()")
+        assertChangedInputsAndFailed(output, dir, "EnvironmentTest > variable()")
     }
 
     /**
@@ -316,7 +323,7 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
             environmentTest("1"),
         ) { File(it, "beta/build.gradle.kts").writeText("plugins { java }\nversion = \"2\"\n") }
 
-        assertForcedAndFailed(output, dir, "EnvironmentTest > variable()")
+        assertChangedInputsAndFailed(output, dir, "EnvironmentTest > variable()")
     }
 
     /** A test reading the first `.sql` file under a directory its class loader serves, as `v1`. */

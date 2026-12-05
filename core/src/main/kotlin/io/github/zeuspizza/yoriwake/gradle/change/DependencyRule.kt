@@ -44,10 +44,10 @@ internal object DependencyRule {
         /** On Maven, the reactor's POMs, which are the only build files a bump may change; see [Maven]. */
         val maven: Maven? = null,
         /**
-         * The build files of the tested module and the ones above it (the root's script, a Maven
-         * parent): the only module build files judged by their effect. A sibling's stays with the
-         * rules that drop it or keep it forcing, since its plugins and extensions act on the whole
-         * build. Null judges every one [ownBuildFile] confirms.
+         * On Maven, the tested module's POM and its parents: the only module build files judged by
+         * their effect, as the record holds the tested module's own plugin executions only, not what
+         * a sibling's write. Null, as on Gradle, judges every one [ownBuildFile] confirms: whichever
+         * script configures the test task, its effect is in the same record.
          */
         val effectBuildFiles: Set<String>? = null,
         /** Whether `narrowDependencies` is set: only then is a bump judged by its text, see [decide]. */
@@ -108,12 +108,16 @@ internal object DependencyRule {
         /**
          * The changed paths that stay paths coverage cannot see once the rest of the change set's
          * rules ran: only those are judged by their effect. A sibling's script the classpath scope
-         * drops is no change already. Null judges every changed build file. Asked only when a
-         * changed path is a build file judged by its effect: working it out reads the change set again.
+         * drops is no change already, and the text rule reads only these too. Null judges every changed
+         * build file. Asked only when a changed path is a build file either rule reads: working it out
+         * reads the change set again.
          */
-        val unmappable: () -> Set<String>? = { null },
+        unmappable: () -> Set<String>? = { null },
     ) {
         val git get() = context.git
+
+        /** [unmappable]'s answer, worked out once for both rules. */
+        val unmappable: Set<String>? by lazy(unmappable)
     }
 
     sealed interface Verdict {
@@ -147,7 +151,8 @@ internal object DependencyRule {
     /**
      * The edit by its [Context.effect] when the host can tell it, and otherwise, with
      * `narrowDependencies`, by its text; without either, a changed build file stays a path coverage
-     * cannot see.
+     * cannot see. A build file the effect rule does not judge (a Maven sibling's POM) is one it cannot
+     * tell, so the flag judges it by its text.
      */
     fun decide(inputs: Inputs): Verdict {
         inputs.context.effect?.let { effect -> byEffect(inputs, effect)?.let { return it } }
@@ -173,12 +178,13 @@ internal object DependencyRule {
     /**
      * Accepts the changed build files [judgedByEffect] names when the test task runs its tests with
      * what the map recorded; the classpath record then says which modules moved, as for a bump. Null
-     * hands an unrecorded effect to the text rule when `narrowDependencies` is set.
+     * hands an unrecorded effect, or a change set with no build file it judges, to the text rule when
+     * `narrowDependencies` is set.
      */
     private fun byEffect(inputs: Inputs, effect: () -> Effect): Verdict? {
         val buildFiles = inputs.paths.filter { judgedByEffect(it, inputs.context) }
-        if (buildFiles.isEmpty()) return Verdict.NotApplicable
-        val unmappable = inputs.unmappable()
+        if (buildFiles.isEmpty()) return null
+        val unmappable = inputs.unmappable
         val candidates = buildFiles.filter { unmappable?.contains(it) != false }
         if (candidates.isEmpty()) return Verdict.NotApplicable
         val named = candidates.joinToString()
@@ -190,7 +196,7 @@ internal object DependencyRule {
                 judged.kind,
                 when (judged.kind) {
                     RefusalKind.BUILD_EDIT_TASK_ACTIONS ->
-                        "$named changed, and the test task runs an action of the build's or a plugin's (${judged.component}), whose code no record shows"
+                        "$named changed, and the test task or a task it depends on runs an action of the build's or a plugin's (${judged.component}), whose code no record shows"
                     RefusalKind.BUILD_EDIT_DEPENDENCY_OUTPUTS ->
                         "$named changed, and what a task the test task depends on wrote off its classpath differs from the map's record (${judged.component})"
                     else -> "$named changed, and what the test task runs its tests with differs from the map's record (${judged.component})"
@@ -237,13 +243,16 @@ internal object DependencyRule {
         // Unlisted, every build script counts as this build's: an included build's then stays a
         // candidate, and is refused below rather than dropped.
         val includedBuilds = listed.orEmpty()
-        val candidates = inputs.paths.filter { path ->
+        val shaped = inputs.paths.filter { path ->
             when (CoordinateDiff.shapeOf(path, includedBuilds, maven)) {
                 null -> false
                 CoordinateDiff.Shape.CATALOG -> true
                 else -> runCatching { inputs.context.ownBuildFile(path) }.getOrDefault(false)
             }
         }
+        // A build file the other rules drop is no change, which neither a refusal nor an unrecorded
+        // classpath may undo.
+        val candidates = if (shaped.isEmpty()) shaped else inputs.unmappable?.let { kept -> shaped.filter(kept::contains) } ?: shaped
         if (candidates.isEmpty()) return Verdict.NotApplicable
         if (listed == null) return Verdict.Unaccepted(candidates.first(), LS_FILES_FAILED)
         val bumps = mutableListOf<CoordinateDiff.Bump>()

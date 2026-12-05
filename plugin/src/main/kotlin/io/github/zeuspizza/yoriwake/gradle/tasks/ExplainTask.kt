@@ -33,7 +33,6 @@ import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.change.DependencyRule
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathConfigurations
 import io.github.zeuspizza.yoriwake.gradle.facts.moduleIdentities
-import io.github.zeuspizza.yoriwake.gradle.facts.effectBuildFiles
 import io.github.zeuspizza.yoriwake.gradle.facts.ownBuildFile
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
@@ -51,6 +50,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.TestPatterns
 import io.github.zeuspizza.yoriwake.gradle.wiring.buildLogicDirs
 import io.github.zeuspizza.yoriwake.gradle.wiring.includedBuildDirs
 import io.github.zeuspizza.yoriwake.gradle.wiring.dependencyOutputs
+import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedDependency
 import io.github.zeuspizza.yoriwake.gradle.wiring.testInputsView
 import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedAction
 import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
@@ -501,7 +501,6 @@ internal abstract class ExplainTask : DefaultTask() {
                     jvmArguments = { held.jvmArguments.get() },
                     configurations = { held.configurations.get() },
                     ownBuildFile = ownBuildFile(facts),
-                    effectBuildFiles = effectBuildFiles(facts),
                     narrowDependencies = held.narrowDependencies,
                     effect = {
                         val read = held.testInputs?.orNull
@@ -741,7 +740,8 @@ internal abstract class ExplainTask : DefaultTask() {
                         val jacoco = test.extensions.findByName("jacoco") as? org.gradle.testing.jacoco.plugins.JacocoTaskExtension
                         val written = outputs.orNull
                         if (written == null) null
-                        else testInputsView(test, rootDir, written) to untrustedAction(test, jacoco?.isEnabled == true).orEmpty()
+                        else testInputsView(test, rootDir, written) to
+                            (untrustedAction(test, jacoco?.isEnabled == true) ?: untrustedDependency(written)).orEmpty()
                     },
                 )
                 // What the test task compiles, so a changed source is read as the run will read

@@ -93,7 +93,3 @@ internal fun ownBuildFile(facts: ClasspathFacts): (String) -> Boolean {
     val read = facts.buildFiles.values.toSet()
     return { path -> named(path) && path in read }
 }
-
-/** The build files whose edit the test task's recorded inputs can vouch for: its module's and the root's. */
-internal fun effectBuildFiles(facts: ClasspathFacts): Set<String> =
-    setOfNotNull(facts.buildFiles[facts.ownPath], facts.buildFiles[":"])

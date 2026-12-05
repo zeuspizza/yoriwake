@@ -11,7 +11,8 @@ import kotlin.test.assertEquals
  * A changed build file is judged by what it does to the test task: when the test task runs its
  * tests with what the map recorded, the classpath and the class bytes decide what runs; when its
  * settings, arguments, environment, actions or the files the tasks it depends on write differ, or
- * the map recorded none of them, every test runs. Each edit that breaks a test runs that test.
+ * the map recorded none of them, every test runs. Each edit that breaks a test runs that test. A
+ * sibling module's script is judged the same way, as its effect is in the same record.
  */
 class BuildEditByEffectFunctionalTest : FunctionalTestSupport() {
 
@@ -196,6 +197,178 @@ class BuildEditByEffectFunctionalTest : FunctionalTestSupport() {
         assertEquals(emptySet(), ranTests(dir), second)
         assertEquals("narrowed", decisionNotes(dir)["outcome"], second)
         assertContains(second, "leave what the test task runs its tests with as the map recorded it")
+    }
+
+    /** The two-class sample, with [script], beside a sibling `beta` built by [betaScript]; [files] added, committed and captured. */
+    private fun capturedWithSibling(dir: File, betaScript: String, script: String = minimalBuild, vararg files: Pair<String, String>) =
+        captured(
+            dir, script,
+            "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"beta\")\n",
+            "beta/build.gradle.kts" to betaScript,
+            *files,
+        )
+
+    /** `beta` as a library on the tested classpath, with a class only [gammaTest] loads. */
+    private val gammaClass = "beta/src/main/java/dev/beta/Gamma.java" to """
+        package dev.beta;
+        public class Gamma { public int add(int a, int b) { return a + b; } }
+    """.trimIndent()
+
+    private val gammaTest = "src/test/java/dev/sample/GammaTest.java" to """
+        package dev.sample;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertEquals;
+        class GammaTest { @Test void adds() { assertEquals(3, new dev.beta.Gamma().add(1, 2)); } }
+    """.trimIndent()
+
+    private val usesBeta = minimalBuild + "\ndependencies { implementation(project(\":beta\")) }\n"
+
+    private val betaLibrary = "plugins { `java-library` }\ndescription = \"one\"\n"
+
+    @Test
+    fun `a sibling's script edit that leaves the test task as recorded runs nothing extra`(@TempDir dir: File) {
+        capturedWithSibling(dir, betaLibrary, usesBeta, gammaClass, gammaTest)
+        edit(dir, "beta/build.gradle.kts", "\"one\"", "\"two\"")
+
+        val output = selecting(dir)
+
+        assertEquals(emptySet(), ranTests(dir), output)
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+        assertContains(output, "beta/build.gradle.kts leave what the test task runs its tests with as the map recorded it")
+    }
+
+    @Test
+    fun `a sibling's compiler option that rewrites its classes runs the tests that loaded one`(@TempDir dir: File) {
+        capturedWithSibling(dir, betaLibrary, usesBeta, gammaClass, gammaTest)
+        File(dir, "beta/build.gradle.kts").appendText("tasks.withType<JavaCompile>().configureEach { options.compilerArgs.add(\"-parameters\") }\n")
+
+        val output = selecting(dir)
+
+        assertEquals(setOf("dev.sample.GammaTest"), ranTests(dir), output)
+    }
+
+    /** Off the tested classpath, the sibling's script names the tested project's test output, which keeps its edits. */
+    @Test
+    fun `a sibling's script that names the tested project, edited without reaching its test task, runs nothing extra`(@TempDir dir: File) {
+        val beta = """
+            plugins { java }
+            repositories { mavenCentral() }
+            val tested = project(":").the<SourceSetContainer>()["test"].output
+            dependencies {
+                testImplementation(tested)
+                testImplementation(platform("org.junit:junit-bom:5.11.4"))
+                testImplementation("org.junit.jupiter:junit-jupiter")
+            }
+        """.trimIndent() + "\n"
+        capturedWithSibling(dir, beta)
+        edit(dir, "beta/build.gradle.kts", "    testImplementation(\"org.junit.jupiter:junit-jupiter\")\n", "")
+
+        val output = selecting(dir)
+
+        assertEquals(emptySet(), ranTests(dir), output)
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+    }
+
+    @Test
+    fun `a sibling's script that sets a variable on every test task runs every test, and the test it breaks fails`(@TempDir dir: File) {
+        val reader = "src/test/java/dev/sample/EnvironmentTest.java" to """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class EnvironmentTest { @Test void variable() { assertEquals("1", System.getenv("FROM_BETA")); } }
+        """.trimIndent()
+        val beta = "plugins { java }\nrootProject.allprojects { tasks.withType<Test>().configureEach { environment(\"FROM_BETA\", \"1\") } }\n"
+        capturedWithSibling(dir, beta, minimalBuild, reader)
+        edit(dir, "beta/build.gradle.kts", "\"FROM_BETA\", \"1\"", "\"FROM_BETA\", \"2\"")
+
+        val output = failing(dir)
+
+        assertContains(output, "EnvironmentTest > variable() FAILED")
+        assertEquals("build-edit-inputs-changed", refusal(dir), output)
+    }
+
+    @Test
+    fun `a sibling's script that adds an action to the test task runs every test`(@TempDir dir: File) {
+        capturedWithSibling(dir, "plugins { java }\n")
+        File(dir, "beta/build.gradle.kts").appendText("rootProject.tasks.named<Test>(\"test\") { doFirst { println(\"from beta\") } }\n")
+
+        val output = selecting(dir)
+
+        assertEquals(all, ranTests(dir), output)
+        assertEquals("build-edit-task-actions", refusal(dir), output)
+    }
+
+    /** Beside the root, where no read is recorded: only the task's action says what it writes, and it declares no outputs. */
+    @Test
+    fun `a sibling's task without outputs that the test task depends on runs every test when its script changes, and the test it breaks fails`(@TempDir dir: File) {
+        val reader = "src/test/java/dev/sample/SeedTest.java" to """
+            package dev.sample;
+            import java.nio.file.Files;
+            import java.nio.file.Path;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class SeedTest {
+                @Test void one() throws Exception {
+                    Path root = Path.of("").toAbsolutePath();
+                    assertEquals("1", Files.readString(root.resolveSibling(root.getFileName() + "-seed.txt")));
+                }
+            }
+        """.trimIndent()
+        val beta = """
+            tasks.register("seed") {
+                val seeded = rootDir.parentFile.resolve(rootDir.name + "-seed.txt")
+                doLast { seeded.writeText("1") }
+            }
+        """.trimIndent() + "\n"
+        val script = minimalBuild.replace("tasks.test { useJUnitPlatform() }", "tasks.test { useJUnitPlatform(); dependsOn(\":beta:seed\") }")
+        capturedWithSibling(dir, beta, script, reader)
+        edit(dir, "beta/build.gradle.kts", "writeText(\"1\")", "writeText(\"2\")")
+
+        val output = failing(dir)
+
+        assertContains(output, "SeedTest > one() FAILED")
+        assertEquals("build-edit-task-actions", refusal(dir), output)
+    }
+
+    /** A test reading `value` from [resource] on its classpath, as `1`. */
+    private fun valueTest(resource: String) = "src/test/java/dev/sample/ValueTest.java" to """
+        package dev.sample;
+        import java.util.Properties;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertEquals;
+        class ValueTest {
+            @Test void one() throws Exception {
+                Properties properties = new Properties();
+                try (var in = getClass().getResourceAsStream("/$resource")) { properties.load(in); }
+                assertEquals("1", properties.getProperty("value"));
+            }
+        }
+    """.trimIndent()
+
+    // Declared as an input, as Gradle does not track what `expand` is given: else the task stays up to date.
+    private val expanded = "val value = \"1\"\ntasks.processResources { inputs.property(\"value\", value); expand(\"value\" to value) }\n"
+
+    @Test
+    fun `a resource a sibling's script expands differently runs the test that reads it, and it fails`(@TempDir dir: File) {
+        capturedWithSibling(
+            dir, betaLibrary + expanded, usesBeta,
+            "beta/src/main/resources/beta.properties" to "value=${'$'}{value}\n", valueTest("beta.properties"),
+        )
+        edit(dir, "beta/build.gradle.kts", "val value = \"1\"", "val value = \"2\"")
+
+        val output = failing(dir)
+
+        assertContains(output, "ValueTest > one() FAILED")
+    }
+
+    @Test
+    fun `a resource the tested module's script expands differently runs the test that reads it, and it fails`(@TempDir dir: File) {
+        captured(dir, minimalBuild + "\n" + expanded, "src/main/resources/own.properties" to "value=${'$'}{value}\n", valueTest("own.properties"))
+        edit(dir, "build.gradle.kts", "val value = \"1\"", "val value = \"2\"")
+
+        val output = failing(dir)
+
+        assertContains(output, "ValueTest > one() FAILED")
     }
 
     @Test
