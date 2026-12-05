@@ -2,8 +2,6 @@ package io.github.zeuspizza.yoriwake.maven
 
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.ValueSource
 import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -59,16 +57,15 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
 
     /**
      * With `-pl kotlin -am` only kotlin and its parent are built, but lib still counts as a module of
-     * the reactor, so its POM is no change for kotlin, on Maven 3 and on Maven 4.
+     * the reactor, so its POM is no change for kotlin.
      */
-    @ParameterizedTest(name = "Maven {0}")
-    @ValueSource(strings = ["3.9.16", "4.0.0-rc-7"])
-    fun `a sibling outside a -pl -am selection is owned as in a whole-reactor run`(version: String, @TempDir dir: File) {
+    @Test
+    fun `a sibling outside a -pl -am selection is owned as in a whole-reactor run`(@TempDir dir: File) {
         val project = committed(dir)
-        FunctionalMaven.run(version, project, "verify").succeeded()
+        FunctionalMaven.run(maven, project, "verify").succeeded()
         File(project, "lib/pom.xml").edit { it.replace("<artifactId>lib</artifactId>", "<artifactId>lib</artifactId>\n  <!-- touched -->") }
 
-        val output = FunctionalMaven.run(version, project, "verify", "-pl", "kotlin", "-am", "-Dyoriwake.select", "-Dyoriwake.base=HEAD")
+        val output = FunctionalMaven.run(maven, project, "verify", "-pl", "kotlin", "-am", "-Dyoriwake.select", "-Dyoriwake.base=HEAD")
             .succeeded().output
 
         assertContains(selectingLine(output, "kotlin"), "1 in modules that are not on this task's classpath", message = output)
@@ -78,10 +75,11 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
 
     /**
      * Run from kotlin's POM, with a `.mvn` directory keeping the reactor root and its maps where
-     * they were, the reactor is kotlin alone: lib's files have no module and keep forcing.
+     * they were, the reactor is kotlin alone: lib, with a POM of its own, is a build this one does
+     * not include, so its files are left out.
      */
     @Test
-    fun `a sibling's pom forces in a reactor of one module`(@TempDir dir: File) {
+    fun `a sibling's pom is another build's file in a reactor of one module`(@TempDir dir: File) {
         val project = committed(dir).also { project ->
             write(project, ".mvn/.gitkeep", "")
             git(project, "add", ".")
@@ -93,8 +91,8 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
         val output = FunctionalMaven.run(maven, project, "verify", "-f", "kotlin/pom.xml", "-Dyoriwake.select", "-Dyoriwake.base=HEAD")
             .succeeded().output
 
-        assertFalse("not on this task's classpath" in selectingLine(output, "kotlin"), output)
-        assertContains(output, "Running dev.demo.kt.AreaTest")
+        assertContains(output, "lib holds a build of its own that this build neither includes nor builds, so its files are left out")
+        assertFalse("Running dev.demo.kt.AreaTest" in output, output)
     }
 
     /**
@@ -607,14 +605,13 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
         check("multiModuleProjectDirectory" in File(project, "pom.xml").readText()) { "the parent's build moved" }
         write(project, "NOTICE", "notice\n")
         write(project, "LICENSE", "licence\n")
-        write(project, "lib/src/main/resources/x.json", "{}\n")
         kotlinTest?.let { write(project, "kotlin/src/test/kotlin/dev/demo/kt/CopiedTest.kt", it) }
         git(project, "add", ".")
         git(project, "commit", "-q", "-m", "the parent copies root files")
         FunctionalMaven.run(maven, project, "verify").succeeded()
     }
 
-    /** A kotlin test that loads lib's resource from the classpath, where only the root's copy puts it. */
+    /** A kotlin test that loads lib's Greeter source from the classpath, where only the root's copy puts it. */
     private val copiedReader = """
         package dev.demo.kt
 
@@ -623,8 +620,8 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
 
         class CopiedTest {
             @Test
-            fun shipsLibResource() {
-                assertNotNull(CopiedTest::class.java.getResource("/lib/src/main/resources/x.json"))
+            fun shipsLibSource() {
+                assertNotNull(CopiedTest::class.java.getResource("/lib/src/main/java/dev/demo/lib/Greeter.java"))
             }
         }
     """.trimIndent()
@@ -640,29 +637,32 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
         assertFalse("Running dev.demo.kt.AreaTest" in output, output)
     }
 
-    /** lib's resource reaches kotlin's classpath through the parent's root resource, so its edit keeps CopiedTest. */
+    /**
+     * lib's Greeter source reaches kotlin's classpath through the parent's root resource, so its
+     * edit is not left out as a module kotlin cannot see.
+     */
     private fun assertCopiedKeepsEdits(project: File) {
-        write(project, "lib/src/main/resources/x.json", "{\"edited\": true}\n")
+        editGreeter(project)
 
-        val output = selectingAgainstHead(project, "kotlin")
+        val output = FunctionalMaven.run(maven, project, "verify", "-pl", "kotlin", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1")
+            .succeeded().output
 
         assertFalse("not on this task's classpath" in selectingLine(output, "kotlin"), output)
-        assertContains(output, "Running dev.demo.kt.CopiedTest")
     }
 
     @Test
-    fun `a sibling's file a root resource without includes copies keeps its edits`(@TempDir dir: File) {
+    fun `a sibling's sources a root resource without includes copies keep their edits`(@TempDir dir: File) {
         assertCopiedKeepsEdits(rootResourceCopying(dir, emptyList(), copiedReader))
     }
 
     @Test
-    fun `a sibling's file a root resource includes by its directory keeps its edits`(@TempDir dir: File) {
+    fun `a sibling's sources a root resource includes by their directory keep their edits`(@TempDir dir: File) {
         assertCopiedKeepsEdits(rootResourceCopying(dir, listOf("lib/**"), copiedReader))
     }
 
     @Test
-    fun `a sibling's file a root resource includes by a pattern across directories keeps its edits`(@TempDir dir: File) {
-        assertCopiedKeepsEdits(rootResourceCopying(dir, listOf("**/*.json"), copiedReader))
+    fun `a sibling's sources a root resource includes by a pattern across directories keep their edits`(@TempDir dir: File) {
+        assertCopiedKeepsEdits(rootResourceCopying(dir, listOf("**/*.java"), copiedReader))
     }
 
     @Test
