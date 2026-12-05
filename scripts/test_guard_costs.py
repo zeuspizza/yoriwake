@@ -167,18 +167,20 @@ def _held(root, shards, name="full.json", mode="full", extra=None, count=None, *
 def case_report_projects_each_shard_from_the_guards_it_held_against_the_jobs_limit():
     failures = 0
     shards, _loads = pg.partition(pg.MUTATIONS, 4)
+    # The shard projected longest runs 20 min over, so it is the slowest whatever the costs table holds.
+    late = max(range(1, 5), key=lambda i: pg.step_projection(shards[i - 1], "full", first=True)["total"])
     with tempfile.TemporaryDirectory() as root:
-        _held(root, shards, extra={3: 1200})
+        _held(root, shards, extra={late: 1200})
         lines = gc.report(gc.shard_results(root, ["full.json"]))
     text = "\n".join(lines)
-    if len(lines) != 7 or not lines[2].startswith("shard 3/4: projected"):
+    if len(lines) != 7 or not lines[late - 1].startswith(f"shard {late}/4: projected"):
         failures += fail(f"report lines: {lines}")
-    if "furthest over its projection: shard 3, +20.0 min" not in text:
+    if f"furthest over its projection: shard {late}, +20.0 min" not in text:
         failures += fail(f"the shard 20 min over its projection is not named: {text}")
-    if "spread: " not in text or "shard 3 slowest" not in text:
+    if "spread: " not in text or f"shard {late} slowest" not in text:
         failures += fail(f"no spread naming the slowest shard: {text}")
     if f"full-shard's limit {pg.job_limit('full-shard')} min" not in lines[-1] \
-            or not re.search(r"measured [\d.]+ min \(shard 3\)", lines[-1]):
+            or not re.search(rf"measured [\d.]+ min \(shard {late}\)", lines[-1]):
         failures += fail(f"the worst shard's line: {lines[-1]}")
     if "PARTIAL" in text:
         failures += fail(f"a complete run was reported partial: {text}")
