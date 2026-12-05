@@ -259,7 +259,7 @@ jobs:
             # The reduced arm names its own projects and refuses --only; a sweep of the Maven
             # projects is of all of them, whatever `only` defaults to.
             [ -n "$ONLY" ] && [ "$ONLY" != all ] && [ "$TIER" = full ] && [ ${#build[@]} -eq 0 ] \
-              && only=(--only $ONLY)
+              && read -ra only <<< "--only $ONLY"
             projects=$(python3 bench/sweep_corpus.py --arm "$TIER" "${only[@]}" "${build[@]}" --print-commands)
           fi
           echo "projects=$projects" >> "$GITHUB_OUTPUT"
@@ -473,6 +473,7 @@ jobs:
         run: |
           set -euo pipefail
           names=$(jq -r '.[].project' <<< "$PLAN")
+          mapfile -t planned < <(jq -r '.[].project' <<< "$PLAN")
           if [ "$REPLAY_ONLY" = true ] && [ "${COMMITS:-8}" = 0 ]; then
             # Budgeted recordings alone: each project's `capture_picks` and how its arm ended, kept
             # in a draft past the artifacts' three days.
@@ -493,7 +494,7 @@ jobs:
           fi
           if [ "$REPLAY_ONLY" = true ]; then
             # No row was measured: the figure alone, under a tag no reader of sweeps takes for one.
-            python3 bench/commit_replay.py --merge downloaded --planned $names --out commit-replay.json
+            python3 bench/commit_replay.py --merge downloaded --planned "${planned[@]}" --out commit-replay.json
             lacking=$(jq -r '.missing | join(" ")' commit-replay.json)
             skipped=$(jq -r '.not_replayed | to_entries | map("\(.key) (\(.value))") | join(", ")' commit-replay.json)
             drawn=$(jq -r '.figure.drawn' commit-replay.json)
@@ -620,7 +621,7 @@ jobs:
           if [ "${COMMITS:-8}" != 0 ]; then
             earlier=()
             [ -z "$COMPLETES" ] || earlier=(--completes previous/commit-replay.json)
-            python3 bench/commit_replay.py --merge downloaded --planned $names \
+            python3 bench/commit_replay.py --merge downloaded --planned "${planned[@]}" \
               "${earlier[@]+"${earlier[@]}"}" --out commit-replay.json \
               || echo "::warning::the real-commit figure does not add up; see the run page"
             [ ! -f commit-replay.json ] || extra=(commit-replay.json)
@@ -629,7 +630,7 @@ jobs:
           isolated=()
           [ "${ISOLATED:-off}" != paired ] || isolated=(--isolated)
           [ "${BUDGET:-off}" != paired ] || isolated+=(--budget)
-          python3 bench/merge.py art --planned $names "${missing_args[@]+"${missing_args[@]}"}" \
+          python3 bench/merge.py art --planned "${planned[@]}" "${missing_args[@]+"${missing_args[@]}"}" \
             --arm "$ARM" --out merged "${replayed[@]+"${replayed[@]}"}" \
             "${completes[@]+"${completes[@]}"}" "${isolated[@]+"${isolated[@]}"}"
           # Each project and arm that measured nothing other than by design: as a missing project,

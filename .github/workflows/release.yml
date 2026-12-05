@@ -194,9 +194,11 @@ jobs:
               *) echo "$file is not of version $version"; exit 1 ;;
             esac
           done < files
-          echo "yoriwake-agent.jar" >> files
-          echo "yoriwake-gradle-plugin-$version.cdx.json" >> files
-          echo "tested-by.json" >> files
+          {
+            echo "yoriwake-agent.jar"
+            echo "yoriwake-gradle-plugin-$version.cdx.json"
+            echo "tested-by.json"
+          } >> files
           xargs sha256sum < files > SHA256SUMS
           rm files
           cat SHA256SUMS
