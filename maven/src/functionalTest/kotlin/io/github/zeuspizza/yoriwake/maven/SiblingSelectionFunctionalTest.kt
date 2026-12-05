@@ -2,6 +2,8 @@ package io.github.zeuspizza.yoriwake.maven
 
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -53,6 +55,46 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
 
         assertContains(selectingLine(readme, "kotlin"), "1 paths coverage cannot see", message = readme)
         assertContains(readme, "Running dev.demo.kt.AreaTest")
+    }
+
+    /**
+     * With `-pl kotlin -am` only kotlin and its parent are built, but lib still counts as a module of
+     * the reactor, so its POM is no change for kotlin, on Maven 3 and on Maven 4.
+     */
+    @ParameterizedTest(name = "Maven {0}")
+    @ValueSource(strings = ["3.9.16", "4.0.0-rc-7"])
+    fun `a sibling outside a -pl -am selection is owned as in a whole-reactor run`(version: String, @TempDir dir: File) {
+        val project = committed(dir)
+        FunctionalMaven.run(version, project, "verify").succeeded()
+        File(project, "lib/pom.xml").edit { it.replace("<artifactId>lib</artifactId>", "<artifactId>lib</artifactId>\n  <!-- touched -->") }
+
+        val output = FunctionalMaven.run(version, project, "verify", "-pl", "kotlin", "-am", "-Dyoriwake.select", "-Dyoriwake.base=HEAD")
+            .succeeded().output
+
+        assertContains(selectingLine(output, "kotlin"), "1 in modules that are not on this task's classpath", message = output)
+        assertContains(output, "are no change: lib/pom.xml")
+        assertFalse("Running dev.demo.kt.AreaTest" in output, output)
+    }
+
+    /**
+     * Run from kotlin's POM, with a `.mvn` directory keeping the reactor root and its maps where
+     * they were, the reactor is kotlin alone: lib's files have no module and keep forcing.
+     */
+    @Test
+    fun `a sibling's pom forces in a reactor of one module`(@TempDir dir: File) {
+        val project = committed(dir).also { project ->
+            write(project, ".mvn/.gitkeep", "")
+            git(project, "add", ".")
+            git(project, "commit", "-q", "-m", "a reactor root marker")
+            FunctionalMaven.run(maven, project, "verify").succeeded()
+        }
+        File(project, "lib/pom.xml").edit { it.replace("<artifactId>lib</artifactId>", "<artifactId>lib</artifactId>\n  <!-- touched -->") }
+
+        val output = FunctionalMaven.run(maven, project, "verify", "-f", "kotlin/pom.xml", "-Dyoriwake.select", "-Dyoriwake.base=HEAD")
+            .succeeded().output
+
+        assertFalse("not on this task's classpath" in selectingLine(output, "kotlin"), output)
+        assertContains(output, "Running dev.demo.kt.AreaTest")
     }
 
     /**
@@ -389,6 +431,12 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
     fun `a sibling's path in systemPropertyVariables keeps its edits`(@TempDir dir: File) {
         val configuration = surefireConfigured("<systemPropertyVariables><lib.dir>../lib/src/main/java</lib.dir></systemPropertyVariables>")
         assertLibDirKeepsEdits(modpWith(dir, configuration, libDirReader))
+    }
+
+    @Test
+    fun `a sibling outside a -pl -am selection that a test reads by path keeps its edits`(@TempDir dir: File) {
+        val configuration = surefireConfigured("<systemPropertyVariables><lib.dir>../lib/src/main/java</lib.dir></systemPropertyVariables>")
+        assertLibDirKeepsEdits(modpWith(dir, configuration, libDirReader), "-am")
     }
 
     @Test

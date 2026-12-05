@@ -2408,7 +2408,11 @@ the Gradle plugin.
   module from a value the POM sets is not seen.
 - **`-pl` and `-am`**: a module built against a module of the same reactor that this invocation
   did not build gets its bytes from a repository, not the checkout, so it neither captures nor
-  selects (`reactor-module-from-repository`). Build it with `-am`.
+  selects (`reactor-module-from-repository`). Build it with `-am`. Which module a changed file
+  belongs to does not depend on `-pl`: every module of the reactor counts, built or not. Run from a
+  module's directory, or with `-f <module>/pom.xml`, the reactor is that module: with a `.mvn/`
+  directory at the reactor root the maps stay the root's and other modules' files keep forcing;
+  without one, the module's directory is the root, with maps of its own.
 - **Goals**: `mvn yoriwake:audit` and `mvn test-compile yoriwake:explain` are `yoriwakeAuditTest`
   and `yoriwakeExplain`; `-Dyoriwake.execution=<id>` picks one execution. `explain` compares the
   environment as the selecting run would, so pass it the same `-D` values, and names the variables
