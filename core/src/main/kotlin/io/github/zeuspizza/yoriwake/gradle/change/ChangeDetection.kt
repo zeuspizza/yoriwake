@@ -71,8 +71,9 @@ internal object ChangeDetection {
     private val INLINABLE_SOURCE = Regex(""".*\.(?!(?:java|groovy)$)[A-Za-z0-9_]+$""")
 
     // An unrecognised path is unmappable, never dropped. Prefixes come from the path and the
-    // file's declarations, since a Kotlin file need not be named after its classes.
-    fun split(paths: Collection<String>, projectDir: File? = null): Change {
+    // file's declarations, since a Kotlin file need not be named after its classes. [compileRoots]
+    // are further roots the build compiles (`src/main/java11`), root-relative.
+    fun split(paths: Collection<String>, projectDir: File? = null, compileRoots: Collection<String> = emptyList()): Change {
         val prefixes = mutableSetOf<String>()
         val unmappable = mutableListOf<String>()
         var inlinable = false
@@ -80,18 +81,17 @@ internal object ChangeDetection {
         val byPath = linkedMapOf<String, Set<String>>()
         val codeLess = linkedMapOf<String, Set<String>>()
         paths.map { it.replace('\\', '/') }.filter(String::isNotBlank).forEach { path ->
-            val match = SOURCE_ROOT.matchEntire(path)
-            if (match == null) {
+            val fqn = fqnOf(path, compileRoots)
+            if (fqn == null) {
                 unmappable += path
             } else if (declaresNoExecutableCode(projectDir, path)) {
                 // Its constants are inlined into dependents and the holder may never be loaded, so
                 // without its compiled classes no rule downstream can see the effect. With them, the
                 // constant-holder refusal and the bytes comparison judge it as any changed class.
                 unmappable += path
-                codeLess[path] = setOf(pathName(match)) + declaredTypes(projectDir, path)
+                codeLess[path] = setOf(nameOf(path, fqn)) + declaredTypes(projectDir, path)
             } else {
-                val fqn = match.groups["fqn"]!!.value
-                val prefix = if (path.endsWith(".kt")) InlinedSources.kotlinSourcePrefix(fqn) else fqn.replace('/', '.')
+                val prefix = nameOf(path, fqn)
                 val own = setOf(prefix) + declaredTypes(projectDir, path)
                 prefixes += own
                 byPath[path] = own
@@ -104,13 +104,24 @@ internal object ChangeDetection {
         return Change(prefixes, unmappable, inlinable, inlineOnly, byPath, codeLess)
     }
 
-    private fun pathName(match: MatchResult): String {
-        val fqn = match.groups["fqn"]!!.value
-        return if (match.value.endsWith(".kt")) InlinedSources.kotlinSourcePrefix(fqn) else fqn.replace('/', '.')
+    /**
+     * A class source's path below its root, without the extension: under a `src/<set>/<language>`
+     * root, else under the longest of [compileRoots] holding it, for a `.java` or `.kt` file only.
+     */
+    private fun fqnOf(path: String, compileRoots: Collection<String>): String? {
+        SOURCE_ROOT.matchEntire(path)?.let { return it.groups["fqn"]!!.value }
+        if (!path.endsWith(".java") && !path.endsWith(".kt")) return null
+        val root = compileRoots.map { it.trim('/') }.filter { it.isNotEmpty() && path.startsWith("$it/") }.maxByOrNull { it.length }
+            ?: return null
+        return path.removePrefix("$root/").substringBeforeLast('.').takeIf { it.isNotEmpty() }
     }
 
+    private fun nameOf(path: String, fqn: String): String =
+        if (path.endsWith(".kt")) InlinedSources.kotlinSourcePrefix(fqn) else fqn.replace('/', '.')
+
     /** The prefix a class source's path alone gives it, as [split] names it; null for a path that is not one. */
-    fun pathName(path: String): String? = SOURCE_ROOT.matchEntire(path)?.let(::pathName)
+    fun pathName(path: String, compileRoots: Collection<String> = emptyList()): String? =
+        fqnOf(path, compileRoots)?.let { nameOf(path, it) }
 
     /** Whether a changed source at [path] could have been inlined into a caller. */
     fun inlinable(path: String): Boolean = INLINABLE_SOURCE.matches(path)

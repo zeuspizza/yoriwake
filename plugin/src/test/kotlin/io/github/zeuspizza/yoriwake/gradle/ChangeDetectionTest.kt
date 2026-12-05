@@ -1110,4 +1110,46 @@ class RawStringDeclarationsTest {
         val exit = ProcessBuilder("git", *args).directory(dir).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor()
         assertEquals(0, exit, "git ${args.joinToString(" ")}")
     }
+
+    @Test
+    fun `a source under a further compile root is named by its path below that root`() {
+        val roots = listOf("src/main/java11", "src/test/java11")
+        val change = ChangeDetection.split(
+            listOf("src/main/java11/a/Overlay.java", "src/test/java11/a/OverlayTest.java", "src/main/java11/a/notes.txt"),
+            null, roots,
+        )
+        assertEquals(setOf("a.Overlay", "a.OverlayTest"), change.classPrefixes)
+        assertEquals(listOf("src/main/java11/a/notes.txt"), change.unmappablePaths)
+        assertEquals("a.Overlay", ChangeDetection.pathName("src/main/java11/a/Overlay.java", roots))
+    }
+
+    @Test
+    fun `the longest of two nested compile roots names the source`() {
+        val change = ChangeDetection.split(listOf("gen/src/a/B.java"), null, listOf("gen", "gen/src"))
+        assertEquals(setOf("a.B"), change.classPrefixes)
+    }
+
+    @Test
+    fun `a source under a resource directory or an uncompiled java11 directory stays unmappable`() {
+        val paths = listOf("src/test/resources/a/Fixture.java", "src/main/java11/a/Overlay.java")
+        assertEquals(paths, ChangeDetection.split(paths).unmappablePaths)
+        assertEquals(paths, ChangeDetection.split(paths, null, listOf("src/main/java9")).unmappablePaths)
+    }
+
+    @Test
+    fun `a file of only inline functions under a further compile root is still read as one`(@TempDir root: File) {
+        File(root, "src/main/kotlin11/a/Inlines.kt").apply { parentFile.mkdirs() }.writeText("package a\n\ninline fun twice(n: Int) = n * 2\n")
+        assertEquals(setOf("a.Inlines"), ChangeDetection.split(listOf("src/main/kotlin11/a/Inlines.kt"), root, listOf("src/main/kotlin11")).inlineOnly)
+    }
+
+    @Test
+    fun `module-info under a further compile root is judged as under src main java`(@TempDir root: File) {
+        val text = "module a { requires java.base; }\n"
+        listOf("src/main/java", "src/main/java11").forEach { File(root, "$it/module-info.java").apply { parentFile.mkdirs() }.writeText(text) }
+        val plain = ChangeDetection.split(listOf("src/main/java/module-info.java"), root)
+        val overlay = ChangeDetection.split(listOf("src/main/java11/module-info.java"), root, listOf("src/main/java11"))
+        assertEquals(plain.classPrefixes, overlay.classPrefixes)
+        assertEquals(plain.unmappablePaths.size, overlay.unmappablePaths.size)
+        assertEquals(plain.codeLess.values.toList(), overlay.codeLess.values.toList())
+    }
 }

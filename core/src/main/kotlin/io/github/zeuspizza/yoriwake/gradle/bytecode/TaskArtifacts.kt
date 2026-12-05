@@ -156,7 +156,8 @@ internal class TaskArtifacts(
 
     /**
      * Every compiled class a changed source file produced, nested and file classes included, since
-     * the file is judged as a whole. Null when nothing could be searched: a refusal, not "none".
+     * the file is judged as a whole, and each multi-release variant of them under its binary name.
+     * Null when nothing could be searched: a refusal, not "none".
      */
     fun classesFor(prefix: String): List<Pair<String, ByteArray>>? =
         compiled.getOrPut(prefix) { Optional.ofNullable(findClassesFor(prefix)) }.orElse(null)
@@ -172,9 +173,8 @@ internal class TaskArtifacts(
         val packageDir = binary.substringBeforeLast('/', "")
         val simpleName = binary.substringAfterLast('/')
         val found = mutableListOf<Pair<String, ByteArray>>()
-        directories.forEach { root ->
-            val dir = if (packageDir.isEmpty()) root else File(root, packageDir)
-            dir.listFiles()?.forEach { candidate ->
+        for (dir in directories.flatMap { packageDirs(it, packageDir) }) {
+            for (candidate in dir.listFiles().orEmpty()) {
                 if (candidate.isFile && candidate.name.endsWith(".class") && declaredBy(candidate.name, simpleName)) {
                     val bytes = runCatching { candidate.readBytes() }.getOrNull() ?: return null
                     val name = (if (packageDir.isEmpty()) "" else packageDir.replace('/', '.') + ".") +
@@ -204,21 +204,21 @@ internal class TaskArtifacts(
         val prefix = if (packageName.isEmpty()) "" else "$packageName."
         val found = sortedSetOf<String>()
         for (root in roots) {
-            val dir = if (packageDir.isEmpty()) root else File(root, packageDir)
-            for (candidate in dir.listFiles().orEmpty()) {
-                if (!candidate.isFile || !candidate.name.endsWith(".class")) continue
-                val source = sourceFileOf(candidate.readBytes()) ?: return null
-                if (source == fileName) found += prefix + candidate.name.removeSuffix(".class")
+            for (dir in packageDirs(root, packageDir)) {
+                for (candidate in dir.listFiles().orEmpty()) {
+                    if (!candidate.isFile || !candidate.name.endsWith(".class")) continue
+                    val source = sourceFileOf(candidate.readBytes()) ?: return null
+                    if (source == fileName) found += prefix + candidate.name.removeSuffix(".class")
+                }
             }
         }
         for (jar in jars) {
             ZipFile(jar).use { zip ->
                 for (entry in zip.entries()) {
-                    if (entry.isDirectory || !entry.name.endsWith(".class") ||
-                        entry.name.substringBeforeLast('/', "") != packageDir
-                    ) continue
+                    val name = entry.name.replace(VERSIONED_ENTRY, "")
+                    if (entry.isDirectory || !name.endsWith(".class") || name.substringBeforeLast('/', "") != packageDir) continue
                     val source = sourceFileOf(zip.getInputStream(entry).use { it.readBytes() }) ?: return null
-                    if (source == fileName) found += entry.name.removeSuffix(".class").replace('/', '.')
+                    if (source == fileName) found += name.removeSuffix(".class").replace('/', '.')
                 }
             }
         }
@@ -238,11 +238,12 @@ internal class TaskArtifacts(
         val prefix = if (packageName.isEmpty()) "" else "$packageName."
         val found = sortedSetOf<String>()
         base.walkTopDown().maxDepth(CLASS_ROOT_DEPTH).filter(File::isDirectory).forEach { root ->
-            val dir = if (packageDir.isEmpty()) root else File(root, packageDir)
-            for (candidate in dir.listFiles().orEmpty()) {
-                if (!candidate.isFile || !candidate.name.endsWith(".class")) continue
-                val source = sourceFileOf(candidate.readBytes()) ?: return null
-                if (source == fileName) found += prefix + candidate.name.removeSuffix(".class")
+            for (dir in packageDirs(root, packageDir)) {
+                for (candidate in dir.listFiles().orEmpty()) {
+                    if (!candidate.isFile || !candidate.name.endsWith(".class")) continue
+                    val source = sourceFileOf(candidate.readBytes()) ?: return null
+                    if (source == fileName) found += prefix + candidate.name.removeSuffix(".class")
+                }
             }
         }
         found.toList().ifEmpty { null }
@@ -250,14 +251,16 @@ internal class TaskArtifacts(
 
     /**
      * Which of [names] (binary class names) some entry of the classpath carries: a class directory,
-     * this task's test output, or any jar, a library's included, versioned entries too. Null when an
-     * entry could not be read.
+     * this task's test output, or any jar, a library's included, versioned entries too. A directory's
+     * versioned entry counts: a directory is no multi-release jar, but a jar built from it, or the
+     * versioned directory itself handed to the test JVM, loads it. Null when an entry could not be read.
      */
     fun carried(names: Collection<String>): Set<String>? = runCatching {
         val entries = names.associateBy { it.replace('.', '/') + ".class" }
         val found = mutableSetOf<String>()
         for (root in (directories + testOutputs).distinct()) {
-            entries.forEach { (entry, name) -> if (File(root, entry).isFile) found += name }
+            val bases = packageDirs(root, "")
+            entries.forEach { (entry, name) -> if (bases.any { File(it, entry).isFile }) found += name }
         }
         for (jar in jars) {
             ZipFile(jar).use { zip ->
@@ -287,14 +290,12 @@ internal class TaskArtifacts(
             ZipFile(jar).use { zip ->
                 zip.entries().asSequence()
                     .filter { entry ->
-                        !entry.isDirectory && entry.name.endsWith(".class") &&
-                            entry.name.substringBeforeLast('/', "") == packageDir &&
-                            declaredBy(entry.name.substringAfterLast('/'), simpleName)
+                        val path = entry.name.replace(VERSIONED_ENTRY, "")
+                        !entry.isDirectory && path.endsWith(".class") &&
+                            path.substringBeforeLast('/', "") == packageDir &&
+                            declaredBy(path.substringAfterLast('/'), simpleName)
                     }
-                    .map { entry ->
-                        val name = entry.name.removeSuffix(".class").replace('/', '.')
-                        name to zip.getInputStream(entry).use { it.readBytes() }
-                    }
+                    .map { entry -> binaryNameOf(entry.name) to zip.getInputStream(entry).use { it.readBytes() } }
                     .toList()
             }
         }.getOrDefault(emptyList())
@@ -903,7 +904,8 @@ internal class TaskArtifacts(
             )
         }
 
-        val digests = mutableMapOf<String, String>()
+        // Each class's digest per release, 0 for the base: a multi-release variant is the class it overlays.
+        val digests = mutableMapOf<String, MutableMap<Int, String>>()
         var considered = 0
         var unreadable = 0
         val stopped = walkOwnClasses(roots) { root, entry ->
@@ -919,7 +921,7 @@ internal class TaskArtifacts(
                 unreadable++
                 return@walkOwnClasses "${entry.absolutePath} ${digest.reason}"
             }
-            digests[classNameOf(root, entry)] = value
+            digests.getOrPut(binaryNameOf(root, entry)) { mutableMapOf() }[releaseOf(root, entry)] = value
             null
         }
         if (stopped != null) {
@@ -961,9 +963,7 @@ internal class TaskArtifacts(
                             )
                             return@use
                         }
-                        // A multi-release entry keys as `META-INF.versions.9...`: it always reads
-                        // as changed and selects nothing, but inflates a count of changed classes.
-                        digests[entry.name.removeSuffix(".class").replace('/', '.')] = value
+                        digests.getOrPut(binaryNameOf(entry.name)) { mutableMapOf() }[releaseOf(entry.name)] = value
                     }
                 }
             }.isSuccess
@@ -976,7 +976,34 @@ internal class TaskArtifacts(
                 )
             }
         }
-        return DigestScan.Found(digests, DigestScan.Counts(considered, digests.size, unreadable))
+        val combined = digests.mapValues { (_, byRelease) ->
+            byRelease.values.singleOrNull() ?: Recordability.variantsDigest(byRelease)
+        }
+        return DigestScan.Found(combined, DigestScan.Counts(considered, combined.size, unreadable))
+    }
+
+    /**
+     * The names of own classes that have a multi-release variant (`META-INF/versions/<n>/`), as
+     * [classDigests] names them. Null when the walk could not finish.
+     */
+    fun versionedNames(): Set<String>? = versioned.orElse(null)
+
+    private val versioned: Optional<Set<String>> by lazy {
+        val names = mutableSetOf<String>()
+        val stopped = walkOwnClasses(ownRoots()) { root, entry ->
+            if (releaseOf(root, entry) > 0) names += binaryNameOf(root, entry)
+            null
+        }
+        val jarsRead = stopped == null && ownJars.all { jar ->
+            runCatching {
+                ZipFile(jar).use { zip ->
+                    for (entry in zip.entries()) {
+                        if (!entry.isDirectory && entry.name.endsWith(".class") && releaseOf(entry.name) > 0) names += binaryNameOf(entry.name)
+                    }
+                }
+            }.isSuccess
+        }
+        Optional.ofNullable(names.takeIf { jarsRead })
     }
 
     /**
@@ -1004,7 +1031,7 @@ internal class TaskArtifacts(
 
         val stopped = walkOwnClasses(ownRoots()) { root, entry ->
             if (loaded(entry.absolutePath.removePrefix(root.absolutePath).replace(File.separatorChar, '/'))) {
-                consider(classNameOf(root, entry), runCatching { entry.inputStream().use { it.readNBytes(8) } }.getOrNull())
+                consider(binaryNameOf(root, entry), runCatching { entry.inputStream().use { it.readNBytes(8) } }.getOrNull())
             }
             null
         }
@@ -1015,7 +1042,7 @@ internal class TaskArtifacts(
                     for (entry in zip.entries()) {
                         if (entry.isDirectory || !entry.name.endsWith(".class") || !loaded(entry.name)) continue
                         consider(
-                            entry.name.removeSuffix(".class").replace('/', '.'),
+                            binaryNameOf(entry.name),
                             zip.getInputStream(entry).use { it.readNBytes(8) },
                         )
                     }
@@ -1141,6 +1168,34 @@ internal class TaskArtifacts(
             .replace(File.separatorChar, '.')
             .replace('/', '.')
 
+    /** [classFile]'s binary name, a multi-release variant's (`META-INF/versions/<n>/a/B.class`) that of the class it overlays. */
+    private fun binaryNameOf(root: File, classFile: File): String = binaryNameOf(relativePath(root, classFile))
+
+    /** An own-root-relative or jar entry path's binary name, without a `META-INF/versions/<n>/` prefix. */
+    private fun binaryNameOf(path: String): String = path.replace(VERSIONED_ENTRY, "").removeSuffix(".class").replace('/', '.')
+
+    /**
+     * The release a class file under [root] is a variant for, 0 for the base: from its
+     * `META-INF/versions/<n>/` prefix, or [root]'s own when the versioned directory itself is the root.
+     */
+    private fun releaseOf(root: File, classFile: File): Int =
+        releaseOf(relativePath(root, classFile)).takeIf { it > 0 }
+            ?: VERSIONED_ROOT.find(root.absolutePath.replace(File.separatorChar, '/'))?.let { release(it.groupValues[1]) }
+            ?: 0
+
+    /** An own-root-relative or jar entry path's release, 0 when it is no versioned entry. */
+    private fun releaseOf(path: String): Int = VERSIONED_ENTRY.find(path)?.let { release(it.groupValues[1]) } ?: 0
+
+    private fun release(digits: String): Int = digits.toIntOrNull() ?: Int.MAX_VALUE
+
+    private fun relativePath(root: File, classFile: File): String =
+        classFile.absolutePath.removePrefix(root.absolutePath).trimStart(File.separatorChar).replace(File.separatorChar, '/')
+
+    /** [packageDir] of [root] and of each of its `META-INF/versions/<n>/` directories. */
+    private fun packageDirs(root: File, packageDir: String): List<File> =
+        (listOf(root) + File(root, MULTI_RELEASE_DIR).listFiles().orEmpty().filter(File::isDirectory))
+            .map { if (packageDir.isEmpty()) it else File(it, packageDir) }
+
     private companion object {
         /**
          * How deep below a module's build directory a class directory is looked for: Gradle's
@@ -1149,7 +1204,10 @@ internal class TaskArtifacts(
         const val CLASS_ROOT_DEPTH = 4
 
         /** A multi-release jar's `META-INF/versions/<n>/` prefix. */
-        val VERSIONED_ENTRY = Regex("^META-INF/versions/[0-9]+/")
+        val VERSIONED_ENTRY = Regex("^META-INF/versions/([0-9]+)/")
+
+        /** A class root that is itself a multi-release directory, handed to a test JVM on its own. */
+        val VERSIONED_ROOT = Regex("/META-INF/versions/([0-9]+)/?$")
 
         /** Gradle TestKit's jars, and those of the libraries a test uses to run a Maven build in its own JVM. */
         val UNOBSERVED_JVM_RUNNERS = listOf(

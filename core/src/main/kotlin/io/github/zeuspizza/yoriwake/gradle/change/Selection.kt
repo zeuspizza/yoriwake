@@ -783,7 +783,10 @@ internal fun withoutReorderedSynthetics(
 ): DigestWidening {
     if (recorded == null || compared.silence != null) return compared
     val reordered = runCatching {
+        // A class with a multi-release variant: its base's bytes alone say nothing of the variant's.
+        val versioned = artifacts.versionedNames() ?: return compared
         io.github.zeuspizza.yoriwake.agent.select.Selector.bytesOnly(compared.added, asked).filterTo(HashSet()) { name ->
+            if (name in versioned) return@filterTo false
             val then = recorded[name] ?: return@filterTo false
             val bytes = artifacts.classesFor(name.substringBefore('$'))?.firstOrNull { it.first == name }?.second
                 ?: return@filterTo false
@@ -1236,8 +1239,9 @@ internal fun scopedChange(
                 unloadable.take(5).joinToString() + if (unloadable.size > 5) ", ..." else ""
         )
     }
+    val compileRoots = facts.compileRoots()
     val resolved = CompiledNames.resolve(
-        ChangeDetection.split(restriction.kept - unloadable.toSet(), facts.rootDir),
+        ChangeDetection.split(restriction.kept - unloadable.toSet(), facts.rootDir, compileRoots),
         rootDir,
         { path, packageName, fileName ->
             compiledOutputOf(path, facts)?.let { buildDir -> artifacts.classesCompiledFrom(buildDir, packageName, fileName) }
@@ -1245,6 +1249,7 @@ internal fun scopedChange(
         { pathNames -> readAsSource(mapDir, pathNames) },
         movedFrom,
         { pathName -> movedNamePairable(pathName, artifacts::classesFor, mapDir?.let(CoverageDecoder::readClassDigests)) },
+        compileRoots = compileRoots,
     )
     if (resolved.replaced + resolved.routed > 0) {
         report(

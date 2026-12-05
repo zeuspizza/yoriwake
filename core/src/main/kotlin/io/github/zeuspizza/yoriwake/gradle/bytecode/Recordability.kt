@@ -385,6 +385,13 @@ internal object Recordability {
 
     private const val ALGORITHM = "SHA-256"
 
+    /**
+     * One digest for a class whose bytes come in several multi-release variants, each digest keyed
+     * by its release (0 for the base): a change to any variant changes it.
+     */
+    fun variantsDigest(byRelease: Map<Int, String>): String =
+        hash(byRelease.toSortedMap().entries.joinToString("\n") { (release, digest) -> "$release:$digest" })
+
     /** Hex SHA-256, so a digest can contain neither a separator nor a line break. */
     private fun hash(joined: String): String =
         hex(MessageDigest.getInstance(ALGORITHM).digest(joined.toByteArray(Charsets.UTF_8)))

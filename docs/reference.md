@@ -39,6 +39,11 @@ guess.
   A source that declares no executable code (an interface or annotation type of constants) is
   judged as the class it compiled to, and runs everything (`unmappable-paths`) when that class
   cannot be listed.
+  On Maven, a `.java` or `.kt` file under any root the compiler compiles counts as a class source,
+  a multi-release overlay's `src/main/java11` included; on Gradle, a source outside
+  `src/<set>/(java|kotlin|groovy)` runs everything (`unmappable-paths`). On both, a class compiled
+  into `META-INF/versions/<n>/` of the build's own output is the class it overlays: a change to any
+  of its versions changes it.
 - **Other modules.** A changed Java or Kotlin source under `src/` of a module the test task does
   not reach is left out of its change set, unless one of the task's compiled classes holds a path
   to it of two or more segments: `../beta/src/main/java/dev/beta/Thing.java`,

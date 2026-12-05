@@ -81,6 +81,13 @@ internal interface ClasspathView {
     fun closureModules(): Set<String>? = null
 
     /**
+     * The directories a compiler compiles class sources from beyond `src/<set>/(java|kotlin|groovy)`,
+     * root-relative and forward-slashed, such as a multi-release overlay's `src/main/java11`. A
+     * resource directory is never one. Empty when these facts do not say.
+     */
+    fun compileRoots(): List<String> = emptyList()
+
+    /**
      * The modules other than its own this task reaches outside its classpath: those owning a task
      * it depends on, and those a path it hands its test JVM lies in, or lies above strictly below
      * the repository root. The root, and anything above it, reaches nothing: every task hands one,

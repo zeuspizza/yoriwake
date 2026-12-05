@@ -1046,4 +1046,93 @@ class TaskArtifactsTest {
             artifacts.carried(listOf("dev.a.Main", "dev.a.ATest", "dev.a.Versioned", "dev.a.Absent")),
         )
     }
+
+    @Test
+    fun `a class compiled only into a directory's multi-release folder is known by its binary name`(@TempDir dir: File) {
+        val build = File(dir, "target")
+        val classes = File(build, "classes")
+        val versioned = File(classes, "META-INF/versions/11/dev/a").apply { mkdirs() }
+        File(versioned, "Overlay.class").writeBytes(classFrom("dev.a.Overlay", "Overlay.java"))
+        val artifacts = TaskArtifacts(listOf(classes), listOf(build.absolutePath), listOf(classes))
+
+        assertEquals(listOf("dev.a.Overlay"), artifacts.classesCompiledFrom(build.absolutePath, "dev.a", "Overlay.java"))
+        assertEquals(listOf("dev.a.Overlay"), artifacts.classesCompiledUnder(build.absolutePath, "dev.a", "Overlay.java"))
+        assertEquals(setOf("dev.a.Overlay"), artifacts.carried(listOf("dev.a.Overlay", "dev.a.Absent")))
+        assertEquals(setOf("dev.a.Overlay"), artifacts.classDigests().found().keys)
+        assertEquals(setOf("dev.a.Overlay"), artifacts.versionedNames())
+    }
+
+    @Test
+    fun `an own jar's versioned entry is listed by its binary name`(@TempDir dir: File) {
+        val build = File(dir, "target")
+        val own = jar(File(build, "a.jar"), "META-INF/versions/11/dev/a/Overlay.class" to classFrom("dev.a.Overlay", "Overlay.java"))
+        val artifacts = TaskArtifacts(listOf(own), listOf(build.absolutePath))
+
+        assertEquals(listOf("dev.a.Overlay"), artifacts.classesCompiledFrom(build.absolutePath, "dev.a", "Overlay.java"))
+        assertEquals(setOf("dev.a.Overlay"), artifacts.classDigests().found().keys)
+        assertEquals(setOf("dev.a.Overlay"), artifacts.versionedNames())
+    }
+
+    @Test
+    fun `a class's lookup returns its multi-release variants too, so a rule reading its bytes sees every version`(@TempDir dir: File) {
+        val build = File(dir, "target")
+        val base = plainClass("dev.a.B")
+        val variant = constantClass("dev.a.B", "V", "variant")
+        val classes = File(build, "classes")
+        classFile(classes, "dev.a.B", base)
+        classFile(File(classes, "META-INF/versions/11"), "dev.a.B", variant)
+        val own = jar(File(build, "a.jar"), "dev/a/B.class" to base, "META-INF/versions/11/dev/a/B.class" to variant)
+
+        for (classpath in listOf(listOf(classes), listOf(own))) {
+            val found = assertNotNull(TaskArtifacts(classpath, listOf(build.absolutePath)).classesFor("dev.a.B"))
+            assertEquals(listOf("dev.a.B", "dev.a.B"), found.map { it.first }, classpath.toString())
+            assertTrue(found.any { it.second.contentEquals(variant) }, classpath.toString())
+        }
+    }
+
+    @Test
+    fun `a class and its multi-release variant digest as one name that a change to either moves`(@TempDir dir: File) {
+        fun digests(base: String, variant: String, packaged: Boolean): Map<String, String> {
+            val build = File(dir, "build-$base-$variant-$packaged").apply { mkdirs() }
+            val baseBytes = constantClass("dev.a.B", "V", base)
+            val variantBytes = constantClass("dev.a.B", "V", variant)
+            val artifacts = if (packaged) {
+                TaskArtifacts(
+                    listOf(jar(File(build, "a.jar"), "dev/a/B.class" to baseBytes, "META-INF/versions/11/dev/a/B.class" to variantBytes)),
+                    listOf(build.absolutePath),
+                )
+            } else {
+                val classes = File(build, "classes")
+                classFile(classes, "dev.a.B", baseBytes)
+                classFile(File(classes, "META-INF/versions/11"), "dev.a.B", variantBytes)
+                TaskArtifacts(listOf(classes), listOf(build.absolutePath), listOf(classes))
+            }
+            return artifacts.classDigests().found()
+        }
+        for (packaged in listOf(false, true)) {
+            val then = digests("one", "two", packaged)
+            assertEquals(setOf("dev.a.B"), then.keys, "packaged=$packaged")
+            assertTrue(then != digests("changed", "two", packaged), "a change to the base, packaged=$packaged")
+            assertTrue(then != digests("one", "changed", packaged), "a change to the variant, packaged=$packaged")
+            assertEquals(then, digests("one", "two", packaged), "packaged=$packaged")
+        }
+    }
+
+    @Test
+    fun `a versioned directory handed to the test JVM beside its parent digests the class once, as itself`(@TempDir dir: File) {
+        // A Maven build that adds `target/classes/META-INF/versions/11` to Surefire's classpath.
+        val build = File(dir, "target")
+        val classes = File(build, "classes")
+        val versions = File(classes, "META-INF/versions/11")
+        val bytes = plainClass("dev.a.Overlay")
+        classFile(versions, "dev.a.Overlay", bytes)
+        classFile(classes, "dev.a.Base", plainClass("dev.a.Base"))
+        val artifacts = TaskArtifacts(listOf(classes, versions), listOf(build.absolutePath), listOf(classes))
+
+        val digests = artifacts.classDigests().found()
+
+        assertEquals(setOf("dev.a.Base", "dev.a.Overlay"), digests.keys)
+        assertEquals(Recordability.classDigest(bytes).value, digests["dev.a.Overlay"])
+        assertEquals(setOf("dev.a.Overlay"), artifacts.versionedNames())
+    }
 }

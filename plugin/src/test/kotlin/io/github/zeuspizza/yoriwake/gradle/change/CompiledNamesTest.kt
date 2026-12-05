@@ -464,4 +464,21 @@ class CompiledNamesTest {
 
         assertEquals(emptyMap(), resolveMoved(module, "src/main/kotlin/pkg/Foo.kt").change.movedNames)
     }
+
+    @Test
+    fun `an inline-only file under a further compile root keeps its status once named by its classes`(@TempDir dir: File) {
+        val path = "src/main/kotlin11/pkg/Inlines.kt"
+        val module = module(dir, path, "package pkg\n\ninline fun twice(n: Int) = n * 2", "pkg.InlinesKt")
+        val roots = listOf("src/main/kotlin11")
+        val artifacts = TaskArtifacts(listOf(module.classes), listOf(module.build.absolutePath))
+        val change = CompiledNames.resolve(
+            ChangeDetection.split(listOf(path), dir, roots), dir,
+            { _, packageName, fileName -> artifacts.classesCompiledFrom(module.build.absolutePath, packageName, fileName) },
+            { emptySet() },
+            compileRoots = roots,
+        ).change
+
+        assertEquals(setOf("pkg.Inlines"), change.classPrefixes)
+        assertEquals(setOf("pkg.Inlines"), change.inlineOnly)
+    }
 }

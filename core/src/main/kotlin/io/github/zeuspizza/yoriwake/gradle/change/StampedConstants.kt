@@ -102,7 +102,10 @@ internal object StampedConstants {
         }
         if (why != null) return found(emptySet(), why)
         val holders = effective.map { it.substringBefore('#') }.toSet()
+        // A class with a multi-release variant: its base's bytes alone say nothing of the variant's.
+        val versioned = artifacts.versionedNames() ?: return found(emptySet(), "the build's own classes could not be walked")
         val masked = unchangedSource.filterTo(sortedSetOf()) { name ->
+            if (name in versioned) return@filterTo false
             val b = bytes[name] ?: return@filterTo false
             val eligible = name in holders || Recordability.sourceFile(b)?.let { rule.tracked(name, it) } == true
             eligible && Recordability.maskedDigest(b, mask!!).value?.let { it == rule.recordedMasked!![name] } == true
