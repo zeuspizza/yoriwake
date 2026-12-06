@@ -5,6 +5,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -108,7 +109,7 @@ class AbsenceAttemptsFunctionalTest {
     }
 
     @Test
-    fun `an execution on JUnit 4 alone records no union and a class nothing executes still runs every test`(@TempDir dir: File) {
+    fun `an execution on JUnit 4 alone records no coverage, says why, and a class nothing executes still runs every test`(@TempDir dir: File) {
         val project = committed(dir)
         File(project, "pom.xml").edit {
             it.replace(
@@ -125,8 +126,11 @@ class AbsenceAttemptsFunctionalTest {
             }
         }
         git(project, "commit", "-q", "-am", "JUnit 4 alone")
-        capture(project).succeeded()
+        val captured = capture(project).succeeded().output
 
+        assertContains(captured, "Plain JUnit 4, run by the JUnit 4 provider, is not captured on Maven")
+        assertFalse("plain JUnit 4 and TestNG are all captured" in captured)
+        assertFalse(File(libMap(project), "map-digest").exists(), "no map is written")
         assertNull(union(project))
         editOrphan(project)
         val output = selectLib(project)
