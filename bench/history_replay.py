@@ -85,12 +85,18 @@ DEFAULT_BUDGET_MINUTES = 300
 NAMED = 50
 # The corpus projects walk this many first-parent commits up to their pin.
 CORPUS_COMMITS = 50
+# A project file's `history_latest` lowers it for a project whose full run is far above the
+# corpus's, so its walk costs about what the others' does.
 LATEST_COMMITS = 20
 # Seconds per pair on a runner: one recording full run plus one selecting run. Estimates from each
 # project's full-run size until measured pairs replace them; they size shards, nothing else.
+# The projects not named here walked first in 0.9's run, priced from 0.8.0's sweep: about 540
+# seconds of setup and two full runs of its recorded suite.
 PAIR_SECONDS = {"shenyu": 2700, "httpcomponents-client": 540, "commons-io": 540,
                 "jsoup-history": 180, "moshi": 580, "resilience4j": 580, "grpc-java": 580,
-                "grails-core": 1800}
+                "grails-core": 1800, "bitwarden-android": 3800, "iceberg": 2200,
+                "duckduckgo-android": 1900, "kafka": 1800, "anki-android": 1750, "kestra": 1600,
+                "fineract": 1350, "armeria": 1230}
 # What a second, isolated map adds per pair.
 ISOLATED_PAIR_SECONDS = 720
 # A Maven run of the whole reactor is stopped after this long and the commit filed `timed-out`.
@@ -981,7 +987,8 @@ def window_args(project, mode, tip=default_tip):
     """The CLI arguments naming a project's window: its own range in the full run, the latest
     commits of its default branch, resolved once, in the later releases' runs."""
     if mode == "latest":
-        return ["--to", tip(project["url"]), "--commits", str(LATEST_COMMITS)]
+        return ["--to", tip(project["url"]), "--commits",
+                str(project.get("history_latest", LATEST_COMMITS))]
     if project.get("history_from") and project.get("history_to"):
         return ["--from", project["history_from"], "--to", project["history_to"]]
     return ["--to", project["commit"], "--commits", str(CORPUS_COMMITS)]

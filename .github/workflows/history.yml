@@ -16,7 +16,8 @@ name: history
 #
 # `window` full walks each project's own window: the four Blastradius windows, as their project
 # files name them, and the last 50 commits up to the pin of a corpus project. `window` latest walks
-# the 20 most recent first-parent commits of each project's default branch. In either, each commit a
+# the 20 most recent first-parent commits of each project's default branch, or the fewer its file's
+# `history_latest` names. In either, each commit a
 # project file lists under `history_red` is one more shard, `red-<sha12>`, walking that commit alone.
 # `isolated` names the Gradle projects that also walk a map recorded with a fresh test JVM per class;
 # a Gradle project's red commits always do.
@@ -27,7 +28,7 @@ on:
   workflow_dispatch:
     inputs:
       window:
-        description: full walks each project's own window, latest the 20 newest commits
+        description: full walks each project's own window, latest the 20 newest commits (or a project file's history_latest)
         type: choice
         options: [latest, full]
         default: latest
@@ -187,6 +188,11 @@ jobs:
     name: ${{ matrix.entry.project }} ${{ matrix.entry.shard }}/${{ matrix.entry.of }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    # A guest may resolve dependencies from GitHub Packages, which takes a token even for a public
+    # package: bitwarden-android's SDK. Read-only, and handed to that project's walk alone below.
+    permissions:
+      contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -230,6 +236,7 @@ jobs:
           SHARD: ${{ matrix.entry.shard }}
           OF: ${{ matrix.entry.of }}
           ARGS: ${{ toJSON(matrix.entry.args) }}
+          GITHUB_TOKEN: ${{ matrix.entry.project == 'bitwarden-android' && github.token || '' }}
         run: |
           set -eu
           # A guest's own test report on the run page is unlabelled; the merge job writes the page.
