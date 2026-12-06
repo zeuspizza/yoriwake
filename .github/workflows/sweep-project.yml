@@ -75,7 +75,8 @@ jobs:
       of: ${{ steps.record.outputs.of }}
       isolated: ${{ steps.isolated-upload.outcome == 'success' }}
       # A budget map the slices measure: uploaded, and its last pick names a class. One that picked
-      # none is not uploaded, and its outcome says so; its slices skip that pass.
+      # none is not uploaded when its only recording exits 4, and is when it is the last of several;
+      # its outcome says so, and its slices skip that pass either way.
       budget: ${{ steps.budget-upload.outcome == 'success' && steps.budget.outputs.picked == 'true' }}
       deps: ${{ steps.deps-upload.outcome == 'success' && steps.deps.outputs.name || '' }}
       jdk11: ${{ steps.jdks.outputs.jdk11 }}
