@@ -831,6 +831,98 @@ def case_narrow_dependencies_reaches_run_py_and_refuses_another_set():
     return failures
 
 
+def case_narrow_line_only_runs_its_own_projects_and_plans_them_for_the_narrow_tier():
+    """`--narrow-line-only` reaches run.py, runs on its arm's projects rather than the reduced
+    arm's, prints them for the workflow's `narrow` tier, and is refused sharded, with another set
+    or beside `--narrow-dependencies`."""
+    import contextlib  # noqa: PLC0415
+    import io  # noqa: PLC0415
+    failures = 0
+    command = sweep_corpus.shared_arm_command("p", "p.toml", 4, False, True, shapes="forcing/v1",
+                                              narrow_line_only=True)
+    if "--narrow-line-only" not in command:
+        failures += fail(f"the option did not reach run.py: {command}")
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        sweep_corpus.main(["--set", "forcing/v1", "--narrow-line-only", "--narrow-plan"])
+    planned = [entry["project"] for entry in json.loads(out.getvalue())]
+    if sorted(planned) != sorted(sweep_corpus.NARROW_LINE_ONLY_ARM):
+        failures += fail(f"the narrow tier's plan was {planned}")
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        sweep_corpus.main(["--set", "forcing/v1", "--narrow-line-only", "--narrow-plan",
+                           "--only", "mockito", "ktlint"])
+    if json.loads(out.getvalue()) != [{"project": "mockito"}]:
+        failures += fail(f"--only went beyond the arm: {out.getvalue()}")
+    for refused, why in ((["--set", "forcing/v1", "--narrow-line-only", "--print-commands"],
+                          "unsharded"),
+                         (["--narrow-line-only", "--narrow-plan"], "forcing/v1"),
+                         (["--set", "forcing/v1", "--narrow-line-only", "--narrow-dependencies",
+                           "--narrow-plan"], "pass one"),
+                         (["--set", "forcing/v1", "--narrow-plan"], "--narrow-line-only")):
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                sweep_corpus.main(refused)
+            failures += fail(f"{refused} was accepted")
+        except SystemExit as refusal:
+            if why not in str(refusal):
+                failures += fail(f"{refused} was refused for another reason: {refusal}")
+    if sweep_corpus.results_file("p", "forcing/v1", narrow_line_only=True) in (
+            sweep_corpus.results_file("p", "forcing/v1"),
+            sweep_corpus.results_file("p", "forcing/v1", narrow_dependencies=True)):
+        failures += fail("the line-only results file is another arm's")
+    return failures
+
+
+def case_the_line_only_figure_is_summed_per_family_and_over_both():
+    """Each line-only family sums its explained rows, those the flag narrowed beyond today, the
+    kept reasons and the rows where a miss was possible; the narrow summary sums both families."""
+    failures = 0
+    flag = run.NARROW_LINE_ONLY_FLAG
+
+    def row(kind, on, off, **extra):
+        return _row("narrowed", kind=kind, flag_on_explained=on, flag_off_selected=off,
+                    line_only_kept=extra.pop("kept", {}), **extra)
+
+    rows = {"a": [row("line-only-revert", 2, 4), row("line-shift", 5, 5, kept={"class-unmatched": 1}),
+                  row("line-shift", 1, 4, full_failures=1)],
+            "b": [row("line-only-revert", 3, 3, full_failures=2, missed=[])]}
+    with tempfile.TemporaryDirectory() as directory:
+        folder = os.path.join(directory, "results", "forcing-v1-narrow-line-only")
+        os.makedirs(folder)
+        for name, mutations in rows.items():
+            with open(os.path.join(folder, f"{name}.json"), "w", encoding="utf-8") as handle:
+                json.dump({"target_shapes": "forcing/v1", "flags": [flag], "mutations": mutations,
+                           "forcing": {"line_shifts": {"targets": 3, "debug_touched": 1}}},
+                          handle)
+        original = sweep_corpus.BENCH
+        sweep_corpus.BENCH = directory
+        try:
+            summaries = [sweep_corpus.summarise(name, shapes="forcing/v1", narrow_line_only=True)
+                         for name in rows]
+            families, _ = assert_recall.narrowing_total(summaries)
+            path = os.path.join(directory, "narrow.json")
+            import contextlib  # noqa: PLC0415
+            import io  # noqa: PLC0415
+            with contextlib.redirect_stdout(io.StringIO()):
+                sweep_corpus.write_narrow_summary(path, summaries, families)
+            with open(path, encoding="utf-8") as handle:
+                written = json.load(handle)
+        finally:
+            sweep_corpus.BENCH = original
+    if summaries[0].get("line_shifts") != {"targets": 3, "debug_touched": 1}:
+        failures += fail(f"the stamp's line shifts did not travel: {summaries[0]}")
+    shifts = families["line-shift"]["line_only"]
+    if (shifts["explained"], shifts["fewer"], shifts["kept"], shifts["miss_possible"]) \
+            != (2, 1, {"class-unmatched": 1}, 1):
+        failures += fail(f"the line-shift family: {shifts}")
+    both = written["line_only"]
+    if (both["explained"], both["fewer"], both["miss_possible"], both["missed"]) != (4, 2, 2, 0) \
+            or both["ratio"] != {"median": 0.375, "min": 0.25, "max": 0.5}:
+        failures += fail(f"both families: {both}")
+    return failures
+
+
 def case_a_flag_on_forcing_file_is_summarised_and_summed_over_projects():
     """Each flag-on forcing summary carries its families' narrowing and its stamp's reverts; the
     sweep sums them, shares pooled, and a flag-off file carries neither."""

@@ -1197,6 +1197,85 @@ def case_demo_carries_every_forcing_family_it_can(root):
     )
 
 
+def case_line_shift_inserts_one_comment_line_at_a_method_body_start(root):
+    """One `//` line as the first line of the first block-bodied method, in Java and Kotlin; an
+    expression-bodied Kotlin function is skipped, and a file of only those offers no target."""
+    fm = _forcing()
+    java = "package p;\n\nclass A {\n    int one() {\n        return 1;\n    }\n}\n"
+    kotlin = ("package p\n\nfun two(): Int = 2\n\nfun three(): Int {\n    return 3\n}\n")
+    expression = "package p\n\nfun four(): Int = 4\n"
+    paths = {}
+    for name, text in (("A.java", java), ("B.kt", kotlin), ("C.kt", expression)):
+        paths[name] = os.path.join(root, name)
+        with open(paths[name], "w", encoding="utf-8") as handle:
+            handle.write(text)
+    got = {name: fm.line_shift(path) for name, path in paths.items()}
+
+    def read(name):
+        with open(paths[name], encoding="utf-8") as handle:
+            return handle.read()
+
+    def one_line_added(before, after):
+        added = [line for line in after.split("\n") if line not in before.split("\n")]
+        return (len(after.split("\n")) == len(before.split("\n")) + 1
+                and [line.strip() for line in added] == [f"// {fm.SENTINEL}"])
+    return (
+        check("Java: the method is named", got["A.java"] == "one", str(got)) +
+        check("Java: one comment line, inside the body", one_line_added(java, read("A.java"))
+              and read("A.java").index(fm.SENTINEL) > read("A.java").index("int one() {"),
+              read("A.java")) +
+        check("Kotlin: the block-bodied function, not the expression one", got["B.kt"] == "three"
+              and one_line_added(kotlin, read("B.kt"))
+              and read("B.kt").index(fm.SENTINEL) > read("B.kt").index("fun three"), read("B.kt")) +
+        check("Kotlin: only expression bodies yields nothing", got["C.kt"] is None
+              and read("C.kt") == expression, read("C.kt")) +
+        check("a second index yields nothing", fm.line_shift(paths["A.java"], 1) is None)
+    )
+
+
+def case_line_shift_draws_classes_a_test_saw_the_lines_of_first(root):
+    """`debug-touch.tsv`'s classes above sequence 0 map to their sources (nested classes to the
+    outer one, `FooKt` to `Foo.kt`) and are drawn before the rest; `*` names none."""
+    fm = _forcing()
+    main = os.path.join(root, "core", "src", "main")
+    files = {"java/p/Seen.java": "package p;\nclass Seen {\n    void a() {\n        a();\n    }\n}\n",
+             "java/p/Early.java": "package p;\nclass Early {\n    void a() {\n        a();\n    }\n}\n",
+             "kotlin/p/Util.kt": "package p\nfun u() {\n    println()\n}\n",
+             "java/p/Other.java": "package p;\nclass Other {\n    void a() {\n        a();\n    }\n}\n",
+             "java/p/Fields.java": "package p;\nclass Fields {\n    int x;\n}\n"}
+    for relative, text in files.items():
+        os.makedirs(os.path.dirname(os.path.join(main, relative)), exist_ok=True)
+        with open(os.path.join(main, relative), "w", encoding="utf-8") as handle:
+            handle.write(text)
+    map_dir = os.path.join(root, "map")
+    os.makedirs(map_dir)
+    with open(os.path.join(map_dir, fm.DEBUG_TOUCH_FILE), "w", encoding="utf-8") as handle:
+        handle.write("#stamp\tabc\tdef\n"
+                     "w1\t0\t#recorded\nw1\t3\tp.Seen$Inner\nw1\t0\tp.Early\nw1\t2\tp/UtilKt\n"
+                     "w2\t0\t#recorded\nw2\t0\t*\n")
+    project = {"name": "t", "module": "core", "sources": ["core/src/main/java"]}
+    targets, tiers = fm.line_shift_targets(root, project, map_dir)
+    order = fm.draw_order(targets, 7, tiers)
+    first = {t[0].rsplit("/", 1)[-1] for t in order[:2]}
+    return (
+        check("every source with a block body is a target, a fields-only class none",
+              sorted(t[0].rsplit("/", 1)[-1] for t in targets)
+              == ["Early.java", "Other.java", "Seen.java", "Util.kt"], str(targets)) +
+        check("the classes seen after the test plan began come first",
+              first == {"Seen.java", "Util.kt"}, str(order)) +
+        check("each target names its tier", sorted(tiers.values()).count(fm.DEBUG_TOUCHED) == 2,
+              str(tiers)) +
+        check("one of two JVMs saw every class before its first test",
+              fm.jvms_seeing_everything_first(map_dir) == (1, 2),
+              str(fm.jvms_seeing_everything_first(map_dir))) +
+        check("no debug-touch file: no tier, and no share",
+              fm.line_shift_targets(root, project, None)[1].get(order[0]) == fm.OTHER
+              and fm.jvms_seeing_everything_first(root) is None) +
+        check("the line-only flag makes the rows a flag-on population",
+              fm.population(["-Pyoriwake.narrowLineOnlyChanges"]) == "flag-on")
+    )
+
+
 CASES = (case_java_constant, case_kotlin_constant, case_string_constant,
          case_aliased_detection, case_rename, case_corpus_contains_all_four_shapes,
          case_inline_fun_is_reachable, case_block_bodied_inline_fun_is_mutated_by_index,
@@ -1223,7 +1302,9 @@ CASES = (case_java_constant, case_kotlin_constant, case_string_constant,
          case_groovy_body_throws_at_entry,
          case_the_gate_rejects_a_bad_groovy_edit_rather_than_failing_the_build,
          case_a_forcing_family_draws_its_rows_and_no_more,
-         case_demo_carries_every_forcing_family_it_can)
+         case_demo_carries_every_forcing_family_it_can,
+         case_line_shift_inserts_one_comment_line_at_a_method_body_start,
+         case_line_shift_draws_classes_a_test_saw_the_lines_of_first)
 
 
 def test_every_mutation_shape_behaves():

@@ -2511,7 +2511,7 @@ SET_GRAMMAR_FILES = {POOL_SHAPES: ("bench/pool_mutations.py", "bench/family_orde
                      # With the files its families reuse: the revert set's patches, and the
                      # measured module the census names.
                      FORCING_SET: ("bench/forcing_mutations.py", "bench/revert.py",
-                                   "bench/census.py")}
+                                   "bench/census.py", "bench/pool_mutations.py")}
 
 
 # `--narrow-dependencies`: the plugin property it turns on for every build of a run, and the
@@ -2521,34 +2521,46 @@ NARROW_DEPENDENCIES_FLAG = "-Pyoriwake.narrowDependencies"
 NARROW_DEPENDENCIES_FOLDER = "narrow-dependencies"
 
 
-def narrow_dependencies_flags(flags):
-    """`flags` with `NARROW_DEPENDENCIES_FLAG` on, once, whatever the project file said of it."""
-    kept = [flag for flag in flags or [] if flag.partition("=")[0] != NARROW_DEPENDENCIES_FLAG]
-    return kept + [NARROW_DEPENDENCIES_FLAG]
+# `--narrow-line-only`, the same for `-Pyoriwake.narrowLineOnlyChanges`.
+NARROW_LINE_ONLY_FLAG = "-Pyoriwake.narrowLineOnlyChanges"
+NARROW_LINE_ONLY_FOLDER = "narrow-line-only"
 
 
-def shape_folder(shapes, narrow_dependencies=False):
+def flags_with(flags, flag=NARROW_DEPENDENCIES_FLAG):
+    """`flags` with `flag` on, once, whatever the project file said of it."""
+    kept = [given for given in flags or [] if given.partition("=")[0] != flag]
+    return kept + [flag]
+
+
+def without_flag(flags, flag):
+    """`flags` with `flag` left out, whatever value it was given."""
+    return [given for given in flags or [] if given.partition("=")[0] != flag]
+
+
+def shape_folder(shapes, narrow_dependencies=False, narrow_line_only=False):
     """The directory name a named shape set's files live under."""
     folder = shapes.replace("/", "-")
+    if narrow_line_only:
+        return f"{folder}-{NARROW_LINE_ONLY_FOLDER}"
     return f"{folder}-{NARROW_DEPENDENCIES_FOLDER}" if narrow_dependencies else folder
 
 
 def results_location(results_root, logs_root, name, shapes, isolated=False, control=False,
-                     narrow_dependencies=False, budget=False):
+                     narrow_dependencies=False, budget=False, narrow_line_only=False):
     """`(results file, scratch directory)` for a project under a shape set.
 
     The default set keeps `<results>/<project>.json`, so every earlier comparison still reads the
     same file. A named set writes `<results>/<set>/<project>.json` and its own scratch, so its map
     backups are its own too: one path for every set once let a named run overwrite the published
-    default file, and its rows were restored by hand. `--narrow-dependencies` writes under the
-    set's folder with its own suffix.
+    default file, and its rows were restored by hand. `--narrow-dependencies` and
+    `--narrow-line-only` write under the set's folder with a suffix of their own.
     """
     stem = name + (".isolated" if isolated else ".budget" if budget else "")
     if shapes == DEFAULT_SHAPES:
         out_path = os.path.join(results_root, stem + ".json")
         scratch = os.path.join(logs_root, stem + (".control" if control else ""))
     else:
-        folder = shape_folder(shapes, narrow_dependencies)
+        folder = shape_folder(shapes, narrow_dependencies, narrow_line_only)
         out_path = os.path.join(results_root, folder, stem + ".json")
         scratch = os.path.join(logs_root, stem + (".control" if control else "") + "." + folder)
     return out_path, scratch
@@ -4587,6 +4599,32 @@ def paired_selected_seconds(paired_row):
     return seconds
 
 
+def line_only_answers(checkout, project, task_path, map_dir, map_backup, select_flags, scratch,
+                      stem):
+    """What the explain task selects for this tree with `NARROW_LINE_ONLY_FLAG` and without it,
+    and why the flag kept paths changed, as row fields. The map is restored after each ask, as
+    the task writes its answer into it. A count is None where the task wrote no answer."""
+    answers = {}
+    # Off as a value, not by absence: a guest's own properties may turn the flag on.
+    off_flags = without_flag(project.get("flags"), NARROW_LINE_ONLY_FLAG) + [f"{NARROW_LINE_ONLY_FLAG}=false"]
+    for arm, flags in (("on", project.get("flags")), ("off", off_flags)):
+        asked = time.time()
+        gradle(checkout, {**project, "flags": flags},
+               [*INIT_SCRIPT_ARGS, commit_replay.explain_task(task_path),
+                "-Pyoriwake.base=HEAD"] + select_flags + TIMING_ARM_FLAGS,
+               os.path.join(scratch, f"explain-line-only-{arm}-{stem}.log"))
+        answers[arm] = commit_replay.read_explanation(os.path.join(map_dir, "explain.json"),
+                                                      asked) or {}
+        restore_map(map_backup, map_dir)
+    on, off = answers["on"], answers["off"]
+    kept = Counter(entry.get("reason") or "unstated" for entry in on.get("keptChanged") or []
+                   if isinstance(entry, dict))
+    return {"flag_on_explained": on.get("selected"), "flag_on_full_run": on.get("fullRun"),
+            "flag_off_selected": off.get("selected"), "flag_off_full_run": off.get("fullRun"),
+            "lines_only_paths": len(on.get("linesOnlyPaths") or []),
+            "line_only_kept": dict(sorted(kept.items()))}
+
+
 def forced_before_running(explanation):
     """`(full_run_kind, refusal_kind)` when the explain task says this change forces every test,
     else None: it narrows, or it gave no answer and the selected arm must run to find out."""
@@ -5056,40 +5094,54 @@ def maven_digest_changed(stored, current):
     return current is not None and stored.get("maven_digest") != current
 
 
-def forcing_targets(checkout, project, dependency_order, narrow_dependencies):
+def forcing_targets(checkout, project, dependency_order, narrow_dependencies,
+                    line_only_order=(), shift_targets=(), narrow_line_only=False):
     """A `forcing/v1` run's targets: the generator families' and one per dependency revert.
 
     Under `--narrow-dependencies` the reverts alone, the one family the flag changes: a path
     decides the others whatever the flag, so their rows would be suite runs that say nothing new.
+    Under `--narrow-line-only` the line-only reverts and the line shifts alone, for the same reason.
     """
+    if narrow_line_only:
+        return [(c["sha"], "line-only-revert", 0) for c in line_only_order] + list(shift_targets)
     reverts = [(c["sha"], "dependency-revert", 0) for c in dependency_order]
     if narrow_dependencies:
         return reverts
     return forcing_mutations.mutation_targets(checkout, project) + reverts
 
 
-def forcing_rows_limit(kind, narrow_dependencies):
+def forcing_rows_limit(kind, narrow_dependencies, narrow_line_only=False):
     """How many rows a `forcing/v1` family draws a project in this run."""
     if narrow_dependencies and kind == forcing_mutations.NARROW_DEPENDENCIES_FAMILY:
         return forcing_mutations.NARROW_DEPENDENCIES_ROWS
+    if narrow_line_only and kind in forcing_mutations.NARROW_LINE_ONLY_FAMILIES:
+        return forcing_mutations.NARROW_LINE_ONLY_ROWS
     return forcing_mutations.ROWS_PER_FAMILY
 
 
 def narrow_dependencies_refusal(args):
-    """Why `--narrow-dependencies` is refused with the rest of this command line, or None.
+    """Why `--narrow-dependencies` or `--narrow-line-only` is refused with the rest of this command
+    line, or None.
 
     The isolated arm pairs through `--pair-with`, which would read and write the flag-off folder;
-    a replay asks no forcing row; a shard measures a list recorded without the option.
+    a replay asks no forcing row; a shard measures a list recorded without the option. Both
+    switches at once would give one figure two flags.
     """
-    if not args.narrow_dependencies:
+    switches = [name for name, on in (("--narrow-dependencies", args.narrow_dependencies),
+                                      ("--narrow-line-only", getattr(args, "narrow_line_only", False)))
+                if on]
+    if not switches:
         return None
+    if len(switches) > 1:
+        return "--narrow-dependencies and --narrow-line-only each give a figure of their own; pass one"
+    switch = switches[0]
     if args.shapes != FORCING_SET:
-        return f"--narrow-dependencies draws {FORCING_SET}'s dependency reverts; pass --shapes {FORCING_SET}"
+        return f"{switch} draws {FORCING_SET}'s rows of its flag; pass --shapes {FORCING_SET}"
     asked = [flag for flag, on in (("--pair-with", args.pair_with), ("--replay", args.replay),
                                    ("--shard", args.shard), ("--accepted-out", args.accepted_out))
              if on]
     if asked:
-        return f"--narrow-dependencies is a shared-arm, unsharded forcing run; not with {', '.join(asked)}"
+        return f"{switch} is a shared-arm, unsharded forcing run; not with {', '.join(asked)}"
     return None
 
 
@@ -5110,7 +5162,8 @@ def maven_refusal(args):
                                    (f"--ground-truth {args.ground_truth}",
                                     args.ground_truth != "full"),
                                    (f"--shapes {REVERT_SET}", args.shapes == REVERT_SET),
-                                   ("--narrow-dependencies", args.narrow_dependencies)) if on]
+                                   ("--narrow-dependencies", args.narrow_dependencies),
+                                   ("--narrow-line-only", args.narrow_line_only)) if on]
     if not asked:
         return None
     return (f"{', '.join(asked)} has no Maven meaning the harness has proven; a Maven project "
@@ -5251,6 +5304,12 @@ def argument_parser():
                         help=f"with --shapes {FORCING_SET}: add {NARROW_DEPENDENCIES_FLAG} to every "
                              f"build and draw up to {forcing_mutations.NARROW_DEPENDENCIES_ROWS} "
                              f"dependency reverts a project into a results folder of their own")
+    # THE LINE-ONLY RULE, likewise; the flag-off answer of each row is an explain on the same tree.
+    parser.add_argument("--narrow-line-only", action="store_true",
+                        help=f"with --shapes {FORCING_SET}: add {NARROW_LINE_ONLY_FLAG} to every "
+                             f"build and draw up to {forcing_mutations.NARROW_LINE_ONLY_ROWS} "
+                             f"line-only reverts and line shifts a project into a results folder "
+                             f"of their own")
     parser.add_argument("--no-untracked-reset", action="store_true",
                         help="leave untracked and ignored files earlier runs wrote in the tree")
     # A SHARDED SWEEP, for CI: one recording job fixes the list, shards measure slices of it, and
@@ -5354,7 +5413,9 @@ def main():
     # THE RUN'S EFFECTIVE FLAGS, set once: every build reads `project["flags"]`, and so do the
     # results file's `flags` stamp, the baseline key and the forcing population.
     if args.narrow_dependencies:
-        project["flags"] = narrow_dependencies_flags(project.get("flags"))
+        project["flags"] = flags_with(project.get("flags"))
+    if args.narrow_line_only:
+        project["flags"] = flags_with(project.get("flags"), NARROW_LINE_ONLY_FLAG)
     refusal = control_refusal(project, args.shapes, args.control, args.families)
     if refusal:
         parser.error(refusal)
@@ -5411,7 +5472,8 @@ def main():
     out_path, scratch = results_location(results_root, os.path.join(HERE, "logs"), project["name"],
                                          args.shapes, args.isolated_capture, args.control,
                                          args.narrow_dependencies,
-                                         budget=bool(args.isolated_budget))
+                                         budget=bool(args.isolated_budget),
+                                         narrow_line_only=args.narrow_line_only)
     os.makedirs(scratch, exist_ok=True)
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     if shard:
@@ -6138,18 +6200,30 @@ def main():
     if forcing:
         # THE GENERATOR FAMILIES' TARGETS AND THE VERSION-ONLY COMMITS, families taken in turn. No
         # reach or coverage order: the change's paths decide the outcome, not which class it is.
-        dependency_order, dependency_not_eligible = forcing_mutations.dependency_candidates(
-            checkout, project, args.target_seed)
-        dependency_by_sha = {c["sha"]: c for c in dependency_order}
+        dependency_order, dependency_not_eligible = ([], {}) if args.narrow_line_only else \
+            forcing_mutations.dependency_candidates(checkout, project, args.target_seed)
+        # THE LINE-ONLY ARM'S TWO FAMILIES: comment-only commits reverted at the pin, and a comment
+        # line shifting a class's later lines, drawn first where the map saw a test read lines.
+        line_only_order, line_only_not_eligible = (
+            forcing_mutations.line_only_candidates(checkout, project, args.target_seed)
+            if args.narrow_line_only else ([], {}))
+        shift_targets, shift_tiers = (
+            forcing_mutations.line_shift_targets(checkout, project, map_dir)
+            if args.narrow_line_only else ([], {}))
+        dependency_by_sha = {c["sha"]: c for c in dependency_order + line_only_order}
         all_targets = forcing_targets(checkout, project, dependency_order,
-                                      args.narrow_dependencies)
+                                      args.narrow_dependencies, line_only_order, shift_targets,
+                                      args.narrow_line_only)
         targets_available = len(all_targets)
         ordered = forcing_mutations.draw_order(pending_targets(all_targets, findings),
-                                               args.target_seed)
+                                               args.target_seed, shift_tiers)
         provenance = {}
         rows_per_family = ({forcing_mutations.NARROW_DEPENDENCIES_FAMILY:
                             forcing_mutations.NARROW_DEPENDENCIES_ROWS}
-                           if args.narrow_dependencies else forcing_mutations.ROWS_PER_FAMILY)
+                           if args.narrow_dependencies else
+                           {family: forcing_mutations.NARROW_LINE_ONLY_ROWS
+                            for family in forcing_mutations.NARROW_LINE_ONLY_FAMILIES}
+                           if args.narrow_line_only else forcing_mutations.ROWS_PER_FAMILY)
         RUN_STAMPS["forcing"] = {
             "population": forcing_mutations.population(project.get("flags")),
             "rows_per_family": rows_per_family,
@@ -6157,10 +6231,28 @@ def main():
                                    "eligible": len(dependency_order),
                                    "not_eligible": dependency_not_eligible},
             "rejections": forcing_rejections}
+        if args.narrow_line_only:
+            touched = sum(1 for tier in shift_tiers.values()
+                          if tier == forcing_mutations.DEBUG_TOUCHED)
+            everything = forcing_mutations.jvms_seeing_everything_first(map_dir) if map_dir else None
+            RUN_STAMPS["forcing"]["line_only_reverts"] = {
+                "window": revert.SWEEP_WINDOW, "eligible": len(line_only_order),
+                "not_eligible": line_only_not_eligible}
+            RUN_STAMPS["forcing"]["line_shifts"] = {"targets": len(shift_targets),
+                                                    "debug_touched": touched}
+            # A JVM that saw every class before its first test selects all its tests with the flag
+            # on: where every JVM did, the flag cannot narrow beyond what it narrows without.
+            RUN_STAMPS["forcing"]["jvms_seeing_everything_first"] = everything
+            print(f"  line-only: {len(line_only_order)} comment-only commit(s) revert at the pin "
+                  f"(not eligible: {line_only_not_eligible or 'none'}); {len(shift_targets)} "
+                  f"line-shift target(s), {touched} in classes a test saw the lines of; JVMs whose "
+                  f"first touch of every class precedes their first test: "
+                  f"{'unknown' if everything is None else f'{everything[0]} of {everything[1]}'}",
+                  flush=True)
         print(f"  {FORCING_SET} ({RUN_STAMPS['forcing']['population']}): "
               f"{dict(Counter(kind for _, kind, _ in all_targets))}; up to "
-              f"{forcing_rows_limit('dependency-revert', args.narrow_dependencies)} row(s) a family",
-              flush=True)
+              f"{forcing_rows_limit('line-shift' if args.narrow_line_only else 'dependency-revert', args.narrow_dependencies, args.narrow_line_only)} "
+              f"row(s) a family", flush=True)
     elif neutral:
         all_targets = neutral_targets(checkout, project)
         targets_available = len(all_targets)
@@ -6405,7 +6497,8 @@ def main():
             # the outcome. No narrowed target: the set has no recall denominator.
             elif forcing and not rerunning and not shard:
                 if forcing_mutations.family_full(kind, findings, recorded,
-                                                 forcing_rows_limit(kind, args.narrow_dependencies)):
+                                                 forcing_rows_limit(kind, args.narrow_dependencies,
+                                                                    args.narrow_line_only)):
                     continue
             elif not rerunning and not shard and narrowed_target_reached(findings,
                                                                          args.narrowed_target):
@@ -6427,8 +6520,9 @@ def main():
                 print(f"    removed {len(reset)} file(s) earlier runs wrote: {', '.join(reset[:3])}"
                       f"{' ...' if len(reset) > 3 else ''}", flush=True)
             candidate = revert_by_sha.get(rel_path) if kind == "revert" else None
-            dependency = dependency_by_sha.get(rel_path) if kind == "dependency-revert" else None
-            if kind == "dependency-revert":
+            dependency = (dependency_by_sha.get(rel_path)
+                          if kind in ("dependency-revert", "line-only-revert") else None)
+            if kind in ("dependency-revert", "line-only-revert"):
                 label = f"{rel_path}::{kind}::{rel_path[:12]}" if dependency else None
                 if label and not revert.apply(checkout, dependency):
                     label = None
@@ -6515,8 +6609,10 @@ def main():
                 # failure with a compiler diagnostic is; any other failure stays `build-failed`.
                 compile_log = os.path.join(scratch, f"compile-{stem}.log")
                 code = gradle(checkout, project, classes_args, compile_log)[0]
+                # A line-only revert edits no dependency declaration: the revert set's reasons.
                 dependency_reason = (None if code in (0, STALLED) else
-                                     forcing_mutations.dependency_rejection(
+                                     (forcing_mutations.dependency_rejection
+                                      if kind == "dependency-revert" else revert.gate_failure)(
                                          revert._read(compile_log)))
                 mutation_rejected = dependency_reason is not None
                 if mutation_rejected:
@@ -6548,7 +6644,7 @@ def main():
                           f"{revert_variant} variant); counted, and taking the next commit",
                           flush=True)
                 elif dependency is not None:
-                    print(f"    REJECTED: the dependency revert failed the gate "
+                    print(f"    REJECTED: the {kind} failed the gate "
                           f"({dependency_reason}); counted, and taking the family's next commit",
                           flush=True)
                 else:
@@ -6585,6 +6681,14 @@ def main():
             # this machine; the explain task decides the same question in seconds, with no test
             # run. Forced: the paired full arm is this row's selected arm. Narrowed, or no answer:
             # the selected arm runs as on any row, and the row says which.
+            # THE LINE-ONLY ARM'S TWO ANSWERS, before its selecting run: the same tree explained
+            # with the flag and without it, so a row says what the flag added over today's rule.
+            line_only = (line_only_answers(checkout, project, task_path, map_dir, map_backup,
+                                           select_flags, scratch, stem)
+                         if args.narrow_line_only and map_dir else {})
+            if kind == "line-shift":
+                line_only["line_shift_tier"] = shift_tiers.get((rel_path, kind, index))
+
             paired_decision = None
             pair = keyed_lookup(paired_rows, label, kind, index) if paired_rows else None
             if shard and pair is not None and map_dir:
@@ -7000,6 +7104,7 @@ def main():
                 **(revert_fields(candidate, revert_variant) if candidate is not None else {}),
                 **({"revert_commit": dependency["sha"], "census_labels": dependency["labels"]}
                    if dependency is not None else {}),
+                **line_only,
                 "missed": [f"{c}::{n}" for c, n in missed],
                 "order_dependent": [f"{c}::{n}" for c, n in order_dependent_tests],
                 # NEVER CLEAN AND NEVER MISSED. A test whose display name carries an identity hash has a

@@ -112,11 +112,18 @@ def forcing_summary(findings, flag_on=False):
     narrowed rows whose rules hold the per-jar rule, `not_measured` rows by status (a row whose
     selecting arm answered nothing, as a test task Gradle took from its cache), and `sums`,
     whether narrowed, forced and not measured make the rows.
+
+    A line-only family's measured rows add `line_only`: the rows the flag-on explain selected
+    fewer tests on than the flag-off one (`fewer`), each such ratio, the paths the flag kept
+    changed by reason, and the rows where a miss was possible with the failures missed.
     """
     families = {}
     for row in findings:
         entry = families.setdefault(row.get("kind"), {"rows": 0, "forced": 0, "kinds": {}})
         entry["rows"] += 1
+        if flag_on and row.get("kind") in run.forcing_mutations.NARROW_LINE_ONLY_FAMILIES \
+                and row.get("status") in MEASURED_STATUSES:
+            add_line_only(entry.setdefault("line_only", empty_line_only()), row)
         if flag_on:
             entry.setdefault("narrowed", 0)
             entry.setdefault("shares", [])
@@ -145,8 +152,65 @@ def forcing_summary(findings, flag_on=False):
     return dict(sorted(families.items(), key=lambda item: str(item[0])))
 
 
+def empty_line_only():
+    return {"explained": 0, "unexplained": 0, "fewer": 0, "more": 0, "ratios": [], "kept": {},
+            "miss_possible": 0, "missed": 0}
+
+
+def add_line_only(line_only, row):
+    """Adds one measured line-only row to a family's `line_only` counts."""
+    on, off = row.get("flag_on_explained"), row.get("flag_off_selected")
+    if isinstance(on, int) and isinstance(off, int):
+        line_only["explained"] += 1
+        if on < off:
+            line_only["fewer"] += 1
+            line_only["ratios"].append(round(on / off, 4))
+        # The flag only removes paths from the change set: more tests with it is a finding.
+        elif on > off:
+            line_only["more"] += 1
+    else:
+        line_only["unexplained"] += 1
+    for reason, count in (row.get("line_only_kept") or {}).items():
+        line_only["kept"][reason] = line_only["kept"].get(reason, 0) + count
+    if row.get("full_failures"):
+        line_only["miss_possible"] += 1
+        line_only["missed"] += len(row.get("missed") or [])
+
+
+def sum_line_only(entries):
+    """One `line_only` block over several, with the ratios' median and range."""
+    total = empty_line_only()
+    for entry in entries:
+        for key in ("explained", "unexplained", "fewer", "more", "miss_possible", "missed"):
+            total[key] += entry.get(key) or 0
+        total["ratios"] += entry.get("ratios") or []
+        for reason, count in (entry.get("kept") or {}).items():
+            total["kept"][reason] = total["kept"].get(reason, 0) + count
+    ratios = total["ratios"] = sorted(total["ratios"])
+    total["ratio"] = ({"median": round(statistics.median(ratios), 4), "min": ratios[0],
+                       "max": ratios[-1]} if ratios else None)
+    total["kept"] = dict(sorted(total["kept"].items()))
+    return total
+
+
+def line_only_line(line_only):
+    """A `line_only` block as a line."""
+    ratio = line_only.get("ratio")
+    ratios = (f", the flag-on selection {100 * ratio['median']:.1f}% of the flag-off one at the "
+              f"median ({100 * ratio['min']:.1f}%-{100 * ratio['max']:.1f}%)" if ratio else "")
+    more, unexplained = line_only.get("more") or 0, line_only.get("unexplained") or 0
+    odd = (f"{f', {more} more' if more else ''}"
+           f"{f', {unexplained} unexplained' if unexplained else ''}")
+    return (f"line-only: {line_only['fewer']} of {line_only['explained']} explained row(s) "
+            f"selected fewer tests with the flag{ratios}{odd}; kept changed "
+            f"{line_only['kept'] or 'none'}; {line_only['missed']} failure(s) missed over "
+            f"{line_only['miss_possible']} row(s) where a miss was possible")
+
+
 def close_narrowing(entry):
     """Adds `share` (median, minimum, maximum of `shares`) and `sums` to a flag-on family entry."""
+    if "line_only" in entry:
+        entry["line_only"] = sum_line_only([entry["line_only"]])
     shares = entry["shares"] = sorted(entry["shares"])
     entry["share"] = ({"median": round(statistics.median(shares), 4), "min": shares[0],
                        "max": shares[-1]} if shares else None)
@@ -161,10 +225,13 @@ def narrowing_line(family, entry):
     shares = (f", ran {100 * share['median']:.1f}% of the tests at the median "
               f"({100 * share['min']:.1f}%-{100 * share['max']:.1f}%)" if share else "")
     unmeasured = entry["not_measured"]
-    return (f"{family}: {entry['rows']} row(s), {entry['narrowed']} narrowed{shares}, "
-            f"{entry['per_jar']} of them by the per-jar rule; {entry['forced']} forced "
+    line_only = f"; {line_only_line(entry['line_only'])}" if entry.get("line_only") else ""
+    per_jar = "" if line_only else f", {entry['per_jar']} of them by the per-jar rule"
+    return (f"{family}: {entry['rows']} row(s), {entry['narrowed']} narrowed{shares}"
+            f"{per_jar}; {entry['forced']} forced "
             f"({', '.join(f'{k} {v}' for k, v in entry['kinds'].items()) or '-'})"
-            f"{f'; {sum(unmeasured.values())} not measured ({unmeasured})' if unmeasured else ''}")
+            f"{f'; {sum(unmeasured.values())} not measured ({unmeasured})' if unmeasured else ''}"
+            f"{line_only}")
 
 
 def narrowing_total(summaries):
@@ -182,6 +249,9 @@ def narrowing_total(summaries):
             for field in ("kinds", "not_measured"):
                 for name, count in (entry.get(field) or {}).items():
                     total[field][name] = total[field].get(name, 0) + count
+            if entry.get("line_only"):
+                total["line_only"] = sum_line_only([total.get("line_only") or {},
+                                                    entry["line_only"]])
         reverts = summary.get("dependency_reverts") or {}
         eligible += reverts.get("eligible") or 0
         for reason, count in (reverts.get("rejected") or {}).items():
@@ -601,6 +671,15 @@ def main(path, summary_path=None):
         reverts = dependency_reverts_line(results.get("forcing")) if flag_on else None
         if reverts:
             print(f"    {reverts}")
+        # A LINE-ONLY ROW THE TWO EXPLAINS DID NOT BOTH ANSWER says nothing of the flag, and one
+        # the flag widened contradicts what the flag does: either is a harness or selector finding.
+        odd = [family for family, entry in summary.items()
+               if (entry.get("line_only") or {}).get("unexplained")
+               or (entry.get("line_only") or {}).get("more")]
+        if odd:
+            print(f"FAIL: {', '.join(map(str, odd))}: line-only rows the explains did not both "
+                  f"answer, or that selected more tests with the flag; do not quote the figure.")
+            return 1
         # A ROW THAT IS NEITHER NARROWED NOR FORCED is one this figure cannot attribute.
         unsummed = [family for family, entry in summary.items() if flag_on and not entry["sums"]]
         if unsummed:

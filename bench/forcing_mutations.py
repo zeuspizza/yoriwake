@@ -13,6 +13,17 @@ alone decide it. Each row checks that the forcing still holds.
                        does not resolve after it is a counted rejection: this family edits
                        dependency declarations, unlike the revert set
 
+Under `run.py --narrow-line-only` two families of their own, drawn by no other run:
+
+    line-only-revert   the revert of a recent commit whose edits to the measured module's main
+                       `.java` and `.kt` sources are comments, blank lines and whitespace only
+                       (`revert._comment_only`, the rule by which revert/v1 drops such commits),
+                       those paths reverted at the pin
+    line-shift         one `//` comment line inserted as the first line of a method body, so every
+                       later line of the file moves by one and nothing else does; drawn first from
+                       classes the map records a test's JVM seeing the lines of (`debug-touch.tsv`
+                       above sequence 0)
+
 A family stops drawing after `ROWS_PER_FAMILY` rows a project, whatever they showed: the answer is
 fixed by the path, so a second row of the same family buys a suite run and no information. The set
 has no recall denominator. Its figure counts, per family, the rows and the forced rows that ran
@@ -22,10 +33,13 @@ With a narrowing flag in the project's `flags`, its rows are a population of the
 `run.py --narrow-dependencies` turns `-Pyoriwake.narrowDependencies` on for a run and draws
 `dependency-revert` alone, up to `NARROW_DEPENDENCIES_ROWS` rows a project, into a results folder
 of its own: with the flag the moved jars decide, so the figure is how far each row narrowed.
+`run.py --narrow-line-only` likewise turns `-Pyoriwake.narrowLineOnlyChanges` on and draws the two
+line-only families alone, up to `NARROW_LINE_ONLY_ROWS` rows each a project.
 
 WHY A FILE OF ITS OWN. `grammar_digest` hashes the default grammar's files; adding these generators
 to them would move the default set's digest and restart every default results file. This file is
-digested with `forcing/v1` only, beside the two it reuses (`revert.py` and `census.py`).
+digested with `forcing/v1` only, beside the files it reuses (`revert.py`, `census.py` and
+`pool_mutations.py`).
 """
 
 import glob
@@ -34,6 +48,7 @@ import os
 import re
 
 import census
+import pool_mutations
 import revert
 
 FORCING_SET = "forcing/v1"
@@ -50,9 +65,16 @@ ROWS_PER_FAMILY = 1
 NARROW_DEPENDENCIES_FAMILY = "dependency-revert"
 NARROW_DEPENDENCIES_ROWS = 4
 
+# THE FAMILIES `run.py --narrow-line-only` DRAWS, and no other run: without the flag a line-only
+# change already narrows to the tests covering its classes, so they are no forcing rows. Four rows
+# each bound a project at sixteen suite runs.
+NARROW_LINE_ONLY_FAMILIES = ("line-only-revert", "line-shift")
+NARROW_LINE_ONLY_ROWS = 4
+
 # Plugin properties that let a forcing path narrow. With one of them on, a narrowed row is what the
 # flag is for, not a finding.
-NARROWING_FLAGS = ("-Pyoriwake.narrowResources", "-Pyoriwake.narrowDependencies")
+NARROWING_FLAGS = ("-Pyoriwake.narrowResources", "-Pyoriwake.narrowDependencies",
+                   "-Pyoriwake.narrowLineOnlyChanges")
 
 SENTINEL = "yoriwake-mutated"
 
@@ -293,6 +315,147 @@ def dependency_rejection(log):
     return revert.gate_failure(log)
 
 
+# ----------------------------------------------------------------------------- line-only-revert
+
+LINE_ONLY_SOURCES = (".java", ".kt")
+
+
+def main_sources_root(project):
+    """The measured module's main sources, as a path prefix relative to the checkout."""
+    module = census.measured_module(project)
+    return f"{module}/src/main/" if module else "src/main/"
+
+
+def line_only_paths(project, paths):
+    """The `.java` and `.kt` paths of `paths` under the measured module's main sources."""
+    root = main_sources_root(project)
+    return sorted(p for p in paths if p.startswith(root) and p.endswith(LINE_ONLY_SOURCES))
+
+
+def _line_only(checkout, parent, sha, paths):
+    """Whether these main-source paths changed in comments, blank lines and whitespace only."""
+    return bool(paths) and revert._comment_only(checkout, parent, sha, paths)
+
+
+def line_only_candidates(checkout, project, seed, window=revert.SWEEP_WINDOW):
+    """The window's commits whose main-source edits are line-only and revert cleanly at the pin,
+    in a seeded order with identical patches dropped, and the count of each not-eligible reason
+    among them. Only those paths are reverted, as revert/v1 reverts the source roots only."""
+    found, reasons = [], {}
+    for sha in _window(checkout, project, window):
+        parent = revert._parent(checkout, sha)
+        paths = line_only_paths(project, {p for _, old, new in revert._changes(checkout, parent, sha)
+                                          for p in (old, new)})
+        if not _line_only(checkout, parent, sha, paths):
+            continue
+        candidate = {"sha": sha, "parent": parent, "paths": paths, "full_paths": paths,
+                     "scope": [], "labels": ["comment-only"]}
+        text = revert.patch(checkout, candidate)
+        if not revert.applies(checkout, text):
+            reasons["does-not-apply"] = reasons.get("does-not-apply", 0) + 1
+            continue
+        candidate["patch_id"] = revert._patch_id(checkout, text)
+        found.append(candidate)
+    found.sort(key=lambda c: revert._rank(seed, c["sha"]))
+    seen, ordered = set(), []
+    for candidate in found:
+        if candidate["patch_id"] in seen:
+            reasons["duplicate-patch"] = reasons.get("duplicate-patch", 0) + 1
+            continue
+        seen.add(candidate["patch_id"])
+        ordered.append(candidate)
+    return ordered, {reason: reasons[reason] for reason in NOT_ELIGIBLE if reasons.get(reason)}
+
+
+# ----------------------------------------------------------------------------------- line-shift
+
+DEBUG_TOUCH_FILE = "debug-touch.tsv"
+# The tier a line-shift target was drawn from: a class whose lines a test's JVM saw after its
+# test plan began, or any other main-source class.
+DEBUG_TOUCHED, OTHER = "debug-touched", "other"
+
+
+def debug_touched_classes(map_dir):
+    """The classes `debug-touch.tsv` names at a sequence above 0, as `a.b.C`; a `*` or `#` row
+    names none. Empty when the map has no such file."""
+    found = set()
+    try:
+        with open(os.path.join(map_dir, DEBUG_TOUCH_FILE), encoding="utf-8") as handle:
+            for line in handle:
+                parts = line.rstrip("\n").split("\t")
+                if len(parts) != 3 or parts[0].startswith("#") or parts[2].startswith(("*", "#")):
+                    continue
+                if parts[1].isdigit() and int(parts[1]) > 0:
+                    found.add(parts[2].replace("/", "."))
+    except OSError:
+        pass
+    return found
+
+
+def jvms_seeing_everything_first(map_dir):
+    """`(JVMs whose first touch of every class comes before their first test, JVMs recorded)`
+    from `debug-touch.tsv`: a JVM with a `*` at sequence 0 selects all its tests with the flag on,
+    so it cannot narrow beyond what the flag-off run selects. None without the file."""
+    recorded, everything = set(), set()
+    try:
+        with open(os.path.join(map_dir, DEBUG_TOUCH_FILE), encoding="utf-8") as handle:
+            for line in handle:
+                parts = line.rstrip("\n").split("\t")
+                if len(parts) != 3 or parts[0].startswith("#"):
+                    continue
+                if parts[2] == "#recorded":
+                    recorded.add(parts[0])
+                elif parts[2] == "*" and parts[1] == "0":
+                    everything.add(parts[0])
+    except OSError:
+        return None
+    return len(everything & recorded), len(recorded)
+
+
+def source_of(class_name):
+    """The source path suffixes a JVM class name compiles from: nested classes to their outer
+    class, a Kotlin `FooKt` file class to `Foo.kt`."""
+    outer = class_name.split("$", 1)[0].replace(".", "/")
+    suffixes = [f"{outer}.java", f"{outer}.kt"]
+    if outer.endswith("Kt"):
+        suffixes.append(f"{outer[:-2]}.kt")
+    return suffixes
+
+
+def _shiftable(path):
+    return any(kind == "block" for _, kind in pool_mutations._declarations(path, _read(path)))
+
+
+def line_shift_targets(checkout, project, map_dir):
+    """`(path, "line-shift", 0)` per main source with a block-bodied method, and the tier each
+    was drawn from."""
+    root = main_sources_root(project)
+    touched = {suffix for name in (debug_touched_classes(map_dir) if map_dir else ())
+               for suffix in source_of(name)}
+    targets, tiers = [], {}
+    for relative in _files(checkout, [root.rstrip("/")], ["*.java", "*.kt"]):
+        if not _shiftable(os.path.join(checkout, relative)):
+            continue
+        target = (relative, "line-shift", 0)
+        targets.append(target)
+        tiers[target] = (DEBUG_TOUCHED if any(relative.endswith("/" + s) for s in touched)
+                         else OTHER)
+    return targets, tiers
+
+
+def line_shift(path, index=0):
+    """Inserts one `//` comment line as the first line of the first block-bodied method's body.
+    An expression-bodied Kotlin function has no line to insert before and is skipped."""
+    if index != 0:
+        return None
+    text = _read(path)
+    blocks = [m for m, kind in pool_mutations._declarations(path, text) if kind == "block"]
+    if not blocks:
+        return None
+    _write(path, pool_mutations._entry(text, blocks[0], (f"// {SENTINEL}",)))
+    return blocks[0].group("name")
+
+
 # --------------------------------------------------------------------------------------- the set
 
 def _files(checkout, roots, patterns):
@@ -333,21 +496,24 @@ def _rank(seed, target):
     return hashlib.sha256(f"{seed}:{target[0]}:{target[1]}:{target[2]}".encode()).hexdigest()
 
 
-def draw_order(targets, seed):
+def draw_order(targets, seed, tiers=None):
     """Seeded inside each family, families taken in turn, so every family's first draw comes
-    before any family's second."""
+    before any family's second. `tiers` puts a line-shift target of `DEBUG_TOUCHED` first."""
+    tiers = tiers or {}
     by_family = {family: sorted((t for t in targets if t[1] == family),
-                                key=lambda t: _rank(seed, t)) for family in FAMILIES}
+                                key=lambda t: (tiers.get(t) not in (None, DEBUG_TOUCHED),
+                                               _rank(seed, t)))
+                 for family in FAMILIES + NARROW_LINE_ONLY_FAMILIES}
     ordered = []
     while any(by_family.values()):
-        for family in FAMILIES:
+        for family in by_family:
             if by_family[family]:
                 ordered.append(by_family[family].pop(0))
     return ordered
 
 
 GENERATORS = {"resource-value": resource_value, "services": services,
-              "build-script": build_script}
+              "build-script": build_script, "line-shift": line_shift}
 
 
 def apply(checkout, relative, kind, index):

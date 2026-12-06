@@ -47,6 +47,12 @@ name: sweep
 # that is all the run does, and the merge keeps each project's picks in a draft
 # `budget-recordings-<run>`.
 #
+# The `narrow` tier measures `-Pyoriwake.narrowLineOnlyChanges` on the projects its rows can reach
+# (bench/sweep_corpus.py NARROW_LINE_ONLY_ARM): one unsharded job per project captures its map and
+# runs `forcing/v1`'s line-only rows with the flag on, each also explained without it; `only` takes
+# `all` or a list of those projects. A merge sums them into a draft release `narrow-<run>`. No
+# isolated arm, no commit replay.
+#
 # Dispatched in each release check on the gate commit, and again on a candidate whose diff touches
 # product code (`RELEASING.md`), never on a schedule: a full sweep of every
 # project takes about 7.5 to 10 hours.
@@ -56,7 +62,7 @@ on:
       tier:
         description: auto decides from the change since base
         type: choice
-        options: [auto, replay, reduced, full, control]
+        options: [auto, replay, reduced, full, control, narrow]
         default: auto
       base:
         description: the commit the last published figures describe (empty is the latest v* tag)
@@ -122,6 +128,7 @@ jobs:
     outputs:
       tier: ${{ steps.plan.outputs.tier }}
       projects: ${{ steps.plan.outputs.projects }}
+      narrow: ${{ steps.plan.outputs.narrow }}
       isolated: ${{ steps.plan.outputs.isolated }}
       budget: ${{ steps.plan.outputs.budget }}
     steps:
@@ -263,6 +270,17 @@ jobs:
             projects=$(python3 bench/sweep_corpus.py --arm "$TIER" "${only[@]}" "${build[@]}" --print-commands)
           fi
           echo "projects=$projects" >> "$GITHUB_OUTPUT"
+          narrow='[]'
+          if [ "$TIER" = narrow ]; then
+            # The input's default names a full sweep's project, none of this arm's.
+            case $ONLY in
+              all) only=() ;;
+              ''|demo) echo "the narrow tier takes only=all or some of its projects, not '$ONLY'"; exit 1 ;;
+              *) read -ra only <<< "--only $ONLY" ;;
+            esac
+            narrow=$(python3 bench/sweep_corpus.py --set forcing/v1 --narrow-line-only --narrow-plan "${only[@]+"${only[@]}"}")
+          fi
+          echo "narrow=$narrow" >> "$GITHUB_OUTPUT"
           echo "tier: $TIER"
       - name: fetch the rows the last published sweep measured
         if: steps.plan.outputs.projects != '[]'
@@ -378,7 +396,7 @@ jobs:
   # failed publish fails the run here, before any project starts.
   publish:
     needs: plan
-    if: needs.plan.outputs.projects != '[]'
+    if: needs.plan.outputs.projects != '[]' || needs.plan.outputs.narrow != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -411,6 +429,113 @@ jobs:
           retention-days: 3
           path: ${{ runner.temp }}/plugin-under-test/
           if-no-files-found: error
+
+  # The line-only arm: one job per project, capture and rows together, since a flag-on forcing run
+  # is not sharded. A project whose rows miss a failure fails its job and leaves the others running.
+  narrow:
+    needs: [plan, publish]
+    if: needs.plan.outputs.narrow != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.plan.outputs.narrow) }}
+    env:
+      # The stamp of the plugin restored below, checked instead of publishing it again.
+      YORIWAKE_PUBLISHED: ~/.m2/repository/io/github/zeuspizza/published.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: |
+            11
+            17
+            25
+            26
+            21
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          cache-read-only: true
+          add-job-summary: never
+      # Optional by design: without it, builds resolve from Central as before.
+      - name: Central's mirror first
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: python3 .github/ci.py central-mirror
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plugin-under-test
+          path: ~/.m2/repository/io/github/zeuspizza
+      - name: capture and measure the line-only rows
+        env:
+          NAME: ${{ matrix.project.project }}
+        run: |
+          set -euo pipefail
+          unset GITHUB_STEP_SUMMARY
+          bench/machine_sampler.sh & sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true' EXIT
+          # Under the job's limit with time to upload: a project cut short keeps its finished rows.
+          timeout --kill-after=60 $(( 340 * 60 - SECONDS )) python3 bench/sweep_corpus.py \
+            --set forcing/v1 --narrow-line-only --only "$NAME" --recapture --no-isolated-arm
+          # sweep_corpus exits 0 whatever the project's gate said; the gate decides this job.
+          python3 bench/assert_recall.py "bench/results/forcing-v1-narrow-line-only/$NAME.json"
+      # The narrow-merge job reads it; a week covers reading the figure from a finished run.
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: narrow-${{ matrix.project.project }}
+          retention-days: 7
+          path: |
+            bench/results/forcing-v1-narrow-line-only/
+            bench/logs/sweep-*.log
+          if-no-files-found: warn
+
+  narrow-merge:
+    needs: [plan, narrow]
+    if: ${{ !cancelled() && needs.plan.outputs.narrow != '[]' }}
+    runs-on: ubuntu-24.04
+    # Writes the draft release; runs no guest code.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: narrow-*
+          path: downloaded
+      - name: sum, and attach to a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.run_id }}
+          PLAN: ${{ needs.plan.outputs.narrow }}
+          # A job that failed or ran out of time may still have uploaded a results file.
+          NARROW: ${{ needs.narrow.result }}
+        run: |
+          set -euo pipefail
+          mkdir -p bench/results/forcing-v1-narrow-line-only
+          find downloaded -path '*forcing-v1-narrow-line-only/*.json' ! -name narrow.json \
+            -exec cp {} bench/results/forcing-v1-narrow-line-only/ \;
+          mapfile -t planned < <(jq -r '.[].project' <<< "$PLAN")
+          code=0
+          python3 bench/sweep_corpus.py --set forcing/v1 --narrow-line-only --only "${planned[@]}" \
+            --narrow-summary narrow.json || code=$?
+          [ -f narrow.json ] || { echo "::error::the summary wrote no narrow.json"; exit 1; }
+          [ "$NARROW" = success ] || code=1
+          lacking=$(jq -r '[.projects[] | select(.status != "swept") | .project] | join(" ")' narrow.json)
+          # The results and each job's sweep log.
+          tar -czf "narrow-$RUN.tar.gz" bench/results/forcing-v1-narrow-line-only downloaded
+          title="narrowLineOnlyChanges, run $RUN"
+          [ -z "$lacking" ] && [ "$code" = 0 ] || title="$title (PARTIAL)"
+          gh release create "narrow-$RUN" --draft --title "$title" \
+            --notes "Line-only rows with -Pyoriwake.narrowLineOnlyChanges, each explained with and without it, from run $RUN. Without a results file: ${lacking:-none}." \
+            narrow.json "narrow-$RUN.tar.gz"
+          [ -z "$lacking" ] || { echo "::error::no results file from: $lacking"; exit 1; }
+          [ "$NARROW" = success ] || { echo "::error::a narrow job ended $NARROW"; exit 1; }
+          exit "$code"
 
   # Each project's record job and its slices, in a workflow of their own: a project's slices start
   # when its own record job ends, not when the slowest project's does.

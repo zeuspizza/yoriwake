@@ -81,6 +81,11 @@ reading a stack trace needs the logs of the machine that ran the sweep.
   `--set forcing/v1 --narrow-dependencies` reverts recent version-only commits with
   `-Pyoriwake.narrowDependencies` on and reports how far each narrowed, into a results folder of
   its own ([fields](../docs/sweep-data-dictionary.md#flag-on-forcing-rows---narrow-dependencies)).
+  `--set forcing/v1 --narrow-line-only` does the same for `-Pyoriwake.narrowLineOnlyChanges` on its
+  own projects, with recent comment-only commits and generated line shifts, and says how many
+  fewer tests the flag selected than the same tree without it
+  ([fields](../docs/sweep-data-dictionary.md#flag-on-forcing-rows---narrow-line-only)); `sweep.yml`
+  runs it as its `narrow` tier.
 - `qualify.py <project.toml>`: does it build, run tests hermetically, attach the plugin, and would
   it narrow? `write_qualification.py` collates the answers into `qualification.txt`.
 - `controls.py`: sweeps small fixtures against a plugin built to miss, and fails unless the harness

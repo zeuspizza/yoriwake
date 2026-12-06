@@ -125,13 +125,15 @@ def result_key_fields(rows):
             "result_keys_fallbacks": dict(causes.most_common()) or None}
 
 
-def results_file(name, shapes, isolated=False, narrow_dependencies=False):
+def results_file(name, shapes, isolated=False, narrow_dependencies=False, narrow_line_only=False):
     """The results file `run.py` writes for this project under this shape set."""
     return run.results_location(os.path.join(BENCH, "results"), "", name, shapes, isolated,
-                                narrow_dependencies=narrow_dependencies)[0]
+                                narrow_dependencies=narrow_dependencies,
+                                narrow_line_only=narrow_line_only)[0]
 
 
-def summarise(name, capture_mode="shared", shapes=run.DEFAULT_SHAPES, narrow_dependencies=False):
+def summarise(name, capture_mode="shared", shapes=run.DEFAULT_SHAPES, narrow_dependencies=False,
+              narrow_line_only=False):
     """What this project's results file now says, or why it says nothing.
 
     `capture_mode` picks the arm's file: `<name>.json` for the shared arm, `<name>.isolated.json`
@@ -142,7 +144,8 @@ def summarise(name, capture_mode="shared", shapes=run.DEFAULT_SHAPES, narrow_dep
     failures asked nothing, and reporting its zero as a safety result is the failure mode this
     corpus exists to avoid.
     """
-    path = results_file(name, shapes, capture_mode == "isolated", narrow_dependencies)
+    path = results_file(name, shapes, capture_mode == "isolated", narrow_dependencies,
+                        narrow_line_only)
     if not os.path.isfile(path):
         return {"project": name, "capture_mode": capture_mode, "shape_set": shapes,
                 "status": "no results file"}
@@ -270,8 +273,11 @@ def summarise(name, capture_mode="shared", shapes=run.DEFAULT_SHAPES, narrow_dep
     # commits and rejected reverts its stamp records.
     flag_on = (data.get("target_shapes") == run.FORCING_SET
                and run.forcing_mutations.population(data.get("flags")) == "flag-on")
+    stamp = data.get("forcing") or {}
     narrowing = ({"forcing": assert_recall.forcing_summary(rows, flag_on=True),
-                  "dependency_reverts": assert_recall.dependency_reverts(data.get("forcing"))}
+                  "dependency_reverts": assert_recall.dependency_reverts(data.get("forcing")),
+                  **{key: stamp[key] for key in ("line_only_reverts", "line_shifts",
+                                                 "jvms_seeing_everything_first") if key in stamp}}
                  if flag_on else {})
     return {
         "project": name,
@@ -493,6 +499,11 @@ def sweep_fields(data, rows):
 # stated and changes only when somebody changes it on purpose.
 REDUCED_ARM = ("ktlint", "resilience4j", "grpc-java")
 
+# THE LINE-ONLY ARM'S PROJECTS (`--narrow-line-only`), a constant for REDUCED_ARM's reason: the
+# corpus projects with the most comment-only commits of their last 400 that revert at the pin
+# (mockito 5, resilience4j 5, opentelemetry-java 4), each with a small suite.
+NARROW_LINE_ONLY_ARM = ("mockito", "resilience4j", "opentelemetry-java")
+
 
 # THE LIGHTER 0.1.0 SWEEP, on the full arm only (the reduced arm keeps its own definition). The full
 # sweep was priced at 45-50 hours, a second suite run on every forced row and an isolated arm on
@@ -539,7 +550,8 @@ ISOLATED_ALSO = ("opentelemetry-java", "spring-framework", "spring-boot-webmvc-t
 
 
 def shared_arm_command(name, project, limit, recapture, lighter, ground_truth="full",
-                       shapes=run.DEFAULT_SHAPES, narrow_dependencies=False):
+                       shapes=run.DEFAULT_SHAPES, narrow_dependencies=False,
+                       narrow_line_only=False):
     """`run.py`'s arguments for one project's shared arm. `lighter` applies the 0.1.0 stopping rule
     above; both arms time only the timing subset, its first `TIMING_CAP` rows, from 0.2."""
     command = [sys.executable, os.path.join(BENCH, "run.py"), project, "--limit", str(limit)]
@@ -550,6 +562,7 @@ def shared_arm_command(name, project, limit, recapture, lighter, ground_truth="f
         command += ["--ground-truth", ground_truth]
     command += ["--recapture"] if recapture else []
     command += ["--narrow-dependencies"] if narrow_dependencies else []
+    command += ["--narrow-line-only"] if narrow_line_only else []
     return command + (["--shapes", shapes] if shapes != run.DEFAULT_SHAPES else [])
 
 
@@ -670,12 +683,34 @@ def argument_parser():
     parser.add_argument("--narrow-dependencies", action="store_true",
                         help=f"with --set {run.FORCING_SET}: run.py --narrow-dependencies on each "
                              f"project, the shared arm only")
+    parser.add_argument("--narrow-line-only", action="store_true",
+                        help=f"with --set {run.FORCING_SET}: run.py --narrow-line-only on each of "
+                             f"{', '.join(NARROW_LINE_ONLY_ARM)}, the shared arm only")
+    # THE WORKFLOW'S `narrow` TIER: one unsharded job per project of the line-only arm.
+    parser.add_argument("--narrow-plan", action="store_true",
+                        help="with --narrow-line-only: print the arm's projects as JSON and sweep "
+                             "nothing")
+    parser.add_argument("--narrow-summary", metavar="PATH",
+                        help="with --narrow-line-only: sum the results files already here into "
+                             "PATH and sweep nothing")
     # COMPLEMENT GROUND TRUTH, passed through to every project's shared arm. `auto` only
     # once the maintainer has enabled it; the reduced arm always runs `check`.
     parser.add_argument("--ground-truth", choices=run.GROUND_TRUTH_MODES, default="full",
                         help="--ground-truth for run.py on the full arm (default full); the reduced "
                              "arm runs check")
     return parser
+
+
+def write_narrow_summary(path, summaries, families):
+    """The line-only arm's figure: each project's summary, each family summed over them, and the
+    two families summed (`line_only`), the reverts being the benefit on real commits and the
+    shifts the rows where a test could see a line move."""
+    both = assert_recall.sum_line_only([entry["line_only"] for entry in families.values()
+                                        if entry.get("line_only")])
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump({"flag": run.NARROW_LINE_ONLY_FLAG, "projects": summaries, "families": families,
+                   "line_only": both}, handle, indent=1)
+    print(f"  both line-only families: {assert_recall.line_only_line(both)}; -> {path}", flush=True)
 
 
 def main(argv=None):
@@ -690,6 +725,15 @@ def main(argv=None):
     if args.narrow_dependencies and args.set != run.FORCING_SET:
         raise SystemExit(f"--narrow-dependencies draws {run.FORCING_SET}'s dependency reverts; "
                          f"pass --set {run.FORCING_SET}")
+    if args.narrow_line_only and args.set != run.FORCING_SET:
+        raise SystemExit(f"--narrow-line-only draws {run.FORCING_SET}'s line-only rows; "
+                         f"pass --set {run.FORCING_SET}")
+    if args.narrow_line_only and args.narrow_dependencies:
+        raise SystemExit("--narrow-dependencies and --narrow-line-only each give a figure of "
+                         "their own; pass one")
+    if (args.narrow_plan or args.narrow_summary) and not args.narrow_line_only:
+        raise SystemExit("--narrow-plan and --narrow-summary read the line-only arm; pass "
+                         "--narrow-line-only")
     if args.set == run.FORCING_SET and args.arm == "reduced":
         raise SystemExit(f"{run.FORCING_SET} runs on the full arm, which it limits to the reduced "
                          f"arm's projects; the reduced arm reads its rows as recall rows")
@@ -719,8 +763,10 @@ def main(argv=None):
     # `forcing/v1` RUNS ON THE REDUCED ARM'S PROJECTS ONLY: each row costs a suite run for an
     # answer the change's path fixes, so the rest of the corpus would add hundreds of runs and no
     # information.
+    # The line-only arm on its own projects, chosen where the flag has commits to act on.
     if args.set == run.FORCING_SET:
-        names = [n for n in names if n in set(REDUCED_ARM)]
+        names = [n for n in names
+                 if n in set(NARROW_LINE_ONLY_ARM if args.narrow_line_only else REDUCED_ARM)]
     # A SELECTION THAT MATCHED NOTHING IS NOT AN EMPTY CORPUS. Run once with `--only "$KEEP"` under
     # zsh, which does not word-split an unquoted variable: the whole 18-name string arrived as one
     # argument, nothing matched, and this printed "0 qualified projects" and exited 0. Six hours
@@ -731,11 +777,20 @@ def main(argv=None):
             f"--only/--skip/--build selected none of the {len(qualified(args.qualification))} "
             f"qualified projects; refusing to report an empty sweep as a finished one"
         )
+    if args.narrow_plan:
+        print(json.dumps([{"project": name} for name in names]))
+        return 0
+    if args.narrow_summary:
+        summaries = [summarise(name, shapes=args.set, narrow_line_only=True) for name in names]
+        families, _ = assert_recall.narrowing_total(summaries)
+        write_narrow_summary(args.narrow_summary, summaries, families)
+        return 0 if all(entry["sums"] for entry in families.values()) else 1
     if args.print_commands:
-        # A CI PLAN SHARDS EVERY PROJECT, and `run.py` refuses `--narrow-dependencies` sharded.
-        if args.narrow_dependencies:
-            raise SystemExit("--narrow-dependencies is an unsharded local run; the workflow's "
-                             "plan shards every project")
+        # A CI PLAN SHARDS EVERY PROJECT, and `run.py` refuses a flag-on forcing run sharded.
+        if args.narrow_dependencies or args.narrow_line_only:
+            raise SystemExit("--narrow-dependencies and --narrow-line-only are unsharded runs; "
+                             "the workflow's plan shards every project (its `narrow` tier runs "
+                             "the line-only arm)")
         # THE WORKFLOW SHARDS EVERY PROJECT, and `run.py` refuses a sharded `pool/v1` run with a
         # timing cap: refused here, before any project is recorded.
         timed = [n for n in names if n in TIMING_SUBSET]
@@ -775,7 +830,8 @@ def main(argv=None):
     limits = {name: project_limit(os.path.join(BENCH, "projects", f"{name}.toml"), args.limit)
               for name in names}
     projected = cost_projection(names, os.path.dirname(results_file(
-                                    "x", args.set, narrow_dependencies=args.narrow_dependencies)),
+                                    "x", args.set, narrow_dependencies=args.narrow_dependencies,
+                                    narrow_line_only=args.narrow_line_only)),
                                 limits,
                                 qualification_seconds(args.qualification), args.arm,
                                 args.ground_truth)
@@ -817,10 +873,12 @@ def main(argv=None):
                                    lighter=args.arm == "full", shapes=args.set,
                                    ground_truth=ground_truth_for(name, args.arm,
                                                                  args.ground_truth),
-                                   narrow_dependencies=args.narrow_dependencies),
+                                   narrow_dependencies=args.narrow_dependencies,
+                                   narrow_line_only=args.narrow_line_only),
                 stdout=handle, stderr=subprocess.STDOUT, cwd=ROOT,
             ).returncode
-        summary = summarise(name, shapes=args.set, narrow_dependencies=args.narrow_dependencies)
+        summary = summarise(name, shapes=args.set, narrow_dependencies=args.narrow_dependencies,
+                            narrow_line_only=args.narrow_line_only)
         # ON THE ROW AND NOT ONLY ON THE BANNER. `sweep-summary.jsonl` is a durable log read
         # long after the run that wrote it, and a reduced-arm line that does not say so is a recall
         # figure a later reader can mistake for a corpus one.
@@ -834,13 +892,15 @@ def main(argv=None):
 
         # Not reaped first: the daemon the shared arm warmed is the one its rows were timed in.
         shared_results = results_file(name, args.set,
-                                      narrow_dependencies=args.narrow_dependencies)
+                                      narrow_dependencies=args.narrow_dependencies,
+                                      narrow_line_only=args.narrow_line_only)
         if args.no_isolated_arm or not os.path.isfile(shared_results):
             continue
         # THE ISOLATED ARM PAIRS THROUGH `--pair-with`, which `--narrow-dependencies` refuses.
-        skip, workers = (("isolated arm: not asked (--narrow-dependencies runs the shared arm only)",
+        narrow = args.narrow_dependencies or args.narrow_line_only
+        skip, workers = (("isolated arm: not asked (a flag-on forcing run is the shared arm only)",
                           None)
-                         if args.narrow_dependencies else
+                         if narrow else
                          isolated_arm_skip_reason(name, shared_results) if args.arm == "full"
                          else (None, None))
         if skip:
@@ -852,7 +912,7 @@ def main(argv=None):
             with open(SUMMARY, "a", encoding="utf-8") as handle:
                 handle.write(json.dumps(summary) + "\n")
             print(f"[{position}/{len(names)}] {name}: {skip}"
-                  f"{'' if args.narrow_dependencies else f', {workers} test JVMs'}", flush=True)
+                  f"{'' if narrow else f', {workers} test JVMs'}", flush=True)
             continue
         isolated_log = os.path.join(SCRATCH, f"sweep-{name}.isolated.log")
         print(f"[{position}/{len(names)}] {name}, isolated arm -> {isolated_log}", flush=True)
@@ -887,6 +947,16 @@ def main(argv=None):
         with open(SUMMARY, "a", encoding="utf-8") as handle:
             handle.write(json.dumps({"narrow_dependencies": families, "dependency_reverts": reverts,
                                      "arm": args.arm}) + "\n")
+    if args.narrow_line_only:
+        families, _ = assert_recall.narrowing_total(summaries)
+        print(f"  {run.FORCING_SET} with {run.NARROW_LINE_ONLY_FLAG}, summed over "
+              f"{sum(1 for s in summaries if s.get('forcing') is not None)} project(s):",
+              flush=True)
+        for family, entry in families.items():
+            print(f"    {assert_recall.narrowing_line(family, entry)}", flush=True)
+        unsummed = [family for family, entry in families.items() if not entry["sums"]]
+        write_narrow_summary(os.path.join(os.path.dirname(results_file(
+            "x", args.set, narrow_line_only=True)), "narrow.json"), summaries, families)
 
     # WHAT IT COST, beside what it was projected to: hours per family and per row where
     # a miss was possible, split by ground truth and timing; follow-up re-runs left out.
@@ -894,7 +964,8 @@ def main(argv=None):
     for name in dict.fromkeys(s["project"] for s in summaries):
         try:
             with open(results_file(name, args.set,
-                                   narrow_dependencies=args.narrow_dependencies),
+                                   narrow_dependencies=args.narrow_dependencies,
+                                   narrow_line_only=args.narrow_line_only),
                       encoding="utf-8") as handle:
                 reports.append(cost.report(json.load(handle)))
         except (OSError, ValueError):
