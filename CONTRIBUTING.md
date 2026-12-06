@@ -136,8 +136,8 @@ guards run in four worktrees under `sandbox/prove-guards/` and never write your 
 
 On a pull request, CI runs fast mode and the guards the change can affect. A change that leaves
 the guard machinery alone (`GUARD_MACHINERY` in `.github/ci.py`: the harness, its cost and shard
-scripts, `guards.yml`, `bench/checkout.py` and `ci.py` itself; an edit only to the guards' entries
-in `scripts/prove_guards.py` or to `scripts/guard_costs.json` leaves it alone) and either changes
+scripts, `guards.yml`, `bench/checkout.py`, `bench/progress.py` and `ci.py` itself; an edit only to
+the guards' entries in `scripts/prove_guards.py` or to `scripts/guard_costs.json` leaves it alone) and either changes
 `plugin/src/main`, `core/src/main`, `agent/src/main` or `maven/src/main`, or reaches no suite the `verify` workflow runs (`bench/`, the guard harness's
 tests, workflows other than `verify` and `guards`), runs only the guards it can affect, on as few
 shards as their projected cost needs, and the benchmark's tests; one to those sources and the guard

@@ -90,8 +90,8 @@ CORPUS_COMMITS = 50
 LATEST_COMMITS = 20
 # Seconds per pair on a runner: one recording full run plus one selecting run. Estimates from each
 # project's full-run size until measured pairs replace them; they size shards, nothing else.
-# The projects not named here walked first in 0.9's run, priced from 0.8.0's sweep: about 540
-# seconds of setup and two full runs of its recorded suite.
+# The projects named here walked first in 0.9's run, priced from 0.8.0's sweep: about 540
+# seconds of setup and two full runs of its recorded suite. A project not named costs a flat 900.
 PAIR_SECONDS = {"shenyu": 2700, "httpcomponents-client": 540, "commons-io": 540,
                 "jsoup-history": 180, "moshi": 580, "resilience4j": 580, "grpc-java": 580,
                 "grails-core": 1800, "bitwarden-android": 3800, "iceberg": 2200,

@@ -10,7 +10,7 @@ name: verify
 # against RELEASE-KEY.asc) count as code, but only the build job reads them, so a change to them
 # alone skips the functional suites. A pull request that changes only paths no suite reads
 # (the benchmark, the guard harness, the workflows and scripts this one does not run) runs
-# test_ci.py alone; one that changes only maven/ or only plugin/ besides those skips the other's
+# test_ci.py and actionlint alone; one that changes only maven/ or only plugin/ besides those skips the other's
 # suites (.github/ci.py scope). A push to main keeps the path filter, and runs only the job groups
 # its pull request's run did not prove, when that run tested the pushed tree (.github/ci.py
 # reuse-on-push); anything else runs everything.
@@ -147,7 +147,7 @@ jobs:
           echo "$reused"
 
   # The unit and agent suites and the release's checks; the Maven suite runs in shards below, and
-  # the check named as this job was gates on both. A change no suite reads runs test_ci.py alone.
+  # the check named as this job was gates on both. A change no suite reads runs test_ci.py and actionlint alone.
   build:
     name: unit and agent suites (build)
     needs: changes

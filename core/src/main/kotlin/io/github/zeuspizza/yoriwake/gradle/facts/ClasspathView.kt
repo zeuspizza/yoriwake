@@ -81,7 +81,7 @@ internal interface ClasspathView {
     fun closureModules(): Set<String>? = null
 
     /**
-     * The directories a compiler compiles class sources from beyond `src/<set>/(java|kotlin|groovy)`,
+     * The directories a compiler compiles class sources from, including `src/<set>/(java|kotlin|groovy)`,
      * root-relative and forward-slashed, such as a multi-release overlay's `src/main/java11`. A
      * resource directory is never one. Empty when these facts do not say.
      */

@@ -815,6 +815,10 @@ class DependencyRuleTest {
             Verdict.NotApplicable,
             decide(listOf("lib/build.gradle.kts"), record(own, jsonOld, math), ownBuildFile = modules, unmappable = dropped),
         )
+        assertEquals(
+            Verdict.NotApplicable,
+            decide(listOf("lib/build.gradle.kts"), record(own, jsonOld, math), ownBuildFile = modules, narrowDependencies = false, unmappable = dropped),
+        )
     }
 
     @Test

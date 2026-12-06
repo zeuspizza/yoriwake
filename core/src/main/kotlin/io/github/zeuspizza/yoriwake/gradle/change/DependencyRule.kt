@@ -152,7 +152,9 @@ internal object DependencyRule {
      * The edit by its [Context.effect] when the host can tell it, and otherwise, with
      * `narrowDependencies`, by its text; without either, a changed build file stays a path coverage
      * cannot see. A build file the effect rule does not judge (a Maven sibling's POM) is one it cannot
-     * tell, so the flag judges it by its text.
+     * tell, so the flag judges it by its text. When the effect rule also judges the module's own POM
+     * in the same change, its verdict is the one returned, and the sibling's POM stays in the change
+     * set and forces ([Verdict.Accepted.paths] leaves it out of the accepted ones).
      */
     fun decide(inputs: Inputs): Verdict {
         inputs.context.effect?.let { effect -> byEffect(inputs, effect)?.let { return it } }

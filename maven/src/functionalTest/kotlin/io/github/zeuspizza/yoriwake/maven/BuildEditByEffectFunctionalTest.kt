@@ -11,7 +11,8 @@ import kotlin.test.assertEquals
  * map recorded leaves the classpath and the class bytes to decide what runs; one whose Surefire
  * configuration or the properties it reads differ runs every test, and so does one to a plugin
  * that runs before the tests or to Surefire's own plugin dependencies; `.mvn` keeps forcing. Another
- * module's POM keeps forcing too: the record holds the tested module's own plugin executions only.
+ * module's POM keeps forcing too, unless `narrowDependencies` judges it by its text: the record
+ * holds the tested module's own plugin executions only.
  */
 class BuildEditByEffectFunctionalTest {
 

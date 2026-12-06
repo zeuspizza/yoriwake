@@ -997,18 +997,11 @@ Three things differ:
 
 ## What is not supported
 
-- **Known in 0.6.0 to 0.8.0, not fixed yet.** Each can leave out a test that should run. Until
-  they are, pin the tests concerned with `alwaysRun`.
-  - A JUnit 4 class run through the Vintage engine, followed in the same test JVM by a JUnit Jupiter
-    class: what its `@AfterClass` runs is recorded as the Jupiter class's setup, so a change only
-    that teardown reaches selects the Jupiter class and not the JUnit 4 class.
-  - Maven: a test that loads another module's classes from a path given in Surefire's or
-    Failsafe's `<properties><configurationParameters>`. That channel is not read for paths, so an
-    edit to the module's sources is dropped when the module is neither on the test classpath nor
-    named elsewhere.
+- **Known in 0.6.0 to 0.9.0, not fixed yet.** It can leave out a test that should run. Until it is,
+  pin the tests concerned with `alwaysRun`.
   - A file of another module that only a resource of the tested module names, when that resource is
-    written in UTF-16 or another encoding that does not keep ASCII bytes as they are: the name is
-    not found, and an edit to the file is dropped when nothing else keeps it.
+    written in an encoding that does not keep ASCII bytes as they are and is not UTF-16, or is
+    compressed: the name is not found, and an edit to the file is dropped when nothing else keeps it.
 - **Large multi-project builds with many untracked or ignored files, at execution.** While
   configuring, a selecting run lists the working tree once per build. Every `Test` task that a
   selecting or recording run then executes lists it again with git, ignored files included, so it
