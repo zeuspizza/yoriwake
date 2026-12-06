@@ -1116,7 +1116,8 @@ Three things differ:
 - **Build steps that write into the working tree.** A file outside the build directories that a
   build step writes during a capture, such as a generator writing into `src/`, was touched while the
   tests ran, so it counts as changed on every selecting run until a capture in which nothing writes
-  it, and the tests that reach it always run.
+  it, and the tests that reach it always run. A file whose only change is its ctime, such as a
+  POM Maven 4 hard-links into its project-local repository, counts by its content.
 - **A nested JUnit launcher the agent cannot tell apart.** A launcher a test starts from the test
   class path itself, not from a class loader of its own, is recognised as nested because the outer
   test plan is still executing, which the agent learns through its JUnit Platform listener. With

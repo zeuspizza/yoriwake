@@ -235,6 +235,8 @@ internal object WorkingTree {
      * The tree at the end of a capture, against [startText] and [statsText] read where it started:
      * every path whose stat token or content moved in between is written unknown, even when its
      * content returned, so later selecting runs keep it in their change set until the next capture.
+     * A path whose token moved by its ctime alone is judged by its content: unknown only when that
+     * moved.
      * The untracked and ignored ones among them are also recorded with how they moved; a path
      * unreadable at both ends is not. Null when either start file is missing or unreadable, or the
      * tree cannot be listed: the snapshot is then removed, and the next run refuses and captures.
@@ -269,7 +271,12 @@ internal object WorkingTree {
             }
         }
         stats.forEach { (path, token) ->
-            if (path !in entries && touched(token, tokenOf(rootDir, path))) entries[path] = Unknown
+            // Not in the listing, so git found its content equal to HEAD's: a ctime-only change
+            // (a hard link added, as Maven 4 does to every POM it installs) left it as it was.
+            if (path !in entries) {
+                val now = tokenOf(rootDir, path)
+                if (touched(token, now) && !onlyCtimeMoved(token, now)) entries[path] = Unknown
+            }
         }
         return Reobserved(render(Snapshot(now, entries)), renderMoves(Moves(now, moves)))
     }
@@ -327,8 +334,20 @@ internal object WorkingTree {
 
     /** As [same], and for a file present at both ends its stat token too: touched counts, not only changed. */
     private fun untouched(a: State, b: State): Boolean = when {
-        a is Present && b is Present -> !touched(a.stat, b.stat) && a.sha == b.sha
+        a is Present && b is Present -> (!touched(a.stat, b.stat) || onlyCtimeMoved(a.stat, b.stat)) && a.sha == b.sha
         else -> same(a, b)
+    }
+
+    /**
+     * Whether two Unix stat tokens differ by ctime alone: size, mtime and inode equal. Adding a hard
+     * link moves only the ctime, and such a file is judged by its content. A rewrite restored with
+     * its mtime (`cp -p`) looks the same and is then trusted when its content returned.
+     */
+    private fun onlyCtimeMoved(startToken: String, nowToken: String): Boolean {
+        val start = startToken.split(',')
+        val now = nowToken.split(',')
+        return start.size == 4 && now.size == 4 &&
+            start[0] == now[0] && start[1] == now[1] && start[3] == now[3] && start[2] != now[2]
     }
 
     /**
