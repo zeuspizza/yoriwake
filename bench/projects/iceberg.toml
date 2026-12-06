@@ -187,3 +187,7 @@ sources = ["core/src/main/java"]
 # tests on the default daemon heap and left a map with no scope file, which then forced
 # every later run.
 daemon_jvmargs = "-Xmx4g"
+
+# Its full run is over three times the corpus mean (0.8.0 sweep), so the latest-commits history
+# walks 10 commits, not 20.
+history_latest = 10

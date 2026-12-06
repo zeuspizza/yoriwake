@@ -187,6 +187,11 @@ jobs:
     name: ${{ matrix.entry.project }} ${{ matrix.entry.shard }}/${{ matrix.entry.of }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    # A guest may resolve dependencies from GitHub Packages, which takes a token even for a public
+    # package: bitwarden-android's SDK. Read-only, and handed to that project's walk alone below.
+    permissions:
+      contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -230,6 +235,7 @@ jobs:
           SHARD: ${{ matrix.entry.shard }}
           OF: ${{ matrix.entry.of }}
           ARGS: ${{ toJSON(matrix.entry.args) }}
+          GITHUB_TOKEN: ${{ matrix.entry.project == 'bitwarden-android' && github.token || '' }}
         run: |
           set -eu
           # A guest's own test report on the run page is unlabelled; the merge job writes the page.

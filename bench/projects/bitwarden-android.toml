@@ -74,3 +74,7 @@ daemon_jvmargs = "-Xmx4g"
 # before it ended. The sweep skips the arm with this reason and keeps no time back for it; the
 # budget arm still runs. Remove the key to try it again.
 isolated_capture_skipped = "474 test classes, each in a fresh Robolectric JVM on 2 forks, need more time than the recording job has left"
+
+# Its full run is over three times the corpus mean (0.8.0 sweep), so the latest-commits history
+# walks 10 commits, not 20.
+history_latest = 10

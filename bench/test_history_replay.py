@@ -373,6 +373,9 @@ def case_the_plan_sizes_shards_and_the_merge_names_a_missing_one():
     if latest[0]["args"][:4] != ["--to", "tip-of-https://github.com/square/moshi.git", "--commits",
                                  "20"]:
         failures += fail(f"the later releases' window: {latest}")
+    capped = hr.plan(["iceberg"], "latest", tip=lambda url: "tip")
+    if capped[0]["args"][:4] != ["--to", "tip", "--commits", "10"]:
+        failures += fail(f"history_latest did not cap the window: {capped}")
     shenyu = hr.plan(["shenyu"], "full", tip=None)
     budget = int(shenyu[0]["args"][shenyu[0]["args"].index("--budget-minutes") + 1])
     per_shard = -(-200 // len(shenyu))
