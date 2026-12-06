@@ -3332,6 +3332,12 @@ MUTATIONS = [
      "    private fun touched(startToken: String, nowToken: String) = false",
      functional_suite,
      "a tracked file rewritten and restored during a capture stays in the change set until the next capture"),
+    # Maven 4 hard-links every POM it installs, which moves only the POM's ctime: judged by its
+    # stat token alone, every POM of a module built earlier in the capture forced every run after it.
+    ("a file whose only change during a capture is a hard link is unknown again", WORKING_TREE,
+     "            start[0] == now[0] && start[1] == now[1] && start[3] == now[3] && start[2] != now[2]",
+     "            false",
+     unit_suite, "a tracked file given a hard link during a capture is judged by its content"),
     # A forced run names where each untracked forcing path came from, and only says so: the
     # classification never reaches the change set, and only a path the capture saw move is offered
     # the build-directory remedy.

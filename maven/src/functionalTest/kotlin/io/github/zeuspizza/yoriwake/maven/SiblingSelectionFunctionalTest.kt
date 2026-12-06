@@ -2,6 +2,8 @@ package io.github.zeuspizza.yoriwake.maven
 
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -177,6 +179,7 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
         files: Map<String, String> = emptyMap(),
         capture: List<String> = emptyList(),
         resources: String = "",
+        maven: String = this.maven,
     ): File = committed(dir).also { project ->
         File(project, "modp/pom.xml").edit {
             it.replace(
@@ -379,7 +382,7 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
         "<plugin><artifactId>maven-surefire-plugin</artifactId><configuration>$configuration</configuration></plugin>"
 
     /** Edits lib's Greeter and runs modp alone, selecting; asserts modp's path into lib kept the edit. */
-    private fun assertLibDirKeepsEdits(project: File, vararg select: String) {
+    private fun assertLibDirKeepsEdits(project: File, vararg select: String, maven: String = this.maven) {
         editGreeter(project)
 
         val output = FunctionalMaven.run(maven, project, "verify", "-pl", "modp", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1", *select)
@@ -431,10 +434,11 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
         assertLibDirKeepsEdits(modpWith(dir, configuration, libDirReader))
     }
 
-    @Test
-    fun `a sibling outside a -pl -am selection that a test reads by path keeps its edits`(@TempDir dir: File) {
+    @ParameterizedTest(name = "Maven {0}")
+    @ValueSource(strings = ["3.9.16", "4.0.0-rc-7"])
+    fun `a sibling outside a -pl -am selection that a test reads by path keeps its edits`(maven: String, @TempDir dir: File) {
         val configuration = surefireConfigured("<systemPropertyVariables><lib.dir>../lib/src/main/java</lib.dir></systemPropertyVariables>")
-        assertLibDirKeepsEdits(modpWith(dir, configuration, libDirReader), "-am")
+        assertLibDirKeepsEdits(modpWith(dir, configuration, libDirReader, maven = maven), "-am", maven = maven)
     }
 
     @Test

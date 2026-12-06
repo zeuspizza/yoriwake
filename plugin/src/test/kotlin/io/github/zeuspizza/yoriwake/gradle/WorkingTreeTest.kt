@@ -4,9 +4,11 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.report.percent
+import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.nio.file.Files
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -282,6 +284,70 @@ class WorkingTreeTest {
         assertEquals(WorkingTree.Unknown, entries["src/main/java/A.java"])
         // And a selecting run then reports it, though it equals HEAD again.
         assertContains(moved(root, assertNotNull(WorkingTree.reobserve(root, start.first, start.second)).undated), "src/main/java/A.java")
+    }
+
+    /** Whether this platform's stat token carries a ctime, which only a hard link moves alone. */
+    private fun ctimeInToken(file: File) = WorkingTree.statToken(file.toPath())?.split(',')?.size == 4
+
+    private fun hardLink(root: File, source: File) {
+        // Late enough to move the ctime; a second name for the same file, as Maven 4 installs a POM.
+        Thread.sleep(20)
+        Files.createLink(File(root, "linked.local").toPath(), source.toPath())
+    }
+
+    @Test
+    fun `a tracked file given a hard link during a capture is judged by its content`(@TempDir dir: File) {
+        val root = repo(dir)
+        val source = File(root, "src/main/java/A.java")
+        Assumptions.assumeTrue(ctimeInToken(source))
+        val start = started(root)
+
+        hardLink(root, source)
+
+        assertNull(reobserved(root, start)["src/main/java/A.java"])
+    }
+
+    @Test
+    fun `a dirty file given a hard link during a capture is judged by its content`(@TempDir dir: File) {
+        val root = repo(dir)
+        val source = File(root, "src/main/java/A.java").also { it.writeText("class A { int dirty; }") }
+        Assumptions.assumeTrue(ctimeInToken(source))
+        val start = started(root)
+
+        hardLink(root, source)
+
+        assertIs<WorkingTree.Present>(reobserved(root, start)["src/main/java/A.java"])
+    }
+
+    @Test
+    fun `a clean tracked file left with other bytes of its size and its mtime restored is unknown`(@TempDir dir: File) {
+        val root = repo(dir)
+        val source = File(root, "src/main/java/A.java")
+        Assumptions.assumeTrue(ctimeInToken(source))
+        val start = started(root)
+        val mtime = Files.getLastModifiedTime(source.toPath())
+
+        Thread.sleep(20)
+        // Only the ctime differs from what git's index holds, so git must hash it to list it.
+        source.writeText("class B {}")
+        Files.setLastModifiedTime(source.toPath(), mtime)
+
+        assertEquals(WorkingTree.Unknown, reobserved(root, start)["src/main/java/A.java"])
+    }
+
+    @Test
+    fun `a dirty file rewritten with other bytes of its size and its mtime restored is unknown`(@TempDir dir: File) {
+        val root = repo(dir)
+        val source = File(root, "src/main/java/A.java").also { it.writeText("class A { int dirty; }") }
+        Assumptions.assumeTrue(ctimeInToken(source))
+        val start = started(root)
+        val mtime = Files.getLastModifiedTime(source.toPath())
+
+        Thread.sleep(20)
+        source.writeText("class A { int other; }")
+        Files.setLastModifiedTime(source.toPath(), mtime)
+
+        assertEquals(WorkingTree.Unknown, reobserved(root, start)["src/main/java/A.java"])
     }
 
     @Test
