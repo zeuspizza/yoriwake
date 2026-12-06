@@ -1304,7 +1304,8 @@ internal fun scopedChange(
  *
  * A new test class this task runs is exempt, because its own tests are selected anyway, as tests
  * the map has no record of. That is a class from [ownTestClasses] that itself declares a test
- * method; a new helper, base class or nested configuration beside it still forces.
+ * method, or a Groovy closure of such a class that only its tests reach
+ * ([closureOfFeatures]); a new helper, base class or nested configuration beside it still forces.
  */
 internal fun annotationRefusal(
     prefixes: Collection<String>,

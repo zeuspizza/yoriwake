@@ -886,7 +886,7 @@ SUITES = [
     ("decoder", decoder_suite, 5),
     # An estimate until a guard run measures it: one class of two tests, as the decoder suite.
     ("maven unit", maven_unit_suite, 5),
-    # An estimate until a guard run measures it: two classes, one of them a few dozen `git init`s.
+    # Two classes, one of them a few dozen `git init`s.
     ("dependency", dependency_suite, 8),
     # Three classes, javac in-process for one; guard_costs.json carries its measured cost.
     ("line only", line_only_suite, 8),
