@@ -562,12 +562,19 @@ def main():
     parser.add_argument("--narrow-dependencies", action="store_true",
                         help=f"with --set {run.FORCING_SET}: survey the files run.py "
                              f"--narrow-dependencies wrote, a population of their own")
+    parser.add_argument("--narrow-line-only", action="store_true",
+                        help=f"with --set {run.FORCING_SET}: survey the files run.py "
+                             f"--narrow-line-only wrote, a population of their own")
     args = parser.parse_args()
-    if args.narrow_dependencies and args.set != run.FORCING_SET:
-        parser.error(f"--narrow-dependencies surveys {run.FORCING_SET}'s flag-on files; pass "
-                     f"--set {run.FORCING_SET}")
+    for option, on in (("--narrow-dependencies", args.narrow_dependencies),
+                       ("--narrow-line-only", args.narrow_line_only)):
+        if on and args.set != run.FORCING_SET:
+            parser.error(f"{option} surveys {run.FORCING_SET}'s flag-on files; pass "
+                         f"--set {run.FORCING_SET}")
+    if args.narrow_dependencies and args.narrow_line_only:
+        parser.error("--narrow-dependencies and --narrow-line-only survey two populations; pass one")
     results_dir = args.results if args.set == "default" else os.path.join(
-        args.results, run.shape_folder(args.set, args.narrow_dependencies))
+        args.results, run.shape_folder(args.set, args.narrow_dependencies, args.narrow_line_only))
 
     # REFUSED, NOT REPORTED AS CLEAN. `all([])` is True, so a missing or format-drifted
     # qualification table produced an empty corpus, an empty composition line and exit 0 -- the

@@ -219,7 +219,7 @@ failure would save more hours and keep fewer of those rows.
 | `paired_with` | `--pair-with`; each row is matched to its paired row per mutation, `(target, kind, index)`, and a paired file holding one mutation twice is refused (files written before 2026-10-08 matched by label, so two declarations of one name could take each other's ground truth) | provenance of the isolated rows' ground truth |
 | `rejected_mutations` | the compile gate's rejections as `[target, kind, index]`, beside the labels in `rejected_targets`; None before 2026-10-08 | resume: a rejected declaration does not skip its namesakes |
 | `revert` | `revert/v1` only: the census window and classifier, eligible commits per stratum, not-eligible counts by reason, rejections as `[target, reason, variant, census labels]` and counted by reason and label, and per inverted label the rows, the miss-possible rows and whether the shape is reached | published beside a revert figure; no rejection ceiling applies |
-| `forcing` | `forcing/v1` only: `population` (`flag-on` when a narrowing flag is in `flags`, else `flag-off`), `rows_per_family` (a number; under `--narrow-dependencies` `{"dependency-revert": 4}`, the one family drawn), the dependency reverts' window, eligible count and not-eligible counts by reason, and rejections as `[target, reason]` | a forcing figure; flag-on rows are never pooled with flag-off ones; no rejection ceiling applies |
+| `forcing` | `forcing/v1` only: `population` (`flag-on` when a narrowing flag is in `flags`, else `flag-off`), `rows_per_family` (a number; under `--narrow-dependencies` `{"dependency-revert": 4}`, the one family drawn; under `--narrow-line-only` 4 for each line-only family), the dependency reverts' window, eligible count and not-eligible counts by reason, and rejections as `[target, reason]`; under `--narrow-line-only` also `line_only_reverts` (window, eligible, not eligible by reason), `line_shifts` (`targets`, `debug_touched`) and `jvms_seeing_everything_first` (`[JVMs whose first touch of every class precedes their first test, JVMs recorded]`, None without `debug-touch.tsv`) | a forcing figure; flag-on rows are never pooled with flag-off ones; no rejection ceiling applies |
 | `narrowed_target` | `--narrowed-target` of the invocation that last wrote the file; None = no rule | sample definition (rows carry their own) |
 | `recall_only` | `--recall-only` of that invocation | true: forced rows ran once, no time-saved figure from this file |
 | `ground_truth_mode` | `--ground-truth` of the invocation; None in older files | which rows could have taken a complement |
@@ -420,6 +420,41 @@ it prints the families summed over the projects (shares pooled) and appends them
 `sweep-summary.jsonl` as `narrow_dependencies` with the summed `dependency_reverts`. Eligible
 commits are as the harness classifies them (`forcing_mutations._version_only`), not as the
 plugin does.
+
+## Flag-on forcing rows (`--narrow-line-only`)
+
+`run.py --shapes forcing/v1 --narrow-line-only` (and `sweep_corpus.py --set forcing/v1
+--narrow-line-only`, which runs it on `NARROW_LINE_ONLY_ARM`'s projects) adds
+`-Pyoriwake.narrowLineOnlyChanges` as `--narrow-dependencies` adds its property, writes
+`results/forcing-v1-narrow-line-only/<project>.json`, and is refused where that option is, and
+beside it. It draws two families alone, up to four rows each a project:
+
+- `line-only-revert`: a commit of the last 400 whose edits to the measured module's main `.java` and
+  `.kt` sources are comment and blank lines only (`revert/v1`'s `comment-only`), those paths
+  reverted at the pin; `revert_commit` names it. Line-only as the harness classifies it, not as the
+  plugin does (which compares compiled classes).
+- `line-shift`: one `// yoriwake-mutated` line as the first line of a source's first block-bodied
+  method, drawn first from classes `debug-touch.tsv` names above sequence 0; `line_shift_tier` is
+  `debug-touched` or `other`. Generated edits, not commits.
+
+Each measured row adds, from two `yoriwakeExplain<Task>` asks of the compiled tree before its
+selecting run, the map restored after each:
+
+| Field | Meaning |
+|---|---|
+| `flag_on_explained`, `flag_on_full_run` | the explain's `selected` and `fullRun` with the property |
+| `flag_off_selected`, `flag_off_full_run` | the same without it, the plugin's answer today |
+| `lines_only_paths` | how many changed paths the flag took as line-only |
+| `line_only_kept` | the paths it kept changed, counted by `keptChanged` reason |
+
+`assert_recall.py` adds to each line-only family's summary `line_only`: `explained` (rows with both
+counts), `fewer` (rows whose flag-on count is below the flag-off one), `ratios` and `ratio` (each
+such row's `flag_on_explained / flag_off_selected`; median, minimum, maximum), `kept` by reason,
+`miss_possible` (rows where the full suite failed) and `missed`. A missed failure fails the file.
+`sweep_corpus.py --narrow-line-only` writes `narrow.json` beside the results: each project's
+summary, each family summed, and both families summed as `line_only`; `--narrow-summary PATH`
+writes it from the files already there, and `--narrow-plan` prints the arm's projects for
+`sweep.yml`'s `narrow` tier.
 
 ## Real commits replayed (`commit-replay.json`)
 

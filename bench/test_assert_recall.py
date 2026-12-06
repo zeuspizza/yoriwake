@@ -706,6 +706,53 @@ class ForcingRows(unittest.TestCase):
         self.assertEqual(1, code, out)
 
 
+class FlagOnLineOnlyRows(unittest.TestCase):
+    """A line-only flag-on file: each family says how many explained rows the flag narrowed beyond
+    today, by how much, why paths stayed changed and over how many rows a miss was possible."""
+
+    def row(self, kind, on, off, **overrides):
+        return mutation(**{"target": f"t::{kind}::{on}", "kind": kind,
+                           "decision_outcome": "narrowed", "full_distinct": 10,
+                           "selected_distinct": on, "flag_on_explained": on,
+                           "flag_off_selected": off, **overrides})
+
+    def file(self, rows):
+        return {"project": "p", "target_shapes": "forcing/v1",
+                "flags": ["-Pyoriwake.narrowLineOnlyChanges"], "mutations": rows}
+
+    def test_each_family_prints_its_line_only_figure(self):
+        rows = [self.row("line-only-revert", 2, 4),
+                self.row("line-shift", 3, 3, line_only_kept={"debug-touch-absent": 1},
+                         full_failures=1, induced=["k.ATest::a"])]
+        code, out = run_gate(self.file(rows))
+        self.assertEqual(0, code, out)
+        self.assertIn("line-only-revert: 1 row(s), 1 narrowed, ran 20.0% of the tests at the "
+                      "median (20.0%-20.0%); 0 forced (-); line-only: 1 of 1 explained row(s) "
+                      "selected fewer tests with the flag, the flag-on selection 50.0% of the "
+                      "flag-off one at the median (50.0%-50.0%); kept changed none; 0 failure(s) "
+                      "missed over 1 row(s) where a miss was possible", out)
+        self.assertIn("line-only: 0 of 1 explained row(s) selected fewer tests with the flag; "
+                      "kept changed {'debug-touch-absent': 1}; 0 failure(s) missed over 1 row(s)",
+                      out)
+
+    def test_a_missed_failure_fails_the_project(self):
+        code, out = run_gate(self.file([self.row("line-shift", 1, 4, full_failures=1,
+                                                 missed=["k.ATest::a"])]))
+        self.assertEqual(1, code, out)
+        self.assertIn("MISSED", out)
+
+    def test_a_row_the_explains_did_not_answer_fails_the_project(self):
+        code, out = run_gate(self.file([self.row("line-only-revert", 2, 4),
+                                        self.row("line-shift", 2, 4, flag_off_selected=None)]))
+        self.assertEqual(1, code, out)
+        self.assertIn("1 unexplained", out)
+
+    def test_a_row_the_flag_widened_fails_the_project(self):
+        code, out = run_gate(self.file([self.row("line-shift", 5, 4)]))
+        self.assertEqual(1, code, out)
+        self.assertIn("1 more", out)
+
+
 class FlagOnDependencyRows(unittest.TestCase):
     """A flag-on forcing file's figure: how far each family's rows narrowed, which rule selected,
     and why the rest forced; narrowed and forced make the rows."""

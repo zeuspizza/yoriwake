@@ -638,6 +638,59 @@ def case_a_version_only_commit_is_a_dependency_revert_and_one_with_code_is_not()
     return failures
 
 
+def case_a_comment_only_main_source_commit_is_a_line_only_revert():
+    """`forcing/v1`'s `line-only-revert` reverts commits whose edits to the measured module's main
+    `.java` and `.kt` sources are comments and blank lines only, revert/v1's `comment-only`; a code
+    or string edit, a test source alone, or another module's source is none."""
+    import forcing_mutations  # noqa: PLC0415
+    failures = 0
+    tmp = tempfile.mkdtemp(prefix="yoriwake-line-only-")
+    try:
+        repo = Repo(os.path.join(tmp, "repo"))
+        kotlin = "package dev.sample\n\nfun gamma(): Int {\n    return 1\n}\n"
+        repo.commit("base", {
+            f"{MAIN}/Alpha.java": java("Alpha", method("int one()", "return 1;")),
+            f"{MAIN}/Beta.java": java("Beta", method("String s()", 'return "a";')),
+            "core/src/main/kotlin/dev/sample/Gamma.kt": kotlin,
+            f"{TEST}/AlphaTest.java": java("AlphaTest"),
+            f"{OTHER}/Other.java": java("Other")})
+        repo.commit("java comment", {
+            f"{MAIN}/Alpha.java": java("Alpha", "    // one\n" + method("int one()", "return 1;")),
+            "README.md": "docs\n"})
+        repo.commit("kotlin blank and comment", {
+            "core/src/main/kotlin/dev/sample/Gamma.kt":
+                "package dev.sample\n\n\n/** Gamma. */\nfun gamma(): Int {\n    return 1\n}\n"})
+        repo.commit("string literal", {
+            f"{MAIN}/Beta.java": java("Beta", method("String s()", 'return "b";'))})
+        repo.commit("code", {
+            f"{MAIN}/Alpha.java": java("Alpha", "    // one\n" + method("int one()", "return 2;"))})
+        repo.commit("test source comment", {f"{TEST}/AlphaTest.java": "// t\n" + java("AlphaTest")})
+        repo.commit("other module comment", {f"{OTHER}/Other.java": "// o\n" + java("Other")})
+        project = {"name": "p", "commit": repo.shas["other module comment"], "module": "core",
+                   "sources": ["core/src/main/java"]}
+        ordered, not_eligible = forcing_mutations.line_only_candidates(repo.root, project, 7)
+        drawn = sorted(n for n, sha in repo.shas.items() if sha in {c["sha"] for c in ordered})
+        if drawn != ["kotlin blank and comment"]:
+            failures += fail(f"the line-only commits drawn were {drawn}")
+        if not_eligible != {"does-not-apply": 1}:
+            failures += fail(f"not eligible read {not_eligible}: the Java comment the code commit "
+                             f"rewrote no longer reverts at the pin")
+        again, _ = forcing_mutations.line_only_candidates(repo.root, project, 7)
+        if [c["sha"] for c in again] != [c["sha"] for c in ordered]:
+            failures += fail("the line-only order is not the seed's")
+        if ordered and not revert.apply(repo.root, ordered[0]) \
+                or repo.read("core/src/main/kotlin/dev/sample/Gamma.kt") != kotlin:
+            failures += fail("the Kotlin commit did not revert to its blank lines")
+        if forcing_mutations.line_only_paths(project, ["core/src/main/java/A.java", "README.md",
+                                                       "core/src/main/resources/a.properties",
+                                                       "core/src/test/java/T.java"]) \
+                != ["core/src/main/java/A.java"]:
+            failures += fail("a non-source or test path counted as a main source")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return failures
+
+
 def case_an_unresolved_artifact_is_a_dependency_revert_rejection():
     """Unlike a revert of source roots, a dependency revert puts an old version back, so an
     artifact that no longer resolves is its doing and is counted, not `build-failed`."""

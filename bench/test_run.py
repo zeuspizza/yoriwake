@@ -5957,12 +5957,12 @@ def case_narrow_dependencies_is_on_once_for_the_run_and_writes_its_own_folder():
     failures = 0
     flag = run.NARROW_DEPENDENCIES_FLAG
     for given in ([], ["--offline"], [flag], [f"{flag}=false"], [f"{flag}=true", "--offline"]):
-        got = run.narrow_dependencies_flags(given)
+        got = run.flags_with(given)
         if got.count(flag) != 1 or any(f.startswith(f"{flag}=") for f in got):
             failures += fail(f"{given} became {got}, not the property once")
         if forcing_mutations.population(got) != "flag-on":
             failures += fail(f"{given} with the option reads {forcing_mutations.population(got)}")
-    if run.narrow_dependencies_flags(["--offline"])[0] != "--offline":
+    if run.flags_with(["--offline"])[0] != "--offline":
         failures += fail("the project's own flags were not kept")
     off = run.results_location("R", "L", "demo", run.FORCING_SET)
     on = run.results_location("R", "L", "demo", run.FORCING_SET, narrow_dependencies=True)
@@ -6027,6 +6027,99 @@ def case_narrow_dependencies_draws_the_dependency_family_alone_up_to_its_cap():
         failures += fail("a row recorded for a shard did not count toward the cap")
     if not forcing_mutations.family_full("dependency-revert", rows[:1], ()):
         failures += fail("without the option one row did not fill the family")
+    return failures
+
+
+def case_narrow_line_only_is_its_own_flag_folder_families_and_refusals():
+    """`--narrow-line-only` puts its property in the run's flags once and writes its own folder;
+    it draws the two line-only families alone, up to their cap, and is refused where
+    `--narrow-dependencies` is, with it, and on Maven."""
+    import forcing_mutations  # noqa: PLC0415
+    failures = 0
+    flag = run.NARROW_LINE_ONLY_FLAG
+    got = run.flags_with([f"{flag}=false", "--offline"], flag)
+    if got != ["--offline", flag] or forcing_mutations.population(got) != "flag-on":
+        failures += fail(f"the flags became {got}")
+    if run.without_flag(got, flag) != ["--offline"]:
+        failures += fail("the flag-off explain's flags still carry the property")
+    on = run.results_location("R", "L", "demo", run.FORCING_SET, narrow_line_only=True)
+    if on != (os.path.join("R", "forcing-v1-narrow-line-only", "demo.json"),
+              os.path.join("L", "demo.forcing-v1-narrow-line-only")):
+        failures += fail(f"the line-only paths are not their own: {on}")
+    reverts = [{"sha": "a" * 40}]
+    shifts = [("src/main/java/A.java", "line-shift", 0)]
+    targets = run.forcing_targets("unused", {"name": "t"}, [{"sha": "d" * 40}], False, reverts,
+                                  shifts, True)
+    if targets != [("a" * 40, "line-only-revert", 0)] + shifts:
+        failures += fail(f"with the option the targets were {targets}")
+    for kind in forcing_mutations.NARROW_LINE_ONLY_FAMILIES:
+        if run.forcing_rows_limit(kind, False, True) != forcing_mutations.NARROW_LINE_ONLY_ROWS:
+            failures += fail(f"{kind} does not get its cap")
+    if run.forcing_rows_limit("dependency-revert", False, True) != forcing_mutations.ROWS_PER_FAMILY:
+        failures += fail("the option gave the dependency family a cap")
+    parser = run.argument_parser()
+    project = "bench/projects/demo.toml"
+    forcing = ["--shapes", run.FORCING_SET, "--narrow-line-only"]
+    for refused in (["--narrow-line-only"], forcing + ["--narrow-dependencies"],
+                    forcing + ["--isolated-capture", "--pair-with", "x.json"],
+                    forcing + ["--replay", "3"], forcing + ["--accepted", "a", "--shard", "1/2"],
+                    forcing + ["--accepted-out", "a"]):
+        if run.narrow_dependencies_refusal(parser.parse_args([project] + refused)) is None:
+            failures += fail(f"{refused} was accepted")
+    args = parser.parse_args([project] + forcing)
+    if run.narrow_dependencies_refusal(args) is not None:
+        failures += fail(f"a line-only run was refused: {run.narrow_dependencies_refusal(args)}")
+    if "--narrow-line-only" not in (run.maven_refusal(args) or ""):
+        failures += fail("a Maven project took --narrow-line-only")
+    if "bench/pool_mutations.py" not in run.SET_GRAMMAR_FILES[run.FORCING_SET]:
+        failures += fail("the line-shift generator's locator is not digested with forcing/v1")
+    return failures
+
+
+def case_a_line_only_row_asks_the_tree_with_and_without_the_flag():
+    """Two explains of the same tree, the second without the property, the map restored after
+    each; the row gets both counts and the paths the flag kept changed by reason."""
+    failures = 0
+    root = tempfile.mkdtemp(prefix="yoriwake-line-only-")
+    try:
+        map_dir = os.path.join(root, "map")
+        backup = os.path.join(root, "backup")
+        os.makedirs(map_dir)
+        os.makedirs(backup)
+        asked = []
+        answers = {True: {"fullRun": False, "selected": 3, "linesOnlyPaths": ["A.java"],
+                          "keptChanged": [{"path": "B.java", "reason": "class-unmatched"},
+                                          {"path": "C.java", "reason": "class-unmatched"}]},
+                   False: {"fullRun": False, "selected": 9}}
+
+        def fake_gradle(_checkout, project, task_args, _log):
+            on = run.NARROW_LINE_ONLY_FLAG in project["flags"]
+            if not on and f"{run.NARROW_LINE_ONLY_FLAG}=false" not in project["flags"]:
+                asked.append("the flag-off ask does not set the property false")
+            asked.append((on, task_args[len(run.INIT_SCRIPT_ARGS)]))
+            with open(os.path.join(map_dir, "explain.json"), "w", encoding="utf-8") as handle:
+                json.dump(answers[on], handle)
+            return 0, 1.0
+        restored = []
+        saved = (run.gradle, run.restore_map)
+        run.gradle = fake_gradle
+        run.restore_map = lambda b, m: restored.append((b, m))
+        try:
+            got = run.line_only_answers(root, {"flags": ["--offline", run.NARROW_LINE_ONLY_FLAG]},
+                                        ":core:test", map_dir, backup, [], root, "row")
+        finally:
+            run.gradle, run.restore_map = saved
+        want = {"flag_on_explained": 3, "flag_on_full_run": False, "flag_off_selected": 9,
+                "flag_off_full_run": False, "lines_only_paths": 1,
+                "line_only_kept": {"class-unmatched": 2}}
+        if got != want:
+            failures += fail(f"the row fields were {got}")
+        if asked != [(True, ":core:yoriwakeExplainTest"), (False, ":core:yoriwakeExplainTest")]:
+            failures += fail(f"the asks were {asked}")
+        if restored != [(backup, map_dir)] * 2:
+            failures += fail(f"the map was restored {restored}")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
     return failures
 
 
@@ -6233,6 +6326,8 @@ CASES = (case_every_case_in_this_file_is_registered,
          case_narrow_dependencies_is_on_once_for_the_run_and_writes_its_own_folder,
          case_narrow_dependencies_is_a_shared_arm_unsharded_forcing_run_on_gradle,
          case_narrow_dependencies_draws_the_dependency_family_alone_up_to_its_cap,
+         case_narrow_line_only_is_its_own_flag_folder_families_and_refusals,
+         case_a_line_only_row_asks_the_tree_with_and_without_the_flag,
          case_a_shard_is_named_k_of_n,
          case_every_row_a_target_appends_carries_its_kind_and_index,
          case_a_row_measured_on_ci_names_the_runner_and_the_job,

@@ -3372,7 +3372,9 @@ def dependency_pack_problems(workflows):
             if reads_actions != (job_name in ACTIONS_READ.get(name, ())):
                 problems.append(f"{name} {job_name}: {'grants' if reads_actions else 'lacks'} actions: read")
             for grant in re.findall(r"^\s+([a-z-]+): write$", job, re.M):
-                if (name, job_name, grant) != ("sweep.yml", "merge", "contents"):
+                # The two merges write their draft releases; no job that runs guest code writes.
+                if (name, job_name, grant) not in (("sweep.yml", "merge", "contents"),
+                                                   ("sweep.yml", "narrow-merge", "contents")):
                     problems.append(f"{name} {job_name}: grants {grant}: write")
     return problems
 
@@ -5848,6 +5850,27 @@ def _sweep_completion_plan(tier, only, completes, changed=(), reachable=True, wo
     return done.returncode, done.stdout + done.stderr, asked, asked_gh
 
 
+def case_the_narrow_tier_plans_the_line_only_arm_alone():
+    """`narrow` plans `sweep_corpus.py --narrow-plan` for `all` or the projects named, hands no
+    project to the full tier's jobs, and refuses the input's default `demo`."""
+    problems = 0
+    for only, want in (("all", ["--narrow-line-only", "--narrow-plan"]),
+                       ("mockito resilience4j", ["--narrow-plan", "--only", "mockito", "resilience4j"])):
+        wrote = []
+        code, output, asked, _ = _sweep_completion_plan("narrow", only, "", outputs=wrote)
+        joined = " ".join(asked or [])
+        if code or any(part not in (asked or []) for part in want) or "--set forcing/v1" not in joined \
+                or not wrote or "projects=[]\n" not in wrote[0] or "narrow=[]\n" not in wrote[0] \
+                or (only == "all" and "--only" in joined):
+            problems += fail(f"narrow, only={only!r}: exit {code}, planned {asked}, handed on {wrote}, "
+                             f"said {output!r}")
+    for only in ("demo", ""):
+        code, output, asked, _ = _sweep_completion_plan("narrow", only, "")
+        if code == 0 or asked is not None or "narrow tier" not in output:
+            problems += fail(f"narrow, only={only!r} was planned: exit {code}, {asked}, {output!r}")
+    return problems
+
+
 def case_a_completion_that_cannot_complete_is_refused_before_it_measures():
     """A completion re-runs some of an earlier full sweep's projects on the selector that run
     measured; anything else would cost hours of runners for a merge that must refuse."""
@@ -5916,7 +5939,7 @@ def case_a_change_to_the_maven_plugin_alone_sweeps_the_maven_projects():
         if (code or (planned is None) is not (arm is None) or "--build" in (planned or "")
                 or (arm and f"--arm {arm}" not in planned)
                 or wrote != [f"tier={tier}\nisolated={'paired' if tier == 'full' else 'off'}\n"
-                             f"budget=off\nprojects=[]\n"] or bool(warning) is not warned
+                             f"budget=off\nprojects=[]\nnarrow=[]\n"] or bool(warning) is not warned
                 or (warned and mojo not in warning[0])):
             problems += fail(f"a selector change over {changed}, only={only!r}: exit {code}, "
                              f"planned {asked}, handed on {wrote}, said {output!r}")
@@ -7154,6 +7177,7 @@ CASES = (
     case_a_budget_slice_says_an_empty_pick_by_design_and_names_a_slice_of_no_paired_rows,
     case_the_last_published_sweep_s_rows_reach_the_record_jobs_and_no_sweep_is_no_rows,
     case_a_completion_that_cannot_complete_is_refused_before_it_measures,
+    case_the_narrow_tier_plans_the_line_only_arm_alone,
     case_a_change_to_the_maven_plugin_alone_sweeps_the_maven_projects,
     case_a_completion_publishes_both_runs_from_the_earlier_runs_newest_draft,
     case_a_completion_of_a_run_with_no_draft_is_refused_and_publishes_nothing,

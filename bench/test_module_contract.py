@@ -274,6 +274,30 @@ def case_the_u31_names_the_harness_reads_are_the_ones_the_product_writes():
     return failures
 
 
+def case_the_line_only_names_the_harness_reads_are_the_ones_the_product_writes():
+    """The line-only property, `debug-touch.tsv` and its markers, and the explain keys a line-only
+    row reads."""
+    import forcing_mutations  # noqa: PLC0415
+    failures = 0
+    names = _read(os.path.join(CORE, "SettingNames.kt"))
+    if "-P" + (_kotlin_constant(names, "NARROW_LINE_ONLY_CHANGES") or "") != run.NARROW_LINE_ONLY_FLAG:
+        failures += fail("SettingNames.NARROW_LINE_ONLY_CHANGES is "
+                         f"{_kotlin_constant(names, 'NARROW_LINE_ONLY_CHANGES')!r}")
+    if run.NARROW_LINE_ONLY_FLAG not in forcing_mutations.NARROWING_FLAGS:
+        failures += fail("the line-only property does not make a forcing file flag-on")
+    contract = _read(os.path.join(AGENT, "contract", "AgentContract.java"))
+    for name, harness in (("DEBUG_TOUCH_FILE", forcing_mutations.DEBUG_TOUCH_FILE),
+                          ("DEBUG_RECORDED", "#recorded"), ("FIRST_TOUCH_ANY", "*")):
+        if _java_constant(contract, name) != harness:
+            failures += fail(f"AgentContract.{name} is {_java_constant(contract, name)!r}; the "
+                             f"harness reads {harness!r}")
+    explanation = _read(os.path.join(CORE, "report", "Explanation.kt"))
+    for key in ('"selected"', '"fullRun"', '"linesOnlyPaths"', '"keptChanged"', '"reason"'):
+        if key not in explanation:
+            failures += fail(f"explain.json no longer writes {key}, which a line-only row reads")
+    return failures
+
+
 def case_every_blocker_the_harness_excuses_is_one_the_audit_writes():
     # A key the plugin no longer publishes would excuse nothing, silently.
     import corpus_state
