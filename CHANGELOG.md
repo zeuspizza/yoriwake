@@ -15,17 +15,56 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-07
+
+**Your map:** repaired on the next build. A class with a `META-INF/versions` variant reads as changed once; on Maven, a map recorded on Maven 4, or under an argLine that quotes a JaCoCo option, runs every test once. Every other change leaves the map alone.
+
+### Known limitations
+
+Known since 0.6.0 and not fixed in this release; it can leave out a test that should run ([What is not supported](https://github.com/zeuspizza/yoriwake/blob/v0.9.0/docs/reference.md#what-is-not-supported)).
+
+- Another module's file named only by a resource of the tested module written in an encoding that does not keep ASCII bytes as they are (other than UTF-16), or compressed, is not kept.
+
+### Added
+
+- The docs are a site, https://zeuspizza.github.io/yoriwake/, with an `llms.txt` for coding agents. Map: left alone.
+- Maven reads `<dependsOn>` and the deprecated `<notReadByTests>` from the plugin's configuration. A `<dependsOn>` or `<notReadByTests>` already in a POM now applies. Map: left alone.
+
 ### Changed
 
 - The reference says what selects a test that drives a server or container built from the project, and what to declare. Map: left alone.
 - A JUnit 4 class's `@AfterClass` before a JUnit Jupiter class in the same JVM is no longer filed under the Jupiter class. Map: left alone; the next capture applies it.
-- Maven 4: a selecting run on a project without `.mvn` no longer runs every test after the first build. Map: left alone.
+- Maven 4: a selecting run on a project without `.mvn` no longer runs every test after the first build. Map: repaired on the next build; one recorded on Maven 4 runs every test once (`environment-changed`).
 - Maven: a path into a sibling module in Surefire's `<properties>` now keeps that module's edits. Map: left alone.
 - A sibling module's file listed by path in a UTF-16 resource of the tested module now selects its test. Map: left alone.
+- Robolectric on SDK 36: loading its native runtime no longer runs every later test of that JVM on every change. Map: left alone.
+- CI: builds resolve Central's artifacts from its mirror alone, the release's publish jobs included. Map: left alone.
+- Contributors: a pull request's changelog entry goes into its own file in `changelog.d/`, joined into this changelog at release. Map: left alone.
+- Contributors: the changelog check refuses lines added under Unreleased; use `changelog.d/`. Map: left alone.
+- CI: a pull request that changes only the reference, the agent contract or SECURITY.md runs the build alone, not the functional suites. Map: left alone.
+- CI: long jobs print counted progress lines and name their phases as steps. Map: left alone.
+- A run whose Anvil-merged DI components changed with no source change says why and where to record the map. Map: left alone.
+- Docs: stale known-issue entries removed. Map: left alone.
+- Benchmark: the history page counts failures in tests a commit left unchanged. Map: left alone.
+- Benchmark: history runs replay listed red commits, each alone. Map: left alone.
+- On Maven, a change under a multi-release overlay root (`src/main/java11`) selects its tests instead of running all. Map: left alone.
+- A class in `META-INF/versions/<n>/` of your own output counts as the class it overlays, on Maven and Gradle. Map: repaired on the next build; a class with a `META-INF/versions` variant reads as changed and runs its tests once.
+- Docs: on Maven 3, `-pl` does not change which module a changed file belongs to; a run from one module's POM leaves other modules out. Map: left alone.
+- Release: a tag reuses a rehearsal differing only in docs; `tested-by.json` names the testing run. Map: left alone.
+- On Maven, a parent resource root copying only root files (NOTICE) no longer keeps other modules' edits. Map: left alone.
+- Gradle: another module's build-script edit is judged by its effect, like the tested module's; `narrowDependencies` narrows its bump again. Map: left alone.
+- A closure added to a Spock feature runs that specification, not every test, unless its file
+  holds an `@IgnoreIf` or `@Requires` condition. Map: left alone.
+- Maven: Failsafe no longer prints "keeps no loaded-class union" merely for being Failsafe. Map: left alone.
 
 ### Fixed
 
 - A complement run reads a jar of your own named `yoriwake-agent.jar` under the project's `.gradle` by its content. Map: left alone.
+- A jar of your own named `yoriwake-agent.jar` on the test classpath is a dependency; replacing it runs every test. Map: left alone.
+- Maven: a JaCoCo agent whose options quote a value with a space (`destfile="a b"`) keeps the options after it. Map: one recorded under an argLine with quotes runs every test once; one under `JDK_JAVA_OPTIONS` keeps its scope until recorded again.
+- On Maven, a plain JUnit 4 execution is told it is not captured and to add the vintage engine. Map: left alone.
+- On Maven 4, POMs the build hard-links no longer force every selecting run. Map: left alone.
+- Gradle: a build edit runs every test when the test task depends on a task with actions but no outputs. Map: left alone.
 
 ## [0.8.0] - 2026-12-04
 
