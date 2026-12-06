@@ -1,0 +1,167 @@
+"""Checks for prepare.py, which readies the repository's Markdown for the docs site and checks the
+built site.
+
+Cases return a count of failed checks rather than asserting, as in .github/test_ci.py; one `test_*`
+entry point asserts.
+
+    python3 .github/pages/test_prepare.py
+"""
+
+import contextlib
+import io
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import prepare  # noqa: E402
+
+BLOB = "https://github.com/zeuspizza/yoriwake/blob/main/"
+
+
+def expect(name, actual, expected):
+    if actual == expected:
+        return 0
+    print(f"FAIL {name}:\n  expected {expected!r}\n  actual   {actual!r}")
+    return 1
+
+
+def case_a_liquid_span_survives_as_text():
+    text = "# Title\n\n    key: yoriwake-${{ runner.os }}-{% if x %}\n"
+    out = prepare.prepare_text(text, "docs/reference.md")
+    failed = expect(
+        "only the line is wrapped, so the heading stays the page's title",
+        out,
+        "# Title\n\n{% raw %}    key: yoriwake-${{ runner.os }}-{% if x %}{% endraw %}\n",
+    )
+    try:
+        prepare.prepare_text("{{ x }} endraw\n", "README.md")
+        failed += expect("a line raw cannot wrap is refused", "no error", "ValueError")
+    except ValueError:
+        pass
+    return failed + expect(
+        "a file without Liquid is left alone", prepare.prepare_text("plain\n", "README.md"), "plain\n"
+    )
+
+
+def case_a_link_to_an_unpublished_file_points_at_github():
+    failed = expect(
+        "Markdown link",
+        prepare.prepare_text("See [it](CONTRIBUTING.md#coverage).\n", "README.md"),
+        f"See [it]({BLOB}CONTRIBUTING.md#coverage).\n",
+    )
+    failed += expect(
+        "from docs/",
+        prepare.prepare_text("[s](../scripts/measure-toll.sh)\n", "docs/reference.md"),
+        f"[s]({BLOB}scripts/measure-toll.sh)\n",
+    )
+    return failed + expect(
+        "raw href",
+        prepare.prepare_text('<a href="LICENSE"><img src="x.svg"></a>\n', "README.md"),
+        f'<a href="{BLOB}LICENSE"><img src="x.svg"></a>\n',
+    )
+
+
+def case_a_link_to_a_published_page_points_at_its_html():
+    failed = expect(
+        "raw href",
+        prepare.prepare_text('<a href="docs/reference.md#supported-matrix">', "README.md"),
+        '<a href="docs/reference.html#supported-matrix">',
+    )
+    failed += expect(
+        "link text wrapping a line",
+        prepare.prepare_text("[what it cannot\nshow](docs/benchmarks.md).\n", "README.md"),
+        "[what it cannot\nshow](docs/benchmarks.html).\n",
+    )
+    return failed + expect(
+        "the README from docs/",
+        prepare.prepare_text("[README](../README.md)\n", "docs/reference.md"),
+        "[README](../index.html)\n",
+    )
+
+
+def case_external_links_anchors_and_code_are_left_alone():
+    text = (
+        "[a](https://example.com/x.md) [b](#ci) [c](mailto:x@example.com) [d](docs/images/logo.svg)\n"
+        "[f](../outside.md)\n"
+        "```markdown\n[e](CONTRIBUTING.md)\n```\n"
+    )
+    return expect("unchanged", prepare.prepare_text(text, "README.md"), text)
+
+
+def write(root, path, text):
+    os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
+    with open(os.path.join(root, path), "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def problems(files, llms):
+    with tempfile.TemporaryDirectory() as checkout:
+        site = os.path.join(checkout, "_site")
+        for path, text in files.items():
+            write(site, path, text)
+        write(checkout, "llms.txt", llms)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            prepare.check(checkout, site)
+        return sorted(out.getvalue().splitlines())
+
+
+SITE = {
+    "index.html": '<h1 id="top">y</h1><a href="docs/reference.html#ci">r</a><a href="/yoriwake/docs/reference.html">r</a>'
+    '<a href="https://example.com/">e</a><a href="#top">t</a>',
+    "docs/reference.html": '<h2 id="ci">CI</h2><a href="../index.html">home</a>',
+}
+LLMS = "- [Reference](https://zeuspizza.github.io/yoriwake/docs/reference.html): r\n"
+
+
+def case_a_complete_site_passes_the_check():
+    return expect("no problems", problems(SITE, LLMS), [])
+
+
+def case_the_check_reports_what_the_site_lacks():
+    broken = dict(SITE)
+    broken["index.html"] += '<a href="docs/reference.html#gone">g</a><a href="/other/">o</a><img src="x.svg">'
+    broken["index.html"] += '<source srcset="docs/dark.svg 1x, docs/dark2.svg 2x">'
+    broken["CHANGELOG.html"] = ""
+    broken["docs/contract.md"] = ""
+    llms = LLMS + "- [Gone](https://zeuspizza.github.io/yoriwake/docs/gone.html): g\n"
+    return expect(
+        "problems",
+        problems(broken, llms),
+        sorted([
+            "CHANGELOG.html: not something the site publishes",
+            "docs/contract.md: a source file",
+            "index.html: docs/reference.html#gone is not in the site",
+            "index.html: /other/ is not in the site",
+            "index.html: x.svg is not in the site",
+            "index.html: docs/dark.svg is not in the site",
+            "index.html: docs/dark2.svg is not in the site",
+            "llms.txt: https://zeuspizza.github.io/yoriwake/docs/gone.html is not a page of the site",
+        ]),
+    )
+
+
+CASES = (
+    case_a_liquid_span_survives_as_text,
+    case_a_link_to_an_unpublished_file_points_at_github,
+    case_a_link_to_a_published_page_points_at_its_html,
+    case_external_links_anchors_and_code_are_left_alone,
+    case_a_complete_site_passes_the_check,
+    case_the_check_reports_what_the_site_lacks,
+)
+
+
+def failures():
+    return sum(case() for case in CASES)
+
+
+def test_prepare():
+    assert failures() == 0
+
+
+if __name__ == "__main__":
+    failed = failures()
+    print(f"{len(CASES)} cases, {failed} failed checks")
+    sys.exit(1 if failed else 0)

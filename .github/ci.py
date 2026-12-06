@@ -205,12 +205,13 @@ def touches_product(paths):
 # What verify.yml's jobs need, by the paths a pull request changes. An allowlist: a path no list
 # names runs everything, so a file added later is checked until someone lists it.
 #
-# No product suite reads these: the benchmark, the guard harness, and the workflows and scripts
-# verify.yml does not run. test_ci.py is the exception among those it runs, since the one step that
+# No product suite reads these: the benchmark, the guard harness, the docs site's files, and the
+# workflows and scripts verify.yml does not run. test_ci.py is the exception among those it runs, since the one step that
 # runs it, like the workflows' lint beside it, runs on every change that is not docs only.
 NO_SUITE_READS_PREFIXES = ("bench/",)
 NO_SUITE_READS_FILES = {"scripts/prove_guards.py", "scripts/test_prove_guards.py", "scripts/guard_costs.py",
-                        "scripts/guard_costs.json", "scripts/test_guard_costs.py", ".github/test_ci.py"}
+                        "scripts/guard_costs.json", "scripts/test_guard_costs.py", ".github/test_ci.py",
+                        "_config.yml", "llms.txt"}
 VERIFY_READS = {".github/workflows/verify.yml", ".github/ci.py", ".github/assert_selection.py",
                 ".github/functional_shards.py", ".github/functional-shards.json", ".github/run_summary.py",
                 ".github/run_warnings.py", ".github/recorded-warnings.txt",
