@@ -1148,6 +1148,32 @@ private fun readAsSource(mapDir: File?, pathNames: Collection<String>): Set<Stri
 }.getOrDefault(pathNames.toSet())
 
 /**
+ * The paths of [namings] (each path to the names of it an own resource holds) that only resources
+ * no test JVM read name: every resource holding one of its names lies under [rootDir], is not an
+ * own jar's manifest, and is not read in the map at [mapDir], which recorded every JVM's reads,
+ * and no test runs code in a JVM the agent cannot see. Empty when any of that is unknown.
+ */
+private fun unreadNamings(namings: Map<String, List<String>>, artifacts: TaskArtifacts, rootDir: File, mapDir: File?): Set<String> {
+    if (namings.isEmpty() || mapDir == null || artifacts.runsCodeInUnobservedJvms()) return emptySet()
+    val found = artifacts.ownResourceLocations(namings.values.flatten().distinct()) ?: return emptySet()
+    val root = rootDir.absoluteFile.toPath().normalize()
+    // Root-relative as the map records reads; null for one outside the root or an own jar's manifest,
+    // whose reads by the JDK's loader the map does not keep as reads.
+    fun relative(location: String): String? {
+        val archive = location.substringBefore("!/")
+        if (location.substringAfter("!/", "") == "META-INF/MANIFEST.MF") return null
+        val path = File(archive).absoluteFile.toPath().normalize()
+        if (!path.startsWith(root) || path == root) return null
+        return root.relativize(path).joinToString("/") + location.removePrefix(archive)
+    }
+    val locations = namings.mapValues { (_, names) ->
+        names.flatMap { name -> found[name]?.takeIf { it.isNotEmpty() } ?: return emptySet() }.map { relative(it) ?: return emptySet() }
+    }
+    val read = PathIgnore.readLocations(mapDir, locations.values.flatten().distinct()) ?: return emptySet()
+    return locations.filterValues { it.none(read::contains) }.keys
+}
+
+/**
  * The change set with what [ignore] declares, an IDE's state, what [notReadByTests] declares, and
  * other modules' sources removed, computed at execution time. The classpath part keeps every path
  * whenever the classpath or its classes cannot be established. A path a default entry matches
@@ -1191,15 +1217,17 @@ internal fun scopedChange(
         buildFiles = facts.buildFiles,
         reached = facts::reachedModules,
         // By a class source's forms or its file name alone, in a class or in a resource of the
-        // build's own: a dependency knows no path of this repository.
+        // build's own: a dependency knows no path of this repository. A resource hands a test a
+        // path only when read, so one no test JVM read names nothing.
         named = { candidates ->
             val forms = candidates.associateWith { path ->
                 (artifacts.needles(path, TaskArtifacts.Naming.CLASS_SOURCE) + path.substringAfterLast('/')).filter { it.isNotEmpty() }
             }
             val inResources = artifacts.namedInOwnResources(forms.values.flatten().distinct())
-            artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.CLASS_SOURCE) +
-                artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.FILE_NAME) +
-                candidates.filter { path -> forms.getValue(path).any { it in inResources } }
+            val inClasses = artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.CLASS_SOURCE) +
+                artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.FILE_NAME)
+            val byResources = candidates.filter { path -> path !in inClasses && forms.getValue(path).any { it in inResources } }
+            inClasses + (byResources - unreadNamings(byResources.associateWith { path -> forms.getValue(path).filter { it in inResources } }, artifacts, rootDir, mapDir))
         },
         refusal = { path, module, buildFile ->
             BuildFileReach.refusal(

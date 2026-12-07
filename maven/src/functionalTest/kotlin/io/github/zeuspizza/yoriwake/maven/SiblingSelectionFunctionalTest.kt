@@ -599,10 +599,16 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
 
     /**
      * The parent copies files from the reactor root through a resource root, as Apache's parent POMs
-     * copy NOTICE and LICENSE; with [includes] (none: every file) and [kotlinTest] beside kotlin's
-     * own, committed and captured. The build output and maps under the root are left out.
+     * copy NOTICE and LICENSE; with [includes] (none: every file), [licence] as the LICENSE and
+     * [kotlinTest] beside kotlin's own, committed and captured. The build output and maps under the
+     * root are left out.
      */
-    private fun rootResourceCopying(dir: File, includes: List<String>, kotlinTest: String? = null): File = committed(dir).also { project ->
+    private fun rootResourceCopying(
+        dir: File,
+        includes: List<String>,
+        kotlinTest: String? = null,
+        licence: String = "licence\n",
+    ): File = committed(dir).also { project ->
         val selected = includes.joinToString("") { "<include>$it</include>" }.let { if (it.isEmpty()) "" else "<includes>$it</includes>" }
         File(project, "pom.xml").edit {
             it.replace(
@@ -613,7 +619,7 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
         }
         check("multiModuleProjectDirectory" in File(project, "pom.xml").readText()) { "the parent's build moved" }
         write(project, "NOTICE", "notice\n")
-        write(project, "LICENSE", "licence\n")
+        write(project, "LICENSE", licence)
         kotlinTest?.let { write(project, "kotlin/src/test/kotlin/dev/demo/kt/CopiedTest.kt", it) }
         git(project, "add", ".")
         git(project, "commit", "-q", "-m", "the parent copies root files")
@@ -645,6 +651,44 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
         assertContains(output, "are no change: lib/pom.xml")
         assertFalse("Running dev.demo.kt.AreaTest" in output, output)
     }
+
+    /**
+     * The LICENSE the parent copies into kotlin's classes names lib's POM, as dubbo's names a
+     * module's directory: no kotlin test read it, so lib's POM edit is no change for kotlin; once a
+     * test reads it, the edit forces.
+     */
+    @Test
+    fun `a sibling's pom a copied resource names is no change unless a test read that resource`(@TempDir dir: File) {
+        val licence = "For the file lib/pom.xml, see its own licence.\n"
+        val unread = rootResourceCopying(File(dir, "unread"), listOf("LICENSE"), licence = licence)
+        val read = rootResourceCopying(File(dir, "read"), listOf("LICENSE"), licenceReader, licence)
+        listOf(unread, read).forEach { project ->
+            File(project, "lib/pom.xml").edit { it.replace("<artifactId>lib</artifactId>", "<artifactId>lib</artifactId>\n  <!-- touched -->") }
+        }
+
+        val skipped = selectingAgainstHead(unread, "kotlin")
+        val forced = selectingAgainstHead(read, "kotlin")
+
+        assertContains(skipped, "are no change: lib/pom.xml")
+        assertFalse("Running dev.demo.kt.AreaTest" in skipped, skipped)
+        assertContains(selectingLine(forced, "kotlin"), "1 paths coverage cannot see", message = forced)
+        assertContains(forced, "Running dev.demo.kt.AreaTest")
+    }
+
+    /** A kotlin test that reads the LICENSE the parent copies into its classes. */
+    private val licenceReader = """
+        package dev.demo.kt
+
+        import org.junit.jupiter.api.Assertions.assertNotNull
+        import org.junit.jupiter.api.Test
+
+        class LicenceTest {
+            @Test
+            fun shipsLicence() {
+                assertNotNull(LicenceTest::class.java.getResourceAsStream("/LICENSE")?.use { it.readBytes() })
+            }
+        }
+    """.trimIndent()
 
     /**
      * lib's Greeter source reaches kotlin's classpath through the parent's root resource, so its

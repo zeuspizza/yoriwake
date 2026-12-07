@@ -534,6 +534,50 @@ internal class TaskArtifacts(
             )
         }
 
+    /**
+     * Where in this build's own output each of [names] appears, as [namedInOwnResources] finds it:
+     * a file under a classpath directory, or `<jar>!/<entry>` for an own jar's entry, absolute; a
+     * name found nowhere is left out. Null when a hit could not be pinned to a location: a resource
+     * too large or unreadable, an own jar that cannot be opened, or the search's budget spent.
+     */
+    fun ownResourceLocations(names: Collection<String>): Map<String, List<String>>? {
+        if (names.isEmpty()) return emptyMap()
+        val needles = names.associateWith { name -> OWN_RESOURCE_CHARSETS.map { name.toByteArray(it) } }
+        val located = mutableMapOf<String, MutableList<String>>()
+        fun scan(bytes: ByteArray, location: String) = needles.forEach { (name, forms) ->
+            if (forms.any { contains(bytes, it) }) located.getOrPut(name) { mutableListOf() } += location
+        }
+        for (root in directories) {
+            val stack = ArrayDeque(listOf(root))
+            var visited = 0
+            while (stack.isNotEmpty()) {
+                val entries = stack.removeLast().listFiles() ?: continue
+                visited += entries.size
+                if (visited > MAX_FILES) return null
+                for (entry in entries) {
+                    when {
+                        entry.isDirectory -> stack.addLast(entry)
+                        entry.name.endsWith(".class") -> Unit
+                        entry.length() > MAX_RESOURCE_BYTES -> return null
+                        else -> scan(runCatching { entry.readBytes() }.getOrNull() ?: return null, entry.absolutePath)
+                    }
+                }
+            }
+        }
+        for (jar in ownJars) {
+            val zip = runCatching { ZipFile(jar) }.getOrNull() ?: return null
+            zip.use {
+                for (entry in zip.entries().asSequence()) {
+                    if (entry.isDirectory || entry.name.endsWith(".class")) continue
+                    if (entry.size > MAX_RESOURCE_BYTES) return null
+                    val bytes = runCatching { zip.getInputStream(entry).use { it.readBytes() } }.getOrNull() ?: return null
+                    scan(bytes, "${jar.absolutePath}!/${entry.name}")
+                }
+            }
+        }
+        return located
+    }
+
     private fun namedInOwnResources(needles: Map<String, List<ByteArray>>): MutableSet<String> {
         val found = mutableSetOf<String>()
         directories.forEach { root -> searchTree(root, needles, found) }

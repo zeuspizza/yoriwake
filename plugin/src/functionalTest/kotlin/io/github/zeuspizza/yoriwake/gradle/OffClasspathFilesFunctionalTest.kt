@@ -217,6 +217,26 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         assertForcedAndFailed(output, dir, "ListedTest > maxIsThree()")
     }
 
+    /** The same list, read by no test: the map recorded every test JVM's reads, so it hands no path over. */
+    @Test
+    fun `a sibling's file only an own resource no test read lists is no change`(@TempDir dir: File) {
+        build(
+            dir,
+            "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"beta\")\n",
+            "build.gradle.kts" to rootBuild(),
+            "beta/build.gradle.kts" to "plugins { java }\n",
+            oneClass, oneTest, maxFixture,
+            "src/test/resources/fixtures.list" to "beta/src/fixtures/limits/max.fixture\n",
+        )
+        committed(dir)
+        runner(dir, "test").build()
+        changeMax(dir)
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+
+        assertContains(output, "are no change: beta/src/fixtures/limits/max.fixture")
+    }
+
     /**
      * A source set of the tested project the tests never build compiles the sibling's sources, so the
      * sibling counts as on the classpath though no task the test depends on reads them and no path

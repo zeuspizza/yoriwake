@@ -4856,9 +4856,7 @@ MUTATIONS = [
     # class or resource naming it, a path the task hands into its module, a task of it the test
     # task depends on, or a build script reaching across. Each check alone keeps its attempt.
     ("a sibling's build file or resource is dropped though a class names it", SELECTION,
-     "            artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.CLASS_SOURCE) +\n"
-     "                artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.FILE_NAME) +\n"
-     "                candidates.filter { path -> forms.getValue(path).any { it in inResources } }",
+     "            inClasses + (byResources - unreadNamings(byResources.associateWith { path -> forms.getValue(path).filter { it in inResources } }, artifacts, rootDir, mapDir))",
      "            emptySet<String>()",
      functional_suite, "a sibling's file a test reads by path still selects that test"),
     ("a path the task hands into a module reaches nothing", CLASSPATH_VIEW,
@@ -4976,6 +4974,20 @@ MUTATIONS = [
      "        internal val SESSION_DIRECTORIES = setOf(ROOT_DIRECTORY, TOP_DIRECTORY)",
      "        internal val SESSION_DIRECTORIES = setOf(ROOT_DIRECTORY)",
      maven_suite, "a sibling's pom is another build's file in a reactor of one module"),
+    # An own resource names a sibling's path to a test only when the test read it; whether it did
+    # is the map's word, and only where that word covers every resource holding the name.
+    ("every own resource that names a path counts as unread", PATH_IGNORE,
+     "        return locations.filterTo(mutableSetOf()) { location ->",
+     "        return mutableSetOf<String>().takeIf { locations.isNotEmpty() } ?: locations.filterTo(mutableSetOf()) { location ->",
+     unit_suite, "a resource counts as read through itself, a directory above it, its archive read whole or every file"),
+    ("an own resource too large to search is pinned to no location", TASK_ARTIFACTS,
+     "                        entry.length() > MAX_RESOURCE_BYTES -> return null\n",
+     "                        entry.length() > MAX_RESOURCE_BYTES -> Unit\n",
+     unit_suite, "an own resource too large to search leaves the locations unknown"),
+    ("an archive read whole does not count as reading its entries", PATH_IGNORE,
+     "                row == AgentContract.FIRST_TOUCH_ANY || row == location || location.startsWith(\"$row/\") ||\n                    location.startsWith(\"$row!/\")",
+     "                row == AgentContract.FIRST_TOUCH_ANY || row == location || location.startsWith(\"$row/\")",
+     unit_suite, "a resource counts as read through itself, a directory above it, its archive read whole or every file"),
     ("Gradle names no module by a source directory", CLASSPATH_FACTS,
      "            withSourceRootModules(project, facts.moduleDirs, resolvedProjectDependencies(project))",
      "            resolvedProjectDependencies(project)",
@@ -6095,7 +6107,8 @@ MUTATIONS = [
      maven_suite, "a complement run runs what the selecting run left out"),
     # Surefire promotes user properties to the test JVM: one that changed must not match the record.
     ("a Maven complement stamp ignores user properties", MAVEN_RECORDING,
-     "        session.userProperties.stringPropertyNames().associateWith { session.userProperties.getProperty(it) } +\n",
+     "        session.userProperties.stringPropertyNames().filter { it != ROOT_DIRECTORY }\n"
+     "            .associateWith { session.userProperties.getProperty(it) } +\n",
      "        emptyMap<String, String>() +\n",
      maven_suite, "a complement run with another user property runs everything and names the configuration"),
     # The map keeps the POM's value of a name systemPropertyVariables also sets; the fork gets the command line's.
@@ -6205,12 +6218,12 @@ MUTATIONS = [
      '                plain = emptyMap(),',
      maven_suite, "a map recorded before user properties were compared runs every test once"),
     ("a Maven module's systemPropertyIgnore is not handed to the comparison", MAVEN_RECORDING,
-     "                lists.systemPropertyIgnore, lists.environmentInclude, root.path,",
-     "                emptyList(), lists.environmentInclude, root.path,",
+     "                lists.systemPropertyIgnore + SESSION_DIRECTORIES, lists.environmentInclude, root.path,",
+     "                SESSION_DIRECTORIES.toList(), lists.environmentInclude, root.path,",
      maven_suite, "a user property left out by systemPropertyIgnore narrows"),
     ("a Maven module's environmentInclude is not handed to the comparison", MAVEN_RECORDING,
-     "                lists.systemPropertyIgnore, lists.environmentInclude, root.path,",
-     "                lists.systemPropertyIgnore, emptyList(), root.path,",
+     "                lists.systemPropertyIgnore + SESSION_DIRECTORIES, lists.environmentInclude, root.path,",
+     "                lists.systemPropertyIgnore + SESSION_DIRECTORIES, emptyList(), root.path,",
      maven_suite, "a listed variable with another value runs every test"),
     # Under recordSequentially a recording run turns the engines' parallel switches off and records;
     # any other run keeps them on and must record nothing.

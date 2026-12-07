@@ -147,6 +147,33 @@ class TaskArtifactsTest {
     }
 
     @Test
+    fun `every own resource that names a path is located, in a directory and in an own jar`(@TempDir dir: File) {
+        val path = "beta/src/main/resources/answer.txt"
+        val classes = File(dir, "classes").apply { mkdirs() }
+        File(classes, "a.list").writeText(path)
+        File(classes, "META-INF/b.list").apply { parentFile.mkdirs() }.writeBytes(path.toByteArray(Charsets.UTF_16LE))
+        File(classes, "c.list").writeText("nothing")
+        val build = File(dir, "module/build").apply { mkdirs() }
+        val jar = jar(File(build, "libs/module.jar"), "fixtures.list" to path.toByteArray())
+
+        val located = TaskArtifacts(listOf(classes, jar), listOf(build.absolutePath)).ownResourceLocations(listOf(path, "absent"))
+
+        assertEquals(
+            setOf(File(classes, "a.list").absolutePath, File(classes, "META-INF/b.list").absolutePath, "${jar.absolutePath}!/fixtures.list"),
+            located?.get(path)?.toSet(),
+        )
+        assertEquals(null, located?.get("absent"))
+    }
+
+    @Test
+    fun `an own resource too large to search leaves the locations unknown`(@TempDir dir: File) {
+        File(dir, "a.list").writeText("beta/src")
+        java.io.RandomAccessFile(File(dir, "big.bin"), "rw").use { it.setLength(4L * 1024 * 1024 + 1) }
+
+        assertEquals(null, TaskArtifacts(listOf(dir), emptyList()).ownResourceLocations(listOf("beta/src")))
+    }
+
+    @Test
     fun `a path one of this build's own resources lists in UTF-32 is not found`(@TempDir dir: File) {
         // Encodings past ASCII and UTF-16 are a documented limit, not a promise.
         val path = "beta/src/main/resources/answer.txt"

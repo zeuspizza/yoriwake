@@ -52,7 +52,10 @@ guess.
   single names or walks the tree to it is not seen. The module's build script and its other files
   under `src/` are left out too when nothing else can carry them to a test: no class or resource
   of the task holds their path or file name (a resource as ASCII or UTF-16 text; one in another
-  encoding, or compressed, is not read for it), the task hands its test JVM no path into the module
+  encoding, or compressed, is not read for it; a resource of the build's own output under the root
+  that no test JVM read does not count, when the map recorded every test JVM's reads, the task runs
+  no test code in a JVM the agent cannot see, and the resource is not a jar's manifest: a test that
+  starts a plain child process reading it is not seen), the task hands its test JVM no path into the module
   (in a JVM argument, an environment value, a declared input or its working directory) and depends
   on no task of it, and no build script reaches across. The build script reaches across when either
   revision configures another project or the build at large (`project(":x") {}`, `rootProject`,
@@ -2466,7 +2469,7 @@ the Gradle plugin.
   one without includes, or with a `%regex[...]` include, reaches every module under it; excludes are
   not read. Edits to the others' sources are left out as on Gradle. An expression there that the build's properties cannot resolve leaves them in. Their POMs
   and other files under `src/` are left out too when no class or resource of the execution names
-  them, no path any value of the module's effective `<build>` or `<properties>`, or a file that
+  them (a resource no test read does not count, as on Gradle), no path any value of the module's effective `<build>` or `<properties>`, or a file that
   activates a profile of its POM or a parent's, holds lies in them or above them, they are not
   upstream of the module in the reactor, and the POM, in either revision, is not a parent, BOM,
   aggregator or `maven-plugin`, declares no build extension, names no path outside its module (`..`,
