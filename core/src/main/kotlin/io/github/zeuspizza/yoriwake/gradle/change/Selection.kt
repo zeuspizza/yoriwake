@@ -1180,7 +1180,11 @@ private fun unreadNamings(namings: Map<String, List<String>>, artifacts: TaskArt
     val unread = locations.filterValues { it.none(read::contains) }
     // A test can read another copy of the same text: the resource's source, a root file the build
     // copies, an archive's entry. Any file a JVM read that holds one of the names keeps them all.
-    val readFiles = reads.filter { it != AgentContract.FIRST_TOUCH_ANY }.map { File(rootDir, it).path }
+    val readFiles = reads.filter { it != AgentContract.FIRST_TOUCH_ANY }.map { row ->
+        // The archive's path in this platform's form, its entry as recorded.
+        val archive = row.substringBefore("!/")
+        File(rootDir, archive).path + row.removePrefix(archive)
+    }
     if (unread.isEmpty() || artifacts.anyHolds(readFiles, unread.keys.flatMap(namings::getValue).distinct())) return emptySet()
     return unread.keys
 }
