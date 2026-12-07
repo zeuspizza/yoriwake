@@ -17,9 +17,11 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
     /**
      * kotlin does not reach lib: a comment and a dependency version in lib's POM, then a resource of
      * lib, are no change for it. A file of lib outside `src` that no default leaves out keeps forcing.
+     * Maven 4's reactor root among the user properties reaches no module.
      */
-    @Test
-    fun `a module's pom or resource edit selects nothing for executions off its classpath`(@TempDir dir: File) {
+    @ParameterizedTest(name = "Maven {0}")
+    @ValueSource(strings = ["3.9.16", "4.0.0-rc-7"])
+    fun `a module's pom or resource edit selects nothing for executions off its classpath`(maven: String, @TempDir dir: File) {
         val project = committed(dir)
         intoPom(
             project, "lib",
@@ -33,7 +35,7 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
             it.replace("<version>5.11.4</version>", "<version>5.11.3</version>")
                 .replace("<artifactId>lib</artifactId>", "<artifactId>lib</artifactId>\n  <!-- touched -->")
         }
-        val pom = selectingAgainstHead(project, "kotlin")
+        val pom = selectingAgainstHead(project, "kotlin", maven)
 
         assertContains(selectingLine(pom, "kotlin"), "0 paths coverage cannot see, 1 in modules that are not on this task's classpath", message = pom)
         assertContains(pom, "are no change: lib/pom.xml")
@@ -45,13 +47,13 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
         assertContains(File(map, "explain.json").readText(), "\"offClasspath\": 1,", message = explained)
 
         write(project, "lib/src/main/resources/x.json", "{}\n")
-        val resource = selectingAgainstHead(project, "kotlin")
+        val resource = selectingAgainstHead(project, "kotlin", maven)
 
         assertContains(resource, "are no change: lib/pom.xml, lib/src/main/resources/x.json")
         assertFalse("Running dev.demo.kt.AreaTest" in resource, resource)
 
         write(project, "lib/notes.txt", "lib\n")
-        val readme = selectingAgainstHead(project, "kotlin")
+        val readme = selectingAgainstHead(project, "kotlin", maven)
 
         assertContains(selectingLine(readme, "kotlin"), "1 paths coverage cannot see", message = readme)
         assertContains(readme, "Running dev.demo.kt.AreaTest")
@@ -61,8 +63,9 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
      * With `-pl kotlin -am` only kotlin and its parent are built, but lib still counts as a module of
      * the reactor, so its POM is no change for kotlin.
      */
-    @Test
-    fun `a sibling outside a -pl -am selection is owned as in a whole-reactor run`(@TempDir dir: File) {
+    @ParameterizedTest(name = "Maven {0}")
+    @ValueSource(strings = ["3.9.16", "4.0.0-rc-7"])
+    fun `a sibling outside a -pl -am selection is owned as in a whole-reactor run`(maven: String, @TempDir dir: File) {
         val project = committed(dir)
         FunctionalMaven.run(maven, project, "verify").succeeded()
         File(project, "lib/pom.xml").edit { it.replace("<artifactId>lib</artifactId>", "<artifactId>lib</artifactId>\n  <!-- touched -->") }
@@ -78,10 +81,12 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
     /**
      * Run from kotlin's POM, with a `.mvn` directory keeping the reactor root and its maps where
      * they were, the reactor is kotlin alone: lib, with a POM of its own, is a build this one does
-     * not include, so its files are left out.
+     * not include, so its files are left out. Maven 4's directory it was started from is not compared
+     * with the capture's.
      */
-    @Test
-    fun `a sibling's pom is another build's file in a reactor of one module`(@TempDir dir: File) {
+    @ParameterizedTest(name = "Maven {0}")
+    @ValueSource(strings = ["3.9.16", "4.0.0-rc-7"])
+    fun `a sibling's pom is another build's file in a reactor of one module`(maven: String, @TempDir dir: File) {
         val project = committed(dir).also { project ->
             write(project, ".mvn/.gitkeep", "")
             git(project, "add", ".")
@@ -752,7 +757,7 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
         File(project, path).apply { parentFile.mkdirs() }.writeText(text)
 
     /** [module] alone, selecting against HEAD, so every edit in the working tree is the change. */
-    private fun selectingAgainstHead(project: File, module: String): String =
+    private fun selectingAgainstHead(project: File, module: String, maven: String = this.maven): String =
         FunctionalMaven.run(maven, project, "verify", "-pl", module, "-Dyoriwake.select", "-Dyoriwake.base=HEAD")
             .succeeded().output
 }

@@ -2448,7 +2448,9 @@ the Gradle plugin.
   into a project with no `.mvn` directory and no `root="true"` POM, is build state too. Maven's own
   `session.rootDirectory`, set once that directory exists, is compared neither with the test JVM's
   environment nor by a complement run, so a complement after the selecting run that created the
-  directory still narrows.
+  directory still narrows. Nor is `session.topDirectory`, the directory Maven was started from: a
+  test that reads it runs with another value, when Maven is started elsewhere, without being
+  selected for it.
 - **CI**: cache `.yoriwake/` as the [recipe](#without-the-action) caches `.gradle/yoriwake`, leaving
   out `.yoriwake/yoriwake/*/raw` and `.yoriwake/yoriwake/*/selection.tsv`. yoriwake-action runs
   Gradle only.
@@ -2470,11 +2472,14 @@ the Gradle plugin.
   aggregator or `maven-plugin`, declares no build extension, names no path outside its module (`..`,
   an absolute path, `${project.parent.basedir}`, `${maven.multiModuleProjectDirectory}`, the
   session) and keeps its plugins. A plugin already declared and unchanged that changes another
-  module from a value the POM sets is not seen.
+  module from a value the POM sets is not seen. `session.rootDirectory` and `session.topDirectory`,
+  which Maven 4 hands every fork, name no module when they are the reactor root or above it: a test
+  that walks from them to another module's POM or `src/` file is not selected for its edits, as a
+  Gradle test handed the repository root is not.
 - **`-pl` and `-am`**: a module built against a module of the same reactor that this invocation
   did not build gets its bytes from a repository, not the checkout, so it neither captures nor
-  selects (`reactor-module-from-repository`). Build it with `-am`. On Maven 3, which module a
-  changed file belongs to does not depend on `-pl`: every module of the reactor counts, built or
+  selects (`reactor-module-from-repository`). Build it with `-am`. Which module a changed file
+  belongs to does not depend on `-pl`: every module of the reactor counts, built or
   not. Run from a module's directory, or with `-f <module>/pom.xml`, the reactor is that module:
   with a `.mvn/` directory at the reactor root the maps stay the root's and each other module, with
   a POM of its own, is a build this one does not include, whose files are left out
