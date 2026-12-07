@@ -2732,6 +2732,10 @@ MUTATIONS = [
      "        if (loaded == null || !map.unionSpeaksFor(name) || loaded.contains(name)) {",
      "        if (loaded == null || !map.unionSpeaksFor(name)) {",
      agent_suite, "the same bytes force when a capturing JVM loaded the class"),
+    ("changed bytes nothing read are lifted as only scanned", SELECTOR,
+     "        if (!map.metadataRead(name)) {",
+     "        if (false) {",
+     agent_suite, "the same bytes force when no scan read them"),
     ("changed bytes something else read are lifted as only scanned", SELECTOR,
      "        for (MapReader.FirstTouch touch : map.firstTouches()) {\n"
      "            if (name.equals(touch.className())) {\n"

@@ -723,6 +723,10 @@ public final class Selector {
         if (!change.metadataAbsenceProvable().contains(name) || !change.metadataUnchanged().contains(name)) {
             return false;
         }
+        // A class nothing read is no scan-only class: its bytes force as any unrecorded class's.
+        if (!map.metadataRead(name)) {
+            return false;
+        }
         Set<String> loaded = map.loadedClasses();
         if (loaded == null || !map.unionSpeaksFor(name) || loaded.contains(name)) {
             return false;

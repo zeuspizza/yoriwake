@@ -316,7 +316,25 @@ public final class MapReader {
             copy.jarTouches = jarTouches;
             copy.missTouches = missTouches;
             copy.debugTouches = debugTouches;
+            copy.metadataFirst = metadataFirst;
+            copy.metadataNamed = metadataNamed;
             return copy;
+        }
+
+        /** Whether a metadata read was the first touch of {@code className} in any JVM of the map. */
+        public boolean metadataRead(String className) {
+            String suffix = '\t' + className;
+            for (String key : metadataFirst.keySet()) {
+                if (key.endsWith(suffix)) {
+                    return true;
+                }
+            }
+            for (String key : metadataNamed.keySet()) {
+                if (key.endsWith(suffix)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static List<FirstTouch> redated(List<FirstTouch> touches, Map<String, Integer> metadata, Set<String> unchanged) {

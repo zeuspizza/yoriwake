@@ -123,6 +123,15 @@ class MetadataReadSelectorTest {
     }
 
     @Test
+    fun `the same bytes force when no scan read them`() {
+        forced(
+            map(firstTouches = listOf("r/a\t1\t$controller"), metadata = listOf("r/b\t-\t$controller")),
+            change(bytes = listOf(generated), unchanged = listOf(generated), provable = listOf(generated)),
+            Selector.Decision.FullRunKind.NO_COVERAGE_FOR_CHANGED_BYTES,
+        )
+    }
+
+    @Test
     fun `the same bytes force when the daemon could not prove the rest of their absence`() {
         forced(
             map(), change(bytes = listOf(generated), unchanged = listOf(generated)),
