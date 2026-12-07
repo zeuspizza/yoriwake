@@ -2066,6 +2066,8 @@ def case_a_change_runs_the_verify_jobs_its_paths_can_affect():
         ("docs/contract.md", "README.md"): (True, False, False),
         ("SECURITY.md", "bench/run.py"): (True, False, False),
         ("docs/reference.md", "plugin/src/main/kotlin/A.kt"): (True, False, True),
+        ("plugin/src/main/kotlin/A.kt", "docs/reference.md"): (True, False, True),
+        ("docs/reference.md", "maven/src/main/kotlin/A.kt"): (True, True, False),
         ("docs/reference.md", "core/src/main/kotlin/A.kt"): every,
         (verdict,): every,
         (): every,

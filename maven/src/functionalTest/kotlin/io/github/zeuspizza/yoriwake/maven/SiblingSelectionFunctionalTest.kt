@@ -98,6 +98,8 @@ class SiblingSelectionFunctionalTest : SelectionFunctionalFixture() {
         val output = FunctionalMaven.run(maven, project, "verify", "-f", "kotlin/pom.xml", "-Dyoriwake.select", "-Dyoriwake.base=HEAD")
             .succeeded().output
 
+        assertFalse("not on this task's classpath" in selectingLine(output, "kotlin"), output)
+        assertContains(selectingLine(output, "kotlin"), "0 paths coverage cannot see", message = output)
         assertContains(output, "lib holds a build of its own that this build neither includes nor builds, so its files are left out")
         assertFalse("Running dev.demo.kt.AreaTest" in output, output)
     }
