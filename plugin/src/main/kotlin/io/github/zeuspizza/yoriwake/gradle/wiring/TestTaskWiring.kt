@@ -772,7 +772,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             if (declinedUnderDevelocity(test)) return@doFirst
             val liveMapDir = test.systemProperties[MAP_DIR_PROPERTY]
 
-            val agentOnClasspath = test.classpath.files.any { it.name == AgentJar.RESOURCE }
+            val agentOnClasspath = test.classpath.files.any(::yoriwakeAgentJar)
 
             test.logger.lifecycle(
                 "[yoriwake] ${test.path} map=$liveMapDir scope=$scopeDescription " +
@@ -1551,7 +1551,7 @@ internal fun testInputsView(test: Test, rootDir: File, dependencyOutputs: Set<Fi
     test.inputs.files.files.map { it.absoluteFile.normalize() }.filter { file -> owned.none { file.startsWith(it) } }.forEach { file ->
         if (file.startsWith(root)) {
             components["file:" + file.relativeTo(root).invariantSeparatorsPath] = TestInputs.contentOf(file)
-        } else if (!ownAgentJar(file.name)) {
+        } else if (!ownAgentJar(file)) {
             outside += file.path
         }
     }
@@ -1594,11 +1594,15 @@ private val IDENTITY = Regex("""@[0-9a-f]{5,8}\b""")
 
 /** A `-javaagent` argument of yoriwake's own agent or of JaCoCo's, which yoriwake attaches and swaps. */
 private fun ownAgent(argument: String) =
-    argument.startsWith("-javaagent:") && ownAgentJar(File(argument.removePrefix("-javaagent:").substringBefore('=')).name)
+    argument.startsWith("-javaagent:") && ownAgentJar(File(argument.removePrefix("-javaagent:").substringBefore('=')))
 
-/** The jar of yoriwake's agent or of JaCoCo's, by its file name. */
-private fun ownAgentJar(name: String) =
-    name == AgentJar.RESOURCE || name == "jacocoagent.jar" || (name.startsWith("org.jacoco.agent") && name.endsWith(".jar"))
+/** The jar of yoriwake's agent or of JaCoCo's; JaCoCo's by its file name, as yoriwake swaps it wherever it is. */
+private fun ownAgentJar(jar: File) = yoriwakeAgentJar(jar) || jar.name.let { name ->
+    name == "jacocoagent.jar" || (name.startsWith("org.jacoco.agent") && name.endsWith(".jar"))
+}
+
+/** yoriwake's own agent jar, told by its path, as a build's own jar or agent may share its name. */
+private fun yoriwakeAgentJar(jar: File) = jar.name == AgentJar.RESOURCE && jar.parentFile?.name == AgentJar.DIRECTORY
 
 /**
  * What [test] says of its test JVM before starting it; see [EnvironmentFingerprint.View]. The OS is
