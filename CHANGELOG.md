@@ -17,7 +17,7 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [0.9.0] - 2026-12-07
 
-**Your map:** repaired on the next build. A class with a `META-INF/versions` variant reads as changed once; on Maven, a map recorded on Maven 4, or under an argLine that quotes a JaCoCo option, runs every test once. Every other change leaves the map alone.
+**Your map:** repaired on the next build. A class with a `META-INF/versions` variant reads as changed once; on Maven, a map recorded on Maven 4, or under an argLine with quoted values, runs every test once. Every other change leaves the map alone ([From 0.8.0 to 0.9.0](docs/reference.md#from-080-to-090)).
 
 ### Known limitations
 

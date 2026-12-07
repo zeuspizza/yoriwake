@@ -2291,7 +2291,7 @@ suites the median ran 52.7 percentage points less of the suite, but the answer i
 94 points on grpc-java, camel, spring-test, spring-boot, dubbo, mockk, spring-security, moshi,
 mockito and spring-framework; at most 6 on armeria, iceberg, junit5, kotlinx-serialization,
 spring-boot-webmvc-test, conductor, jsoup, micronaut-core and kestra. Shares of tests, not of time.
-On the latest real commits of 35 projects it missed none of 26 failures at risk, a weak figure on
+On the latest real commits of 34 projects it missed none of 21 failures at risk, a weak figure on
 its own: few real commits break a test. [What each setting buys](#what-each-setting-buys-measured)
 sets it beside the other settings.
 
@@ -2471,18 +2471,18 @@ the Gradle plugin.
 
 Measured at 0.9.0 (`f924ecf`) on two samples, on GitHub's shared runners. Generated edits: 483
 single-file changes that break tests, in 40 open-source Gradle and Maven projects, each selected
-against a map recorded with each setting. Real commits: the 20 latest consecutive commits of 35
+against a map recorded with each setting. Real commits: the 20 latest first-parent commits of 34
 projects (10 of bitwarden-android and iceberg), each selected against its parent's map and checked
 against its own full run. Rows of one sample, not rates.
 
 | Setting | Projects | Changes | Failures missed | Tests selected per change (median) | Share of suite (median) | Recording time vs default | Real commits: test executions of full | Real commits: missed of at risk |
 |---|--:|--:|--:|--:|--:|---|--:|--:|
-| Default (shared recording) | 40 | 483 (345 narrowed) | 1 of 5,152 | 1,523 | 100.0% | 1x | 84.2% | 0 of 26 |
+| Default (shared recording) | 40 | 483 (345 narrowed) | 1 of 5,152 | 1,523 | 100.0% | 1x | 84.3% | 0 of 21 |
 | Isolated recording (`isolatedCapture`), forks 2 or 4 | 35 | 430 (331 narrowed) | 6 of 4,825 | 744 | 76.0% | 4.30x (median of 35 projects) | 43.7% (resilience4j) | 0 of 1 |
 | &nbsp;&nbsp;default on the same changes |  | 430 (312 narrowed) | 1 of 4,825 | 1,523 | 100.0% |  |  |  |
 | Isolated-capture budget (`isolatedCaptureBudget`), 2x | 24 | 341 (257 narrowed) | 2 of 4,065 | 1,271 | 87.6% | 1.08x (median of 24 projects) | not measured | not measured |
 | &nbsp;&nbsp;default on the same changes |  | 341 (242 narrowed) | 1 of 4,065 | 1,523 | 100.0% |  |  |  |
-| [Optimistic mode](#optimistic-mode) (`mode=optimistic`) | 36 | 324 (324 narrowed) | 55 of 3,844 | 168 | 22.1% | same as default (records nothing of its own) | 73.0% | 0 of 26 |
+| [Optimistic mode](#optimistic-mode) (`mode=optimistic`) | 36 | 324 (324 narrowed) | 55 of 3,844 | 168 | 22.1% | same as default (records nothing of its own) | 72.9% | 0 of 21 |
 | &nbsp;&nbsp;default on the same changes |  | 324 (324 narrowed) | 1 of 3,844 | 1,284 | 100.0% |  |  |  |
 
 - **Failures missed:** the induced failures a setting's selection did not run, of those induced on
@@ -2504,7 +2504,7 @@ against its own full run. Rows of one sample, not rates.
   compilation, JVM start).
 - **Recording time** is each project's recording with the setting over its shared recording in the
   same job, the median of those ratios.
-- **Real commits** rarely break a test: 26 failures were at risk over the 35 projects, 10 of them in
+- **Real commits** rarely break a test: 21 failures were at risk over the 34 projects, 10 of them in
   micrometer. "0 missed" there is weak alone; the generated edits stay the figure for what a
   setting misses. The isolated row there is resilience4j's 20 commits alone, and optimistic mode's
   counts the commits it answered.
@@ -2515,7 +2515,7 @@ against its own full run. Rows of one sample, not rates.
 ### Real commits, per project
 
 The default setting's real-commit figures above, per project, at 0.9.0 (`f924ecf`): the 20 latest
-consecutive commits of each project's default branch (10 of bitwarden-android and iceberg), each
+first-parent commits of each project's default branch (10 of bitwarden-android and iceberg), each
 selected against its parent's map and checked against its own full run. Fewer executions is the
 share of test executions the selection did not run, pooled over the project's commits; at risk is
 the tests that fail at a commit and passed at its parent. One run each.
@@ -2544,7 +2544,6 @@ the tests that fail at a commit and passed at its parent. One run each.
 | micrometer | 20 | 13 | 15,499 / 22,122 | 29.9% | 0 of 10 |
 | micronaut-core | 20 | 2 | 162,258 / 162,568 | 0.2% | 0 of 0 |
 | mockito | 20 | 6 | 32,460 / 46,356 | 30.0% | 0 of 0 |
-| mockito-junit4 | 20 | 10 | 34,830 / 46,361 | 24.9% | 0 of 5 |
 | mockk | 20 | 0 | 21,928 / 21,928 | 0.0% | 0 of 1 |
 | moshi | 20 | 16 | 5,057 / 25,284 | 80.0% | 0 of 0 |
 | okio | 20 | 14 | 61,177 / 99,479 | 38.5% | 0 of 0 |
@@ -2557,16 +2556,16 @@ the tests that fail at a commit and passed at its parent. One run each.
 | spring-petclinic | 17 of 20 | 1 | 1,293 / 1,299 | 0.5% | 0 of 0 |
 | spring-security | 20 | 10 | 43,618 / 73,612 | 40.7% | 0 of 0 |
 | spring-test | 20 | 1 | 75,188 / 79,065 | 4.9% | 0 of 0 |
-| All 35 | 654 of 680 | 201 | 1,976,655 / 2,348,849 | 15.8% | 0 of 26 |
+| All 34 | 634 of 660 | 191 | 1,941,825 / 2,302,488 | 15.7% | 0 of 21 |
 
-The median project ran 7.3% fewer test executions; eight ran every test on every commit. Of the 26
-failures at risk, 25 were in a test class the commit left alone, the only kind a selection can
-leave out; 16 of them on a commit that narrowed. A commit is left out when it or its parent did not
+The median project ran 7.2% fewer test executions; eight ran every test on every commit. Of the 21
+failures at risk, 20 were in a test class the commit left alone, the only kind a selection can
+leave out; 12 of them on a commit that narrowed. A commit is left out when it or its parent did not
 build (apache-groovy 10, spring-petclinic 3, anki-android 3, junit5 2, glide 1), when the project's
 time ran out (anki-android 3, commons-io 1, shenyu 2), or when its selection failed (shenyu 1).
 A test that fails at both a commit and its parent, or only beside other classes and passes alone,
 is not at risk. shenyu's selecting runs counted one test execution more than its full runs.
-commons-io's commits follow its first-parent history. resilience4j with isolated recording:
+resilience4j with isolated recording:
 20 commits, 2,172 / 4,965 (56.3% fewer), 0 of 1 at risk.
 
 Not measured in this run: camel and dubbo (Maven projects measured on one module, which the commit
@@ -2863,6 +2862,15 @@ format versioning.
 - **Maven records the loaded-class union by default:** `-Dyoriwake.internal.loaded` takes only
   `true` or `false` (`=false` opts out); any other value, `=1` included, fails the build.
 - **A hand-written CI recipe:** set `YORIWAKE_VERSION` to `0.8.0`, one ordinary cache miss.
+
+### From 0.8.0 to 0.9.0
+
+- **Your map is left alone otherwise.** The format stays at 7.
+- **One run that does more than usual:** a class with a `META-INF/versions` variant reads as
+  changed once. On Maven, a map recorded on Maven 4 (`environment-changed`), or under an argLine
+  with quoted values, runs every test once.
+- **A map recorded under `JDK_JAVA_OPTIONS`** keeps its scope until it is recorded again.
+- **A hand-written CI recipe:** set `YORIWAKE_VERSION` to `0.9.0`, one ordinary cache miss.
 
 ## Prior art
 

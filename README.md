@@ -45,8 +45,8 @@ start.
 - **Edits generated to break tests,** in 41 projects: 2 of 1,007 failures missed where a miss was
   possible, both order-dependent tests that pass alone and fail only in the narrowed order.
 
-At 0.9.0, the 20 latest commits of every project measured (10 of bitwarden-android and iceberg),
-each selected against its parent's map and checked against its own full run. Tests skipped is the
+At 0.9.0 (`f924ecf`), the 20 latest first-parent commits of every project measured (10 of
+bitwarden-android and iceberg), each selected against its parent's map and checked against its own full run. Tests skipped is the
 share of test executions the selection did not run, over the project's commits:
 
 | Project | Commits | Tests skipped % | Missed of at risk |
@@ -73,7 +73,6 @@ share of test executions the selection did not run, over the project's commits:
 | micrometer | 20 | 29.9 | 0 of 10 |
 | micronaut-core | 20 | 0.2 | 0 of 0 |
 | mockito | 20 | 30.0 | 0 of 0 |
-| mockito-junit4 | 20 | 24.9 | 0 of 5 |
 | mockk | 20 | 0.0 | 0 of 1 |
 | moshi | 20 | 80.0 | 0 of 0 |
 | okio | 20 | 38.5 | 0 of 0 |
@@ -86,9 +85,9 @@ share of test executions the selection did not run, over the project's commits:
 | spring-petclinic | 17 | 0.5 | 0 of 0 |
 | spring-security | 20 | 40.7 | 0 of 0 |
 | spring-test | 20 | 4.9 | 0 of 0 |
-| All 35, pooled | 654 | 15.8 | 0 of 26 |
+| All 34, pooled | 634 | 15.7 | 0 of 21 |
 
-The median project skipped 7.3%. Real commits rarely break a test, so "0 missed" of 26 says little
+The median project skipped 7.2%. Real commits rarely break a test, so "0 missed" of 21 says little
 alone. Eight projects were not measured in this run, each with its reason:
 [per project](docs/reference.md#real-commits-per-project).
 
@@ -256,7 +255,7 @@ the whole suite, either because a change reached nearly every test or because th
 prove a narrower run safe. [The results, the method, and what that sample cannot
 show](docs/benchmarks.md).
 
-Each setting at 0.9.0, on 483 generated edits that break tests in 40 open-source projects (each
+Each setting at 0.9.0 (`f924ecf`), on 483 generated edits that break tests in 40 open-source projects (each
 row on the edits it and the default both measured; shares count tests, not time):
 
 | Setting | Tests run (median share of the suite) | Failures missed | Recording time vs default |
@@ -268,6 +267,8 @@ row on the edits it and the default both measured; shares count tests, not time)
 
 Every miss of the default and the budget is an order-dependent test, which no setting protects; so
 are 4 of isolated recording's 6, the other 2 in one suite whose failures vary from run to run.
+Optimistic mode's 55 are the cost it is chosen for; 37 are in glide, 21 of whose 31 edits could
+not be replayed and are left out.
 [The full table](docs/reference.md#what-each-setting-buys-measured), with real commits and what
 each row leaves out.
 
