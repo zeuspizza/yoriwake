@@ -248,7 +248,8 @@ internal fun TestTaskWiring.configureSelection(
         val classpath = test.classpath
         val buildDirs = classpathFacts.buildDirs.values.toList()
         val homes = classpathFacts.dependencyHomes
-        val outputs = dependencyOutputs(project, test)
+        val walkFailure = project.objects.property(String::class.java)
+        val outputs = dependencyOutputs(project, test, walkFailure)
         DependencyRule.Context(
             git = ChangeDetection.directRunner(rootDir),
             raw = { ChangeDetection.rawGit(rootDir, it) },
@@ -260,7 +261,10 @@ internal fun TestTaskWiring.configureSelection(
             effect = {
                 val written = outputs.orNull
                 if (written == null) {
-                    DependencyRule.Effect.Unrecorded("the files the tasks the test task depends on write could not be told")
+                    DependencyRule.Effect.Unrecorded(
+                        "the files the tasks the test task depends on write could not be told" +
+                            (walkFailure.orNull?.let { " ($it)" } ?: " (the task graph never became ready)"),
+                    )
                 } else {
                     DependencyRule.effectOf(
                         untrustedAction(test, jacoco?.isEnabled == true) ?: untrustedDependency(written),

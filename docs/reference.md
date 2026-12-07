@@ -1866,7 +1866,9 @@ Otherwise every test runs, naming why:
   (`build-edit-dependency-outputs`).
 - The map records no such record, or some test JVM's file reads were not recorded
   (`build-edit-inputs-unrecorded`), as a map recorded before this release; the next capture
-  records them. With `narrowDependencies`, a map with no such record judges a bump by its text
+  records them. So does a run whose tasks the test task depends on could not be told, the console
+  naming what stopped it. A classpath entry a task writes, such as the classes Android instruments
+  for Hilt, is told by that task. With `narrowDependencies`, a map with no such record judges a bump by its text
   instead; unrecorded file reads force all the same.
 
 The wrapper, `buildSrc`, an included build's files and anything under `.mvn` stay paths coverage

@@ -136,6 +136,62 @@ class BuildEditByEffectFunctionalTest : FunctionalTestSupport() {
         assertEquals("build-edit-dependency-outputs", refusal(dir), output)
     }
 
+    /**
+     * The sample with a classpath entry Gradle cannot list before the task writing it ran, as AGP's
+     * instrumented classes are, and a file another task writes that a test reads by path.
+     */
+    private val transformedClasspath = minimalBuild.replace(
+        "tasks.test { useJUnitPlatform() }",
+        """
+        abstract class Transform : DefaultTask() {
+            @get:OutputDirectory abstract val outDir: DirectoryProperty
+            @TaskAction fun write() { outDir.get().dir("classes").asFile.mkdirs() }
+        }
+        val transform = tasks.register<Transform>("transform") { outDir.set(layout.buildDirectory.dir("transformed")) }
+        val fixture = tasks.register("fixture") {
+            val out = layout.buildDirectory.file("fixtures/value.txt")
+            outputs.file(out)
+            doLast { out.get().asFile.writeText("1") }
+        }
+        tasks.test {
+            useJUnitPlatform()
+            classpath += files(transform.flatMap { it.outDir }.map { it.dir("classes") })
+            dependsOn(fixture)
+        }
+        """.trimIndent(),
+    )
+
+    private val fixtureReader = "src/test/java/dev/sample/FixtureTest.java" to """
+        package dev.sample;
+        import java.nio.file.Files;
+        import java.nio.file.Path;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertEquals;
+        class FixtureTest { @Test void one() throws Exception { assertEquals("1", Files.readString(Path.of("build/fixtures/value.txt"))); } }
+    """.trimIndent()
+
+    @Test
+    fun `a build edit that leaves the test task as recorded runs nothing extra, a classpath entry written by a task`(@TempDir dir: File) {
+        captured(dir, transformedClasspath, fixtureReader)
+        edit(dir, "gradle/libs.versions.toml", "version = \"1.0\"", "version = \"1.1\"")
+
+        val output = selecting(dir)
+
+        assertEquals(emptySet(), ranTests(dir), output)
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+    }
+
+    @Test
+    fun `a file a task the test task depends on writes runs every test when the build changes it, a classpath entry written by a task`(@TempDir dir: File) {
+        captured(dir, transformedClasspath, fixtureReader)
+        edit(dir, "build.gradle.kts", "writeText(\"1\")", "writeText(\"2\")")
+
+        val output = failing(dir)
+
+        assertContains(output, "FixtureTest > one() FAILED")
+        assertEquals("build-edit-dependency-outputs", refusal(dir), output)
+    }
+
     @Test
     fun `a file the build writes while configuring, read by path, runs its reader when the build changes it`(@TempDir dir: File) {
         val reader = "src/test/java/dev/sample/ZuluConfigTest.java" to """
