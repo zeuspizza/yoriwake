@@ -479,11 +479,10 @@ class OtherModulesJarsAttempts : BreakAttempt() {
     }
 
     // Track: code reading. Boundary: a Java source of a module off this task's classpath stays in
-    // the change set when a compiled class holds a path to it, here the last two segments of the
-    // sibling's outside build directory; a class no test JVM loaded or read then forces. The sibling
-    // copies its class file to a name that is not a class file, and the test reads that copy, so no
-    // read is filed under the class. The test task waits for the copy, which the sibling's own
-    // build writes.
+    // the change set when the task depends on a task of that module; a changed class no test JVM
+    // loaded or read then forces. The sibling copies its class file, under its outside build
+    // directory, to a name that is not a class file, the test task depends on that copy, and the
+    // test reads it, so no read is filed under the class.
     @Test
     fun `a copy of a sibling's class under its outside build directory keeps the sibling's source change forcing`(
         @TempDir dir: File,

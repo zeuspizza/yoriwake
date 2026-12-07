@@ -1216,9 +1216,9 @@ class MavenAndSurefireAttempts : MavenBreakAttempt() {
     }
 
     // Track: code reading. Boundary: a dependsOn entry's glob is resolved against the module that
-    // declares it, a leading slash against that module's directory. A one-module build declares a
-    // root-anchored glob for its default test execution, and a test reads a file under it by a
-    // path built at run time.
+    // declares it, a leading slash against the reactor root. A one-module build, whose root is the
+    // module, declares a root-anchored glob for its default test execution, and a test reads a file
+    // under it by a path built at run time.
     @Test
     fun `a file under a root-anchored dependsOn glob runs the execution in full`(@TempDir dir: File) {
         val seedTest = source(

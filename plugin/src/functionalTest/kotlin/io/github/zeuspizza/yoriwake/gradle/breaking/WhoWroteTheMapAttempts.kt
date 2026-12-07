@@ -189,7 +189,9 @@ class WhoWroteTheMapAttempts : BreakAttempt() {
         File(dir, "build/test-results").deleteRecursively()
         File(dir, "build/trusted.tsv").writeText("")
         changeCodec(dir)
+        val map = mapDir(dir)
         runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-Pyoriwake.mode=optimistic").run()
+        check(File(map, "schema-version").isFile) { "the optimistic run cleared the map" }
         val selected = ranTests(dir)
         val targetResult = passedIn(results)
         val (notes, rows) = decisions(File(dir, ".gradle/yoriwake"), target)

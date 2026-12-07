@@ -105,16 +105,16 @@ class SourceFilesAttempts : BreakAttempt() {
     }
 
     // Track: code reading. Boundary: a changed path's classes are the ones the compiler wrote for
-    // it, not a phantom its name gives. A class moves into a file of another name, so different that
-    // git pairs no rename: the new path names no compiled class, and the class it holds must still
-    // select the test that executes it.
+    // it, not a phantom its name gives. A class held by a file named after no class moves into
+    // another such file, so different that git pairs no rename: neither path names a compiled
+    // class, and the class the new one holds must still select the test that executes it.
     @Test
     fun `a class moved into a new file git pairs with no deleted one selects the test that runs it`(@TempDir dir: File) {
         val codec = source(
-            "src/main/java/dev/sample/Codec.java",
+            "src/main/java/dev/sample/Helpers.java",
             """
             package dev.sample;
-            public class Codec { public String encode(String s) { return new StringBuilder(s).reverse().toString(); } }
+            class Codec { public String encode(String s) { return new StringBuilder(s).reverse().toString(); } }
             """,
         )
         val result = attempt(

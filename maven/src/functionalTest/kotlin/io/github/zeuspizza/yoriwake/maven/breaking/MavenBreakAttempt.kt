@@ -131,15 +131,15 @@ abstract class MavenBreakAttempt {
         }
     """.trimIndent()
 
+    /** The last selecting run's output, for an attempt that checks what the run said beside its outcome. */
+    protected var selectingOutput: String = ""
+
     /**
      * A documented limit: a file under the build directory, off the test class path, read by
      * path, is build state and never a change. The resources plugin copies Alpha's source there,
      * so a change to Alpha reaches [reader] through it, and ReaderTest, in a JVM of its own, never
      * touches Alpha.
      */
-    /** The last selecting run's output, for an attempt that checks what the run said beside its outcome. */
-    protected var selectingOutput: String = ""
-
     protected val copyingPom = minimalPom.replace(
         "\n    </plugins>\n  </build>",
         """
