@@ -980,30 +980,31 @@ Gradle decline line does, and `yoriwakeAudit<Task>` reports one of these as a bl
 runs inside Robolectric's sandbox, and selection on the JUnit Platform narrows them. A change runs
 the tests that ran it, and the tests after its first use in the same JVM, as on any JVM; no failure
 was missed. Measured on `samples/demo-robolectric` (AGP 8.13.2, Gradle 8.14, Robolectric 4.16.1,
-SDKs 34 and 36, JDK 21, vintage 5.13.4) and on three apps' unit tests (Robolectric 4.16.1, SDK 36):
+SDKs 34 and 36, JDK 21, vintage 5.13.4) and on three apps' unit tests:
 
 - **The path that narrows is the vintage engine** ([The vintage engine](#the-vintage-engine)): on
-  the sample a `NoteStore` change ran 4 of 9 tests and a `Pricing` change 3 of 9, and two of three
-  apps narrowed (bitwarden-android to 1,668-5,633 of 7,341 tests, duckduckgo-android to 186-4,525
-  of 6,349). Over those rows, 111 failures were induced where a test could have been skipped; none
-  was missed.
+  the sample a `NoteStore` change ran 4 of 9 tests and a `Pricing` change 3 of 9, and
+  duckduckgo-android's ran 186-4,525 of 6,349. On those rows 14 failures were induced in
+  Robolectric tests that could have been skipped (4 on the sample, 10 in duckduckgo-android's
+  `AndroidJUnit4` classes); none was missed. bitwarden-android narrowed too, but the failures on its
+  narrowed rows were in its JUnit Jupiter tests.
 - **JUnit 4's own runner does not narrow them.** Without `narrowPlainRunners` the task runs every test
   (`not-on-junit-platform`). With `narrowPlainRunners` a `RobolectricTestRunner` or
   `AndroidJUnit4` class runs whole (`junit4-runner`), so only plain JUnit 4 classes can be left
   out.
-- **Vintage 5.12 and older fail discovery** of a whole suite whose test sources hold a class naming
-  a framework type `android.jar` hides, such as `android.app.IActivityManager`: discovery reads
-  each class outside the sandbox, where that type does not exist. Vintage 5.13.4 skips such a
-  class and runs the suite.
+- **Vintage 5.12 and older fail discovery** of a whole suite whose test sources hold a helper class
+  (not a test) naming a framework type `android.jar` hides, such as `android.app.IActivityManager`:
+  discovery reads each class outside the sandbox, where that type does not exist. Vintage 5.13.4
+  skips such a helper and runs the suite.
 - **A native library of the app's own** that is not on [the reviewed list](#native-libraries)
   runs every later test of its JVM: anki-android loads one in every test JVM, and none of its 16
   rows narrowed. Robolectric's own native runtime (native SQLite, native and legacy graphics) is
-  reviewed and widens nothing on the sample.
+  reviewed: on the sample it widened no change to a production class.
 - **Each SDK a test runs on is its own record:** `@Config(sdk = [34, 36])` records the method once
   per SDK, both naming the classes they ran.
-- **Not checked:** another major version of Robolectric; AGP 9 on the sample (the apps use it);
-  attribution of the sample's `MainActivity`, which no mutation made fail, so it rests on the
-  records alone.
+- **Not checked:** another major version of Robolectric; AGP 9; a change that skips a per-SDK or
+  `Activity` test on the sample (their classes are first used by its first test, so every such
+  change ran all 9); attribution of the sample's `MainActivity`, which no mutation made fail.
 
 ### Windows
 
