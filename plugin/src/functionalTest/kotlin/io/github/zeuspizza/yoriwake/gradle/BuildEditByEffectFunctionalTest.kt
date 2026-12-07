@@ -405,6 +405,51 @@ class BuildEditByEffectFunctionalTest : FunctionalTestSupport() {
     private val expanded = "val value = \"1\"\ntasks.processResources { inputs.property(\"value\", value); expand(\"value\" to value) }\n"
 
     @Test
+    fun `a sibling's jar a build edit changes runs every test, a classpath entry written by a task`(@TempDir dir: File) {
+        val versionTest = "src/test/java/dev/sample/VersionTest.java" to """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class VersionTest { @Test void one() { assertEquals("1", dev.beta.Gamma.class.getPackage().getImplementationVersion()); } }
+        """.trimIndent()
+        val stamped = betaLibrary + "tasks.jar { manifest { attributes(\"Implementation-Version\" to \"1\") } }\n"
+        capturedWithSibling(
+            dir, stamped, transformedClasspath + "\ndependencies { implementation(project(\":beta\")) }\n",
+            gammaClass, versionTest, fixtureReader,
+        )
+        edit(dir, "beta/build.gradle.kts", "to \"1\"", "to \"2\"")
+
+        val output = failing(dir)
+
+        assertContains(output, "VersionTest > one() FAILED")
+        assertEquals("build-edit-dependency-outputs", refusal(dir), output)
+    }
+
+    @Test
+    fun `a build edit runs every test, naming why, when what the tasks the test task depends on write cannot be told`(@TempDir dir: File) {
+        val script = minimalBuild.replace(
+            "tasks.test { useJUnitPlatform() }",
+            """
+            // Gradle fingerprints the value by serializing it; only its text cannot be read.
+            class Opaque : java.io.Serializable { override fun toString(): String = error("no text for this value") }
+            val prepare = tasks.register("prepare") {
+                inputs.property("opaque", Opaque())
+                doLast { }
+            }
+            tasks.test { useJUnitPlatform(); dependsOn(prepare) }
+            """.trimIndent(),
+        )
+        captured(dir, script)
+        File(dir, "build.gradle.kts").appendText("\n// a comment the build ignores\n")
+
+        val output = selecting(dir)
+
+        assertEquals(all, ranTests(dir), output)
+        assertEquals("build-edit-inputs-unrecorded", refusal(dir), output)
+        assertContains(output, "could not be told (java.lang.IllegalStateException: no text for this value)")
+    }
+
+    @Test
     fun `a resource a sibling's script expands differently runs the test that reads it, and it fails`(@TempDir dir: File) {
         capturedWithSibling(
             dir, betaLibrary + expanded, usesBeta,
