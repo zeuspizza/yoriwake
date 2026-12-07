@@ -598,6 +598,8 @@ def unit_suite():
          # one, and when the bundled agent replaces Gradle's default.
          "--tests", "*ClassFileCeilingTest*", "--tests", "*JacocoVersionRecordTest*",
          "--tests", "*JacocoSwapTest*",
+         # What the test-settings record leaves out as yoriwake's own.
+         "--tests", "*TestInputsViewTest*",
          "--rerun"])
     if done.returncode == 0:
         return []
@@ -6729,6 +6731,12 @@ MUTATIONS = [
      "    private fun isPluginAgent(entry: File) = entry.name == AgentJar.RESOURCE && entry.parentFile?.name == AgentJar.DIRECTORY\n",
      "    private fun isPluginAgent(entry: File) = entry.name == AgentJar.RESOURCE\n",
      unit_suite, "a build's own jar named like the plugin's agent is a dependency, its change seen"),
+    # A build's own jar outside the root, or its own -javaagent, may be named like the plugin's
+    # agent: told by name, it was left out of the test-settings record, and its change unseen.
+    ("the test-settings record tells the plugin's agent jar by its path", TEST_TASK_WIRING,
+     "private fun yoriwakeAgentJar(jar: File) = jar.name == AgentJar.RESOURCE && jar.parentFile?.name == AgentJar.DIRECTORY\n",
+     "private fun yoriwakeAgentJar(jar: File) = jar.name == AgentJar.RESOURCE\n",
+     unit_suite, "a build's own -javaagent named like the plugin's agent is a recorded argument"),
 ]
 # THE TESTS EACH SUITE RUNS, so a change to a test selects the guards that test is what proves.
 SUITE_TESTS = {
