@@ -214,6 +214,8 @@ internal data class MetadataVerdicts(
 /**
  * Which classes of [prefixes] and [changedBytes] a metadata reader sees as the capture did, by the
  * map's metadata digests. Nothing, when the map has no digests or the artifacts cannot be read.
+ * With [springAot], no changed bytes are provably absent: Spring's AOT mode loads the generated
+ * classes a scan otherwise only reads.
  */
 internal fun metadataVerdicts(
     mapDir: File,
@@ -222,6 +224,7 @@ internal fun metadataVerdicts(
     changedBytes: Collection<String>,
     /** The name a class was recorded under, as for [establish]. */
     recordedAs: (String) -> String = { it },
+    springAot: Boolean = false,
 ): MetadataVerdicts = runCatching {
     if (prefixes.isEmpty() && changedBytes.isEmpty()) return MetadataVerdicts.NONE
     val recorded = CoverageDecoder.readMetadataDigests(mapDir) ?: return MetadataVerdicts.NONE
@@ -234,11 +237,32 @@ internal fun metadataVerdicts(
         now != null && recorded[recordedAs(name)] == now
     }.mapTo(sortedSetOf()) { it.first }
     val candidates = bytesOnly.filterTo(sortedSetOf()) { it in unchanged }
-    if (candidates.isEmpty() || artifacts.runsCodeInUnobservedJvms()) return MetadataVerdicts(unchanged, emptySet())
+    if (candidates.isEmpty() || springAot || artifacts.runsCodeInUnobservedJvms()) return MetadataVerdicts(unchanged, emptySet())
     val verdicts = absenceVerdicts({}, mapDir, candidates, artifacts)
     val provable = verdicts.filterValues { it.provable }.keys
     MetadataVerdicts(unchanged, provable - unheldAtCapture(mapDir, provable, artifacts, recordedAs).keys)
 }.getOrDefault(MetadataVerdicts.NONE)
+
+/**
+ * Whether the test JVM runs Spring in AOT mode: `spring.aot.enabled` among its [jvmArgs], or in a
+ * `spring.properties` at the root of a directory or jar of its [classpath], where Spring reads it.
+ * Anything that cannot be read counts as set.
+ */
+internal fun springAotEnabled(jvmArgs: List<String>, classpath: Collection<File>): Boolean = runCatching {
+    if (jvmArgs.any { it == "-D$SPRING_AOT" || it.startsWith("-D$SPRING_AOT=") }) return true
+    classpath.any { entry ->
+        val text = when {
+            entry.isDirectory -> File(entry, "spring.properties").takeIf { it.isFile }?.readText()
+            entry.isFile && entry.name.endsWith(".jar") -> java.util.zip.ZipFile(entry).use { zip ->
+                zip.getEntry("spring.properties")?.let { zip.getInputStream(it).reader().readText() }
+            }
+            else -> null
+        }
+        text != null && java.util.Properties().apply { load(text.reader()) }.getProperty(SPRING_AOT) != null
+    }
+}.getOrDefault(true)
+
+private const val SPRING_AOT = "spring.aot.enabled"
 
 /**
  * The change set widened by every class that inlined it, or a refusal to narrow this run at all.

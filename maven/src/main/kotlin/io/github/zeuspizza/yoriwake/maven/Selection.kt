@@ -310,6 +310,7 @@ internal class Selection(private val session: MavenSession, private val root: Fi
                 unionFilter = unionFilter,
                 stampedFiles = ignore.stampedFiles,
                 stampedConstants = stampedConstants,
+                testJvmArgs = { environment?.first?.jvmArgs.orEmpty() },
             ),
             host,
         )

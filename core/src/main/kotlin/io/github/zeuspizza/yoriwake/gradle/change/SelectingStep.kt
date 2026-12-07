@@ -116,6 +116,8 @@ internal object SelectingStep {
         val normalization: ClasspathFiles.Normalization? = null,
         /** The build's `stampedConstants`: compile-time constants stamped on every build, which no test outcome depends on. */
         val stampedConstants: List<String> = emptyList(),
+        /** The arguments the test JVM starts with, its system properties included; asked only when changed bytes could be lifted. */
+        val testJvmArgs: () -> List<String> = { emptyList() },
     )
 
     /** What [run] worked out, for an explanation of the run to report without running it again. */
@@ -270,7 +272,10 @@ internal object SelectingStep {
 
         // Which changed classes a metadata reader (a Spring scan) sees as the capture did.
         val metadata = if (widening.forces) MetadataVerdicts.NONE
-        else metadataVerdicts(mapDir, classpathFacts, changed, widening.changedBytes, scoped.change::movedFrom)
+        else metadataVerdicts(
+            mapDir, classpathFacts, changed, widening.changedBytes, scoped.change::movedFrom,
+            springAot = widening.changedBytes.isNotEmpty() && springAotEnabled(inputs.testJvmArgs(), classpathFacts.classpathFiles()),
+        )
 
         // Says the empty change set was arrived at (every path a class source off the classpath,
         // an IDE's state, one notReadByTests or pathIgnore took out, or one changed in line

@@ -89,9 +89,9 @@ class SpringScanFunctionalTest : FunctionalTestSupport() {
     private val tests = setOf("dev.sample.OwnerTest", "dev.sample.VetTest")
 
     /** Captures in isolation, then edits Owner's body; the selecting run is the caller's. */
-    private fun capturedWithOwnerChanged(dir: File, vararg extra: Pair<String, String>) {
+    private fun capturedWithOwnerChanged(dir: File, vararg extra: Pair<String, String>, script: String = springBuild) {
         build(
-            dir, "build.gradle.kts" to springBuild, owner, vet, *generated.toTypedArray(),
+            dir, "build.gradle.kts" to script, owner, vet, *generated.toTypedArray(),
             sliceTest("Owner", "assertEquals(2, bean.pets());"),
             sliceTest("Vet", "assertEquals(3, bean.visits());"),
             *extra,
@@ -123,6 +123,17 @@ class SpringScanFunctionalTest : FunctionalTestSupport() {
 
         assertEquals(setOf("dev.sample.OwnerTest"), ranTests(dir), output)
         assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+    }
+
+    @Test
+    fun `the same bytes force a full run in a test JVM that runs Spring in AOT mode`(@TempDir dir: File) {
+        // AOT mode loads the generated classes a scan otherwise only reads.
+        capturedWithOwnerChanged(dir, script = springBuild + "\ntasks.test { systemProperty(\"spring.aot.enabled\", \"true\") }\n")
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-Pweave=Generated").build().output
+
+        assertEquals(tests, ranTests(dir), output)
+        assertEquals("no-coverage-for-changed-bytes", decisionNotes(dir)["full-run-kind"], output)
     }
 
     @Test

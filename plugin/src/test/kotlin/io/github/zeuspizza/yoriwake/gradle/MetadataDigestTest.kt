@@ -68,6 +68,18 @@ class MetadataDigestTest {
     }
 
     @Test
+    fun `a member class added moves it`() {
+        assertNotEquals(digestOf(base), digestOf(base.replace("public void run()", "static class Part {}\n    public void run()")))
+    }
+
+    @Test
+    fun `a member class made static moves it`() {
+        // Spring tells an independent class, which it can instantiate on its own, by this flag.
+        val inner = base.replace("public void run()", "class Part {}\n    public void run()")
+        assertNotEquals(digestOf(inner), digestOf(inner.replace("class Part", "static class Part")))
+    }
+
+    @Test
     fun `methods moved past each other move it`() {
         // Spring registers a configuration class's bean methods in the order the file holds them.
         val swapped = """

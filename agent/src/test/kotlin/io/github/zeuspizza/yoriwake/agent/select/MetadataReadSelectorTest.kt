@@ -101,6 +101,12 @@ class MetadataReadSelectorTest {
     }
 
     @Test
+    fun `a metadata file that cannot be read dates every class by the read`() {
+        val map = map(metadata = listOf("r/b\t-\t$generated", "r/b\tsoon\t$controller"))
+        assertEquals(setOf("A1", "A2", "B1", "B2"), ran(map, change(changed = listOf(controller), unchanged = listOf(controller))))
+    }
+
+    @Test
     fun `a changed class no test recorded keeps its read's window, as before`() {
         val unrecorded = "com.acme.VetController"
         val map = map(

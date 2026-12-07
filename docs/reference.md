@@ -1612,8 +1612,9 @@ context. Recorded this way, slice tests (`@WebMvcTest`, `@DataJpaTest`) select b
   Any other reader, or code of the project's between the reader and the file (a resource, a
   `TypeFilter`, a protocol resolver), is a read like any other. So is Spring's class-file reader for
   Java 24 and later (`ClassFileMetadataReader`), not reviewed yet.
-- **AOT mode** (`spring.aot.enabled`, as a system property or in `spring.properties`) loads the
-  generated classes, so in a test JVM that sets it their changed bytes force as before.
+- **AOT mode** (`spring.aot.enabled`, as a system property of the test JVM or in a
+  `spring.properties` on its class path) loads the generated classes, so in a test JVM that sets it
+  their changed bytes force as before.
 - **A map recorded before this** dates a class by its scan read until it is recorded again.
 
 #### Isolating only the widest classes, within a budget
