@@ -109,6 +109,21 @@ public final class AgentContract {
     public static final String CHANGED_BYTES_PROPERTY = "yoriwake.change.bytes";
 
     /**
+     * Changed classes, and classes of changed bytes, whose scan-visible declarations (header,
+     * annotations, member signatures) are the capture's, by binary name, comma-separated. A metadata
+     * read of one opens no window: what the reader handed on is unchanged.
+     */
+    public static final String METADATA_UNCHANGED_PROPERTY = "yoriwake.change.metadataUnchanged";
+
+    /**
+     * Classes of changed bytes, by binary name, comma-separated, for which the daemon established
+     * every condition of absence but the class-level annotation one, waived because their
+     * scan-visible declarations are the capture's. Such a class no test recorded does not force
+     * when no capturing JVM loaded or touched it but by a metadata read.
+     */
+    public static final String METADATA_ABSENCE_PROVABLE_PROPERTY = "yoriwake.change.metadataAbsenceProvable";
+
+    /**
      * Build-produced non-class files on the classpath whose content differs from the capture's, and
      * the build files a dependency bump accepted, by their {@link #RESOURCE_TOUCH_FILE} path, comma-separated. Each selects the tests from its
      * first read on in every JVM that read it; a JVM whose reads were not recorded runs whole.
@@ -389,6 +404,21 @@ public final class AgentContract {
     public static final String NAMED_TOUCH_FILE = "named-touch.tsv";
 
     /**
+     * {@code jvm \t sequence \t class}: each {@link #FIRST_TOUCH_FILE} row whose sequence is a
+     * metadata read's ({@link #TOUCH_METADATA_READ}), with the sequence of the JVM's first other
+     * touch of the class, or {@link #NO_OTHER_TOUCH} when it had none. A class whose scan-visible
+     * declarations did not change is dated by this sequence instead. Absent in a map recorded before
+     * metadata reads were: every row of the touch files then stands.
+     */
+    public static final String METADATA_FIRST_TOUCH_FILE = "metadata-first-touch.tsv";
+
+    /** As {@link #METADATA_FIRST_TOUCH_FILE}, for the rows of {@link #NAMED_TOUCH_FILE}. */
+    public static final String METADATA_NAMED_TOUCH_FILE = "metadata-named-touch.tsv";
+
+    /** The sequence of a {@link #METADATA_FIRST_TOUCH_FILE} row whose class nothing else touched. */
+    public static final String NO_OTHER_TOUCH = "-";
+
+    /**
      * {@code jvm \t sequence \t kind \t path}: the first record sequence at or before which each
      * JVM read each non-class file beneath the root, the path relative to the root project as the
      * classpath-file digests name it. Kind {@link #RESOURCE_READ} is a read by anything but the
@@ -523,6 +553,13 @@ public final class AgentContract {
 
     /** A touch kind: a class or source file was opened; the value is its path or jar entry name. */
     public static final String TOUCH_READ = "read";
+
+    /**
+     * A touch kind: a class file was opened by a reviewed metadata reader, which hands on only what
+     * the class declares; the value as {@link #TOUCH_READ}'s. Recorded apart from a touch, in
+     * {@link #METADATA_FIRST_TOUCH_FILE} and {@link #METADATA_NAMED_TOUCH_FILE}.
+     */
+    public static final String TOUCH_METADATA_READ = "metadata-read";
 
     /**
      * A touch kind: a class was looked up by its name ({@code Class.forName}, a class loader,

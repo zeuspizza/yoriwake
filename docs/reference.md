@@ -210,7 +210,9 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   against (`bytes-unrecorded`). A test class whose bytes changed this way (it copied a constant
   that moved) runs its own tests instead, as an edited test class does, when it is a top-level
   class of this task's tests that declares a test and that no other class names, in a task that
-  starts no JVM the agent cannot see;
+  starts no JVM the agent cannot see. A class only a Spring scan read, such as a generated
+  `__TestContext` class, does not force either when the scan's view of it is unchanged; see
+  [Spring applications](#spring-applications);
 - a non-class file the build produced on the test runtime classpath that appeared or is gone
   since the capture, or changed where the map cannot say which tests read it
   (`classpath-files-changed`), or a map that records no such digests (`classpath-files-unrecorded`,
@@ -1588,6 +1590,32 @@ selecting builds run your tests exactly as they did.
   left behind, so a test that fails only because of such state is not selected on a change that
   reaches it only through that state. A shared-JVM map sometimes selects such a test, by the rule
   above. Neither protects [order-dependent tests](#what-is-not-supported).
+
+#### Spring applications
+
+A Spring test context's component scan reads the class file of every class in its packages, the
+beans its slice leaves out included, and loads only the ones it keeps. The agent records such a read
+apart from a load. It dates the class for a test only when what the scan could see of it changed:
+its header, annotations, or method signatures and their order. A change to a method's body runs the
+tests whose context loads the class, and not every test whose context only scanned it. A class that
+nothing but a scan read and no test loaded, such as a `__TestContext` class Spring's AOT processing
+writes anew on each build, forces no full run while the scan's view of it is unchanged.
+
+In a shared JVM the first context's scan still reads every class before the first test, so a
+Spring application narrows with isolated capture: each test class then builds and scans its own
+context. Recorded this way, slice tests (`@WebMvcTest`, `@DataJpaTest`) select by the beans they use.
+
+- **The reviewed reader** is spring-core's `SimpleMetadataReader`, releases 6.0.0 to 7.1.0, reading
+  through its own file, URL and class path resources from the same jar: the component scan, Spring
+  Data's repository scan and Boot's entity scan use it. Each was checked to parse with code, debug
+  information and frames skipped and to keep only runtime-visible annotations and member signatures.
+  Any other reader, or code of the project's between the reader and the file (a resource, a
+  `TypeFilter`, a protocol resolver), is a read like any other. So is Spring's class-file reader for
+  Java 24 and later (`ClassFileMetadataReader`), not reviewed yet.
+- **AOT mode** (`spring.aot.enabled`, as a system property of the test JVM or in a
+  `spring.properties` on its class path) loads the generated classes, so in a test JVM that sets it
+  their changed bytes force as before.
+- **A map recorded before this** dates a class by its scan read until it is recorded again.
 
 #### Isolating only the widest classes, within a budget
 

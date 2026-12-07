@@ -397,6 +397,8 @@ class TestTaskWiringCharacterizationTest {
             yoriwake.change.bytes=
             yoriwake.change.classes=dev.sample.Alpha
             yoriwake.change.exemptTestClasses=
+            yoriwake.change.metadataAbsenceProvable=
+            yoriwake.change.metadataUnchanged=dev.sample.Alpha
             yoriwake.change.movedFiles=
             yoriwake.change.ownTestClasses=
             yoriwake.change.paths=src/main/java/dev/sample/Alpha.java

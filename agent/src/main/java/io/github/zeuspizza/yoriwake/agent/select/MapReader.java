@@ -265,6 +265,10 @@ public final class MapReader {
         private Map<String, List<Position>> positions = Collections.emptyMap();
         private List<FirstTouch> firstTouches = Collections.emptyList();
         private List<FirstTouch> namedTouches = Collections.emptyList();
+        /** {@link AgentContract#METADATA_FIRST_TOUCH_FILE}: {@code jvm \t class} to its first other touch, null for none. */
+        private Map<String, Integer> metadataFirst = Collections.emptyMap();
+        /** As {@link #metadataFirst}, for {@link AgentContract#METADATA_NAMED_TOUCH_FILE}. */
+        private Map<String, Integer> metadataNamed = Collections.emptyMap();
         private ResourceReads resourceReads;
         private JarTouches jarTouches;
         private JarTouches missTouches;
@@ -288,6 +292,68 @@ public final class MapReader {
 
         public boolean isUsable() {
             return unusableReason == null;
+        }
+
+        /**
+         * This map with each first and named touch a metadata read dated, of a class in {@code
+         * unchanged}, dated by the class's first other touch in that JVM instead, or dropped when it
+         * had none: the metadata reader saw nothing that changed. This map itself when nothing moves.
+         */
+        public Result withoutMetadataReadsOf(java.util.Collection<String> unchanged) {
+            if (!isUsable() || unchanged.isEmpty() || (metadataFirst.isEmpty() && metadataNamed.isEmpty())) {
+                return this;
+            }
+            Set<String> names = new HashSet<>(unchanged);
+            Result copy = new Result(entries, null, null);
+            copy.instrumentationScope = instrumentationScope;
+            copy.loadedClasses = loadedClasses;
+            copy.loadedScope = loadedScope;
+            copy.effectiveScope = effectiveScope;
+            copy.positions = positions;
+            copy.firstTouches = redated(firstTouches, metadataFirst, names);
+            copy.namedTouches = redated(namedTouches, metadataNamed, names);
+            copy.resourceReads = resourceReads;
+            copy.jarTouches = jarTouches;
+            copy.missTouches = missTouches;
+            copy.debugTouches = debugTouches;
+            copy.metadataFirst = metadataFirst;
+            copy.metadataNamed = metadataNamed;
+            return copy;
+        }
+
+        /** Whether a metadata read was the first touch of {@code className} in any JVM of the map. */
+        public boolean metadataRead(String className) {
+            String suffix = '\t' + className;
+            for (String key : metadataFirst.keySet()) {
+                if (key.endsWith(suffix)) {
+                    return true;
+                }
+            }
+            for (String key : metadataNamed.keySet()) {
+                if (key.endsWith(suffix)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static List<FirstTouch> redated(List<FirstTouch> touches, Map<String, Integer> metadata, Set<String> unchanged) {
+            if (metadata.isEmpty()) {
+                return touches;
+            }
+            Touches kept = new Touches();
+            for (FirstTouch touch : touches) {
+                String key = touch.jvm() + '\t' + touch.className();
+                if (!unchanged.contains(touch.className()) || !metadata.containsKey(key)) {
+                    kept.add(touch.jvm(), touch.sequence(), touch.className());
+                    continue;
+                }
+                Integer other = metadata.get(key);
+                if (other != null) {
+                    kept.add(touch.jvm(), other, touch.className());
+                }
+            }
+            return kept;
         }
 
         public List<Entry> entries() {
@@ -531,6 +597,8 @@ public final class MapReader {
         result.positions = positions;
         result.firstTouches = firstTouches;
         result.namedTouches = namedTouches;
+        result.metadataFirst = readMetadataTouches(new File(mapDir, AgentContract.METADATA_FIRST_TOUCH_FILE));
+        result.metadataNamed = readMetadataTouches(new File(mapDir, AgentContract.METADATA_NAMED_TOUCH_FILE));
         result.resourceReads = readResourceReads(new File(mapDir, AgentContract.RESOURCE_TOUCH_FILE));
         result.jarTouches = readJarTouches(new File(mapDir, AgentContract.JAR_TOUCH_FILE));
         result.missTouches = readJarTouches(new File(mapDir, AgentContract.MISS_TOUCH_FILE));
@@ -540,6 +608,38 @@ public final class MapReader {
         result.loadedScope = loadedScope;
         result.effectiveScope = readEffectiveScope(mapDir);
         return result;
+    }
+
+    /**
+     * {@link AgentContract#METADATA_FIRST_TOUCH_FILE} or its named counterpart, as {@code jvm \t
+     * class} to the first other touch's sequence, null for none. Empty when the file is missing or
+     * malformed: every touch then stands as recorded.
+     */
+    private static Map<String, Integer> readMetadataTouches(File file) {
+        if (!file.isFile()) {
+            return Collections.emptyMap();
+        }
+        Map<String, Integer> rows = new HashMap<>();
+        try (BufferedReader reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.isEmpty()) {
+                    continue;
+                }
+                String[] parts = Tsv.split(line);
+                if (parts.length != 3) {
+                    return Collections.emptyMap();
+                }
+                Integer other = AgentContract.NO_OTHER_TOUCH.equals(parts[1]) ? null : parseSequence(parts[1]);
+                if (other == null && !AgentContract.NO_OTHER_TOUCH.equals(parts[1])) {
+                    return Collections.emptyMap();
+                }
+                rows.put(parts[0] + '\t' + parts[2], other);
+            }
+        } catch (IOException e) {
+            return Collections.emptyMap();
+        }
+        return rows;
     }
 
     /**

@@ -115,6 +115,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
             ZipContent.holdsAZip(new File(""));
             ReviewedLibraries.reviewed("", System.mapLibraryName("yoriwake"));
             ReviewedChildren.reviewed(ReviewedChildren.caller(), null);
+            ReviewedReaders.metadataRead();
             guard(new Object[] {"", Boolean.FALSE});
             // JDK classes the agent's ASM cannot read take no hooks; said here, under its own name.
             unsupported = ClassFileSupport.testJvmUnsupported(

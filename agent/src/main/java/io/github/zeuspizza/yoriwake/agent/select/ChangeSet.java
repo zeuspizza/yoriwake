@@ -27,6 +27,8 @@ public final class ChangeSet {
     private final Collection<String> changedJars;
     private final Collection<String> missDirectories;
     private final Collection<String> linesOnly;
+    private final Collection<String> metadataUnchanged;
+    private final Collection<String> metadataAbsenceProvable;
 
     private ChangeSet(
             Collection<String> changedClasses,
@@ -43,7 +45,9 @@ public final class ChangeSet {
             String baseFlag,
             Collection<String> changedJars,
             Collection<String> missDirectories,
-            Collection<String> linesOnly) {
+            Collection<String> linesOnly,
+            Collection<String> metadataUnchanged,
+            Collection<String> metadataAbsenceProvable) {
         this.changedClasses = changedClasses;
         this.unmappablePaths = unmappablePaths;
         this.accountedFor = accountedFor;
@@ -59,6 +63,8 @@ public final class ChangeSet {
         this.changedJars = changedJars;
         this.missDirectories = missDirectories;
         this.linesOnly = linesOnly;
+        this.metadataUnchanged = metadataUnchanged;
+        this.metadataAbsenceProvable = metadataAbsenceProvable;
     }
 
     /**
@@ -69,7 +75,8 @@ public final class ChangeSet {
         return new ChangeSet(changedClasses, unmappablePaths, false, Collections.<String>emptySet(),
                 Collections.<String>emptySet(), Collections.<String>emptySet(), Collections.<String>emptySet(),
                 Collections.<String>emptySet(), Collections.<String>emptySet(), null, null, null,
-                Collections.<String>emptySet(), Collections.<String>emptySet(), Collections.<String>emptySet());
+                Collections.<String>emptySet(), Collections.<String>emptySet(), Collections.<String>emptySet(),
+                Collections.<String>emptySet(), Collections.<String>emptySet());
     }
 
     /**
@@ -79,13 +86,13 @@ public final class ChangeSet {
      */
     public ChangeSet withAccountedFor(boolean accountedFor) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable);
     }
 
     /** Prefixes for which the daemon's AbsenceEvidence holds; see {@code Selector.untested}. */
     public ChangeSet withAbsenceProvable(Collection<String> absenceProvable) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable);
     }
 
     /**
@@ -95,7 +102,7 @@ public final class ChangeSet {
      */
     public ChangeSet withOwnTestClasses(Collection<String> ownTestClasses) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable);
     }
 
     /**
@@ -105,7 +112,7 @@ public final class ChangeSet {
      */
     public ChangeSet withExemptTestClasses(Collection<String> exemptTestClasses) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable);
     }
 
     /**
@@ -116,7 +123,7 @@ public final class ChangeSet {
      */
     public ChangeSet withChangedBytes(Collection<String> changedBytes) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable);
     }
 
     /**
@@ -126,7 +133,7 @@ public final class ChangeSet {
      */
     public ChangeSet withMovedFiles(Collection<String> movedFiles) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable);
     }
 
     /**
@@ -135,7 +142,7 @@ public final class ChangeSet {
      */
     public ChangeSet withIgnoredPaths(Collection<String> ignoredPaths) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable);
     }
 
     /**
@@ -144,7 +151,7 @@ public final class ChangeSet {
      */
     public ChangeSet withDaemonRefusal(String daemonRefusal) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable);
     }
 
     public Collection<String> changedClasses() {
@@ -193,7 +200,7 @@ public final class ChangeSet {
      */
     public ChangeSet withTestJvmUnsupported(String testJvmUnsupported) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable);
     }
 
     public String testJvmUnsupported() {
@@ -206,7 +213,7 @@ public final class ChangeSet {
      */
     public ChangeSet withBaseFlag(String baseFlag) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable);
     }
 
     public String baseFlag() {
@@ -220,7 +227,7 @@ public final class ChangeSet {
      */
     public ChangeSet withChangedJars(Collection<String> changedJars, Collection<String> missDirectories) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable);
     }
 
     public Collection<String> changedJars() {
@@ -239,10 +246,29 @@ public final class ChangeSet {
      */
     public ChangeSet withLinesOnly(Collection<String> linesOnly) {
         return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
-                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly);
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable);
     }
 
     public Collection<String> linesOnly() {
         return linesOnly;
+    }
+
+    /**
+     * Changed classes, and classes of changed bytes, whose scan-visible declarations are the
+     * capture's, by binary name; and of the changed bytes, those whose absence the daemon could
+     * prove but for the class-level annotation. A metadata read of the first opens no window, and
+     * one of the second no test recorded does not force when nothing but a metadata read touched it.
+     */
+    public ChangeSet withMetadata(Collection<String> metadataUnchanged, Collection<String> metadataAbsenceProvable) {
+        return new ChangeSet(changedClasses, unmappablePaths, accountedFor, absenceProvable,
+                ownTestClasses, exemptTestClasses, changedBytes, movedFiles, ignoredPaths, daemonRefusal, testJvmUnsupported, baseFlag, changedJars, missDirectories, linesOnly, metadataUnchanged, metadataAbsenceProvable);
+    }
+
+    public Collection<String> metadataUnchanged() {
+        return metadataUnchanged;
+    }
+
+    public Collection<String> metadataAbsenceProvable() {
+        return metadataAbsenceProvable;
     }
 }

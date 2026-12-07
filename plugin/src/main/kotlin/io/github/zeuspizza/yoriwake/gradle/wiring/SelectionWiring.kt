@@ -298,6 +298,7 @@ internal fun TestTaskWiring.configureSelection(
                 stampedConstants = stampedConstants,
                 // The task's own inputs, read only when a default entry left a path out.
                 taskInputs = { extraTaskInputs(rootDir, test.inputs.files.files, test.classpath.files + test.testClassesDirs.files) },
+                testJvmArgs = { environmentView(test).jvmArgs },
             ),
             GradleSelectingHost(
                 test, jacoco, mapDir, rootDir, classpathFacts.buildDirs.values, classpathFacts.dependencyHomes,

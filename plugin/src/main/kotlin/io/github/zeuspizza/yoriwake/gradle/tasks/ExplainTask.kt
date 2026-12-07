@@ -517,6 +517,7 @@ internal abstract class ExplainTask : DefaultTask() {
                     dependencies = dependencyContext,
                     narrowLineOnlyChanges = narrowLineOnlyChanges.get(),
                     taskInputs = { extraTaskInputs(rootDir, testInputs?.files.orEmpty(), testOwned?.files.orEmpty()) },
+                    testJvmArgs = { environmentView.orNull?.jvmArgs.orEmpty() },
                     stamp = age.stamp,
                     moved = driftOnly.toSet(),
                     unionFilter = unionFilter.orNull,

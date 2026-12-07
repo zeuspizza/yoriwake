@@ -44,6 +44,8 @@ public final class FilterRule {
             AgentContract.OWN_TEST_CLASSES_PROPERTY,
             AgentContract.EXEMPT_TEST_CLASSES_PROPERTY,
             AgentContract.CHANGED_BYTES_PROPERTY,
+            AgentContract.METADATA_UNCHANGED_PROPERTY,
+            AgentContract.METADATA_ABSENCE_PROVABLE_PROPERTY,
             AgentContract.MOVED_FILES_PROPERTY,
             AgentContract.CHANGED_JARS_PROPERTY,
             AgentContract.MISS_DIRECTORIES_PROPERTY,
@@ -71,6 +73,8 @@ public final class FilterRule {
                     AgentContract.OWN_TEST_CLASSES_PROPERTY,
                     AgentContract.EXEMPT_TEST_CLASSES_PROPERTY,
                     AgentContract.CHANGED_BYTES_PROPERTY,
+                    AgentContract.METADATA_UNCHANGED_PROPERTY,
+                    AgentContract.METADATA_ABSENCE_PROVABLE_PROPERTY,
                     AgentContract.MOVED_FILES_PROPERTY,
                     AgentContract.CHANGED_JARS_PROPERTY,
                     AgentContract.MISS_DIRECTORIES_PROPERTY,
@@ -164,6 +168,8 @@ public final class FilterRule {
                 .withOwnTestClasses(splitProperty(property, AgentContract.OWN_TEST_CLASSES_PROPERTY))
                 .withExemptTestClasses(splitProperty(property, AgentContract.EXEMPT_TEST_CLASSES_PROPERTY))
                 .withChangedBytes(splitProperty(property, AgentContract.CHANGED_BYTES_PROPERTY))
+                .withMetadata(splitProperty(property, AgentContract.METADATA_UNCHANGED_PROPERTY),
+                        splitProperty(property, AgentContract.METADATA_ABSENCE_PROVABLE_PROPERTY))
                 .withMovedFiles(movedFiles(property))
                 .withChangedJars(escapedList(property, AgentContract.CHANGED_JARS_PROPERTY),
                         escapedList(property, AgentContract.MISS_DIRECTORIES_PROPERTY))

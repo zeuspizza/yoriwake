@@ -1240,6 +1240,52 @@ class CoverageDecoderTest {
         assertNull(touched["org.elsewhere.OutOfScope"])
     }
 
+    @Test
+    fun `a metadata read dates the class and is kept apart with the class's first other touch`(@TempDir dir: File) {
+        records(dir, "1", a, b)
+        touches(
+            dir, "1",
+            "1\t${AgentContract.TOUCH_METADATA_READ}\t/work/build/classes/java/main/com/acme/Scanned.class",
+            "1\t${AgentContract.TOUCH_METADATA_READ}\t/work/build/classes/java/main/com/acme/Loaded.class",
+            "1\t${AgentContract.TOUCH_METADATA_READ}\t/work/build/classes/java/main/com/acme/Point.class",
+            "1\t${AgentContract.TOUCH_LOADED}\tcom.acme.Point",
+            "2\t${AgentContract.TOUCH_LOADED}\tcom.acme.Loaded",
+            "2\t${AgentContract.TOUCH_METADATA_READ}\torg/elsewhere/OutOfScope.class",
+            AgentContract.TOUCHES_COMPLETE,
+        )
+
+        CoverageDecoder.decode(dir, listOf("com.acme"))
+
+        val touched = firstTouches(dir)
+        assertEquals(1, touched["com.acme.Scanned"])
+        assertEquals(1, touched["com.acme.Loaded"])
+        assertNull(touched["org.elsewhere.OutOfScope"])
+        val metadata = File(dir, AgentContract.METADATA_FIRST_TOUCH_FILE).readLines().filter(String::isNotBlank)
+            .map { Tsv.split(it) }.associate { it[2] to it[1] }
+        // Point's load is as early as the read, so the read dates nothing on its own.
+        assertEquals(mapOf("com.acme.Scanned" to AgentContract.NO_OTHER_TOUCH, "com.acme.Loaded" to "2"), metadata)
+    }
+
+    @Test
+    fun `a metadata read once the tests started is a named touch kept apart, unless another touch came first`(@TempDir dir: File) {
+        records(dir, "1", a, b)
+        touches(
+            dir, "1",
+            "1\t${AgentContract.TOUCH_PLAN_STARTED}\t",
+            "2\t${AgentContract.TOUCH_METADATA_READ}\t/work/build/classes/java/main/com/acme/Scanned.class",
+            "2\t${AgentContract.TOUCH_DEFINED}\tcom.acme.Point",
+            "3\t${AgentContract.TOUCH_METADATA_READ}\t/work/build/classes/java/main/com/acme/Point.class",
+            AgentContract.TOUCHES_COMPLETE,
+        )
+
+        CoverageDecoder.decode(dir, listOf("com.acme"))
+
+        assertEquals(2, namedTouches(dir)["com.acme.Scanned"])
+        val metadata = File(dir, AgentContract.METADATA_NAMED_TOUCH_FILE).readLines().filter(String::isNotBlank)
+            .map { Tsv.split(it) }.associate { it[2] to it[1] }
+        assertEquals(mapOf("com.acme.Scanned" to AgentContract.NO_OTHER_TOUCH), metadata)
+    }
+
     private fun resourceRows(dir: File): List<List<String>> =
         File(dir, AgentContract.RESOURCE_TOUCH_FILE).readLines().filter(String::isNotBlank)
             .map { line -> Tsv.split(line).drop(1) }

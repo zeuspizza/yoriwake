@@ -49,7 +49,16 @@ dependencies {
     // The real RunNotifier to rewrite, and ASM's verifier to check the rewrite.
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.ow2.asm:asm-util:9.10.1")
+    // A reviewed metadata reader, read through for real.
+    testImplementation("org.springframework:spring-core:6.2.19")
 }
+
+// A release of the metadata reader outside the review, loaded on its own by the tests.
+val unreviewedSpring: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+dependencies { unreviewedSpring("org.springframework:spring-core:5.3.39") }
 
 
 // The jar doubles as a -javaagent so it can obtain Instrumentation.
@@ -219,6 +228,11 @@ tasks.test {
             "-Dyoriwake.script.premainAgent=" + premainAgent.get().asFile.absolutePath,
             "-Dyoriwake.script.premainRecords=" + records.get().asFile.absolutePath,
         )
+    }
+    val unreviewed: FileCollection = unreviewedSpring
+    inputs.files(unreviewed).withPropertyName("unreviewedSpring")
+    jvmArgumentProviders += CommandLineArgumentProvider {
+        listOf("-Dyoriwake.test.unreviewedSpring=" + unreviewed.asPath)
     }
     // AgentContractTest checks this page, so an edit to it alone must rerun the tests.
     inputs.file(rootProject.file("docs/contract.md"))
