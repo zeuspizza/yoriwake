@@ -352,4 +352,48 @@ class CodeGenerationAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
+
+    // Track: code reading. Boundary: a changed `.groovy` file maps to the classes it compiles to,
+    // but only under a Groovy source directory (`src/<set>/groovy/`); anywhere else it names no
+    // class. A generator's template written in Groovy syntax under `src/main/templates/` is no
+    // Groovy source: no compiler reads it, a build task turns it into a Java class the tests run.
+    @Test
+    fun `a generator's Groovy template outside a Groovy source directory forces the run when it changes`(
+        @TempDir dir: File,
+    ) {
+        val template = source("src/main/templates/Values.groovy", "limit = 10")
+        val valuesTest = source(
+            "src/test/java/dev/sample/A2ValuesTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A2ValuesTest { @Test void limit() { assertEquals(10, Values.limit()); } }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A2ValuesTest", Aim.Forced("unmappable-paths"),
+            listOf(other, first, alpha, template, valuesTest, alphaNameTest, classOrderByName),
+            buildScript = withTask(
+                """
+                val generateValues by tasks.registering {
+                    val template = layout.projectDirectory.file("src/main/templates/Values.groovy")
+                    val out = layout.buildDirectory.dir("generated/values")
+                    inputs.file(template)
+                    outputs.dir(out)
+                    doLast {
+                        val limit = template.asFile.readText().substringAfter("=").trim()
+                        val file = out.get().file("dev/sample/Values.java").asFile
+                        file.parentFile.mkdirs()
+                        file.writeText("package dev.sample;\npublic class Values { public static int limit() { return " + limit + "; } }")
+                    }
+                }
+                sourceSets.main { java.srcDir(generateValues) }
+                tasks.test { useJUnitPlatform() }
+                """,
+            ),
+        ) { File(it, template.first).writeText("limit = 11") }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
 }

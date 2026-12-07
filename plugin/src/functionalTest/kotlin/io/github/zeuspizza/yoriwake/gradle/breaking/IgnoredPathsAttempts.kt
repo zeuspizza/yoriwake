@@ -820,4 +820,223 @@ class IgnoredPathsAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
+
+    /** A1PropertiesTest: passes while [key] of the classpath resource [resource] is [expected]. */
+    private fun propertiesReader(resource: String, key: String, expected: String) = source(
+        "src/test/java/dev/sample/A1PropertiesTest.java",
+        """
+        package dev.sample;
+        import java.io.InputStream;
+        import java.util.Properties;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertEquals;
+        class A1PropertiesTest {
+            @Test void reads() throws Exception {
+                Properties properties = new Properties();
+                try (InputStream in = getClass().getResourceAsStream("/$resource")) { properties.load(in); }
+                assertEquals("$expected", properties.getProperty("$key"));
+            }
+        }
+        """,
+    )
+
+    // Track: code reading. Boundary: a classpath directory from outside the build is now a
+    // dependency row read by its files' content, not one digest of the directory entry. Under `**`
+    // the changed path inside the checkout leaves the change set, so only that row can see that a
+    // file in the directory changed.
+    @Test
+    fun `a file in a classpath directory outside the build that changed runs every test under a double star`(
+        @TempDir dir: File,
+        @TempDir outside: File,
+    ) {
+        val conf = File(outside, "conf").apply { mkdirs() }
+        File(conf, "conf.properties").writeText("mode=a\n")
+        val result = attempt(
+            dir, "dev.sample.A1PropertiesTest", Aim.Forced("dependencies-changed"),
+            listOf(other, first, propertiesReader("conf.properties", "mode", "a"), "NOTES.md" to "v1", classOrderByName),
+            buildScript = ignoring("**", extra = "dependencies { testRuntimeOnly(files(\"${conf.invariantSeparatorsPath}\")) }"),
+        ) {
+            File(conf, "conf.properties").writeText("mode=b\n")
+            File(it, "NOTES.md").writeText("v2")
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: a declared file copied onto the classpath is left out because
+    // the classpath comparison stands in for it, and that comparison now shares its 200,000-file
+    // budget with classpath directories from outside the build. A directory of 100 files and a zip
+    // of 199,950 class files a build jar names are each under it, together over it.
+    @Test
+    fun `a declared file copied onto a classpath whose outside directory spends the digest budget runs every test as unrecorded`(
+        @TempDir dir: File,
+        @TempDir outside: File,
+    ) {
+        val conf = File(outside, "conf").apply { mkdirs() }
+        for (i in 0 until 100) File(conf, "f$i.txt").writeText("$i\n")
+        val build = "import java.util.zip.ZipEntry\nimport java.util.zip.ZipOutputStream\n" + ignoring(
+            "*.md",
+            extra = """
+                tasks.processTestResources { from("NOTES.md") }
+                val manyZip = tasks.register("manyZip") {
+                    val out = layout.buildDirectory.file("pointer/many.zip")
+                    outputs.file(out)
+                    doLast {
+                        val zip = out.get().asFile
+                        zip.parentFile.mkdirs()
+                        ZipOutputStream(zip.outputStream().buffered()).use { stream ->
+                            for (i in 0 until 199_950) {
+                                stream.putNextEntry(ZipEntry("many/C" + i + ".class"))
+                                stream.write('x'.code)
+                                stream.closeEntry()
+                            }
+                        }
+                    }
+                }
+                val pointerJar = tasks.register<Jar>("pointerJar") {
+                    dependsOn(manyZip)
+                    archiveFileName.set("pointer.jar")
+                    destinationDirectory.set(layout.buildDirectory.dir("pointer"))
+                    manifest { attributes("Class-Path" to "many.zip") }
+                }
+                dependencies {
+                    testRuntimeOnly(files(pointerJar))
+                    testRuntimeOnly(files("${conf.invariantSeparatorsPath}"))
+                }
+            """.trimIndent(),
+        )
+        val result = attempt(
+            dir, "dev.sample.A1ResourceTest", Aim.Forced("classpath-files-unrecorded"),
+            listOf(other, first, resourceReader("NOTES.md", "v1"), "NOTES.md" to "v1", classOrderByName),
+            buildScript = build,
+        ) { File(it, "NOTES.md").writeText("v2") }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: a default-matched file left out of the change set reaches a
+    // test only through what the build derives from it; a copy renamed onto the classpath is a
+    // generated classpath file, compared by content and handed to the read records, whatever its
+    // name says of where it came from.
+    @Test
+    fun `a docs file the build copies onto the classpath under another name runs the test that reads it`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1PropertiesTest", Aim.Row("shares-jvm-moved-classpath-file"),
+            listOf(other, first, propertiesReader("release.properties", "v", "1.0"), "docs/release.md" to "v=1.0\n", classOrderByName),
+            buildScript = minimalBuild + "\n" + """
+                tasks.processTestResources { from("docs/release.md") { rename { "release.properties" } } }
+            """.trimIndent(),
+        ) { File(it, "docs/release.md").writeText("v=1.1\n") }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: a default entry leaves a path out only when the map recorded
+    // every test JVM's reads; then a test that read the path runs. Each test class here runs in a
+    // JVM of its own, so the word must hold for every one of them, and the reader's JVM is the
+    // only one whose window opens.
+    @Test
+    fun `a test that read a docs file in a JVM of its own runs when the file changes`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1ReaderTest", Aim.Row("shares-jvm-ignored-path"),
+            listOf(other, first, reader("docs/limits.md", "max=3"), "docs/limits.md" to "max=3", classOrderByName),
+            buildScript = minimalBuild.replace("tasks.test { useJUnitPlatform() }", "tasks.test {\n    useJUnitPlatform()\n    forkEvery = 1\n}"),
+        ) { File(it, "docs/limits.md").writeText("max=4") }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: the environment the map is compared on is every argument the
+    // test JVM starts with, argument providers included, not only the task's system properties.
+    // The build hands a default-matched file's content to the tests through an argument provider.
+    @Test
+    fun `a docs file an argument provider passes as a system property runs every test`(@TempDir dir: File) {
+        val property = source(
+            "src/test/java/dev/sample/A1PropertyTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A1PropertyTest { @Test void reads() { assertEquals("v1", System.getProperty("release")); } }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A1PropertyTest", Aim.Forced("environment-changed"),
+            listOf(other, first, property, "docs/release.md" to "v1", classOrderByName),
+            buildScript = minimalBuild + "\n" + """
+                tasks.test {
+                    val doc = layout.projectDirectory.file("docs/release.md")
+                    jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Drelease=" + doc.asFile.readText().trim()) })
+                }
+            """.trimIndent(),
+        ) { File(it, "docs/release.md").writeText("v2") }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: a test task input of its own keeps every default-matched path;
+    // an input counts unless it lies inside a classpath entry or the test classes. A declared input
+    // directory, `build/resources`, holds the classpath's resource directories and, beside them,
+    // a copy a task makes of a docs file; the copy is no classpath entry's, so it counts.
+    @Test
+    fun `a docs file copied beside the classpath resource directories into a declared input runs every test`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1ReaderTest", Aim.Forced("unmappable-paths"),
+            listOf(other, first, reader("build/resources/docs/guide.md", "v1"), "docs/guide.md" to "v1", classOrderByName),
+            buildScript = minimalBuild + "\n" + """
+                val docsCopy = tasks.register<Copy>("docsCopy") {
+                    from("docs/guide.md")
+                    into(layout.buildDirectory.dir("resources/docs"))
+                }
+                tasks.test {
+                    dependsOn(docsCopy, tasks.processResources, tasks.processTestResources)
+                    inputs.dir(layout.buildDirectory.dir("resources"))
+                }
+            """.trimIndent(),
+        ) { File(it, "docs/guide.md").writeText("v2") }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+        assertKept(dir, "docs/", "task-input")
+    }
+
+    // Track: code reading. Boundary: a change inside another build below the root, which this build
+    // neither includes nor builds, is left out by default unless a test may run that build: a class
+    // names its directory, or the test task hands it over, at or below it or by a directory above it.
+    // The test task hands over only the directory that holds the other build, in an environment
+    // value, and the test finds the build's file by walking it, naming neither directory.
+    @Test
+    fun `another build found under a directory the test task hands over in an environment value stays a change`(@TempDir dir: File) {
+        val walker = source(
+            "src/test/java/dev/sample/A1SamplesTest.java",
+            """
+            package dev.sample;
+            import java.nio.file.Files;
+            import java.nio.file.Path;
+            import java.nio.file.Paths;
+            import java.util.stream.Stream;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A1SamplesTest {
+                @Test void version() throws Exception {
+                    try (Stream<Path> files = Files.walk(Paths.get(System.getenv("FIXTURE_HOME")))) {
+                        Path version = files.filter(p -> p.getFileName().toString().equals("version.txt")).findFirst().orElseThrow();
+                        assertEquals("1", Files.readString(version).trim());
+                    }
+                }
+            }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A1SamplesTest", Aim.Forced("unmappable-paths"),
+            listOf(
+                other, first, walker, classOrderByName,
+                "samples/forge/settings.gradle.kts" to "rootProject.name = \"forge\"\n",
+                "samples/forge/version.txt" to "1",
+            ),
+            buildScript = minimalBuild + "\ntasks.test { environment(\"FIXTURE_HOME\", file(\"samples\").absolutePath) }\n",
+        ) { File(it, "samples/forge/version.txt").writeText("2") }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+        assertKept(dir, "nested-build", "handed-to-tests")
+    }
 }

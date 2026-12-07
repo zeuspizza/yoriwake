@@ -236,4 +236,131 @@ class RunModesAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
+
+    // Track: code reading. Boundary: the large-change count leaves out what the default ignore
+    // entries match (README and Markdown files, `docs/`, `.github/`) unless a protection keeps the
+    // path, and a path under a `src` directory is kept. Here README files are added beside the test
+    // resources, which count, and Markdown files under `docs/`, which do not.
+    @Test
+    fun `README files under a source directory count toward the large-change threshold though a default entry matches them`(@TempDir dir: File) {
+        val build = minimalBuild + "\nyoriwake { largeChangeThreshold = 3 }\n"
+        val result = attempt(dir, "dev.sample.A9CodecTest", Aim.Forced("large-change"), sample, buildScript = build) { dir ->
+            changeCodec(dir)
+            (1..3).forEach { File(dir, "src/test/resources/README-$it.txt").writeText("$it\n") }
+            (1..5).forEach { File(dir, "docs/$it.md").apply { parentFile.mkdirs() }.writeText("$it\n") }
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: a capture stamp is read only as 7 to 40 hex digits, and a map
+    // without a usable one has an unknown age; in optimistic mode that run runs everything and
+    // captures nothing. Here the repository uses SHA-256 object names, so every commit id the
+    // capture can stamp is 64 hex digits.
+    @Test
+    fun `a map captured in a SHA-256 repository runs everything in optimistic mode as a map of unknown age`(@TempDir dir: File) {
+        val result = optimisticAttempt(
+            dir, "dev.sample.A9CodecTest", Aim.Forced("stamp-absent"), sample, init = listOf("--object-format=sha256"),
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: a working tree git cannot list is no change set, in optimistic
+    // mode as in the safe one, and the listing stops at a name that decodes to U+FFFD. Here such a
+    // name is committed with the base and edited after the capture, so it is a changed tracked path.
+    @Test
+    fun `a tracked file whose name cannot be listed leaves no change set in optimistic mode`(@TempDir dir: File) {
+        val odd = "fixtures/�.txt"
+        val result = optimisticAttempt(dir, "dev.sample.A9CodecTest", Aim.Forced("no-change-set"), sample + (odd to "x\n")) {
+            changeCodec(it)
+            File(it, odd).writeText("y\n")
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: optimistic mode drops only the shared-JVM windows, and a test
+    // the map never saw still runs. Here an interface's default test method is renamed, so the
+    // unchanged class implementing it holds a test whose id the map does not know.
+    @Test
+    fun `a test renamed in the interface its class implements runs in optimistic mode as one the map never saw`(@TempDir dir: File) {
+        val contract = source(
+            "src/test/java/dev/sample/ReversingContract.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            interface ReversingContract {
+                @Test
+                default void reverses() { assertEquals("cba", new Codec().encode("abc")); }
+            }
+            """,
+        )
+        val target = source(
+            "src/test/java/dev/sample/A1ContractTest.java",
+            "package dev.sample;\nclass A1ContractTest implements ReversingContract {}",
+        )
+        val result = optimisticAttempt(
+            dir, "dev.sample.A1ContractTest", Aim.Row("not-in-map"), listOf(codec, other, first, contract, target),
+            buildScript = minimalBuild.replace("tasks.test { useJUnitPlatform() }", "tasks.test { useJUnitPlatform(); forkEvery = 1 }"),
+        ) {
+            val file = File(it, contract.first)
+            file.writeText(
+                file.readText().replace(
+                    "default void reverses() { assertEquals(\"cba\", new Codec().encode(\"abc\")); }",
+                    "default void reversesBack() { assertEquals(\"abc!\", new Codec().encode(\"cba\")); }",
+                ),
+            )
+        }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    /**
+     * As [attempt], with the selecting run in optimistic mode, which only the command line may ask
+     * for, and the repository created with [init].
+     */
+    private fun optimisticAttempt(
+        dir: File,
+        target: String,
+        aim: Aim,
+        sources: List<Pair<String, String>>,
+        buildScript: String = minimalBuild,
+        init: List<String> = emptyList(),
+        change: (File) -> Unit,
+    ): Result {
+        build(dir, "build.gradle.kts" to buildScript, *sources.toTypedArray())
+        ignoreBuildOutputs(dir)
+        git(dir, "init", "-q", *init.toTypedArray())
+        commit(dir, "base")
+        val results = File(dir, "build/test-results/test/TEST-$target.xml")
+        runner(dir, "test").build()
+        val captured = ranTests(dir)
+        check(passedIn(results) == true) { "$target did not pass when the map was recorded; ran $captured" }
+        check(Regex("<testcase ").findAll(results.readText()).count() == 1) { "$target must hold one test method" }
+
+        File(dir, "build/test-results").deleteRecursively()
+        change(dir)
+        runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-Pyoriwake.mode=optimistic").run()
+        val selected = ranTests(dir)
+        val targetResult = passedIn(results)
+        val (notes, rows) = decisions(File(dir, ".gradle/yoriwake"), target)
+
+        File(dir, "build/test-results").deleteRecursively()
+        runner(dir, "test", "--rerun", "-Pyoriwake.disabled").run()
+        val failsUnderFullRun = passedIn(results) == false
+
+        return classify(
+            Observed(
+                targetFailsUnderFullRun = failsUnderFullRun,
+                targetRan = targetResult != null,
+                targetFailed = targetResult == false,
+                leftOut = captured - selected,
+                forcedKinds = forcedKinds(notes),
+                targetRows = rows,
+            ),
+            aim,
+        )
+    }
 }

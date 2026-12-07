@@ -382,4 +382,154 @@ class OtherModulesJarsAttempts : BreakAttempt() {
             outside.deleteRecursively()
         }
     }
+
+    // Track: code reading. Boundary: moved build output is handed to the read records only when a
+    // file changed in place; one that appeared in, or went from, a sibling's jar is not, since no
+    // read of it was recorded, so the run forces. The sibling packs a flag file into its jar only
+    // when the tree is dirty.
+    @Test
+    fun `a file that appears in a sibling jar when the tree is dirty forces the run`(@TempDir dir: File) {
+        val lib = source(
+            "lib/build.gradle.kts",
+            """
+            plugins { `java-library` }
+            val flag = tasks.register("flag") {
+                val out = layout.buildDirectory.dir("gen/flag")
+                val root = rootDir
+                outputs.dir(out)
+                outputs.upToDateWhen { false }
+                doLast {
+                    val dir = out.get().asFile
+                    dir.deleteRecursively()
+                    dir.mkdirs()
+                    val git = ProcessBuilder("git", "status", "--porcelain").directory(root).redirectErrorStream(true).start()
+                    val dirty = git.inputStream.bufferedReader().readText().isNotBlank()
+                    git.waitFor()
+                    if (dirty) dir.resolve("dirty.flag").writeText("dirty\n")
+                }
+            }
+            tasks.jar { from(flag) }
+            """,
+        )
+        val libClass = source("lib/src/main/java/dev/lib/Lib.java", "package dev.lib;\npublic class Lib {}")
+        val flagTest = source(
+            "src/test/java/dev/sample/A1FlagTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertNull;
+            class A1FlagTest { @Test void clean() { assertNull(getClass().getResource("/dirty.flag")); } }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A1FlagTest", Aim.Forced("classpath-files-changed"),
+            listOf(settings("lib"), lib, libClass, codec, other, first, flagTest, codecTest, classOrderByName),
+            buildScript = rootBuild(dependencies = "testImplementation(project(\":lib\"))"),
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: a Java source of a module off this task's classpath stays in
+    // the change set when a compiled class holds a path to it; for a module whose build directory
+    // lies outside its own directory, the last two or more segments of that directory are such a
+    // path. The sibling builds into `build/modules/beta-out`, and the test holds exactly
+    // `modules/beta-out/...`, joined to `build` at run time, and reads the class file there, which
+    // dates the class. Nothing hands the test a path into the sibling or depends on a task of it:
+    // `test` from the root runs the sibling's tasks by name.
+    @Test
+    fun `a test that reads a class file under the last two segments of a sibling's outside build directory is held by the read`(
+        @TempDir dir: File,
+    ) {
+        val beta = source(
+            "beta/build.gradle.kts",
+            "plugins { java }\nlayout.buildDirectory.set(file(\"../build/modules/beta-out\"))",
+        )
+        val thing = source(
+            "beta/src/main/java/dev/beta/Thing.java",
+            "package dev.beta;\npublic class Thing { public String v() { return \"v1\"; } }",
+        )
+        val outputTest = source(
+            "src/test/java/dev/sample/A1BuildOutputTest.java",
+            """
+            package dev.sample;
+            import java.nio.charset.StandardCharsets;
+            import java.nio.file.Files;
+            import java.nio.file.Paths;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertTrue;
+            class A1BuildOutputTest {
+                @Test void compiledFromTheFirstVersion() throws Exception {
+                    byte[] bytes = Files.readAllBytes(Paths.get("build").resolve("modules/beta-out/classes/java/main/dev/beta/Thing.class"));
+                    assertTrue(new String(bytes, StandardCharsets.ISO_8859_1).contains("v1"));
+                }
+            }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A1BuildOutputTest", Aim.Row("shares-jvm-changed-class"),
+            listOf(settings("beta"), beta, thing, codec, other, first, outputTest, codecTest, classOrderByName),
+            buildScript = rootBuild(),
+        ) {
+            changeCodec(it)
+            File(it, thing.first).writeText(File(it, thing.first).readText().replace("v1", "v2"))
+        }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: a Java source of a module off this task's classpath stays in
+    // the change set when the task depends on a task of that module; a changed class no test JVM
+    // loaded or read then forces. The sibling copies its class file, under its outside build
+    // directory, to a name that is not a class file, the test task depends on that copy, and the
+    // test reads it, so no read is filed under the class.
+    @Test
+    fun `a copy of a sibling's class under its outside build directory keeps the sibling's source change forcing`(
+        @TempDir dir: File,
+    ) {
+        val beta = source(
+            "beta/build.gradle.kts",
+            """
+            plugins { java }
+            layout.buildDirectory.set(file("../build/modules/beta-out"))
+            val copyThing = tasks.register<Copy>("copyThing") {
+                from(tasks.compileJava.flatMap { it.destinationDirectory.file("dev/beta/Thing.class") })
+                rename { "Thing.bin" }
+                into(layout.buildDirectory.dir("copies"))
+            }
+            tasks.named("classes") { finalizedBy(copyThing) }
+            """,
+        )
+        val thing = source(
+            "beta/src/main/java/dev/beta/Thing.java",
+            "package dev.beta;\npublic class Thing { public String v() { return \"v1\"; } }",
+        )
+        val outputTest = source(
+            "src/test/java/dev/sample/A1BuildOutputTest.java",
+            """
+            package dev.sample;
+            import java.nio.charset.StandardCharsets;
+            import java.nio.file.Files;
+            import java.nio.file.Paths;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertTrue;
+            class A1BuildOutputTest {
+                @Test void compiledFromTheFirstVersion() throws Exception {
+                    byte[] bytes = Files.readAllBytes(Paths.get("build").resolve("modules/beta-out/copies/Thing.bin"));
+                    assertTrue(new String(bytes, StandardCharsets.ISO_8859_1).contains("v1"));
+                }
+            }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A1BuildOutputTest", Aim.Forced("no-coverage-for-changed"),
+            listOf(settings("beta"), beta, thing, codec, other, first, outputTest, codecTest, classOrderByName),
+            buildScript = rootBuild(extra = "dependsOn(\":beta:copyThing\")"),
+        ) {
+            changeCodec(it)
+            File(it, thing.first).writeText(File(it, thing.first).readText().replace("v1", "v2"))
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
 }

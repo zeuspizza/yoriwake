@@ -131,6 +131,9 @@ abstract class MavenBreakAttempt {
         }
     """.trimIndent()
 
+    /** The last selecting run's output, for an attempt that checks what the run said beside its outcome. */
+    protected var selectingOutput: String = ""
+
     /**
      * A documented limit: a file under the build directory, off the test class path, read by
      * path, is build state and never a change. The resources plugin copies Alpha's source there,
@@ -225,6 +228,7 @@ abstract class MavenBreakAttempt {
         }
 
         val output = FunctionalMaven.run(maven, project, *select.toTypedArray(), KEEP_GOING).output
+        selectingOutput = output
         val selected = ranTests(project)
         val targetResult = passed(project, target)
         val (notes, rows) = decisions(File(project, ".yoriwake/yoriwake"), target)

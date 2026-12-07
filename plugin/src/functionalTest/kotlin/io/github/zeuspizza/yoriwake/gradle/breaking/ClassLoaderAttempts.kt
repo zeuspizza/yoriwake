@@ -262,4 +262,64 @@ class ClassLoaderAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
+
+    // Track: code reading. Boundary: the absence rule lets a changed class go untested when no
+    // record covers it, no capturing JVM touched it, and the loaded-class union lacks it. A hidden
+    // class is listed in the union as `Codec/0x...`, which matches no name the change set holds,
+    // and JaCoCo never sees it, so only the definition hook's touch keeps a class whose sole copy
+    // to run was a hidden one out of that proof; that touch dates the class for the test that
+    // defined it. The bytes come from a file no class path holds, scrambled, so no read resource
+    // names the class either.
+    @Test
+    fun `a changed class only a hidden copy of it ran is held by the definition`(@TempDir dir: File) {
+        val build = minimalBuild.replace(
+            "tasks.test { useJUnitPlatform() }",
+            """
+            val scrambleCodec = tasks.register("scrambleCodec") {
+                dependsOn(tasks.compileJava)
+                val from = layout.buildDirectory.file("classes/java/main/dev/sample/Codec.class")
+                val into = layout.buildDirectory.file("scrambled/codec.bin")
+                inputs.file(from)
+                outputs.file(into)
+                doLast {
+                    val bytes = from.get().asFile.readBytes()
+                    into.get().asFile.writeBytes(ByteArray(bytes.size) { (bytes[it].toInt() xor 0x5A).toByte() })
+                }
+            }
+            tasks.test {
+                useJUnitPlatform()
+                dependsOn(scrambleCodec)
+                systemProperty("codec.scrambled", layout.buildDirectory.file("scrambled/codec.bin").get().asFile.absolutePath)
+            }
+            """.trimIndent(),
+        )
+        val target = source(
+            "src/test/java/dev/sample/A1HiddenCopyTest.java",
+            """
+            package dev.sample;
+            import java.lang.invoke.MethodHandles;
+            import java.nio.file.Files;
+            import java.nio.file.Paths;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A1HiddenCopyTest {
+                @Test void hiddenCopyReverses() throws Exception {
+                    byte[] bytes = Files.readAllBytes(Paths.get(System.getProperty("codec.scrambled")));
+                    for (int i = 0; i < bytes.length; i++) bytes[i] = (byte) (bytes[i] ^ 0x5A);
+                    Class<?> hidden = MethodHandles.lookup().defineHiddenClass(bytes, true).lookupClass();
+                    Object encoded = hidden.getMethod("encode", String.class)
+                        .invoke(hidden.getConstructor().newInstance(), "abc");
+                    assertEquals("cba", encoded);
+                }
+            }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A1HiddenCopyTest", Aim.Row("shares-jvm-changed-class"),
+            listOf(codec, other, first, target, classOrderByName),
+            buildScript = build,
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
 }

@@ -263,4 +263,130 @@ class CompileTimeConstantsAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
+
+
+    /** A constant holder some test executes, so the map knows it by coverage. */
+    private val limits = source(
+        "src/main/java/dev/sample/Limits.java",
+        """
+        package dev.sample;
+        public class Limits {
+            public static final int MAX = 10;
+            public int max() { return MAX; }
+        }
+        """,
+    )
+    private val limitsTest = testClass("A2LimitsTest", "@Test void max() { assertTrue(new Limits().max() > 0); }")
+
+    private fun raiseMax(dir: File) = File(dir, limits.first).writeText(limits.second.replace("MAX = 10", "MAX = 11"))
+
+    /** [forkingBuild] with JaCoCo told to leave [classes] alone, so no test records them. */
+    private fun uninstrumented(vararg classes: String) = forkingBuild.replace(
+        "forkEvery = 1 }",
+        "forkEvery = 1\n    configure<JacocoTaskExtension> { excludes = listOf(" +
+            classes.joinToString { "\"$it\"" } + ") }\n}",
+    )
+
+    // Track: code reading. Boundary: a recorded constant whose value moved forces only when the
+    // compiled classes could not be compared with the map's. Here they cannot: one unrelated class
+    // whose code ASM rejects leaves the capture without its class-digest table, while the constant
+    // table, read without the code, is written. The holder's constant is recorded and has moved.
+    @Test
+    fun `a moved constant forces when an unreadable class left the map without class digests`(@TempDir dir: File) {
+        val broken = source("src/main/java/dev/sample/Broken.java", "package dev.sample;\npublic class Broken { public int seven() { return 7; } }")
+        // `bipush 7; ireturn` becomes `bipush 7; 0xff`, an opcode ASM refuses. Nothing loads Broken.
+        val breakingBuild = minimalBuild + "\n" + """
+            tasks.compileJava {
+                val out = destinationDirectory
+                doLast {
+                    val file = out.get().file("dev/sample/Broken.class").asFile
+                    val bytes = file.readBytes()
+                    for (i in 0 until bytes.size - 2) {
+                        if (bytes[i] == 0x10.toByte() && bytes[i + 1] == 0x07.toByte() && bytes[i + 2] == 0xAC.toByte()) {
+                            bytes[i + 2] = 0xFF.toByte()
+                        }
+                    }
+                    file.writeBytes(bytes)
+                }
+            }
+        """.trimIndent()
+        val baked = testClass("A1BakedTest", "@Test void max() { assertEquals(10, Limits.MAX); }")
+        val result = attempt(
+            dir, "dev.sample.A1BakedTest", Aim.Forced("constant-changed"),
+            listOf(limits, baked, limitsTest, broken, third, thirdTest, classOrderByName),
+            buildScript = breakingBuild,
+        ) { raiseMax(it) }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: once the compiled classes were compared, a recorded constant
+    // whose value moved no longer forces at the holder, and the holder is judged as any changed
+    // class. A holder no test executes is one the map has no coverage of, and a class that declares
+    // a constant can never be proved untested, so it must force rather than select only the copies.
+    @Test
+    fun `a moved constant whose holder no test executes forces as a class the map has no coverage of`(@TempDir dir: File) {
+        val codes = source(
+            "src/main/java/dev/sample/Codes.java",
+            """
+            package dev.sample;
+            public class Codes {
+                public static final int LIMIT = 10;
+                public int limit() { return LIMIT; }
+            }
+            """,
+        )
+        val baked = testClass("A1BakedTest", "@Test void limit() { assertEquals(10, Codes.LIMIT); }")
+        val result = attempt(
+            dir, "dev.sample.A1BakedTest", Aim.Forced("no-coverage-for-changed"),
+            listOf(codes, baked, third, firstTest, thirdTest),
+            buildScript = forkingBuild,
+        ) { File(it, codes.first).writeText(codes.second.replace("LIMIT = 10", "LIMIT = 11")) }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: a test class whose bytes moved with a copied constant and that
+    // no test recorded stands for itself only when it is a top-level class. A static nested test
+    // class runs under its own id, yet is passed over by name, so its moved bytes, which no test
+    // recorded, must force.
+    @Test
+    fun `a nested test class no test recorded that copied a moved constant forces`(@TempDir dir: File) {
+        val outer = source(
+            "src/test/java/dev/sample/A1Outer.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A1Outer {
+                static class Checks { @Test void max() { assertEquals(10, Limits.MAX); } }
+            }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A1Outer\$Checks", Aim.Forced("no-coverage-for-changed-bytes"),
+            listOf(limits, outer, limitsTest, third, firstTest, thirdTest),
+            buildScript = uninstrumented("dev.sample.A1Outer*"),
+        ) { raiseMax(it) }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: the own-class rule takes a test class whose bytes moved with no
+    // source change only when no test recorded it: one JaCoCo instruments is recorded by its own test
+    // and selected through that record. This one JaCoCo is told to skip, so only its standing for
+    // itself, as a top-level class of the test output that declares a test and that nothing names,
+    // can run it.
+    @Test
+    fun `a test class no test recorded that copied a moved constant runs its own test`(@TempDir dir: File) {
+        // Executes Third too: a test whose record covers nothing is not known to pass, and runs anyway.
+        val baked = testClass("A1BakedTest", "@Test void max() { assertEquals(10, Limits.MAX); assertEquals(3, new Third().three()); }")
+        val result = attempt(
+            dir, "dev.sample.A1BakedTest", Aim.Row("own-class-changed"),
+            listOf(limits, baked, limitsTest, third, firstTest, thirdTest),
+            buildScript = uninstrumented("dev.sample.A1BakedTest"),
+        ) { raiseMax(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
 }

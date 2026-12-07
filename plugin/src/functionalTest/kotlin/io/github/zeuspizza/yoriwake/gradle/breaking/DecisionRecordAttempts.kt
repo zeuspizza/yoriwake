@@ -132,6 +132,52 @@ class DecisionRecordAttempts : BreakAttempt() {
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
 
+    // Track: code reading. Boundary: the same windows, opened by a read of the changed class's file
+    // rather than a load: the class file is read as a resource, its bytes are kept, and nothing of
+    // the class executes or is loaded. The later test that depends on what was kept, and never
+    // names the class, must carry the window's rule.
+    @Test
+    fun `a test after a read of the changed class's file carries the JVM-wide rule`(@TempDir dir: File) {
+        val holder = source(
+            "src/test/java/dev/sample/Kept.java",
+            "package dev.sample;\nclass Kept { static boolean appends; }",
+        )
+        val reader = source(
+            "src/test/java/dev/sample/A1ReaderTest.java",
+            """
+            package dev.sample;
+            import java.io.InputStream;
+            import java.nio.charset.StandardCharsets;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertTrue;
+            class A1ReaderTest {
+                @Test void reads() throws Exception {
+                    try (InputStream in = getClass().getClassLoader().getResourceAsStream("dev/sample/Codec.class")) {
+                        byte[] bytes = in.readAllBytes();
+                        assertTrue(bytes.length > 0);
+                        Kept.appends = new String(bytes, StandardCharsets.ISO_8859_1).contains("append");
+                    }
+                }
+            }
+            """,
+        )
+        val target = source(
+            "src/test/java/dev/sample/A2TargetTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertFalse;
+            class A2TargetTest { @Test void plain() { assertFalse(Kept.appends); } }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A2TargetTest", Aim.Row("shares-jvm-changed-class"),
+            listOf(codec, other, unrelated("A0UnrelatedTest"), holder, reader, target, codecTest, classOrderByName),
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
     // Track: fixtures. Row: DR6.
     @Test
     fun `a test whose descriptor throws while selection reads it runs as selection failed`(@TempDir dir: File) {

@@ -555,4 +555,46 @@ class BuildTimeInputsAttempts : DeclinedAttempt() {
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
+
+    // Track: code reading. Boundary: a file under `src/` of a module this task neither loads nor
+    // reaches now leaves the change set, unless a script the tested module reads names the module:
+    // its build script, one above it, the root or the settings. The root build script finds the
+    // sibling's version file by its extension under the sibling's directory and hands the content
+    // to the tests in an environment value, which is no path into the module.
+    @Test
+    fun `a sibling's file the build script finds by its extension under the sibling's directory forces the run`(
+        @TempDir dir: File,
+    ) {
+        val reader = source(
+            "src/test/java/dev/sample/A1VersionTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A1VersionTest { @Test void version() { assertEquals("1.0", System.getenv("APP_VERSION")); } }
+            """,
+        )
+        val build = minimalBuild.replace(
+            "tasks.test { useJUnitPlatform() }",
+            """
+            tasks.test {
+                useJUnitPlatform()
+                val found = fileTree("beta/src/main/resources").matching { include("*.version") }.files.single()
+                environment("APP_VERSION", found.readText().trim())
+            }
+            """.trimIndent(),
+        )
+        val result = attempt(
+            dir, "dev.sample.A1VersionTest", Aim.Forced("unmappable-paths"),
+            listOf(
+                "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"beta\")\n",
+                "beta/build.gradle.kts" to "",
+                "beta/src/main/resources/app.version" to "1.0\n",
+                other, first, reader, alpha, alphaTest, classOrderByName,
+            ),
+            buildScript = build,
+        ) { File(it, "beta/src/main/resources/app.version").writeText("1.1\n") }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
 }

@@ -193,4 +193,89 @@ class TestClassEditsAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
+
+    // Track: code reading. Boundary: a test class whose bytes moved with no source change runs its
+    // own known tests when no test recorded it, it is top-level in the test output, declares a test
+    // and nothing else names it. Here a fixture in the test sources changes a constant, the test
+    // class that copied it is recompiled unedited, and JaCoCo is told to skip that class.
+    @Test
+    fun `an unedited test class that copied a changed test-fixture constant runs its own test`(@TempDir dir: File) {
+        val expected = source(
+            "src/test/java/dev/sample/Expected.java",
+            "package dev.sample;\nclass Expected { static final int SUM = 2; int sum() { return SUM; } }",
+        )
+        val target = source(
+            "src/test/java/dev/sample/A1SumTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A1SumTest { @Test void sums() { assertEquals(Expected.SUM, new Other().one() + 1); } }
+            """,
+        )
+        val fixtureTest = source(
+            "src/test/java/dev/sample/A2FixtureTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A2FixtureTest { @Test void sum() { assertEquals(Expected.SUM, new Expected().sum()); } }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A1SumTest", Aim.Row("own-class-changed"),
+            listOf(other, first, expected, target, fixtureTest, classOrderByName),
+            buildScript = forkPerClass.replace(
+                "forkEvery = 1 }",
+                "forkEvery = 1\n    configure<JacocoTaskExtension> { excludes = listOf(\"dev.sample.A1SumTest\") }\n}",
+            ),
+        ) { File(it, expected.first).writeText(expected.second.replace("SUM = 2", "SUM = 3")) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: an exempt test class (one that declares a test and that nothing
+    // else names) is dated only by what reaches it after discovery: a lookup, a read, a definition
+    // or an execution. The lookups are a fixed list of hooked methods; this one is the rarest of
+    // them, `MethodHandles.Lookup.findClass`, with a name built at run time, from a test that runs
+    // before the edited class's own first test and reads its annotation without initialising it.
+    // The annotation is the JDK's: one of the project's own is read at discovery through a proxy
+    // defined in the project's package, project code that dates every class discovery touched. In
+    // one JVM the reader was also selected by its class-level record, so each class runs in a JVM
+    // of its own, where only the lookup brings the edited class in.
+    @Test
+    fun `a test that finds an edited test class through a method-handle lookup is held by that lookup`(@TempDir dir: File) {
+        val reader = source(
+            "src/test/java/dev/sample/A1ReaderTest.java",
+            """
+            package dev.sample;
+            import java.lang.invoke.MethodHandles;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A1ReaderTest {
+                @Test void levelIsThree() throws Exception {
+                    String suffix = "EditedTest";
+                    Class<?> edited = MethodHandles.lookup().findClass("dev.sample.A2" + suffix);
+                    assertEquals("1", edited.getAnnotation(Deprecated.class).since());
+                }
+            }
+            """,
+        )
+        val edited = source(
+            "src/test/java/dev/sample/A2EditedTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            @Deprecated(since = "1")
+            class A2EditedTest { @Test void runs() { assertEquals(1, new Other().one()); } }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A1ReaderTest", Aim.Row("shares-jvm-changed-class"),
+            listOf(other, first, reader, edited, classOrderByName), buildScript = forkPerClass,
+        ) { File(it, edited.first).writeText(edited.second.replace("since = \"1\"", "since = \"2\"")) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
 }
