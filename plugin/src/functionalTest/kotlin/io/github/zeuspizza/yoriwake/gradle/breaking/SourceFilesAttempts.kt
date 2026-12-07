@@ -107,9 +107,9 @@ class SourceFilesAttempts : BreakAttempt() {
     // Track: code reading. Boundary: a changed path's classes are the ones the compiler wrote for
     // it, not a phantom its name gives. A class held by a file named after no class moves into
     // another such file, so different that git pairs no rename: neither path names a compiled
-    // class, and the class the new one holds must still select the test that executes it.
+    // class, and the class the new one holds must not be let through as untested.
     @Test
-    fun `a class moved into a new file git pairs with no deleted one selects the test that runs it`(@TempDir dir: File) {
+    fun `a class moved into a new file git pairs with no deleted one forces`(@TempDir dir: File) {
         val codec = source(
             "src/main/java/dev/sample/Helpers.java",
             """
@@ -118,7 +118,7 @@ class SourceFilesAttempts : BreakAttempt() {
             """,
         )
         val result = attempt(
-            dir, "dev.sample.A1CodecTest", Aim.Row("reaches-change"),
+            dir, "dev.sample.A1CodecTest", Aim.Forced("no-coverage-for-changed"),
             listOf(other, codec, first, javaTest("A1CodecTest", "assertEquals(\"cba\", new Codec().encode(\"abc\"));"), classOrderByName),
         ) {
             File(it, codec.first).delete()
@@ -138,7 +138,7 @@ class SourceFilesAttempts : BreakAttempt() {
             git(it, "add", "-A")
         }
 
-        assertOutcome(Outcome.HELD_BY_RULE, result)
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
 
     private val kotlinOther = source("src/main/kotlin/dev/sample/Other.kt", "package dev.sample\n\nclass Other { fun one() = 1 }")

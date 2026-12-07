@@ -267,10 +267,11 @@ class ClassLoaderAttempts : BreakAttempt() {
     // record covers it, no capturing JVM touched it, and the loaded-class union lacks it. A hidden
     // class is listed in the union as `Codec/0x...`, which matches no name the change set holds,
     // and JaCoCo never sees it, so only the definition hook's touch keeps a class whose sole copy
-    // to run was a hidden one out of that proof. The bytes come from a file no class path holds,
-    // scrambled, so no read resource names the class either.
+    // to run was a hidden one out of that proof; that touch dates the class for the test that
+    // defined it. The bytes come from a file no class path holds, scrambled, so no read resource
+    // names the class either.
     @Test
-    fun `a changed class only a hidden copy of it ran keeps forcing`(@TempDir dir: File) {
+    fun `a changed class only a hidden copy of it ran is held by the definition`(@TempDir dir: File) {
         val build = minimalBuild.replace(
             "tasks.test { useJUnitPlatform() }",
             """
@@ -314,11 +315,11 @@ class ClassLoaderAttempts : BreakAttempt() {
             """,
         )
         val result = attempt(
-            dir, "dev.sample.A1HiddenCopyTest", Aim.Forced("no-coverage-for-changed"),
+            dir, "dev.sample.A1HiddenCopyTest", Aim.Row("shares-jvm-changed-class"),
             listOf(codec, other, first, target, classOrderByName),
             buildScript = build,
         ) { changeCodec(it) }
 
-        assertOutcome(Outcome.HELD_BY_FORCE, result)
+        assertOutcome(Outcome.HELD_BY_RULE, result)
     }
 }
