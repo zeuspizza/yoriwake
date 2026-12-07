@@ -115,6 +115,47 @@ class StampedConstantsTest {
     }
 
     @Test
+    fun `a declared value folded into a string is masked there, and nothing else is`(@TempDir root: File) {
+        val classes = File(root, "build/classes")
+        val folded = "Folded" to """
+            public class Folded {
+                public String literal() { return "v " + BuildConfig.NAME; }
+                public String recipe(int n) { return "v " + n + " (" + BuildConfig.NAME + ")"; }
+            }
+        """.trimIndent()
+        fun digests(name: String, declared: List<String>, vararg extra: Pair<String, String>): String? {
+            javac(classes, buildConfig(1, name = name), folded, *extra)
+            val fields = assertNotNull(artifacts(root, classes).constantFields())
+            return Recordability.maskedDigest(File(classes, "Folded.class").readBytes(), Recordability.ConstantMask(fields, declared)).value
+        }
+        val declared = listOf("BuildConfig#NAME")
+        // Both the folded `ldc` and the concatenation recipe carry the value.
+        assertEquals(digests("abc123", declared), digests("def456", declared))
+        // Undeclared, a folded value is not masked.
+        assertNotEquals(digests("abc123", emptyList()), digests("def456", emptyList()))
+        // Another difference in the same strings still counts.
+        val edited = "Folded" to folded.second.replace("\"v \" + n", "\"w \" + n")
+        javac(classes, buildConfig(1, name = "def456"), edited)
+        val fields = assertNotNull(artifacts(root, classes).constantFields())
+        val editedDigest = Recordability.maskedDigest(File(classes, "Folded.class").readBytes(), Recordability.ConstantMask(fields, declared)).value
+        assertNotEquals(digests("abc123", declared), editedDigest)
+
+        // Pieces and fields alternate, the longer of two nested values first; an undeclared value stays in its piece.
+        val mask = Recordability.ConstantMask(
+            mapOf(
+                "A" to listOf(Recordability.ConstantField("SHORT", "Ljava/lang/String;", "ab")),
+                "B" to listOf(Recordability.ConstantField("LONG", "Ljava/lang/String;", "abcd")),
+                "C" to listOf(Recordability.ConstantField("OTHER", "Ljava/lang/String;", "zz")),
+                "D" to listOf(Recordability.ConstantField("EMPTY", "Ljava/lang/String;", "")),
+            ),
+            listOf("A#SHORT", "B#LONG", "D#EMPTY"),
+        )
+        assertEquals(listOf("x ", "B#LONG", " ", "A#SHORT", " zz"), mask.foldedIn("x abcd ab zz"))
+        assertEquals(listOf("", "A#SHORT", ""), mask.foldedIn("ab"))
+        assertNull(mask.foldedIn("zz only"))
+    }
+
+    @Test
     fun `a stamped constant is named, and a class whose only change is a declared value is left out`(@TempDir root: File) {
         val classes = File(root, "build/classes")
         javac(classes, buildConfig(1), app(), coded)

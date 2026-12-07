@@ -82,6 +82,50 @@ class StampedConstantsFunctionalTest : FunctionalTestSupport() {
         assertContains(output, "dev.sample.Stamp#TIME")
     }
 
+    @Test
+    fun `a declared constant folded into a longer string runs no test that executed its copies`(@TempDir dir: File) {
+        // Kotlin puts the value into a string concatenation's recipe, or into one literal when the
+        // whole template is constant; javac folds `"v " + TIME` into one literal.
+        val label = "src/main/kotlin/dev/sample/Label.kt" to """
+            package dev.sample
+            class Label {
+                fun of(n: Int) = "v ${'$'}n (${'$'}{Stamp.TIME})"
+                fun plain() = "v (${'$'}{Stamp.TIME})"
+            }
+        """.trimIndent()
+        val javaLabel = "src/main/java/dev/sample/JavaLabel.java" to """
+            package dev.sample;
+            public class JavaLabel { public String of() { return "v " + Stamp.TIME; } }
+        """.trimIndent()
+        val labelTest = "src/test/java/dev/sample/AaLabelTest.java" to """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertTrue;
+            class AaLabelTest {
+                @Test void labels() {
+                    assertTrue(new Label().of(1).startsWith("v 1 (time-"));
+                    assertTrue(new Label().plain().startsWith("v (time-"));
+                    assertTrue(new JavaLabel().of().startsWith("v time-"));
+                }
+            }
+        """.trimIndent()
+        val declared = "yoriwake { stampedConstants.add(\"dev.sample.Stamp#TIME\") }"
+        build(dir, "build.gradle.kts" to kotlinBuild + "\n" + stampBuild + "\n" + declared, label, javaLabel, labelTest, secondClass, secondTest, classOrderByName)
+        committed(dir)
+        // The Kotlin plugin's session directory, ignored as a real project ignores it.
+        File(dir, ".gitignore").appendText(System.lineSeparator() + ".kotlin/")
+        commit(dir, "ignore the Kotlin session directory")
+        runner(dir, "test", "-Ptime=1").build()
+        changeBeta(dir)
+
+        val output = select(dir)
+
+        assertFalse("dev.sample.AaLabelTest" in ranTests(dir), output)
+        assertTrue("dev.sample.BetaTest" in ranTests(dir), output)
+        assertContains(output, "stampedConstants left out 3 changed class(es)")
+        assertContains(output, "dev.sample.Label")
+    }
+
     /** As [stampBuild], with an undeclared `Stamp.MAX` from the `max` property beside `TIME`. */
     private val stampAndMaxBuild = """
         val generateStamp by tasks.registering {

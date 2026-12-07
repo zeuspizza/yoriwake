@@ -75,7 +75,7 @@ internal object StampedConstants {
         if (movedFields.isEmpty() && declaredMoved.isEmpty()) return null
 
         val all = artifacts.constantFields()
-        val mask = all?.let(Recordability::ConstantMask)
+        val mask = all?.let { Recordability.ConstantMask(it, rule.declared) }
         val newValues = movedFields.flatMap { (holder, fields) ->
             fieldsNow[holder].orEmpty().filter { it.name in fields }.map { it.value }
         }.toSet()

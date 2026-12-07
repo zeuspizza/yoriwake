@@ -34,7 +34,14 @@ test_classes_task = "compilePlayDebugUnitTestJavaWithJavac"
 # Bounds every Kotlin compile daemon the build starts; see the memory note below. Its unit tests
 # run in parallel inside each JVM, which a recording run declines unless it records them one at a
 # time: `recordSequentially` does, so the capture leaves a map.
-flags = ["-Pkotlin.daemon.jvmargs=-Xmx2g", "-Pyoriwake.recordSequentially"]
+#
+# `BuildConfig.GIT_COMMIT_HASH` moves on every commit and is folded into a string in
+# `DebugInfoService`, which every test's Application runs, so out of the box every such commit runs
+# every test. Declared in `stampedConstants`, as the reference recommends a team do; these rows are
+# a configured figure, not the out-of-box one 0.9.0 measured.
+flags = ["-Pkotlin.daemon.jvmargs=-Xmx2g", "-Pyoriwake.recordSequentially",
+         "-I", "{yoriwake}/bench/stamped-constants.init.gradle",
+         "-Dyoriwake.harness.stampedConstants=com.ichi2.anki.BuildConfig#GIT_COMMIT_HASH"]
 sources = ["AnkiDroid/src/main/java"]
 
 # MEMORY, for the 16 GB CI runner, which was shut down mid-recording in every full run on it,

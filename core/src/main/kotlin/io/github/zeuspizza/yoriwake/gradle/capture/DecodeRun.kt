@@ -80,8 +80,8 @@ internal class DecodeRun(
     private val notWholeTask: String = "",
     /** The digest of the build-script filter the run ran under; null when it ran unfiltered. */
     private val unionFilter: String? = null,
-    /** Whether the build declares `stampedConstants`, which a capture then records masked digests for. */
-    private val stampedConstants: Boolean = false,
+    /** The build's `stampedConstants`; a capture records masked digests while it declares any. */
+    private val stampedConstants: List<String> = emptyList(),
     /** What the host captures, and so the likely cause, when a capture run recorded no coverage. */
     private val noCoverageCause: String = NO_COVERAGE_CAUSE,
 ) {
@@ -423,8 +423,8 @@ internal class DecodeRun(
                     (artifacts?.classDigests(Recordability::unorderedDigest) as? DigestScan.Found)?.digests
                 }.getOrNull(),
                 // What each class digests to with the values of constants left out, for stampedConstants.
-                maskedDigests = if (!stampedConstants || constantFields == null) null else runCatching {
-                    val mask = Recordability.ConstantMask(constantFields)
+                maskedDigests = if (stampedConstants.isEmpty() || constantFields == null) null else runCatching {
+                    val mask = Recordability.ConstantMask(constantFields, stampedConstants)
                     (artifacts?.classDigests { Recordability.maskedDigest(it, mask) } as? DigestScan.Found)?.digests
                 }.getOrNull(),
                 // What the test JVM saw on its classpath, walked before it started; null records none,

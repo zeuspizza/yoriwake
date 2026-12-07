@@ -33,7 +33,8 @@ import org.objectweb.asm.tree.TableSwitchInsnNode
  * handler or local variable range refers to. An attribute ASM does not know refuses the class.
  *
  * With [mask], the masked class digest (`Recordability.maskedDigest`): every field's
- * `ConstantValue`, and each `ldc` of a value [mask] names, feed a placeholder instead of the value.
+ * `ConstantValue`, and each `ldc` of a value [mask] names, feed a placeholder instead of the value;
+ * a String constant a declared value was folded into feeds its pieces, the value named by its field.
  *
  * With [unordered], the unordered class digest (`Recordability.unorderedDigest`): the class digest's
  * content, each method digested alone with its own label numbering, and every synthetic method no
@@ -373,7 +374,7 @@ internal class DigestVisitor(
             descriptor: String?,
             bootstrapMethodHandle: Handle?,
             vararg bootstrapMethodArguments: Any?,
-        ) = feed("indy", name, descriptor, bootstrapMethodHandle, *bootstrapMethodArguments)
+        ) = feed("indy", name, descriptor, bootstrapMethodHandle, *bootstrapMethodArguments.map(::unfolded).toTypedArray())
 
         override fun visitJumpInsn(opcode: Int, label: Label?) = feed("jump", opcode, id(label))
 
@@ -384,7 +385,7 @@ internal class DigestVisitor(
             feed("label", id(label))
         }
 
-        override fun visitLdcInsn(value: Any?) = feed("ldc", mask?.fieldOf(value)?.let(::Masked) ?: value)
+        override fun visitLdcInsn(value: Any?) = feed("ldc", mask?.fieldOf(value)?.let(::Masked) ?: unfolded(value))
 
         override fun visitIincInsn(varIndex: Int, increment: Int) = feed("iinc", varIndex, increment)
 
@@ -464,6 +465,18 @@ internal class DigestVisitor(
 
     /** What a masked value feeds: no literal renders as this type's name. */
     private data class Masked(val field: String)
+
+    /**
+     * What a String constant holding a declared value feeds: its literal pieces and the fields
+     * folded between them, each length-prefixed, so no two cuttings render alike.
+     */
+    private class Folded(val parts: List<String>) {
+        override fun toString() = parts.joinToString("") { "${it.length}:$it" }
+    }
+
+    /** [value], or its [Folded] form when [mask] finds a declared value folded into it. */
+    private fun unfolded(value: Any?): Any? =
+        (value as? String)?.let { mask?.foldedIn(it) }?.let(::Folded) ?: value
 
     /** Thrown by the line digest at an attribute ASM cannot show it. */
     class UnknownAttribute(type: String?) : RuntimeException("it carries an attribute ASM does not know: $type")

@@ -1,0 +1,17 @@
+/*
+ * Harness only: declares `yoriwake.harness.stampedConstants` (comma-separated `<class>#<field>`)
+ * as the build's `stampedConstants`, as a team that adopts yoriwake would in its build script.
+ *
+ * Passed in a project's `flags`, so the results file records the declaration. A build without the
+ * plugin (the baseline arm) has no extension to declare into and is left alone.
+ */
+def declared = System.getProperty('yoriwake.harness.stampedConstants')?.split(',')?.findAll { it }
+if (declared) {
+    allprojects { project ->
+        project.plugins.all { plugin ->
+            if (plugin.class.name.startsWith('io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin')) {
+                project.extensions.getByName('yoriwake').stampedConstants.addAll(declared)
+            }
+        }
+    }
+}
