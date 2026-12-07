@@ -5,9 +5,9 @@
 <h1 align="center">yoriwake</h1>
 
 <p align="center">
-  <a href="https://plugins.gradle.org/plugin/io.github.zeuspizza.yoriwake"><img alt="Gradle Plugin Portal" src="https://img.shields.io/badge/gradle%20plugin-v0.8.0-orange"></a>
-  <a href="https://central.sonatype.com/artifact/io.github.zeuspizza/yoriwake-maven-plugin"><img alt="Maven Central" src="https://img.shields.io/badge/maven%20plugin-v0.8.0-orange"></a>
-  <a href="https://github.com/zeuspizza/yoriwake-action"><img alt="GitHub Action" src="https://img.shields.io/badge/action-v0.8.0-orange"></a>
+  <a href="https://plugins.gradle.org/plugin/io.github.zeuspizza.yoriwake"><img alt="Gradle Plugin Portal" src="https://img.shields.io/badge/gradle%20plugin-v0.9.0-orange"></a>
+  <a href="https://central.sonatype.com/artifact/io.github.zeuspizza/yoriwake-maven-plugin"><img alt="Maven Central" src="https://img.shields.io/badge/maven%20plugin-v0.9.0-orange"></a>
+  <a href="https://github.com/zeuspizza/yoriwake-action"><img alt="GitHub Action" src="https://img.shields.io/badge/action-v0.9.0-orange"></a>
   <a href="docs/reference.md#supported-matrix"><img alt="Gradle 8.14+, Maven 3.9+" src="https://img.shields.io/badge/builds-gradle%208.14%2B%20%C2%B7%20maven%203.9%2B-informational"></a>
   <a href="docs/reference.md#supported-matrix"><img alt="JDK 21+ for the build, 11+ for tests" src="https://img.shields.io/badge/jdk-21%2B%20build%20%C2%B7%2011%2B%20tests-informational"></a>
   <a href="LICENSE"><img alt="Licence: Apache-2.0" src="https://img.shields.io/badge/licence-Apache--2.0-blue"></a>
@@ -44,6 +44,52 @@ start.
   pooled; 0 of 370 failures missed, most of them in commons-io and in shenyu, which ran everything.
 - **Edits generated to break tests,** in 41 projects: 2 of 1,007 failures missed where a miss was
   possible, both order-dependent tests that pass alone and fail only in the narrowed order.
+
+At 0.9.0 (`f924ecf`), the 20 latest first-parent commits of every project measured (10 of
+bitwarden-android and iceberg), each selected against its parent's map and checked against its own full run. Tests skipped is the
+share of test executions the selection did not run, over the project's commits:
+
+| Project | Commits | Tests skipped % | Missed of at risk |
+|---|--:|--:|--:|
+| anki-android | 14 | 0.0 | 0 of 0 |
+| apache-groovy | 10 | 16.4 | 0 of 0 |
+| armeria | 20 | 0.0 | 0 of 0 |
+| bitwarden-android | 10 | 0.0 | 0 of 0 |
+| commons-io | 19 | 82.0 | 0 of 3 |
+| conductor | 20 | 0.8 | 0 of 0 |
+| detekt | 20 | 35.0 | 0 of 0 |
+| glide | 19 | 7.0 | 0 of 0 |
+| grails-core | 20 | 19.8 | 0 of 0 |
+| grpc-java | 20 | 60.0 | 0 of 0 |
+| httpcomponents-client | 20 | 12.0 | 0 of 0 |
+| iceberg | 10 | 0.0 | 0 of 0 |
+| jsoup | 20 | 50.1 | 0 of 0 |
+| junit5 | 18 | 0.0 | 0 of 0 |
+| kafka | 20 | 0.6 | 0 of 1 |
+| kestra | 20 | 1.7 | 0 of 2 |
+| kotest | 20 | 0.0 | 0 of 0 |
+| kotlinx-serialization | 20 | 0.0 | 0 of 0 |
+| ktlint | 20 | 21.9 | 0 of 0 |
+| micrometer | 20 | 29.9 | 0 of 10 |
+| micronaut-core | 20 | 0.2 | 0 of 0 |
+| mockito | 20 | 30.0 | 0 of 0 |
+| mockk | 20 | 0.0 | 0 of 1 |
+| moshi | 20 | 80.0 | 0 of 0 |
+| okio | 20 | 38.5 | 0 of 0 |
+| opentelemetry-java | 20 | 9.8 | 0 of 0 |
+| resilience4j | 20 | 50.0 | 0 of 1 |
+| rxjava | 20 | 7.3 | 0 of 0 |
+| shenyu | 17 | 0.0 | 0 of 0 |
+| spring-boot-webmvc-test | 20 | 35.3 | 0 of 0 |
+| spring-framework | 20 | 4.9 | 0 of 3 |
+| spring-petclinic | 17 | 0.5 | 0 of 0 |
+| spring-security | 20 | 40.7 | 0 of 0 |
+| spring-test | 20 | 4.9 | 0 of 0 |
+| All 34, pooled | 634 | 15.7 | 0 of 21 |
+
+The median project skipped 7.2%. Real commits rarely break a test, so "0 missed" of 21 says little
+alone. Eight projects were not measured in this run, each with its reason:
+[per project](docs/reference.md#real-commits-per-project).
 
 On most projects, most changes still run the whole suite.
 [Per project](docs/reference.md#real-commits-per-project),
@@ -91,7 +137,7 @@ Apply the plugin next to `jacoco`, which it requires and scopes:
 plugins {
     java
     jacoco
-    id("io.github.zeuspizza.yoriwake") version "0.8.0"
+    id("io.github.zeuspizza.yoriwake") version "0.9.0"
 }
 ```
 
@@ -112,7 +158,7 @@ On Maven (from 0.4.0, on Maven Central), it is a build extension in the root POM
 <plugin>
   <groupId>io.github.zeuspizza</groupId>
   <artifactId>yoriwake-maven-plugin</artifactId>
-  <version>0.8.0</version>
+  <version>0.9.0</version>
   <extensions>true</extensions>
 </plugin>
 ```
@@ -209,17 +255,20 @@ the whole suite, either because a change reached nearly every test or because th
 prove a narrower run safe. [The results, the method, and what that sample cannot
 show](docs/benchmarks.md).
 
-Each setting at 0.7.0, on 469 generated edits that break tests in 39 open-source projects (each
+Each setting at 0.9.0 (`f924ecf`), on 483 generated edits that break tests in 40 open-source projects (each
 row on the edits it and the default both measured; shares count tests, not time):
 
 | Setting | Tests run (median share of the suite) | Failures missed | Recording time vs default |
 |---|--:|--:|--:|
-| Default | 100.0% | 2 of 5,124 | 1x |
-| `-Pyoriwake.isolatedCapture` | 80.2% | 6 of 4,301 | 4.35x |
-| `-Pyoriwake.isolatedCaptureBudget=2x` | 83.2% | 1 of 4,569 | 1.38x |
-| `-Pyoriwake.mode=optimistic` | 50.4% | 86 of 3,800 | 1x |
+| Default | 100.0% | 1 of 5,152 | 1x |
+| `-Pyoriwake.isolatedCapture` | 76.0% | 6 of 4,825 | 4.30x |
+| `-Pyoriwake.isolatedCaptureBudget=2x` | 87.6% | 2 of 4,065 | 1.08x |
+| `-Pyoriwake.mode=optimistic` | 22.1% | 55 of 3,844 | 1x |
 
-Every miss but optimistic mode's is an order-dependent test, which no setting protects.
+Every miss of the default and the budget is an order-dependent test, which no setting protects; so
+are 4 of isolated recording's 6, the other 2 in one suite whose failures vary from run to run.
+Optimistic mode's 55 are the cost it is chosen for; 37 are in glide, 21 of whose 31 edits could
+not be replayed and are left out.
 [The full table](docs/reference.md#what-each-setting-buys-measured), with real commits and what
 each row leaves out.
 
