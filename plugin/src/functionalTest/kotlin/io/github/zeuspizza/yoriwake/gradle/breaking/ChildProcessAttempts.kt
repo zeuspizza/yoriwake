@@ -274,4 +274,147 @@ class ChildProcessAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
+
+    /** Runs its argument class's main in a JVM of its own once, when it is first loaded. */
+    private val launcher = source(
+        "src/main/java/dev/sample/Launcher.java",
+        """
+        package dev.sample;
+        public class Launcher {
+            public static final String OUTPUT;
+            static {
+                try {
+                    String java = ProcessHandle.current().info().command().orElseThrow();
+                    String main = new StringBuilder("looT.elpmas.ved").reverse().toString();
+                    Process child = new ProcessBuilder(java, "-cp", System.getProperty("java.class.path"), main).start();
+                    OUTPUT = new String(child.getInputStream().readAllBytes());
+                    if (child.waitFor() != 0) throw new IllegalStateException("the tool failed");
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+            public static String output() { return OUTPUT; }
+        }
+        """,
+    )
+
+    private val tool = source(
+        "src/main/java/dev/sample/Tool.java",
+        "package dev.sample;\npublic class Tool { public static void main(String[] a) { System.out.print(\"tool\"); } }",
+    )
+
+    // Track: code reading. Boundary: a changed class no test JVM loaded is proved untested only when
+    // no capturing JVM touched it, and a child process is a touch of every class from that point.
+    // Here the child starts in a main class's static initialiser, not in test code, and runs the
+    // changed class by a name no class constant holds: no test JVM loads it, so nothing dates it
+    // and nothing may prove it absent.
+    @Test
+    fun `a child JVM a main class's initialiser starts runs a changed class no test JVM loads`(@TempDir dir: File) {
+        val target = source(
+            "src/test/java/dev/sample/A1LauncherTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A1LauncherTest { @Test void toolRan() { assertEquals("tool", Launcher.output()); } }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A1LauncherTest", Aim.Forced("no-coverage-for-changed"),
+            listOf(launcher, tool, other, first, target, classOrderByName),
+        ) {
+            val file = File(it, tool.first)
+            file.writeText(file.readText().replace("\"tool\"", "\"tool!\""))
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: an archive read counts as a read of each class file in it, so
+    // a test that hands the project's jar to another process is dated by the classes in it. Here
+    // the jar is stored uncompressed, opened as a file channel and memory-mapped rather than read
+    // through a stream, and written to a Unix-domain socket, as a container daemon is talked to;
+    // the other end checks the bytes, so the test fails when a class in the jar changes.
+    @Test
+    fun `a stored jar memory-mapped and written to a Unix socket is held by the classes in it`(@TempDir dir: File) {
+        val image = source(
+            "src/test/java/dev/sample/A1ImageTest.java",
+            """
+            package dev.sample;
+            import java.net.StandardProtocolFamily;
+            import java.net.UnixDomainSocketAddress;
+            import java.nio.ByteBuffer;
+            import java.nio.MappedByteBuffer;
+            import java.nio.channels.FileChannel;
+            import java.nio.channels.ServerSocketChannel;
+            import java.nio.channels.SocketChannel;
+            import java.nio.charset.StandardCharsets;
+            import java.nio.file.Files;
+            import java.nio.file.Path;
+            import java.nio.file.Paths;
+            import java.nio.file.StandardOpenOption;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertFalse;
+            class A1ImageTest {
+                @Test void handsTheJarOver() throws Exception {
+                    Path socket = Files.createTempDirectory("daemon").resolve("d.sock");
+                    UnixDomainSocketAddress address = UnixDomainSocketAddress.of(socket);
+                    try (ServerSocketChannel daemon = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
+                        daemon.bind(address);
+                        String[] received = new String[1];
+                        Thread sink = new Thread(() -> {
+                            try (SocketChannel s = daemon.accept()) {
+                                ByteBuffer buffer = ByteBuffer.allocate(1 << 20);
+                                StringBuilder all = new StringBuilder();
+                                while (s.read(buffer) > 0) {
+                                    buffer.flip();
+                                    all.append(StandardCharsets.ISO_8859_1.decode(buffer));
+                                    buffer.clear();
+                                }
+                                received[0] = all.toString();
+                            } catch (Exception e) {
+                                throw new IllegalStateException(e);
+                            }
+                        });
+                        sink.start();
+                        try (FileChannel jar = FileChannel.open(Paths.get(System.getProperty("app.jar")), StandardOpenOption.READ);
+                             SocketChannel client = SocketChannel.open(address)) {
+                            MappedByteBuffer bytes = jar.map(FileChannel.MapMode.READ_ONLY, 0, jar.size());
+                            while (bytes.hasRemaining()) client.write(bytes);
+                        }
+                        sink.join();
+                        assertFalse(received[0].contains("hello!"));
+                    }
+                }
+            }
+            """,
+        )
+        val greeterTest = source(
+            "src/test/java/dev/sample/A9GreeterTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A9GreeterTest { @Test void greets() { assertEquals("hello", Greeter.greet()); } }
+            """,
+        )
+        val storedJar = minimalBuild.replace(
+            "tasks.test { useJUnitPlatform() }",
+            """
+            tasks.jar { entryCompression = ZipEntryCompression.STORED }
+            tasks.test {
+                useJUnitPlatform()
+                dependsOn(tasks.jar)
+                systemProperty("app.jar", tasks.jar.get().archiveFile.get().asFile.absolutePath)
+            }
+            """.trimIndent(),
+        )
+        val result = attempt(
+            dir, "dev.sample.A1ImageTest", Aim.Row("shares-jvm-changed-class"),
+            listOf(greeter, other, first, image, greeterTest, classOrderByName),
+            buildScript = storedJar,
+        ) { changeGreeter(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
 }

@@ -137,6 +137,9 @@ abstract class MavenBreakAttempt {
      * so a change to Alpha reaches [reader] through it, and ReaderTest, in a JVM of its own, never
      * touches Alpha.
      */
+    /** The last selecting run's output, for an attempt that checks what the run said beside its outcome. */
+    protected var selectingOutput: String = ""
+
     protected val copyingPom = minimalPom.replace(
         "\n    </plugins>\n  </build>",
         """
@@ -225,6 +228,7 @@ abstract class MavenBreakAttempt {
         }
 
         val output = FunctionalMaven.run(maven, project, *select.toTypedArray(), KEEP_GOING).output
+        selectingOutput = output
         val selected = ranTests(project)
         val targetResult = passed(project, target)
         val (notes, rows) = decisions(File(project, ".yoriwake/yoriwake"), target)

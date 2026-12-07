@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.gradle.breaking.Aim
 import io.github.zeuspizza.yoriwake.gradle.breaking.Outcome
 import io.github.zeuspizza.yoriwake.gradle.breaking.assertOutcome
 import io.github.zeuspizza.yoriwake.maven.FunctionalMaven
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -1038,5 +1039,210 @@ class MavenAndSurefireAttempts : MavenBreakAttempt() {
         }
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: coverage records the code a test executes; a class it only
+    // loads and inspects leaves no row, but its load dates the class in that JVM. Here a test counts
+    // a class's declared methods by reflection, looked up by a name built at run time, and never
+    // runs a line of it.
+    @Test
+    fun `a class a test inspects by reflection without running a line of it is held by its load`(@TempDir dir: File) {
+        val shape = source("src/main/java/dev/sample/Shape.java", "package dev.sample;\npublic class Shape { public int one() { return 1; } }")
+        val shapeTest = source(
+            "src/test/java/dev/sample/ShapeTest.java",
+            """
+            package dev.sample;
+            import java.util.Arrays;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class ShapeTest {
+                @Test void hasOneMethod() throws Exception {
+                    // By its package and simple name at run time, so no constant of this class names it.
+                    String simple = "Shape";
+                    Class<?> shape = Class.forName(getClass().getPackageName() + "." + simple);
+                    assertEquals(1, Arrays.stream(shape.getDeclaredMethods()).filter(m -> !m.isSynthetic()).count());
+                }
+            }
+            """,
+        )
+
+        val result = attempt(dir, "dev.sample.ShapeTest", Aim.Row("shares-jvm-changed-class"), twoClasses + shape + shapeTest) { project ->
+            File(project, shape.first).edit { it.replace("return 1; }", "return 1; } public int two() { return 2; }") }
+        }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: a changed class no test executed is skipped only when its
+    // absence is proved: no capturing JVM touched it and the loaded-class union does not hold it. A
+    // child process is a touch of every class from that point. Here a test runs the changed class
+    // only in a JVM of its own, by a name built at run time, so no test JVM loads it.
+    @Test
+    fun `a class only a child JVM a test starts runs forces a full run`(@TempDir dir: File) {
+        val tool = source(
+            "src/main/java/dev/sample/Tool.java",
+            "package dev.sample;\npublic class Tool { public static void main(String[] a) { System.out.print(\"tool\"); } }",
+        )
+        val childTest = source(
+            "src/test/java/dev/sample/ChildTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class ChildTest {
+                @Test void runsTheTool() throws Exception {
+                    String java = ProcessHandle.current().info().command().orElseThrow();
+                    String main = new StringBuilder("looT.elpmas.ved").reverse().toString();
+                    Process child = new ProcessBuilder(java, "-cp", "target/classes", main).start();
+                    String out = new String(child.getInputStream().readAllBytes());
+                    assertEquals(0, child.waitFor());
+                    assertEquals("tool", out);
+                }
+            }
+            """,
+        )
+
+        val result = attempt(dir, "dev.sample.ChildTest", Aim.Forced("no-coverage-for-changed"), twoClasses + tool + childTest) { project ->
+            File(project, tool.first).edit { it.replace("\"tool\"", "\"tool!\"") }
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: a default entry leaves a changed path out unless a test JVM read
+    // it at capture, when the tests from that read on run. A test reads the change log at the
+    // root, by a path built at run time so no class names it, through a file channel.
+    @Test
+    fun `a change log a test read at capture through a file channel runs that test`(@TempDir dir: File) {
+        val changes = "CHANGES.md" to "# Changes\n- one\n"
+        val readerTest = source(
+            "src/test/java/dev/sample/ChangesTest.java",
+            """
+            package dev.sample;
+            import java.nio.ByteBuffer;
+            import java.nio.channels.FileChannel;
+            import java.nio.charset.StandardCharsets;
+            import java.nio.file.Paths;
+            import java.nio.file.StandardOpenOption;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertFalse;
+            class ChangesTest {
+                @Test void oneEntry() throws Exception {
+                    String name = new StringBuilder("dm.SEGNAHC").reverse().toString();
+                    try (FileChannel channel = FileChannel.open(Paths.get(name), StandardOpenOption.READ)) {
+                        ByteBuffer buffer = ByteBuffer.allocate((int) channel.size());
+                        channel.read(buffer);
+                        assertFalse(new String(buffer.array(), StandardCharsets.UTF_8).contains("two"));
+                    }
+                }
+            }
+            """,
+        )
+
+        val result = attempt(dir, "dev.sample.ChangesTest", Aim.Row("shares-jvm-ignored-path"), twoClasses + changes + readerTest) { project ->
+            File(project, "CHANGES.md").writeText("# Changes\n- one\n- two\n")
+        }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: a POM stays in the change set whatever pathIgnore entry matches
+    // it, as a build file, and is then judged by its effect. The build's own entry matches every XML
+    // file at the root, and the POM's edit moves Surefire's working directory through a property:
+    // both directories' files are tracked and unchanged, so only the POM moves.
+    @Test
+    fun `a POM a declared entry matches stays a change as a build file`(@TempDir dir: File) {
+        val valueTest = source(
+            "src/test/java/dev/sample/ValueTest.java",
+            """
+            package dev.sample;
+            import java.nio.file.Files;
+            import java.nio.file.Paths;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class ValueTest { @Test void value() throws Exception { assertEquals("1", Files.readString(Paths.get("value.txt")).trim()); } }
+            """,
+        )
+        val pom = withYoriwake(
+            withSurefire(withProperties(minimalPom, "<fixture.dir>fixtures/a</fixture.dir>"), "<workingDirectory>\${fixture.dir}</workingDirectory>"),
+            "<pathIgnore><path>*.xml</path></pathIgnore>",
+        )
+        val fixtures = listOf("fixtures/a/value.txt" to "1", "fixtures/b/value.txt" to "2")
+
+        val result = attempt(dir, "dev.sample.ValueTest", Aim.Forced("build-edit-inputs-changed"), twoClasses + valueTest + fixtures, pom = pom) { project ->
+            File(project, "pom.xml").edit { it.replace("<fixture.dir>fixtures/a</fixture.dir>", "<fixture.dir>fixtures/b</fixture.dir>") }
+        }
+
+        assertTrue("matches pom.xml, which stays in the change set (build-file)" in selectingOutput, selectingOutput)
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: a file under a resource directory a module declares stays in the
+    // change set whatever pathIgnore entry matches it, as a source set's. The test resource directory
+    // here is outside `src`, named through a property, and the build's own entry matches it whole.
+    @Test
+    fun `a file in a test resource directory a property names stays a change as a source set's`(@TempDir dir: File) {
+        val dataTest = source(
+            "src/test/java/dev/sample/DataTest.java",
+            """
+            package dev.sample;
+            import java.io.InputStream;
+            import java.nio.charset.StandardCharsets;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class DataTest {
+                @Test void data() throws Exception {
+                    try (InputStream in = getClass().getResourceAsStream("/data.txt")) {
+                        assertEquals("1", new String(in.readAllBytes(), StandardCharsets.UTF_8).trim());
+                    }
+                }
+            }
+            """,
+        )
+        val pom = withYoriwake(
+            withProperties(minimalPom, "<fixtures.dir>fixtures</fixtures.dir>"),
+            "<pathIgnore><path>fixtures/**</path></pathIgnore>",
+        ).replacing(
+            "<build>\n",
+            "<build>\n    <testResources><testResource><directory>\${project.basedir}/\${fixtures.dir}</directory></testResource></testResources>\n",
+        )
+
+        val result = attempt(dir, "dev.sample.DataTest", Aim.Forced("unmappable-paths"), twoClasses + dataTest + ("fixtures/data.txt" to "1"), pom = pom) { project ->
+            File(project, "fixtures/data.txt").writeText("2")
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+        assertTrue("matches fixtures/data.txt, which stays in the change set (source-set)" in selectingOutput, selectingOutput)
+    }
+
+    // Track: code reading. Boundary: a dependsOn entry's glob is resolved against the module that
+    // declares it, a leading slash against that module's directory. A one-module build declares a
+    // root-anchored glob for its default test execution, and a test reads a file under it by a
+    // path built at run time.
+    @Test
+    fun `a file under a root-anchored dependsOn glob runs the execution in full`(@TempDir dir: File) {
+        val seedTest = source(
+            "src/test/java/dev/sample/SeedTest.java",
+            """
+            package dev.sample;
+            import java.nio.file.Files;
+            import java.nio.file.Paths;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class SeedTest {
+                @Test void seed() throws Exception {
+                    String path = new StringBuilder("lqs.dees/serutxif").reverse().toString();
+                    assertEquals("1", Files.readString(Paths.get(path)).trim());
+                }
+            }
+            """,
+        )
+        val pom = withYoriwake(minimalPom, "<dependsOn><entry>default-test=/fixtures/**</entry></dependsOn>")
+
+        val result = attempt(dir, "dev.sample.SeedTest", Aim.Forced("declared-path-changed"), twoClasses + seedTest + ("fixtures/seed.sql" to "1"), pom = pom) { project ->
+            File(project, "fixtures/seed.sql").writeText("2")
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
 }

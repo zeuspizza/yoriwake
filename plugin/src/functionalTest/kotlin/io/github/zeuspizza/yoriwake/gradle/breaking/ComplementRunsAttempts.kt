@@ -342,7 +342,70 @@ class ComplementRunsAttempts : BreakAttempt() {
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
 
-    private fun failFastAttempt(dir: File, build: String) {
+    // Track: code reading. Boundary: a selecting run in which the build placed an action between the
+    // last look and the task's own action runs every test, and the last look drops its record's
+    // start, so it leaves no record. Here the action is there in the selecting run only; the
+    // complement run has none, and finds no record to leave a test out by.
+    @Test
+    fun `a selecting run with an action after the last look leaves no record for the complement`(@TempDir dir: File) {
+        val build = minimalBuild + """
+
+            tasks.test {
+                if (providers.gradleProperty("late").isPresent) {
+                    gradle.taskGraph.whenReady {
+                        val own = actions.indexOfFirst { (it as? Describable)?.displayName == "Execute executeTests" }
+                        actions.add(own, Action<Task> { })
+                    }
+                }
+            }
+        """.trimIndent()
+        failFastAttempt(dir, build, selecting = "-Plate", narrows = false)
+    }
+
+    // Track: code reading. Boundary: the actions between the last look and the task's own are found
+    // by the own action's name; when no action carries it, every action after the last look counts.
+    // Here the build wraps the task's own action once the task graph is ready, so it has no name, on
+    // a selecting run that would otherwise narrow.
+    @Test
+    fun `a selecting run whose build wraps the task's own action runs every test`(@TempDir dir: File) {
+        val build = minimalBuild + """
+
+            tasks.test {
+                gradle.taskGraph.whenReady {
+                    actions = actions.map { action ->
+                        val kept: Action<in Task> =
+                            if ((action as? Describable)?.displayName != "Execute executeTests") action
+                            else Action<Task> { action.execute(this) }
+                        kept
+                    }
+                }
+            }
+        """.trimIndent()
+        val target = source(
+            "src/test/java/dev/sample/A9TargetTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A9TargetTest { @Test void reverses() { assertEquals("cba", new Codec().encode("abc")); } }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A9TargetTest", Aim.Forced("late-task-action"),
+            listOf(codec, other, first, target, classOrderByName), build,
+        ) {
+            val file = File(it, codec.first)
+            file.writeText(file.readText().replace("reverse()", "reverse().append(\"!\")"))
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    /**
+     * A selecting run given [selecting] after a committed change, then a complement run without it,
+     * which must find no record; [narrows] says whether the selecting run still leaves tests out.
+     */
+    private fun failFastAttempt(dir: File, build: String, selecting: String = "-PfailFirst", narrows: Boolean = true) {
         fun failing(name: String) = source(
             "src/test/java/dev/sample/$name.java",
             """
@@ -363,9 +426,9 @@ class ComplementRunsAttempts : BreakAttempt() {
         file.writeText(file.readText().replace("reverse()", "reverse().append(\"!\")"))
         commit(dir, "break codec")
         File(dir, "build/test-results").deleteRecursively()
-        runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-PfailFirst").run()
+        runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", selecting).run()
         val selected = ranTests(dir)
-        check("dev.sample.A0UnrelatedTest" !in selected) { "the selecting run did not narrow; it ran $selected" }
+        check(!narrows || "dev.sample.A0UnrelatedTest" !in selected) { "the selecting run did not narrow; it ran $selected" }
 
         File(dir, "build/test-results").deleteRecursively()
         runner(dir, "test", "-Pyoriwake.complement").run()

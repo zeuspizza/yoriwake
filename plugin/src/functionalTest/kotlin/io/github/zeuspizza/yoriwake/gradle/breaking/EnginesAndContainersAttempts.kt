@@ -708,4 +708,80 @@ class EnginesAndContainersAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
+
+    // Track: code reading. Boundary: a window between tests belongs to the classes on either side
+    // of it, read from each test's id; a vintage id carries no class segment, so a window between
+    // two vintage classes, or after the last, belongs to no test. Startup coverage narrows only when
+    // the touches date it to each JVM's start. An @AfterClass that alone runs the change runs after
+    // its class's test, so the touch is undated, and the run forces: no window could select the
+    // class whose teardown it was.
+    @Test
+    fun `a vintage class whose @AfterClass alone runs the change runs every test as startup coverage`(@TempDir dir: File) {
+        val vintageFirst = source(
+            "src/test/java/dev/sample/A0VintageTest.java",
+            """
+            package dev.sample;
+            import org.junit.Test;
+            import static org.junit.Assert.assertEquals;
+            public class A0VintageTest { @Test public void runsFirst() { assertEquals(1, new Other().one()); } }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A1AfterClassTest", Aim.Forced("startup-coverage"),
+            listOf(codec, other, vintageFirst, afterClassTarget),
+            buildScript = vintageBuild,
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: Spock evaluates a feature's condition closure at discovery,
+    // before any specification starts, so its coverage belongs to no test; a closure the map has no
+    // annotation record of forces. Here the closure is added to another specification's feature,
+    // a @Requires rather than an @IgnoreIf, and it sets state the target's feature reads.
+    @Test
+    fun `a Requires closure added to another specification that sets shared state forces`(@TempDir dir: File) {
+        val build = """
+            plugins {
+                groovy
+                jacoco
+                id("io.github.zeuspizza.yoriwake")
+            }
+            repositories { mavenCentral() }
+            dependencies {
+                testImplementation("org.spockframework:spock-core:2.3-groovy-4.0")
+                testImplementation("org.apache.groovy:groovy:4.0.22")
+                testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+            }
+            // Groovy 4.0.22 cannot read Java 25 class files.
+            java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
+            tasks.test { useJUnitPlatform() }
+        """.trimIndent()
+        fun spec(name: String, body: String) = source(
+            "src/test/groovy/dev/sample/$name.groovy",
+            """
+            package dev.sample
+            import spock.lang.Specification
+            class $name extends Specification {
+            $body
+            }
+            """,
+        )
+        val flags = source("src/test/groovy/dev/sample/Flags.groovy", "package dev.sample\nclass Flags { static String mode = 'a' }")
+        val result = attempt(
+            dir, "dev.sample.A1ModeSpec", Aim.Forced("annotations-unrecorded"),
+            listOf(
+                other, flags,
+                spec("A0UnrelatedSpec", "def \"runs first\"() { expect: new Other().one() == 1 }"),
+                spec("A1ModeSpec", "def \"reads the mode\"() { expect: Flags.mode == 'a' }"),
+                spec("A2OtherSpec", "def \"runs\"() { expect: new Other().one() == 1 }"),
+            ),
+            buildScript = build,
+        ) {
+            val file = File(it, "src/test/groovy/dev/sample/A2OtherSpec.groovy")
+            file.writeText(file.readText().replace("def \"runs\"()", "@spock.lang.Requires({ Flags.mode = 'b'; true })\n    def \"runs\"()"))
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
 }

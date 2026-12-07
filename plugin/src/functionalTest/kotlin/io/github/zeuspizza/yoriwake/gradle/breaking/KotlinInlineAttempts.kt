@@ -415,4 +415,62 @@ class KotlinInlineAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
+
+    // Track: code reading. Boundary: a changed file of nothing but `inline` functions whose own class
+    // no test ran, loaded or read leaves the change set, and the classes the scan finds inlining it,
+    // by an exact match of the SMAP's file name, stand in for it. The SMAP reader names a dotted file
+    // (`Helpers.jvm.kt`) as change detection does (`Helpers_jvm`). Both meet here: an inline-only
+    // file with a dotted name in a plain JVM module, which only a test's own class inlined.
+    @Test
+    fun `an inline-only file with a dotted name selects the test that inlined it`(@TempDir dir: File) {
+        val helpers = source(
+            "src/main/kotlin/dev/demokt/Helpers.jvm.kt",
+            """
+            package dev.demokt
+            inline fun aboveTwo(n: Int): Boolean = n > 2
+            """,
+        )
+        val target = kotlinTest("A1HelpersTest", "@Test fun aboveTwo() { assertTrue(aboveTwo(3)) }")
+        val result = attempt(
+            dir, "dev.demokt.A1HelpersTest", Aim.Row("reaches-change"),
+            listOf(helpers, target, inlined, belowTenTest, alpha, alphaTest),
+            buildScript = forkedKotlinBuild,
+        ) {
+            val file = File(it, helpers.first)
+            file.writeText(file.readText().replace("n > 2", "n > 3"))
+        }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: a read of a source file is recorded under the file's dotted
+    // name (`dev.demokt.Platform.jvm`), while the change set names a dotted Kotlin file as Kotlin
+    // names its class (`dev.demokt.Platform_jvm`). The window a read opens must match across the two
+    // spellings. The target reads the source of a dotted file it never executes.
+    @Test
+    fun `a test that reads a dotted Kotlin source file is held by the window the read opens`(@TempDir dir: File) {
+        val platform = source(
+            "src/main/kotlin/dev/demokt/Platform.jvm.kt",
+            """
+            package dev.demokt
+            fun platformName(): String = "JVM"
+            """,
+        )
+        val target = kotlinTest(
+            "A1SourceTest",
+            """@Test fun namesTheJvm() { assertTrue(java.io.File("src/main/kotlin/dev/demokt/Platform.jvm.kt").readText().contains("\"JVM\"")) }""",
+        )
+        val platformTest = kotlinTest("A2PlatformTest", """@Test fun name() { assertEquals(3, platformName().length) }""")
+        val result = attempt(
+            dir, "dev.demokt.A1SourceTest", Aim.Row("shares-jvm-changed-class"),
+            // A test that inlines a function, so the build carries an SMAP and the inline scan can answer.
+            listOf(platform, target, platformTest, inlined, inlinedTest, alpha, alphaTest),
+            buildScript = forkedKotlinBuild,
+        ) {
+            val file = File(it, platform.first)
+            file.writeText(file.readText().replace("\"JVM\"", "\"Jvm\""))
+        }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
 }

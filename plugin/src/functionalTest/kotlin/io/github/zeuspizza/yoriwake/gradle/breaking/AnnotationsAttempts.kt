@@ -218,4 +218,109 @@ class AnnotationsAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
+
+    /** As [thirdTest], but first by name. */
+    private val firstTest = testClass("A0ThirdTest", "@Test void three() { assertEquals(3, new Third().three()); }")
+
+    // Track: code reading. Boundary: a class the annotation table lacks forces only when it carries
+    // an annotation someone wrote; an annotation interface's element default counts as one. The new
+    // class here is a nested annotation type with no annotation of its own (no `@Retention`, no
+    // `@Target`), only a default value, which reflection reads whatever the retention.
+    @Test
+    fun `a new nested annotation type carrying only an element default forces`(@TempDir dir: File) {
+        val roles = source(
+            "src/main/java/dev/sample/Roles.java",
+            "package dev.sample;\npublic class Roles { public String admin() { return \"admin\"; } }",
+        )
+        val target = testClass(
+            "A1RolesTest",
+            """
+            @Test void noNestedDefaultIsAdmin() throws Exception {
+                assertEquals("admin", new Roles().admin());
+                for (Class<?> c : Roles.class.getDeclaredClasses()) {
+                    if (c.isAnnotation()) assertNotEquals("admin", c.getMethod("value").getDefaultValue());
+                }
+            }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A1RolesTest", Aim.Forced("annotations-unrecorded"),
+            listOf(roles, target, third, thirdTest, classOrderByName),
+        ) {
+            File(it, roles.first).writeText(
+                roles.second.replace("public class Roles {", "public class Roles { public @interface Role { String value() default \"admin\"; }"),
+            )
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: an edited test class's own known tests run, matched by their
+    // ids; the engine builds an id from the annotation that declares the test. Turning `@Test` into
+    // `@RepeatedTest(1)` moves the target to a template id the map never held, so neither its
+    // coverage nor its class's own known tests name it: only its absence from the map runs it.
+    @Test
+    fun `a test whose declaring annotation changes runs as not in the map`(@TempDir dir: File) {
+        val target = source(
+            "src/test/java/dev/sample/A1RepeatTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import org.junit.jupiter.api.TestInfo;
+            import static org.junit.jupiter.api.Assertions.*;
+            class A1RepeatTest {
+                @Test void once(TestInfo info) { assertFalse(info.getDisplayName().startsWith("repetition")); }
+            }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A1RepeatTest", Aim.Row("not-in-map"),
+            listOf(target, third, firstTest, thirdTest),
+            buildScript = forkingBuild,
+        ) {
+            File(it, target.first).writeText(
+                target.second.replace("@Test void once", "@org.junit.jupiter.api.RepeatedTest(1) void once"),
+            )
+        }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: a changed annotation on a class the map holds never forces, on
+    // the ground that an annotation acts only through a class someone loaded or a class file someone
+    // read, both recorded per test. The target never names the changed interface: the JVM loads it
+    // as a superinterface of the class the test constructs, and the test reaches it through
+    // `getInterfaces()`. That implicit load must date it.
+    @Test
+    fun `an annotation on a superinterface the JVM loads implicitly is held by that load`(@TempDir dir: File) {
+        val marker = source(
+            "src/main/java/dev/sample/Marker.java",
+            // The nested class keeps the file a class source: a file of only an interface could be
+            // nothing but constants, which no class prefix stands for.
+            "package dev.sample;\n@Level(3)\npublic interface Marker {\n" +
+                "    default int weight() { return Weights.one(); }\n" +
+                "    final class Weights { static int one() { return 1; } }\n}",
+        )
+        val impl = source(
+            "src/main/java/dev/sample/Impl.java",
+            "package dev.sample;\npublic class Impl implements Marker { public String name() { return \"impl\"; } }",
+        )
+        val target = testClass(
+            "A1ImplTest",
+            """
+            @Test void levelIsThree() {
+                assertEquals("impl", new Impl().name());
+                assertEquals(3, Impl.class.getInterfaces()[0].getAnnotation(Level.class).value());
+            }
+            """,
+        )
+        val weightTest = testClass("A2WeightTest", "@Test void weight() { assertEquals(1, new Impl().weight()); }")
+        val result = attempt(
+            dir, "dev.sample.A1ImplTest", Aim.Row("shares-jvm-changed-class"),
+            listOf(level, marker, impl, target, weightTest, third, firstTest),
+            buildScript = forkingBuild,
+        ) { File(it, marker.first).writeText(marker.second.replace("@Level(3)", "@Level(4)")) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
 }

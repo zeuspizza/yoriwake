@@ -340,4 +340,61 @@ class GitAndMapAgeAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
+
+    // Track: code reading. Boundary: a sibling's changed build script leaves the change set only
+    // when neither revision of it reaches across, read through git at each base the change set was
+    // taken against; a path the working tree's drift since the capture changed has a captured text
+    // git does not hold, so it keeps forcing. The capture ran over an uncommitted edit of the
+    // sibling's script that configured the tested project's test task; the edit is then reverted,
+    // so git shows the committed text alone at every base.
+    @Test
+    fun `a sibling's build script edit a capture saw and that was then reverted forces the run`(@TempDir dir: File) {
+        val flagTest = source(
+            "src/test/java/dev/sample/A1FlagTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A1FlagTest { @Test void flagged() { assertEquals("on", System.getenv("FLAG")); } }
+            """,
+        )
+        // Spelled without the module's name, so the root script itself names no module; on its first
+        // configuration only, it leaves the sibling's script edited, as a developer's tree would be.
+        val build = minimalBuild + "\n" + """
+            val edited = file(".gradle/sibling-edited")
+            if (!edited.exists()) {
+                edited.parentFile.mkdirs()
+                edited.writeText("x")
+                file(listOf("be", "ta").joinToString("") + "/build.gradle.kts")
+                    .appendText("\nrootProject.tasks.named<Test>(\"test\") { environment(\"FLAG\", \"on\") }\n")
+            }
+        """.trimIndent()
+        val result = attempt(
+            dir, "dev.sample.A1FlagTest", Aim.Forced("unmappable-paths"),
+            suite + flagTest + listOf(
+                "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"beta\")\n",
+                "beta/build.gradle.kts" to "// The sibling's own build.\n",
+            ),
+            buildScript = build,
+        ) {
+            git(it, "checkout", "--", "beta/build.gradle.kts")
+            changeCodec(it)
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: the comparison of compiled classes reads the map's digest
+    // table, and a map without it is read as one that cannot rule out a class rewritten after
+    // compilation. A map that kept its schema-version file and stamp but lost that table, as a
+    // partial cache restore leaves it, must refuse rather than compare against nothing.
+    @Test
+    fun `a map that lost its class digest table refuses as bytes unrecorded`(@TempDir dir: File) {
+        val result = attempt(dir, "dev.sample.A9CodecTest", Aim.Forced("bytes-unrecorded"), suite) {
+            changeCodec(it)
+            check(File(mapDir(it), "class-digests").delete()) { "the capture recorded no class digests" }
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
 }
