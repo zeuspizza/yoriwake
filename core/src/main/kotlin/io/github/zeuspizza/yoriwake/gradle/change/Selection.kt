@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.change
 
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.select.MapReader
 import io.github.zeuspizza.yoriwake.agent.select.Selector
 import io.github.zeuspizza.yoriwake.gradle.bytecode.DigestScan
@@ -1150,18 +1151,23 @@ private fun readAsSource(mapDir: File?, pathNames: Collection<String>): Set<Stri
 /**
  * The paths of [namings] (each path to the names of it an own resource holds) that only resources
  * no test JVM read name: every resource holding one of its names lies under [rootDir], is not an
- * own jar's manifest, and is not read in the map at [mapDir], which recorded every JVM's reads,
+ * own jar's manifest, a source file or a multi-release variant, and is not read in the map at
+ * [mapDir], which recorded every JVM's reads; no file a JVM did read holds one of the names now;
  * and no test runs code in a JVM the agent cannot see. Empty when any of that is unknown.
  */
 private fun unreadNamings(namings: Map<String, List<String>>, artifacts: TaskArtifacts, rootDir: File, mapDir: File?): Set<String> {
     if (namings.isEmpty() || mapDir == null || artifacts.runsCodeInUnobservedJvms()) return emptySet()
     val found = artifacts.ownResourceLocations(namings.values.flatten().distinct()) ?: return emptySet()
     val root = rootDir.absoluteFile.toPath().normalize()
-    // Root-relative as the map records reads; null for one outside the root or an own jar's manifest,
-    // whose reads by the JDK's loader the map does not keep as reads.
+    // Root-relative as the map records reads. Null for one outside the root; for an own jar's
+    // manifest, whose reads by the JDK's loader the map does not keep as reads; for a source file,
+    // which a jar's reader records by class name; and for a multi-release variant, read under its
+    // base name.
     fun relative(location: String): String? {
         val archive = location.substringBefore("!/")
-        if (location.substringAfter("!/", "") == "META-INF/MANIFEST.MF") return null
+        val entry = location.substringAfter("!/", "")
+        if (entry == "META-INF/MANIFEST.MF" || entry.startsWith("META-INF/versions/")) return null
+        if (SOURCE_SUFFIXES.any(location::endsWith)) return null
         val path = File(archive).absoluteFile.toPath().normalize()
         if (!path.startsWith(root) || path == root) return null
         return root.relativize(path).joinToString("/") + location.removePrefix(archive)
@@ -1169,9 +1175,17 @@ private fun unreadNamings(namings: Map<String, List<String>>, artifacts: TaskArt
     val locations = namings.mapValues { (_, names) ->
         names.flatMap { name -> found[name]?.takeIf { it.isNotEmpty() } ?: return emptySet() }.map { relative(it) ?: return emptySet() }
     }
-    val read = PathIgnore.readLocations(mapDir, locations.values.flatten().distinct()) ?: return emptySet()
-    return locations.filterValues { it.none(read::contains) }.keys
+    val reads = PathIgnore.recordedReads(mapDir) ?: return emptySet()
+    val read = PathIgnore.readLocations(reads, locations.values.flatten().distinct())
+    val unread = locations.filterValues { it.none(read::contains) }
+    // A test can read another copy of the same text: the resource's source, a root file the build
+    // copies, an archive's entry. Any file a JVM read that holds one of the names keeps them all.
+    val readFiles = reads.filter { it != AgentContract.FIRST_TOUCH_ANY }.map { File(rootDir, it).path }
+    if (unread.isEmpty() || artifacts.anyHolds(readFiles, unread.keys.flatMap(namings::getValue).distinct())) return emptySet()
+    return unread.keys
 }
+
+private val SOURCE_SUFFIXES = listOf(".java", ".kt", ".groovy", ".scala")
 
 /**
  * The change set with what [ignore] declares, an IDE's state, what [notReadByTests] declares, and
@@ -1227,7 +1241,8 @@ internal fun scopedChange(
             val inClasses = artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.CLASS_SOURCE) +
                 artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.FILE_NAME)
             val byResources = candidates.filter { path -> path !in inClasses && forms.getValue(path).any { it in inResources } }
-            inClasses + (byResources - unreadNamings(byResources.associateWith { path -> forms.getValue(path).filter { it in inResources } }, artifacts, rootDir, mapDir))
+            val unread = unreadNamings(byResources.associateWith { path -> forms.getValue(path).filter { it in inResources } }, artifacts, rootDir, mapDir)
+            inClasses + (byResources - unread)
         },
         refusal = { path, module, buildFile ->
             BuildFileReach.refusal(

@@ -313,19 +313,21 @@ class PathIgnoreTest {
         file("FIRST_TOUCH_FILE").writeText("")
         file("NAMED_TOUCH_FILE").writeText("")
         file("MAP_SCHEMA_VERSION_FILE").writeText("${io.github.zeuspizza.yoriwake.agent.contract.AgentContract.MAP_SCHEMA_VERSION}")
-        fun read(vararg rows: String, recorded: Boolean = true): Set<String>? {
+        fun reads(vararg rows: String, recorded: Boolean = true): List<String>? {
             file("RESOURCE_TOUCH_FILE").writeText(
                 (if (recorded) "run/w1\t0\trecorded\tsources\n" else "") + rows.joinToString("") { "run/w1\t1\tread\t$it\n" }
             )
-            return PathIgnore.readLocations(mapDir, listOf("a/classes/x.list", "a/libs/a.jar!/y.list"))
+            return PathIgnore.recordedReads(mapDir)
         }
+        fun read(vararg rows: String) = PathIgnore.readLocations(reads(*rows)!!, listOf("a/classes/x.list", "a/libs/a.jar!/y.list", "a/f.zip"))
 
-        assertEquals(emptySet(), read("a/classes/other.list", "a/libs/a.jar!/other.list"))
+        assertEquals(emptySet(), read("a/classes/other.list", "a/libs/a.jar!/other.list", "a/class", "a/libs/a.jar2!/y.list", "a/f.zip2"))
         assertEquals(setOf("a/classes/x.list", "a/libs/a.jar!/y.list"), read("a/classes/x.list", "a/libs/a.jar!/y.list"))
         assertEquals(setOf("a/classes/x.list"), read("a/classes"))
         assertEquals(setOf("a/libs/a.jar!/y.list"), read("a/libs/a.jar"))
-        assertEquals(setOf("a/classes/x.list", "a/libs/a.jar!/y.list"), read("*"))
-        assertNull(read("a/classes/other.list", recorded = false))
+        assertEquals(setOf("a/f.zip"), read("a/f.zip!/paths.txt"))
+        assertEquals(setOf("a/classes/x.list", "a/libs/a.jar!/y.list", "a/f.zip"), read("*"))
+        assertNull(reads("a/classes/other.list", recorded = false))
     }
 
     @Test

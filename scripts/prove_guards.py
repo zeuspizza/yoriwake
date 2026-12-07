@@ -4856,7 +4856,7 @@ MUTATIONS = [
     # class or resource naming it, a path the task hands into its module, a task of it the test
     # task depends on, or a build script reaching across. Each check alone keeps its attempt.
     ("a sibling's build file or resource is dropped though a class names it", SELECTION,
-     "            inClasses + (byResources - unreadNamings(byResources.associateWith { path -> forms.getValue(path).filter { it in inResources } }, artifacts, rootDir, mapDir))",
+     "            inClasses + (byResources - unread)",
      "            emptySet<String>()",
      functional_suite, "a sibling's file a test reads by path still selects that test"),
     ("a path the task hands into a module reaches nothing", CLASSPATH_VIEW,
@@ -4980,6 +4980,10 @@ MUTATIONS = [
      "        return locations.filterTo(mutableSetOf()) { location ->",
      "        return mutableSetOf<String>().takeIf { locations.isNotEmpty() } ?: locations.filterTo(mutableSetOf()) { location ->",
      unit_suite, "a resource counts as read through itself, a directory above it, its archive read whole or every file"),
+    ("another copy of a naming resource a test read leaves its names unread", SELECTION,
+     "    if (unread.isEmpty() || artifacts.anyHolds(readFiles, unread.keys.flatMap(namings::getValue).distinct())) return emptySet()",
+     "    if (unread.isEmpty()) return emptySet()",
+     functional_suite, "a sibling's file an own resource lists forces the run when a test reads the list's source"),
     ("an own resource too large to search is pinned to no location", TASK_ARTIFACTS,
      "                        entry.length() > MAX_RESOURCE_BYTES -> return null\n",
      "                        entry.length() > MAX_RESOURCE_BYTES -> Unit\n",
@@ -6106,6 +6110,10 @@ MUTATIONS = [
      "",
      maven_suite, "a complement run runs what the selecting run left out"),
     # Surefire promotes user properties to the test JVM: one that changed must not match the record.
+    ("a Maven 4 complement compares session.rootDirectory", MAVEN_RECORDING,
+     "        session.userProperties.stringPropertyNames().filter { it != ROOT_DIRECTORY }\n",
+     "        session.userProperties.stringPropertyNames()\n",
+     maven_suite, "on Maven 4 a complement run after a selecting run that gave the project its root narrows"),
     ("a Maven complement stamp ignores user properties", MAVEN_RECORDING,
      "        session.userProperties.stringPropertyNames().filter { it != ROOT_DIRECTORY }\n"
      "            .associateWith { session.userProperties.getProperty(it) } +\n",

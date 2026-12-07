@@ -578,6 +578,34 @@ internal class TaskArtifacts(
         return located
     }
 
+    /**
+     * Whether any of [files] holds one of [names] as [namedInOwnResources] reads text: absolute
+     * paths, an archive's entry as `<archive>!/<entry>`. One that is a directory, is gone, is too
+     * large or cannot be read counts as holding them, as do files past the scan budget.
+     */
+    fun anyHolds(files: Collection<String>, names: Collection<String>): Boolean {
+        val needles = names.flatMap { name -> OWN_RESOURCE_CHARSETS.map { name.toByteArray(it) } }
+        var budget = MAX_SCAN_BYTES
+        for (location in files) {
+            val archive = File(location.substringBefore("!/"))
+            val entry = location.substringAfter("!/", "")
+            val bytes = if (entry.isEmpty()) {
+                if (!archive.isFile || archive.length() > MAX_RESOURCE_BYTES) return true
+                runCatching { archive.readBytes() }.getOrNull()
+            } else {
+                runCatching {
+                    ZipFile(archive).use { zip ->
+                        val found = zip.getEntry(entry)?.takeIf { it.size in 0..MAX_RESOURCE_BYTES }
+                        found?.let { zip.getInputStream(it).use { input -> input.readBytes() } }
+                    }
+                }.getOrNull()
+            } ?: return true
+            budget -= bytes.size
+            if (budget < 0 || needles.any { contains(bytes, it) }) return true
+        }
+        return false
+    }
+
     private fun namedInOwnResources(needles: Map<String, List<ByteArray>>): MutableSet<String> {
         val found = mutableSetOf<String>()
         directories.forEach { root -> searchTree(root, needles, found) }

@@ -52,14 +52,15 @@ guess.
   single names or walks the tree to it is not seen. The module's build script and its other files
   under `src/` are left out too when nothing else can carry them to a test: no class or resource
   of the task holds their path or file name (a resource as ASCII or UTF-16 text; one in another
-  encoding, or compressed, is not read for it; a resource of the build's own output under the root
-  that no test JVM read does not count, when the map recorded every test JVM's reads, the task runs
-  no test code in a JVM the agent cannot see, and the resource is not a jar's manifest: a test that
-  starts a plain child process reading it is not seen), the task hands its test JVM no path into the module
+  encoding, or compressed, is not read for it), the task hands its test JVM no path into the module
   (in a JVM argument, an environment value, a declared input or its working directory) and depends
-  on no task of it, and no build script reaches across. The build script reaches across when either
-  revision configures another project or the build at large (`project(":x") {}`, `rootProject`,
-  `allprojects`, `gradle.`, `apply from`, a `..` path), changes the plugins it applies, or belongs
+  on no task of it, and no build script reaches across. A resource of the build's own output under
+  the root that no test JVM read does not count when the map recorded every test JVM's reads, no
+  file a test JVM read holds the path or name, and the task runs no test code in a JVM the agent
+  cannot see; a jar's manifest, a source file and a multi-release variant always count, and a test
+  that starts a plain child process reading the resource is not seen. The build script reaches
+  across when either revision configures another project or the build at large (`project(":x") {}`,
+  `rootProject`, `allprojects`, `gradle.`, `apply from`, a `..` path), changes the plugins it applies, or belongs
   to a module that holds the tested one; and so does the settings script, or the build script of
   the tested module, one above it or the root, that names the module. The module's other files keep
   counting. A module counts as reached when a source or resource directory of the tested module, or
@@ -2451,9 +2452,10 @@ the Gradle plugin.
   into a project with no `.mvn` directory and no `root="true"` POM, is build state too. Maven's own
   `session.rootDirectory`, set once that directory exists, is compared neither with the test JVM's
   environment nor by a complement run, so a complement after the selecting run that created the
-  directory still narrows. Nor is `session.topDirectory`, the directory Maven was started from: a
-  test that reads it runs with another value, when Maven is started elsewhere, without being
-  selected for it.
+  directory still narrows. `session.topDirectory`, the directory Maven was started from, is not
+  compared with the test JVM's environment either: a test that reads it runs with another value,
+  when Maven is started elsewhere, without being selected for it. A complement run still compares
+  it.
 - **CI**: cache `.yoriwake/` as the [recipe](#without-the-action) caches `.gradle/yoriwake`, leaving
   out `.yoriwake/yoriwake/*/raw` and `.yoriwake/yoriwake/*/selection.tsv`. yoriwake-action runs
   Gradle only.
@@ -2469,7 +2471,8 @@ the Gradle plugin.
   one without includes, or with a `%regex[...]` include, reaches every module under it; excludes are
   not read. Edits to the others' sources are left out as on Gradle. An expression there that the build's properties cannot resolve leaves them in. Their POMs
   and other files under `src/` are left out too when no class or resource of the execution names
-  them (a resource no test read does not count, as on Gradle), no path any value of the module's effective `<build>` or `<properties>`, or a file that
+  them (a resource no test read does not count, as on Gradle), no path any value of the module's
+  effective `<build>` or `<properties>`, or a file that
   activates a profile of its POM or a parent's, holds lies in them or above them, they are not
   upstream of the module in the reactor, and the POM, in either revision, is not a parent, BOM,
   aggregator or `maven-plugin`, declares no build extension, names no path outside its module (`..`,

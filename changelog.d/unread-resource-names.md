@@ -1,3 +1,3 @@
 ### Changed
 
-- A sibling module's file named only by an own resource no test read no longer forces. Map: left alone.
+- A sibling's file named only in a build resource no test read no longer forces. Map: left alone.

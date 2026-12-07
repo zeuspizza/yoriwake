@@ -281,8 +281,13 @@ class ClasspathFactsTest {
             return scopedChange(change, facts(dir, listOf(resources), setOf(":lib")), mapDir = mapDir)
         }
 
+        File(resources, "other.txt").writeText("unrelated\n")
+        File(dir, "app/src/test/resources").mkdirs()
+        File(dir, "app/src/test/resources/a.properties").writeText("fixtures=../lib/nested/src/test/fixtures\n")
         assertEquals(change, scoped(recorded + "run/w1\t1\tread\tapp/build/resources/test/other.txt\n").droppedFiles)
         listOf(
+            "the resource's source copy read" to recorded + "run/w1\t1\tread\tapp/src/test/resources/a.properties\n",
+            "a file read that is gone" to recorded + "run/w1\t1\tread\tapp/build/gone.txt\n",
             "the resource read" to recorded + "run/w1\t1\tread\tapp/build/resources/test/a.properties\n",
             "a directory above it read" to recorded + "run/w1\t1\tread\tapp/build/resources\n",
             "every file read" to recorded + "run/w1\t1\tread\t*\n",
@@ -306,6 +311,8 @@ class ClasspathFactsTest {
             java.util.zip.ZipOutputStream(outputStream()).use { zip ->
                 zip.putNextEntry(java.util.zip.ZipEntry(entry))
                 zip.write("fixtures=../lib/nested/src/test/fixtures\n".toByteArray())
+                zip.putNextEntry(java.util.zip.ZipEntry("b.properties"))
+                zip.write("unrelated=1\n".toByteArray())
             }
         }
         fun scoped(jar: File, touches: String): io.github.zeuspizza.yoriwake.gradle.change.ScopedChange {
