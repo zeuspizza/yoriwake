@@ -112,6 +112,9 @@ class StampedConstantsFunctionalTest : FunctionalTestSupport() {
         val declared = "yoriwake { stampedConstants.add(\"dev.sample.Stamp#TIME\") }"
         build(dir, "build.gradle.kts" to kotlinBuild + "\n" + stampBuild + "\n" + declared, label, javaLabel, labelTest, secondClass, secondTest, classOrderByName)
         committed(dir)
+        // The Kotlin plugin's session directory, ignored as a real project ignores it.
+        File(dir, ".gitignore").appendText(System.lineSeparator() + ".kotlin/")
+        commit(dir, "ignore the Kotlin session directory")
         runner(dir, "test", "-Ptime=1").build()
         changeBeta(dir)
 
