@@ -20,9 +20,12 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.LOADED_WORKER_P
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.LOADED_WORKER_SUFFIX
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.MAP_SCHEMA_VERSION
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.MAP_SCHEMA_VERSION_FILE
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.METADATA_FIRST_TOUCH_FILE
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.METADATA_NAMED_TOUCH_FILE
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.MODE_ISOLATED
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.MODE_SHARED
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.NAMED_TOUCH_FILE
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.NO_OTHER_TOUCH
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.OUTCOME_FLAKY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.OUTCOME_NOT_A_TEST
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.OUTCOME_SUCCESSFUL
@@ -52,6 +55,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_LOOKUP
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_LOADER_MANIFEST
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_PLAN_STARTED
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_READ
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_METADATA_READ
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_JARS_RECORDED
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_JAR_REACHED
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_MISSED
@@ -162,6 +166,14 @@ internal object CoverageDecoder {
      * passing for agreement.
      */
     const val ANNOTATION_DIGESTS_FILE = "annotation-digests"
+
+    /**
+     * `className<TAB>metadata digest` for every class in this build's output: what a metadata
+     * reader can see of it (`Recordability.metadataDigest`). A metadata read of a class whose digest
+     * is unchanged dates nothing. Plugin-private, like the tables above: a missing table counts every
+     * class as changed.
+     */
+    const val METADATA_DIGESTS_FILE = "metadata-digests"
 
     /**
      * `path<TAB>sha256` for every non-class file the build produced on the test runtime classpath,
@@ -279,6 +291,8 @@ internal object CoverageDecoder {
         unorderedDigests: Map<String, String>? = null,
         /** See [ANNOTATION_DIGESTS_FILE]. Null when the walk did not finish; the file is then removed. */
         annotationDigests: Map<String, String>? = null,
+        /** See [METADATA_DIGESTS_FILE]. Null when the walk did not finish; the file is then removed. */
+        metadataDigests: Map<String, String>? = null,
         /** See [RESOURCE_DIGESTS_FILE]. Null when the walk did not finish; the file is then removed. */
         classpathFiles: Map<String, String>? = null,
         /** See [LINE_DIGESTS_FILE]. Null when the walk did not finish; the file is then removed. */
@@ -356,7 +370,7 @@ internal object CoverageDecoder {
         val merged = (retained + captured).distinct()
         val merged6 = mergeOrder(mapDir, recaptured, decoded, datesTheMap)
         val (positions, firstTouches, namedTouches, modes, resourceTouches) = merged6
-        val (jarTouches, missTouches, debugTouches) = merged6.drop(5)
+        val (jarTouches, missTouches, debugTouches, metadataFirstTouches, metadataNamedTouches) = merged6.drop(5)
 
         // Read before any write: its stamp names the records this capture merges with.
         val recordedJacoco = readJacocoVersion(mapDir)
@@ -368,6 +382,8 @@ internal object CoverageDecoder {
         writeAtomically(File(mapDir, POSITIONS_FILE), positions.joinToString("") { "$it\n" })
         writeAtomically(File(mapDir, FIRST_TOUCH_FILE), firstTouches.joinToString("") { "$it\n" })
         writeAtomically(File(mapDir, NAMED_TOUCH_FILE), namedTouches.joinToString("") { "$it\n" })
+        writeAtomically(File(mapDir, METADATA_FIRST_TOUCH_FILE), metadataFirstTouches.joinToString("") { "$it\n" })
+        writeAtomically(File(mapDir, METADATA_NAMED_TOUCH_FILE), metadataNamedTouches.joinToString("") { "$it\n" })
         writeAtomically(File(mapDir, JVM_MODE_FILE), modes.joinToString("") { "$it\n" })
         writeAtomically(File(mapDir, RESOURCE_TOUCH_FILE), resourceTouches.joinToString("") { "$it\n" })
         writeAtomically(File(mapDir, JAR_TOUCH_FILE), jarTouches.joinToString("") { "$it\n" })
@@ -405,6 +421,7 @@ internal object CoverageDecoder {
         writeDigestTable(File(mapDir, MASKED_DIGESTS_FILE), stamp?.let { maskedDigests?.plus(DEBUG_TOUCH_STAMP to it) }, datesTheMap)
         writeDigestTable(File(mapDir, UNORDERED_DIGESTS_FILE), stamp?.let { unorderedDigests?.plus(DEBUG_TOUCH_STAMP to it) }, datesTheMap)
         writeDigestTable(File(mapDir, ANNOTATION_DIGESTS_FILE), annotationDigests, datesTheMap)
+        writeDigestTable(File(mapDir, METADATA_DIGESTS_FILE), metadataDigests, datesTheMap)
         writeDigestTable(File(mapDir, RESOURCE_DIGESTS_FILE), classpathFiles?.mapKeys { Tsv.escape(it.key) }, datesTheMap)
         // The same gate: a record newer than the retained touches would compare a bump against them.
         if (datesTheMap) {
@@ -661,6 +678,10 @@ internal object CoverageDecoder {
 
     fun readClasspathFilesFrom(file: File): Map<String, String>? =
         readDigestTable(file)?.mapKeys { Tsv.unescape(it.key) }
+
+    /** Reads [METADATA_DIGESTS_FILE] as strictly as [readClassDigests]; null counts every class as changed. */
+    fun readMetadataDigests(mapDir: File): Map<String, String>? =
+        readDigestTable(File(mapDir, METADATA_DIGESTS_FILE))
 
     /** Reads [ANNOTATION_DIGESTS_FILE] as strictly as [readClassDigests]; null forces. */
     fun readAnnotationDigests(mapDir: File): Map<String, String>? =
@@ -972,6 +993,10 @@ internal object CoverageDecoder {
         val missTouches: List<String> = emptyList(),
         /** `jvm \t sequence \t class` rows; see [DEBUG_TOUCH_FILE]. */
         val debugTouches: List<String> = emptyList(),
+        /** `jvm \t sequence \t class` rows; see [METADATA_FIRST_TOUCH_FILE]. */
+        val metadataFirstTouches: List<String> = emptyList(),
+        /** `jvm \t sequence \t class` rows; see [METADATA_NAMED_TOUCH_FILE]. */
+        val metadataNamedTouches: List<String> = emptyList(),
     )
 
     /**
@@ -1010,9 +1035,24 @@ internal object CoverageDecoder {
         if (!index.isFile) return WorkerRecords(emptyList(), emptyList(), emptyList(), emptyList(), Tsv.join(jvm, MODE_SHARED))
         val inScope = { name: String -> includePackages.isEmpty() || includePackages.any { name.startsWith(it) } }
         val first = HashMap<String, Int>()
-        val touch = { name: String, sequence: Int -> first.merge(name, sequence, ::minOf); Unit }
+        // The same, leaving out metadata reads: what dates a class whose scan-visible declarations did not change.
+        val firstOther = HashMap<String, Int>()
+        val touch = { name: String, sequence: Int ->
+            first.merge(name, sequence, ::minOf)
+            firstOther.merge(name, sequence, ::minOf)
+            Unit
+        }
         val named = HashMap<String, Int>()
-        val touchNamed = { name: String, sequence: Int -> named.merge(name, sequence, ::minOf); Unit }
+        val namedOther = HashMap<String, Int>()
+        val touchNamed = { name: String, sequence: Int ->
+            named.merge(name, sequence, ::minOf)
+            namedOther.merge(name, sequence, ::minOf)
+            Unit
+        }
+        val metadataRead = MetadataSink(
+            first = { name, sequence -> first.merge(name, sequence, ::minOf) },
+            named = { name, sequence -> named.merge(name, sequence, ::minOf) },
+        )
         val positions = mutableListOf<String>()
         var unknownEngine = false
         // The outermost class of each test this JVM ran; null for a test id that names none.
@@ -1070,7 +1110,9 @@ internal object CoverageDecoder {
         }
         val debug = HashMap<String, Int>()
         val debugTouch = { name: String, sequence: Int -> debug.merge(name, sequence, ::minOf); Unit }
-        val discovery = readTouches(worker, inScope, touch, touchNamedAndJars, resourceSink(rootDir, resource), jars, debugTouch)
+        val discovery = readTouches(
+            worker, inScope, touch, touchNamedAndJars, resourceSink(rootDir, resource), jars, debugTouch, metadataRead,
+        )
         // Project code that ran during discovery (a class orderer, a filter, a listener) was handed
         // every test class without a lookup by name, and may have kept what it read for later tests.
         if (discovery != null && firstRanProjectCode < discovery.planStartedAt) {
@@ -1089,6 +1131,12 @@ internal object CoverageDecoder {
         val rows = { touches: Map<String, Int> ->
             touches.entries.sortedBy { it.key }.map { (name, sequence) -> Tsv.join(jvm, sequence.toString(), name) }
         }
+        // The rows a metadata read dated, each with the sequence of the class's first other touch.
+        val metadataRows = { touches: Map<String, Int>, other: Map<String, Int> ->
+            touches.entries.filter { (name, sequence) -> other[name].let { it == null || it > sequence } }
+                .sortedBy { it.key }
+                .map { (name, _) -> Tsv.join(jvm, other[name]?.toString() ?: NO_OTHER_TOUCH, name) }
+        }
         // Checked, not assumed from the flag: a host that forks differently still gets the truth.
         val mode = if (isolated && testClasses.size <= 1 && null !in testClasses) MODE_ISOLATED else MODE_SHARED
         val resourceRows = read.entries.sortedWith(compareBy({ it.key.first }, { it.key.second })).map { (key, sequence) ->
@@ -1096,7 +1144,7 @@ internal object CoverageDecoder {
         }
         return WorkerRecords(
             lines, positions, rows(first), rows(named), Tsv.join(jvm, mode), unreadUnowned, resourceRows,
-            rows(reached), rows(missed), rows(debug),
+            rows(reached), rows(missed), rows(debug), metadataRows(first, firstOther), metadataRows(named, namedOther),
         )
     }
 
@@ -1119,6 +1167,8 @@ internal object CoverageDecoder {
         jars: JarSink,
         /** Where [DEBUG_TOUCH_FILE]'s rows go: a class name, [FIRST_TOUCH_ANY] or [DEBUG_RECORDED]. */
         debug: (String, Int) -> Unit,
+        /** Where a reviewed reader's reads of class files go: first touches no other touch dates. */
+        metadataRead: MetadataSink,
     ): Discovery? {
         // Discovery loads and inspects every test class; what it did stays out of the named touches.
         var planStarted = false
@@ -1165,6 +1215,12 @@ internal object CoverageDecoder {
                     named(name)
                     if (inScope(name)) debugged(name, sequence)
                 }
+                // No debug touch: the reader skips debug information, so no line number reached it.
+                TOUCH_METADATA_READ -> namesForPath(parts[2]).filter(inScope).forEach { name ->
+                    metadataRead.first(name, sequence)
+                    if (!planStarted) discovered += name
+                    if (planStarted) metadataRead.named(name, sequence)
+                }
                 TOUCH_STACKS_RECORDED -> debug(DEBUG_RECORDED, 0)
                 TOUCH_STACK -> if (inScope(parts[2])) debugged(parts[2], sequence)
                 TOUCH_STACK_ALL -> debugged(FIRST_TOUCH_ANY, sequence)
@@ -1196,6 +1252,12 @@ internal object CoverageDecoder {
         if (!planStarted) touchNamed(FIRST_TOUCH_ANY, 0)
         return if (planStarted) Discovery(planStartedAt, discovered) else null
     }
+
+    /** Where [readTouches] reports a reviewed reader's reads of class files, which date first and named touches only. */
+    private class MetadataSink(
+        val first: (name: String, sequence: Int) -> Unit,
+        val named: (name: String, sequence: Int) -> Unit,
+    )
 
     /** Where [readTouches] reports the library module jars a JVM reached and the absent names it looked up. */
     private class JarSink(
@@ -1365,6 +1427,8 @@ internal object CoverageDecoder {
             (retained(JAR_TOUCH_FILE) + decoded.flatMap(WorkerRecords::jarTouches)).distinct().sorted(),
             (retained(MISS_TOUCH_FILE) + decoded.flatMap(WorkerRecords::missTouches)).distinct().sorted(),
             (retained(DEBUG_TOUCH_FILE) + decoded.flatMap(WorkerRecords::debugTouches)).distinct().sorted(),
+            (retained(METADATA_FIRST_TOUCH_FILE) + decoded.flatMap(WorkerRecords::metadataFirstTouches)).distinct().sorted(),
+            (retained(METADATA_NAMED_TOUCH_FILE) + decoded.flatMap(WorkerRecords::metadataNamedTouches)).distinct().sorted(),
         )
     }
 

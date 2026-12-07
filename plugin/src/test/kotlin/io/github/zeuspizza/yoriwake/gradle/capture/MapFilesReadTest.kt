@@ -50,6 +50,8 @@ class MapFilesReadTest {
         "CONSTANT_FIELDS_FILE" to "constant-fields", "MASKED_DIGESTS_FILE" to "class-digests-masked",
         "UNORDERED_DIGESTS_FILE" to "class-digests-unordered",
         "ANNOTATION_DIGESTS_FILE" to "annotation-digests", "CAPTURE_COMMIT_FILE" to "capture-commit",
+        "METADATA_DIGESTS_FILE" to "metadata-digests", "METADATA_FIRST_TOUCH_FILE" to "metadata-first-touch.tsv",
+        "METADATA_NAMED_TOUCH_FILE" to "metadata-named-touch.tsv",
         "RESOURCE_DIGESTS_FILE" to "resource-digests",
         "SNAPSHOT_FILE" to "worktree-snapshot", "MAP_SCHEMA_VERSION_FILE" to "schema-version",
         "ENVIRONMENT_FILE" to "environment.tsv", "ENVIRONMENT_FINGERPRINTS_FILE" to "environment-fingerprints.tsv",

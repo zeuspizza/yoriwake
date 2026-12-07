@@ -399,6 +399,20 @@ internal class DecodeRun(
                         }
                     }
                 }.getOrNull(),
+                // Every class as a metadata reader sees it, so a later run can tell a metadata read
+                // of a class whose declarations did not change from one that could see the change.
+                metadataDigests = runCatching {
+                    when (val scan = artifacts?.classDigests(Recordability::metadataDigest)) {
+                        null -> null
+                        is DigestScan.Found -> scan.digests
+                        is DigestScan.Refused -> {
+                            logger.info(
+                                "[yoriwake] $taskPath: no metadata digests recorded (${scan.kind}: ${scan.reason})"
+                            )
+                            null
+                        }
+                    }
+                }.getOrNull(),
                 // Every class with its line information left out, so a later run can tell an edit that
                 // moved only lines. Recorded whether or not the flag is on, so turning it on works at once.
                 lineDigests = runCatching {

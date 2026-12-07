@@ -259,6 +259,17 @@ internal object Recordability {
     }.getOrElse { Digest.refused("its bytecode could not be read: $it") }
 
     /**
+     * A digest of what a metadata reader can see of the class without its code: its declarations
+     * (header, enclosing and member classes, method signatures in order) and its annotations. A
+     * body-only edit leaves it alone; a method added, moved or re-annotated moves it.
+     */
+    fun metadataDigest(classBytes: ByteArray): Digest = runCatching {
+        val visitor = MetadataDigestVisitor()
+        ClassReader(classBytes).accept(visitor, ClassReader.SKIP_CODE or ClassReader.SKIP_FRAMES)
+        Digest.of(hash(visitor.canonical()))
+    }.getOrElse { Digest.refused("its bytecode could not be read: $it") }
+
+    /**
      * The descriptors of the annotations on the class itself: runtime-visible or not, declaration
      * or type use. Null when the bytes cannot be read. The declaration annotations of the closed
      * list kotlinc writes unasked ([COMPILER_WRITTEN_ANNOTATIONS]: `kotlin.Metadata` on every class,

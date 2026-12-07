@@ -195,6 +195,51 @@ internal fun ownTestClassesByBytes(facts: ClasspathView, changedBytes: Set<Strin
     }
 }
 
+/** What a metadata read of a changed class can tell; see [metadataVerdicts]. */
+internal data class MetadataVerdicts(
+    /** Classes whose metadata digest is the capture's, by binary name: a metadata read of one dates nothing. */
+    val unchanged: Set<String>,
+    /**
+     * Of the changed bytes no changed source accounts for, those of [unchanged] that clear every
+     * absence gate but the class-level annotation one: a framework acting on an annotation reads it
+     * through a metadata read, which the agent records, and the annotation did not change.
+     */
+    val absenceProvable: Set<String>,
+) {
+    companion object {
+        val NONE = MetadataVerdicts(emptySet(), emptySet())
+    }
+}
+
+/**
+ * Which classes of [prefixes] and [changedBytes] a metadata reader sees as the capture did, by the
+ * map's metadata digests. Nothing, when the map has no digests or the artifacts cannot be read.
+ */
+internal fun metadataVerdicts(
+    mapDir: File,
+    facts: ClasspathView,
+    prefixes: Collection<String>,
+    changedBytes: Collection<String>,
+    /** The name a class was recorded under, as for [establish]. */
+    recordedAs: (String) -> String = { it },
+): MetadataVerdicts = runCatching {
+    if (prefixes.isEmpty() && changedBytes.isEmpty()) return MetadataVerdicts.NONE
+    val recorded = CoverageDecoder.readMetadataDigests(mapDir) ?: return MetadataVerdicts.NONE
+    val artifacts = TaskArtifacts(facts.classpathFiles(), facts.buildDirs.values, facts.testOutputFiles())
+    val bytesOnly = Selector.bytesOnly(changedBytes, prefixes)
+    val classes = prefixes.flatMap { artifacts.classesFor(it).orEmpty() } +
+        bytesOnly.mapNotNull { name -> artifacts.classesFor(name)?.firstOrNull { (compiled, _) -> compiled == name } }
+    val unchanged = classes.filter { (name, bytes) ->
+        val now = Recordability.metadataDigest(bytes).value
+        now != null && recorded[recordedAs(name)] == now
+    }.mapTo(sortedSetOf()) { it.first }
+    val candidates = bytesOnly.filterTo(sortedSetOf()) { it in unchanged }
+    if (candidates.isEmpty() || artifacts.runsCodeInUnobservedJvms()) return MetadataVerdicts(unchanged, emptySet())
+    val verdicts = absenceVerdicts({}, mapDir, candidates, artifacts)
+    val provable = verdicts.filterValues { it.provable }.keys
+    MetadataVerdicts(unchanged, provable - unheldAtCapture(mapDir, provable, artifacts, recordedAs).keys)
+}.getOrDefault(MetadataVerdicts.NONE)
+
 /**
  * The change set widened by every class that inlined it, or a refusal to narrow this run at all.
  *
@@ -997,6 +1042,8 @@ internal fun changeSet(
     movedFiles: Collection<String>,
     /** [InlineWidening.lines]; null with `narrowLineOnlyChanges` off. */
     lines: LineOnly? = null,
+    /** [metadataVerdicts] of the change; none leaves every metadata read a touch. */
+    metadata: MetadataVerdicts = MetadataVerdicts.NONE,
 ): io.github.zeuspizza.yoriwake.agent.select.ChangeSet =
     io.github.zeuspizza.yoriwake.agent.select.ChangeSet.of(
         changed.map(scoped.change::movedFrom).distinct(), scoped.change.unmappablePaths.sorted(),
@@ -1009,6 +1056,7 @@ internal fun changeSet(
         .withChangedBytes(changedBytes.sorted())
         .withMovedFiles(movedFiles.sorted())
         .withIgnoredPaths(scoped.ignore.ignored.map { it.path })
+        .withMetadata(metadata.unchanged.sorted(), metadata.absenceProvable.sorted())
 
 /** What the daemon can say about the run the test JVM is about to perform. */
 internal data class FullRunOutlook(
@@ -1031,13 +1079,14 @@ internal fun wouldRunEverything(
     paths: List<String>,
     bump: DependencyRule.Verdict.Accepted? = null,
     unionFilter: String? = null,
+    metadata: MetadataVerdicts = MetadataVerdicts.NONE,
 ): FullRunOutlook = runCatching {
     val map = io.github.zeuspizza.yoriwake.agent.select.MapReader.read(mapDir, unionFilter)
     if (!map.isUsable) return FullRunOutlook(fullRun = true, mapUsable = false)
     FullRunOutlook(
         fullRun = io.github.zeuspizza.yoriwake.agent.select.Selector.decide(
             map,
-            changeSet(changed.sorted(), paths, scoped, established, widening.changedBytes, widening.movedFiles, widening.lines)
+            changeSet(changed.sorted(), paths, scoped, established, widening.changedBytes, widening.movedFiles, widening.lines, metadata)
                 .withChangedJars(bump?.modules.orEmpty(), bump?.directories.orEmpty())
                 .withDaemonRefusal(widening.refusal),
             emptyList(),

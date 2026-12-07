@@ -339,6 +339,7 @@ public final class Selector {
             return Decision.fullRun(map.unusableReason(), Decision.FullRunKind.MAP_UNUSABLE,
                     Collections.<String>emptySet());
         }
+        map = withoutUnchangedMetadataReads(map, change, changedClassPrefixes);
 
         List<MapReader.Entry> tests = new ArrayList<>();
         List<MapReader.Entry> classScoped = new ArrayList<>();
@@ -444,7 +445,8 @@ public final class Selector {
         // tests are known, and a constant it copied moves its bytes with no source change.
         List<String> unrecorded = new ArrayList<>();
         for (String name : changedBytes) {
-            if (!recordedByAny(map.entries(), name) && !ownTestClasses.contains(name)) {
+            if (!recordedByAny(map.entries(), name) && !ownTestClasses.contains(name)
+                    && !onlyMetadataRead(map, name, change)) {
                 unrecorded.add(name);
             }
         }
@@ -581,6 +583,7 @@ public final class Selector {
         }
         Collection<String> changed = changedWithUnjudgedLines(map, change);
         Collection<String> linesOnly = linesOnlyOf(map, change);
+        map = withoutUnchangedMetadataReads(map, change, changed);
         List<MapReader.Entry> entries = map.entries();
 
         List<MapReader.Entry> tests = new ArrayList<>();
@@ -623,7 +626,8 @@ public final class Selector {
             }
         }
         for (String name : bytes) {
-            if (!recordedByAny(entries, name) && !change.ownTestClasses().contains(name)) {
+            if (!recordedByAny(entries, name) && !change.ownTestClasses().contains(name)
+                    && !onlyMetadataRead(map, name, change)) {
                 forcing.add(Decision.FullRunKind.NO_COVERAGE_FOR_CHANGED_BYTES);
                 break;
             }
@@ -683,6 +687,56 @@ public final class Selector {
             forcing.add(Decision.FullRunKind.STARTUP_COVERAGE);
         }
         return new Rules(basis, forcing, byTest, knownTestIds);
+    }
+
+    /**
+     * The map with the metadata reads of each class whose scan-visible declarations did not change
+     * no longer dating it: what the reader handed on is what it handed on at capture. A changed
+     * class no test recorded keeps its metadata reads, which date it as before, so a class only a
+     * scan read never forces where it did not before.
+     */
+    private static MapReader.Result withoutUnchangedMetadataReads(MapReader.Result map, ChangeSet change,
+            Collection<String> changedClassPrefixes) {
+        if (change.metadataUnchanged().isEmpty()) {
+            return map;
+        }
+        Set<String> unchanged = new HashSet<>(change.metadataUnchanged());
+        for (String prefix : changedClassPrefixes) {
+            if (knownToMap(map.entries(), prefix, changedClassPrefixes) || change.ownTestClasses().contains(prefix)) {
+                continue;
+            }
+            unchanged.removeIf(name -> matchesSourceFile(name, prefix, changedClassPrefixes));
+        }
+        return map.withoutMetadataReadsOf(unchanged);
+    }
+
+    /**
+     * Whether a class of changed bytes no test recorded was seen by nothing but a metadata reader
+     * that saw it as the capture did: the daemon proved its absence but for its class-level
+     * annotation, which that reader read unchanged; a trustworthy loaded-class union speaks for it
+     * and lacks it; and no capturing JVM touched it otherwise. {@code map} is already without the
+     * metadata reads of unchanged classes. A JVM that touched every class ({@code *}) does not
+     * count: its window still runs every test from that touch on.
+     */
+    private static boolean onlyMetadataRead(MapReader.Result map, String name, ChangeSet change) {
+        if (!change.metadataAbsenceProvable().contains(name) || !change.metadataUnchanged().contains(name)) {
+            return false;
+        }
+        Set<String> loaded = map.loadedClasses();
+        if (loaded == null || !map.unionSpeaksFor(name) || loaded.contains(name)) {
+            return false;
+        }
+        for (MapReader.FirstTouch touch : map.firstTouches()) {
+            if (name.equals(touch.className())) {
+                return false;
+            }
+        }
+        for (MapReader.FirstTouch touch : map.namedTouches()) {
+            if (name.equals(touch.className())) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean touchesStartup(List<MapReader.Entry> global, Collection<String> changedClassPrefixes,

@@ -65,7 +65,7 @@ final class ResourceReads {
                 }
                 if (isClassOrSource(entry.getName())) {
                     if (!definingAClass()) {
-                        recorder.touchNamed(AgentContract.TOUCH_READ, entry.getName());
+                        recorder.touchNamed(readKind(entry.getName()), entry.getName());
                     }
                 } else {
                     String jar = new File(zip.getName()).getAbsolutePath();
@@ -87,7 +87,7 @@ final class ResourceReads {
             String path = opened instanceof File ? ((File) opened).getPath() : String.valueOf(opened);
             if (isClassOrSource(path)) {
                 if (!definingAClass()) {
-                    recorder.touchNamed(AgentContract.TOUCH_READ, path);
+                    recorder.touchNamed(readKind(path), path);
                 }
                 // A source file a test opens is also a file it read, by its path: a snippet under
                 // `docs/` is one, and its class name, if any, says nothing about where it lives.
@@ -119,6 +119,12 @@ final class ResourceReads {
         } finally {
             recorder.inside.remove();
         }
+    }
+
+    /** A reviewed reader's read of a class file is a metadata read; any other read is a touch. */
+    private static String readKind(String path) {
+        return path.endsWith(".class") && ReviewedReaders.metadataRead()
+                ? AgentContract.TOUCH_METADATA_READ : AgentContract.TOUCH_READ;
     }
 
     /**

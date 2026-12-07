@@ -236,6 +236,7 @@ JDK_CODE = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/JdkCo
 READ_HOOKS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/ReadHooks.java"
 REVIEWED_LIBRARIES = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/ReviewedLibraries.java"
 REVIEWED_CHILDREN = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/ReviewedChildren.java"
+REVIEWED_READERS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/ReviewedReaders.java"
 GUARD_HOOKS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/GuardHooks.java"
 JAR_IDENTITY = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/JarIdentity.java"
 LIBRARY_DIGEST = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/LibraryDigest.java"
@@ -2701,6 +2702,40 @@ MUTATIONS = [
      "                        ReviewedChildren.defined(loader, name, domain, bytes);\n",
      "",
      functional_suite, "a test that mocks inline inside a sandbox that defines Mockito with no code source does not select every later test"),
+    # A Spring scan's read of a class file dates the class apart from a touch. Each half that widens
+    # what counts as such a read, or what it lifts, fails toward a skipped test.
+    ("a Spring reader of a release outside the review counts as reviewed", REVIEWED_READERS,
+     "                    && VERSIONS.contains(of.getImplementationVersion()) && home(reader) != null;",
+     "                    && home(reader) != null;",
+     agent_suite, "the same reader from a release outside the review is a touch"),
+    ("a project's code between the open and the reader is passed over", REVIEWED_READERS,
+     "            if (!READER.equals(owner.getName()) || !READ.equals(frame.getMethodName()) || !REVIEWED.get(owner)) {\n"
+     "                return false;",
+     "            if (!READER.equals(owner.getName()) || !READ.equals(frame.getMethodName()) || !REVIEWED.get(owner)) {\n"
+     "                continue;",
+     agent_suite, "a resource of the project's between the reader and the file is a touch"),
+    ("a later touch of a class only a scan read first is dropped with the read", MAP_READER,
+     "                if (other != null) {\n"
+     "                    kept.add(touch.jvm(), other, touch.className());",
+     "                if (false) {\n"
+     "                    kept.add(touch.jvm(), other, touch.className());",
+     agent_suite, "a later load in the same JVM dates the class from the load"),
+    ("a changed class no test recorded loses its scan's window", SELECTOR,
+     "            unchanged.removeIf(name -> matchesSourceFile(name, prefix, changedClassPrefixes));\n",
+     "",
+     agent_suite, "a changed class no test recorded keeps its read's window, as before"),
+    ("changed bytes a capturing JVM loaded are lifted as only scanned", SELECTOR,
+     "        if (loaded == null || !map.unionSpeaksFor(name) || loaded.contains(name)) {",
+     "        if (loaded == null || !map.unionSpeaksFor(name)) {",
+     agent_suite, "the same bytes force when a capturing JVM loaded the class"),
+    ("changed bytes something else read are lifted as only scanned", SELECTOR,
+     "        for (MapReader.FirstTouch touch : map.firstTouches()) {\n"
+     "            if (name.equals(touch.className())) {\n"
+     "                return false;",
+     "        for (MapReader.FirstTouch touch : map.firstTouches()) {\n"
+     "            if (name.equals(touch.className())) {\n"
+     "                continue;",
+     agent_suite, "the same bytes force when anything but the reader read them"),
     ("the child-process hook no longer passes the command", READ_HOOKS,
      '            + "[Ljava/lang/ProcessBuilder$Redirect;Z)Ljava/lang/Process;", "0"},',
      '            + "[Ljava/lang/ProcessBuilder$Redirect;Z)Ljava/lang/Process;", "-2"},',

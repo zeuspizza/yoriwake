@@ -37,6 +37,9 @@ internal object MapProvenance {
         CoverageDecoder.CONSTANTS_FILE,
         CoverageDecoder.CLASS_DIGESTS_FILE,
         CoverageDecoder.ANNOTATION_DIGESTS_FILE,
+        CoverageDecoder.METADATA_DIGESTS_FILE,
+        AgentContract.METADATA_FIRST_TOUCH_FILE,
+        AgentContract.METADATA_NAMED_TOUCH_FILE,
         CoverageDecoder.RESOURCE_DIGESTS_FILE,
         CoverageDecoder.CAPTURE_COMMIT_FILE,
         WorkingTree.SNAPSHOT_FILE,
@@ -103,6 +106,18 @@ internal object MapProvenance {
                 "annotation-digests", "resource-digests", "capture-commit", "worktree-snapshot", "schema-version",
                 "jar-touch.tsv", "miss-touch.tsv", "debug-touch.tsv", "line-digests", "constant-fields",
                 "class-digests-masked", "classpath.tsv", "classpath-dirs.tsv", "jacoco-version",
+            ),
+        ),
+        EarlierScheme(
+            "0.8.0 to 0.9.0",
+            listOf(
+                "coverage.tsv", "positions.tsv", "first-touch.tsv", "named-touch.tsv", "resource-touch.tsv",
+                "jvm-mode.tsv", "environment.tsv", "environment-fingerprints.tsv", "fingerprint-salt",
+                "test-inputs.tsv", "test-inputs-blocks.tsv", "scope", "effective-scope", "loaded.txt",
+                "loaded-provenance", "loaded-scope", "constants", "class-digests", "annotation-digests",
+                "resource-digests", "capture-commit", "worktree-snapshot", "schema-version", "jar-touch.tsv",
+                "miss-touch.tsv", "debug-touch.tsv", "line-digests", "constant-fields", "class-digests-masked",
+                "class-digests-unordered", "classpath.tsv", "classpath-dirs.tsv", "jacoco-version",
             ),
         ),
     )

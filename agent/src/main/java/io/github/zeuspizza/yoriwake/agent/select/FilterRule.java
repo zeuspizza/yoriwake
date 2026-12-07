@@ -44,6 +44,8 @@ public final class FilterRule {
             AgentContract.OWN_TEST_CLASSES_PROPERTY,
             AgentContract.EXEMPT_TEST_CLASSES_PROPERTY,
             AgentContract.CHANGED_BYTES_PROPERTY,
+            AgentContract.METADATA_UNCHANGED_PROPERTY,
+            AgentContract.METADATA_ABSENCE_PROVABLE_PROPERTY,
             AgentContract.MOVED_FILES_PROPERTY,
             AgentContract.CHANGED_JARS_PROPERTY,
             AgentContract.MISS_DIRECTORIES_PROPERTY,
@@ -71,6 +73,8 @@ public final class FilterRule {
                     AgentContract.OWN_TEST_CLASSES_PROPERTY,
                     AgentContract.EXEMPT_TEST_CLASSES_PROPERTY,
                     AgentContract.CHANGED_BYTES_PROPERTY,
+                    AgentContract.METADATA_UNCHANGED_PROPERTY,
+                    AgentContract.METADATA_ABSENCE_PROVABLE_PROPERTY,
                     AgentContract.MOVED_FILES_PROPERTY,
                     AgentContract.CHANGED_JARS_PROPERTY,
                     AgentContract.MISS_DIRECTORIES_PROPERTY,
@@ -147,7 +151,10 @@ public final class FilterRule {
 
     /** The decision a test JVM makes from these properties and this map. */
     public static Selector.Decision decisionFrom(UnaryOperator<String> property, File mapDir) {
-        return decisionFrom(property, mapDir, System.getProperty("java.specification.version"));
+        // Asked only when it can matter: the answer reads the class path.
+        String metadataProvable = property.apply(AgentContract.METADATA_ABSENCE_PROVABLE_PROPERTY);
+        return decisionFrom(property, mapDir, System.getProperty("java.specification.version"),
+                metadataProvable != null && !metadataProvable.isEmpty() && springAotEnabled());
     }
 
     /**
@@ -156,6 +163,15 @@ public final class FilterRule {
      */
     public static Selector.Decision decisionFrom(
             UnaryOperator<String> property, File mapDir, String testJvmSpecification) {
+        return decisionFrom(property, mapDir, testJvmSpecification, false);
+    }
+
+    /**
+     * The same decision, with whether the test JVM runs Spring in AOT mode, which loads the
+     * generated classes a scan otherwise only reads.
+     */
+    static Selector.Decision decisionFrom(
+            UnaryOperator<String> property, File mapDir, String testJvmSpecification, boolean springAot) {
         ChangeSet change = ChangeSet.of(
                         splitProperty(property, AgentContract.CHANGED_CLASSES_PROPERTY),
                         splitProperty(property, AgentContract.UNMAPPABLE_PATHS_PROPERTY))
@@ -164,6 +180,10 @@ public final class FilterRule {
                 .withOwnTestClasses(splitProperty(property, AgentContract.OWN_TEST_CLASSES_PROPERTY))
                 .withExemptTestClasses(splitProperty(property, AgentContract.EXEMPT_TEST_CLASSES_PROPERTY))
                 .withChangedBytes(splitProperty(property, AgentContract.CHANGED_BYTES_PROPERTY))
+                .withMetadata(splitProperty(property, AgentContract.METADATA_UNCHANGED_PROPERTY),
+                        // Spring's AOT mode loads the generated classes a scan only reads otherwise.
+                        springAot ? Collections.<String>emptySet()
+                                : splitProperty(property, AgentContract.METADATA_ABSENCE_PROVABLE_PROPERTY))
                 .withMovedFiles(movedFiles(property))
                 .withChangedJars(escapedList(property, AgentContract.CHANGED_JARS_PROPERTY),
                         escapedList(property, AgentContract.MISS_DIRECTORIES_PROPERTY))
@@ -193,6 +213,32 @@ public final class FilterRule {
                     Collections.<Selector.Decision.FullRunKind>emptyList()));
         }
         return decision;
+    }
+
+    /**
+     * Whether Spring's {@code spring.aot.enabled} flag is set in this JVM, as a system property or
+     * in a {@code spring.properties} file on its class path, as Spring reads it. Anything that
+     * cannot be read counts as set.
+     */
+    static boolean springAotEnabled() {
+        try {
+            if (System.getProperty("spring.aot.enabled") != null) {
+                return true;
+            }
+            java.util.Enumeration<java.net.URL> files = ClassLoader.getSystemClassLoader().getResources("spring.properties");
+            while (files.hasMoreElements()) {
+                java.util.Properties read = new java.util.Properties();
+                try (java.io.InputStream in = files.nextElement().openStream()) {
+                    read.load(in);
+                }
+                if (read.getProperty("spring.aot.enabled") != null) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Throwable t) {
+            return true;
+        }
     }
 
     /**
