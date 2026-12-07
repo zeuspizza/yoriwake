@@ -309,6 +309,9 @@ INIT_SCRIPT = "scripts/yoriwake.init.gradle.kts"
 # decides which class files can be read at all, and one corpus guest compiles to a version an older
 # ASM refuses.
 PLUGIN_BUILD = "plugin/build.gradle.kts"
+MAVEN_BUILD = "maven/build.gradle.kts"
+MCP_BUILD = "mcp/build.gradle.kts"
+MCP_JAR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/McpJar.kt"
 # The user docs whose names, flags, tokens and printed lines the reference suite checks against the
 # code.
 REFERENCE_DOC = "docs/reference.md"
@@ -516,6 +519,19 @@ def sbom_suite():
         if compile_errors else ["the SBOM suite failed somewhere other than checkSbom"]
 
 
+def mcp_suite():
+    """The entry jar's check that it runs on its own. Gradle exits non-zero when it fires."""
+    done = gradle([":mcp:verifyNoRuntimeDependencies", "--rerun"])
+    if done.returncode == 0:
+        return []
+    lines = (done.stdout + done.stderr).splitlines()
+    failed = next((i for i, l in enumerate(lines)
+                   if "Execution failed for task ':mcp:verifyNoRuntimeDependencies'" in l), None)
+    if failed is not None:
+        return [next((l.strip() for l in lines[failed + 1:] if l.startswith("> ")), "verifyNoRuntimeDependencies failed")]
+    return ["the entry jar suite failed somewhere other than verifyNoRuntimeDependencies"]
+
+
 def portal_suite():
     """The release's Portal upload, against a stand-in Portal: it must send the features the jar
     declares. `check_portal_upload.py` exits non-zero when it fires."""
@@ -601,6 +617,8 @@ def unit_suite():
          "--tests", "*JacocoSwapTest*",
          # What the test-settings record leaves out as yoriwake's own.
          "--tests", "*TestInputsViewTest*",
+         # The entry jar's extraction: written only when its bytes change, replaced whole.
+         "--tests", "*McpJarTest*",
          "--rerun"])
     if done.returncode == 0:
         return []
@@ -722,8 +740,9 @@ def decoder_suite():
 
 
 def maven_unit_suite():
-    """The Maven plugin's unit tests of the classpath digest a Maven build stamps its record with."""
-    done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--rerun"])
+    """The Maven plugin's unit tests of the classpath digest a Maven build stamps its record with,
+    and of the entry jar it nests."""
+    done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--tests", "*McpJarBundleTest*", "--rerun"])
     if done.returncode == 0:
         return []
     lines = (done.stdout + done.stderr).splitlines()
@@ -887,8 +906,8 @@ SUITES = [
     # Pure Python over one fixture repository, with javac for the gate's stand-in.
     ("revert", revert_suite, 10.5),
     ("decoder", decoder_suite, 5),
-    # An estimate until a guard run measures it: one class of two tests, as the decoder suite.
-    ("maven unit", maven_unit_suite, 5),
+    # An estimate until a guard run measures it: two classes, one of them forking a JVM.
+    ("maven unit", maven_unit_suite, 6),
     # Two classes, one of them a few dozen `git init`s.
     ("dependency", dependency_suite, 8),
     # Three classes, javac in-process for one; guard_costs.json carries its measured cost.
@@ -908,6 +927,8 @@ SUITES = [
     # The shaded jars and both direct SBOMs, then the merge and its check; an estimate until a
     # guard run measures it.
     ("sbom", sbom_suite, 10),
+    # One small jar compiled and read; an estimate until a guard run measures it.
+    ("mcp", mcp_suite, 3),
     # The release repository built at a throwaway version, then one upload to a stand-in Portal.
     ("portal", portal_suite, 3),
     ("configuration guards", guard_suite, 17),
@@ -2066,6 +2087,27 @@ MUTATIONS = [
      'val packageOf = mapOf("org.jacoco:org.jacoco.core" to "org.jacoco.core", "org.ow2.asm" to "org.objectweb.asm")',
      'val packageOf = mapOf("org.jacoco:org.jacoco.core" to "org.jacoco.core")',
      sbom_suite, "the plugin jar carries"),
+    # ------------------------------------------------ the entry jar both plugins nest
+    #
+    # A rewrite on every extraction would replace a jar a running process holds; a Maven plugin
+    # without the jar would fail only when a goal first forks it; a library on the jar's runtime
+    # classpath would fail only when the entry that needs it runs.
+    ("the entry jar is rewritten on every extraction", MCP_JAR,
+     "        if (target.isFile && target.length() == bytes.size.toLong() && Files.readAllBytes(target.toPath()).contentEquals(bytes)) return target\n",
+     "",
+     unit_suite, "the same bytes leave the file untouched"),
+    ("the Maven plugin stops nesting the entry jar", MAVEN_BUILD,
+     '    output.dir(mapOf("builtBy" to bundleMcp), layout.buildDirectory.dir("bundled-mcp"))\n',
+     "",
+     maven_unit_suite, "the Maven plugin bundles a jar that runs"),
+    ("the entry jar takes a runtime dependency", MCP_BUILD,
+     "dependencies {\n",
+     'dependencies {\n    implementation("org.ow2.asm:asm:9.10.1")\n',
+     mcp_suite, "The entry jar must run on its own"),
+    ("the Gradle plugin stops nesting the entry jar", PLUGIN_BUILD,
+     '    output.dir(mapOf("builtBy" to bundleMcp), layout.buildDirectory.dir("bundled-mcp"))\n',
+     "",
+     sbom_suite, "the plugin jar lacks yoriwake-mcp.jar"),
     # The Portal refuses a version that drops a feature declaration an earlier one made, after the
     # signed files are sent; the upload must carry what the jar's descriptor declares.
     ("the release upload stops sending the jar's declared features", PLUGIN_BUILD,
@@ -6858,7 +6900,7 @@ SUITE_TESTS = {
     "order": ("bench/test_family_order.py", "bench/test_replay_order.py"),
     "revert": ("bench/test_revert.py",),
     "decoder": ("plugin/src/test/",),
-    "maven unit": ("maven/src/test/",),
+    "maven unit": ("maven/src/test/", "maven/build.gradle.kts"),
     "dependency": ("plugin/src/test/",),
     "line only": ("plugin/src/test/",),
     "reference": ("plugin/src/test/", REFERENCE_DOC, CONTRACT_DOC),
@@ -6869,6 +6911,7 @@ SUITE_TESTS = {
     "qualify": ("bench/test_qualify.py",),
     "config cost": ("bench/test_config_cost.py",),
     "sbom": ("plugin/build.gradle.kts", "agent/build.gradle.kts"),
+    "mcp": ("mcp/",),
     "portal": ("plugin/build.gradle.kts", "scripts/check_portal_upload.py"),
     "configuration guards": ("plugin/src/functionalTest/",),
     "python": ("bench/test_run.py",),
@@ -6882,7 +6925,7 @@ SUITE_TESTS = {
 }
 # A change to how the Gradle suites are BUILT can break any of them, so it selects all of them.
 GRADLE_SUITES = {"decoder", "maven unit", "line only", "agent", "jdk identity", "unit", "configuration guards", "functional",
-                 "replay", "break", "sbom", "portal", "reference", "maven", "maven break"}
+                 "replay", "break", "sbom", "mcp", "portal", "reference", "maven", "maven break"}
 # Run with NOTHING beside them. The functional suite has failed unmutated in a worker while only
 # Python suites ran next to it, and passed alone in the same tree: its TestKit builds compare
 # file timestamps, and load moves them. Its guards run after the parallel phase, one at a time. The
@@ -6933,7 +6976,8 @@ def _locked(name):
     """Whether a suite's runs take the Gradle lock: every Gradle suite not named safe without it."""
     return name in GRADLE_SUITES and name not in UNLOCKED_SUITES
 BUILD_FILES = ("build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradle/",
-               "agent/build.gradle.kts", "plugin/build.gradle.kts", "core/build.gradle.kts", "maven/build.gradle.kts")
+               "agent/build.gradle.kts", "plugin/build.gradle.kts", "core/build.gradle.kts", "maven/build.gradle.kts",
+               "mcp/build.gradle.kts")
 
 
 def _under(path, prefixes):

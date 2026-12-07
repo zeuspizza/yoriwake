@@ -4158,7 +4158,8 @@ def gradle_tasks(job):
 # that read the shipped files.
 REHEARSAL_FILES = [":plugin:publishAllPublicationsToBuildLocalRepository",
                    ":maven:publishMavenPluginPublicationToBuildLocalRepository", ":plugin:bundleAgent", ":plugin:mergeSbom"]
-RELEASE_ONLY = REHEARSAL_FILES + [":plugin:checkSbom", ":agent:verifyNoRuntimeDependencies", ":maven:checkShadedStrings"]
+RELEASE_ONLY = REHEARSAL_FILES + [":plugin:checkSbom", ":agent:verifyNoRuntimeDependencies",
+                                  ":mcp:verifyNoRuntimeDependencies", ":maven:checkShadedStrings"]
 # The unit tests that compare a doc with the code, which a reused rehearsal does not vouch for when the
 # doc changed since: no doc reaches a shipped file.
 DOC_TESTS = [":plugin:test", ":agent:test"]

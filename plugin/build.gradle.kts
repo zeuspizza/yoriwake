@@ -106,6 +106,23 @@ val bundleAgent by tasks.registering(Copy::class) {
     rename { "yoriwake-agent.jar" }
 }
 
+// The entry jar a command forks as its own Java process: nested whole, its classes never on the
+// daemon's classpath.
+val mcpJar: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+
+dependencies {
+    mcpJar(project(":mcp"))
+}
+
+val bundleMcp by tasks.registering(Copy::class) {
+    from(mcpJar)
+    into(layout.buildDirectory.dir("bundled-mcp"))
+    rename { "yoriwake-mcp.jar" }
+}
+
 // The agent's classes as well as its jar: the nested jar goes to the test JVM via -javaagent, the
 // unpacked classes let the daemon call Selector before that JVM starts.
 val unpackAgentClasses by tasks.registering(Sync::class) {
@@ -138,6 +155,7 @@ val bundleJacocoAgent by tasks.registering(Copy::class) {
 
 sourceSets.main {
     output.dir(mapOf("builtBy" to bundleAgent), layout.buildDirectory.dir("bundled-agent"))
+    output.dir(mapOf("builtBy" to bundleMcp), layout.buildDirectory.dir("bundled-mcp"))
     output.dir(mapOf("builtBy" to bundleJacocoAgent), layout.buildDirectory.dir("bundled-jacoco-agent"))
     output.dir(mapOf("builtBy" to unpackAgentClasses), layout.buildDirectory.dir("agent-classes"))
 }
@@ -361,6 +379,12 @@ val mergeSbom by tasks.registering {
             "description" to "The test JVM's agent: nested in the plugin jar as yoriwake-agent.jar, and its classes unpacked into it",
             "components" to components(agentBom.get().asFile).map { library(it, agentRelocations) },
         )
+        // The plugin's own code, built from this repository and bundling nothing.
+        val mcp = linkedMapOf(
+            "type" to "library", "bom-ref" to purl("yoriwake-mcp"), "group" to "io.github.zeuspizza",
+            "name" to "yoriwake-mcp", "version" to v, "purl" to purl("yoriwake-mcp"),
+            "description" to "The command-line entries a command forks: nested in the plugin jar as yoriwake-mcp.jar",
+        )
         val jacocoAgent = linkedMapOf(
             "type" to "library", "bom-ref" to jacocoAgentPurl, "group" to "org.jacoco", "name" to "org.jacoco.agent",
             "version" to jacocoAgentVersion, "purl" to jacocoAgentPurl,
@@ -381,7 +405,7 @@ val mergeSbom by tasks.registering {
             ),
             // The core module is the plugin's own code, compiled into its jar, not a library it bundles.
             "components" to components(pluginBom.get().asFile).filterNot { "project_path=" in it["purl"] as String }
-                .map { library(it, pluginRelocations) } + agent + jacocoAgent,
+                .map { library(it, pluginRelocations) } + agent + mcp + jacocoAgent,
         )
         // GitHub's attestation refuses a CycloneDX document without a serial number. A random one
         // would make two builds of one commit differ, so it is derived from the document itself.
@@ -424,7 +448,8 @@ val checkSbom by tasks.registering {
         }
         val listed = (bom["components"] as List<*>).map { it as Map<*, *> }
         val agent = listed.single { (it["name"] as String) == "yoriwake-agent" }
-        val libraries = listed.filter { it !== agent }.map { it["purl"] as String }.toSet()
+        val mcp = listed.single { (it["name"] as String) == "yoriwake-mcp" }
+        val libraries = listed.filter { it !== agent && it !== mcp }.map { it["purl"] as String }.toSet()
         check(libraries == resolved.get() + jacocoAgentPurl) {
             "the SBOM lists $libraries, but the plugin jar bundles ${resolved.get() + jacocoAgentPurl}"
         }
@@ -442,6 +467,7 @@ val checkSbom by tasks.registering {
         ZipFile(jar.get().asFile).use { zip ->
             val entries = zip.entries().toList().map { it.name }
             check(jacocoAgentEntry in entries) { "the plugin jar lacks $jacocoAgentEntry, which the SBOM lists" }
+            check("yoriwake-mcp.jar" in entries) { "the plugin jar lacks yoriwake-mcp.jar, which the SBOM lists" }
             // The agent's classes are unpacked into the plugin jar as well, so its relocations are there too.
             val named = relocatedTo(listed - agent) + relocatedTo(agent["components"] as List<*>)
             check(shadedRoots(entries) == named) {
@@ -492,6 +518,8 @@ tasks.compileKotlin {
 tasks.test {
     useJUnitPlatform()
     maxHeapSize = "1g"
+    // What the nested entry jar must report, read by McpJarTest.
+    systemProperty("yoriwake.pluginVersion", version.toString())
     // RealProjectProbeTest runs against real checkouts only when told where they are; with no
     // property it skips rather than guessing a location this checkout may not have.
     providers.gradleProperty("yoriwake.probe.checkouts").orNull?.let {

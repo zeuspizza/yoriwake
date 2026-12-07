@@ -49,7 +49,11 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
-tasks.test { useJUnitPlatform() }
+tasks.test {
+    useJUnitPlatform()
+    // What the nested entry jar must report, read by McpJarBundleTest.
+    systemProperty("yoriwake.pluginVersion", version.toString())
+}
 
 // Maven 3.9.0-3.9.5 skip an extension component compiled for anything newer than Java 11, and
 // say nothing: the build runs as if the extension were absent.
@@ -111,6 +115,22 @@ val bundleAgent by tasks.registering(Copy::class) {
     rename { "yoriwake-agent.jar" }
 }
 
+// The entry jar a goal forks as its own Java process, nested whole as in the Gradle plugin.
+val mcpJar: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+
+dependencies {
+    mcpJar(project(":mcp"))
+}
+
+val bundleMcp by tasks.registering(Copy::class) {
+    from(mcpJar)
+    into(layout.buildDirectory.dir("bundled-mcp"))
+    rename { "yoriwake-mcp.jar" }
+}
+
 // The agent's classes as well as its jar: the jar goes to the test JVM, the classes let the decode
 // read the records the agent writes, as in the Gradle plugin.
 val unpackAgentClasses by tasks.registering(Sync::class) {
@@ -123,6 +143,7 @@ val unpackAgentClasses by tasks.registering(Sync::class) {
 
 sourceSets.main {
     output.dir(mapOf("builtBy" to bundleAgent), layout.buildDirectory.dir("bundled-agent"))
+    output.dir(mapOf("builtBy" to bundleMcp), layout.buildDirectory.dir("bundled-mcp"))
     output.dir(mapOf("builtBy" to unpackAgentClasses), layout.buildDirectory.dir("agent-classes"))
 }
 
@@ -148,7 +169,7 @@ tasks.jar { archiveClassifier = "plain" }
 // A relocation that rewrote core's descriptor strings would read every host class as not Kotlin,
 // and nothing would fail: the jar is read back for the strings core matches on.
 val checkShadedStrings by tasks.registering {
-    description = "Fails if shading rewrote the Kotlin type names core matches host classes by."
+    description = "Fails if shading rewrote the Kotlin type names core matches host classes by, or dropped the entry jar."
     val jar = tasks.shadowJar.flatMap { it.archiveFile }
     inputs.file(jar)
     doLast {
@@ -158,6 +179,8 @@ val checkShadedStrings by tasks.registering {
             "io/github/zeuspizza/yoriwake/gradle/bytecode/AnnotationDigestVisitor" to "Lkotlin/jvm/internal/SourceDebugExtension;",
         )
         ZipFile(jar.get().asFile).use { zip ->
+            // The entry jar is nested whole, never unpacked or dropped by shading.
+            check(zip.getEntry("yoriwake-mcp.jar") != null) { "the Maven plugin jar lacks yoriwake-mcp.jar" }
             for ((type, literal) in expected) {
                 val bytes = zip.getInputStream(requireNotNull(zip.getEntry("$type.class")) { "$type is not in the jar" }).readBytes()
                 check(literal in String(bytes, Charsets.ISO_8859_1)) { "$type no longer holds \"$literal\": shading rewrote it" }
