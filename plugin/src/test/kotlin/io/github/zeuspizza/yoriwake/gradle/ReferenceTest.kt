@@ -129,6 +129,7 @@ class ReferenceTest {
         "\"user.home\"" to "replaced by a placeholder before a fingerprint value is digested",
         "\"os.name\"" to "part of the environment fingerprint",
         "\"os.arch\"" to "part of the environment fingerprint",
+        "\"java.home\"" to "the Java a forked entry jar runs on: the daemon's own",
         "\"org.gradle.project.\$MODE\"" to "Gradle's own spelling of -Pyoriwake.mode, read only to key the configuration cache",
     )
 
