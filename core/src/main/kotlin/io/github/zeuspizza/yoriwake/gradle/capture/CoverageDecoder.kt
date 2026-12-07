@@ -1211,15 +1211,15 @@ internal object CoverageDecoder {
                 TOUCH_DEFINED -> named(parts[2])
                 TOUCH_LOOKUP -> if (parts[2] == FIRST_TOUCH_ANY) touchNamed(FIRST_TOUCH_ANY, if (planStarted) sequence else 0)
                     else named(binaryName(parts[2]))
-                TOUCH_READ -> namesForPath(parts[2]).forEach { name ->
-                    named(name)
-                    if (inScope(name)) debugged(name, sequence)
-                }
                 // No debug touch: the reader skips debug information, so no line number reached it.
                 TOUCH_METADATA_READ -> namesForPath(parts[2]).filter(inScope).forEach { name ->
                     metadataRead.first(name, sequence)
                     if (!planStarted) discovered += name
                     if (planStarted) metadataRead.named(name, sequence)
+                }
+                TOUCH_READ -> namesForPath(parts[2]).forEach { name ->
+                    named(name)
+                    if (inScope(name)) debugged(name, sequence)
                 }
                 TOUCH_STACKS_RECORDED -> debug(DEBUG_RECORDED, 0)
                 TOUCH_STACK -> if (inScope(parts[2])) debugged(parts[2], sequence)

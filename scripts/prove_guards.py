@@ -2255,8 +2255,8 @@ MUTATIONS = [
     # The step's own outlook decides capture: one that still counts the test class as unrecorded
     # instruments and captures a run the test JVM narrows.
     ("the step's outlook of the run leaves out a test class whose bytes moved", SELECTING_STEP,
-     "        val outlook = wouldRunEverything(mapDir, changed, scoped, established.copy(testClasses = ownTestClasses), widening, paths, bump, inputs.unionFilter)",
-     "        val outlook = wouldRunEverything(mapDir, changed, scoped, established, widening, paths, bump, inputs.unionFilter)",
+     "        val outlook = wouldRunEverything(mapDir, changed, scoped, established.copy(testClasses = ownTestClasses), widening, paths, bump, inputs.unionFilter, metadata)",
+     "        val outlook = wouldRunEverything(mapDir, changed, scoped, established, widening, paths, bump, inputs.unionFilter, metadata)",
      functional_suite, "a test class JaCoCo could not instrument that copied a changed constant runs its known tests"),
     # The boundary: a class of the test output with no test of its own is discovered by nothing, so
     # standing for itself would select none of what reads it.

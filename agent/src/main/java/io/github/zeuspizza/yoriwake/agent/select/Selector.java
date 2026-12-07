@@ -445,9 +445,10 @@ public final class Selector {
         // tests are known, and a constant it copied moves its bytes with no source change.
         List<String> unrecorded = new ArrayList<>();
         for (String name : changedBytes) {
-            if (!recordedByAny(map.entries(), name) && !ownTestClasses.contains(name)
-                    && !onlyMetadataRead(map, name, change)) {
-                unrecorded.add(name);
+            if (!recordedByAny(map.entries(), name) && !ownTestClasses.contains(name)) {
+                if (!onlyMetadataRead(map, name, change)) {
+                    unrecorded.add(name);
+                }
             }
         }
         if (!unrecorded.isEmpty()) {
