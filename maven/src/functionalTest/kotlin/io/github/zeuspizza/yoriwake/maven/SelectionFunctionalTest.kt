@@ -641,6 +641,26 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
     }
 
     @Test
+    fun `on Maven 4 a complement run after a selecting run that gave the project its root narrows`(@TempDir dir: File) {
+        val maven4 = FunctionalMaven.PRE_RELEASE
+        val project = committed(dir)
+        FunctionalMaven.run(maven4, project, "verify").succeeded()
+        // A fresh checkout of a project that commits no `.mvn`: the selecting run starts without a
+        // root and, packaging, creates `.mvn/target/project-local-repo`, which the complement sees.
+        File(project, ".mvn").deleteRecursively()
+        editGreeter(project)
+        val selecting = FunctionalMaven.run(maven4, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1")
+            .succeeded().output
+        assertContains(selecting, "in dev.demo.lib.GreeterTest")
+        assertTrue(File(project, ".mvn/target/project-local-repo").isDirectory, selecting)
+
+        val output = FunctionalMaven.run(maven4, project, "verify", "-pl", "lib", "-Dyoriwake.complement").succeeded().output
+
+        assertContains(output, "leaving out the 1 tests the selecting run at ")
+        assertContains(output, "in dev.demo.lib.CounterTest")
+    }
+
+    @Test
     fun `a complement run with another user property runs everything and names the configuration`(@TempDir dir: File) {
         val project = selectedOnce(dir)
 

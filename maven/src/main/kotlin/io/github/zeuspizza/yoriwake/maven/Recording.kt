@@ -565,7 +565,8 @@ internal class Recording(
         File(session.localRepository?.basedir ?: File(System.getProperty("user.home"), ".m2/repository").path),
         MavenStamp.tails(session.userProperties.getProperty("maven.repo.local.tail") ?: session.systemProperties.getProperty("maven.repo.local.tail")),
         // Surefire promotes the invocation's user properties to the test JVM's system properties.
-        session.userProperties.stringPropertyNames().associateWith { session.userProperties.getProperty(it) } +
+        session.userProperties.stringPropertyNames().filter { it != ROOT_DIRECTORY }
+            .associateWith { session.userProperties.getProperty(it) } +
             configuration.getChild("systemPropertyVariables")?.children.orEmpty()
                 .associate { it.name to resolved(project, it.value).orEmpty() },
         hostArguments,
@@ -941,8 +942,9 @@ internal class Recording(
 
         /**
          * Maven 4 sets it once the project has a root, and its first build that packages creates
-         * one where it finds none (`.mvn/target/project-local-repo`): compared, the build after
-         * that first one would run every test. Its value is the checkout's root either way.
+         * one where it finds none (`.mvn/target/project-local-repo`): compared, by the environment
+         * record or by a complement run's stamp, the build after that first one would run every
+         * test. Its value is the checkout's root either way.
          */
         private const val ROOT_DIRECTORY = "session.rootDirectory"
 

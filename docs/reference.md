@@ -2446,8 +2446,9 @@ the Gradle plugin.
   captured, as an ignored file does. Tracked, a change to it forces like any other path.
 - **Maven 4's project local repository** (`.mvn/target/project-local-repo`), which Maven 4 writes
   into a project with no `.mvn` directory and no `root="true"` POM, is build state too. Maven's own
-  `session.rootDirectory`, set once that directory exists, is not compared with the test JVM's
-  environment.
+  `session.rootDirectory`, set once that directory exists, is compared neither with the test JVM's
+  environment nor by a complement run, so a complement after the selecting run that created the
+  directory still narrows.
 - **CI**: cache `.yoriwake/` as the [recipe](#without-the-action) caches `.gradle/yoriwake`, leaving
   out `.yoriwake/yoriwake/*/raw` and `.yoriwake/yoriwake/*/selection.tsv`. yoriwake-action runs
   Gradle only.
