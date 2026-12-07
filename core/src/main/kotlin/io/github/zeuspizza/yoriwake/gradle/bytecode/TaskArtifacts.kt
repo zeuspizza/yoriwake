@@ -580,8 +580,9 @@ internal class TaskArtifacts(
 
     /**
      * Whether any of [files] holds one of [names] as [namedInOwnResources] reads text: absolute
-     * paths, an archive's entry as `<archive>!/<entry>`. One that is a directory, is gone, is too
-     * large or cannot be read counts as holding them, as do files past the scan budget.
+     * paths, an archive's entry as `<archive>!/<entry>`. A directory, or a file or entry gone since,
+     * holds nothing a test can read now; one too large or unreadable, or files past the scan
+     * budget, count as holding them.
      */
     fun anyHolds(files: Collection<String>, names: Collection<String>): Boolean {
         val needles = names.flatMap { name -> OWN_RESOURCE_CHARSETS.map { name.toByteArray(it) } }
@@ -589,17 +590,23 @@ internal class TaskArtifacts(
         for (location in files) {
             val archive = File(location.substringBefore("!/"))
             val entry = location.substringAfter("!/", "")
+            if (!archive.isFile) continue
             val bytes = if (entry.isEmpty()) {
-                if (!archive.isFile || archive.length() > MAX_RESOURCE_BYTES) return true
-                runCatching { archive.readBytes() }.getOrNull()
+                if (archive.length() > MAX_RESOURCE_BYTES) return true
+                runCatching { archive.readBytes() }.getOrNull() ?: return true
             } else {
-                runCatching {
+                val read = runCatching {
                     ZipFile(archive).use { zip ->
-                        val found = zip.getEntry(entry)?.takeIf { it.size in 0..MAX_RESOURCE_BYTES }
-                        found?.let { zip.getInputStream(it).use { input -> input.readBytes() } }
+                        val found = zip.getEntry(entry)
+                        when {
+                            found == null -> ByteArray(0)
+                            found.size !in 0..MAX_RESOURCE_BYTES -> null
+                            else -> zip.getInputStream(found).use { it.readBytes() }
+                        }
                     }
-                }.getOrNull()
-            } ?: return true
+                }
+                read.getOrNull() ?: return true
+            }
             budget -= bytes.size
             if (budget < 0 || needles.any { contains(bytes, it) }) return true
         }
