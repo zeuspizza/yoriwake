@@ -460,7 +460,7 @@ internal class Recording(
             // user nothing they can act on. The union is still discarded (wholeTask is false).
             notWholeTask = run.notWholeTask.takeIf { it != failsafeDoubt(execution) }.orEmpty(),
             unionFilter = run.unionFilter,
-            stampedConstants = Settings.stampedConstantsOf(project, session).isNotEmpty(),
+            stampedConstants = Settings.stampedConstantsOf(project, session),
             // The Maven host does not switch on the agent's JUnit 4 hook, so plain JUnit 4 records nothing.
             noCoverageCause = if (frameworkOf(project) == Audit.TaskFacts.JUNIT4) {
                 "Plain JUnit 4, run by the JUnit 4 provider, is not captured on Maven: add " +

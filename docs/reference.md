@@ -482,10 +482,13 @@ when every constant whose value moved since the capture is declared, a class who
 change and whose only difference is the values of declared constants is no change: the holder, and
 each class compiled from a source file of yours that copied the value. A value the compiler pushes
 as a literal (a `boolean`, a `char`, an `int` between -32768 and 32767) is left out in its holder
-only, and a value two constants share, a value folded into a longer string, in an annotation or in a
-`switch` still count. A constant elsewhere that copies a declared one (`const val APP_VERSION =
-BuildConfig.VERSION_NAME`) moved too, so nothing is left out until it is declared as well; the run
-names it. An entry that names no such field declares nothing, and the run says so.
+only, and a value two constants share, in an annotation or in a `switch` still count. A declared
+`String` value the compiler folded into a longer string (`"v ${BuildConfig.GIT_COMMIT_HASH}"` in
+Kotlin, `"v " + BuildConfig.GIT_COMMIT_HASH` in Java) is left out there too, and the rest of that
+string still counts; a map captured before this needs a capture to leave it out. A constant
+elsewhere that copies a declared one (`const val APP_VERSION = BuildConfig.VERSION_NAME`) moved too,
+so nothing is left out until it is declared as well; the run names it. An entry that names no such
+field declares nothing, and the run says so.
 
 Every run that leaves classes out names the constants, their value digests at capture and now, and
 how many tests executed the classes it left out, which did not run for them. What a wrong

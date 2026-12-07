@@ -97,16 +97,60 @@ internal object Recordability {
      * fields, by `<class>#<field>`, a value an `ldc` loads, so only a `String`, `long`, `float`,
      * `double`, or an `int` outside the range a push instruction carries (a smaller `int`, `boolean`
      * or `char` is pushed like any literal). A value two fields share names no field and is not masked.
+     *
+     * The String values of the [declared] fields (`<class>#<field>`, the build's `stampedConstants`)
+     * are also left out wherever the compiler folded them into a longer String constant: a literal,
+     * or a string concatenation's recipe or constant argument. Only declared ones: an undeclared
+     * short value (`"1"`, `"id"`) would otherwise be blanked out of every literal, and a real edit
+     * copied into an unchanged class with it.
      */
-    class ConstantMask(fields: Map<String, List<ConstantField>>) {
+    class ConstantMask(fields: Map<String, List<ConstantField>>, declared: Collection<String> = emptyList()) {
         private val byValue: Map<Any, String> = fields
-            .flatMap { (owner, declared) -> declared.filter { loadedByLdc(it.value) }.map { it.value to "$owner#${it.name}" } }
+            .flatMap { (owner, held) -> held.filter { loadedByLdc(it.value) }.map { it.value to "$owner#${it.name}" } }
             .groupBy({ it.first }, { it.second })
             .filterValues { it.size == 1 }
             .mapValues { it.value.single() }
 
+        /**
+         * Each declared String value with the field it names, the longest first, so a value
+         * holding another is masked whole.
+         */
+        private val folded: List<Pair<String, String>> = declared
+            .mapNotNull { entry ->
+                val value = fields[entry.substringBefore('#')]?.firstOrNull { it.name == entry.substringAfter('#', "") }?.value
+                (value as? String)?.takeIf { it.isNotEmpty() }?.let { it to entry }
+            }
+            .groupBy({ it.first }, { it.second })
+            .map { (value, entries) -> value to entries.min() }
+            .sortedWith(compareByDescending<Pair<String, String>> { it.first.length }.thenBy { it.first })
+
         /** The field an `ldc` of [value] loads a copy of, or null when it names none. */
         fun fieldOf(value: Any?): String? = value?.let(byValue::get)
+
+        /**
+         * [text] cut into its literal pieces and the declared values folded into it, each named by
+         * its field, alternately (a literal piece first, possibly empty); null when it holds none.
+         */
+        fun foldedIn(text: String): List<String>? {
+            if (folded.isEmpty()) return null
+            val parts = mutableListOf<String>()
+            val piece = StringBuilder()
+            var at = 0
+            while (at < text.length) {
+                val hit = folded.firstOrNull { text.startsWith(it.first, at) }
+                if (hit == null) {
+                    piece.append(text[at++])
+                    continue
+                }
+                parts += piece.toString()
+                parts += hit.second
+                piece.setLength(0)
+                at += hit.first.length
+            }
+            if (parts.isEmpty()) return null
+            parts += piece.toString()
+            return parts
+        }
 
         private fun loadedByLdc(value: Any): Boolean = when (value) {
             is String, is Long, is Float, is Double -> true
@@ -137,10 +181,11 @@ internal object Recordability {
     }.getOrNull()
 
     /**
-     * [classDigest] with every field's `ConstantValue`, and each copy of a constant [mask] names, fed
-     * as a placeholder naming no value: two builds of a class whose only difference is the values of
-     * constants, theirs or those they inlined, digest alike. The caller decides when that difference
-     * may be ignored; masked alone, it says nothing.
+     * [classDigest] with every field's `ConstantValue`, each copy of a constant [mask] names, and each
+     * declared value folded into a String constant, fed as a placeholder naming no value: two
+     * builds of a class whose only difference is the values of constants, theirs or those they
+     * inlined, digest alike. The caller decides when that difference may be ignored; masked alone,
+     * it says nothing.
      */
     fun maskedDigest(classBytes: ByteArray, mask: ConstantMask): Digest = runCatching {
         val sink = MessageDigest.getInstance(ALGORITHM)
