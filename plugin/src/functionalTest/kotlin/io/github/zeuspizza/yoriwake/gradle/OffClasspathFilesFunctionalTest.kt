@@ -217,6 +217,51 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         assertForcedAndFailed(output, dir, "ListedTest > maxIsThree()")
     }
 
+    /** The test reads the list's source, not the copy on its classpath: the copy no test read still names the file. */
+    @Test
+    fun `a sibling's file an own resource lists forces the run when a test reads the list's source`(@TempDir dir: File) {
+        val output = selectingFails(
+            dir, rootBuild(),
+            maxFixture,
+            "src/test/resources/fixtures.list" to "beta/src/fixtures/limits/max.fixture\n",
+            "src/test/java/dev/sample/ListedTest.java" to """
+                package dev.sample;
+                import java.nio.file.Files;
+                import java.nio.file.Paths;
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.assertEquals;
+                class ListedTest {
+                    @Test void maxIsThree() throws Exception {
+                        String path = Files.readString(Paths.get("src/test/resources/fixtures.list")).trim();
+                        assertEquals("3", Files.readString(Paths.get(path)).trim());
+                    }
+                }
+            """.trimIndent(),
+        ) { changeMax(it) }
+
+        assertForcedAndFailed(output, dir, "ListedTest > maxIsThree()")
+    }
+
+    /** The same list, read by no test: the map recorded every test JVM's reads, so it hands no path over. */
+    @Test
+    fun `a sibling's file only an own resource no test read lists is no change`(@TempDir dir: File) {
+        build(
+            dir,
+            "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"beta\")\n",
+            "build.gradle.kts" to rootBuild(),
+            "beta/build.gradle.kts" to "plugins { java }\n",
+            oneClass, oneTest, maxFixture,
+            "src/test/resources/fixtures.list" to "beta/src/fixtures/limits/max.fixture\n",
+        )
+        committed(dir)
+        runner(dir, "test").build()
+        changeMax(dir)
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+
+        assertContains(output, "are no change: beta/src/fixtures/limits/max.fixture")
+    }
+
     /**
      * A source set of the tested project the tests never build compiles the sibling's sources, so the
      * sibling counts as on the classpath though no task the test depends on reads them and no path

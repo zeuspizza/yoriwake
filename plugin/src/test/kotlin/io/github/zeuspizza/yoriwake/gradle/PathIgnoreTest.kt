@@ -304,6 +304,33 @@ class PathIgnoreTest {
     }
 
     @Test
+    fun `a resource counts as read through itself, a directory above it, its archive read whole or every file`(@TempDir root: File) {
+        val mapDir = File(root, "map").apply { mkdirs() }
+        val contract = io.github.zeuspizza.yoriwake.agent.contract.AgentContract::class.java
+        fun file(name: String) = File(mapDir, contract.getField(name).get(null) as String)
+        file("COVERAGE_FILE").writeText("SUCCESSFUL\t1\tdev.T\tdev.T#t\n")
+        file("POSITIONS_FILE").writeText("run/w1\t1\tdev.T#t\n")
+        file("FIRST_TOUCH_FILE").writeText("")
+        file("NAMED_TOUCH_FILE").writeText("")
+        file("MAP_SCHEMA_VERSION_FILE").writeText("${io.github.zeuspizza.yoriwake.agent.contract.AgentContract.MAP_SCHEMA_VERSION}")
+        fun reads(vararg rows: String, recorded: Boolean = true): List<String>? {
+            file("RESOURCE_TOUCH_FILE").writeText(
+                (if (recorded) "run/w1\t0\trecorded\tsources\n" else "") + rows.joinToString("") { "run/w1\t1\tread\t$it\n" }
+            )
+            return PathIgnore.recordedReads(mapDir)
+        }
+        fun read(vararg rows: String) = PathIgnore.readLocations(reads(*rows)!!, listOf("a/classes/x.list", "a/libs/a.jar!/y.list", "a/f.zip"))
+
+        assertEquals(emptySet(), read("a/classes/other.list", "a/libs/a.jar!/other.list", "a/class", "a/libs/a.jar2!/y.list", "a/f.zip2"))
+        assertEquals(setOf("a/classes/x.list", "a/libs/a.jar!/y.list"), read("a/classes/x.list", "a/libs/a.jar!/y.list"))
+        assertEquals(setOf("a/classes/x.list"), read("a/classes"))
+        assertEquals(setOf("a/libs/a.jar!/y.list"), read("a/libs/a.jar"))
+        assertEquals(setOf("a/f.zip"), read("a/f.zip!/paths.txt"))
+        assertEquals(setOf("a/classes/x.list", "a/libs/a.jar!/y.list", "a/f.zip"), read("*"))
+        assertNull(reads("a/classes/other.list", recorded = false))
+    }
+
+    @Test
     fun `a default-matched path stays left out when the map recorded every test JVM's reads`(@TempDir root: File) {
         val applied = PathIgnore.gated(PathIgnore.apply(listOf("docs/x.md"), withDefaults(root), handsUnknown, namesNothing), everyJvmRecorded, noInputs)
         assertEquals(listOf(PathIgnore.Ignored("docs/x.md", "docs/", default = true)), applied.ignored)

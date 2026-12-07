@@ -565,7 +565,8 @@ internal class Recording(
         File(session.localRepository?.basedir ?: File(System.getProperty("user.home"), ".m2/repository").path),
         MavenStamp.tails(session.userProperties.getProperty("maven.repo.local.tail") ?: session.systemProperties.getProperty("maven.repo.local.tail")),
         // Surefire promotes the invocation's user properties to the test JVM's system properties.
-        session.userProperties.stringPropertyNames().associateWith { session.userProperties.getProperty(it) } +
+        session.userProperties.stringPropertyNames().filter { it != ROOT_DIRECTORY }
+            .associateWith { session.userProperties.getProperty(it) } +
             configuration.getChild("systemPropertyVariables")?.children.orEmpty()
                 .associate { it.name to resolved(project, it.value).orEmpty() },
         hostArguments,
@@ -879,7 +880,7 @@ internal class Recording(
             // Surefire promotes the invocation's user properties to the test JVM's system properties,
             // after the POM's; the core compares a name given twice by every value.
             val userProperties = if (promotesUserProperties(project, execution, configuration)) {
-                session.userProperties.stringPropertyNames().filter { it != ROOT_DIRECTORY }.sorted()
+                session.userProperties.stringPropertyNames().filter { it !in SESSION_DIRECTORIES }.sorted()
                     .map { "-D$it=${session.userProperties.getProperty(it)}" }
             } else emptyList()
             val view = EnvironmentFingerprint.View(
@@ -896,7 +897,8 @@ internal class Recording(
                 plain = mapOf(USER_PROPERTIES_COMPONENT to "compared"),
             )
             val rules = EnvironmentFingerprint.Rules(
-                lists.systemPropertyIgnore, lists.environmentInclude, root.path,
+                // A map recorded with them, before they were left out, compares without them too.
+                lists.systemPropertyIgnore + SESSION_DIRECTORIES, lists.environmentInclude, root.path,
                 session.localRepository?.basedir ?: File(System.getProperty("user.home"), ".m2/repository").path,
                 System.getProperty("user.home"),
             )
@@ -941,10 +943,21 @@ internal class Recording(
 
         /**
          * Maven 4 sets it once the project has a root, and its first build that packages creates
-         * one where it finds none (`.mvn/target/project-local-repo`): compared, the build after
-         * that first one would run every test. Its value is the checkout's root either way.
+         * one where it finds none (`.mvn/target/project-local-repo`): compared, by the environment
+         * record or by a complement run's stamp, the build after that first one would run every
+         * test. Its value is the checkout's root either way.
          */
         private const val ROOT_DIRECTORY = "session.rootDirectory"
+
+        /**
+         * Maven 4 sets it on every run to the directory Maven was started from, which differs
+         * between a capture from the root and a run with `-f <module>/pom.xml` or from a module's
+         * directory: compared with the test JVM's environment, each such run would run every test.
+         */
+        private const val TOP_DIRECTORY = "session.topDirectory"
+
+        /** The two directories Maven 4 hands every test JVM among the user properties. */
+        internal val SESSION_DIRECTORIES = setOf(ROOT_DIRECTORY, TOP_DIRECTORY)
 
         private val YORIWAKE_AGENT = Regex("""^-javaagent:\S*yoriwake-agent[^/\\]*\.jar""")
         private val JACOCO_AGENT = Regex("""^-javaagent:("[^"]*|\S*)(jacocoagent|org\.jacoco\.agent)[^/\\]*\.jar""")

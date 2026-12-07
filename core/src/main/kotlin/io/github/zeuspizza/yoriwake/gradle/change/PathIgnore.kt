@@ -323,6 +323,32 @@ internal object PathIgnore {
         }
     }
 
+    /**
+     * The paths the JVMs of the map at [mapDir] read beneath the root, root-relative, an archive's
+     * entry as `<archive>!/<entry>`, or `*` for every file. Null when the map did not record every
+     * JVM's reads, so a path missing here is not known to be unread.
+     */
+    fun recordedReads(mapDir: File): List<String>? {
+        val map = runCatching { MapReader.read(mapDir) }.getOrNull()
+        if (!recordedEveryJvm(map)) return null
+        return map?.resourceReads()?.reads()?.map { it.className() }
+    }
+
+    /**
+     * Which of [locations], root-relative files or `<archive>!/<entry>`, one of [reads] reads: the
+     * file, a directory above it, the archive holding it read whole, an entry of it when it is an
+     * archive, or every file.
+     */
+    fun readLocations(reads: List<String>, locations: Collection<String>): Set<String> {
+        return locations.filterTo(mutableSetOf()) { location ->
+            reads.any { row ->
+                row == AgentContract.FIRST_TOUCH_ANY || row == location || location.startsWith("$row/") ||
+                    location.startsWith("$row!/") ||
+                    row.startsWith("$location!/")
+            }
+        }
+    }
+
     /** Whether the map at [mapDir] recorded the reads of every JVM that ran a test. */
     fun recordsEveryJvm(mapDir: File): Boolean = recordedEveryJvm(runCatching { MapReader.read(mapDir) }.getOrNull())
 

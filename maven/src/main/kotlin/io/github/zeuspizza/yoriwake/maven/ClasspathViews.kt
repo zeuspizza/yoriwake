@@ -191,8 +191,13 @@ internal fun reactorModulesNamed(
     ) + added?.children.orEmpty().mapNotNull { it.value } +
         forked.filter { it.fromPom }.map { it.value } + provider +
         configuration?.getChild("environmentVariables")?.children.orEmpty().mapNotNull { it.value } +
-        // Surefire hands the invocation's user properties to the fork as system properties.
-        session.userProperties.stringPropertyNames().map { session.userProperties.getProperty(it) }
+        // Surefire hands the invocation's user properties to the fork as system properties. Maven 4
+        // hands every fork the reactor root as two of them, whatever the build says: at the root or
+        // above it they reach no module, as the root reaches nothing on Gradle; run from inside a
+        // module, they still name it.
+        session.userProperties.stringPropertyNames()
+            .filterNot { it in Recording.SESSION_DIRECTORIES && holdsRoot(root, session.userProperties.getProperty(it)) }
+            .map { session.userProperties.getProperty(it) }
     // yoriwake's own agent and run file, which wiring adds under the reactor root.
     val ours = File(root, Recording.MAPS_HOME).toPath().normalize()
     val dirs = session.allProjects.map { it to it.basedir.toPath().normalize() }
@@ -224,6 +229,10 @@ internal fun reactorModulesNamed(
     }
     return named.mapTo(mutableSetOf()) { it.id } - project.id
 }
+
+/** Whether [value] is a path to [root] or a directory above it. */
+private fun holdsRoot(root: File, value: String): Boolean =
+    runCatching { root.absoluteFile.toPath().normalize().startsWith(File(value).absoluteFile.toPath().normalize()) }.getOrDefault(false)
 
 /**
  * The directories [module] compiles sources or copies resources from, each with the includes that

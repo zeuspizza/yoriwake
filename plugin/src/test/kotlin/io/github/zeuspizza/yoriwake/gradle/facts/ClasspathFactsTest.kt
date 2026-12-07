@@ -256,6 +256,79 @@ class ClasspathFactsTest {
         assertEquals(change, named.change.unmappablePaths)
     }
 
+    /** A map at [mapDir] whose one test ran in JVM `run/w1`, with [touches] as its resource reads; null records none. */
+    private fun map(mapDir: File, touches: String?) {
+        val contract = io.github.zeuspizza.yoriwake.agent.contract.AgentContract::class.java
+        fun file(name: String) = File(mapDir.apply { mkdirs() }, contract.getField(name).get(null) as String)
+        file("COVERAGE_FILE").writeText("SUCCESSFUL\t1\tdev.T\tdev.T#t\n")
+        file("POSITIONS_FILE").writeText("run/w1\t1\tdev.T#t\n")
+        file("FIRST_TOUCH_FILE").writeText("")
+        file("NAMED_TOUCH_FILE").writeText("")
+        file("MAP_SCHEMA_VERSION_FILE").writeText("${io.github.zeuspizza.yoriwake.agent.contract.AgentContract.MAP_SCHEMA_VERSION}")
+        file("RESOURCE_TOUCH_FILE").let { if (touches == null) it.delete() else it.writeText(touches) }
+    }
+
+    @Test
+    fun `a sibling's resource an own resource names drops when no test JVM read that resource`(@TempDir dir: File) {
+        File(dir, "settings.gradle.kts").writeText("include(\"app\", \"lib\", \"lib:nested\")\n")
+        val resources = File(dir, "app/build/resources/test").apply { mkdirs() }
+        File(resources, "a.properties").writeText("fixtures=../lib/nested/src/test/fixtures\n")
+        val change = listOf("lib/nested/src/test/fixtures/max.fixture")
+        val mapDir = File(dir, ".maps/app")
+        val recorded = "run/w1\t0\trecorded\tsources\n"
+        fun scoped(touches: String?): io.github.zeuspizza.yoriwake.gradle.change.ScopedChange {
+            map(mapDir, touches)
+            return scopedChange(change, facts(dir, listOf(resources), setOf(":lib")), mapDir = mapDir)
+        }
+
+        File(resources, "other.txt").writeText("unrelated\n")
+        File(dir, "app/src/test/resources").mkdirs()
+        File(dir, "app/src/test/resources/a.properties").writeText("fixtures=../lib/nested/src/test/fixtures\n")
+        assertEquals(
+            change,
+            scoped(recorded + "run/w1\t1\tread\tapp/build/resources/test/other.txt\nrun/w1\t1\tread\tapp/build/gone.txt\nrun/w1\t1\tread\tapp/src\n").droppedFiles,
+        )
+        listOf(
+            "the resource's source copy read" to recorded + "run/w1\t1\tread\tapp/src/test/resources/a.properties\n",
+
+            "the resource read" to recorded + "run/w1\t1\tread\tapp/build/resources/test/a.properties\n",
+            "a directory above it read" to recorded + "run/w1\t1\tread\tapp/build/resources\n",
+            "every file read" to recorded + "run/w1\t1\tread\t*\n",
+            "no JVM recorded" to "",
+            "no reads recorded" to null,
+        ).forEach { (case, touches) ->
+            assertEquals(change, scoped(touches).change.unmappablePaths, case)
+        }
+    }
+
+    @Test
+    fun `a sibling's resource an own jar names drops only when neither the jar nor the entry was read, and never by the manifest`(
+        @TempDir dir: File,
+    ) {
+        File(dir, "settings.gradle.kts").writeText("include(\"app\", \"lib\", \"lib:nested\")\n")
+        val change = listOf("lib/nested/src/test/fixtures/max.fixture")
+        val mapDir = File(dir, ".maps/app")
+        val recorded = "run/w1\t0\trecorded\tsources\n"
+        fun ownJar(entry: String) = File(dir, "app/build/libs/app.jar").apply {
+            parentFile.mkdirs()
+            java.util.zip.ZipOutputStream(outputStream()).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry(entry))
+                zip.write("fixtures=../lib/nested/src/test/fixtures\n".toByteArray())
+                zip.putNextEntry(java.util.zip.ZipEntry("b.properties"))
+                zip.write("unrelated=1\n".toByteArray())
+            }
+        }
+        fun scoped(jar: File, touches: String): io.github.zeuspizza.yoriwake.gradle.change.ScopedChange {
+            map(mapDir, touches)
+            return scopedChange(change, facts(dir, listOf(jar), setOf(":lib")), mapDir = mapDir)
+        }
+
+        assertEquals(change, scoped(ownJar("a.properties"), recorded + "run/w1\t1\tread\tapp/build/libs/app.jar!/b.properties\n").droppedFiles)
+        assertEquals(change, scoped(ownJar("a.properties"), recorded + "run/w1\t1\tread\tapp/build/libs/app.jar\n").change.unmappablePaths)
+        assertEquals(change, scoped(ownJar("a.properties"), recorded + "run/w1\t1\tread\tapp/build/libs/app.jar!/a.properties\n").change.unmappablePaths)
+        assertEquals(change, scoped(ownJar("META-INF/MANIFEST.MF"), recorded).change.unmappablePaths)
+    }
+
     @Test
     fun `a module's build script counts as its own only when Gradle reads it, and only its own and the root's are judged by effect`(
         @TempDir dir: File,
