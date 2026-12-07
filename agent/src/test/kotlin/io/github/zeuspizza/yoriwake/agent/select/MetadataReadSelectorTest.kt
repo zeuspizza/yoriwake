@@ -155,8 +155,12 @@ class MetadataReadSelectorTest {
 
     @Test
     fun `the same bytes force when anything but the reader read them`() {
+        // A scan read them in one JVM; something else read them first in the other.
         forced(
-            map(metadata = listOf("r/b\t-\t$controller")),
+            map(
+                firstTouches = listOf("r/b\t1\t$controller", "r/b\t1\t$generated", "r/a\t1\t$controller", "r/a\t1\t$generated"),
+                metadata = listOf("r/b\t-\t$controller", "r/a\t-\t$generated"),
+            ),
             change(bytes = listOf(generated), unchanged = listOf(generated), provable = listOf(generated)),
             Selector.Decision.FullRunKind.NO_COVERAGE_FOR_CHANGED_BYTES,
         )
