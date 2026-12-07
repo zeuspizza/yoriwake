@@ -121,6 +121,62 @@ class FailsafeFunctionalTest {
         assertFalse("in dev.demo.app.AppIT" in integration, output)
     }
 
+    /**
+     * modp, which does not depend on lib, has an integration test that takes lib's source directory from
+     * a JUnit Platform configuration parameter in Failsafe's `<properties>` and loads no class of lib:
+     * only that path reaches an edit to lib.
+     */
+    @Test
+    fun `a sibling's path in Failsafe's configurationParameters keeps its edits`(@TempDir dir: File) {
+        val project = withIntegrationTests(dir)
+        File(project, "modp/pom.xml").edit {
+            it.replace(
+                "<artifactId>modp</artifactId>",
+                "<artifactId>modp</artifactId>\n  <build><plugins><plugin>\n" +
+                    "    <artifactId>maven-failsafe-plugin</artifactId>\n" +
+                    "    <configuration><properties><configurationParameters>lib.dir=../lib/src/main/java</configurationParameters></properties></configuration>\n" +
+                    "    <executions><execution><goals><goal>integration-test</goal><goal>verify</goal></goals></execution></executions>\n" +
+                    "  </plugin></plugins></build>",
+            )
+        }
+        File(project, "modp/src/test/java/dev/demo/modp/LibDirIT.java").writeText(
+            """
+            package dev.demo.modp;
+
+            import static org.junit.jupiter.api.Assertions.assertTrue;
+
+            import java.io.File;
+            import org.junit.jupiter.api.Test;
+            import org.junit.jupiter.api.extension.BeforeAllCallback;
+            import org.junit.jupiter.api.extension.RegisterExtension;
+
+            class LibDirIT {
+                static String dir;
+
+                @RegisterExtension
+                static BeforeAllCallback parameter = context -> dir = context.getConfigurationParameter("lib.dir").orElseThrow();
+
+                @Test
+                void readsLib() {
+                    assertTrue(new File(dir).isDirectory());
+                }
+            }
+            """.trimIndent() + "\n"
+        )
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "modp reads lib's directory in an integration test")
+        FunctionalMaven.run(maven, project, "verify").succeeded()
+        File(project, "lib/src/main/java/dev/demo/lib/Counter.java").edit { it.replace("n * 2", "n + n") }
+        git(project, "commit", "-q", "-am", "an edit")
+
+        val output = FunctionalMaven.run(maven, project, "verify", "-pl", "modp", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1")
+            .succeeded().output
+
+        val integration = output.substringAfter("[yoriwake] modp failsafe:integration-test (default) selecting against ", "")
+        assertFalse("not on this task's classpath" in integration.substringBefore("\n"), output)
+        assertContains(integration, "Running dev.demo.modp.LibDirIT")
+    }
+
     @Test
     fun `another value in Failsafe's systemPropertiesFile runs every integration test`(@TempDir dir: File) {
         val project = withIntegrationTests(dir)
