@@ -70,6 +70,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoScoping.deriveScope
 import java.io.File
 import org.gradle.api.Project
 import org.gradle.api.artifacts.ArtifactCollection
+import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.testing.Test
 import org.gradle.api.tasks.testing.TestDescriptor
@@ -1465,15 +1466,23 @@ internal fun untrustedAction(test: Test, jacocoOn: Boolean): String? {
 /**
  * The files the tasks [test] depends on write, those of a task any of whose outputs is on its
  * classpath or among its test classes left out, as the task graph has them once it is ready; unset
- * when it never becomes ready for [test] or the walk fails. A task's file a test reads by path off
- * its classpath reaches it without any input naming it.
+ * when it never becomes ready for [test] or the walk fails, and then [failure], if given, holds
+ * what stopped the walk. A task's file a test reads by path off its classpath reaches it without any
+ * input naming it.
  */
-internal fun dependencyOutputs(project: Project, test: Test): Provider<Set<File>> {
+internal fun dependencyOutputs(project: Project, test: Test, failure: Property<String>? = null): Provider<Set<File>> {
     val outputs = project.objects.setProperty(File::class.java)
     outputs.set(null as Iterable<File>?)
     project.gradle.taskGraph.whenReady { graph ->
         runCatching {
-            val owned = (test.classpath.files + test.testClassesDirs.files).map { it.absoluteFile.normalize() }
+            // A classpath Gradle cannot list before a task it depends on ran, such as AGP's classes
+            // transformed for a plugin that instruments them (Hilt): the tasks of this project writing
+            // it stand for it. Another project's may reach it only through a transform, so its own
+            // output is still compared.
+            val owned = runCatching { (test.classpath.files + test.testClassesDirs.files).map { it.absoluteFile.normalize() } }.getOrNull()
+            val producers = if (owned != null) emptySet() else
+                (test.classpath.buildDependencies.getDependencies(test) + test.testClassesDirs.buildDependencies.getDependencies(test))
+                    .filter { it.project == test.project }.toSet()
             val dependencies = { task: org.gradle.api.Task ->
                 if (graph.hasTask(task)) graph.getDependencies(task) else task.taskDependencies.getDependencies(task)
             }
@@ -1488,13 +1497,14 @@ internal fun dependencyOutputs(project: Project, test: Test): Provider<Set<File>
             tasks.filter { it.actions.isNotEmpty() }.flatMap { task ->
                 val files = task.outputs.files.files.map { it.absoluteFile.normalize() }
                 when {
-                    files.any { file -> owned.any { file.startsWith(it) || it.startsWith(file) } } -> emptyList()
+                    task in producers -> emptyList()
+                    files.any { file -> owned.orEmpty().any { file.startsWith(it) || it.startsWith(file) } } -> emptyList()
                     // No file shows what a task with no outputs does: its inputs stand for it.
                     files.isEmpty() -> listOf(File(NO_OUTPUTS, task.path + "@" + inputsOf(task)))
                     else -> files
                 }
             }.toSet()
-        }.getOrNull()?.let { outputs.set(it) }
+        }.onFailure { failure?.set(it.toString().lineSequence().first()) }.getOrNull()?.let { outputs.set(it) }
     }
     return outputs
 }
