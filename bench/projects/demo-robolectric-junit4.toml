@@ -1,0 +1,12 @@
+# The Robolectric fixture on JUnit 4's own runner, as AGP ships a project, with
+# `narrowPlainRunners`: selection by whole test class. See demo-robolectric.toml.
+name = "demo-robolectric-junit4"
+sweep_limit = 8
+fixture = true
+copy_of = "samples/demo-robolectric"
+commit = "local"
+module = "app"
+test_task = "testDebugUnitTest"
+test_classes_task = "compileDebugUnitTestJavaWithJavac"
+flags = ["-Pyoriwake.narrowPlainRunners"]
+sources = ["app/src/main/java"]

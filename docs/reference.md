@@ -931,7 +931,8 @@ The plugin attaches to a project that applies one of these:
 
 - `java`, and the plugins that apply it, such as `java-library` and `org.jetbrains.kotlin.jvm`;
 - `com.android.application`, `com.android.library`, `com.android.test` or
-  `com.android.dynamic-feature`, for their unit-test tasks;
+  `com.android.dynamic-feature`, for their unit-test tasks (Robolectric suites: [Android and
+  Robolectric](#android-and-robolectric));
 - `org.jetbrains.kotlin.multiplatform`, for a module with a JVM target: a `src/jvmMain` or
   `src/jvmTest` directory beside at least one `<target>Main` source directory.
 
@@ -972,6 +973,38 @@ Gradle decline line does, and `yoriwakeAudit<Task>` reports one of these as a bl
 |---|---|
 | `no-host-plugin` | The project has test tasks but applies none of the plugins above. Apply `java` or an Android plugin to the project whose tests you want selected. |
 | `kotlin-multiplatform` | A Kotlin Multiplatform module whose JVM target the plugin cannot see, or cannot scope from its own source directories. |
+
+### Android and Robolectric
+
+**Supported with limits**, on Gradle only. Robolectric tests are captured with the class each test
+runs inside Robolectric's sandbox, and selection on the JUnit Platform narrows them. A change runs
+the tests that ran it, and the tests after its first use in the same JVM, as on any JVM; no failure
+was missed. Measured on `samples/demo-robolectric` (AGP 8.13.2, Gradle 8.14, Robolectric 4.16.1,
+SDKs 34 and 36, JDK 21, vintage 5.13.4) and on three apps' unit tests:
+
+- **The path that narrows is the vintage engine** ([The vintage engine](#the-vintage-engine)): on
+  the sample a `NoteStore` change ran 4 of 9 tests and a `Pricing` change 3 of 9, and
+  duckduckgo-android's ran 186-4,525 of 6,349. On those rows 14 failures were induced in
+  Robolectric tests that could have been skipped (4 on the sample, 10 in duckduckgo-android's
+  `AndroidJUnit4` classes); none was missed. bitwarden-android narrowed too, but the failures on its
+  narrowed rows were in its JUnit Jupiter tests.
+- **JUnit 4's own runner does not narrow them.** Without `narrowPlainRunners` the task runs every test
+  (`not-on-junit-platform`). With `narrowPlainRunners` a `RobolectricTestRunner` or
+  `AndroidJUnit4` class runs whole (`junit4-runner`), so only plain JUnit 4 classes can be left
+  out.
+- **Vintage 5.12 and older fail discovery** of a whole suite whose test sources hold a helper class
+  (not a test) naming a framework type `android.jar` hides, such as `android.app.IActivityManager`:
+  discovery reads each class outside the sandbox, where that type does not exist. Vintage 5.13.4
+  skips such a helper and runs the suite.
+- **A native library of the app's own** that is not on [the reviewed list](#native-libraries)
+  runs every later test of its JVM: anki-android loads one in every test JVM, and none of its 16
+  rows narrowed. Robolectric's own native runtime (native SQLite, native and legacy graphics) is
+  reviewed: on the sample it widened no change to a production class.
+- **Each SDK a test runs on is its own record:** `@Config(sdk = [34, 36])` records the method once
+  per SDK, both naming the classes they ran.
+- **Not checked:** another major version of Robolectric; AGP 9; a change that skips a per-SDK or
+  `Activity` test on the sample (their classes are first used by its first test, so every such
+  change ran all 9); attribution of the sample's `MainActivity`, which no mutation made fail.
 
 ### Windows
 
@@ -1250,9 +1283,8 @@ applies the same change: `./gradlew -I scripts/junit-vintage.init.gradle.kts tes
   window no test owns (as a Kotest spec's do), with the setup of the class that runs next: a
   change only they reach runs every test of their JVM, and every test (`startup-coverage`) when
   that is all of them.
-- Robolectric suites are unverified. On some projects their classes fail Platform discovery, and
-  the vintage engine cannot help them; on others they are discovered and run through it.
-  Selection is as safe there as anywhere, but how far it narrows has not been measured.
+- Robolectric suites narrow through it; a suite whose test sources name a type only Robolectric's
+  sandbox has needs vintage 5.13.4 or newer ([Android and Robolectric](#android-and-robolectric)).
 
 ## Kotlin
 

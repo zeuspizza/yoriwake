@@ -1,0 +1,22 @@
+# The Robolectric fixture: an Android app whose tests run inside Robolectric's sandbox loader, on the
+# JUnit Platform through the vintage engine. See samples/demo-robolectric for the shapes it holds.
+name = "demo-robolectric"
+
+# Four production classes, each reached by its own tests; a few rows per class.
+sweep_limit = 8
+
+# A LOCAL SAMPLE BUILD, NOT A PROJECT (see demo-android.toml).
+fixture = true
+copy_of = "samples/demo-robolectric"
+commit = "local"
+module = "app"
+
+test_task = "testDebugUnitTest"
+test_classes_task = "compileDebugUnitTestJavaWithJavac"
+
+# The vintage variant: JUnit 4 tests on the JUnit Platform, where selection narrows per test.
+flags = ["-Pvintage"]
+sources = ["app/src/main/java"]
+
+# REQUIRES an Android SDK via ANDROID_HOME with platform 36, and Robolectric's android-all jars for
+# SDK 34 and 36, which Robolectric fetches on its first run.
