@@ -79,9 +79,15 @@ class QueryFunctionalTest : FunctionalTestSupport() {
     fun `asking about one file keeps every pending change in the answer`(@TempDir root: File) {
         val dir = File(root, "project").apply { mkdirs() }
         sample(dir)
-        changeBeta(dir)
+        // Committed and captured since the base, so only the base's diff names it, not the drift.
+        // On Alpha, which AlphaTest loads first: BetaTest, run later in the same JVM, would share it.
+        File(dir, "src/main/java/dev/sample/Alpha.java").writeText(
+            "package dev.sample;\npublic class Alpha { public int twice(int n) { return n + n; } }\n"
+        )
+        commit(dir, "a change only AlphaTest reaches")
+        runner(dir, "test").build()
 
-        val json = query(dir, "--class=dev.sample.Alpha")
+        val json = query(dir, "--class=dev.sample.Beta", "-Pyoriwake.base=HEAD~1")
 
         val listed = listedIds(json)
         assertTrue(listed.any { "AlphaTest" in it } && listed.any { "BetaTest" in it }, json)
