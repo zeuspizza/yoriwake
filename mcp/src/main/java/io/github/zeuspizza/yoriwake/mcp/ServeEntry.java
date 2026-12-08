@@ -77,7 +77,7 @@ final class ServeEntry implements Entry {
         if (build == null) {
             err.println("[yoriwake] no Gradle or Maven build at or above " + start.getAbsolutePath() + "; every call will fail.");
         }
-        new Session(build, out, err).serve(in);
+        new Session(build, out, err, timeoutMillis).serve(in);
         return 0;
     }
 
@@ -92,11 +92,16 @@ final class ServeEntry implements Entry {
             return thread;
         });
         private volatile Object runningId;
+        /** Calls cancelled before or while they ran. */
+        private final java.util.Set<Object> cancelled = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        /** How long a call's build may run; the last call gets it once the input ends. */
+        private final long timeoutMillis;
 
-        Session(BuildQuery build, PrintStream out, PrintStream err) {
+        Session(BuildQuery build, PrintStream out, PrintStream err, long timeoutMillis) {
             this.build = build;
             this.out = out;
             this.err = err;
+            this.timeoutMillis = timeoutMillis;
         }
 
         void serve(InputStream input) {
@@ -111,14 +116,10 @@ final class ServeEntry implements Entry {
             }
             calls.shutdown();
             try {
-                calls.awaitTermination(timeoutMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
+                calls.awaitTermination(timeoutMillis + 10_000, java.util.concurrent.TimeUnit.MILLISECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-        }
-
-        private long timeoutMillis() {
-            return DEFAULT_TIMEOUT_MILLIS + 10_000;
         }
 
         @SuppressWarnings("unchecked")
@@ -171,13 +172,22 @@ final class ServeEntry implements Entry {
                     return;
                 case "tools/call":
                     calls.submit(() -> {
+                        if (build != null) {
+                            build.clearCancel();
+                        }
                         runningId = id;
                         try {
+                            // Cancelled while it waited behind another call: it never starts a build.
+                            if (cancelled.remove(id)) {
+                                send(result(id, SelectTestsTool.toolError("the call was cancelled", null), current));
+                                return;
+                            }
                             send(result(id, call(params), current));
                         } catch (RuntimeException e) {
                             send(error(id, -32603, "Internal error: " + e, null));
                         } finally {
                             runningId = null;
+                            cancelled.remove(id);
                         }
                     });
                     return;
@@ -199,9 +209,11 @@ final class ServeEntry implements Entry {
         }
 
         private void notification(String method, Map<String, Object> params) {
-            if ("notifications/cancelled".equals(method) && build != null && Objects.equals(params.get("requestId"), runningId)
-                    && runningId != null) {
-                build.cancel();
+            if ("notifications/cancelled".equals(method) && params.get("requestId") != null) {
+                cancelled.add(params.get("requestId"));
+                if (build != null && Objects.equals(params.get("requestId"), runningId)) {
+                    build.cancel();
+                }
             }
         }
 

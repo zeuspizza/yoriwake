@@ -154,6 +154,62 @@ internal object QueryReport {
      * project of the build, and each test task it answers for with its answer's file name, even none.
      * A project that does not apply the plugin writes none, and so is named unanswered.
      */
+    /**
+     * The answer for a decision, from [common] (task, command, base, inputs): a full run as it is,
+     * else the listed tests and what only the run can add, read from the task's [testOutputs] and
+     * test runtime [classpath] ([isAgent] names the agent's own jar, whose constants would match).
+     */
+    fun decided(
+        common: Answer,
+        answer: io.github.zeuspizza.yoriwake.agent.select.QueryAnswer,
+        scoped: io.github.zeuspizza.yoriwake.gradle.change.ScopedChange,
+        testOutputs: Collection<File>,
+        classpath: Collection<File>,
+        isAgent: (File) -> Boolean,
+        alwaysRun: List<String>,
+        platform: Boolean,
+        classGranularity: Boolean,
+        limit: Int?,
+    ): Answer {
+        val changed = scoped.change.classPrefixes
+        val head = Answer(
+            task = common.task, pluginVersion = common.pluginVersion, runCommand = common.runCommand,
+            base = common.base, mapCommit = common.mapCommit, mode = common.mode,
+            fullRun = answer.fullRun, fullRunKind = answer.fullRunKind, refusalKind = answer.refusalKind, reason = answer.reason,
+            inputs = common.inputs, changedClasses = changed.size, unmappablePathsSample = scoped.change.unmappablePaths.sorted(),
+            known = answer.known,
+        )
+        if (answer.fullRun) return head
+        val tags = io.github.zeuspizza.yoriwake.gradle.bytecode.QueryScan.tags(classpath + testOutputs, isAgent)
+        return Answer(
+            task = head.task, pluginVersion = head.pluginVersion, runCommand = head.runCommand,
+            base = head.base, mapCommit = head.mapCommit, mode = head.mode,
+            fullRun = false, inputs = head.inputs, changedClasses = head.changedClasses,
+            unmappablePathsSample = head.unmappablePathsSample, known = head.known,
+            tests = answer.tests,
+            alsoRuns = AlsoRuns(
+                notInMapClasses = io.github.zeuspizza.yoriwake.gradle.bytecode.QueryScan.testClasses(testOutputs) - answer.knownClasses,
+                // A known test class whose source changed may hold a test the map never saw.
+                changedTestClasses = answer.knownClasses.filter { known -> changed.any { known == it || known.startsWith("$it$") } },
+                alwaysRunPatterns = alwaysRun,
+                tags = tags.found,
+                tagScanIncomplete = tags.incomplete,
+            ),
+            openBecause = listOfNotNull(
+                "the task does not run on the JUnit Platform, so its runner decides whole classes when the tests run"
+                    .takeUnless { platform },
+                "selection is rounded up to whole classes when the tests run".takeIf { classGranularity },
+            ),
+            limit = limit,
+        )
+    }
+
+    /** The console's line for [answer]. */
+    fun summary(answer: Answer): String =
+        if (answer.fullRun || !answer.selectable) "every test runs: ${answer.reason}"
+        else "would run ${answer.tests.size} of ${answer.known} known tests" +
+            (if (answer.incompleteReasons.isEmpty()) "" else ", and more when the tests run")
+
     fun writeProject(outputDir: File, sanitizedProject: String, project: String, projects: List<String>, answers: List<Pair<String, String>>) {
         outputDir.mkdirs()
         val json = "{\n  \"version\": 1,\n  \"project\": ${Json.string(project)},\n" +

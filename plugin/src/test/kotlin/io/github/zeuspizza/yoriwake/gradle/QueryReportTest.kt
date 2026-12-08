@@ -128,4 +128,93 @@ class QueryReportTest {
 
         assertEquals(listOf("a.FooTest", "a.FooTest\$Nested"), QueryScan.testClasses(listOf(out)))
     }
+
+    @Test
+    fun `each thing only the run can decide leaves the answer open`() {
+        fun reasons(alsoRuns: QueryReport.AlsoRuns = QueryReport.AlsoRuns(), mode: String = "safe", open: List<String> = emptyList(), unedited: List<String> = emptyList()) =
+            QueryReport.Answer(
+                task = ":test", pluginVersion = "1", runCommand = "x", fullRun = false, mode = mode, alsoRuns = alsoRuns,
+                openBecause = open, inputs = QueryReport.Inputs(unedited = unedited),
+            ).incompleteReasons
+
+        assertTrue(reasons().isEmpty())
+        listOf(
+            reasons(QueryReport.AlsoRuns(notInMapClasses = listOf("a.New"))),
+            reasons(QueryReport.AlsoRuns(changedTestClasses = listOf("a.OldTest"))),
+            reasons(QueryReport.AlsoRuns(alwaysRunPatterns = listOf("*Smoke*"))),
+            reasons(QueryReport.AlsoRuns(tags = listOf("yoriwake-always-run"))),
+            reasons(QueryReport.AlsoRuns(tagScanIncomplete = "too big")),
+            reasons(mode = "optimistic"),
+            reasons(open = listOf("a JUnit 4 runner runs whole classes")),
+            reasons(unedited = listOf("src/main/java/A.java")),
+        ).forEach { assertEquals(1, it.size, it.toString()) }
+    }
+
+    @Test
+    fun `the fields the MCP server reads are where it reads them`() {
+        val narrowed = QueryReport.Answer(
+            task = ":test", pluginVersion = "1.2.3", runCommand = "./gradlew :test -Pyoriwake.select", fullRun = false,
+            inputs = QueryReport.Inputs(unresolved = listOf("a.Nope")),
+            tests = listOf(QueryAnswer.Test("[engine:junit-jupiter]/[class:a.FooTest]/[method:t()]", "a.FooTest", Verdict.REACHES_CHANGE, "own-class-changed")),
+        )
+        @Suppress("UNCHECKED_CAST")
+        val json = groovy.json.JsonSlurper().parseText(narrowed.toJson()) as Map<String, Any?>
+
+        assertEquals(":test", json["task"])
+        assertEquals("1.2.3", json["pluginVersion"])
+        assertEquals("selected", json["run"])
+        assertEquals(false, json["complete"])
+        assertTrue((json["incompleteReasons"] as List<*>).isNotEmpty())
+        assertEquals(listOf("a.Nope"), (json["inputs"] as Map<*, *>)["unresolved"])
+        assertEquals("./gradlew :test -Pyoriwake.select", json["runCommand"])
+        assertEquals(1, (json["tests"] as List<*>).size)
+        @Suppress("UNCHECKED_CAST")
+        val everything = groovy.json.JsonSlurper().parseText(answer(fullRun = true).toJson()) as Map<String, Any?>
+        assertEquals("everything", everything["run"])
+        assertFalse("tests" in everything)
+    }
+
+    @Test
+    fun `a request file reads back as the server wrote it, and a cut one is refused`() {
+        val request = File(dir, "request.properties")
+        java.util.Properties().apply {
+            setProperty("files", "src/a b.java\nsrc/c=d.java")
+            setProperty("classes", "")
+            setProperty("outputDir", "/tmp/out: x")
+        }.store(request.writer(), null)
+        request.appendText("#end\n")
+
+        val read = QueryInputs.readRequest(request)
+
+        assertEquals(listOf("src/a b.java", "src/c=d.java"), QueryInputs.requestList(read, "files"))
+        assertTrue(QueryInputs.requestList(read, "classes").isEmpty())
+        assertEquals("/tmp/out: x", read.getProperty("outputDir"))
+        request.writeText(request.readText().removeSuffix("#end\n"))
+        assertTrue(runCatching { QueryInputs.readRequest(request) }.isFailure)
+    }
+
+    @Test
+    fun `the tag scan reads class directories, and says so when it cannot read an entry`() {
+        val classes = File(dir, "classes/a").apply { mkdirs() }
+        File(classes, "Base.class").writeBytes("..yoriwake-depends-on:x..".toByteArray())
+        val broken = File(dir, "broken.jar").apply { writeText("not a zip") }
+
+        assertEquals(listOf("yoriwake-depends-on:"), QueryScan.tags(listOf(File(dir, "classes")), { false }).found)
+        assertNotNull(QueryScan.tags(listOf(broken), { false }).incomplete)
+    }
+
+    @Test
+    fun `test classes leave out synthetic classes`() {
+        val out = File(dir, "synthetic").apply { mkdirs() }
+        fun write(name: String, access: Int) {
+            val writer = org.objectweb.asm.ClassWriter(0)
+            writer.visit(org.objectweb.asm.Opcodes.V11, access, name, null, "java/lang/Object", null)
+            writer.visitEnd()
+            File(out, "$name.class").apply { parentFile.mkdirs() }.writeBytes(writer.toByteArray())
+        }
+        write("a/RealTest", org.objectweb.asm.Opcodes.ACC_PUBLIC)
+        write("a/Made", org.objectweb.asm.Opcodes.ACC_PUBLIC or org.objectweb.asm.Opcodes.ACC_SYNTHETIC)
+
+        assertEquals(listOf("a.RealTest"), QueryScan.testClasses(listOf(out)))
+    }
 }

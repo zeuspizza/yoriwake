@@ -52,6 +52,7 @@ class QueryFunctionalTest : FunctionalTestSupport() {
         assertEquals(before, mapFiles(dir), "the query changed the map's directory")
         assertContains(json, "\"run\": \"selected\"")
         assertContains(json, "\"runCommand\": \"./gradlew :test -Pyoriwake.select\"")
+        assertFalse("\"pluginVersion\": \"unknown\"" in json, "the answer names no plugin version for the MCP server to compare: $json")
         val listed = listedIds(json)
         assertTrue(listed.any { "BetaTest" in it }, json)
         assertFalse(listed.any { "AlphaTest" in it }, json)
@@ -174,5 +175,72 @@ class QueryFunctionalTest : FunctionalTestSupport() {
         val project = File(out, out.list()!!.single { it.startsWith("project-root-") }).readText()
         assertContains(project, "\"projects\": [\":\"]")
         assertTrue(Regex("\":test\": \"test-[0-9a-f]{8}\\.json\"").containsMatchIn(project), project)
+    }
+
+    @Test
+    fun `a request file carries what the options carry`(@TempDir root: File) {
+        val dir = File(root, "project").apply { mkdirs() }
+        sample(dir)
+        val out = outside(dir)
+        val request = File(root, "request.properties").apply {
+            writeText(
+                java.util.Properties().apply {
+                    setProperty("files", "src/main/java/dev/sample/Beta.java")
+                    setProperty("classes", "dev.sample.Nope\ndev.sample.Gone")
+                    setProperty("testTask", "test")
+                    setProperty("outputDir", out.absolutePath)
+                }.let { java.io.StringWriter().also { w -> it.store(w, null) }.toString() } + "#end\n"
+            )
+        }
+
+        runner(dir, "yoriwakeQuery", "--request=${request.absolutePath}").build()
+
+        val json = File(out, out.list()!!.single { it.startsWith("test-") && it.endsWith(".json") }).readText()
+        assertTrue(listedIds(json).any { "BetaTest" in it }, json)
+        assertContains(json, "\"unresolved\": [\"dev.sample.Nope\", \"dev.sample.Gone\"]")
+    }
+
+    @Test
+    fun `a patch that cannot be read answers that every test runs`(@TempDir root: File) {
+        val dir = File(root, "project").apply { mkdirs() }
+        sample(dir)
+
+        val json = query(dir, "--patch=${File(root, "missing.diff").absolutePath}")
+
+        assertContains(json, "the query failed")
+        assertContains(json, "\"run\": \"everything\"")
+        assertFalse("\"tests\"" in json, json)
+    }
+
+    @Test
+    fun `a test task without the agent answers that every test runs`(@TempDir root: File) {
+        val dir = File(root, "project").apply { mkdirs() }
+        val dropsTheAgent = minimalBuild + """
+
+            gradle.taskGraph.whenReady {
+                tasks.withType<Test>().forEach { t -> t.classpath = t.classpath.filter { it.name != "yoriwake-agent.jar" } }
+            }
+        """.trimIndent()
+        build(dir, "build.gradle.kts" to dropsTheAgent, oneClass, oneTest, secondClass, secondTest, classOrderByName)
+        committed(dir)
+        changeBeta(dir)
+
+        val json = query(dir)
+
+        assertContains(json, "the agent is not on the test runtime classpath")
+        assertContains(json, "\"selectable\": false")
+        assertContains(json, "\"run\": \"everything\"")
+    }
+
+    @Test
+    fun `the MCP setup extracts the server and prints how to start it`(@TempDir root: File) {
+        val dir = File(root, "project").apply { mkdirs() }
+        build(dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest)
+
+        val output = runner(dir, "yoriwakeMcpSetup").build().output
+
+        assertTrue(File(dir, ".gradle").walkTopDown().any { it.name == "yoriwake-mcp.jar" && it.parentFile.name == "yoriwake-mcp" }, output)
+        assertContains(output, "\"args\": [\"-jar\", \"")
+        assertContains(output, "\"serve\"]")
     }
 }

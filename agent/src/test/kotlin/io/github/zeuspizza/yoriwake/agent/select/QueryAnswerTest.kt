@@ -94,6 +94,19 @@ class QueryAnswerTest {
     }
 
     @Test
+    fun `a pin names a test by its class and method, a nested class by dots`() {
+        val nested = "[engine:junit-jupiter]/[class:com.acme.OuterTest]/[nested-class:Inner]/[method:inner()]"
+        val answer = answer(
+            AgentContract.CHANGED_CLASSES_PROPERTY to "com.acme.Alpha",
+            AgentContract.ALWAYS_RUN_PROPERTY to "com.acme.BetaTest.beta,com.acme.OuterTest.Inner.inner",
+            ids = listOf(alpha, beta, nested), lines = records,
+        )
+
+        assertEquals(Verdict.ALWAYS_RUN, answer.tests.single { it.id == beta }.verdict)
+        assertEquals(Verdict.ALWAYS_RUN, answer.tests.single { it.id == nested }.verdict)
+    }
+
+    @Test
     fun `a Kotest test always runs`() {
         val answer = answer(
             AgentContract.CHANGED_CLASSES_PROPERTY to "com.acme.Alpha",

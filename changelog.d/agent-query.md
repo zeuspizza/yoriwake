@@ -1,7 +1,7 @@
 ### Added
 
-- `yoriwakeQuery` / `mvn yoriwake:query` list the tests a change needs and why, as JSON; `yoriwakeMcpSetup` sets up an MCP server for coding agents. Map: left alone.
+- `yoriwakeQuery` / `yoriwake:query` list the tests a change needs and why; an MCP server serves it. Map: left alone.
 
 ### Fixed
 
-- `yoriwakeExplain` and `mvn yoriwake:explain` say every test runs where the run declines (in-JVM parallelism, no agent). Map: left alone.
+- Explain says every test runs where the run declines (in-JVM parallelism, no agent). Map: left alone.

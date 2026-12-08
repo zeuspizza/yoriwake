@@ -105,10 +105,6 @@ public final class QueryAnswer {
             String id = entry.getKey();
             Verdict verdict = pinned(alwaysRun, id) ? Verdict.ALWAYS_RUN
                     : FilterRule.verdictFor(selecting, decision, id, entry.getValue());
-            if (verdict == Verdict.FULL_RUN || verdict == Verdict.DAEMON_REFUSED) {
-                return new QueryAnswer(true, decision.fullRunReason(), kindOf(decision), null,
-                        Collections.<Test>emptyList(), listed.size(), classes);
-            }
             if (verdict.included()) {
                 tests.add(new Test(id, classOf(id), verdict, decision.rules().tokensFor(id, verdict)));
             }

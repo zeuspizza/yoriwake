@@ -15,7 +15,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.writeExplanation
 import io.github.zeuspizza.yoriwake.gradle.report.writeUnanswered
 import io.github.zeuspizza.yoriwake.agent.select.QueryAnswer
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
-import io.github.zeuspizza.yoriwake.gradle.bytecode.QueryScan
+import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.change.QueryInputs
 import io.github.zeuspizza.yoriwake.gradle.report.QueryReport
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
@@ -89,7 +89,8 @@ internal class Explaining(private val session: MavenSession, private val project
         for (each in TestExecutions.of(session, listOf(project)).filter { execution == null || it.id == execution }) {
             val mapDir = MapLocation.forTask(home, each.key)
             explain(each, mapDir, root, classpath, selection, ignore, dependsOn.filter { it.execution == each.id })
-            answered += each.name to QueryReport.fileFor(mapDir, query?.outputDir, MapLocation.sanitize(each.name))
+            // Named as the map is, by group, artifact and execution: two modules may share an artifactId.
+            answered += each.name to QueryReport.fileFor(mapDir, query?.outputDir, mapDir.name)
         }
         return answered
     }
@@ -114,8 +115,7 @@ internal class Explaining(private val session: MavenSession, private val project
         if (declined != null) {
             val reason = "declined, ${declined.kind.token}: ${declined.detail}"
             consoleLog.info("[yoriwake] $name would run everything: $reason")
-            if (query != null) answer(mapDir, everything(name, null, Selector.Decision.FullRunKind.DAEMON_REFUSED, reason, declined.kind.token, selectable = false))
-            else writeUnanswered(mapDir, name, "", Selector.Decision.FullRunKind.DAEMON_REFUSED, reason, refusalKind = declined.kind.token)
+            unanswered(mapDir, name, null, reason, declined.kind.token, selectable = false)
             return
         }
         // The run's own declines from the execution's configuration and classpath, asked where it asks them.
@@ -129,8 +129,7 @@ internal class Explaining(private val session: MavenSession, private val project
         runDeclines.decline(project, facts, Settings.recordSequentiallyOf(project, session))?.let { (token, sentence) ->
             val reason = "declined, $sentence"
             consoleLog.info("[yoriwake] $name would run everything: $reason")
-            if (query != null) answer(mapDir, everything(name, null, Selector.Decision.FullRunKind.DAEMON_REFUSED, reason, token, selectable = false))
-            else writeUnanswered(mapDir, name, "", Selector.Decision.FullRunKind.DAEMON_REFUSED, reason, refusalKind = token)
+            unanswered(mapDir, name, null, reason, token, selectable = false)
             return
         }
         // The selecting steps write the change set and the capture markers beside the map they read.
@@ -183,8 +182,7 @@ internal class Explaining(private val session: MavenSession, private val project
                 val reason = refused ?: "selection decided nothing for it"
                 consoleLog.info("[yoriwake] $name would run everything: $reason")
                 val kind = properties.getProperty(AgentContract.REFUSED_KIND_PROPERTY)
-                if (query != null) answer(mapDir, everything(name, done?.second, Selector.Decision.FullRunKind.DAEMON_REFUSED, reason, kind))
-                else writeUnanswered(mapDir, name, done?.second.orEmpty(), Selector.Decision.FullRunKind.DAEMON_REFUSED, reason, refusalKind = kind)
+                unanswered(mapDir, name, done?.second, reason, kind)
                 return
             }
             // From the last recording, so only where there is one.
@@ -197,7 +195,7 @@ internal class Explaining(private val session: MavenSession, private val project
             query?.let { asked ->
                 val answer = QueryAnswer.of(FilterRule.resolveInputs { properties.getProperty(it) }, decision,
                     MapReader.read(copy, unionFilter).entries().map { it.testId() })
-                answer(mapDir, decided(name, base, asked, strictness, step.scoped, answer, classpath, properties, unedited))
+                answer(mapDir, decided(name, base, asked, strictness, step.scoped, answer, classpath, properties, unedited, facts.framework == Audit.TaskFacts.PLATFORM))
                 return
             }
             val safe = decision.safe()
@@ -229,6 +227,13 @@ internal class Explaining(private val session: MavenSession, private val project
 
     private fun runCommand(): String = "mvn verify -D${SettingNames.SELECT}" + (query?.base?.let { " -D${SettingNames.BASE}=$it" } ?: "")
 
+    /** Where every declined or refused outcome goes: `explain.json`, or a query's full-run answer. */
+    private fun unanswered(mapDir: File, name: String, base: String?, reason: String, refusalKind: String?, selectable: Boolean = true) {
+        val kind = Selector.Decision.FullRunKind.DAEMON_REFUSED
+        if (query != null) answer(mapDir, everything(name, base, kind, reason, refusalKind, selectable))
+        else writeUnanswered(mapDir, name, base.orEmpty(), kind, reason, refusalKind = refusalKind)
+    }
+
     private fun everything(
         name: String,
         base: String?,
@@ -252,41 +257,26 @@ internal class Explaining(private val session: MavenSession, private val project
         classpath: List<File>,
         properties: Properties,
         unedited: Set<String>,
+        platform: Boolean,
     ): QueryReport.Answer {
-        val inputs = asked.asked.inputs.withUnedited(unedited)
-        val common = everything(name, base, null, "", null)
-        if (answer.fullRun) {
-            return QueryReport.Answer(
-                task = name, pluginVersion = common.pluginVersion, runCommand = common.runCommand, base = base, mode = strictness.token(),
-                fullRun = true, fullRunKind = answer.fullRunKind, refusalKind = answer.refusalKind, reason = answer.reason,
-                inputs = inputs, changedClasses = scoped.change.classPrefixes.size,
-                unmappablePathsSample = scoped.change.unmappablePaths.sorted(), known = answer.known,
-            )
-        }
-        val outputs = listOfNotNull(project.build?.testOutputDirectory?.let(::File))
-        val tags = QueryScan.tags(classpath, { it.name.startsWith("yoriwake-agent") })
-        val changed = scoped.change.classPrefixes
-        return QueryReport.Answer(
-            task = name, pluginVersion = common.pluginVersion, runCommand = common.runCommand, base = base, mode = strictness.token(),
-            fullRun = false, inputs = inputs, changedClasses = changed.size,
-            unmappablePathsSample = scoped.change.unmappablePaths.sorted(), known = answer.known, tests = answer.tests,
-            alsoRuns = QueryReport.AlsoRuns(
-                notInMapClasses = QueryScan.testClasses(outputs) - answer.knownClasses,
-                changedTestClasses = answer.knownClasses.filter { known -> changed.any { known == it || known.startsWith("$it$") } },
-                alwaysRunPatterns = properties.getProperty(AgentContract.ALWAYS_RUN_PROPERTY)?.split(",")?.filter(String::isNotBlank).orEmpty(),
-                tags = tags.found,
-                tagScanIncomplete = tags.incomplete,
-            ),
-            limit = asked.limit,
+        val everything = everything(name, base, null, "", null)
+        val common = QueryReport.Answer(
+            task = name, pluginVersion = everything.pluginVersion, runCommand = everything.runCommand, base = base,
+            mode = strictness.token(), fullRun = false, inputs = asked.asked.inputs.withUnedited(unedited),
+        )
+        return QueryReport.decided(
+            common, answer, scoped, listOfNotNull(project.build?.testOutputDirectory?.let(::File)), classpath,
+            { it.name.startsWith("yoriwake-agent") },
+            properties.getProperty(AgentContract.ALWAYS_RUN_PROPERTY)?.split(",")?.filter(String::isNotBlank).orEmpty(),
+            platform = platform,
+            classGranularity = false, limit = asked.limit,
         )
     }
 
     private fun answer(mapDir: File, answer: QueryReport.Answer) {
-        val file = QueryReport.fileFor(mapDir, query?.outputDir, MapLocation.sanitize(answer.task))
+        val file = QueryReport.fileFor(mapDir, query?.outputDir, mapDir.name)
         QueryReport.write(file, answer)
-        val summary = if (answer.fullRun || !answer.selectable) "every test runs: ${answer.reason}"
-        else "would run ${answer.tests.size} of ${answer.known} known tests" + (if (answer.incompleteReasons.isEmpty()) "" else ", and more when the tests run")
-        consoleLog.info("[yoriwake] ${answer.task}: $summary ($file)")
+        consoleLog.info("[yoriwake] ${answer.task}: ${QueryReport.summary(answer)} ($file)")
     }
 
     private companion object {

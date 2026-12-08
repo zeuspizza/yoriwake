@@ -71,6 +71,7 @@ final class BuildQuery {
     private final long timeoutMillis;
     private final PrintStream log;
     private volatile Process running;
+    private volatile boolean cancelRequested;
 
     private BuildQuery(File root, Host host, long timeoutMillis, PrintStream log) {
         this.root = root;
@@ -122,7 +123,14 @@ final class BuildQuery {
     }
 
     /** Stops the running build, its child processes first; the daemon it talked to finishes on its own. */
+    /** Forgets an earlier call's cancel, before the next call starts. */
+    void clearCancel() {
+        cancelRequested = false;
+    }
+
     void cancel() {
+        // Kept, so a build the cancel arrived just before is stopped as it starts.
+        cancelRequested = true;
         Process process = running;
         if (process != null) {
             process.descendants().forEach(ProcessHandle::destroyForcibly);
@@ -132,13 +140,18 @@ final class BuildQuery {
 
     /** Runs the query for {@code request} and returns what it answered; any failure is a {@link Failure}. */
     Answers run(Request request) throws Failure {
-        File out;
+        // One owner-only directory per call holds the answer, the request and the patch, and goes with it.
+        File call;
         try {
-            out = Files.createTempDirectory("yoriwake-query").toFile();
+            call = Files.createTempDirectory("yoriwake-query").toFile();
         } catch (IOException e) {
             throw new Failure("could not create a directory for the answer: " + e);
         }
+        File out = new File(call, "answer");
         try {
+            if (!out.mkdir()) {
+                throw new Failure("could not create a directory for the answer in " + call);
+            }
             List<String> command = command(request, out);
             Deque<String> tail = new ArrayDeque<>();
             int exit = start(command, tail);
@@ -147,7 +160,7 @@ final class BuildQuery {
             }
             return read(out, tail);
         } finally {
-            delete(out);
+            delete(call);
         }
     }
 
@@ -200,7 +213,6 @@ final class BuildQuery {
         } catch (IOException e) {
             throw new Failure("could not write the request: " + e);
         }
-        file.deleteOnExit();
         return file;
     }
 
@@ -211,7 +223,6 @@ final class BuildQuery {
         } catch (IOException e) {
             throw new Failure("could not write the patch: " + e);
         }
-        file.deleteOnExit();
         return file;
     }
 
@@ -224,6 +235,9 @@ final class BuildQuery {
         }
         running = process;
         try {
+            if (cancelRequested) {
+                cancel();
+            }
             process.getOutputStream().close();
             // The build's output is never the server's: stdout carries only protocol messages.
             Thread drain = new Thread(() -> drain(process.getInputStream(), tail), "yoriwake-build-output");

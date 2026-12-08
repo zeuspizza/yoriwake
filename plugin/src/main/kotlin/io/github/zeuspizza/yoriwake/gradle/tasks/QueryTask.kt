@@ -89,7 +89,7 @@ internal abstract class QueryTask : DefaultTask() {
     @get:Internal("names the project in the project file")
     lateinit var projectPath: String
 
-    @get:Internal("every project of the build, so one without the plugin is named unanswered")
+    @get:Internal("every project of the build with a test task, so one without the plugin is named unanswered")
     var projects: List<String> = emptyList()
 
     /** Each test task of the project by name and path, and whether the plugin wires it. */
@@ -129,7 +129,10 @@ internal abstract class QueryTask : DefaultTask() {
                 task.group = "verification"
                 task.description = "Answers which tests a selecting run of the pending change would run, into query.json"
                 task.projectPath = project.path
-                task.projects = project.rootProject.allprojects.map { it.path }.sorted()
+                // Only projects with tests: a root project that holds none must not leave every answer open.
+                task.projects = project.rootProject.allprojects
+                    .filter { it.tasks.withType(org.gradle.api.tasks.testing.Test::class.java).isNotEmpty() }
+                    .map { it.path }.sorted()
                 task.testTasks = testNames.map { name -> Triple(name, project.tasks.named(name).get().path, wired(name)) }
                 task.dependsOn(project.provider {
                     val only = task.askedTestTask.orNull

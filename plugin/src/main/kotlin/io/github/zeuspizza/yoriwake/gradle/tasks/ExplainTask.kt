@@ -45,7 +45,6 @@ import io.github.zeuspizza.yoriwake.gradle.report.selectionShare
 import io.github.zeuspizza.yoriwake.gradle.report.writeExplanation
 import io.github.zeuspizza.yoriwake.gradle.report.writeUnanswered
 import io.github.zeuspizza.yoriwake.gradle.report.QueryReport
-import io.github.zeuspizza.yoriwake.gradle.bytecode.QueryScan
 import io.github.zeuspizza.yoriwake.gradle.change.QueryInputs
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.wiring.AgentJar
@@ -393,8 +392,7 @@ internal abstract class ExplainTask : DefaultTask() {
         if (testRuntimeFiles.none(::isAgentJar)) {
             val reason = "the agent is not on the test runtime classpath, so nothing is selected or captured"
             logger.lifecycle("[yoriwake] $taskPath would run everything: $reason")
-            if (query != null) answerEverything(explicitBase.orNull, io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED, reason, null, selectable = false)
-            else writeUnanswered(mapDir, taskPath, explicitBase.orNull ?: "", io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED, reason)
+            unanswered(explicitBase.orNull ?: "", io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED, reason, selectable = false)
             return
         }
         ParallelismDetector.detect(
@@ -406,7 +404,7 @@ internal abstract class ExplainTask : DefaultTask() {
         )?.takeUnless { keepsParallelism.getOrElse(false) }?.let { source ->
             val reason = "in-JVM parallel execution is enabled via $source, so nothing is captured or selected here"
             logger.lifecycle("[yoriwake] $taskPath would run everything: $reason")
-            unanswered(explicitBase.orNull ?: "", io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED, reason, RefusalKind.IN_JVM_PARALLELISM.token)
+            unanswered(explicitBase.orNull ?: "", io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED, reason, RefusalKind.IN_JVM_PARALLELISM.token, selectable = false)
             return
         }
         val facts = facts!!
@@ -728,9 +726,10 @@ internal abstract class ExplainTask : DefaultTask() {
         reason: String,
         refusalKind: String? = null,
         branch: String? = null,
+        selectable: Boolean = true,
     ) {
         if (query == null) writeUnanswered(mapDir, taskPath.get(), base, kind, reason, refusalKind, branch)
-        else answerEverything(base, kind, reason, refusalKind)
+        else answerEverything(base, kind, reason, refusalKind, selectable)
     }
 
     private fun runCommand(): String =
@@ -767,32 +766,11 @@ internal abstract class ExplainTask : DefaultTask() {
             unmappablePathsSample = scoped.change.unmappablePaths.sorted(),
             known = answer.known,
         )
-        if (answer.fullRun) return writeQuery(common)
         val facts = facts!!
-        val changed = scoped.change.classPrefixes
-        val tags = QueryScan.tags(facts.classpath.files + facts.testOutputs.files, ::isAgentJar)
         writeQuery(
-            QueryReport.Answer(
-                task = common.task, pluginVersion = common.pluginVersion, runCommand = common.runCommand,
-                base = common.base, mapCommit = common.mapCommit, mode = common.mode,
-                fullRun = false, inputs = common.inputs, changedClasses = common.changedClasses,
-                unmappablePathsSample = common.unmappablePathsSample, known = common.known,
-                tests = answer.tests,
-                alsoRuns = QueryReport.AlsoRuns(
-                    notInMapClasses = QueryScan.testClasses(facts.testOutputs.files) - answer.knownClasses,
-                    changedTestClasses = answer.knownClasses.filter { known ->
-                        changed.any { known == it || known.startsWith("$it$") }
-                    },
-                    alwaysRunPatterns = options.alwaysRun,
-                    tags = tags.found,
-                    tagScanIncomplete = tags.incomplete,
-                ),
-                openBecause = listOfNotNull(
-                    "the task does not run on the JUnit Platform, so its runner decides whole classes when the tests run"
-                        .takeUnless { options.platform.getOrElse(true) },
-                    "selection is rounded up to whole classes when the tests run".takeIf { options.classGranularity },
-                ),
-                limit = options.limit.orNull,
+            QueryReport.decided(
+                common, answer, scoped, facts.testOutputs.files, facts.classpath.files, ::isAgentJar, options.alwaysRun,
+                platform = options.platform.getOrElse(true), classGranularity = options.classGranularity, limit = options.limit.orNull,
             )
         )
     }
@@ -801,9 +779,7 @@ internal abstract class ExplainTask : DefaultTask() {
         val outputDir = query?.outputDir?.orNull?.let(::File)
         val file = QueryReport.fileFor(mapDir, outputDir, MapLocation.sanitize(answer.task))
         QueryReport.write(file, answer)
-        val summary = if (answer.fullRun || !answer.selectable) "every test runs: ${answer.reason}"
-        else "would run ${answer.tests.size} of ${answer.known} known tests" + (if (answer.incompleteReasons.isEmpty()) "" else ", and more when the tests run")
-        logger.lifecycle("[yoriwake] ${answer.task}: $summary ($file)")
+        logger.lifecycle("[yoriwake] ${answer.task}: ${QueryReport.summary(answer)} ($file)")
     }
 
     /**

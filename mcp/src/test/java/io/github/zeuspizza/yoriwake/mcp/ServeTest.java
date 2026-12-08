@@ -296,6 +296,82 @@ class ServeTest {
     }
 
     @Test
+    void anOpenAnswerWithNoListedTestStillRunsItsTask() throws IOException {
+        oneTask(narrowed(":test", "1.2.3", 0, false));
+
+        Map<String, Object> structured = cast(result(serve(call(1, "{}", true)).get(0)).get("structuredContent"));
+
+        assertEquals("./gradlew :test -Pyoriwake.select", structured.get("runCommand"));
+    }
+
+    @Test
+    void nothingToRunNamesNoCommand() throws IOException {
+        oneTask(narrowed(":test", "1.2.3", 0, true));
+
+        Map<String, Object> called = result(serve(call(1, "{}", true)).get(0));
+
+        assertNull(cast(called.get("structuredContent")).get("runCommand"));
+        assertTrue(text(called).contains("Run: nothing"), text(called));
+    }
+
+    @Test
+    void aTestTaskThatMatchesNothingIsAToolError() throws IOException {
+        project(":", List.of(":"));
+
+        Map<String, Object> called = result(serve(call(1, "{\"testTask\":\"nope\"}", true)).get(0));
+
+        assertEquals(true, called.get("isError"));
+        assertTrue(text(called).contains("nope"), text(called));
+    }
+
+    @Test
+    void aCancelledCallStopsItsBuild() throws IOException {
+        Files.writeString(new File(root, "hang").toPath(), "");
+        long start = System.nanoTime();
+
+        Map<String, Object> called = result(serve(call(1, "{}", true),
+                "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":1}}").get(0));
+
+        assertEquals(true, called.get("isError"));
+        assertTrue(System.nanoTime() - start < 15_000_000_000L, "the build ran on after the cancel");
+    }
+
+    @Test
+    void aMavenBuildGetsItsValuesThroughTheRequestFile(@TempDir File maven) throws IOException {
+        Files.writeString(new File(maven, "pom.xml").toPath(), "<project/>\n");
+        File mvnw = new File(maven, "mvnw");
+        Files.writeString(mvnw.toPath(), String.join("\n",
+                "#!/bin/sh",
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)",
+                "printf '%s\\n' \"$@\" > \"$here/args.txt\"",
+                "for a in \"$@\"; do case \"$a\" in -Dyoriwake.query.request=*) req=\"${a#-Dyoriwake.query.request=}\";; esac; done",
+                "cp \"$req\" \"$here/request.txt\"",
+                "out=$(sed -n 's/^outputDir=//p' \"$req\")",
+                "cp \"$here\"/canned/* \"$out\"/",
+                ""));
+        assertTrue(mvnw.setExecutable(true));
+        File answers = new File(maven, "canned");
+        assertTrue(answers.mkdirs());
+        Files.writeString(new File(answers, "project-lib.json").toPath(),
+                "{\"version\":1,\"project\":\"dev:lib\",\"projects\":[\"dev:lib\"],\"answers\":{\"lib surefire\":\"lib.json\"}}");
+        Files.writeString(new File(answers, "lib.json").toPath(), narrowed("lib surefire", "1.2.3", 1, true));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+        new ServeEntry(new ByteArrayInputStream((call(1, "{\"files\":[\"a&b.java\"],\"testTask\":\"default-test\"}", true) + "\n")
+                .getBytes(StandardCharsets.UTF_8)), 20_000)
+                .run(new String[] {"--project", maven.getPath()}, new PrintStream(out, true, StandardCharsets.UTF_8),
+                        new PrintStream(err, true, StandardCharsets.UTF_8));
+
+        Map<String, Object> structured = cast(result(cast(Json.parse(out.toString(StandardCharsets.UTF_8).trim()))).get("structuredContent"));
+        assertEquals("mvn verify -Dyoriwake.select", structured.get("runCommand"));
+        List<String> arguments = Files.readAllLines(new File(maven, "args.txt").toPath());
+        assertTrue(arguments.containsAll(List.of("-o", "test-compile", "yoriwake:query")), arguments.toString());
+        assertTrue(arguments.stream().noneMatch(a -> a.contains("a&b")), arguments.toString());
+        String request = Files.readString(new File(maven, "request.txt").toPath());
+        assertTrue(request.contains("a&b.java") && request.contains("execution=default-test"), request);
+    }
+
+    @Test
     void aFullRunSaysSoFirst() throws IOException {
         oneTask("{\"version\":1,\"pluginVersion\":\"1.2.3\",\"task\":\":test\",\"fullRun\":true,\"run\":\"everything\","
                 + "\"inputs\":{\"unresolved\":[]},\"complete\":true,\"incompleteReasons\":[]}");
@@ -362,8 +438,7 @@ class ServeTest {
     }
 
     @Test
-    void withNoBuildEveryCallFails() throws IOException {
-        File nowhere = Files.createTempDirectory("no-build").toFile();
+    void withNoBuildEveryCallFails(@TempDir File nowhere) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         new ServeEntry(new ByteArrayInputStream((call(1, "{}", true) + "\n").getBytes(StandardCharsets.UTF_8)), 1000)
                 .run(new String[] {"--project", nowhere.getPath()}, new PrintStream(out, true, StandardCharsets.UTF_8),

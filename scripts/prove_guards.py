@@ -6910,13 +6910,13 @@ MUTATIONS = [
     # ------------------------------------------------ the query and its MCP server
     #
     # Each makes an answer narrower than the selecting run, which an agent acting on it cannot see.
-    ("the query names no test class the map has never seen", EXPLAIN_TASK,
-     "                    notInMapClasses = QueryScan.testClasses(facts.testOutputs.files) - answer.knownClasses,\n",
-     "                    notInMapClasses = emptyList(),\n",
+    ("the query names no test class the map has never seen", QUERY_REPORT,
+     "                notInMapClasses = io.github.zeuspizza.yoriwake.gradle.bytecode.QueryScan.testClasses(testOutputs) - answer.knownClasses,\n",
+     "                notInMapClasses = emptyList(),\n",
      functional_suite, "a new test class and a changed known one are named"),
-    ("the query names no changed test class the map knows", EXPLAIN_TASK,
-     "                    changedTestClasses = answer.knownClasses.filter { known ->\n",
-     "                    changedTestClasses = emptyList<String>().filter { known ->\n",
+    ("the query names no changed test class the map knows", QUERY_REPORT,
+     "                changedTestClasses = answer.knownClasses.filter { known -> changed.any { known == it || known.startsWith(\"$it$\") } },\n",
+     "                changedTestClasses = emptyList(),\n",
      functional_suite, "a new test class and a changed known one are named"),
     ("the Maven query leaves the run's declines out", MAVEN_EXPLAIN,
      "        runDeclines.decline(project, facts, Settings.recordSequentiallyOf(project, session))?.let { (token, sentence) ->\n",

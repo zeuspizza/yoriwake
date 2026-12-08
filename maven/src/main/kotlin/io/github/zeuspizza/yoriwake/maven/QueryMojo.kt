@@ -64,8 +64,9 @@ class QueryMojo : AbstractMojo() {
 
     override fun execute() {
         val asked = request?.let(::readRequest) ?: Properties()
-        fun list(name: String, given: String?, separator: String) =
-            (asked.getProperty(name) ?: given)?.split(separator)?.map(String::trim)?.filter(String::isNotEmpty).orEmpty()
+        fun list(name: String, given: String?) =
+            if (asked.containsKey(name)) QueryInputs.requestList(asked, name)
+            else given?.split(",")?.map(String::trim)?.filter(String::isNotEmpty).orEmpty()
         val out = (asked.getProperty("outputDir") ?: outputDir)?.let(::File)
         val only = asked.getProperty("execution") ?: execution
         val root = (session.request.multiModuleProjectDirectory ?: session.topLevelProject.basedir).absoluteFile
@@ -74,8 +75,8 @@ class QueryMojo : AbstractMojo() {
                 out,
                 QueryInputs.resolve(
                     root, selection.sourceDirs(),
-                    list("files", files, if (asked.containsKey("files")) "\n" else ","),
-                    list("classes", classes, if (asked.containsKey("classes")) "\n" else ","),
+                    list("files", files),
+                    list("classes", classes),
                     (asked.getProperty("patch") ?: patch)?.let { File(it).readText() },
                     selection.git,
                 ),

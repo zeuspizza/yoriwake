@@ -43,7 +43,7 @@ final class SelectTestsTool {
                         "tasks", BuildQuery.map("type", "array", "items", BuildQuery.map("type", "object")),
                         "unanswered", BuildQuery.map("type", "array", "items", BuildQuery.map("type", "string")),
                         "complete", BuildQuery.map("type", "boolean"),
-                        "runCommand", BuildQuery.map("type", "string"),
+                        "runCommand", BuildQuery.map("type", Arrays.asList("string", "null")),
                         "fullAnswer", BuildQuery.map("type", "string")),
                 "required", Arrays.asList("tasks", "unanswered", "complete", "runCommand"));
         return BuildQuery.map(
@@ -75,8 +75,9 @@ final class SelectTestsTool {
             request = new BuildQuery.Request(strings(args, "files"), strings(args, "classes"),
                     string(args, "patch", true), string(args, "base", false), string(args, "testTask", false));
             limit = limit(args.get("limit"));
-            // The one value that reaches the command line: a ref's characters only, none cmd.exe reads.
-            if (request.base != null && !request.base.matches("[A-Za-z0-9._/~^@{}:+-]+")) {
+            // The one value that reaches the command line: a ref's characters only, none cmd.exe reads
+            // (so no ^: HEAD~1, not HEAD^).
+            if (request.base != null && !request.base.matches("[A-Za-z0-9._/~@{}:+-]+")) {
                 throw new IllegalArgumentException("base must be a commit or branch name, not '" + request.base + "'");
             }
         } catch (IllegalArgumentException invalid) {
@@ -104,6 +105,10 @@ final class SelectTestsTool {
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> answer(BuildQuery build, BuildQuery.Request request, BuildQuery.Answers answers, int limit) {
+        if (answers.tasks.isEmpty() && answers.unanswered.isEmpty()) {
+            return toolError(request.testTask == null ? "the build has no test task yoriwake answers for"
+                    : "no test task of the build is named '" + request.testTask + "'", null);
+        }
         boolean complete = answers.unanswered.isEmpty();
         List<String> everything = new ArrayList<>();
         List<String> toRun = new ArrayList<>();
@@ -117,7 +122,9 @@ final class SelectTestsTool {
             if (all) {
                 everything.add(path);
                 toRun.add(path);
-            } else if (task.get("tests") instanceof List && !((List<Object>) task.get("tests")).isEmpty()) {
+            } else if (task.get("tests") instanceof List && !((List<Object>) task.get("tests")).isEmpty()
+                    || Boolean.FALSE.equals(task.get("complete"))) {
+                // An open answer may run tests no list names (a new test class), so its task runs too.
                 toRun.add(path);
             }
             if (Boolean.FALSE.equals(task.get("complete"))) {
@@ -147,9 +154,11 @@ final class SelectTestsTool {
             tasks.add(listed);
         }
         if (!answers.unanswered.isEmpty()) {
-            reasons.add("every test of a project without an answer runs: " + String.join(", ", answers.unanswered));
+            reasons.add("every test of a project without an answer runs, which the run command leaves out: "
+                    + String.join(", ", answers.unanswered));
         }
-        String runCommand = build.runCommand(toRun, request.base);
+        // Nothing to run is said as such, never as a command that names no task.
+        String runCommand = toRun.isEmpty() ? null : build.runCommand(toRun, request.base);
         Map<String, Object> structured = BuildQuery.map(
                 "tasks", tasks, "unanswered", answers.unanswered, "complete", complete, "runCommand", runCommand);
         String first;
@@ -160,7 +169,8 @@ final class SelectTestsTool {
         } else {
             first = "COMPLETE: the selecting run runs the listed tests";
         }
-        StringBuilder text = new StringBuilder(first).append('\n').append("Run: ").append(runCommand).append('\n');
+        StringBuilder text = new StringBuilder(first).append('\n')
+                .append(runCommand == null ? "Run: nothing; no test of an answered task reaches the change" : "Run: " + runCommand).append('\n');
         if (truncated) {
             Map<String, Object> full = BuildQuery.map(
                     "tasks", answers.tasks, "unanswered", answers.unanswered, "complete", complete, "runCommand", runCommand);

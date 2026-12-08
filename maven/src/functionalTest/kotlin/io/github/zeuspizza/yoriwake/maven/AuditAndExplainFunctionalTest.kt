@@ -230,7 +230,7 @@ class AuditAndExplainFunctionalTest {
             "-Dyoriwake.query.files=lib/src/main/java/dev/demo/lib/Greeter.java", "-Dyoriwake.query.outputDir=${out.absolutePath}",
         ).succeeded()
 
-        val answer = out.listFiles().orEmpty().single { it.name.startsWith("lib_surefire") }.readText()
+        val answer = out.listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }.readText()
         assertContains(answer, "\"run\": \"selected\"")
         assertContains(answer, "GreeterTest")
         assertFalse("CounterTest" in answer, answer)
@@ -268,6 +268,36 @@ class AuditAndExplainFunctionalTest {
         val answer = File(map, "query.json").readText()
         assertContains(answer, "\"refusalKind\": \"in-jvm-parallelism\"")
         assertContains(answer, "\"run\": \"everything\"")
+    }
+
+    @Test
+    fun `query reads a request file, and a test class the map has not seen leaves the answer open`(@TempDir dir: File) {
+        val project = committed(dir)
+        FunctionalMaven.run(maven, project, "verify").succeeded()
+        File(project, "lib/src/test/java/dev/demo/lib/ZetaTest.java").writeText(
+            "package dev.demo.lib;\nimport org.junit.jupiter.api.Test;\nclass ZetaTest { @Test void runs() {} }\n"
+        )
+        val out = File(dir, "query-out")
+        val request = File(dir, "request.properties").apply {
+            writeText(
+                java.util.Properties().apply {
+                    setProperty("files", "lib/src/main/java/dev/demo/lib/Greeter.java")
+                    setProperty("classes", "dev.demo.lib.Nope\ndev.demo.lib.Gone")
+                    setProperty("outputDir", out.absolutePath)
+                }.let { java.io.StringWriter().also { w -> it.store(w, null) }.toString() } + "#end\n"
+            )
+        }
+
+        FunctionalMaven.run(
+            maven, project, "test-compile", "yoriwake:query", "-pl", "lib", "-Dyoriwake.base=HEAD",
+            "-Dyoriwake.query.request=${request.absolutePath}",
+        ).succeeded()
+
+        val answer = out.listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }.readText()
+        assertContains(answer, "GreeterTest")
+        assertContains(answer, "\"unresolved\": [\"dev.demo.lib.Nope\", \"dev.demo.lib.Gone\"]")
+        assertContains(answer, "\"notInMapClasses\": [\"dev.demo.lib.ZetaTest\"]")
+        assertContains(answer, "\"complete\": false")
     }
 
     @Test
