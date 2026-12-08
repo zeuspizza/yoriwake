@@ -1,0 +1,180 @@
+package io.github.zeuspizza.yoriwake.agent.select;
+
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.function.UnaryOperator;
+
+/**
+ * What a selecting run handed these inputs would run among the tests the map knows, decided without a
+ * test JVM through the functions the test JVM's filter calls. Lists tests at the level the filter
+ * decides them: a recorded invocation (a template's, a factory's dynamic test, a Spock iteration) is
+ * listed as the template or factory, judged as the filter judges a leaf container.
+ *
+ * <p>What only discovery can decide is not here: tests the map never recorded, pins by tag, declared
+ * dependencies by tag, class rounding. The caller names those as what the run may add.
+ */
+public final class QueryAnswer {
+
+    /** Segment types the Platform gives a test that exists only once its container runs. */
+    private static final Set<String> INVOCATION_SEGMENTS = Set.of(
+            "test-template-invocation", "dynamic-test", "dynamic-container", "iteration");
+
+    /** One test the run includes, with the row {@code decisions.tsv} would carry for it. */
+    public static final class Test {
+        public final String id;
+        public final String className;
+        public final Verdict verdict;
+        public final String rules;
+
+        public Test(String id, String className, Verdict verdict, String rules) {
+            this.id = id;
+            this.className = className;
+            this.verdict = verdict;
+            this.rules = rules;
+        }
+    }
+
+    /** Whether the run runs every test, by a refusal or by the decision; {@link #tests} is then empty. */
+    public final boolean fullRun;
+    /** Why, when {@link #fullRun}. */
+    public final String reason;
+    /** The decision's full-run kind token, or null. */
+    public final String fullRunKind;
+    /** The daemon's refusal kind token, or null. */
+    public final String refusalKind;
+    /** The tests the run includes, by id; empty on a full run. */
+    public final List<Test> tests;
+    /** How many tests the map knows, at the level they are listed. */
+    public final int known;
+    /** Every class a map id names. */
+    public final Set<String> knownClasses;
+
+    private QueryAnswer(boolean fullRun, String reason, String fullRunKind, String refusalKind,
+                        List<Test> tests, int known, Set<String> knownClasses) {
+        this.fullRun = fullRun;
+        this.reason = reason;
+        this.fullRunKind = fullRunKind;
+        this.refusalKind = refusalKind;
+        this.tests = tests;
+        this.known = known;
+        this.knownClasses = knownClasses;
+    }
+
+    /**
+     * Decides every id of {@code mapIds} as a selecting run would from {@code inputs}, the properties the daemon
+     * handed the test JVM, and {@code decision}, made from them.
+     */
+    public static QueryAnswer of(UnaryOperator<String> inputs, Selector.Decision decision, Collection<String> mapIds) {
+        Set<String> classes = new TreeSet<>();
+        TreeMap<String, Boolean> listed = new TreeMap<>();
+        for (String id : mapIds) {
+            // Only tests: the map also keeps rows of its own (class-level and unattributed work).
+            if (!id.startsWith("[engine:")) {
+                continue;
+            }
+            String className = classOf(id);
+            if (className != null) {
+                classes.add(className);
+            }
+            String lifted = discoveryLevel(id);
+            // A test, unless it was lifted to a container. Spock's data-driven feature is both, and
+            // the filter judges it as a test.
+            boolean test = lifted.equals(id) || id.startsWith(lifted + "/[iteration:");
+            listed.merge(lifted, test, Boolean::logicalAnd);
+        }
+        String refusal = FilterRule.refusalFrom(inputs);
+        if (refusal != null) {
+            return new QueryAnswer(true, refusal, Selector.Decision.FullRunKind.DAEMON_REFUSED.token(),
+                    inputs.apply(AgentContract.REFUSED_KIND_PROPERTY), Collections.<Test>emptyList(), listed.size(), classes);
+        }
+        if (decision.isFullRun()) {
+            return new QueryAnswer(true, decision.fullRunReason(), kindOf(decision), null,
+                    Collections.<Test>emptyList(), listed.size(), classes);
+        }
+        // Asked as a selecting run: the select flag is the run's command line, which a query does not have.
+        UnaryOperator<String> selecting = name -> AgentContract.SELECT_PROPERTY.equals(name) ? "true" : inputs.apply(name);
+        AlwaysRun alwaysRun = AlwaysRun.from(inputs.apply(AgentContract.ALWAYS_RUN_PROPERTY));
+        List<Test> tests = new ArrayList<>();
+        for (java.util.Map.Entry<String, Boolean> entry : listed.entrySet()) {
+            String id = entry.getKey();
+            Verdict verdict = pinned(alwaysRun, id) ? Verdict.ALWAYS_RUN
+                    : FilterRule.verdictFor(selecting, decision, id, entry.getValue());
+            if (verdict.included()) {
+                tests.add(new Test(id, classOf(id), verdict, decision.rules().tokensFor(id, verdict)));
+            }
+        }
+        return new QueryAnswer(false, null, null, null, Collections.unmodifiableList(tests), listed.size(), classes);
+    }
+
+    private static String kindOf(Selector.Decision decision) {
+        Selector.Decision.FullRunKind kind = decision.fullRunKind();
+        return kind == null ? null : kind.token();
+    }
+
+    /** By pattern, on the names the filter matches; a tag is the caller's to name. */
+    private static boolean pinned(AlwaysRun alwaysRun, String id) {
+        if (alwaysRun.size() == 0) {
+            return false;
+        }
+        boolean pinned = alwaysRun.matches(FilterRule.nameOf(id));
+        String className = classOf(id);
+        if (className != null) {
+            String method = methodOf(id);
+            String sourced = method == null ? className : className + "." + method;
+            pinned |= alwaysRun.matches(sourced);
+            pinned |= alwaysRun.matches(sourced.replace('$', '.'));
+        }
+        return pinned;
+    }
+
+    /** {@code id} cut before its first invocation segment: the container the filter decides at discovery. */
+    public static String discoveryLevel(String id) {
+        int at = 0;
+        while (true) {
+            int next = id.indexOf("]/[", at);
+            if (next < 0) {
+                return id;
+            }
+            int segment = next + 3;
+            int colon = id.indexOf(':', segment);
+            if (colon > 0 && INVOCATION_SEGMENTS.contains(id.substring(segment, colon))) {
+                return id.substring(0, next + 1);
+            }
+            at = segment;
+        }
+    }
+
+    /**
+     * The binary name of the class {@code id} belongs to ({@code com.acme.Outer$Inner}), or null for an id
+     * that names none.
+     */
+    public static String classOf(String id) {
+        String found = null;
+        for (String[] segment : FilterRule.segments(id)) {
+            String kind = segment[0];
+            if ("class".equals(kind) || "runner".equals(kind) || "spec".equals(kind)) {
+                found = segment[1];
+            } else if ("nested-class".equals(kind) && found != null) {
+                found = found + "$" + segment[1];
+            }
+        }
+        return found;
+    }
+
+    private static String methodOf(String id) {
+        String found = null;
+        for (String[] segment : FilterRule.segments(id)) {
+            if ("method".equals(segment[0]) || "test-template".equals(segment[0]) || "test-factory".equals(segment[0])) {
+                int paren = segment[1].indexOf('(');
+                found = paren < 0 ? segment[1] : segment[1].substring(0, paren);
+            }
+        }
+        return found;
+    }
+}

@@ -23,6 +23,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.SelectingStep
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.change.INLINE_REFUSAL_KEY
 import io.github.zeuspizza.yoriwake.gradle.change.LargeChange
+import io.github.zeuspizza.yoriwake.gradle.change.SelectionSetup
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
@@ -43,6 +44,12 @@ import io.github.zeuspizza.yoriwake.gradle.report.loosenedTests
 import io.github.zeuspizza.yoriwake.gradle.report.selectionShare
 import io.github.zeuspizza.yoriwake.gradle.report.writeExplanation
 import io.github.zeuspizza.yoriwake.gradle.report.writeUnanswered
+import io.github.zeuspizza.yoriwake.gradle.report.QueryReport
+import io.github.zeuspizza.yoriwake.gradle.change.QueryInputs
+import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
+import io.github.zeuspizza.yoriwake.gradle.wiring.AgentJar
+import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
+import io.github.zeuspizza.yoriwake.agent.select.QueryAnswer
 import io.github.zeuspizza.yoriwake.gradle.wiring.DevelocityDetection
 import io.github.zeuspizza.yoriwake.gradle.wiring.RuntimeNormalization
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
@@ -76,6 +83,8 @@ import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.UntrackedTask
 import org.gradle.api.tasks.testing.Test
+import org.gradle.api.tasks.TaskProvider
+import io.github.zeuspizza.yoriwake.gradle.wiring.ParallelismDetector
 
 /**
  * `yoriwakeExplain<Task>`: what selection would do here, without running a single test,
@@ -265,6 +274,47 @@ internal abstract class ExplainTask : DefaultTask() {
     @get:Internal("matched against the change set in the action; the task is untracked")
     var declared: List<Pair<String, String>> = emptyList()
 
+    /**
+     * Set on a `yoriwakeQuery<Task>` task: it answers which tests the run would run into `query.json`
+     * instead of writing `explain.json`, over the change plus what [query] adds. Null for an explanation.
+     */
+    @get:Internal("the query's own request, read from the project's yoriwakeQuery task; the task is untracked")
+    var query: QueryOptions? = null
+
+    /** What a `yoriwakeQuery<Task>` was asked, read from the project's `yoriwakeQuery` options. */
+    class QueryOptions(
+        val files: org.gradle.api.provider.Provider<List<String>>,
+        val classes: org.gradle.api.provider.Provider<List<String>>,
+        val patch: org.gradle.api.provider.Provider<String>,
+        val outputDir: org.gradle.api.provider.Provider<String>,
+        val limit: org.gradle.api.provider.Provider<Int>,
+        /** The build's `alwaysRun` patterns, which the run hands its test JVM. */
+        val alwaysRun: List<String>,
+        val classGranularity: Boolean,
+        /** Whether the task runs on the JUnit Platform, read as the configuration cache stores its entry. */
+        val platform: org.gradle.api.provider.Provider<Boolean>,
+    )
+
+    /**
+     * What the test task's in-JVM parallelism is read from besides its classpath: its system
+     * properties, JVM arguments and TestNG options. The classpath's `junit-platform.properties` is read
+     * in the action, as the run reads it, once the test resources are processed.
+     */
+    @get:Internal("facts of the test task; the task is untracked")
+    abstract val parallelProperties: org.gradle.api.provider.MapProperty<String, String>
+
+    @get:Internal("a fact of the test task; the task is untracked")
+    abstract val parallelJvmArgs: org.gradle.api.provider.ListProperty<String>
+
+    @get:Internal("a fact of the test task; the task is untracked")
+    abstract val testngParallel: Property<String>
+
+    @get:Internal("a fact of the test task; the task is untracked")
+    abstract val testngThreadCount: Property<Int>
+
+    @get:Internal("a fact of the test task; the task is untracked")
+    abstract val keepsParallelism: Property<Boolean>
+
     /** Set when the plugin declined the `Test` task, which leaves nothing to explain. */
     @get:Internal("the decline's sentence, printed as is")
     var declined: String? = null
@@ -283,8 +333,29 @@ internal abstract class ExplainTask : DefaultTask() {
 
     @TaskAction
     fun explain() {
+        val options = query ?: return answer()
+        // Whatever fails, the answer says every test runs: never an empty list that reads as none.
+        try {
+            asked = QueryInputs.resolve(
+                rootDir, sourceDirs, options.files.getOrElse(emptyList()), options.classes.getOrElse(emptyList()),
+                options.patch.orNull?.let { File(it).readText() }, ChangeDetection.directRunner(rootDir),
+            )
+            answer()
+        } catch (failure: Exception) {
+            answerEverything(explicitBase.orNull, null, "the query failed, so every test is assumed to run: $failure", null)
+        }
+    }
+
+    /** What a query was asked beyond the pending change, resolved once; null for an explanation. */
+    private var asked: QueryInputs.Resolved? = null
+
+    private fun answer() {
         val taskPath = taskPath.get()
         declined?.let { detail ->
+            if (query != null) {
+                answerEverything(null, null, "the plugin declined $taskPath, $declinedKind: $detail", declinedKind, selectable = false)
+                return
+            }
             logger.lifecycle(
                 "[yoriwake] $taskPath declined, $declinedKind: $detail. Nothing is captured or selected " +
                     "for this task, so " +
@@ -295,8 +366,8 @@ internal abstract class ExplainTask : DefaultTask() {
         // Before anything else, as the run declines before anything else.
         DevelocityDetection.decode(develocity.orNull)?.let { (kind, reason) ->
             logger.lifecycle("[yoriwake] $taskPath would run everything: $reason")
-            writeUnanswered(
-                mapDir, taskPath, explicitBase.orNull ?: "",
+            unanswered(
+                explicitBase.orNull ?: "",
                 io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED,
                 reason,
                 refusalKind = kind.token,
@@ -307,12 +378,33 @@ internal abstract class ExplainTask : DefaultTask() {
         namedTestsKind.orNull?.let { kind ->
             val reason = namedTestsReason.get()
             logger.lifecycle("[yoriwake] $taskPath would run every test the filter matches: $reason")
-            writeUnanswered(
-                mapDir, taskPath, explicitBase.orNull ?: "",
+            unanswered(
+                explicitBase.orNull ?: "",
                 io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED,
                 reason,
                 refusalKind = kind,
             )
+            return
+        }
+        // The run's own last refusals, taken in its test task's first actions from what the task
+        // settled at configuration, after every other: they stand over any reason found below.
+        val testRuntimeFiles = facts!!.classpath.files
+        if (testRuntimeFiles.none(::isAgentJar)) {
+            val reason = "the agent is not on the test runtime classpath, so nothing is selected or captured"
+            logger.lifecycle("[yoriwake] $taskPath would run everything: $reason")
+            unanswered(explicitBase.orNull ?: "", io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED, reason, selectable = false)
+            return
+        }
+        ParallelismDetector.detect(
+            systemProperties = parallelProperties.getOrElse(emptyMap()),
+            jvmArgs = parallelJvmArgs.getOrElse(emptyList()),
+            testRuntimeFiles = testRuntimeFiles,
+            testngParallel = testngParallel.orNull,
+            testngThreadCount = testngThreadCount.orNull,
+        )?.takeUnless { keepsParallelism.getOrElse(false) }?.let { source ->
+            val reason = "in-JVM parallel execution is enabled via $source, so nothing is captured or selected here"
+            logger.lifecycle("[yoriwake] $taskPath would run everything: $reason")
+            unanswered(explicitBase.orNull ?: "", io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED, reason, RefusalKind.IN_JVM_PARALLELISM.token, selectable = false)
             return
         }
         val facts = facts!!
@@ -357,8 +449,8 @@ internal abstract class ExplainTask : DefaultTask() {
         }
         declines.firstOrNull()?.let { decline ->
             logger.lifecycle("[yoriwake] $taskPath would run everything: ${decline.reason}")
-            writeUnanswered(
-                mapDir, taskPath, resolvedBase.ref,
+            unanswered(
+                resolvedBase.ref,
                 io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED,
                 decline.reason,
                 refusalKind = decline.kind.token,
@@ -366,67 +458,64 @@ internal abstract class ExplainTask : DefaultTask() {
             )
             return
         }
-        if (unknown != null) {
-            logger.lifecycle("[yoriwake] $taskPath would run everything: ${unknown.reason}")
-            writeUnanswered(
-                mapDir, taskPath, resolvedBase.ref,
-                io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED,
-                unknown.reason,
-                refusalKind = unknown.kind.token,
-                branch = branch,
-            )
-            return
-        }
-        val widenedBase = (age as MapAge.Known).base
-        val base = widenedBase.ref
-        val baseOrigin = widenedBase.origin
-        // With the capture commit's diff, as the run takes it.
-        val tracked = listOfNotNull(base, age.stamp)
-            .map { ChangeDetection.changedPaths(git, rootDir, it) }
-            .takeUnless { null in it }?.flatMap { it.orEmpty() }
-        val paths = tracked?.let { (drift as? WorkingTree.Drift.Moved)?.let { moved -> (tracked + moved.paths).distinct() } }
-        // As the run takes them: the paths only the drift since the capture names.
-        val driftOnly = (drift as? WorkingTree.Drift.Moved)?.paths.orEmpty() - tracked.orEmpty().toSet()
-        // Printed first, because when it fires it explains every line below it.
-        logger.lifecycle("[yoriwake] $taskPath: base $base ($baseOrigin)")
-        if (paths == null) {
-            logger.lifecycle("[yoriwake] $taskPath: git could not report changes against $base")
-            // Recorded, not just printed, so a reader collating these files sees it.
-            writeUnanswered(
-                mapDir, taskPath, base,
-                // The same finer token the run channel carries for this cause.
-                io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED,
-                "git could not report changes against $base, so there is no change set",
-                refusalKind = RefusalKind.NO_CHANGE_SET.token,
-                branch = branch,
-            )
-            return
-        }
-        // As the run checks it, against the base it was asked about, before any analysis.
-        ChangeDetection.changedPaths(git, rootDir, resolvedBase.ref)?.let { askedPaths ->
-            val changed = (askedPaths + ((drift as? WorkingTree.Drift.Moved)?.paths ?: emptyList())).distinct()
+        // Settled as the run settles it: the map's age, git's change set, then its size.
+        val settled = SelectionSetup.settle(
+            RunPlan.Widening(unknown ?: age, drift, resolvedBase),
+            { ChangeDetection.changedPaths(git, rootDir, it) },
+            largeChangeThreshold.get(),
+        ) { against, changed ->
             val ignore = ignoreDeclaration(changed) {
-                ChangeDetection.outsideRoot(git, rootDir, resolvedBase.ref)?.toSet() ?: changed.toSet()
+                ChangeDetection.outsideRoot(git, rootDir, against)?.toSet() ?: changed.toSet()
             }
-            val count = LargeChange.counted(changed, ignore, notReadByTests.getOrElse(emptyList()))
-            LargeChange.refusal(count, largeChangeThreshold.get(), resolvedBase.ref)?.let { reason ->
-                logger.lifecycle("[yoriwake] $taskPath would run everything: $reason")
-                writeUnanswered(
-                    mapDir, taskPath, base,
+            LargeChange.counted(changed, ignore, notReadByTests.getOrElse(emptyList()))
+        }
+        val known = (age as? MapAge.Known)?.base
+        // Printed first, because when it fires it explains every line below it.
+        if (unknown == null && known != null) logger.lifecycle("[yoriwake] $taskPath: base ${known.ref} (${known.origin})")
+        val selected = when (settled) {
+            is SelectionSetup.Outcome.RunEverything -> {
+                logger.lifecycle("[yoriwake] $taskPath would run everything: ${settled.reason}")
+                unanswered(
+                    if (unknown != null || known == null) resolvedBase.ref else known.ref,
                     io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED,
-                    reason,
-                    refusalKind = RefusalKind.LARGE_CHANGE.token,
+                    settled.reason,
+                    refusalKind = settled.kind.token,
                     branch = branch,
                 )
                 return
             }
+            is SelectionSetup.Outcome.NoChangeSet -> {
+                logger.lifecycle("[yoriwake] $taskPath: git could not report changes against ${settled.against}")
+                // Recorded, not just printed, so a reader collating these files sees it.
+                unanswered(
+                    settled.against,
+                    // The same finer token the run channel carries for this cause.
+                    io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED,
+                    "git could not report changes against ${settled.against}, so there is no change set",
+                    refusalKind = RefusalKind.NO_CHANGE_SET.token,
+                    branch = branch,
+                )
+                return
+            }
+            is SelectionSetup.Outcome.Select -> settled
         }
+        val base = selected.widened.ref
+        val baseOrigin = selected.widened.origin
+        val stamp = selected.stamp
+        val gitPaths = selected.paths
+        // As the run takes them: the paths only the drift since the capture names.
+        val driftOnly = selected.moved
+        // What a query adds joins the change; it never replaces it.
+        val paths = asked?.let { (gitPaths + it.paths).distinct() } ?: gitPaths
+        // Asked for and not edited yet: no byte rule may judge them unchanged.
+        val unedited = asked?.paths.orEmpty().filterNot(gitPaths.toSet()::contains).toSet()
+        asked = asked?.let { QueryInputs.Resolved(it.paths, it.inputs.withUnedited(unedited)) }
         // Checked by the run before anything narrows, so it explains every line below it.
         if (checksProvenance.getOrElse(false)) {
             MapProvenance.verify(mapDir, listedDigest.orNull).refusal?.let { (kind, reason) ->
                 logger.lifecycle("[yoriwake] $taskPath would run everything: $reason")
-                writeUnanswered(
-                    mapDir, taskPath, base,
+                unanswered(
+                    base,
                     io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED,
                     reason,
                     refusalKind = kind.token,
@@ -444,8 +533,8 @@ internal abstract class ExplainTask : DefaultTask() {
                 return@let
             }
             logger.lifecycle("[yoriwake] $taskPath would run everything: $reason")
-            writeUnanswered(
-                mapDir, taskPath, base,
+            unanswered(
+                base,
                 io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED,
                 reason,
                 refusalKind = kind.token,
@@ -456,8 +545,8 @@ internal abstract class ExplainTask : DefaultTask() {
         val map = io.github.zeuspizza.yoriwake.agent.select.MapReader.read(mapDir, unionFilter.orNull)
         if (!map.isUsable) {
             logger.lifecycle("[yoriwake] $taskPath would run everything: ${map.unusableReason()}")
-            writeUnanswered(
-                mapDir, taskPath, base,
+            unanswered(
+                base,
                 io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.MAP_UNUSABLE,
                 map.unusableReason(),
                 branch = branch,
@@ -478,7 +567,7 @@ internal abstract class ExplainTask : DefaultTask() {
         }
         // As the run applies it, with the same diffs to place paths outside the root.
         val ignore = ignoreDeclaration(paths) {
-            val outside = listOfNotNull(base, age.stamp).map { ChangeDetection.outsideRoot(git, rootDir, it) }
+            val outside = listOfNotNull(base, stamp).map { ChangeDetection.outsideRoot(git, rootDir, it) }
             if (null in outside) paths.toSet() else outside.flatMap { it.orEmpty() }.toSet()
         }
         val strictness = Strictness.of(this.mode.orNull)
@@ -518,14 +607,15 @@ internal abstract class ExplainTask : DefaultTask() {
                     narrowLineOnlyChanges = narrowLineOnlyChanges.get(),
                     taskInputs = { extraTaskInputs(rootDir, testInputs?.files.orEmpty(), testOwned?.files.orEmpty()) },
                     testJvmArgs = { environmentView.orNull?.jvmArgs.orEmpty() },
-                    stamp = age.stamp,
-                    moved = driftOnly.toSet(),
+                    stamp = stamp,
+                    moved = driftOnly,
                     unionFilter = unionFilter.orNull,
                     stampedFiles = stampedFiles.getOrElse(emptyList()),
                     normalization = RuntimeNormalization(
                         normalizedResources.getOrElse(emptyList()), normalizedAttributes.getOrElse(emptyList()),
                     ).takeUnless { it.resources.isEmpty() && it.attributes.isEmpty() }?.filters(),
                     stampedConstants = stampedConstants.getOrElse(emptyList()),
+                    asked = unedited,
                 ),
                 ExplainingHost(taskPath, properties) { logger.lifecycle(it) },
             )
@@ -536,8 +626,8 @@ internal abstract class ExplainTask : DefaultTask() {
             val refused = properties.getProperty(AgentContract.REFUSED_PROPERTY)
             if (refused != null && !widening.forces) {
                 logger.lifecycle("[yoriwake] $taskPath would run everything: $refused")
-                writeUnanswered(
-                    mapDir, taskPath, base,
+                unanswered(
+                    base,
                     io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED,
                     refused, refusalKind = properties.getProperty(AgentContract.REFUSED_KIND_PROPERTY), branch = branch,
                 )
@@ -572,6 +662,13 @@ internal abstract class ExplainTask : DefaultTask() {
             // The last run's, since only a test JVM can see it: the next recording run meets it again.
             val unconfirmed = Audit.TaskFacts.read(mapDir).parallelismUnconfirmed?.also {
                 logger.lifecycle("[yoriwake] $taskPath: the last run captured nothing: its test JVM found that $it")
+            }
+            query?.let { options ->
+                options.alwaysRun.takeIf { it.isNotEmpty() }?.let { properties.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, it.joinToString(",")) }
+                val inputs = FilterRule.resolveInputs { properties.getProperty(it) }
+                val ids = map.entries().map { it.testId() }
+                answerDecided(options, base, stamp, strictness, scoped, QueryAnswer.of(inputs, decision, ids))
+                return
             }
             writeExplanation(
                 mapDir, taskPath, base, scoped, established, decision, widening, capture, step.forcing, branch,
@@ -622,6 +719,69 @@ internal abstract class ExplainTask : DefaultTask() {
         }
     }
 
+    /** Where every unanswered outcome goes: `explain.json`, or a query's full-run answer. */
+    private fun unanswered(
+        base: String,
+        kind: io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind,
+        reason: String,
+        refusalKind: String? = null,
+        branch: String? = null,
+        selectable: Boolean = true,
+    ) {
+        if (query == null) writeUnanswered(mapDir, taskPath.get(), base, kind, reason, refusalKind, branch)
+        else answerEverything(base, kind, reason, refusalKind, selectable)
+    }
+
+    private fun runCommand(): String =
+        "./gradlew ${taskPath.get()} -P${Settings.SELECT}" + (explicitBase.orNull?.let { " -P${Settings.BASE}=$it" } ?: "")
+
+    private fun answerEverything(
+        base: String?,
+        kind: io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind?,
+        reason: String,
+        refusalKind: String?,
+        selectable: Boolean = true,
+    ) = writeQuery(
+        QueryReport.Answer(
+            task = taskPath.get(), pluginVersion = McpJar.bundledVersion(), runCommand = runCommand(),
+            base = base?.ifEmpty { null }, selectable = selectable, fullRun = true, fullRunKind = kind?.token(),
+            refusalKind = refusalKind, reason = reason, inputs = asked?.inputs ?: QueryReport.Inputs(),
+        )
+    )
+
+    private fun answerDecided(
+        options: QueryOptions,
+        base: String,
+        mapCommit: String?,
+        strictness: Strictness,
+        scoped: io.github.zeuspizza.yoriwake.gradle.change.ScopedChange,
+        answer: QueryAnswer,
+    ) {
+        val common = QueryReport.Answer(
+            task = taskPath.get(), pluginVersion = McpJar.bundledVersion(), runCommand = runCommand(),
+            base = base, mapCommit = mapCommit, mode = strictness.token(),
+            fullRun = answer.fullRun, fullRunKind = answer.fullRunKind, refusalKind = answer.refusalKind, reason = answer.reason,
+            inputs = asked?.inputs ?: QueryReport.Inputs(),
+            changedClasses = scoped.change.classPrefixes.size,
+            unmappablePathsSample = scoped.change.unmappablePaths.sorted(),
+            known = answer.known,
+        )
+        val facts = facts!!
+        writeQuery(
+            QueryReport.decided(
+                common, answer, scoped, facts.testOutputs.files, facts.classpath.files, ::isAgentJar, options.alwaysRun,
+                platform = options.platform.getOrElse(true), classGranularity = options.classGranularity, limit = options.limit.orNull,
+            )
+        )
+    }
+
+    private fun writeQuery(answer: QueryReport.Answer) {
+        val outputDir = query?.outputDir?.orNull?.let(::File)
+        val file = QueryReport.fileFor(mapDir, outputDir, MapLocation.sanitize(answer.task))
+        QueryReport.write(file, answer)
+        logger.lifecycle("[yoriwake] ${answer.task}: ${QueryReport.summary(answer)} ($file)")
+    }
+
     /**
      * The declaration as the run builds it (`pathIgnoreDeclaration`): null when no path in [paths]
      * matches an entry or a default; [outsideRoot] only asked otherwise.
@@ -641,6 +801,9 @@ internal abstract class ExplainTask : DefaultTask() {
 
     internal companion object {
         fun nameFor(testName: String) = "yoriwakeExplain${testName.replaceFirstChar(Char::uppercase)}"
+
+        /** The task that answers a query for [testName]; run through the project's `yoriwakeQuery`. */
+        fun queryNameFor(testName: String) = "yoriwakeQuery${testName.replaceFirstChar(Char::uppercase)}"
 
         /**
          * Registers the task beside [testName]. Configured only when something asks for it, which
@@ -662,11 +825,12 @@ internal abstract class ExplainTask : DefaultTask() {
             narrowDependencies: Boolean,
             narrowLineOnlyChanges: Boolean,
             declarations: List<Declarations.Declaration>,
+            alwaysRun: List<String>,
+            recordSequentially: Boolean,
+            query: TaskProvider<QueryTask>,
             outcome: (Test) -> Triple<File, ScopeOutcome, TestPatterns?>,
         ) {
-            project.tasks.register(nameFor(testName), ExplainTask::class.java) { task ->
-                task.group = "verification"
-                task.description = "Reports what predictive test selection would do, without running tests"
+            fun configure(task: ExplainTask) {
                 val test = project.tasks.named(testName, Test::class.java).get()
                 val (mapDir, scope, fromBuildScript) = outcome(test)
                 task.taskPath.set(test.path)
@@ -682,8 +846,18 @@ internal abstract class ExplainTask : DefaultTask() {
                 if (scope is ScopeOutcome.NotApplied) {
                     task.declined = scope.detail
                     task.declinedKind = scope.kind.token
-                    return@register
+                    return
                 }
+                // Read when the entry is stored; the classpath's half is read in the action.
+                task.parallelProperties.set(project.provider {
+                    test.systemProperties.mapNotNull { (key, value) -> value?.let { key to it.toString() } }.toMap()
+                })
+                task.parallelJvmArgs.set(project.provider { test.allJvmArgs })
+                task.testngParallel.set(project.provider { (test.options as? org.gradle.api.tasks.testing.testng.TestNGOptions)?.parallel })
+                task.testngThreadCount.set(project.provider { (test.options as? org.gradle.api.tasks.testing.testng.TestNGOptions)?.threadCount })
+                task.keepsParallelism.set(project.provider {
+                    recordSequentially && test.options is org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions
+                })
                 task.explicitBase.set(settings.base)
                 task.mode.set(settings.mode.token())
                 task.fullRunRequested.set(settings.fullRun)
@@ -724,7 +898,7 @@ internal abstract class ExplainTask : DefaultTask() {
                 val trusted = trustedDigest(project, settings, mapDir)
                 task.checksProvenance.set(trusted != null)
                 trusted?.digest?.let(task.listedDigest::set)
-                task.explanation.set(File(mapDir, YoriwakePlugin.EXPLANATION_FILE))
+                if (task.query == null) task.explanation.set(File(mapDir, YoriwakePlugin.EXPLANATION_FILE))
                 // Unknown, not empty: the change set is computed when this task runs, and an empty
                 // one could drop a changed sibling's sources. So this task always pays the full
                 // resolution.
@@ -752,6 +926,27 @@ internal abstract class ExplainTask : DefaultTask() {
                 task.sourceDirs = ForcingPaths.sourceDirs(
                     project.rootDir, projectFacts(project, BuildMemo.of(project)).allSourceDirs,
                 )
+            }
+            project.tasks.register(nameFor(testName), ExplainTask::class.java) { task ->
+                task.group = "verification"
+                task.description = "Reports what predictive test selection would do, without running tests"
+                configure(task)
+            }
+            // No group: run through the project's `yoriwakeQuery`, which carries the options.
+            project.tasks.register(queryNameFor(testName), ExplainTask::class.java) { task ->
+                task.description = "Answers which tests a selecting run of $testName would run, into query.json"
+                val test = project.tasks.named(testName, Test::class.java)
+                task.query = QueryOptions(
+                    files = query.flatMap { it.askedFiles },
+                    classes = query.flatMap { it.askedClasses },
+                    patch = query.flatMap { it.askedPatch },
+                    outputDir = query.flatMap { it.askedOutputDir },
+                    limit = query.flatMap { it.limit }.map { it.toInt() },
+                    alwaysRun = alwaysRun,
+                    classGranularity = settings.classGranularity,
+                    platform = test.map { it.options is org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions },
+                )
+                configure(task)
             }
         }
     }
@@ -817,3 +1012,6 @@ internal fun plainClassesLeftOut(
 
 /** Enough to see the pattern; a 300-class refactor should not print 300 lines. */
 private const val REPORTED_REFUSALS = 12
+
+/** The plugin's own agent jar, which holds the tags' strings as constants and so is no evidence of one. */
+private fun isAgentJar(file: File) = file.name == AgentJar.RESOURCE && file.parentFile?.name == AgentJar.DIRECTORY

@@ -35,7 +35,7 @@ class ReferenceTest {
 
     private val pluginSources = sources("plugin/src/main", "core/src/main")
     private val mavenText = sources("maven/src/main").values.joinToString("\n")
-    private val mainText = sources("plugin/src/main", "core/src/main", "agent/src/main").values.joinToString("\n") + "\n" + mavenText
+    private val mainText = sources("plugin/src/main", "core/src/main", "agent/src/main", "mcp/src/main").values.joinToString("\n") + "\n" + mavenText
 
     /** The published tokens, as (category, token). */
     private val golden: List<Pair<String, String>> =
@@ -257,6 +257,11 @@ class ReferenceTest {
 
     private val tasksTable: List<String> = table(reference, "| Task | Meaning |").map { it[0] }
 
+    /** The kinds the plugin registers once per project, as `yoriwakeQuery`, by their `NAME`. */
+    private val perProject: Set<String> =
+        Regex("""const val NAME = "yoriwake([A-Z][a-z]+)""").findAll(pluginSources.values.joinToString("\n"))
+            .map { it.groupValues[1] }.toSet()
+
     @Test
     fun `every registered task is listed`() {
         // The source scan must find at least the tasks the plugin's companions name, or it reads nothing.
@@ -272,7 +277,7 @@ class ReferenceTest {
         val task = Regex("yoriwake([A-Z][a-z]+)(?:<Task>|[A-Z][A-Za-z]*)?")
         val unknown = docs.flatMap { (doc, text) ->
             (quoted(text) + tasksTable).mapNotNull { task.matchEntire(it)?.groupValues?.get(1) }.distinct()
-                .filter { it !in registered }.map { "$doc: yoriwake$it" }
+                .filter { it !in registered && it !in perProject }.map { "$doc: yoriwake$it" }
         }.distinct()
         assertTrue(unknown.isEmpty(), "the docs name tasks the plugin does not register: $unknown")
     }

@@ -575,7 +575,7 @@ internal object ChangeDetection {
 
     // Rebases repo-relative paths onto the build's root. Paths outside it stay verbatim, so they
     // remain unmappable and force.
-    private fun rebaseToProject(
+    internal fun rebaseToProject(
         git: Runner,
         projectDir: File,
         paths: List<String>,

@@ -1,0 +1,154 @@
+package io.github.zeuspizza.yoriwake.agent.select
+
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.util.function.UnaryOperator
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * The query's answer must list every map-known test a selecting run includes, with the row the run
+ * records for it: a test it leaves out of the list is one an agent would not run.
+ */
+class QueryAnswerTest {
+
+    @TempDir
+    lateinit var dir: File
+
+    private fun jupiter(cls: String, method: String) = "[engine:junit-jupiter]/[class:$cls]/[method:$method()]"
+
+    private val alpha = jupiter("com.acme.AlphaTest", "alpha")
+    private val beta = jupiter("com.acme.BetaTest", "beta")
+    private val template = "[engine:junit-jupiter]/[class:com.acme.ParamTest]/[test-template:cases(int)]"
+    private val kotest = "[engine:kotest]/[spec:com.acme.KoSpec]/[test:works]"
+
+    private fun answer(vararg properties: Pair<String, String>, ids: List<String>, lines: List<String>): QueryAnswer {
+        File(dir, "coverage.tsv").writeText(lines.joinToString("\n", postfix = "\n"))
+        writeSoloOrder(dir)
+        File(dir, "schema-version").writeText("${AgentContract.MAP_SCHEMA_VERSION}\n")
+        val values = mapOf(*properties)
+        @Suppress("UNCHECKED_CAST")
+        val lookup = UnaryOperator<String?> { values[it!!] } as UnaryOperator<String>
+        return QueryAnswer.of(lookup, FilterRule.decisionFrom(lookup, dir, null), ids)
+    }
+
+    private val records = listOf(
+        "SUCCESSFUL\t1000000\tcom.acme.Alpha\t$alpha",
+        "SUCCESSFUL\t1000000\tcom.acme.Beta\t$beta",
+    )
+
+    @Test
+    fun `a narrowed run lists the tests reaching the change with their rules`() {
+        val answer = answer(AgentContract.CHANGED_CLASSES_PROPERTY to "com.acme.Alpha", ids = listOf(alpha, beta), lines = records)
+
+        assertFalse(answer.fullRun)
+        assertEquals(listOf(alpha), answer.tests.map { it.id })
+        assertEquals(Verdict.REACHES_CHANGE, answer.tests.single().verdict)
+        assertEquals("com.acme.AlphaTest", answer.tests.single().className)
+        assertTrue("reaches-change" in answer.tests.single().rules, answer.tests.single().rules)
+        assertEquals(2, answer.known)
+        assertEquals(setOf("com.acme.AlphaTest", "com.acme.BetaTest"), answer.knownClasses)
+    }
+
+    @Test
+    fun `a daemon refusal is a full run that lists no test`() {
+        val answer = answer(
+            AgentContract.REFUSED_PROPERTY to "in-JVM parallel execution is enabled",
+            AgentContract.REFUSED_KIND_PROPERTY to "in-jvm-parallelism",
+            ids = listOf(alpha, beta), lines = records,
+        )
+
+        assertTrue(answer.fullRun)
+        assertEquals("in-jvm-parallelism", answer.refusalKind)
+        assertTrue(answer.tests.isEmpty())
+    }
+
+    @Test
+    fun `an unmappable path is a full run`() {
+        val answer = answer(
+            AgentContract.CHANGED_CLASSES_PROPERTY to "",
+            AgentContract.UNMAPPABLE_PATHS_PROPERTY to "build.gradle.kts",
+            ids = listOf(alpha, beta), lines = records,
+        )
+
+        assertTrue(answer.fullRun)
+        assertEquals(Selector.Decision.FullRunKind.UNMAPPABLE_PATHS.token(), answer.fullRunKind)
+        assertNull(answer.refusalKind)
+    }
+
+    @Test
+    fun `a pattern pin keeps a test nothing else selects`() {
+        val answer = answer(
+            AgentContract.CHANGED_CLASSES_PROPERTY to "com.acme.Alpha",
+            AgentContract.ALWAYS_RUN_PROPERTY to "com.acme.BetaTest",
+            ids = listOf(alpha, beta), lines = records,
+        )
+
+        val pinned = answer.tests.single { it.id == beta }
+        assertEquals(Verdict.ALWAYS_RUN, pinned.verdict)
+        assertTrue("always-run" in pinned.rules, pinned.rules)
+    }
+
+    @Test
+    fun `a pin names a test by its class and method, a nested class by dots`() {
+        val nested = "[engine:junit-jupiter]/[class:com.acme.OuterTest]/[nested-class:Inner]/[method:inner()]"
+        val answer = answer(
+            AgentContract.CHANGED_CLASSES_PROPERTY to "com.acme.Alpha",
+            AgentContract.ALWAYS_RUN_PROPERTY to "com.acme.BetaTest.beta,com.acme.OuterTest.Inner.inner",
+            ids = listOf(alpha, beta, nested), lines = records,
+        )
+
+        assertEquals(Verdict.ALWAYS_RUN, answer.tests.single { it.id == beta }.verdict)
+        assertEquals(Verdict.ALWAYS_RUN, answer.tests.single { it.id == nested }.verdict)
+    }
+
+    @Test
+    fun `a Kotest test always runs`() {
+        val answer = answer(
+            AgentContract.CHANGED_CLASSES_PROPERTY to "com.acme.Alpha",
+            ids = listOf(alpha, kotest),
+            lines = records + "SUCCESSFUL\t1000000\tcom.acme.Other\t$kotest",
+        )
+
+        assertEquals(Verdict.ENGINE_RUNS_EVERYTHING, answer.tests.single { it.id == kotest }.verdict)
+    }
+
+    @Test
+    fun `recorded invocations are listed once, as the template the filter decides`() {
+        val invocations = (1..3).map { "$template/[test-template-invocation:#$it]" }
+        val answer = answer(
+            AgentContract.CHANGED_CLASSES_PROPERTY to "com.acme.Param",
+            ids = invocations + alpha,
+            lines = records + invocations.map { "SUCCESSFUL\t1000000\tcom.acme.Param\t$it" },
+        )
+
+        assertEquals(listOf(template), answer.tests.map { it.id })
+        assertEquals(Verdict.REACHES_CHANGE, answer.tests.single().verdict)
+        assertEquals(2, answer.known)
+    }
+
+    @Test
+    fun `a nested class is named by its binary name`() {
+        val nested = "[engine:junit-jupiter]/[class:com.acme.OuterTest]/[nested-class:Inner]/[method:works()]"
+
+        assertEquals("com.acme.OuterTest\$Inner", QueryAnswer.classOf(nested))
+        assertEquals("Inner.works", FilterRule.nameOf(nested))
+    }
+
+    @Test
+    fun `a Spock iteration is lifted to its feature`() {
+        val feature = "[engine:spock]/[spec:com.acme.MathSpec]/[feature:\$spock_feature_0_0]"
+
+        assertEquals(feature, QueryAnswer.discoveryLevel("$feature/[iteration:2]"))
+        assertEquals(alpha, QueryAnswer.discoveryLevel(alpha))
+    }
+
+    @Test
+    fun `a percent-encoded value is decoded`() {
+        assertEquals("com.acme.T.m", FilterRule.nameOf("[engine:junit-jupiter]/[class:com.acme.T]/[method:m(java.lang.String%5B%5D)]"))
+    }
+}

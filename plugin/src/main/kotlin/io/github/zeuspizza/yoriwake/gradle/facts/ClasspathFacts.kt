@@ -169,7 +169,8 @@ internal fun classpathFacts(
     ),
     ownPath = ownPath,
     testOutputs = test.testClassesDirs,
-    classpath = test.classpath,
+    // Read when used: a build may set the task's classpath after this task is configured, and the run reads its last.
+    classpath = project.files(java.util.concurrent.Callable { test.classpath }),
     jacocoVersion = project.provider {
         project.extensions.findByType(org.gradle.testing.jacoco.plugins.JacocoPluginExtension::class.java)?.toolVersion
     },

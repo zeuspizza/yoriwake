@@ -118,6 +118,8 @@ internal object SelectingStep {
         val stampedConstants: List<String> = emptyList(),
         /** The arguments the test JVM starts with, its system properties included; asked only when changed bytes could be lifted. */
         val testJvmArgs: () -> List<String> = { emptyList() },
+        /** Paths a query adds that git does not report changed; see [LineOnlyRule.asked]. */
+        val asked: Set<String> = emptySet(),
     )
 
     /** What [run] worked out, for an explanation of the run to report without running it again. */
@@ -204,7 +206,7 @@ internal object SelectingStep {
             recordedAnnotations = CoverageDecoder.readAnnotationDigests(mapDir),
             ownTestClasses = beforeWidening.testClasses,
             inlinedAway = beforeWidening.inlinedAway,
-            lineOnly = if (!inputs.narrowLineOnlyChanges) null else LineOnlyRule.of(mapDir, rootDir, scoped.change, classpathFiles),
+            lineOnly = if (!inputs.narrowLineOnlyChanges) null else LineOnlyRule.of(mapDir, rootDir, scoped.change, classpathFiles, inputs.asked),
             inlineSources = scoped.change.inlineSources,
             recordedJacoco = CoverageDecoder.readJacocoVersion(mapDir),
             recordedAs = scoped.change::movedFrom,

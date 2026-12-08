@@ -105,6 +105,7 @@ internal class Recording(
     /** Each module's environment lists and whether it records one test at a time, read now for the same reason. */
     private val environments = session.projects.associate { it.id to Settings.environmentOf(it, session) }
     private val fork = ForkEnvironment(session, root)
+    private val declines = RunDeclines(session, fork)
 
     private val earlier = EarlierExecutions(session)
     private val sequential = session.projects.associate { it.id to Settings.recordSequentiallyOf(it, session) }
@@ -205,48 +206,20 @@ internal class Recording(
         // Nothing runs, so nothing of the last run's is cleared and the map is not touched.
         if (skipsTests(project, execution, configuration)) return
         val classpath = runCatching { project.testClasspathElements.map(::File) }.getOrDefault(emptyList())
-        val inJvm = parallelism(project, execution, configuration, classpath)
-        val agentMissing = !reachesJacoco(project, configuration)
+        val facts = declines.facts(project, execution.artifactId == FAILSAFE, execution.version, configuration, classpath)
+        val inJvm = facts.parallelism
+        val agentMissing = facts.agentMissing
         // For the audit, before the declines below, so a declined execution still says what it runs
         // on and why it was declined. A module from a repository is this invocation's, not the build's.
-        val framework = frameworkOf(project)
+        val framework = facts.framework
         Audit.TaskFacts.write(mapDir, framework, parallelism = inJvm, agentNotOnArgLine = agentMissing.takeIf { it })
-        // A module of this reactor that this invocation did not build comes from a repository, as
-        // whatever was installed last: its bytes are not the checkout's.
-        val reactor = session.allProjects.associateBy { "${it.groupId}:${it.artifactId}" }
-        val built = session.projects.map { it.id }.toSet()
-        val outside = project.artifacts.mapNotNull { reactor["${it.groupId}:${it.artifactId}"] }.filter { it.id !in built }
-        if (outside.isNotEmpty()) {
-            log.warn(
-                "[yoriwake] $name declined, ${RefusalKind.REACTOR_MODULE_FROM_REPOSITORY.token}: " +
-                    "${outside.joinToString { it.artifactId }} come(s) from a repository, not this build (add -am); " +
-                    "every test runs, nothing is captured and the map is left as it was"
-            )
-            return
-        }
-        // Tests interleaved in one JVM share its one JaCoCo agent, and their coverage would blend.
         // Under recordSequentially on the JUnit Platform, a run asked only to record turns the engines'
         // parallel switches off, found or not, and any other run keeps them and captures nothing.
         val covered = sequential[project.id] == true && framework == Audit.TaskFacts.PLATFORM
         val recordsSequentially = covered && selection.asksRecording
         val keepsParallelism = inJvm.takeIf { covered && !selection.asksRecording }
-        if (inJvm != null && !covered) {
-            log.warn(
-                "[yoriwake] $name declined, ${RefusalKind.IN_JVM_PARALLELISM.token}: its tests may run concurrently in one JVM " +
-                    "($inJvm); every test runs and nothing is captured" +
-                    if (sequential[project.id] == true) {
-                        ". -D${SettingNames.RECORD_SEQUENTIALLY} covers JUnit Jupiter and Vintage on the JUnit Platform only"
-                    } else ""
-            )
-            return
-        }
-        // What reaches the JVM is the authority: an argLine that drops the JaCoCo agent's property
-        // records no coverage, whatever the agent's configuration says.
-        if (agentMissing) {
-            log.warn(
-                "[yoriwake] $name declined, ${ScopeOutcome.NotApplied.Kind.NO_JACOCO_PLUGIN.token}: the JaCoCo agent does not reach " +
-                    "the test JVM's argLine; every test runs and nothing is captured"
-            )
+        declines.decline(project, facts, sequential[project.id] == true)?.let { (_, sentence) ->
+            log.warn("[yoriwake] $name declined, $sentence")
             return
         }
         configuration.getChild("parallel")?.value?.takeIf { it.isNotBlank() && !it.startsWith("\${") }?.let {
@@ -462,7 +435,7 @@ internal class Recording(
             unionFilter = run.unionFilter,
             stampedConstants = Settings.stampedConstantsOf(project, session),
             // The Maven host does not switch on the agent's JUnit 4 hook, so plain JUnit 4 records nothing.
-            noCoverageCause = if (frameworkOf(project) == Audit.TaskFacts.JUNIT4) {
+            noCoverageCause = if (declines.frameworkOf(project) == Audit.TaskFacts.JUNIT4) {
                 "Plain JUnit 4, run by the JUnit 4 provider, is not captured on Maven: add " +
                     "org.junit.vintage:junit-vintage-engine as a test dependency to run these tests on the " +
                     "JUnit Platform, which is."
@@ -476,20 +449,6 @@ internal class Recording(
 
     private fun view(project: MavenProject, execution: MojoExecution, classpath: List<File>, configuration: Xpp3Dom?): ClasspathView =
         classpathView(session, root, project, classpath, configuration, execution.artifactId == FAILSAFE)
-
-    /**
-     * The framework Surefire runs [project]'s tests on, as it picks a provider from the resolved test
-     * classpath: the JUnit Platform when any of it is there, else TestNG, else JUnit 4.
-     */
-    private fun frameworkOf(project: MavenProject): String {
-        val artifacts = project.artifacts.map { "${it.groupId}:${it.artifactId}" }
-        return when {
-            artifacts.any { it.startsWith("org.junit.platform:") } -> Audit.TaskFacts.PLATFORM
-            "org.testng:testng" in artifacts -> "TestNG"
-            "junit:junit" in artifacts -> Audit.TaskFacts.JUNIT4
-            else -> "JUnit 3 or plain test classes"
-        }
-    }
 
     /** `forkCount` up to [forks], never below what the POM or `-DforkCount` already asks for. */
     private fun raiseForks(name: String, project: MavenProject, configuration: Xpp3Dom, forks: Int) {
@@ -636,35 +595,6 @@ internal class Recording(
     }
 
     /**
-     * Where the JUnit Platform was told to run tests in parallel inside one JVM, or null: Surefire's
-     * `configurationParameters` and its other `properties`, the system properties it hands the fork
-     * (its `systemProperties`, the file `systemPropertiesFile` names, `systemPropertyVariables`, then
-     * the command line's), the `argLine`, and a `junit-platform.properties` on the test classpath.
-     */
-    private fun parallelism(project: MavenProject, execution: MojoExecution, configuration: Xpp3Dom, classpath: List<File>): String? {
-        val parameters = mutableMapOf<String, String?>()
-        fun read(text: String?) = text?.let { runCatching { Properties().apply { load(java.io.StringReader(it)) } }.getOrNull() }
-            ?.forEach { (k, v) -> parameters[k.toString()] = v.toString() }
-        val launcher = mutableListOf(configuration.getChild("configurationParameters")?.value)
-        configuration.getChild("properties")?.children?.forEach { child ->
-            // The `<property><name/><value/></property>` form, when the POM used it.
-            val named = child.takeIf { it.name == "property" }?.getChild("name")
-            val name = if (named != null) named.value?.trim() else child.name
-            val value = if (named != null) child.getChild("value")?.value else child.value
-            if (name == "configurationParameters") launcher += value else if (name != null) parameters[name] = value
-        }
-        // The fork's system properties in the order Surefire applies them, a later one winning: its
-        // configuration, then the command line's -D user properties when it promotes them.
-        forkSystemProperties(project, execution, configuration).forEach { parameters[it.name] = valueOf(project, it) }
-        if (promotesUserProperties(project, execution, configuration)) {
-            session.userProperties.forEach { (k, v) -> parameters[k.toString()] = v?.toString() }
-        }
-        // The launcher's configuration parameters outrank the JVM's system properties.
-        launcher.forEach(::read)
-        return ParallelismDetector.detect(parameters, arguments(resolvedArgLine(project, configuration)), classpath)
-    }
-
-    /**
      * What the test JVM will see, recorded for the decode to keep beside the map: the build's own files
      * on its classpath, and its JVM and environment. A selecting run compares them later; one that
      * cannot be recorded makes that run run everything.
@@ -695,28 +625,6 @@ internal class Recording(
                 .also { (view, rules) -> EnvironmentFingerprint.writePending(mapDir, view, rules) }
         }.onFailure { log.debug("[yoriwake] ${project.artifactId}: no environment fingerprint recorded ($it)") }.getOrNull()
     }
-
-    /**
-     * Whether Surefire or Failsafe hands the fork the invocation's user properties: always before
-     * 3.4.0, and from then unless `promoteUserPropertiesToSystemProperties` is false.
-     */
-    private fun promotesUserProperties(project: MavenProject, execution: MojoExecution, configuration: Xpp3Dom): Boolean =
-        promotesUserProperties(resolved(project, configuration.getChild("promoteUserPropertiesToSystemProperties")?.value), execution.version)
-
-    /**
-     * Whether JaCoCo's agent reaches the fork: in the argLine it will get, in the `JAVA_TOOL_OPTIONS`
-     * every JVM reads, or in the `JDK_JAVA_OPTIONS` its `java` launcher reads, the expressions of
-     * each resolved. JaCoCo quotes an agent path holding a space.
-     */
-    private fun reachesJacoco(project: MavenProject, configuration: Xpp3Dom): Boolean {
-        val agent = Regex("""-javaagent:("[^"]*|\S*)(jacocoagent|org\.jacoco\.agent)""")
-        val environment = listOf(toolOptionsOf(configuration), launcherOptionsOf(configuration)).mapNotNull { resolved(project, it) }
-        return (environment + resolvedArgLine(project, configuration)).any(agent::containsMatchIn)
-    }
-
-    /** The argLine the fork will get, its `${x}` and `@{x}` resolved as Maven and Surefire resolve them. */
-    private fun resolvedArgLine(project: MavenProject, configuration: Xpp3Dom): String =
-        resolved(project, configuration.getChild("argLine")?.value ?: "\${argLine}").orEmpty()
 
     /** What Surefire hands the fork from its configuration as system properties; see [forkSystemProperties]. */
     private fun forkSystemProperties(project: MavenProject, execution: MojoExecution, configuration: Xpp3Dom) =

@@ -22,6 +22,16 @@ internal object McpJar {
     /** Whether this plugin build carries the jar at all, asked without touching the file system. */
     fun isBundled(): Boolean = javaClass.classLoader.getResource(RESOURCE) != null
 
+    /**
+     * The plugin's own version, as the bundled jar's manifest carries it, which is what the jar's
+     * server compares an answer against; "unknown" when the jar is not bundled.
+     */
+    fun bundledVersion(): String = runCatching {
+        javaClass.classLoader.getResourceAsStream(RESOURCE)?.use { stream ->
+            java.util.jar.JarInputStream(stream).use { it.manifest?.mainAttributes?.getValue("Implementation-Version") }
+        }
+    }.getOrNull() ?: "unknown"
+
     /** Where the jar will be under [dir], without touching the file system. */
     fun locationUnder(dir: File): File = File(File(dir, DIRECTORY), RESOURCE)
 

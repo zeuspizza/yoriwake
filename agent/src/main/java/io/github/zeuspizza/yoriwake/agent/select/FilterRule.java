@@ -149,6 +149,61 @@ public final class FilterRule {
         return false;
     }
 
+    /**
+     * {@code com.acme.FlakyTest} or {@code com.acme.FlakyTest.method}, the name an always-run pattern
+     * is matched against, from a unique id: the source is absent for dynamic tests and the display
+     * name is not something to match against. Null for an id that names no class. One parser for the
+     * filter and for a query that decides pins without a descriptor.
+     */
+    public static String nameOf(String uniqueId) {
+        String type = null;
+        String method = null;
+        for (String[] segment : segments(uniqueId)) {
+            String kind = segment[0];
+            if ("class".equals(kind) || "nested-class".equals(kind)) {
+                type = segment[1];
+            } else if ("method".equals(kind) || "test-template".equals(kind)) {
+                // `foo(java.lang.String)` -- the parameter list is not something a user would write.
+                String value = segment[1];
+                int paren = value.indexOf('(');
+                method = paren < 0 ? value : value.substring(0, paren);
+            }
+        }
+        if (type == null) {
+            return null;
+        }
+        return method == null ? type : type + "." + method;
+    }
+
+    /**
+     * A unique id's segments as {@code [type, value]}, from the form the Platform prints:
+     * {@code [type:value]} joined by {@code /}, each value percent-encoded where it holds one of
+     * those characters, and decoded here.
+     */
+    public static List<String[]> segments(String uniqueId) {
+        List<String[]> found = new ArrayList<>();
+        if (!uniqueId.startsWith("[") || !uniqueId.endsWith("]")) {
+            return found;
+        }
+        for (String body : uniqueId.substring(1, uniqueId.length() - 1).split("]/\\[", -1)) {
+            int colon = body.indexOf(':');
+            found.add(colon < 0 ? new String[] {body, ""}
+                    : new String[] {body.substring(0, colon), decode(body.substring(colon + 1))});
+        }
+        return found;
+    }
+
+    private static String decode(String value) {
+        if (value.indexOf('%') < 0) {
+            return value;
+        }
+        try {
+            return java.net.URLDecoder.decode(value.replace("+", "%2B"), "UTF-8");
+        } catch (Exception malformed) {
+            return value;
+        }
+    }
+
     /** The decision a test JVM makes from these properties and this map. */
     public static Selector.Decision decisionFrom(UnaryOperator<String> property, File mapDir) {
         return decisionFrom(property, mapDir, System.getProperty("java.specification.version"));

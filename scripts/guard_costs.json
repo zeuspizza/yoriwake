@@ -6,6 +6,7 @@
  "estimated": [
   "functional/InJvmParallelismCharacterizationTest",
   "functional/KoverFunctionalTest",
+  "functional/QueryFunctionalTest",
   "functional/SpringScanFunctionalTest"
  ],
  "suites": {
@@ -104,6 +105,7 @@
   "functional/OptimisticModeFunctionalTest": {"baseline": 27, "guard": 26},
   "functional/PathIgnoreFunctionalTest": {"baseline": 31, "guard": 29},
   "functional/PlainRunnerSelectionFunctionalTest": {"baseline": 39, "guard": 41},
+  "functional/QueryFunctionalTest": {"baseline": 60, "guard": 15},
   "functional/RefusalFunctionalTest": {"baseline": 31, "guard": 27},
   "functional/RevertAfterUndatedCaptureFunctionalTest": {"baseline": 41, "guard": 37},
   "functional/ScheduledFullRunFunctionalTest": {"baseline": 36, "guard": 30},

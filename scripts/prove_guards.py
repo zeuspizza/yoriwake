@@ -248,6 +248,7 @@ MAVEN_HOST = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/host/MavenH
 MAVEN_DECLINES = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Declines.kt"
 MAVEN_LISTENER = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ChainedListener.kt"
 MAVEN_RECORDING = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Recording.kt"
+MAVEN_RUN_DECLINES = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/RunDeclines.kt"
 MAVEN_UNION_TRUST = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/UnionTrust.kt"
 MAVEN_SELECTION = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Selection.kt"
 MAVEN_SETTINGS = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Settings.kt"
@@ -312,6 +313,12 @@ PLUGIN_BUILD = "plugin/build.gradle.kts"
 MAVEN_BUILD = "maven/build.gradle.kts"
 MCP_BUILD = "mcp/build.gradle.kts"
 MCP_JAR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/McpJar.kt"
+QUERY_ANSWER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/QueryAnswer.java"
+QUERY_REPORT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/QueryReport.kt"
+QUERY_INPUTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/QueryInputs.kt"
+QUERY_SCAN = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/QueryScan.kt"
+MCP_BUILD_QUERY = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/BuildQuery.java"
+MCP_SELECT_TESTS = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/SelectTestsTool.java"
 # The user docs whose names, flags, tokens and printed lines the reference suite checks against the
 # code.
 REFERENCE_DOC = "docs/reference.md"
@@ -532,6 +539,20 @@ def mcp_suite():
     return ["the entry jar suite failed somewhere other than verifyNoRuntimeDependencies"]
 
 
+def mcp_unit_suite():
+    """The entry jar's own tests: the MCP server against a fake build. Gradle exits non-zero when one fails."""
+    done = gradle([":mcp:test", "--rerun"])
+    if done.returncode == 0:
+        return []
+    lines = (done.stdout + done.stderr).splitlines()
+    named = [l.strip() for l in lines if "Test > " in l and "FAILED" in l]
+    if not named:
+        errors = [l.strip() for l in lines if ": error:" in l]
+        return [f"NOT THE GUARD -- the mutation did not compile: {errors[0]}"] \
+            if errors else ["the entry jar's tests failed without naming a test"]
+    return named
+
+
 def portal_suite():
     """The release's Portal upload, against a stand-in Portal: it must send the features the jar
     declares. `check_portal_upload.py` exits non-zero when it fires."""
@@ -569,6 +590,8 @@ def unit_suite():
         [":plugin:test",
          "--tests", "*ChangeSelectionTest*", "--tests", "*AuditTest*", "--tests", "*BuildMemoTest*",
          "--tests", "*InstrumentationScopeTest*",
+         # The query's answer file, its inputs and its scans: an answer narrower than the run.
+         "--tests", "*QueryReportTest*",
          # A class missing from this filter proves nothing: its guards report "nothing caught it",
          # and are right. Widening it raises the cost of every guard on this suite, not only the
          # new ones, so the registry cost below is re-measured rather than adjusted.
@@ -929,6 +952,8 @@ SUITES = [
     ("sbom", sbom_suite, 10),
     # One small jar compiled and read; an estimate until a guard run measures it.
     ("mcp", mcp_suite, 3),
+    # The server's tests against a shell-script build; an estimate until a guard run measures it.
+    ("mcp unit", mcp_unit_suite, 8),
     # The release repository built at a throwaway version, then one upload to a stand-in Portal.
     ("portal", portal_suite, 3),
     ("configuration guards", guard_suite, 17),
@@ -4178,8 +4203,8 @@ MUTATIONS = [
      "",
      functional_suite, "paths notReadByTests lists are not counted"),
     ("yoriwakeExplain counts paths notReadByTests lists", EXPLAIN_TASK,
-     "            val count = LargeChange.counted(changed, ignore, notReadByTests.getOrElse(emptyList()))",
-     "            val count = LargeChange.counted(changed, ignore)",
+     "            LargeChange.counted(changed, ignore, notReadByTests.getOrElse(emptyList()))",
+     "            LargeChange.counted(changed, ignore)",
      functional_suite, "paths notReadByTests lists are not counted"),
     ("the provenance check is not registered", SELECTION_WIRING,
      "        refuseAnUnverifiedMap(project, test, mapDir, listed.digest, jacoco, changeSetFile, observing)\n",
@@ -6026,8 +6051,8 @@ MUTATIONS = [
      maven_suite, "a goal typed on its own did not compile the classes and captures nothing"),
     # A reactor module this invocation did not build came from a repository: its bytes are not the
     # checkout's, so the run must not stamp them at HEAD.
-    ("a Maven run against a module from a repository captures", MAVEN_RECORDING,
-     "        if (outside.isNotEmpty()) {",
+    ("a Maven run against a module from a repository captures", MAVEN_RUN_DECLINES,
+     "        if (facts.fromRepository.isNotEmpty()) {",
      "        if (false) {",
      maven_suite, "a module built against a reactor module from a repository captures nothing"),
     # A `-D` version property, a version range or an updated SNAPSHOT resolves another jar with no
@@ -6038,37 +6063,37 @@ MUTATIONS = [
      maven_suite, "a dependency a version property resolves to another version runs every test"),
     # Surefire hands the JUnit Platform its parallel switch through its own parameters: missed there,
     # interleaved tests would blend into one another's coverage.
-    ("Surefire's parameters are left out of the parallelism check", MAVEN_RECORDING,
-     "        return ParallelismDetector.detect(parameters, arguments(resolvedArgLine(project, configuration)), classpath)",
-     "        return ParallelismDetector.detect(emptyMap(), arguments(resolvedArgLine(project, configuration)), classpath)",
+    ("Surefire's parameters are left out of the parallelism check", MAVEN_RUN_DECLINES,
+     "        return ParallelismDetector.detect(parameters, Recording.arguments(resolvedArgLine(project, configuration)), classpath)",
+     "        return ParallelismDetector.detect(emptyMap(), Recording.arguments(resolvedArgLine(project, configuration)), classpath)",
      maven_suite, "parallel execution enabled for the JUnit Platform is declined and captures nothing"),
     # Surefire builds the fork's system properties from three places in its configuration: a switch
     # in the two this leaves out would be caught, if at all, only inside the test JVM.
-    ("the Maven parallelism check reads only systemPropertyVariables", MAVEN_RECORDING,
-     "        forkSystemProperties(project, execution, configuration).forEach { parameters[it.name] = valueOf(project, it) }",
-     "        forkSystemProperties(project, execution, configuration).filter { it.source == ForkSystemProperty.SYSTEM_PROPERTY_VARIABLES }"
-     ".forEach { parameters[it.name] = valueOf(project, it) }",
+    ("the Maven parallelism check reads only systemPropertyVariables", MAVEN_RUN_DECLINES,
+     "        forkSystemProperties(project, session, configuration, failsafe).forEach { parameters[it.name] = fork.valueOf(project, it) }",
+     "        forkSystemProperties(project, session, configuration, failsafe).filter { it.source == ForkSystemProperty.SYSTEM_PROPERTY_VARIABLES }"
+     ".forEach { parameters[it.name] = fork.valueOf(project, it) }",
      maven_suite, "parallel execution enabled in Surefire's systemProperties is declined as well"),
     # From Surefire 3.4 a build can keep the command line's -D out of the fork: a false there that
     # the check still believed would let the POM's parallel switch through.
-    ("the Maven parallelism check reads user properties Surefire does not promote", MAVEN_RECORDING,
-     "        if (promotesUserProperties(project, execution, configuration)) {",
+    ("the Maven parallelism check reads user properties Surefire does not promote", MAVEN_RUN_DECLINES,
+     "        if (promotesUserProperties(project, version, configuration)) {",
      "        if (true) {",
      maven_suite, "a command line switch Surefire does not promote leaves the POM's parallel execution declined"),
     # What reaches the JVM is the authority: an argLine without JaCoCo's agent records no coverage.
-    ("a Maven argLine without JaCoCo's agent is captured", MAVEN_RECORDING,
-     "        if (agentMissing) {",
+    ("a Maven argLine without JaCoCo's agent is captured", MAVEN_RUN_DECLINES,
+     "        if (facts.agentMissing) {",
      "        if (false) {",
      maven_suite, "an argLine that drops JaCoCo's agent captures nothing"),
     # The fork's java launcher prepends JDK_JAVA_OPTIONS to its arguments: an agent only there
     # instruments the run, and the map must record the scope it was given.
-    ("Maven reads no JaCoCo agent from JDK_JAVA_OPTIONS", MAVEN_RECORDING,
-     "        val environment = listOf(toolOptionsOf(configuration), launcherOptionsOf(configuration)).mapNotNull { resolved(project, it) }",
-     "        val environment = listOf(toolOptionsOf(configuration)).mapNotNull { resolved(project, it) }",
+    ("Maven reads no JaCoCo agent from JDK_JAVA_OPTIONS", MAVEN_RUN_DECLINES,
+     "        val environment = listOf(toolOptionsOf(configuration), launcherOptionsOf(configuration)).mapNotNull { fork.resolved(project, it) }",
+     "        val environment = listOf(toolOptionsOf(configuration)).mapNotNull { fork.resolved(project, it) }",
      maven_suite, "a JaCoCo agent handed over only in JDK_JAVA_OPTIONS captures and records its scope"),
     # prepare-agent hands its agent over as a property, which the variable names: read as written, it holds no agent.
-    ("Maven reads the fork's environment options unresolved", MAVEN_RECORDING,
-     "        val environment = listOf(toolOptionsOf(configuration), launcherOptionsOf(configuration)).mapNotNull { resolved(project, it) }",
+    ("Maven reads the fork's environment options unresolved", MAVEN_RUN_DECLINES,
+     "        val environment = listOf(toolOptionsOf(configuration), launcherOptionsOf(configuration)).mapNotNull { fork.resolved(project, it) }",
      "        val environment = listOfNotNull(toolOptionsOf(configuration), launcherOptionsOf(configuration))",
      maven_suite, "a JaCoCo agent JDK_JAVA_OPTIONS names by a property captures and records its scope"),
     ("a Maven map records no scope from JDK_JAVA_OPTIONS", MAVEN_RECORDING,
@@ -6078,9 +6103,9 @@ MUTATIONS = [
      maven_suite, "a JaCoCo agent handed over only in JDK_JAVA_OPTIONS captures and records its scope"),
     # Maven leaves an expression nothing defines before the build as written; a plugin may set it
     # during the build, and Surefire resolves it then, so the check resolves it as late.
-    ("the Maven parallelism check reads the POM's system properties unresolved", MAVEN_RECORDING,
-     "        forkSystemProperties(project, execution, configuration).forEach { parameters[it.name] = valueOf(project, it) }",
-     "        forkSystemProperties(project, execution, configuration).forEach { parameters[it.name] = it.value }",
+    ("the Maven parallelism check reads the POM's system properties unresolved", MAVEN_RUN_DECLINES,
+     "        forkSystemProperties(project, session, configuration, failsafe).forEach { parameters[it.name] = fork.valueOf(project, it) }",
+     "        forkSystemProperties(project, session, configuration, failsafe).forEach { parameters[it.name] = it.value }",
      maven_suite, "parallel execution enabled through a property a plugin sets during the build is declined as well"),
     # With promotion off the fork never gets the command line's switch: believed anyway, a true
     # there declines a suite that runs one test at a time.
@@ -6446,7 +6471,7 @@ MUTATIONS = [
      "                    ScopeOutcome.NotApplied.Kind.JACOCO_DISABLED -> if (maven) {",
      "                    ScopeOutcome.NotApplied.Kind.JACOCO_DISABLED -> if (false) {",
      unit_suite, "on Maven the JaCoCo declines and in-JVM parallelism name Maven's settings"),
-    ("Maven records a JUnit 4 execution as on the JUnit Platform", MAVEN_RECORDING,
+    ("Maven records a JUnit 4 execution as on the JUnit Platform", MAVEN_RUN_DECLINES,
      '            "junit:junit" in artifacts -> Audit.TaskFacts.JUNIT4\n',
      '            "junit:junit" in artifacts -> Audit.TaskFacts.PLATFORM\n',
      maven_suite, "an execution on JUnit 4 alone audits as off the Platform with a Maven remedy"),
@@ -6818,8 +6843,8 @@ MUTATIONS = [
      "        if (false) throw UnknownAttribute(attribute?.type)",
      line_only_suite, "a class carrying an attribute ASM does not know is refused"),
     ("line-only narrowing runs without the flag", SELECTING_STEP,
-     "            lineOnly = if (!inputs.narrowLineOnlyChanges) null else LineOnlyRule.of(mapDir, rootDir, scoped.change, classpathFiles),",
-     "            lineOnly = LineOnlyRule.of(mapDir, rootDir, scoped.change, classpathFiles),",
+     "            lineOnly = if (!inputs.narrowLineOnlyChanges) null else LineOnlyRule.of(mapDir, rootDir, scoped.change, classpathFiles, inputs.asked),",
+     "            lineOnly = LineOnlyRule.of(mapDir, rootDir, scoped.change, classpathFiles, inputs.asked),",
      functional_suite, "a comment above a Java method selects the tests that cover its class"),
     ("a Maven execution stops reading narrowLineOnlyChanges", MAVEN_RECORDING,
      "            narrowLineOnlyChanges = Settings.narrowLineOnlyChangesOf(project, session),",
@@ -6882,6 +6907,65 @@ MUTATIONS = [
      "private fun yoriwakeAgentJar(jar: File) = jar.name == AgentJar.RESOURCE && jar.parentFile?.name == AgentJar.DIRECTORY\n",
      "private fun yoriwakeAgentJar(jar: File) = jar.name == AgentJar.RESOURCE\n",
      unit_suite, "a build's own -javaagent named like the plugin's agent is a recorded argument"),
+    # ------------------------------------------------ the query and its MCP server
+    #
+    # Each makes an answer narrower than the selecting run, which an agent acting on it cannot see.
+    ("the query names no test class the map has never seen", QUERY_REPORT,
+     "                notInMapClasses = io.github.zeuspizza.yoriwake.gradle.bytecode.QueryScan.testClasses(testOutputs) - answer.knownClasses,\n",
+     "                notInMapClasses = emptyList(),\n",
+     functional_suite, "a new test class and a changed known one are named"),
+    ("the query names no changed test class the map knows", QUERY_REPORT,
+     "                changedTestClasses = answer.knownClasses.filter { known -> changed.any { known == it || known.startsWith(\"$it$\") } },\n",
+     "                changedTestClasses = emptyList(),\n",
+     functional_suite, "a new test class and a changed known one are named"),
+    ("the query reads the test classpath as configured, not as the run reads it", CLASSPATH_FACTS,
+     "    classpath = project.files(java.util.concurrent.Callable { test.classpath }),\n",
+     "    classpath = test.classpath,\n",
+     functional_suite, "a test task without the agent answers that every test runs"),
+    ("the Maven query leaves the run's declines out", MAVEN_EXPLAIN,
+     "        runDeclines.decline(project, facts, Settings.recordSequentiallyOf(project, session))?.let { (token, sentence) ->\n",
+     "        runDeclines.decline(project, facts, Settings.recordSequentiallyOf(project, session))?.takeIf { false }?.let { (token, sentence) ->\n",
+     maven_suite, "query declines where the run declines in-JVM parallelism"),
+    ("the query leaves in-JVM parallelism out", EXPLAIN_TASK,
+     "        )?.takeUnless { keepsParallelism.getOrElse(false) }?.let { source ->\n",
+     "        )?.takeIf { false }?.let { source ->\n",
+     functional_suite, "in-JVM parallelism refuses as the run refuses"),
+    ("the query's paths replace the pending change", EXPLAIN_TASK,
+     "        val paths = asked?.let { (gitPaths + it.paths).distinct() } ?: gitPaths\n",
+     "        val paths = asked?.let { it.paths.ifEmpty { gitPaths } } ?: gitPaths\n",
+     functional_suite, "asking about one file keeps every pending change"),
+    ("the query drops a class it cannot resolve", QUERY_INPUTS,
+     "            sourcesOf(rootDir, sourceDirs, name).ifEmpty { unresolved += name; emptyList() }\n",
+     "            sourcesOf(rootDir, sourceDirs, name)\n",
+     unit_suite, "classes resolve to their sources in any project, and an unknown one is named"),
+    ("a full-run answer carries an empty list", QUERY_REPORT,
+     "            if (!everything) {\n",
+     "            if (true) {\n",
+     unit_suite, "a full run carries no list at all"),
+    ("the tag scan skips jars", QUERY_SCAN,
+     "                } else if (entry.name.endsWith(\".jar\") || entry.name.endsWith(\".zip\")) {\n",
+     "                } else if (false) {\n",
+     unit_suite, "the tag scan finds a tag in a jar"),
+    ("the query ignores always-run patterns", QUERY_ANSWER,
+     "            Verdict verdict = pinned(alwaysRun, id) ? Verdict.ALWAYS_RUN\n",
+     "            Verdict verdict = false ? Verdict.ALWAYS_RUN\n",
+     agent_suite, "a pattern pin keeps a test nothing else selects"),
+    ("the query lists invocations the run never decides", QUERY_ANSWER,
+     "            String lifted = discoveryLevel(id);\n",
+     "            String lifted = id;\n",
+     agent_suite, "recorded invocations are listed once"),
+    ("the server reads a failed build as an answer", MCP_BUILD_QUERY,
+     "            if (exit != 0) {\n",
+     "            if (false) {\n",
+     mcp_unit_suite, "aFailedBuildIsAToolErrorWithItsLastLines"),
+    ("the server forgets projects that wrote no answer", MCP_BUILD_QUERY,
+     "        projects.removeAll(answered);\n",
+     "        projects.clear();\n",
+     mcp_unit_suite, "aProjectWithoutAnAnswerIsNamedAndLeavesTheAnswerOpen"),
+    ("the server passes a value that starts with a dash", MCP_SELECT_TESTS,
+     "        if (value.isEmpty() || value.startsWith(\"-\") || value.indexOf('\\n') >= 0",
+     "        if (value.isEmpty() || value.indexOf('\\n') >= 0",
+     mcp_unit_suite, "aValueThatCouldBeASwitchNeverStartsTheBuild"),
 ]
 # THE TESTS EACH SUITE RUNS, so a change to a test selects the guards that test is what proves.
 SUITE_TESTS = {
@@ -6912,6 +6996,7 @@ SUITE_TESTS = {
     "config cost": ("bench/test_config_cost.py",),
     "sbom": ("plugin/build.gradle.kts", "agent/build.gradle.kts"),
     "mcp": ("mcp/",),
+    "mcp unit": ("mcp/src/test/",),
     "portal": ("plugin/build.gradle.kts", "scripts/check_portal_upload.py"),
     "configuration guards": ("plugin/src/functionalTest/",),
     "python": ("bench/test_run.py",),

@@ -1,0 +1,103 @@
+package io.github.zeuspizza.yoriwake.maven
+
+import io.github.zeuspizza.yoriwake.gradle.SettingNames
+import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
+import io.github.zeuspizza.yoriwake.gradle.change.QueryInputs
+import io.github.zeuspizza.yoriwake.gradle.report.QueryReport
+import org.apache.maven.execution.MavenSession
+import org.apache.maven.plugin.AbstractMojo
+import org.apache.maven.plugin.MojoExecutionException
+import org.apache.maven.plugins.annotations.LifecyclePhase
+import org.apache.maven.plugins.annotations.Mojo
+import org.apache.maven.plugins.annotations.Parameter
+import org.apache.maven.plugins.annotations.ResolutionScope
+import org.apache.maven.project.MavenProject
+import java.io.File
+import java.util.Properties
+
+/**
+ * `mvn test-compile yoriwake:query`: which tests `mvn verify -Dyoriwake.select` would run for each
+ * Surefire and Failsafe execution of a module, and why, without running one, into `query.json`. Runs
+ * the selecting run's steps on a copy of the map, as `yoriwake:explain` does; what it is asked about
+ * (`-Dyoriwake.query.files`, `classes`, `patch`, or a request file) joins the pending change.
+ */
+@Mojo(name = "query", defaultPhase = LifecyclePhase.NONE, requiresDependencyResolution = ResolutionScope.TEST, threadSafe = true)
+class QueryMojo : AbstractMojo() {
+
+    @Parameter(defaultValue = "\${session}", readonly = true, required = true)
+    private lateinit var session: MavenSession
+
+    @Parameter(defaultValue = "\${project}", readonly = true, required = true)
+    private lateinit var project: MavenProject
+
+    /** Only the executions with this id; every one when unset. */
+    @Parameter(property = "yoriwake.execution")
+    private var execution: String? = null
+
+    /** Comma-separated paths that join the change. */
+    @Parameter(property = "yoriwake.query.files")
+    private var files: String? = null
+
+    /** Comma-separated classes whose source files join the change. */
+    @Parameter(property = "yoriwake.query.classes")
+    private var classes: String? = null
+
+    /** A unified diff whose files join the change. */
+    @Parameter(property = "yoriwake.query.patch")
+    private var patch: String? = null
+
+    /** Where each answer and the module's project file go; beside each map when unset. */
+    @Parameter(property = "yoriwake.query.outputDir")
+    private var outputDir: String? = null
+
+    /** At most this many tests per execution in each answer. */
+    @Parameter(property = "yoriwake.query.limit")
+    private var limit: Int? = null
+
+    /**
+     * A properties file carrying the request instead (`files` and `classes` one per line, `patch`,
+     * `outputDir`, `execution`), ended by a `#end` line: the MCP server's channel, so no value it
+     * passes reaches Maven's command line.
+     */
+    @Parameter(property = "yoriwake.query.request")
+    private var request: String? = null
+
+    override fun execute() {
+        val asked = request?.let(::readRequest) ?: Properties()
+        fun list(name: String, given: String?) =
+            if (asked.containsKey(name)) QueryInputs.requestList(asked, name)
+            else given?.split(",")?.map(String::trim)?.filter(String::isNotEmpty).orEmpty()
+        val out = (asked.getProperty("outputDir") ?: outputDir)?.let(::File)
+        val only = asked.getProperty("execution") ?: execution
+        val root = (session.request.multiModuleProjectDirectory ?: session.topLevelProject.basedir).absoluteFile
+        val answered = Explaining(session, project).explainAll(only) { selection ->
+            Explaining.Query(
+                out,
+                QueryInputs.resolve(
+                    root, selection.sourceDirs(),
+                    list("files", files),
+                    list("classes", classes),
+                    (asked.getProperty("patch") ?: patch)?.let { File(it).readText() },
+                    selection.git,
+                ),
+                limit,
+                session.userProperties.getProperty(SettingNames.BASE),
+            )
+        }
+        out ?: return
+        val modules = session.allProjects.map(::moduleName).sorted()
+        QueryReport.writeProject(
+            out, MapLocation.sanitize(moduleName(project)), moduleName(project), modules,
+            answered.map { (name, file) -> name to file.name },
+        )
+    }
+
+    private fun readRequest(path: String): Properties =
+        try {
+            QueryInputs.readRequest(File(path))
+        } catch (e: IllegalArgumentException) {
+            throw MojoExecutionException(e.message)
+        }
+
+    private fun moduleName(module: MavenProject) = "${module.groupId}:${module.artifactId}"
+}

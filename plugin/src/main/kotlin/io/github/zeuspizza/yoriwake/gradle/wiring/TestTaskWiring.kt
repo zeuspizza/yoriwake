@@ -64,6 +64,7 @@ import io.github.zeuspizza.yoriwake.gradle.runPlan
 import io.github.zeuspizza.yoriwake.gradle.tasks.AuditTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.DecodeTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.ExplainTask
+import io.github.zeuspizza.yoriwake.gradle.tasks.QueryTask
 import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoScoping.allProjectPackages
 import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoScoping.applyJacocoIncludes
 import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoScoping.deriveScope
@@ -187,12 +188,15 @@ internal class TestTaskWiring(internal val settings: Settings) {
             project.gradle.taskGraph.whenReady { buildMemo?.writeCountsTo(File(path)) }
         }
 
+        val wiredTasks = mutableMapOf<String, Boolean>()
+        val query = QueryTask.register(project, names) { wiredTasks[it] == true }
         names.forEach { name ->
             // The denominator every per-task figure needs: `Test` tasks, not projects.
             buildMemo?.count(TEST_TASKS_COUNTER)
             val test = project.tasks.named(name, Test::class.java)
             test.configure { timedConfigure(project) { configure(project, it, scope, alwaysRun, fullRunBranches, schedule, notReadByTests, pathIgnore, pathIgnoreDefaults, stampedFiles, environment, buildMemo, projectDir, declarations, largeChange, narrowPlainRunners, recordSequentially, narrowDependencies, narrowLineOnlyChanges) } }
             val wired = if (decidedByTask) configured.getValue(test.get().name).decode != null else jacoco
+            wiredTasks[name] = wired
 
             // Registered by name, configured only when asked for: configuring one realises its
             // `Test` task, whose wiring above has then decided what these read.
@@ -208,7 +212,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 configureCost = project.provider { BuildMemo.of(project)?.configureCost() },
             )
             if (wired) {
-                ExplainTask.register(project, name, settings, fullRunBranches, schedule, notReadByTests, pathIgnore, pathIgnoreDefaults, stampedFiles, environment, largeChange, narrowPlainRunners, narrowDependencies, narrowLineOnlyChanges, declarations) { t ->
+                ExplainTask.register(project, name, settings, fullRunBranches, schedule, notReadByTests, pathIgnore, pathIgnoreDefaults, stampedFiles, environment, largeChange, narrowPlainRunners, narrowDependencies, narrowLineOnlyChanges, declarations, alwaysRun, recordSequentially, query) { t ->
                     configured.getValue(t.name).let { Triple(it.mapDir, it.outcome, it.fromBuildScript) }
                 }
                 DecodeTask.register(project, name) { t -> configured.getValue(t.name).decode }

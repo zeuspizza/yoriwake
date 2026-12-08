@@ -220,6 +220,97 @@ class AuditAndExplainFunctionalTest {
     }
 
     @Test
+    fun `query lists the tests the selecting run includes, and adds a file asked about`(@TempDir dir: File) {
+        val project = committed(dir)
+        FunctionalMaven.run(maven, project, "verify").succeeded()
+        val out = File(dir, "query-out")
+
+        FunctionalMaven.run(
+            maven, project, "test-compile", "yoriwake:query", "-pl", "lib", "-Dyoriwake.base=HEAD",
+            "-Dyoriwake.query.files=lib/src/main/java/dev/demo/lib/Greeter.java", "-Dyoriwake.query.outputDir=${out.absolutePath}",
+        ).succeeded()
+
+        val answer = out.listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }.readText()
+        assertContains(answer, "\"run\": \"selected\"")
+        assertContains(answer, "GreeterTest")
+        assertFalse("CounterTest" in answer, answer)
+        assertContains(answer, "\"runCommand\": \"mvn verify -Dyoriwake.select -Dyoriwake.base=HEAD\"")
+        assertTrue(out.listFiles().orEmpty().any { it.name.startsWith("project-dev.demo-lib") }, out.list().orEmpty().joinToString())
+        val map = File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }
+        assertFalse(File(map, "change-set").exists() || File(map, "explain.json").exists(), "the query wrote into the map")
+    }
+
+    @Test
+    fun `query on a POM edit runs everything and lists nothing`(@TempDir dir: File) {
+        val project = committed(dir)
+        FunctionalMaven.run(maven, project, "verify").succeeded()
+        File(project, "lib/pom.xml").edit { it.replace("</project>", "<!-- edited -->\n</project>") }
+
+        FunctionalMaven.run(maven, project, "test-compile", "yoriwake:query", "-pl", "lib").succeeded()
+
+        val map = File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }
+        val answer = File(map, "query.json").readText()
+        assertContains(answer, "\"run\": \"everything\"")
+        assertFalse("\"tests\"" in answer, answer)
+    }
+
+    @Test
+    fun `query declines where the run declines in-JVM parallelism`(@TempDir dir: File) {
+        val project = committed(dir)
+        FunctionalMaven.run(maven, project, "verify").succeeded()
+        File(project, "lib/src/main/java/dev/demo/lib/Greeter.java").appendText("\n")
+
+        FunctionalMaven.run(
+            maven, project, "test-compile", "yoriwake:query", "-pl", "lib", "-Djunit.jupiter.execution.parallel.enabled=true",
+        ).succeeded()
+
+        val map = File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }
+        val answer = File(map, "query.json").readText()
+        assertContains(answer, "\"refusalKind\": \"in-jvm-parallelism\"")
+        assertContains(answer, "\"run\": \"everything\"")
+    }
+
+    @Test
+    fun `query reads a request file, and a test class the map has not seen leaves the answer open`(@TempDir dir: File) {
+        val project = committed(dir)
+        FunctionalMaven.run(maven, project, "verify").succeeded()
+        File(project, "lib/src/test/java/dev/demo/lib/ZetaTest.java").writeText(
+            "package dev.demo.lib;\nimport org.junit.jupiter.api.Test;\nclass ZetaTest { @Test void runs() {} }\n"
+        )
+        val out = File(dir, "query-out")
+        val request = File(dir, "request.properties").apply {
+            writeText(
+                java.util.Properties().apply {
+                    setProperty("files", "lib/src/main/java/dev/demo/lib/Greeter.java")
+                    setProperty("classes", "dev.demo.lib.Nope\ndev.demo.lib.Gone")
+                    setProperty("outputDir", out.absolutePath)
+                }.let { java.io.StringWriter().also { w -> it.store(w, null) }.toString() } + "#end\n"
+            )
+        }
+
+        FunctionalMaven.run(
+            maven, project, "test-compile", "yoriwake:query", "-pl", "lib", "-Dyoriwake.base=HEAD",
+            "-Dyoriwake.query.request=${request.absolutePath}",
+        ).succeeded()
+
+        val answer = out.listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }.readText()
+        assertContains(answer, "GreeterTest")
+        assertContains(answer, "\"unresolved\": [\"dev.demo.lib.Nope\", \"dev.demo.lib.Gone\"]")
+        assertContains(answer, "\"notInMapClasses\": [\"dev.demo.lib.ZetaTest\"]")
+        assertContains(answer, "\"complete\": false")
+    }
+
+    @Test
+    fun `mcp-setup extracts the server and prints its configuration`(@TempDir dir: File) {
+        val project = committed(dir)
+
+        val output = FunctionalMaven.run(maven, project, "yoriwake:mcp-setup").succeeded().output
+
+        assertTrue(File(project, ".yoriwake/yoriwake-mcp/yoriwake-mcp.jar").isFile)
+        assertContains(output, "\"args\": [\"-jar\", \".yoriwake/yoriwake-mcp/yoriwake-mcp.jar\", \"serve\"]")
+    }
+
+    @Test
     fun `an audit with no map says so and fails nothing`(@TempDir dir: File) {
         val project = committed(dir)
 
