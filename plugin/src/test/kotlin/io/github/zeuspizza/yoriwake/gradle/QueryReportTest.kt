@@ -177,11 +177,13 @@ class QueryReportTest {
     @Test
     fun `a request file reads back as the server wrote it, and a cut one is refused`() {
         val request = File(dir, "request.properties")
-        java.util.Properties().apply {
+        val properties = java.util.Properties().apply {
             setProperty("files", "src/a b.java\nsrc/c=d.java")
             setProperty("classes", "")
             setProperty("outputDir", "/tmp/out: x")
-        }.store(request.writer(), null)
+        }
+        // Closed, or Windows cannot delete the temporary directory.
+        request.writer().use { properties.store(it, null) }
         request.appendText("#end\n")
 
         val read = QueryInputs.readRequest(request)

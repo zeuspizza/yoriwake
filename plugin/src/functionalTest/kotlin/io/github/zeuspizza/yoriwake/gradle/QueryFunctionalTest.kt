@@ -218,14 +218,17 @@ class QueryFunctionalTest : FunctionalTestSupport() {
         val dropsTheAgent = minimalBuild + """
 
             gradle.taskGraph.whenReady {
-                tasks.withType<Test>().forEach { t -> t.classpath = t.classpath.filter { it.name != "yoriwake-agent.jar" } }
+                if (project.hasProperty("dropAgent")) {
+                    tasks.withType<Test>().forEach { t -> t.classpath = t.classpath.filter { it.name != "yoriwake-agent.jar" } }
+                }
             }
         """.trimIndent()
         build(dir, "build.gradle.kts" to dropsTheAgent, oneClass, oneTest, secondClass, secondTest, classOrderByName)
         committed(dir)
+        runner(dir, "test").build()
         changeBeta(dir)
 
-        val json = query(dir)
+        val json = query(dir, "-PdropAgent")
 
         assertContains(json, "the agent is not on the test runtime classpath")
         assertContains(json, "\"selectable\": false")
