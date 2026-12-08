@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.tasks.AuditTask
+import io.github.zeuspizza.yoriwake.gradle.tasks.McpSetupTask
 import io.github.zeuspizza.yoriwake.gradle.wiring.AgentJar
 import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoSwap
 import io.github.zeuspizza.yoriwake.gradle.wiring.LastLook
@@ -44,7 +45,8 @@ public abstract class YoriwakePlugin : Plugin<Project> {
         settings = Settings.of(project)
         wiring = TestTaskWiring(settings)
         val extension = project.extensions.create("yoriwake", YoriwakeExtension::class.java)
-
+        // Whatever the plugin later declines: setting up the server changes nothing in the build.
+        McpSetupTask.register(project, project.cacheDir())
 
         // Before any host-plugin hook: the decline must come before the first cross-project read.
         if (declineOldGradle(project, extension)) {

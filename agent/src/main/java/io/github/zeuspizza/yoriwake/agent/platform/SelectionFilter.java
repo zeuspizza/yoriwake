@@ -16,7 +16,6 @@ import org.junit.platform.engine.FilterResult;
 import org.junit.platform.engine.TestDescriptor;
 import org.junit.platform.engine.TestSource;
 import org.junit.platform.engine.TestTag;
-import org.junit.platform.engine.UniqueId;
 import org.junit.platform.engine.support.descriptor.ClassSource;
 import org.junit.platform.engine.support.descriptor.MethodSource;
 import org.junit.platform.launcher.PostDiscoveryFilter;
@@ -124,7 +123,7 @@ public class SelectionFilter implements PostDiscoveryFilter {
                 }
             }
             AlwaysRun alwaysRun = run.alwaysRun();
-            boolean pinned = alwaysRun.matches(nameOf(descriptor));
+            boolean pinned = alwaysRun.matches(FilterRule.nameOf(descriptor.getUniqueId().toString()));
             // Every name is matched, not only until one hits, so each pattern that matches counts.
             String sourced = sourcedNameOf(descriptor);
             if (sourced != null) {
@@ -136,30 +135,6 @@ public class SelectionFilter implements PostDiscoveryFilter {
             // A pin that cannot be evaluated must not decide anything, and must not break the run.
             return false;
         }
-    }
-
-    /**
-     * {@code com.acme.FlakyTest} or {@code com.acme.FlakyTest.method}, from the unique id: the
-     * source is absent for dynamic tests and the display name is not something to match against.
-     */
-    private static String nameOf(TestDescriptor descriptor) {
-        String type = null;
-        String method = null;
-        for (UniqueId.Segment segment : descriptor.getUniqueId().getSegments()) {
-            String kind = segment.getType();
-            if ("class".equals(kind) || "nested-class".equals(kind)) {
-                type = segment.getValue();
-            } else if ("method".equals(kind) || "test-template".equals(kind)) {
-                // `foo(java.lang.String)` -- the parameter list is not something a user would write.
-                String value = segment.getValue();
-                int paren = value.indexOf('(');
-                method = paren < 0 ? value : value.substring(0, paren);
-            }
-        }
-        if (type == null) {
-            return null;
-        }
-        return method == null ? type : type + "." + method;
     }
 
     /**

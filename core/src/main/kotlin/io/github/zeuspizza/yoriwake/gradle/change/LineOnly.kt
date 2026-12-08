@@ -21,6 +21,9 @@ internal enum class LineOnlyKept(val token: String) {
     /** The map records no debug touches, or ones that do not speak for its current JVMs. */
     DEBUG_TOUCH_ABSENT("debug-touch-absent"),
 
+    /** A query names it before it is edited: its classes are the capture's, which judge nothing. */
+    ASKED("asked"),
+
     /** The file is gone, and the class it compiled to may linger in the output. */
     PATH_DELETED("path-deleted"),
 
@@ -56,9 +59,11 @@ internal class LineOnlyRule(
     val movedOutput: String?,
     /** Whether the map's capture recorded touches of a class: none outside its instrumentation scope. */
     val inScope: (String) -> Boolean = { true },
+    /** Paths a query adds to the change that git does not report changed: never narrowed. */
+    val asked: Set<String> = emptySet(),
 ) {
     companion object {
-        fun of(mapDir: File, rootDir: File, change: ChangeDetection.Change, classpathFiles: ClasspathFilesVerdict) =
+        fun of(mapDir: File, rootDir: File, change: ChangeDetection.Change, classpathFiles: ClasspathFilesVerdict, asked: Set<String> = emptySet()) =
             LineOnlyRule(
                 rootDir,
                 CoverageDecoder.readLineDigests(mapDir),
@@ -72,6 +77,7 @@ internal class LineOnlyRule(
                     is ClasspathFilesVerdict.Unrecorded -> classpathFiles.why
                 },
                 recordedScope(mapDir),
+                asked,
             )
 
         /** As the decode filters touches: no scope file means every class. */
@@ -138,6 +144,10 @@ internal fun classifyLineOnly(
 
     val kept = linkedMapOf<String, Kept>()
     for ((path, own) in paths) {
+        if (path in rule.asked) {
+            kept[path] = Kept(LineOnlyKept.ASKED, null)
+            continue
+        }
         if (!File(rule.rootDir, path).isFile) {
             kept[path] = Kept(LineOnlyKept.PATH_DELETED, null)
             continue

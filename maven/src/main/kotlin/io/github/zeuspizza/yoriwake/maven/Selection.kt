@@ -157,7 +157,8 @@ internal class Selection(private val session: MavenSession, private val root: Fi
         explaining: Boolean = false,
         /** The map's name in a trusted-map list; differs from [mapDir]'s when explaining on a copy. */
         listedName: String = mapDir.name,
-        worked: (SelectingStep.Worked, String) -> Unit = { _, _ -> },
+        /** With the step's result, its base and the extra paths git does not report changed. */
+        worked: (SelectingStep.Worked, String, Set<String>) -> Unit = { _, _, _ -> },
         /** The execution's one reading of which copies of tracked text files git wrote with `\r\n`. */
         text: TrackedText = TrackedText(root),
         /** What a dependency bump is judged against, with `narrowDependencies`; null leaves POMs forcing. */
@@ -172,6 +173,8 @@ internal class Selection(private val session: MavenSession, private val root: Fi
         stampedConstants: List<String> = emptyList(),
         /** The module's `dependsOn` entries naming this execution, from [Settings.dependsOnOf]. */
         dependsOn: List<Settings.DependsOn> = emptyList(),
+        /** Root-relative paths a query adds to the change; they join it, never replace it. */
+        extraPaths: List<String> = emptyList(),
     ): RunPlan.Kind {
         val host = Host(name, properties)
         // Whatever the run kind, as on Gradle: an observing or complement run reports the pin too.
@@ -257,7 +260,8 @@ internal class Selection(private val session: MavenSession, private val root: Fi
             is SelectionSetup.Outcome.Select -> settled
         }
         val widened = selected.widened
-        val paths = selected.paths
+        val paths = (selected.paths + extraPaths).distinct()
+        val unedited = extraPaths.filterNot(selected.paths.toSet()::contains).toSet()
         // First of the checks a selecting run makes once it has a change set, as on Gradle.
         trusted?.let { listed ->
             MapProvenance.verify(mapDir, listed[listedName]).refusal?.let { (refusal, reason) ->
@@ -311,10 +315,11 @@ internal class Selection(private val session: MavenSession, private val root: Fi
                 stampedFiles = ignore.stampedFiles,
                 stampedConstants = stampedConstants,
                 testJvmArgs = { environment?.first?.jvmArgs.orEmpty() },
+                asked = unedited,
             ),
             host,
         )
-        worked(done, widened.ref)
+        worked(done, widened.ref, unedited)
         return kind
     }
 
@@ -324,7 +329,7 @@ internal class Selection(private val session: MavenSession, private val root: Fi
      * A resource directory that is a module's own directory is not one: [resourceFiles] judges its
      * files by the resource's includes. Read when asked: a plugin may add a source root as the build goes.
      */
-    private fun sourceDirs(): List<String> {
+    internal fun sourceDirs(): List<String> {
         val moduleDirs = session.allProjects.mapNotNull { it.basedir?.absoluteFile?.normalize() }.toSet()
         return ForcingPaths.sourceDirs(
             root,

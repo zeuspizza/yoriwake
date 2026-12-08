@@ -2011,6 +2011,7 @@ the reason for each path in `keptChanged`, beside `linesOnly` and `linesOnlyPath
 - `line-digests-absent`, `debug-touch-absent`: the map holds no line digests or debug touches, or
   ones another capture wrote. The next capture records them.
 - `path-deleted`: the file is gone, and its class may linger in the output.
+- `asked`: a query named it before it was edited, so its classes are still the capture's.
 - `class-unmatched`: a class it compiles to differs in more than line information, or cannot be
   read; or a class whose line digest moved is one nothing still changed accounts for.
 - `class-vanished`: a class the map recorded for it is no longer compiled.
@@ -2521,7 +2522,9 @@ the Gradle plugin.
   a POM of its own, is a build this one does not include, whose files are left out
   (`default:nested-build`); without one, the module's directory is the root, with maps of its own.
 - **Goals**: `mvn yoriwake:audit` and `mvn test-compile yoriwake:explain` are `yoriwakeAuditTest`
-  and `yoriwakeExplain`; `-Dyoriwake.execution=<id>` picks one execution. `explain` compares the
+  and `yoriwakeExplain`, `mvn test-compile yoriwake:query` and `mvn yoriwake:mcp-setup` are
+  `yoriwakeQuery` and `yoriwakeMcpSetup` ([For coding agents](#for-coding-agents));
+  `-Dyoriwake.execution=<id>` picks one execution. `explain` compares the
   environment as the selecting run would, so pass it the same `-D` values, and names the variables
   the tests read that are not compared.
 - **Declined**: such an execution runs every test, captures nothing, and names its token on the
@@ -2671,6 +2674,96 @@ commons-io's commits follow its first-parent history. A commit whose parent did 
 out (httpcomponents-client 34, shenyu 10), as are 23 of commons-io's. grpc-java with isolated
 recording: 33 of 50 narrowed, 27,500 / 75,619 (63.6% fewer), 0 of 0 at risk.
 
+## For coding agents
+
+A coding agent, or any script, can ask which tests a change needs, and why, without running them:
+
+```bash
+./gradlew yoriwakeQuery                                   # the pending change
+./gradlew yoriwakeQuery --file=src/main/java/a/Foo.java   # as if Foo.java changed too
+mvn -o -q test-compile yoriwake:query -Dyoriwake.query.files=lib/src/main/java/a/Foo.java
+```
+
+Each test task (on Maven, each Surefire and Failsafe execution) writes `query.json` beside its map,
+or into `--output-dir` (`-Dyoriwake.query.outputDir`), which belongs outside the working tree or in
+an ignored directory: a file the query leaves untracked there is a change the next run forces on. It takes the selecting run's own steps on a
+copy of the map and decides each test through the test JVM's own rule, as `yoriwakeExplain` does,
+so it runs no test and leaves the map, the change set and `explain.json` as they were. It runs the
+build's own configuration and compilation, which can do anything the build can; yoriwake's own code
+opens no connection.
+
+Options, each repeatable where it names a list: `--file` (a path, relative to the build's root, to
+the repository, or absolute), `--class` (a class; its source file in any project of the build),
+`--patch` (a unified diff file; both sides of each file it touches), `--test-task`, `--output-dir`,
+`--limit`, or `--request`, a file holding them, which is how the MCP server passes them. On Maven:
+`-Dyoriwake.query.files`, `classes` (comma-separated), `patch`, `outputDir`, `limit`, or `request`. What they name only joins the pending change, every edit since the map's capture: the run
+executes the whole working tree, so an answer for one file alone would name fewer tests than it
+runs. A class no project's sources hold is listed in `inputs.unresolved`. Ask after editing where
+you can: a file asked about before its edit is judged on the bytes it has now, and an edit to a
+constant, an inline function or an annotation can make the run wider than the answer.
+
+`query.json`, version 1:
+
+| Field | Meaning |
+|---|---|
+| `task`, `pluginVersion`, `base`, `mapCommit`, `mode` | Which task, which plugin, against which commit, the map's capture commit, the mode |
+| `selectable` | False when yoriwake neither captures nor selects for the task (declined, no agent on the classpath): every test runs |
+| `fullRun`, `fullRunKind`, `refusalKind`, `reason` | Whether, and why, every test runs; the tokens `explain.json` uses |
+| `run` | `selected`, or `everything`. With `everything` there is no `tests` field at all, so a reader that iterates it fails rather than running nothing |
+| `tests` | Each test the run includes: `id`, `className`, `verdict` and `rules`, the reason and rule tokens `decisions.tsv` writes for it. A template's or factory's invocations are listed once, as the template |
+| `known`, `selected`, `truncated` | How many tests the map knows, how many the run includes, whether `--limit` cut `tests` |
+| `inputs` | What was asked: `files`, `classes`, `patchPaths`, `unresolved`, and `unedited`: the paths asked for that git does not report changed. They count as changed, but their classes are still the capture's, so the answer is not `complete` |
+| `changedClasses`, `unmappablePathsSample` | How many classes changed; the paths no class maps to, which force |
+| `alsoRuns` | What the run decides only when its tests start, which no list can name: `notInMapClasses` (test output classes no map id names: new test classes, and helpers), `changedTestClasses` (known test classes whose source changed, which may hold a new test), `alwaysRunPatterns`, `tags` (the pin and declared-dependency tags found on the test runtime classpath), `tagScanIncomplete` |
+| `complete`, `incompleteReasons` | Whether the run runs only the listed tests, and if not, why |
+| `runCommand` | The command that executes the selecting run of this task |
+
+`complete: false` is the normal state of a real build, since helper classes land in
+`notInMapClasses`. It means the list is not the whole run, and `complete: true` is no licence to run
+the list some other way either: **execute with `runCommand`**, never by turning `tests` into
+`--tests` patterns, which miss the tests only the run can name. The answer covers what the build
+settles at configuration; a task action that switches on parallelism later is seen only by the run.
+
+### The MCP server
+
+The plugin carries a small Model Context Protocol server, with no dependencies, that makes the
+query a tool call in any MCP client:
+
+```bash
+./gradlew yoriwakeMcpSetup      # or: mvn yoriwake:mcp-setup
+```
+
+extracts it to `.gradle/yoriwake-mcp/yoriwake-mcp.jar` (`.yoriwake/yoriwake-mcp/` on Maven) and
+prints the configuration to add to the project's .mcp.json:
+
+```json
+{"mcpServers": {"yoriwake": {"command": "java", "args": ["-jar", ".gradle/yoriwake-mcp/yoriwake-mcp.jar", "serve"]}}}
+```
+
+The server speaks MCP over stdio, revisions 2026-07-28 and 2025-11-25, and offers one tool,
+`yoriwake_select_tests` (`files`, `classes`, `patch`, `base`, `testTask`, `limit`). A call runs
+`yoriwakeQuery` (on Maven, `test-compile yoriwake:query`) offline in the build it was started in,
+fixed when it starts (`--project <dir>`, else its working directory): no call can point it at
+another checkout, and a value starting with `-` is refused, so none can become a build switch. It
+returns every task's answer, the projects that wrote none (`unanswered`: every test of them runs),
+whether the whole answer is `complete`, and one `runCommand` for every task with tests to run. A
+failed or timed-out build (300 seconds) is a tool error, never an empty answer; so is a class no
+project holds. A list cut at `limit` (500 by default) is saved whole to `last-query.json` beside the
+jar. The tool is not marked read-only: a call runs the build's own code, so a client asks before
+each call unless you allow it. Run `yoriwakeMcpSetup` again after upgrading the plugin; the server
+refuses to answer for a plugin of another version.
+
+An agent's loop: ask before editing, with the files about to change; edit; ask again with no input;
+run the answer's `runCommand`; on `run: "everything"`, read `reason` before running the whole
+suite. For the project's instructions to coding agents:
+
+```text
+Before and after editing, call yoriwake_select_tests (or ./gradlew yoriwakeQuery).
+Run the tests with the answer's runCommand, never with --tests built from its list.
+complete: false is normal: the run also runs tests the list cannot name.
+run: "everything" means the whole suite; read reason first.
+```
+
 ## Properties and tasks
 
 Every property is a Gradle project property: `-P<name>` on the command line or in
@@ -2799,6 +2892,11 @@ Tasks, registered per `Test` task (`<Task>` is its capitalised name, e.g. `yoriw
 | `yoriwakeExplain<Task>` | What selection would do about the current change, and which class forces a full run if one does. Compiles what the test task compiles, and runs no tests. |
 | `yoriwakeDecode<Task>` | Decodes a run's records into the map. A finalizer of the test task; you do not call it. |
 | `<task>YoriwakeIsolated` | With `-Pyoriwake.isolatedCaptureBudget`: runs the test classes the budget picked, each in its own JVM. A finalizer of the test task; you do not call it. |
+
+Per project: `yoriwakeQuery`, which answers for every test task of the project through each one's
+`yoriwakeQuery<Task>` (see [For coding agents](#for-coding-agents)); on the root project,
+`yoriwakeMcpSetup`. One task per project rather than per test task, so `./gradlew yoriwakeQuery
+--file x` reaches every project without naming its test tasks.
 
 ## Upgrading and your map
 
