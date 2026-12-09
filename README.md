@@ -30,73 +30,105 @@ extension that records which code each test executes, then on later runs skips t
 change does not affect. When it cannot prove that skipping is safe, it runs the whole suite and
 tells you why. It runs locally, inside your build: no service, no account.
 
+## Quick start
+
+Record once with a full run, check with the audit whether selection pays on your suite, then
+select. Nothing is skipped without the select flag.
+
+### Gradle
+
+Apply the plugin next to `jacoco`, which it requires and scopes:
+
+```kotlin
+plugins {
+    java
+    jacoco
+    id("io.github.zeuspizza.yoriwake") version "0.9.0"
+}
+```
+
+```bash
+./gradlew test                      # runs everything and records a coverage map
+./gradlew yoriwakeAuditTest         # what selection could do on this suite, before trusting it
+./gradlew test -Pyoriwake.select    # runs only the tests the change reaches
+```
+
+### Maven
+
+A build extension in the root POM, beside JaCoCo's `prepare-agent`:
+
+```xml
+<plugin>
+  <groupId>io.github.zeuspizza</groupId>
+  <artifactId>yoriwake-maven-plugin</artifactId>
+  <version>0.9.0</version>
+  <extensions>true</extensions>
+</plugin>
+```
+
+```bash
+mvn verify                          # runs everything and records a coverage map
+mvn yoriwake:audit                  # what selection could do on this suite, before trusting it
+mvn verify -Dyoriwake.select        # runs only the tests the change reaches
+```
+
+The flags are `-D` properties with the Gradle names, the off switch is `-Dyoriwake.enabled=false`,
+and some Gradle settings do not exist there: [Maven](docs/reference.md#maven).
+
+### Reading what it decided
+
+Most of the audit's answers are refusals rather than low numbers: it is built to tell you not to
+bother when selection would not pay on your suite. A selecting run prints what it decided:
+
+```
+[yoriwake] :test selecting against 6aa07c0 (merge base with the branch upstream): 1 changed classes, 0 paths coverage cannot see
+[yoriwake] of 593 tests discovered: reaches-change=47 not-known-to-pass=5 skipped=541
+```
+
+`.gradle/yoriwake/<task>-<hash>/decisions.tsv` (on Maven, under `.yoriwake/yoriwake/`) holds one
+row per test with its verdict and rule. `yoriwakeExplainTest` (`mvn test-compile yoriwake:explain`)
+tells you, for the change in front of you, what would run and which class forces a full run if one
+does.
+
 ## Results
 
-The best of what 0.7.0 measured on open-source projects, each replayed over its own consecutive
-commits: every commit selected against its parent's map and checked against its own full run.
-The shares count test executions, not time; a narrowed run keeps its configuration, compilation and JVM
-start.
+Measured on open-source projects. Shares count test executions, not time: a narrowed run keeps its
+configuration, compilation and JVM start. On most projects, most changes still run the whole suite.
 
-- **commons-io:** 40.5% fewer test executions over 174 real commits; 0 of the 181 test failures
-  those commits caused were missed.
-- **grpc-java:** 58.0% fewer over 50 commits, 63.6% with
-  [isolated recording](docs/reference.md#recording-each-test-class-in-its-own-jvm). None of those
-  commits broke a test, so this says nothing about misses.
-- **resilience4j:** 53.9% fewer over 50 commits; 0 of 1 failure missed.
-- **All eight projects replayed:** from 0% (shenyu, whose commits never narrowed) to 58.0%, 23.2%
-  pooled; 0 of 370 failures missed, most of them in commons-io and in shenyu, which ran everything.
-- **Edits generated to break tests,** in 41 projects: 2 of 1,007 failures missed where a miss was
-  possible, both order-dependent tests that pass alone and fail only in the narrowed order.
+### Real commits
 
-At 0.9.0 (`f924ecf`), the 20 latest first-parent commits of every project measured (10 of
-bitwarden-android and iceberg), each selected against its parent's map and checked against its own full run. Tests skipped is the
-share of test executions the selection did not run, over the project's commits:
+Each commit selected against its parent's map and checked against its own full run.
 
-| Project | Commits | Tests skipped % | Missed of at risk |
+| Measured | Projects | Commits | Tests skipped | Failures missed |
+|---|--:|--:|--:|--:|
+| 0.9.0 (`f924ecf`), latest commits | 34 | 634 | 15.7% pooled, 7.2% median | 0 of 21 |
+| 0.7.0, consecutive commits | 8 | — | 23.2% pooled | 0 of 370 |
+
+- **Most skipped at 0.9.0:** commons-io 82.0%, moshi 80.0%, grpc-java 60.0%, jsoup 50.1%,
+  resilience4j 50.0%. Nine of the 34 skipped none.
+- Real commits rarely break a test, so 0 of 21 says little alone; most of 0.7.0's 370 are in
+  commons-io and in shenyu, which ran everything.
+
+### Generated edits that break tests
+
+At 0.9.0 (`f924ecf`), 483 edits in 40 projects, each row on the edits it and the default both
+measured:
+
+| Setting | Tests run (median share) | Failures missed | Recording time |
 |---|--:|--:|--:|
-| anki-android | 14 | 0.0 | 0 of 0 |
-| apache-groovy | 10 | 16.4 | 0 of 0 |
-| armeria | 20 | 0.0 | 0 of 0 |
-| bitwarden-android | 10 | 0.0 | 0 of 0 |
-| commons-io | 19 | 82.0 | 0 of 3 |
-| conductor | 20 | 0.8 | 0 of 0 |
-| detekt | 20 | 35.0 | 0 of 0 |
-| glide | 19 | 7.0 | 0 of 0 |
-| grails-core | 20 | 19.8 | 0 of 0 |
-| grpc-java | 20 | 60.0 | 0 of 0 |
-| httpcomponents-client | 20 | 12.0 | 0 of 0 |
-| iceberg | 10 | 0.0 | 0 of 0 |
-| jsoup | 20 | 50.1 | 0 of 0 |
-| junit5 | 18 | 0.0 | 0 of 0 |
-| kafka | 20 | 0.6 | 0 of 1 |
-| kestra | 20 | 1.7 | 0 of 2 |
-| kotest | 20 | 0.0 | 0 of 0 |
-| kotlinx-serialization | 20 | 0.0 | 0 of 0 |
-| ktlint | 20 | 21.9 | 0 of 0 |
-| micrometer | 20 | 29.9 | 0 of 10 |
-| micronaut-core | 20 | 0.2 | 0 of 0 |
-| mockito | 20 | 30.0 | 0 of 0 |
-| mockk | 20 | 0.0 | 0 of 1 |
-| moshi | 20 | 80.0 | 0 of 0 |
-| okio | 20 | 38.5 | 0 of 0 |
-| opentelemetry-java | 20 | 9.8 | 0 of 0 |
-| resilience4j | 20 | 50.0 | 0 of 1 |
-| rxjava | 20 | 7.3 | 0 of 0 |
-| shenyu | 17 | 0.0 | 0 of 0 |
-| spring-boot-webmvc-test | 20 | 35.3 | 0 of 0 |
-| spring-framework | 20 | 4.9 | 0 of 3 |
-| spring-petclinic | 17 | 0.5 | 0 of 0 |
-| spring-security | 20 | 40.7 | 0 of 0 |
-| spring-test | 20 | 4.9 | 0 of 0 |
-| All 34, pooled | 634 | 15.7 | 0 of 21 |
+| Default | 100.0% | 1 of 5,152 | 1x |
+| `-Pyoriwake.isolatedCapture` | 76.0% | 6 of 4,825 | 4.30x |
+| `-Pyoriwake.isolatedCaptureBudget=2x` | 87.6% | 2 of 4,065 | 1.08x |
+| `-Pyoriwake.mode=optimistic` | 22.1% | 55 of 3,844 | 1x |
 
-The median project skipped 7.2%. Real commits rarely break a test, so "0 missed" of 21 says little
-alone. Eight projects were not measured in this run, each with its reason:
-[per project](docs/reference.md#real-commits-per-project).
+- The default's and the budget's misses are order-dependent tests, which no setting protects; so
+  are 4 of isolated recording's 6, the other 2 in one suite whose failures vary from run to run.
+- Optimistic mode's misses are the cost it is chosen for; 37 are in glide, 21 of whose 31 edits
+  could not be replayed and are left out.
 
-On most projects, most changes still run the whole suite.
 [Per project](docs/reference.md#real-commits-per-project),
-[each setting](docs/reference.md#what-each-setting-buys-measured), and [what the sample cannot show](docs/benchmarks.md).
+[each setting](docs/reference.md#what-each-setting-buys-measured), and
+[the method and what the sample cannot show](docs/benchmarks.md).
 
 ## Why
 
@@ -111,6 +143,10 @@ It is meant for:
 - the edit-test loop, a developer's or an AI agent's, on a suite that takes more than a couple of
   minutes;
 - pull-request CI, with the full suite still running after merge, nightly or before a release.
+
+It is not a better version of Develocity Predictive Test Selection, a hosted service that learns
+from build history. It is local and free, and it would rather run everything than guess.
+[Prior art](docs/reference.md#prior-art).
 
 ## Features
 
@@ -131,61 +167,6 @@ It is meant for:
 - **Java, Kotlin and Android unit tests** on the JUnit Platform.
 - **[GitHub Action](https://github.com/zeuspizza/yoriwake-action)** that caches the map and picks
   the flags per event.
-
-## Quick start
-
-Apply the plugin next to `jacoco`, which it requires and scopes:
-
-```kotlin
-plugins {
-    java
-    jacoco
-    id("io.github.zeuspizza.yoriwake") version "0.9.0"
-}
-```
-
-Then:
-
-```bash
-./gradlew test                      # runs everything and records a coverage map
-./gradlew yoriwakeAuditTest         # what selection could do on this suite, before trusting it
-./gradlew test -Pyoriwake.select    # runs only the tests the change reaches
-```
-
-On Maven (from 0.4.0, on Maven Central), it is a build extension in the root POM, beside JaCoCo's
-`prepare-agent`. The selection flags are `-D` properties of the same names, the off switch is
-`-Dyoriwake.enabled=false`, and some Gradle settings do not exist there:
-[Maven](docs/reference.md#maven).
-
-```xml
-<plugin>
-  <groupId>io.github.zeuspizza</groupId>
-  <artifactId>yoriwake-maven-plugin</artifactId>
-  <version>0.9.0</version>
-  <extensions>true</extensions>
-</plugin>
-```
-
-```bash
-mvn verify                          # runs everything and records a coverage map
-mvn yoriwake:audit                  # what selection could do on this suite, before trusting it
-mvn verify -Dyoriwake.select        # runs only the tests the change reaches
-```
-
-Run the audit first. Most of its answers are refusals rather than low numbers: it is built to tell
-you not to bother when selection would not pay on your suite.
-
-A selecting run says what it decided:
-
-```
-[yoriwake] :test selecting against 6aa07c0 (merge base with the branch upstream): 1 changed classes, 0 paths coverage cannot see
-[yoriwake] of 593 tests discovered: reaches-change=47 not-known-to-pass=5 skipped=541
-```
-
-`.gradle/yoriwake/<task>-<hash>/decisions.tsv` (on Maven, under `.yoriwake/yoriwake/`) holds one
-row per test with its verdict and rule. `yoriwakeExplainTest` (`mvn test-compile yoriwake:explain`)
-tells you, for the change in front of you, what would run and which class forces a full run if one
-does.
 
 ## How it works
 
@@ -249,35 +230,6 @@ requests; it runs Gradle only. Elsewhere, cache `.gradle/yoriwake` (on Maven, `.
 fetch enough history to reach the diff base: [the CI recipe](docs/reference.md#ci). Measured entries
 for one test task were 0.07 to 2.76 MB:
 [how much cache it takes](docs/reference.md#how-much-cache-it-takes).
-
-## How well it works
-
-It is measured on open-source projects by generating edits that break tests and checking whether
-a selecting run misses the failures they cause. On most projects measured, most changes still ran
-the whole suite, either because a change reached nearly every test or because the plugin could not
-prove a narrower run safe. [The results, the method, and what that sample cannot
-show](docs/benchmarks.md).
-
-Each setting at 0.9.0 (`f924ecf`), on 483 generated edits that break tests in 40 open-source projects (each
-row on the edits it and the default both measured; shares count tests, not time):
-
-| Setting | Tests run (median share of the suite) | Failures missed | Recording time vs default |
-|---|--:|--:|--:|
-| Default | 100.0% | 1 of 5,152 | 1x |
-| `-Pyoriwake.isolatedCapture` | 76.0% | 6 of 4,825 | 4.30x |
-| `-Pyoriwake.isolatedCaptureBudget=2x` | 87.6% | 2 of 4,065 | 1.08x |
-| `-Pyoriwake.mode=optimistic` | 22.1% | 55 of 3,844 | 1x |
-
-Every miss of the default and the budget is an order-dependent test, which no setting protects; so
-are 4 of isolated recording's 6, the other 2 in one suite whose failures vary from run to run.
-Optimistic mode's 55 are the cost it is chosen for; 37 are in glide, 21 of whose 31 edits could
-not be replayed and are left out.
-[The full table](docs/reference.md#what-each-setting-buys-measured), with real commits and what
-each row leaves out.
-
-yoriwake is not a better version of Develocity Predictive Test Selection, a hosted service that
-learns from build history. It is local and free, and it would rather run everything than guess.
-[Prior art](docs/reference.md#prior-art).
 
 ## Documentation
 
