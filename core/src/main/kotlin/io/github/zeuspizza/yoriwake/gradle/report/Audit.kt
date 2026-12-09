@@ -44,6 +44,43 @@ internal object Audit {
     /** A class and how much of the suite reaches it. */
     data class Hub(val className: String, val tests: Int, val share: Double)
 
+    /** How many classes that widen selection most to list. */
+    const val WIDENING_TOP = 10
+
+    /**
+     * A class of the build whose first touch in a test JVM selects every test of that JVM from
+     * there on, whenever the class changes: the distinct recorded tests at or after its touch over
+     * every JVM, how many JVMs touched it, and in how many of them the touch came during discovery.
+     */
+    data class Widener(val className: String, val tests: Int, val jvms: Int, val discoveryJvms: Int)
+
+    /**
+     * Touches of every class at once, by one cause: what a change to any class selects in those
+     * JVMs, or to any test class when [testClassesOnly]. The cause is null when the map did not keep it.
+     */
+    data class Unobserved(val cause: String?, val tests: Int, val jvms: Int, val testClassesOnly: Boolean = false)
+
+    /** What widens selection on this map, or why it cannot be said. */
+    data class Widening(
+        /** Null when the list was computed; otherwise why it was not. */
+        val unavailable: Unavailable?,
+        /** The distinct recorded tests the windows are counted over. */
+        val tests: Int,
+        /** Widest first, at most [WIDENING_TOP]. */
+        val classes: List<Widener>,
+        /** Further classes that widen to as many tests as the last one listed. */
+        val tiedBeyond: Int,
+        val unobserved: List<Unobserved>,
+    ) {
+        enum class Unavailable(val token: String) {
+            /** The map holds no record of where its tests ran. */
+            NO_POSITIONS("no-positions"),
+
+            /** Every JVM ran one test class, which confines each window to that class. */
+            ALL_ISOLATED("all-isolated"),
+        }
+    }
+
     /**
      * Something that stops this task narrowing, and its remedy or null. Reported beside the
      * terminal state, never instead of it: clearing blockers does not imply payback.
@@ -349,6 +386,8 @@ internal object Audit {
         val blockers: List<Blocker> = emptyList(),
         /** See [Payback.RecordedTime]. Null when the map holds no usable duration. */
         val recordedTime: Payback.RecordedTime? = null,
+        /** What widens selection; null on a refusal. */
+        val widening: Widening? = null,
     )
 
     /**

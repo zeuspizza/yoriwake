@@ -135,7 +135,8 @@ Files in the map directory that are meant to be read:
   protection. An entry that is one of the [defaults](#the-defaults) carries `"default": true`.
   `parallelismUnconfirmed` says why the last run's test JVM recorded nothing, when it found its
   tests may run concurrently.
-- `audit.json`: written by `yoriwakeAudit<Task>`. The suite's shape and every blocker as tokens.
+- `audit.json`: written by `yoriwakeAudit<Task>`. The suite's shape and every blocker as tokens,
+  and [what widens selection](#what-widens-selection) as `widening`.
 - `observation.json`: written by an [observing run](#observing-before-you-select): what selection
   would have left out, and which of those failed.
 - `selection.tsv`: written by a selecting run that narrowed at a clean tree: the tests that ran, for
@@ -1534,6 +1535,35 @@ cannot reach, a `@Suite`'s own configuration parameters or Spock's and Kotest's 
 overlaps, and those tests are recorded as unknown and always run. A failure that shows only when
 tests run in parallel is outside what a map recorded one test at a time can see. TestNG off the
 Platform is still declined.
+
+### What widens selection
+
+`yoriwakeAudit<Task>` (`mvn yoriwake:audit`) lists the classes of your build that widen selection
+most. A change to a class selects every test its JVM ran at or after the class was first touched
+there, so a class touched early selects most of that JVM's tests on any change to it. Each line gives
+how many recorded tests ran at or after that touch, over every JVM, how many JVMs touched it, and
+whether the touch came during discovery, before the first test ran. Up to ten classes are listed,
+widest first; when more classes tie with the last, a line counts them. A class that owns tests is
+dated as selection dates it, by the first time something outside its own tests reached it.
+
+- **During discovery** means the test engine loaded the class while it read the test classes: a
+  class a test class names in a field, a method signature or an annotation. Moving that dependency
+  into the tests that use it, or out of a static initialiser, narrows every change to it.
+- **Later in the JVM**, a class touched by a shared fixture, a registry or a framework context every
+  test reaches widens the same way. The other remedy is to
+  [record each test class in its own JVM](#recording-each-test-class-in-its-own-jvm), which confines
+  every window to one class; a map recorded that way lists no class and says so.
+- **Every class at once:** where a JVM could not observe what its tests reached (a child process
+  started, native code outside the reviewed libraries, touches it could not write), every class
+  counts as touched from that point. Those tests are a line of their own with the cause, never
+  pinned on a class; a line for test classes only means the JVM could not say what reached its test
+  classes from outside their own tests. A map recorded in isolation still lists these. A map recorded before this section existed says the cause was not kept, and
+  marks no touch as during discovery, until its next recording.
+
+`audit.json` carries the same list as `widening`: `classes` (`class`, `tests`, `jvms`,
+`discoveryJvms`), `tiedBeyond`, `unobserved` (`cause`, `tests`, `jvms`, `testClassesOnly`), `tests`, and
+`unavailable`, which is `no-positions` for a map that does not record where its tests ran,
+`all-isolated` for one recorded in isolation, and null otherwise.
 
 ### Recording each test class in its own JVM
 

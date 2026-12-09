@@ -18,6 +18,11 @@ import io.github.zeuspizza.yoriwake.gradle.report.Audit.Result
 import io.github.zeuspizza.yoriwake.gradle.report.Audit.State
 import io.github.zeuspizza.yoriwake.gradle.report.Audit.TaskFacts
 import io.github.zeuspizza.yoriwake.gradle.report.Audit.Toll
+import io.github.zeuspizza.yoriwake.gradle.report.Audit.Unobserved
+import io.github.zeuspizza.yoriwake.gradle.report.Audit.WIDENING_TOP
+import io.github.zeuspizza.yoriwake.gradle.report.Audit.Widener
+import io.github.zeuspizza.yoriwake.gradle.report.Audit.Widening
+import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -180,7 +185,8 @@ internal fun Audit.audit(
         "${percent(distribution.medianShare)} of this suite " +
         "(mean ${percent(distribution.meanShare)}, p90 ${percent(distribution.p90Share)}, " +
         "max ${percent(distribution.maxShare)})."
-    val described = narrowingLines(distribution, counts) +
+    val widening = widening(mapDir)
+    val described = narrowingLines(distribution, counts) + wideningLines(widening) +
         Payback.recordedTimeLines(recordedTime, records.counts.testRecords) + blockerLines(blockers) +
         provenanceLines(provenance)
 
@@ -188,7 +194,7 @@ internal fun Audit.audit(
     if (toll == null) {
         return Result(
             State.NARROWING_ONLY, shape, described + unmeasuredToll(captureTask),
-            counts, distribution, provenance, blockers, recordedTime,
+            counts, distribution, provenance, blockers, recordedTime, widening,
         )
     }
 
@@ -259,14 +265,14 @@ internal fun Audit.audit(
     return if (predicted < 1.0) {
         Result(
             State.WORTH_IT, shape, described + arithmetic, counts, distribution, provenance,
-            blockers, recordedTime,
+            blockers, recordedTime, widening,
         )
     } else {
         Result(
             State.DO_NOT_ENABLE, shape,
             described + arithmetic +
                 "Selection would be SLOWER than running everything on this suite.",
-            counts, distribution, provenance, blockers, recordedTime,
+            counts, distribution, provenance, blockers, recordedTime, widening,
         )
     }
 }
@@ -796,4 +802,99 @@ internal fun Audit.taskPayback(
         savedNanos = (wallClock * (1.0 - distribution.meanShare)).toLong(),
         costNanos = cost.perTestTaskNanos,
     )
+}
+
+/**
+ * Which classes of the build open the widest shared-JVM windows: a change to a class selects every
+ * test its JVM ran at or after the class's first touch, so a class touched early (during discovery,
+ * by a static initialiser, by a registry every test reaches) selects most of that JVM. Read from
+ * the map alone, without the build, so a map copied elsewhere can be audited too.
+ *
+ * A class that owns tests is dated by its named touches, as selection dates it; touches of every
+ * class are reported by cause and never attributed to a class.
+ */
+internal fun Audit.widening(mapDir: File): Widening {
+    fun rows(name: String, fields: Int) = File(mapDir, name).takeIf(File::isFile)?.readLines().orEmpty()
+        .filter(String::isNotBlank).map(Tsv::split).filter { it.size >= fields }
+    // jvm -> (sequence, testId), in sequence order.
+    val byJvm = rows(AgentContract.POSITIONS_FILE, 3)
+        .mapNotNull { row -> row[1].toIntOrNull()?.let { Triple(row[0], it, row[2]) } }
+        .groupBy({ it.first }, { it.second to it.third })
+        .mapValues { (_, positions) -> positions.sortedBy { it.first } }
+    if (byJvm.isEmpty()) return Widening(Widening.Unavailable.NO_POSITIONS, 0, emptyList(), 0, emptyList())
+    val testIds = byJvm.values.flatMapTo(HashSet()) { positions -> positions.map { it.second } }
+    // Each window's distinct tests, counted from the end; summed across JVMs when no test ran in two.
+    val ranInOne = byJvm.values.sumOf { positions -> positions.mapTo(HashSet()) { it.second }.size } == testIds.size
+    val suffixDistinct = byJvm.mapValues { (_, positions) ->
+        val seen = HashSet<String>()
+        IntArray(positions.size + 1).also { counts ->
+            for (i in positions.indices.reversed()) {
+                seen += positions[i].second
+                counts[i] = seen.size
+            }
+        }
+    }
+    // The index of the first position at or after the sequence.
+    fun from(jvm: String, sequence: Int): Int {
+        val positions = byJvm.getValue(jvm)
+        var low = 0
+        var high = positions.size
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (positions[mid].first < sequence) low = mid + 1 else high = mid
+        }
+        return low
+    }
+    fun windowTests(touches: Map<String, Int>): Int {
+        val recorded = touches.filterKeys(byJvm::containsKey)
+        if (ranInOne) return recorded.entries.sumOf { (jvm, sequence) -> suffixDistinct.getValue(jvm)[from(jvm, sequence)] }
+        return recorded.flatMapTo(HashSet()) { (jvm, sequence) ->
+            byJvm.getValue(jvm).let { it.subList(from(jvm, sequence), it.size) }.map { it.second }
+        }.size
+    }
+
+    // class (outermost, as a change names it) -> jvm -> earliest touch.
+    fun earliest(name: String): Map<String, Map<String, Int>> {
+        val touches = HashMap<String, HashMap<String, Int>>()
+        rows(name, 3).forEach { row ->
+            val sequence = row[1].toIntOrNull() ?: return@forEach
+            touches.getOrPut(row[2].substringBefore('$')) { HashMap() }.merge(row[0], sequence, ::minOf)
+        }
+        return touches
+    }
+    val first = earliest(AgentContract.FIRST_TOUCH_FILE)
+    val named = earliest(AgentContract.NAMED_TOUCH_FILE)
+    val owners = testIds.flatMapTo(HashSet()) { id -> CoverageDecoder.ownersOf(id).map { it.substringBefore('$') } }
+    val discovered = rows(CoverageDecoder.DISCOVERY_TOUCH_FILE, 2).mapTo(HashSet()) { it[0] to it[1].substringBefore('$') }
+
+    val any = AgentContract.FIRST_TOUCH_ANY
+    // A test class is dated by the named touches, so their touches of every class widen its changes
+    // too; they are said apart only where they come before the first touches' own.
+    val causes = rows(CoverageDecoder.UNOBSERVED_CAUSE_FILE, 4).associate { (it[0] to it[1]) to it[3] }
+    val anyFirst = first[any].orEmpty().filterKeys(byJvm::containsKey)
+    val anyNamed = named[any].orEmpty().filter { (jvm, sequence) ->
+        jvm in byJvm && anyFirst[jvm].let { it == null || sequence < it }
+    }
+    fun unobserved(touches: Map<String, Int>, table: String, testClassesOnly: Boolean) = touches.entries
+        .groupBy({ causes[it.key to table] }, { it.key to it.value })
+        .map { (cause, jvms) -> Unobserved(cause, windowTests(jvms.toMap()), jvms.size, testClassesOnly) }
+    val unobserved = (unobserved(anyFirst, CoverageDecoder.UNOBSERVED_FIRST, false) +
+        unobserved(anyNamed, CoverageDecoder.UNOBSERVED_NAMED, true))
+        .sortedWith(compareByDescending<Unobserved> { it.tests }.thenBy { it.cause == null }.thenBy { it.cause })
+    // An isolated JVM ran one test class, so it widens no change to other classes' tests, but a touch
+    // of every class there still selects that class's tests on any change.
+    val modes = rows(AgentContract.JVM_MODE_FILE, 2).associate { it[0] to it[1] }
+    if (byJvm.keys.all { modes[it] == AgentContract.MODE_ISOLATED }) {
+        return Widening(Widening.Unavailable.ALL_ISOLATED, testIds.size, emptyList(), 0, unobserved)
+    }
+
+    val ranked = (first.keys - owners + owners.filter(named::containsKey)).filter { it != any }.mapNotNull { name ->
+        val touches = (if (name in owners) named else first).getValue(name).filterKeys(byJvm::containsKey)
+        if (touches.isEmpty()) return@mapNotNull null
+        Widener(name, windowTests(touches), touches.size, touches.keys.count { (it to name) in discovered })
+    }.filter { it.tests > 0 }.sortedWith(compareByDescending<Widener> { it.tests }.thenBy { it.className })
+    val listed = ranked.take(WIDENING_TOP)
+    val tiedBeyond = listed.lastOrNull()?.let { last -> ranked.drop(WIDENING_TOP).count { it.tests == last.tests } } ?: 0
+
+    return Widening(null, testIds.size, listed, tiedBeyond, unobserved)
 }

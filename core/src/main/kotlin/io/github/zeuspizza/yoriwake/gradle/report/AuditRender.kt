@@ -8,6 +8,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.Audit.Distribution
 import io.github.zeuspizza.yoriwake.gradle.report.Audit.PAYLOAD_VERSION
 import io.github.zeuspizza.yoriwake.gradle.report.Audit.Provenance
 import io.github.zeuspizza.yoriwake.gradle.report.Audit.Result
+import io.github.zeuspizza.yoriwake.gradle.report.Audit.Widening
 import java.io.File
 import java.util.Locale
 
@@ -55,6 +56,55 @@ internal fun narrowingLines(
         "Reachability, not savings: this counts tests, not seconds. A suite whose slowest tests " +
             "are the ones every change reaches will read as narrow here and save nothing."
     )
+}
+
+/** What widens selection, as prose: which classes, and how to read them. */
+internal fun wideningLines(w: Widening): List<String> = buildList {
+    when (w.unavailable) {
+        Widening.Unavailable.NO_POSITIONS -> {
+            add(
+                "What widens selection cannot be said: the map holds no record of which test JVM ran " +
+                    "each test, which it needs."
+            )
+            return@buildList
+        }
+        Widening.Unavailable.ALL_ISOLATED -> add(
+            "No class widens selection beyond its own tests' JVMs: every test JVM of this map ran " +
+                "one test class, which confines a window to that class."
+        )
+        null -> add(
+            "What widens selection: a change to a class also selects every test its JVM ran at or " +
+                "after the class's first touch there."
+        )
+    }
+    if (w.unavailable == null && w.classes.isEmpty()) {
+        add("    No class of this build was touched in a shared test JVM.")
+    } else if (w.unavailable == null) {
+        add("Classes whose first touch opens the widest windows (tests of ${w.tests}, JVMs):")
+        w.classes.forEach {
+            val discovery = when (it.discoveryJvms) {
+                0 -> ""
+                it.jvms -> "  during discovery"
+                else -> "  during discovery in ${it.discoveryJvms}"
+            }
+            add("    ${it.tests.toString().padStart(6)}  ${it.jvms.toString().padStart(3)}  ${it.className}$discovery")
+        }
+        if (w.tiedBeyond > 0) {
+            add("    ${w.tiedBeyond} more classes also open windows of ${w.classes.last().tests} tests.")
+        }
+        add(
+            "A class touched during discovery is loaded before the first test runs, usually by a " +
+                "static field, an annotation or a signature of a test class: moving that dependency " +
+                "into the tests that use it, or out of a static initialiser, narrows every change to it."
+        )
+    }
+    w.unobserved.forEach {
+        add(
+            "    ${it.tests} tests in ${it.jvms} JVM(s) are selected by a change to any " +
+                "${if (it.testClassesOnly) "test class" else "class"}: every class counts as touched there " +
+                (it.cause?.let { cause -> "from the point where $cause." } ?: "from some point, and the map did not keep why.")
+        )
+    }
 }
 
 /** The narrowing half only, worded so it cannot imply anything about the toll. */
@@ -143,6 +193,9 @@ internal fun Audit.write(mapDir: File, result: Result) {
         append("""  "recordedTime": """)
         append(result.recordedTime?.let { Payback.json(it) } ?: "null")
         append(",\n")
+        append("""  "widening": """)
+        append(result.widening?.let { json(it) } ?: "null")
+        append(",\n")
         append("""  "blockers": [""").append('\n')
         append(
             result.blockers.joinToString(",\n") { blocker ->
@@ -181,6 +234,29 @@ private fun json(d: Distribution) = buildString {
     append(
         d.hubs.joinToString(",\n") {
             """      { "class": ${Json.string(it.className)}, "tests": ${it.tests}, "share": ${it.share} }"""
+        }
+    )
+    append('\n').append("    ]\n").append("  }")
+}
+
+private fun json(w: Widening) = buildString {
+    append("{\n")
+    append("""    "unavailable": ${Json.string(w.unavailable?.token)},""").append('\n')
+    append("""    "tests": ${w.tests},""").append('\n')
+    append("""    "classes": [""").append('\n')
+    append(
+        w.classes.joinToString(",\n") {
+            """      { "class": ${Json.string(it.className)}, "tests": ${it.tests}, "jvms": ${it.jvms}, """ +
+                """"discoveryJvms": ${it.discoveryJvms} }"""
+        }
+    )
+    append('\n').append("    ],\n")
+    append("""    "tiedBeyond": ${w.tiedBeyond},""").append('\n')
+    append("""    "unobserved": [""").append('\n')
+    append(
+        w.unobserved.joinToString(",\n") {
+            """      { "cause": ${Json.string(it.cause)}, "tests": ${it.tests}, "jvms": ${it.jvms}, """ +
+                """"testClassesOnly": ${it.testClassesOnly} }"""
         }
     )
     append('\n').append("    ]\n").append("  }")

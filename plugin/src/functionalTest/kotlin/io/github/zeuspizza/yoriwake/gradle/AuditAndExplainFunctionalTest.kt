@@ -133,6 +133,64 @@ class AuditAndExplainFunctionalTest : FunctionalTestSupport() {
         assertContains(second, "Configuration cache entry reused")
     }
 
+    private val registry = "src/main/java/dev/sample/Registry.java" to """
+        package dev.sample;
+        public class Registry { public static int size() { return 1; } }
+    """.trimIndent()
+
+    // Named in a test class's field and method signatures: discovery reads them, which loads Registry.
+    private val registryTest = "src/test/java/dev/sample/RegistryTest.java" to """
+        package dev.sample;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertEquals;
+        class RegistryTest {
+            static Registry shared;
+            static Registry registry() { return shared; }
+            @Test void passes() { assertEquals(1, Registry.size()); }
+        }
+    """.trimIndent()
+
+    private val processTest = "src/test/java/dev/sample/ProcessTest.java" to """
+        package dev.sample;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertEquals;
+        class ProcessTest {
+            @Test void startsAChild() throws Exception {
+                String java = System.getProperty("java.home") + "/bin/java";
+                assertEquals(0, new ProcessBuilder(java, "-version").start().waitFor());
+            }
+        }
+    """.trimIndent()
+
+    @Test
+    fun `yoriwakeAudit names a class loaded at discovery and a child process, and nothing when recorded isolated`(
+        @TempDir dir: File,
+    ) {
+        build(dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest, registry, registryTest, processTest)
+        ignoreBuildOutputs(dir)
+        git(dir, "init")
+        git(dir, "add", ".")
+        git(dir, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-m", "sample")
+
+        runner(dir, "test", "-Pyoriwake.internal.loaded").build()
+        val shared = runner(dir, "yoriwakeAuditTest").build().output
+
+        assertContains(shared, "What widens selection")
+        assertTrue(
+            Regex("""\s3\s+1\s+dev\.sample\.Registry\s+during discovery""").containsMatchIn(shared),
+            "Registry was not listed with all three tests, during discovery",
+        )
+        assertContains(shared, "from the point where a child process was started")
+        val mapDir = File(dir, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory)
+        assertContains(File(mapDir, Audit.AUDIT_FILE).readText(), "\"cause\": \"a child process was started\"")
+
+        runner(dir, "test", "--rerun-tasks", "-Pyoriwake.internal.loaded", "-Pyoriwake.isolatedCapture").build()
+        val isolated = runner(dir, "yoriwakeAuditTest").build().output
+
+        assertContains(isolated, "every test JVM of this map ran one test class")
+        assertFalse("dev.sample.Registry  during discovery" in isolated, isolated)
+    }
+
     /**
      * The decision record: why each test ran, as a file rather than as console prose.
      *
