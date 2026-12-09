@@ -32,12 +32,19 @@ tells you why. It runs locally, inside your build: no service, no account.
 
 ## Quick start
 
-Record once with a full run, check with the audit whether selection pays on your suite, then
-select. Nothing is skipped without the select flag.
+Record once with a full run, check with the audit whether selection pays on your suite, watch
+what it would skip, then select. Nothing is skipped without the select flag.
+
+On GitHub Actions with Gradle, [yoriwake-action](https://github.com/zeuspizza/yoriwake-action) does
+this for you: it records on the default branch and selects on pull requests ([CI](#ci)).
 
 ### Gradle
 
-Apply the plugin next to `jacoco`, which it requires and scopes:
+Needs Gradle 8.14+, JDK 21+ for the build (11+ for tests), `git` on `PATH`, and `java`, an
+Android plugin or Kotlin Multiplatform with a JVM target
+([supported matrix](docs/reference.md#supported-matrix),
+[hosts](docs/reference.md#supported-hosts)). Apply the plugin next to `jacoco`, which
+it requires and scopes:
 
 ```kotlin
 plugins {
@@ -50,12 +57,15 @@ plugins {
 ```bash
 ./gradlew test                      # runs everything and records a coverage map
 ./gradlew yoriwakeAuditTest         # what selection could do on this suite, before trusting it
+./gradlew test -Pyoriwake.observe   # runs everything, reports what selection would have skipped
 ./gradlew test -Pyoriwake.select    # runs only the tests the change reaches
 ```
 
 ### Maven
 
-A build extension in the root POM, beside JaCoCo's `prepare-agent`:
+Needs Maven 3.9.0+, Surefire or Failsafe 3.0.0+ on the JUnit Platform, and `git` on `PATH`. Add
+the build extension to the root POM, beside JaCoCo's `prepare-agent` (`prepare-agent-integration`
+for Failsafe):
 
 ```xml
 <plugin>
@@ -69,6 +79,7 @@ A build extension in the root POM, beside JaCoCo's `prepare-agent`:
 ```bash
 mvn verify                          # runs everything and records a coverage map
 mvn yoriwake:audit                  # what selection could do on this suite, before trusting it
+mvn verify -Dyoriwake.observe       # runs everything, reports what selection would have skipped
 mvn verify -Dyoriwake.select        # runs only the tests the change reaches
 ```
 
@@ -78,7 +89,10 @@ and some Gradle settings do not exist there: [Maven](docs/reference.md#maven).
 ### Reading what it decided
 
 Most of the audit's answers are refusals rather than low numbers: it is built to tell you not to
-bother when selection would not pay on your suite. A selecting run prints what it decided:
+bother when selection would not pay on your suite. An observing run writes what selection would
+have skipped, and any failure it would have missed, to `observation.json` beside the map
+([observing before you select](docs/reference.md#observing-before-you-select)). A selecting run
+prints what it decided:
 
 ```
 [yoriwake] :test selecting against 6aa07c0 (merge base with the branch upstream): 1 changed classes, 0 paths coverage cannot see
@@ -89,6 +103,9 @@ bother when selection would not pay on your suite. A selecting run prints what i
 row per test with its verdict and rule. `yoriwakeExplainTest` (`mvn test-compile yoriwake:explain`)
 tells you, for the change in front of you, what would run and which class forces a full run if one
 does.
+
+The map is local state, not source: keep `.gradle/yoriwake/` out of git (most projects already
+ignore `.gradle/`); Maven's `.yoriwake/` carries its own `.gitignore`. In CI, cache it.
 
 ## Results
 
@@ -132,9 +149,9 @@ measured:
 
 ## Why
 
-Gradle reruns a test task whenever any of its inputs changed, and then it runs all of it. On a
-suite that takes minutes, most of those tests have nothing to do with the line you just edited.
-yoriwake adds test selection inside the task, decided from recorded per-test coverage rather than
+Gradle reruns a test task whenever any of its inputs changed, and Maven's Surefire runs on every
+build; either way, the whole suite runs. On a suite that takes minutes, most of those tests have
+nothing to do with the line you just edited. yoriwake adds test selection inside the test run, decided from recorded per-test coverage rather than
 from build history, so the answer is a rule you can check, not a prediction, unlike predictive test
 selection.
 
@@ -150,23 +167,17 @@ from build history. It is local and free, and it would rather run everything tha
 
 ## Features
 
-- **Opt-in.** Without `-Pyoriwake.select` nothing is ever skipped; runs only record.
+- **Opt-in.** Without the select flag nothing is ever skipped; runs only record.
 - **Refuses rather than guesses.** A change coverage cannot see, such as a build script or a
   resource, runs everything, and the run says which.
 - **New tests always run.** A test the map has never seen, or never saw pass, is never skipped.
-- **Explains every decision.** A console summary per run, and a file with one row per test giving
-  its verdict and the rule that decided it.
-- **Tells you up front whether it will help.** `yoriwakeAuditTest` reads the map, runs no tests,
-  and reports how much of the suite a change reaches and what blocks narrowing, each blocker with
-  its remedy or a plain "no remedy".
-- **Pin what must always run.** `@Tag("yoriwake-always-run")` or `yoriwake { alwaysRun.add(...) }`.
-- **Declare what coverage cannot see.** `@Tag("yoriwake-depends-on:<glob>")` selects a test, and
-  `dependsOn` runs a task in full, when such a path changes; `pathIgnore` lists paths no test reads.
 - **An old map costs speed, never safety.** Selection widens the diff back to the commit the map
   was recorded at.
-- **Java, Kotlin and Android unit tests** on the JUnit Platform.
-- **[GitHub Action](https://github.com/zeuspizza/yoriwake-action)** that caches the map and picks
-  the flags per event.
+- **Explains every decision.** A console summary per run, and one row per test with its verdict
+  and the rule that decided it.
+- **You can overrule it.** `@Tag("yoriwake-always-run")` pins a test;
+  `@Tag("yoriwake-depends-on:<glob>")` and `dependsOn` declare paths coverage cannot see;
+  `pathIgnore` lists paths no test reads.
 
 ## How it works
 
@@ -190,44 +201,37 @@ flowchart LR
 
 ## Limits
 
-yoriwake sees only what happens inside the test JVM. A test that depends on a change through
-something else, such as a database, another process or a file kept between test JVMs, can be
-skipped when it should have failed, so keep a full run after merge or nightly. Order-dependent
-tests need pinning.
+- **Only the test JVM is seen.** A test that depends on a change through a database, another
+  process or a file kept between test JVMs can be skipped when it should have failed: keep a full
+  run after merge or nightly. Order-dependent tests need pinning.
+- **It does not pay everywhere.** Recording costs extra time, configuration and JVM start do not
+  shrink, and short suites usually get slower. Weigh it on your build with
+  `./gradlew yoriwakeAuditTest -Pyoriwake.audit.measureToll` (`mvn yoriwake:audit
+  -Dyoriwake.audit.measureToll`) and the two timings
+  [`scripts/measure-toll.sh`](scripts/measure-toll.sh) takes.
+- **Shared setup narrows less.** A suite whose tests share setup in one JVM narrows less;
+  [recording each class in its own JVM](docs/reference.md#recording-each-test-class-in-its-own-jvm)
+  helps, at several times the recording cost.
+- **Parallel JUnit** inside one JVM is declined unless it opts in with
+  `-Pyoriwake.recordSequentially`: recording then runs its tests one at a time, selecting keeps its
+  parallel scheduling, and a failure that shows only in parallel is outside what the map sees
+  ([recording a parallel suite](docs/reference.md#recording-a-parallel-suite-one-test-at-a-time)).
+- **TestNG and JUnit 4.** Plain TestNG is recorded but always runs in full; TestNG in-JVM
+  parallelism is declined. Plain JUnit 4 narrows by whole class with `narrowPlainRunners`, or by
+  test through the vintage engine.
+- **Not supported:** Gradle Isolated Projects and Gradle below 8.14.
+- **Per operating system.** Linux, macOS and Windows are supported, a map is per OS, and
+  [on Windows](docs/reference.md#windows) paths over 260 characters need `core.longpaths`.
 
-It also does not pay everywhere. Recording costs extra time, Gradle configuration and JVM start do
-not shrink, and on short suites it is usually slower, not faster. To weigh the recording cost on
-your build, run `./gradlew yoriwakeAuditTest -Pyoriwake.audit.measureToll` (or
-`mvn yoriwake:audit -Dyoriwake.audit.measureToll`) with the two timings
-[`scripts/measure-toll.sh`](scripts/measure-toll.sh) takes.
-
-Not supported or declined: Gradle Isolated Projects, TestNG in-JVM parallelism, and Gradle below
-8.14. A JUnit suite that runs tests in parallel inside one JVM is declined unless it opts in with
-`-Pyoriwake.recordSequentially` (off by default): recording runs then run its tests one at a time,
-which takes longer, and selecting runs keep its parallel scheduling. A failure that shows only when
-tests run in parallel is outside what such a map sees;
-[recording a parallel suite](docs/reference.md#recording-a-parallel-suite-one-test-at-a-time). Linux, macOS and Windows are supported; [on Windows](docs/reference.md#windows), paths over
-260 characters need `core.longpaths`. A map is per operating system. Plain TestNG is recorded but always runs in full; plain JUnit 4
-narrows by whole class with `narrowPlainRunners`, or by test through the vintage engine. A suite whose tests share setup in one JVM narrows
-less; [recording each class in its own JVM](docs/reference.md#recording-each-test-class-in-its-own-jvm)
-helps, at several times the recording cost. Every case:
-[what is not supported](docs/reference.md#what-is-not-supported).
-
-## Requirements
-
-The Gradle versions, JDKs, operating systems and test engines each release is tested on are in the
-[supported matrix](docs/reference.md#supported-matrix). It also needs `git` on `PATH` and a project
-applying `java`, an Android plugin, or Kotlin Multiplatform with a JVM target
-([the shapes tested](docs/reference.md#supported-hosts)). On Maven: 3.9.0 or newer, Surefire or
-Failsafe 3.0.0 or newer on the JUnit Platform, and JaCoCo's `prepare-agent`
-(`prepare-agent-integration` for Failsafe).
+Every case: [what is not supported](docs/reference.md#what-is-not-supported).
 
 ## CI
 
 On GitHub Actions, use [yoriwake-action](https://github.com/zeuspizza/yoriwake-action): it caches
 the map, fetches the history selection needs, records on the default branch and selects on pull
-requests; it runs Gradle only. Elsewhere, cache `.gradle/yoriwake` (on Maven, `.yoriwake/`) and
-fetch enough history to reach the diff base: [the CI recipe](docs/reference.md#ci). Measured entries
+requests; it runs Gradle only. On Maven, or outside GitHub Actions, cache `.gradle/yoriwake` (on
+Maven, `.yoriwake/`) and fetch enough history to reach the diff base:
+[the CI recipe](docs/reference.md#ci). Measured entries
 for one test task were 0.07 to 2.76 MB:
 [how much cache it takes](docs/reference.md#how-much-cache-it-takes).
 
