@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/images/logo.svg" alt="yoriwake" width="160">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo.gif">
+    <img src="docs/images/logo.svg" alt="yoriwake" width="160">
+  </picture>
 </p>
 
 <h1 align="center">yoriwake</h1>
