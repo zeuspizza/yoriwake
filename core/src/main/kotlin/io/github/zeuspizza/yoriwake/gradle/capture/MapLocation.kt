@@ -2,6 +2,13 @@ package io.github.zeuspizza.yoriwake.gradle.capture
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import java.io.File
+import java.io.IOException
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
+import java.util.Locale
 
 /**
  * Where a test task's coverage map lives.
@@ -30,6 +37,36 @@ internal object MapLocation {
             .replace(Regex("""[^A-Za-z0-9._-]"""), "_")
             .ifEmpty { "root" }
         return "$readable-${fingerprint(taskPath)}"
+    }
+
+    /**
+     * The bytes of [mapDir] a CI cache keeps: all of it but its top-level raw records and selection
+     * file, which the cache leaves out. Null when the directory or anything in it cannot be read.
+     */
+    fun cachedSize(mapDir: File): Long? = runCatching {
+        if (!mapDir.isDirectory) return null
+        val raw = File(mapDir, AgentContract.RAW_DIR).toPath()
+        val selection = File(mapDir, AgentContract.SELECTION_FILE).toPath()
+        var total = 0L
+        Files.walkFileTree(mapDir.toPath(), object : SimpleFileVisitor<Path>() {
+            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes) =
+                if (dir == raw) FileVisitResult.SKIP_SUBTREE else FileVisitResult.CONTINUE
+
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                if (file != selection) total += attrs.size()
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult = throw exc
+        })
+        total
+    }.getOrNull()
+
+    /** [bytes] in the largest binary unit up to MiB that keeps it at one or more, one decimal. */
+    fun formatSize(bytes: Long): String = when {
+        bytes < 1024 -> "$bytes B"
+        bytes < 1024 * 1024 -> String.format(Locale.ROOT, "%.1f KiB", bytes / 1024.0)
+        else -> String.format(Locale.ROOT, "%.1f MiB", bytes / (1024.0 * 1024.0))
     }
 
     /** Short, stable, and only ever used to disambiguate — not for integrity. */

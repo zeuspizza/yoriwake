@@ -515,11 +515,13 @@ internal class DecodeRun(
                 logger.lifecycle(
                     "[yoriwake] $taskPath map updated: ${decoded.captured} records captured, " +
                         "${decoded.total} known" +
-                        if (decoded.unattributable > 0) {
+                        (if (decoded.unattributable > 0) {
                             ", ${decoded.unattributable} of them unattributable"
                         } else {
                             ""
-                        }
+                        }) +
+                        // After the digest, which the cache keeps too.
+                        MapLocation.cachedSize(mapDir)?.let { ", ${MapLocation.formatSize(it)} on disk" }.orEmpty()
                 )
                 // Warn when the map is mostly unusable, usually a framework like
                 // Robolectric running tests in its own classloader. Over the merged map.
