@@ -275,7 +275,11 @@ class CaptureFunctionalTest : FunctionalTestSupport() {
             AgentContract.MAP_SCHEMA_VERSION.toString(),
             File(mapDir, "schema-version").readText().trim(),
         )
-        assertContains(output, "map updated:")
+        assertTrue(
+            Regex("""map updated: \d+ records captured, \d+ known(, \d+ of them unattributable)?, [\d.]+ (B|KiB|MiB) on disk""")
+                .containsMatchIn(output),
+            "the map updated line does not end with the map's size: $output",
+        )
     }
 
     private val failingTest = "src/test/java/dev/sample/GammaTest.java" to """

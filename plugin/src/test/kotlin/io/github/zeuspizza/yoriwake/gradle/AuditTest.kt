@@ -12,6 +12,8 @@ import io.github.zeuspizza.yoriwake.gradle.report.blockers
 import io.github.zeuspizza.yoriwake.gradle.report.ownClassCoverage
 import io.github.zeuspizza.yoriwake.gradle.report.percent
 import io.github.zeuspizza.yoriwake.gradle.report.taskPayback
+import io.github.zeuspizza.yoriwake.gradle.report.widening
+import io.github.zeuspizza.yoriwake.gradle.report.wideningLines
 import io.github.zeuspizza.yoriwake.gradle.report.write
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import org.junit.jupiter.api.Test
@@ -1729,5 +1731,200 @@ class AuditTest {
 
         val json = File(dir, Audit.AUDIT_FILE).readText()
         assertTrue(json.contains("""com.acme.\"Odd"""), json)
+    }
+
+    private fun testId(owner: String, method: String = "t") = "[engine:junit-jupiter]/[class:$owner]/[method:$method()]"
+
+    /** Writes the map files the widening section reads, a space between each row's fields. */
+    private fun touchMap(dir: File, vararg files: Pair<String, List<String>>): File {
+        dir.mkdirs()
+        files.forEach { (name, rows) -> File(dir, name).writeText(rows.joinToString("") { "${it.replace(' ', '\t')}\n" }) }
+        return dir
+    }
+
+    @Test
+    fun `a class loaded at discovery tops the list with every test of its JVM, test classes dated by their named touches`(
+        @TempDir dir: File,
+    ) {
+        touchMap(
+            dir,
+            AgentContract.POSITIONS_FILE to (1..4).map { "j1 $it ${testId("com.acme.T$it")}" },
+            AgentContract.FIRST_TOUCH_FILE to listOf(
+                "j1 1 com.acme.Registry", "j1 1 com.acme.T1", "j1 1 com.acme.T4", "j1 3 com.acme.Late", "j1 3 com.acme.Late\$Inner",
+            ),
+            AgentContract.NAMED_TOUCH_FILE to listOf("j1 1 com.acme.T1", "j1 4 com.acme.T4"),
+            CoverageDecoder.DISCOVERY_TOUCH_FILE to listOf("j1 com.acme.Registry"),
+        )
+
+        val widening = Audit.widening(dir)
+
+        assertNull(widening.unavailable)
+        assertEquals(4, widening.tests)
+        assertEquals(
+            listOf(
+                Audit.Widener("com.acme.Registry", 4, 1, 1),
+                Audit.Widener("com.acme.T1", 4, 1, 0),
+                Audit.Widener("com.acme.Late", 2, 1, 0),
+                Audit.Widener("com.acme.T4", 1, 1, 0),
+            ),
+            widening.classes,
+        )
+        assertEquals(0, widening.tiedBeyond)
+    }
+
+    @Test
+    fun `more classes than the list holds keep the widest first and count the ones tied with the last`(@TempDir dir: File) {
+        touchMap(
+            dir,
+            AgentContract.POSITIONS_FILE to (1..20).map { "j1 $it ${testId("com.acme.T$it")}" },
+            AgentContract.FIRST_TOUCH_FILE to listOf("j1 1 com.acme.Registry") + (1..14).map { "j1 5 com.acme.C$it" },
+        )
+
+        val widening = Audit.widening(dir)
+
+        assertEquals(Audit.Widener("com.acme.Registry", 20, 1, 0), widening.classes.first())
+        assertEquals(Audit.WIDENING_TOP, widening.classes.size)
+        assertEquals(5, widening.tiedBeyond)
+    }
+
+    @Test
+    fun `a test that ran in two JVMs counts once across them`(@TempDir dir: File) {
+        val shared = testId("com.acme.Shared")
+        touchMap(
+            dir,
+            AgentContract.POSITIONS_FILE to listOf("j1 1 $shared", "j1 2 ${testId("com.acme.A")}", "j2 1 $shared", "j2 2 ${testId("com.acme.B")}"),
+            AgentContract.FIRST_TOUCH_FILE to listOf("j1 1 com.acme.Registry", "j2 1 com.acme.Registry"),
+        )
+
+        assertEquals(listOf(Audit.Widener("com.acme.Registry", 3, 2, 0)), Audit.widening(dir).classes)
+    }
+
+    @Test
+    fun `touches of every class are reported by their cause, never blamed on a class`(@TempDir dir: File) {
+        touchMap(
+            dir,
+            AgentContract.POSITIONS_FILE to listOf("j1 1 ${testId("com.acme.A")}", "j1 2 ${testId("com.acme.B")}", "j2 1 ${testId("com.acme.C")}"),
+            AgentContract.FIRST_TOUCH_FILE to listOf("j1 2 *", "j1 2 com.acme.Spawner", "j2 1 *"),
+        )
+        // Written apart: the cause holds spaces.
+        File(dir, CoverageDecoder.UNOBSERVED_CAUSE_FILE).writeText("j1\tfirst\t2\ta child process was started\n")
+
+        val widening = Audit.widening(dir)
+
+        assertEquals(listOf(Audit.Widener("com.acme.Spawner", 1, 1, 0)), widening.classes)
+        assertEquals(
+            listOf(Audit.Unobserved("a child process was started", 1, 1), Audit.Unobserved(null, 1, 1)),
+            widening.unobserved,
+        )
+    }
+
+    @Test
+    fun `a map recorded wholly isolated lists nothing and says why`(@TempDir dir: File) {
+        touchMap(
+            dir,
+            AgentContract.POSITIONS_FILE to listOf("j1 1 ${testId("com.acme.A")}", "j2 1 ${testId("com.acme.B")}"),
+            AgentContract.FIRST_TOUCH_FILE to listOf("j1 1 com.acme.Registry"),
+            AgentContract.JVM_MODE_FILE to listOf("j1 ${AgentContract.MODE_ISOLATED}", "j2 ${AgentContract.MODE_ISOLATED}"),
+        )
+
+        val widening = Audit.widening(dir)
+
+        assertEquals(Audit.Widening.Unavailable.ALL_ISOLATED, widening.unavailable)
+        assertEquals(emptyList(), widening.classes)
+    }
+
+    @Test
+    fun `a map with no positions says the section cannot be computed, not that nothing widens`(@TempDir dir: File) {
+        map(dir, record(testId("com.acme.A"), "com.acme.A"))
+
+        val result = audit(dir)
+
+        assertEquals(Audit.Widening.Unavailable.NO_POSITIONS, result.widening?.unavailable)
+        assertContains(result.text(), "What widens selection cannot be said")
+    }
+
+    @Test
+    fun `the audit prints the widening list and writes it to audit json`(@TempDir dir: File) {
+        map(dir, record(testId("com.acme.A"), "com.acme.A"), record(testId("com.acme.B"), "com.acme.B"))
+        touchMap(
+            dir,
+            AgentContract.POSITIONS_FILE to listOf("j1 1 ${testId("com.acme.A")}", "j1 2 ${testId("com.acme.B")}"),
+            AgentContract.FIRST_TOUCH_FILE to listOf("j1 1 com.acme.Registry"),
+            CoverageDecoder.DISCOVERY_TOUCH_FILE to listOf("j1 com.acme.Registry"),
+        )
+
+        val result = audit(dir)
+        Audit.write(dir, result)
+
+        assertContains(result.text(), "com.acme.Registry  during discovery")
+        val json = File(dir, Audit.AUDIT_FILE).readText()
+        assertContains(json, """{ "class": "com.acme.Registry", "tests": 2, "jvms": 1, "discoveryJvms": 1 }""")
+    }
+
+    @Test
+    fun `touches of every class that only date test classes are their own line, for test classes`(@TempDir dir: File) {
+        touchMap(
+            dir,
+            AgentContract.POSITIONS_FILE to listOf("j1 1 ${testId("com.acme.A")}", "j1 2 ${testId("com.acme.B")}"),
+            AgentContract.FIRST_TOUCH_FILE to listOf("j1 1 com.acme.Registry"),
+            AgentContract.NAMED_TOUCH_FILE to listOf("j1 0 *", "j1 2 com.acme.A"),
+        )
+
+        val widening = Audit.widening(dir)
+
+        assertEquals(listOf(Audit.Unobserved(null, 2, 1, testClassesOnly = true)), widening.unobserved)
+        assertFalse(widening.classes.any { it.className == "*" })
+        assertContains(wideningLines(widening).joinToString("\n"), "selected by a change to any test class")
+    }
+
+    @Test
+    fun `a wholly isolated map still reports a JVM where every class counts as touched`(@TempDir dir: File) {
+        touchMap(
+            dir,
+            AgentContract.POSITIONS_FILE to listOf("j1 1 ${testId("com.acme.A")}", "j2 1 ${testId("com.acme.B")}"),
+            AgentContract.FIRST_TOUCH_FILE to listOf("j1 1 *"),
+            AgentContract.JVM_MODE_FILE to listOf("j1 ${AgentContract.MODE_ISOLATED}", "j2 ${AgentContract.MODE_ISOLATED}"),
+        )
+
+        val widening = Audit.widening(dir)
+        val text = wideningLines(widening).joinToString("\n")
+
+        assertEquals(Audit.Widening.Unavailable.ALL_ISOLATED, widening.unavailable)
+        assertEquals(listOf(Audit.Unobserved(null, 1, 1)), widening.unobserved)
+        assertContains(text, "every test JVM of this map ran one test class")
+        assertContains(text, "1 tests in 1 JVM(s) are selected by a change to any class")
+    }
+
+    @Test
+    fun `windows in JVMs that share no test add up across them`(@TempDir dir: File) {
+        touchMap(
+            dir,
+            AgentContract.POSITIONS_FILE to listOf(
+                "j1 1 ${testId("com.acme.A")}", "j1 2 ${testId("com.acme.B")}",
+                "j2 1 ${testId("com.acme.C")}", "j2 2 ${testId("com.acme.D")}",
+            ),
+            AgentContract.FIRST_TOUCH_FILE to listOf("j1 1 com.acme.Registry", "j2 2 com.acme.Registry"),
+        )
+
+        assertEquals(listOf(Audit.Widener("com.acme.Registry", 3, 2, 0)), Audit.widening(dir).classes)
+    }
+
+    @Test
+    fun `the list says in how many JVMs a touch came during discovery, and how many classes tie with the last`() {
+        val text = wideningLines(
+            Audit.Widening(
+                null, 10,
+                listOf(Audit.Widener("com.acme.Some", 8, 3, 2), Audit.Widener("com.acme.All", 6, 2, 2)),
+                tiedBeyond = 4, unobserved = emptyList(),
+            ),
+        ).joinToString("\n")
+
+        assertContains(text, "com.acme.Some  during discovery in 2")
+        assertTrue(Regex("""com\.acme\.All  during discovery$""", RegexOption.MULTILINE).containsMatchIn(text), text)
+        assertContains(text, "4 more classes also open windows of 6 tests.")
+        assertContains(
+            wideningLines(Audit.Widening(null, 3, emptyList(), 0, emptyList())).joinToString("\n"),
+            "No class of this build was touched in a shared test JVM.",
+        )
     }
 }

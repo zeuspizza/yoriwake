@@ -120,6 +120,12 @@ class JsonTest {
         recordedTime = Payback.RecordedTime(
             nanos = 2_500_000_000, records = 10, withoutDuration = 1, workers = 2, duplicated = 1,
         ),
+        widening = Audit.Widening(
+            unavailable = null, tests = 10,
+            classes = listOf(Audit.Widener(name, 9, 2, 1), Audit.Widener("com.acme.Other", 4, 1, 0)),
+            tiedBeyond = 3,
+            unobserved = listOf(Audit.Unobserved("a child process was started", 2, 1), Audit.Unobserved(null, 1, 1, testClassesOnly = true)),
+        ),
     )
 
     @Test
@@ -136,7 +142,7 @@ class JsonTest {
             result().copy(
                 state = Audit.State.NO_CONCLUSION, distribution = null, blockers = emptyList(),
                 recordedTime = Payback.RecordedTime(0, 0, 0, null),
-                provenance = Audit.Provenance(null, null),
+                provenance = Audit.Provenance(null, null), widening = null,
             ),
         )
 
@@ -190,8 +196,9 @@ class JsonTest {
         Audit.write(dir, result(name = hostile, text = hostile).copy(provenance = Audit.Provenance(hostile, 1)))
 
         val values = strings(File(dir, Audit.AUDIT_FILE).readText())
-        // the line, the hub, the blocker's token and the capture commit; the headline embeds it.
-        assertEquals(4, values.count { it == hostile }, values.toString())
+        // the line, the hub, the widest class, the blocker's token and the capture commit; the
+        // headline embeds it.
+        assertEquals(5, values.count { it == hostile }, values.toString())
         assertEquals(1, values.count { it == "NARROWING ONLY: $hostile" }, values.toString())
     }
 }

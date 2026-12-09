@@ -1439,6 +1439,112 @@ class CoverageDecoderTest {
         assertTrue(listOf("2", AgentContract.RESOURCE_READ, AgentContract.FIRST_TOUCH_ANY) in resourceRows(mapDir))
     }
 
+    private fun tsvRows(dir: File, name: String): List<List<String>> =
+        File(dir, name).readLines().filter(String::isNotBlank).map { Tsv.split(it).toList() }
+
+    @Test
+    fun `why every class counts as touched outlives the raw touches it was read from`(@TempDir dir: File) {
+        records(dir, "1", a, b)
+        touches(dir, "1", "2\t${AgentContract.TOUCH_ALL}\ta child process was started", AgentContract.TOUCHES_COMPLETE)
+        CoverageDecoder.decode(dir, listOf("com.acme"), datesTheMap = true)
+        val jvm = tsvRows(dir, AgentContract.POSITIONS_FILE).first()[0]
+        val causes = tsvRows(dir, CoverageDecoder.UNOBSERVED_CAUSE_FILE)
+        assertEquals(
+            listOf(jvm, CoverageDecoder.UNOBSERVED_FIRST, "2", "a child process was started"),
+            causes.single { it[1] == CoverageDecoder.UNOBSERVED_FIRST },
+        )
+
+        // A later run recaptures B alone, from records of its own: A's JVM stays, and so does its cause.
+        CoverageDecoder.recordsDir(dir).deleteRecursively()
+        records(dir, "1", b)
+        touches(dir, "1", AgentContract.TOUCHES_COMPLETE)
+        CoverageDecoder.decode(dir, listOf("com.acme"), selecting = true, wholeTask = false, datesTheMap = false)
+
+        assertEquals(causes, tsvRows(dir, CoverageDecoder.UNOBSERVED_CAUSE_FILE).filter { it[0] == jvm })
+    }
+
+    @Test
+    fun `touches with no end marker are kept as the cause of touching every class`(@TempDir dir: File) {
+        records(dir, "1", a)
+        touches(dir, "1", "1\t${AgentContract.TOUCH_LOADED}\tcom.acme.Point")
+
+        CoverageDecoder.decode(dir, listOf("com.acme"))
+
+        val row = tsvRows(dir, CoverageDecoder.UNOBSERVED_CAUSE_FILE).single { it[1] == CoverageDecoder.UNOBSERVED_FIRST }
+        assertEquals("0", row[2])
+        assertContains(row[3], "not all written")
+    }
+
+    @Test
+    fun `a class loaded during discovery is marked, and a test class only when project code ran there`(
+        @TempDir dir: File,
+    ) {
+        records(dir, "1", a, b)
+        touches(
+            dir, "1",
+            "1\t${AgentContract.TOUCH_LOADED}\tcom.acme.Registry",
+            "1\t${AgentContract.TOUCH_LOADED}\tA",
+            "1\t${AgentContract.TOUCH_PLAN_STARTED}\t",
+            "2\t${AgentContract.TOUCH_LOADED}\tcom.acme.Later",
+            AgentContract.TOUCHES_COMPLETE,
+        )
+
+        CoverageDecoder.decode(dir, emptyList())
+
+        assertEquals(listOf("com.acme.Registry"), tsvRows(dir, CoverageDecoder.DISCOVERY_TOUCH_FILE).map { it[1] })
+        assertTrue(tsvRows(dir, CoverageDecoder.UNOBSERVED_CAUSE_FILE).none { it[1] == CoverageDecoder.UNOBSERVED_FIRST })
+    }
+
+    @Test
+    fun `project code that ran during discovery marks the test classes discovery touched, never every class`(
+        @TempDir dir: File,
+    ) {
+        records(dir, "1", a, b)
+        touches(
+            dir, "1",
+            "1\t${AgentContract.TOUCH_LOADED}\tA",
+            "1\t${AgentContract.TOUCH_ALL}\ta child process was started",
+            "2\t${AgentContract.TOUCH_PLAN_STARTED}\t",
+            AgentContract.TOUCHES_COMPLETE,
+        )
+
+        CoverageDecoder.decode(dir, emptyList())
+
+        assertEquals(listOf("A"), tsvRows(dir, CoverageDecoder.DISCOVERY_TOUCH_FILE).map { it[1] })
+    }
+
+    @Test
+    fun `the earliest touch of every class gives the cause, whatever order the touches were written in`(
+        @TempDir dir: File,
+    ) {
+        records(dir, "1", a, b)
+        touches(
+            dir, "1",
+            "3\t${AgentContract.TOUCH_ALL}\tthe later cause",
+            "2\t${AgentContract.TOUCH_ALL}\tthe earlier cause",
+            AgentContract.TOUCHES_COMPLETE,
+        )
+
+        CoverageDecoder.decode(dir, listOf("com.acme"))
+
+        val row = tsvRows(dir, CoverageDecoder.UNOBSERVED_CAUSE_FILE).single { it[1] == CoverageDecoder.UNOBSERVED_FIRST }
+        assertEquals(listOf("2", "the earlier cause"), row.drop(2))
+    }
+
+    @Test
+    fun `a test on an engine that may not own its classes is kept as the cause for test classes only`(
+        @TempDir dir: File,
+    ) {
+        records(dir, "1", a)
+        touches(dir, "1", "1\t${AgentContract.TOUCH_PLAN_STARTED}\t", AgentContract.TOUCHES_COMPLETE)
+
+        CoverageDecoder.decode(dir, listOf("com.acme"))
+
+        val rows = tsvRows(dir, CoverageDecoder.UNOBSERVED_CAUSE_FILE)
+        assertEquals(listOf(CoverageDecoder.UNOBSERVED_NAMED), rows.map { it[1] })
+        assertContains(rows.single()[3], "engine")
+    }
+
     @Test
     fun `a JVM that did not say it recorded its reads has no recorded row`(@TempDir dir: File) {
         val root = File(dir, "root").apply { mkdirs() }
@@ -1574,7 +1680,7 @@ class CoverageDecoderTest {
         val positions = File(dir, AgentContract.POSITIONS_FILE).readLines().map(Tsv::split)
         assertEquals(listOf("[class:A]/[method:a()]"), positions.map { it[2] })
         for (name in listOf(AgentContract.FIRST_TOUCH_FILE, AgentContract.NAMED_TOUCH_FILE, AgentContract.JVM_MODE_FILE)) {
-            val rows = File(dir, name).readLines().filter(String::isNotBlank).map(Tsv::split)
+            val rows = File(dir, name).readLines().filter(String::isNotBlank).map { Tsv.split(it).toList() }
             assertFalse(rows.any { it[0] == firstJvm }, "$name kept a row of a JVM whose records are gone")
         }
     }

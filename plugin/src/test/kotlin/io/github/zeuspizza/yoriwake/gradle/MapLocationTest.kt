@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class MapLocationTest {
@@ -75,5 +76,32 @@ class MapLocationTest {
         val map = MapLocation.forTask(dir, ":test")
 
         assertEquals(AgentContract.MAP_ROOT_DIR, map.parentFile.name)
+    }
+
+    private fun file(dir: File, path: String, bytes: Int) =
+        File(dir, path).apply { parentFile.mkdirs(); writeBytes(ByteArray(bytes)) }
+
+    @Test
+    fun `the size a cache keeps leaves out the top-level raw records and selection file`(@TempDir dir: File) {
+        file(dir, AgentContract.COVERAGE_FILE, 1000)
+        file(dir, "${AgentContract.RAW_DIR}/w1/x", 5000)
+        file(dir, AgentContract.SELECTION_FILE, 200)
+        // Deeper down, a directory of that name is map content.
+        file(dir, "loaded/${AgentContract.RAW_DIR}/y", 300)
+
+        assertEquals(1300L, MapLocation.cachedSize(dir))
+    }
+
+    @Test
+    fun `an empty map is zero bytes, and a missing one has no size`(@TempDir dir: File) {
+        assertEquals(0L, MapLocation.cachedSize(dir))
+        assertNull(MapLocation.cachedSize(File(dir, "absent")))
+    }
+
+    @Test
+    fun `a size is printed in the largest unit that keeps it at one or more`() {
+        assertEquals("1023 B", MapLocation.formatSize(1023))
+        assertEquals("1.5 KiB", MapLocation.formatSize(1536))
+        assertEquals("5.0 MiB", MapLocation.formatSize(5L * 1024 * 1024))
     }
 }

@@ -368,9 +368,10 @@ internal object CoverageDecoder {
         }
         val retained = existingLines(mapDir).filterNot(superseded).filter { !datesTheMap || keptByDatingRun(it) }
         val merged = (retained + captured).distinct()
-        val merged6 = mergeOrder(mapDir, recaptured, decoded, datesTheMap)
-        val (positions, firstTouches, namedTouches, modes, resourceTouches) = merged6
-        val (jarTouches, missTouches, debugTouches, metadataFirstTouches, metadataNamedTouches) = merged6.drop(5)
+        val ordered = mergeOrder(mapDir, recaptured, decoded, datesTheMap)
+        val (positions, firstTouches, namedTouches, modes, resourceTouches) = ordered
+        val (jarTouches, missTouches, debugTouches, metadataFirstTouches, metadataNamedTouches) = ordered.drop(5)
+        val (discoveryTouches, unobservedCauses) = ordered.drop(10)
 
         // Read before any write: its stamp names the records this capture merges with.
         val recordedJacoco = readJacocoVersion(mapDir)
@@ -385,6 +386,8 @@ internal object CoverageDecoder {
         writeAtomically(File(mapDir, METADATA_FIRST_TOUCH_FILE), metadataFirstTouches.joinToString("") { "$it\n" })
         writeAtomically(File(mapDir, METADATA_NAMED_TOUCH_FILE), metadataNamedTouches.joinToString("") { "$it\n" })
         writeAtomically(File(mapDir, JVM_MODE_FILE), modes.joinToString("") { "$it\n" })
+        writeAtomically(File(mapDir, DISCOVERY_TOUCH_FILE), discoveryTouches.joinToString("") { "$it\n" })
+        writeAtomically(File(mapDir, UNOBSERVED_CAUSE_FILE), unobservedCauses.joinToString("") { "$it\n" })
         writeAtomically(File(mapDir, RESOURCE_TOUCH_FILE), resourceTouches.joinToString("") { "$it\n" })
         writeAtomically(File(mapDir, JAR_TOUCH_FILE), jarTouches.joinToString("") { "$it\n" })
         writeAtomically(File(mapDir, MISS_TOUCH_FILE), missTouches.joinToString("") { "$it\n" })
@@ -756,6 +759,27 @@ internal object CoverageDecoder {
      */
     const val JVM_SECONDS_FILE = "jvm-seconds.tsv"
 
+    /**
+     * `jvm \t class`: the [FIRST_TOUCH_FILE] classes that JVM first touched during discovery,
+     * before its test plan started; a class of its tests only when project code ran during
+     * discovery, as only then does discovery date it. Plugin-private: the audit reads it to say what
+     * widens selection.
+     */
+    const val DISCOVERY_TOUCH_FILE = "discovery-touch.tsv"
+
+    /**
+     * `jvm \t table \t sequence \t cause`: why that JVM's [FIRST_TOUCH_FILE] ([UNOBSERVED_FIRST]) or
+     * [NAMED_TOUCH_FILE] ([UNOBSERVED_NAMED]) has a [FIRST_TOUCH_ANY] row, as of its earliest.
+     * Plugin-private: the audit reads it, and the raw touches it comes from are cleared by the next run.
+     */
+    const val UNOBSERVED_CAUSE_FILE = "unobserved-cause.tsv"
+
+    /** An [UNOBSERVED_CAUSE_FILE] table: the first touches, which date every class but a test class. */
+    const val UNOBSERVED_FIRST = "first"
+
+    /** An [UNOBSERVED_CAUSE_FILE] table: the named touches, which date a test class. */
+    const val UNOBSERVED_NAMED = "named"
+
     private fun writeJvmSeconds(mapDir: File, decoded: List<Pair<String, File>>, retainedJvms: Set<String>) {
         val file = File(mapDir, JVM_SECONDS_FILE)
         val retained = file.takeIf(File::isFile)?.readLines().orEmpty()
@@ -997,6 +1021,10 @@ internal object CoverageDecoder {
         val metadataFirstTouches: List<String> = emptyList(),
         /** `jvm \t sequence \t class` rows; see [METADATA_NAMED_TOUCH_FILE]. */
         val metadataNamedTouches: List<String> = emptyList(),
+        /** `jvm \t class` rows; see [DISCOVERY_TOUCH_FILE]. */
+        val discoveryTouches: List<String> = emptyList(),
+        /** At most one `jvm \t table \t sequence \t cause` row per table; see [UNOBSERVED_CAUSE_FILE]. */
+        val unobservedCauses: List<String> = emptyList(),
     )
 
     /**
@@ -1013,7 +1041,7 @@ internal object CoverageDecoder {
         if (testId.startsWith("[engine:")) testId.substring("[engine:".length).substringBefore(']') else null
 
     /** The binary names of the test classes that own a record: none for startup coverage. */
-    private fun ownersOf(testId: String): List<String> {
+    internal fun ownersOf(testId: String): List<String> {
         if (testId == UNATTRIBUTED_RECORD_ID) return emptyList()
         // A class-scoped record names every class whose scope it was written under.
         return testId.removePrefix(CLASS_SCOPED_RECORD_PREFIX).split('|')
@@ -1110,18 +1138,31 @@ internal object CoverageDecoder {
         }
         val debug = HashMap<String, Int>()
         val debugTouch = { name: String, sequence: Int -> debug.merge(name, sequence, ::minOf); Unit }
+        // Why every class counts as touched, per table, as of the earliest such touch.
+        val unobserved = HashMap<String, Pair<Int, String>>()
+        val unobservedAt = { table: String, sequence: Int, cause: String ->
+            if (unobserved[table].let { it == null || sequence < it.first }) unobserved[table] = sequence to cause
+        }
+        val bothUnobservedAt = { sequence: Int, cause: String ->
+            unobservedAt(UNOBSERVED_FIRST, sequence, cause)
+            unobservedAt(UNOBSERVED_NAMED, sequence, cause)
+        }
         val discovery = readTouches(
             worker, inScope, touch, touchNamedAndJars, resourceSink(rootDir, resource), jars, debugTouch, metadataRead,
+            unobservedAt,
         )
         // Project code that ran during discovery (a class orderer, a filter, a listener) was handed
         // every test class without a lookup by name, and may have kept what it read for later tests.
-        if (discovery != null && firstRanProjectCode < discovery.planStartedAt) {
+        val projectCodeInDiscovery = discovery != null && firstRanProjectCode < discovery.planStartedAt
+        if (discovery != null && projectCodeInDiscovery) {
             discovery.touched.forEach { touchNamed(it, 0) }
         }
+        if (unknownEngine) unobservedAt(UNOBSERVED_NAMED, 0, "a test ran on an engine not known to build its tests from their own class alone")
         if (unknownEngine) touchNamed(FIRST_TOUCH_ANY, 0)
         // A JVM's later test plan: what its earlier plans loaded and read is not in these touches, so
         // it is taken as having seen every class and file from its start.
         if (PLAN_SUFFIX.containsMatchIn(worker.name)) {
+            bothUnobservedAt(0, "a later test plan in the same JVM, whose earlier plans' touches were not kept")
             touch(FIRST_TOUCH_ANY, 0)
             touchNamed(FIRST_TOUCH_ANY, 0)
             resource(RESOURCE_READ, FIRST_TOUCH_ANY, 0)
@@ -1145,6 +1186,20 @@ internal object CoverageDecoder {
         return WorkerRecords(
             lines, positions, rows(first), rows(named), Tsv.join(jvm, mode), unreadUnowned, resourceRows,
             rows(reached), rows(missed), rows(debug), metadataRows(first, firstOther), metadataRows(named, namedOther),
+            discovery?.touched.orEmpty()
+                .filter { name ->
+                    name != FIRST_TOUCH_ANY &&
+                        (projectCodeInDiscovery || testClasses.none { it != null && ownedBy(name, it) })
+                }
+                .sorted().map { Tsv.join(jvm, it) },
+            listOfNotNull(
+                first[FIRST_TOUCH_ANY]?.let { sequence ->
+                    unobserved[UNOBSERVED_FIRST]?.let { Tsv.join(jvm, UNOBSERVED_FIRST, sequence.toString(), it.second) }
+                },
+                named[FIRST_TOUCH_ANY]?.let { sequence ->
+                    unobserved[UNOBSERVED_NAMED]?.let { Tsv.join(jvm, UNOBSERVED_NAMED, sequence.toString(), it.second) }
+                },
+            ),
         )
     }
 
@@ -1169,6 +1224,8 @@ internal object CoverageDecoder {
         debug: (String, Int) -> Unit,
         /** Where a reviewed reader's reads of class files go: first touches no other touch dates. */
         metadataRead: MetadataSink,
+        /** Why every class counts as touched from a sequence on, by table: [FIRST_TOUCH_ANY]'s cause. */
+        unobserved: (String, Int, String) -> Unit,
     ): Discovery? {
         // Discovery loads and inspects every test class; what it did stays out of the named touches.
         var planStarted = false
@@ -1192,8 +1249,13 @@ internal object CoverageDecoder {
         val debugged = { name: String, sequence: Int -> debug(name, if (planStarted) sequence else 0) }
         val file = File(worker, TOUCHES_FILE)
         val lines = runCatching { if (file.isFile) file.readLines() else null }.getOrNull()
+        val all = { sequence: Int, cause: String ->
+            unobserved(UNOBSERVED_FIRST, sequence, cause)
+            unobserved(UNOBSERVED_NAMED, sequence, cause)
+            both(FIRST_TOUCH_ANY, sequence)
+        }
         if (lines == null || lines.lastOrNull { it.isNotBlank() } != TOUCHES_COMPLETE) {
-            both(FIRST_TOUCH_ANY, 0)
+            all(0, "the JVM's touches were not all written, as when it exited before its tests ended")
             return null
         }
         for (line in lines) {
@@ -1201,10 +1263,13 @@ internal object CoverageDecoder {
             val parts = Tsv.split(line)
             val sequence = parts.getOrNull(0)?.toIntOrNull()
             if (parts.size != 3 || sequence == null) {
-                both(FIRST_TOUCH_ANY, 0)
+                all(0, "a line of the JVM's touches could not be read")
                 return null
             }
             val named = { name: String -> if (inScope(name)) { touch(name, sequence); if (planStarted) touchNamed(name, sequence) } }
+            if (parts[1] == TOUCH_LOOKUP && parts[2] == FIRST_TOUCH_ANY) {
+                unobserved(UNOBSERVED_NAMED, if (planStarted) sequence else 0, "a class was looked up by a name that was not recorded")
+            }
             when (parts[1]) {
                 TOUCH_PLAN_STARTED -> if (!planStarted) { planStarted = true; planStartedAt = sequence }
                 TOUCH_LOADED -> if (inScope(parts[2])) touch(parts[2], sequence)
@@ -1237,7 +1302,7 @@ internal object CoverageDecoder {
                     jars.opened(parts[2], sequence)
                     val entries = runCatching { archiveEntries(parts[2]) }.getOrNull()
                     if (entries == null) {
-                        both(FIRST_TOUCH_ANY, sequence)
+                        all(sequence, "a jar read whole could not be listed: ${parts[2]}")
                     } else {
                         entries.flatMap(::namesForPath).forEach { name ->
                             named(name)
@@ -1245,10 +1310,11 @@ internal object CoverageDecoder {
                         }
                     }
                 }
-                TOUCH_ALL -> both(FIRST_TOUCH_ANY, sequence)
-                else -> both(FIRST_TOUCH_ANY, sequence)
+                TOUCH_ALL -> all(sequence, parts[2])
+                else -> all(sequence, "a touch of a kind this plugin does not know: ${parts[1]}")
             }
         }
+        if (!planStarted) unobserved(UNOBSERVED_NAMED, 0, "the start of the test plan was not recorded")
         if (!planStarted) touchNamed(FIRST_TOUCH_ANY, 0)
         return if (planStarted) Discovery(planStartedAt, discovered) else null
     }
@@ -1429,6 +1495,8 @@ internal object CoverageDecoder {
             (retained(DEBUG_TOUCH_FILE) + decoded.flatMap(WorkerRecords::debugTouches)).distinct().sorted(),
             (retained(METADATA_FIRST_TOUCH_FILE) + decoded.flatMap(WorkerRecords::metadataFirstTouches)).distinct().sorted(),
             (retained(METADATA_NAMED_TOUCH_FILE) + decoded.flatMap(WorkerRecords::metadataNamedTouches)).distinct().sorted(),
+            (retained(DISCOVERY_TOUCH_FILE) + decoded.flatMap(WorkerRecords::discoveryTouches)).distinct().sorted(),
+            (retained(UNOBSERVED_CAUSE_FILE) + decoded.flatMap(WorkerRecords::unobservedCauses)).distinct().sorted(),
         )
     }
 

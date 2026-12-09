@@ -40,6 +40,19 @@
     "isSuiteDuration": false,
     "instrumented": true
   },
+  "widening": {
+    "unavailable": null,
+    "tests": 10,
+    "classes": [
+      { "class": "com.acme.Hub", "tests": 9, "jvms": 2, "discoveryJvms": 1 },
+      { "class": "com.acme.Other", "tests": 4, "jvms": 1, "discoveryJvms": 0 }
+    ],
+    "tiedBeyond": 3,
+    "unobserved": [
+      { "cause": "a child process was started", "tests": 2, "jvms": 1, "testClassesOnly": false },
+      { "cause": null, "tests": 1, "jvms": 1, "testClassesOnly": true }
+    ]
+  },
   "blockers": [
     { "token": "not-on-junit-platform", "detail": "the task runs TestNG", "remedy": "Move to the JUnit Platform." },
     { "token": "com.acme.Hub", "detail": "a detail", "remedy": null }
