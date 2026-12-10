@@ -391,6 +391,11 @@ public abstract class YoriwakePlugin : Plugin<Project> {
             TrialWiring.registerRoot(root, seen, buildDirs)
         }
 
+        /** Registers `yoriwakeReplay` on [root]; the init script calls it, since every replayed build applies the plugin through it. */
+        public fun registerReplay(root: Project) {
+            io.github.zeuspizza.yoriwake.gradle.tasks.ReplayTask.register(root, root.cacheDir())
+        }
+
         /** Registers a `yoriwakeTrial` on [root] that fails with [reason]. */
         public fun declineTrial(root: Project, reason: String) {
             TrialWiring.registerDeclined(root, reason)

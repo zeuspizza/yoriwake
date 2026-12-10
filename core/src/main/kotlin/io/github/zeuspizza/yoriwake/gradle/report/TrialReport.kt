@@ -23,6 +23,9 @@ internal object TrialReport {
     /** Beside the map: the test class files the task's doctor found in this trial run. */
     const val CLASSES_FILE = "trial-classes"
 
+    /** Beside the map: each test the task's last trial run reported, `result \t class \t name` per line. */
+    const val TESTS_FILE = "trial-tests"
+
     enum class State(val token: String) {
         RECORDED("recorded"),
         DECLINED("declined"),

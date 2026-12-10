@@ -1,0 +1,77 @@
+package io.github.zeuspizza.yoriwake.mcp.replay;
+
+import io.github.zeuspizza.yoriwake.mcp.Entry;
+import java.io.File;
+import java.io.IOException;
+import java.io.PrintStream;
+
+/**
+ * `replay`: what selection would have done on the repository's own last commits, each judged
+ * against a full run of the suite at that commit. Started by the Gradle plugin's `yoriwakeReplay`,
+ * which passes the build's directory, its init scripts and the plugin version.
+ */
+public final class ReplayEntry implements Entry {
+
+    @Override
+    public String name() {
+        return "replay";
+    }
+
+    @Override
+    public String summary() {
+        return "Replays the repository's last commits: what selection would have run, and what it would have missed.";
+    }
+
+    @Override
+    public int run(String[] args, PrintStream out, PrintStream err) {
+        Runner.Options options = new Runner.Options();
+        try {
+            for (int i = 0; i < args.length; i++) {
+                switch (args[i]) {
+                    case "--project": options.project = new File(value(args, ++i)); break;
+                    case "--output": options.output = new File(value(args, ++i)); break;
+                    case "--commits": options.commits = number(value(args, ++i)); break;
+                    case "--all": options.all = true; break;
+                    case "--resume": options.resume = true; break;
+                    case "--keep": options.keep = true; break;
+                    case "--yes": options.yes = true; break;
+                    case "--init-script": options.initScripts.add(value(args, ++i)); break;
+                    case "--plugin-version": options.pluginVersion = value(args, ++i); break;
+                    default: throw new IllegalArgumentException("unknown argument " + args[i]);
+                }
+            }
+            if (options.project == null || options.output == null) {
+                throw new IllegalArgumentException("--project and --output are required");
+            }
+        } catch (IllegalArgumentException e) {
+            err.println("[yoriwake] replay: " + e.getMessage());
+            err.println("Usage: replay --project <dir> --output <dir> [--commits N | --all] [--resume] [--keep] [--yes]"
+                    + " [--init-script <file>]... [--plugin-version <version>]");
+            return 2;
+        }
+        try {
+            return new Runner(options, out).run();
+        } catch (Runner.Stop e) {
+            err.println("[yoriwake] replay: " + e.getMessage());
+            return e.exit;
+        } catch (IOException e) {
+            err.println("[yoriwake] replay: could not go on: " + e.getMessage());
+            return 1;
+        }
+    }
+
+    private static String value(String[] args, int at) {
+        if (at >= args.length) {
+            throw new IllegalArgumentException(args[at - 1] + " needs a value");
+        }
+        return args[at];
+    }
+
+    private static int number(String text) {
+        try {
+            return Integer.parseInt(text);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("--commits takes a whole number, not " + text);
+        }
+    }
+}

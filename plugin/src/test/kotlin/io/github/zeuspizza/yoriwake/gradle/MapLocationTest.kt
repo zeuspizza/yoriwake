@@ -32,6 +32,13 @@ class MapLocationTest {
     }
 
     @Test
+    fun `a task's directory name is the one the replay entry computes on its own`() {
+        // The entry jar carries no plugin class, so it repeats this naming; its own test pins the same values.
+        assertEquals("app-test-1b5d0cae", MapLocation.sanitize(":app:test"))
+        assertEquals("test-7f007aca", MapLocation.sanitize(":test"))
+    }
+
+    @Test
     fun `task paths differing only in case do not collide`() {
         // Case-insensitive filesystems would otherwise land both in the same directory.
         assertTrue(MapLocation.sanitize(":App:test") != MapLocation.sanitize(":app:test"))

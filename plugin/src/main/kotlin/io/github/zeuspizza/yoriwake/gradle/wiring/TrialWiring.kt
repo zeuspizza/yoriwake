@@ -47,7 +47,13 @@ internal object TrialWiring {
             test.doNotTrackState("a trial's evidence must be this run's, so its test tasks always run")
             test.finalizedBy(doctor, report)
             val runFile = File(MapLocation.forTask(project.cacheDir(), test.path), TrialReport.RUN_FILE)
-            test.doFirst(YORIWAKE_ACTION) { runFile.delete() }
+            // Each test's own result, which a filtered run leaves nowhere else: the map keeps a failure it
+            // saw before. A replay reads it to tell whether a re-run passed.
+            val testsFile = File(runFile.parentFile, TrialReport.TESTS_FILE)
+            test.doFirst(YORIWAKE_ACTION) {
+                runFile.delete()
+                testsFile.delete()
+            }
             test.addTestListener(object : TestListener {
                 override fun beforeSuite(suite: TestDescriptor) {}
                 override fun afterSuite(suite: TestDescriptor, result: TestResult) {
@@ -58,7 +64,13 @@ internal object TrialWiring {
                     }
                 }
                 override fun beforeTest(testDescriptor: TestDescriptor) {}
-                override fun afterTest(testDescriptor: TestDescriptor, result: TestResult) {}
+                override fun afterTest(testDescriptor: TestDescriptor, result: TestResult) {
+                    val className = testDescriptor.className ?: return
+                    runCatching {
+                        testsFile.parentFile.mkdirs()
+                        testsFile.appendText("${result.resultType}\t$className\t${testDescriptor.name.replace('\t', ' ').replace('\n', ' ')}\n")
+                    }
+                }
             })
         }
         val testPath = if (project.path == ":") ":$testName" else "${project.path}:$testName"

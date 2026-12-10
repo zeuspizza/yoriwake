@@ -83,6 +83,8 @@ val yoriwake = io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin.Companion
 fun trialEntry(name: String) = yoriwake.javaClass.methods.firstOrNull { it.name == name }
 
 gradle.rootProject {
+    // The replay forks builds of other commits that apply the plugin through this same script.
+    if (!isolatedProjects) trialEntry("registerReplay")?.invoke(yoriwake, this)
     val isTrial = trialEntry("isTrial")
     if (isTrial == null) {
         if (providers.gradleProperty("yoriwake.trial").isPresent) {

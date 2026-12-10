@@ -324,6 +324,9 @@ QUERY_INPUTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/
 QUERY_SCAN = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/QueryScan.kt"
 MCP_BUILD_QUERY = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/BuildQuery.java"
 MCP_SELECT_TESTS = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/SelectTestsTool.java"
+REPLAY_CLASSIFY = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/replay/Classify.java"
+REPLAY_STEP = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/replay/Step.java"
+REPLAY_REPORT = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/replay/Report.java"
 # The user docs whose names, flags, tokens and printed lines the reference suite checks against the
 # code.
 REFERENCE_DOC = "docs/reference.md"
@@ -6975,6 +6978,32 @@ MUTATIONS = [
      "        if (value.isEmpty() || value.startsWith(\"-\") || value.indexOf('\\n') >= 0",
      "        if (value.isEmpty() || value.indexOf('\\n') >= 0",
      mcp_unit_suite, "aValueThatCouldBeASwitchNeverStartsTheBuild"),
+    # The replay: a failure is a miss only when the commit caused it, nothing it cannot settle reads
+    # as caught, no task a guest's own selection shapes is judged, and no stale map judges a commit.
+    ("the replay judges a task the plugin declined", REPLAY_STEP,
+     "        if (\"declined\".equals(trialTask.get(\"state\"))) {\n",
+     "        if (false) {\n",
+     mcp_unit_suite, "aTaskThePluginDeclinedIsNeverJudgedEvenWithAPrediction"),
+    ("the replay ignores the re-runs before the commit", REPLAY_CLASSIFY,
+     "        long failedBefore = atBase.stream().filter(o -> o == Outcome.FAILED).count();\n",
+     "        long failedBefore = 0;\n",
+     mcp_unit_suite, "failingTwiceOfThreeBeforeTheCommitIsPreExisting"),
+    ("the replay reads an identity-hash failure as settled", REPLAY_CLASSIFY,
+     "        if (IDENTITY_HASH.matcher(id).find()) {\n",
+     "        if (false) {\n",
+     mcp_unit_suite, "anIdWithAnIdentityHashIsUndeterminedWhateverTheReRunsSay"),
+    ("the replay judges from a map an earlier step should have dated", REPLAY_STEP,
+     "            if (!leftMapCurrent.test(step)) {\n",
+     "            if (false) {\n",
+     mcp_unit_suite, "aMapOlderThanAStepThatShouldHaveDatedItIsNotDated"),
+    ("the replay's report drops what a share is not", REPLAY_REPORT,
+     '        md.append("\\n").append(ONE_REPOSITORY).append("\\n\\n").append(NOT_A_SPEED).append("\\n");\n',
+     '        md.append("\\n");\n',
+     mcp_unit_suite, "noPercentOutsideTheShareTableAndTheConditionsSayWhatAShareIsNot"),
+    ("the replay files an order-dependent failure as already broken", REPLAY_CLASSIFY,
+     "        return atCommit.contains(Outcome.FAILED) ? Kind.INDUCED : Kind.ORDER_DEPENDENT;\n",
+     "        return atCommit.contains(Outcome.FAILED) ? Kind.INDUCED : Kind.PRE_EXISTING;\n",
+     mcp_unit_suite, "passingAloneOnBothSidesIsOrderDependentNotClean"),
     # The doctor: it reads the build before any test runs, never touches the map, and offers a
     # setting that runs fewer tests only among the opt-ins, with what it can skip.
     ("the doctor stops reading in-JVM parallelism", DOCTOR_TASK,

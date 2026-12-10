@@ -3,7 +3,7 @@ package io.github.zeuspizza.yoriwake.mcp;
 import java.io.PrintStream;
 
 /** One command the jar runs, chosen by its name as the first argument. */
-interface Entry {
+public interface Entry {
 
     /** The first argument that selects this entry. */
     String name();

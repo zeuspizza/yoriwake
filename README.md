@@ -39,6 +39,9 @@ select flag.
 To try it on a Gradle build before editing it, one downloaded init script records every test
 task once and says per task whether it worked, leaving your tree as it was:
 [Try it without editing your build](docs/reference.md#try-it-without-editing-your-build).
+The same script replays your last commits, each against a full run of its suite, and names any
+test a commit broke that selection would have skipped:
+[Replay your own history](docs/reference.md#replay-your-own-history).
 
 On GitHub Actions with Gradle, [yoriwake-action](https://github.com/zeuspizza/yoriwake-action) does
 this for you: it records on the default branch and selects on pull requests ([CI](#ci)).
