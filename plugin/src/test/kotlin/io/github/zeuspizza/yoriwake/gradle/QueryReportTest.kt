@@ -219,4 +219,31 @@ class QueryReportTest {
 
         assertEquals(listOf("a.RealTest"), QueryScan.testClasses(listOf(out)))
     }
+
+    @Test
+    fun `variants are named by their flags in one order, and a flag no query decides is refused`() {
+        val parsed = QueryReport.Variant.parse("default, narrowLineOnlyChanges+narrowDependencies,optimistic,narrowDependencies+narrowLineOnlyChanges")
+
+        assertEquals(listOf("default", "narrowDependencies+narrowLineOnlyChanges", "optimistic"), parsed.map { it.name })
+        assertTrue(parsed[1].narrowDependencies && parsed[1].narrowLineOnlyChanges && !parsed[1].optimistic)
+        val refused = runCatching { QueryReport.Variant.parse("default,isolatedCapture") }.exceptionOrNull()
+        assertContains(refused?.message.orEmpty(), "isolatedCapture is not a setting a query decides")
+    }
+
+    @Test
+    fun `a variant that runs everything carries no list, and every answer names its variants`() {
+        val answer = QueryReport.Answer(
+            task = ":test", pluginVersion = "1", runCommand = "x", fullRun = true, reason = "why",
+            variants = linkedMapOf(
+                "default" to QueryReport.VariantAnswer.everything("map-unusable", "why"),
+                "optimistic" to QueryReport.VariantAnswer(false, null, null, known = 3, tests = listOf("[engine:e]/[class:a.T]/[method:m()]")),
+            ),
+        )
+
+        val json = answer.toJson()
+
+        assertContains(json, "\"default\": { \"fullRun\": true, \"fullRunKind\": \"map-unusable\", \"reason\": \"why\", \"known\": 0 }")
+        assertContains(json, "\"optimistic\": { \"fullRun\": false, \"fullRunKind\": null, \"reason\": null, \"known\": 3, \"selected\": 1, \"tests\": [\"[engine:e]/[class:a.T]/[method:m()]\"]")
+        assertFalse("\"variants\"" in QueryReport.Answer(task = ":test", pluginVersion = "1", runCommand = "x", fullRun = true).toJson())
+    }
 }

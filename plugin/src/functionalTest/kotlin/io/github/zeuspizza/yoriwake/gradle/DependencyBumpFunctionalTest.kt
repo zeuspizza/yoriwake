@@ -158,6 +158,19 @@ class DependencyBumpFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a query's narrowDependencies variant decides what the flag decides, beside the default's full run`(@TempDir dir: File) {
+        captured(dir)
+        bump(dir, catalog(json = "1.1"))
+
+        val withVariants = queryAnswer(dir, "-Pyoriwake.base=HEAD", "--variants=default,narrowDependencies")
+        val flagged = queryAnswer(dir, "-Pyoriwake.base=HEAD", "-Pyoriwake.narrowDependencies")
+
+        assertContains(withVariants.substringAfter("\"default\": {").substringBefore("\n"), "\"fullRun\": true")
+        assertEquals(setOf("dev.sample.JsonTest"), listedClasses(flagged), flagged)
+        assertEquals(listedClasses(flagged), listedClasses(withVariants, "narrowDependencies"), withVariants)
+    }
+
+    @Test
     fun `a catalog bump under a map that records the test task's inputs runs the tests that reached the moved jar, flag or not`(@TempDir dir: File) {
         captured(dir, keepRecord = true)
         bump(dir, catalog(json = "1.1"))

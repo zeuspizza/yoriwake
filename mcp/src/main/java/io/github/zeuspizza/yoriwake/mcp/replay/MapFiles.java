@@ -58,6 +58,14 @@ final class MapFiles {
         }
     }
 
+    /** Deletes the capture commit of every map under {@code mapRoot}, so the next recording run records anew. */
+    static void dropCaptureCommits(File mapRoot) {
+        File[] maps = mapRoot.listFiles(File::isDirectory);
+        for (File map : maps == null ? new File[0] : maps) {
+            new File(map, CAPTURE_COMMIT_FILE).delete();
+        }
+    }
+
     /** Every test id the map records as failed or aborted, in file order. */
     static Set<String> failures(File mapDir) throws IOException {
         Set<String> failed = new LinkedHashSet<>();

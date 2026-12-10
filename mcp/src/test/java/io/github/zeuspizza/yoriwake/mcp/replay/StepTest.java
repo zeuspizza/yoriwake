@@ -69,6 +69,13 @@ class StepTest {
     }
 
     @Test
+    void aVariantListsItsTestsByIdAlone() {
+        Map<String, Object> variant = Map.of("fullRun", false, "tests", List.of(ALPHA));
+        assertTrue(Step.selected(variant, ALPHA));
+        assertFalse(Step.selected(variant, ALPHA.replace("adds", "subtracts")));
+    }
+
+    @Test
     void aClassOnlyTheRunCanAddCountsAsRun() {
         Map<String, Object> answer = Map.of("fullRun", false, "tests", List.of(),
                 "alsoRuns", Map.of("notInMapClasses", List.of(), "changedTestClasses", List.of("com.acme.AlphaTest")));

@@ -1964,6 +1964,44 @@ installed. A worktree holds only what git tracks: a file your build reads but gi
 (`local.properties`, a secret) is missing there, which the replay names when the first commit does
 not build. Gradle only: there is no Maven replay yet.
 
+### Every setting on your history
+
+```sh
+./gradlew -I yoriwake.init.gradle.kts yoriwakeReplay --commits 10 --per-setting
+```
+
+`--per-setting` decides each replayed commit under every opt-in setting too, against the same full
+runs and the same classified failures, and writes one table, `settings.md` beside the report and
+`settings` in `replay.json`: per setting, the failures the commits caused that it would not have
+run, of those it could have missed ("k of m"; with none caused, "not measurable on this history"),
+the possible misses, the median tests run per commit and share of the suite (forced commits as the
+whole suite), the cost of its own recording against the default's, and the commits it could not
+judge. `--settings a,b` measures only those; the rest are listed "not requested".
+
+- **Settings read when selecting** (optimistic mode, `narrowDependencies`, `narrowLineOnlyChanges`,
+  `narrowPlainRunners`) are decided from each commit's map, a decision only: they cost no test run.
+- **Settings that change what is recorded** (`isolatedCapture`, `isolatedCaptureBudget`, at 2x
+  unless `--settings isolatedCaptureBudget=<n>x` names values) record once, at the first commit,
+  each a full run of its own; `-Pyoriwake.isolatedCaptureForks` is passed on to them. Each later
+  commit is decided from that one map over every change since, so the row runs more than real use
+  would and its misses are a lower bound; the default rules decided from the default's map of the
+  first commit stand beside it for comparison.
+- A setting that cannot change this build's selection is listed with why: `narrowPlainRunners`
+  without a plain JUnit 4 task, the isolated recordings when the build records isolated already, a
+  setting the build already turns on in `gradle.properties` or its `yoriwake {}` block (the
+  default row is then that setting; a `-P` flag given to `yoriwakeReplay` reaches no replayed build
+  and counts for nothing). `recordSequentially` is no row. A setting that selected as the default on every commit says so.
+- **Combined rows:** the selection-time settings that missed none of the failures at risk, decided
+  together (row A), and with them the recording-time setting that missed none and ran the fewest
+  tests (row B). Neither is inferred from its members. Optimistic mode is never combined.
+
+Cost: the same full runs as without `--per-setting`, one recording per recording-time setting, and
+one more query per commit for each map recorded once (the default's and each setting's). The
+estimate before the first commit counts the recordings. More commits give more failures at risk.
+
+A setting with no missed failure on these commits has not been shown safe: it missed none of the
+failures they caused. A resume with other `--settings` is refused.
+
 To collect the same evidence going forward on every build instead, see
 [Observing before you select](#observing-before-you-select).
 
@@ -2908,7 +2946,8 @@ opens no connection.
 Options, each repeatable where it names a list: `--file` (a path, relative to the build's root, to
 the repository, or absolute), `--class` (a class; its source file in any project of the build),
 `--patch` (a unified diff file; both sides of each file it touches), `--test-task`, `--output-dir`,
-`--limit`, or `--request`, a file holding them, which is how the MCP server passes them. On Maven:
+`--limit`, `--variants` (Gradle only; see `variants` below), or `--request`, a file holding them,
+which is how the MCP server passes them. On Maven:
 `-Dyoriwake.query.files`, `classes` (comma-separated), `patch`, `outputDir`, `limit`, or `request`. What they name only joins the pending change, every edit since the map's capture: the run
 executes the whole working tree, so an answer for one file alone would name fewer tests than it
 runs. A class no project's sources hold is listed in `inputs.unresolved`. Ask after editing where
@@ -2930,9 +2969,11 @@ constant, an inline function or an annotation can make the run wider than the an
 | `alsoRuns` | What the run decides only when its tests start, which no list can name: `notInMapClasses` (test output classes no map id names: new test classes, and helpers), `changedTestClasses` (known test classes whose source changed, which may hold a new test), `alwaysRunPatterns`, `tags` (the pin and declared-dependency tags found on the test runtime classpath), `tagScanIncomplete` |
 | `complete`, `incompleteReasons` | Whether the run runs only the listed tests, and if not, why |
 | `runCommand` | The command that executes the selecting run of this task |
+| `variants` | Only with `--variants`: each setting asked for, by name, decided from the same map and change set as the build's own settings with that setting's flags on, as a run with those flags decides it. A name is `default` or flags joined by `+` (`optimistic`, `narrowDependencies`, `narrowLineOnlyChanges`, `narrowPlainRunners`), such as `--variants=default,optimistic,narrowDependencies+narrowLineOnlyChanges`. Each holds `fullRun`, `fullRunKind`, `reason`, `known`, and when not a full run `selected`, `tests` (ids only) and `alsoRuns` (`notInMapClasses`, `changedTestClasses`) |
 
 `complete: false` is the normal state of a real build, since helper classes land in
-`notInMapClasses`. It means the list is not the whole run, and `complete: true` is no licence to run
+`notInMapClasses`. A task off the JUnit Platform (plain JUnit 4 without `narrowPlainRunners`,
+TestNG) answers that every test runs, as its selecting run does. `complete: false` means the list is not the whole run, and `complete: true` is no licence to run
 the list some other way either: **execute with `runCommand`**, never by turning `tests` into
 `--tests` patterns, which miss the tests only the run can name. The answer covers what the build
 settles at configuration; a task action that switches on parallelism later is seen only by the run.

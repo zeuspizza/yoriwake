@@ -39,6 +39,95 @@ internal object QueryReport {
         val tagScanIncomplete: String? = null,
     )
 
+    /**
+     * A setting the query decides besides the build's own: the build's settings with these flags on.
+     * Named by its flags in [FLAGS] order, joined by `+`, or [DEFAULT] for none.
+     */
+    class Variant(
+        val name: String,
+        val optimistic: Boolean,
+        val narrowDependencies: Boolean,
+        val narrowLineOnlyChanges: Boolean,
+        val narrowPlainRunners: Boolean,
+    ) {
+        companion object {
+            const val DEFAULT = "default"
+
+            /** Every flag a variant may set, in the order a variant's name lists them. */
+            val FLAGS = listOf(
+                io.github.zeuspizza.yoriwake.gradle.SettingsCatalog.OPTIMISTIC,
+                "narrowDependencies", "narrowLineOnlyChanges", "narrowPlainRunners",
+            )
+
+            /** `default,optimistic,narrowDependencies+narrowLineOnlyChanges`; refuses a flag it does not know. */
+            fun parse(text: String): List<Variant> =
+                text.split(',').map(String::trim).filter(String::isNotEmpty).map { one ->
+                    val flags = if (one == DEFAULT) emptySet() else one.split('+').map(String::trim).toSet()
+                    flags.firstOrNull { it !in FLAGS }?.let {
+                        throw IllegalArgumentException("$it is not a setting a query decides; these are: ${FLAGS.joinToString()}")
+                    }
+                    Variant(
+                        FLAGS.filter(flags::contains).joinToString("+").ifEmpty { DEFAULT },
+                        FLAGS[0] in flags, FLAGS[1] in flags, FLAGS[2] in flags, FLAGS[3] in flags,
+                    )
+                }.distinctBy { it.name }
+        }
+    }
+
+    /** A variant's decision: what [Answer] says of which tests run, without what only it carries. */
+    class VariantAnswer(
+        val fullRun: Boolean,
+        val fullRunKind: String?,
+        val reason: String?,
+        val known: Int = 0,
+        val tests: List<String> = emptyList(),
+        val notInMapClasses: List<String> = emptyList(),
+        val changedTestClasses: List<String> = emptyList(),
+    ) {
+        fun toJson(): String = buildString {
+            append("{ \"fullRun\": $fullRun, \"fullRunKind\": ${Json.string(fullRunKind)}, \"reason\": ${Json.string(reason)}, ")
+            append("\"known\": $known")
+            // As in the answer itself: a full run has no list at all.
+            if (!fullRun) {
+                append(", \"selected\": ${tests.size}, \"tests\": ${Json.strings(tests)}, ")
+                append("\"alsoRuns\": { \"notInMapClasses\": ${Json.strings(notInMapClasses)}, ")
+                append("\"changedTestClasses\": ${Json.strings(changedTestClasses)} }")
+            }
+            append(" }")
+        }
+
+        companion object {
+            /** Every test runs: [known] of them when the map was read, so a count of tests run counts them all. */
+            fun everything(fullRunKind: String?, reason: String, known: Int = 0) = VariantAnswer(true, fullRunKind, reason, known)
+
+            /**
+             * As [decided] reads [answer], from the test classes [testClasses] the task's outputs hold.
+             * With [wholeClasses] the tests listed are every one of [mapIds] in a class it keeps, as plain
+             * JUnit 4 runs a class it keeps whole.
+             */
+            fun of(
+                answer: io.github.zeuspizza.yoriwake.agent.select.QueryAnswer,
+                scoped: io.github.zeuspizza.yoriwake.gradle.change.ScopedChange,
+                testClasses: Collection<String>,
+                wholeClasses: Boolean = false,
+                mapIds: Collection<String> = emptyList(),
+            ): VariantAnswer {
+                if (answer.fullRun) return VariantAnswer(true, answer.fullRunKind, answer.reason, answer.known)
+                val changed = scoped.change.classPrefixes
+                // As the answer itself names them: a known test class whose source changed.
+                val changedKnown = answer.knownClasses.filter { known -> changed.any { known == it || known.startsWith("$it$") } }
+                return VariantAnswer(
+                    fullRun = false, fullRunKind = null, reason = null, known = answer.known,
+                    tests = if (!wholeClasses) answer.tests.map { it.id } else answer.tests.map { it.className }.toSet().let { kept ->
+                        mapIds.filter { io.github.zeuspizza.yoriwake.agent.select.QueryAnswer.classOf(it) in kept }
+                    },
+                    notInMapClasses = (testClasses - answer.knownClasses).sorted(),
+                    changedTestClasses = changedKnown,
+                )
+            }
+        }
+    }
+
     /** One task's answer. */
     class Answer(
         val task: String,
@@ -62,6 +151,8 @@ internal object QueryReport {
         /** Reasons the list is open that no other field states (a whole-class runner, class rounding). */
         val openBecause: List<String> = emptyList(),
         val limit: Int? = null,
+        /** Each `--variants` setting's decision by its name; null when none was asked for. */
+        val variants: Map<String, VariantAnswer>? = null,
     ) {
         val truncated get() = !fullRun && limit != null && tests.size > limit
 
@@ -123,6 +214,11 @@ internal object QueryReport {
             append("\"changedTestClasses\": ${Json.strings(alsoRuns.changedTestClasses)}, ")
             append("\"alwaysRunPatterns\": ${Json.strings(alsoRuns.alwaysRunPatterns)}, ")
             append("\"tags\": ${Json.strings(alsoRuns.tags)}, \"tagScanIncomplete\": ${Json.string(alsoRuns.tagScanIncomplete)} },\n")
+            variants?.let { decided ->
+                append("  \"variants\": {")
+                append(decided.entries.joinToString(",") { (name, variant) -> "\n    ${Json.string(name)}: ${variant.toJson()}" })
+                append(if (decided.isEmpty()) "},\n" else "\n  },\n")
+            }
             val reasons = incompleteReasons
             field("complete", reasons.isEmpty().toString())
             append("  \"incompleteReasons\": ${Json.strings(reasons)}\n")
@@ -177,7 +273,7 @@ internal object QueryReport {
             base = common.base, mapCommit = common.mapCommit, mode = common.mode,
             fullRun = answer.fullRun, fullRunKind = answer.fullRunKind, refusalKind = answer.refusalKind, reason = answer.reason,
             inputs = common.inputs, changedClasses = changed.size, unmappablePathsSample = scoped.change.unmappablePaths.sorted(),
-            known = answer.known,
+            known = answer.known, variants = common.variants,
         )
         if (answer.fullRun) return head
         val tags = io.github.zeuspizza.yoriwake.gradle.bytecode.QueryScan.tags(classpath + testOutputs, isAgent)
@@ -201,6 +297,7 @@ internal object QueryReport {
                 "selection is rounded up to whole classes when the tests run".takeIf { classGranularity },
             ),
             limit = limit,
+            variants = common.variants,
         )
     }
 

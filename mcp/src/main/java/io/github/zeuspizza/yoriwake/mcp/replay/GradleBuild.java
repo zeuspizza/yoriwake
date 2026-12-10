@@ -24,14 +24,20 @@ import java.util.Map;
  */
 final class GradleBuild {
 
-    /** What one build did: its exit code and the last lines it printed. */
+    /** What one build did: its exit code, the last lines it printed and how long it took. */
     static final class Result {
         final int exit;
         final List<String> lines;
+        final long millis;
 
         Result(int exit, List<String> lines) {
+            this(exit, lines, 0);
+        }
+
+        Result(int exit, List<String> lines, long millis) {
             this.exit = exit;
             this.lines = lines;
+            this.millis = millis;
         }
 
         boolean failed() {
@@ -74,11 +80,20 @@ final class GradleBuild {
     }
 
     /** Which tests a selecting run of the commit would run, judged from {@code base}: one answer per test task. */
-    @SuppressWarnings("unchecked")
     Map<String, Map<String, Object>> query(String base, File out) throws IOException {
+        return query(base, out, List.of());
+    }
+
+    /** As {@link #query(String, File)}, each answer also deciding {@code variants} (its {@code variants} field). */
+    @SuppressWarnings("unchecked")
+    Map<String, Map<String, Object>> query(String base, File out, List<String> variants) throws IOException {
         deleteTree(out);
         Files.createDirectories(out.toPath());
-        Result result = run(List.of("yoriwakeQuery", "--output-dir=" + out.getAbsolutePath(), "-Pyoriwake.base=" + base));
+        List<String> args = new ArrayList<>(List.of("yoriwakeQuery", "--output-dir=" + out.getAbsolutePath(), "-Pyoriwake.base=" + base));
+        if (!variants.isEmpty()) {
+            args.add("--variants=" + String.join(",", variants));
+        }
+        Result result = run(args);
         Map<String, Map<String, Object>> answers = new LinkedHashMap<>();
         if (result.failed()) {
             throw new IOException(result.firstError());
@@ -101,8 +116,16 @@ final class GradleBuild {
 
     /** A full, recording run of every test task in trial mode, whatever its tests do. */
     Result trial() throws IOException {
+        return trial(List.of());
+    }
+
+    /** As {@link #trial()}, with a setting's {@code flags} on. */
+    Result trial(List<String> flags) throws IOException {
         deleteTree(trialDir());
-        return run(List.of("-Pyoriwake.trial", "--continue", "yoriwakeTrial"));
+        List<String> args = new ArrayList<>(List.of("-Pyoriwake.trial", "--continue"));
+        args.addAll(flags);
+        args.add("yoriwakeTrial");
+        return run(args);
     }
 
     /** The trial's verdict the last {@link #trial} wrote, or null when it wrote none. */
@@ -148,6 +171,7 @@ final class GradleBuild {
         if (javaHome != null) {
             builder.environment().put("JAVA_HOME", javaHome);
         }
+        long started = System.currentTimeMillis();
         Process process;
         synchronized (this) {
             if (stopped) {
@@ -170,7 +194,7 @@ final class GradleBuild {
                 // A build the replay killed has no result to keep.
                 throw new IOException("the replay stopped");
             }
-            return new Result(exit, new ArrayList<>(tail));
+            return new Result(exit, new ArrayList<>(tail), System.currentTimeMillis() - started);
         } catch (InterruptedException e) {
             stop();
             Thread.currentThread().interrupt();

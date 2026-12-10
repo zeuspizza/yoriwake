@@ -58,6 +58,15 @@ internal abstract class QueryTask : DefaultTask() {
     @get:Option(option = "limit", description = "Lists at most this many tests per task, and says it cut the list")
     abstract val limit: Property<String>
 
+    @get:Input
+    @get:Optional
+    @get:Option(
+        option = "variants",
+        description = "Also decides these settings, comma-separated, each a +-joined set of optimistic, " +
+            "narrowDependencies, narrowLineOnlyChanges and narrowPlainRunners, or default",
+    )
+    abstract val variants: Property<String>
+
     /**
      * A request file instead of the options above (see [QueryInputs.readRequest]): the MCP server's
      * channel, so no value an agent passes reaches the command line, where `gradlew.bat`'s `cmd.exe`
