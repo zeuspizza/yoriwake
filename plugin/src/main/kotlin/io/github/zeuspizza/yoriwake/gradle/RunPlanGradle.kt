@@ -19,6 +19,16 @@ internal fun runPlan(
     )
 }
 
+/** Refuses a trial asked for beside a selecting or an observing run: a trial records every test. */
+internal fun refuseTrialBesideSelection(settings: Settings) {
+    if (settings.select || settings.observe) {
+        throw InvalidUserDataException(
+            "[yoriwake] a trial runs every test and records it, so it does not take " +
+                "-P${Settings.SELECT} or -P${Settings.OBSERVE}; run it without them."
+        )
+    }
+}
+
 /** [RunPlan.fullRunBranches] for the extension's `fullRunBranches`. */
 internal fun fullRunBranches(declared: List<String>, owner: String): List<String> = invalidUserData {
     RunPlan.fullRunBranches(declared, owner, "fullRunBranches.add(\"main\")")

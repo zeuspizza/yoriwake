@@ -37,6 +37,7 @@ internal object SettingsCatalog {
                 "through state an earlier test left behind is skipped",
         ),
         Entry(DISABLED, narrowing = false, Read.ALWAYS),
+        Entry(TRIAL, narrowing = false, Read.RECORDING),
         Entry(ALWAYS_RUN, narrowing = false, Read.SELECTING),
         Entry(SettingNames.TRUSTED_MAPS, narrowing = false, Read.SELECTING),
         Entry(
@@ -79,6 +80,7 @@ internal object SettingsCatalog {
 
     // The settings whose names live in the plugin's own `Settings` rather than in [SettingNames].
     const val DISABLED = "yoriwake.disabled"
+    const val TRIAL = "yoriwake.trial"
     const val ALWAYS_RUN = "yoriwake.alwaysRun"
     const val NARROW_PLAIN_RUNNERS = "yoriwake.narrowPlainRunners"
 }

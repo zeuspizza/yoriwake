@@ -36,6 +36,9 @@ class MapFilesReadTest {
         "TIME_FILE" to "the scheduled full run's time, as COUNT_FILE",
         "STAMP_FILE" to "the classes a budgeted recording picked, read only by the next recording's pick and the " +
             "explain output; a selecting run never reads it",
+        "DOCTOR_FILE" to "the doctor's report, read only by the trial's verdict",
+        "RUN_FILE" to "a trial run's test counts, read only by the trial's verdict",
+        "CLASSES_FILE" to "a trial run's test class count, read only by the trial's verdict",
         "MODULES_FILE" to "the library jars a capturing run's test JVMs are told of, machine paths, deleted by the decode",
     )
 

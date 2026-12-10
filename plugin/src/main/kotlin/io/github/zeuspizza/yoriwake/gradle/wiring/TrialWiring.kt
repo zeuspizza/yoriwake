@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.wiring
 
 import io.github.zeuspizza.yoriwake.gradle.Settings
+import io.github.zeuspizza.yoriwake.gradle.refuseTrialBesideSelection
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.facts.TrialPreconditions
@@ -38,12 +39,7 @@ internal object TrialWiring {
                     "--project-cache-dir <outside the tree> -P${Settings.TRIAL} $TRIAL_TASK"
             )
         }
-        if (settings.select || settings.observe) {
-            throw InvalidUserDataException(
-                "[yoriwake] a trial runs every test and records it, so it does not take " +
-                    "-P${Settings.SELECT} or -P${Settings.OBSERVE}; run it without them."
-            )
-        }
+        refuseTrialBesideSelection(settings)
         val report = ":${TrialReportTask.NAME}"
         val doctor = DoctorTask.nameFor(testName)
         val decode = DecodeTask.nameFor(testName)
