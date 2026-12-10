@@ -63,13 +63,43 @@ if (isolatedProjects) {
 // project's build directory: the trial's report reads them, and no project reads another's.
 val testTasksSeen = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 val buildDirs = java.util.concurrent.ConcurrentLinkedQueue<String>()
+val appliedTo = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+// Once the whole build is configured, as the plugin wires its test tasks: a task a build registers
+// in its own `afterEvaluate` is judged too. Registered before the trial's own callback, which reads
+// the build directories.
+if (!isolatedProjects) gradle.projectsEvaluated {
+    rootProject.allprojects {
+        tasks.withType(Test::class.java).names.forEach {
+            testTasksSeen[if (path == ":") ":$it" else "$path:$it"] = path in appliedTo
+        }
+        buildDirs.add(layout.buildDirectory.get().asFile.absolutePath)
+    }
+}
+
+// The trial's entry points are newer than the release this copy loads by default, so they are
+// looked up rather than called: the script must still compile against a release without them.
+val yoriwake = io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin.Companion
+fun trialEntry(name: String) = yoriwake.javaClass.methods.firstOrNull { it.name == name }
 
 gradle.rootProject {
-    if (io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin.isTrial(this)) {
+    val isTrial = trialEntry("isTrial")
+    if (isTrial == null) {
+        if (providers.gradleProperty("yoriwake.trial").isPresent) {
+            throw GradleException(
+                "[yoriwake] -Pyoriwake.trial needs a plugin release that has the trial, and this " +
+                    "script loads an older one. Use the init script attached to the latest release."
+            )
+        }
+        return@rootProject
+    }
+    if (isTrial.invoke(yoriwake, this) as Boolean) {
         if (isolatedProjects) {
-            io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin.declineTrial(this, "$isolatedProjectsLine The trial needs the same reads, so it cannot run either.")
+            trialEntry("declineTrial")!!.invoke(yoriwake, this, "$isolatedProjectsLine The trial needs the same reads, so it cannot run either.")
         } else {
-            io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin.registerTrial(this, { testTasksSeen.toMap() }, { buildDirs.toList() })
+            val seen: () -> Map<String, Boolean> = { testTasksSeen.toMap() }
+            val dirs: () -> List<String> = { buildDirs.toList() }
+            trialEntry("registerTrial")!!.invoke(yoriwake, this, seen, dirs)
         }
     }
 }
@@ -78,6 +108,7 @@ if (!isolatedProjects) allprojects {
     val configured = mutableSetOf<String>()
     fun configureOnce(reason: String) {
         if (!configured.add("yoriwake")) return
+        appliedTo.add(path)
         logger.info("[yoriwake] configuring $path via $reason")
         // The plugin reads JaCoCo but never attaches it, so a host without jacoco would get no map.
         // Not when disabled: a disabled run must not gain an unscoped JaCoCo agent it never asked
@@ -105,8 +136,6 @@ if (!isolatedProjects) allprojects {
     // must not suggest `withJava()`; applying it from an init script breaks multiplatform builds.
     afterEvaluate {
         val testNames = tasks.withType(Test::class.java).names
-        testNames.forEach { testTasksSeen[if (path == ":") ":$it" else "$path:$it"] = configured.isNotEmpty() }
-        buildDirs.add(layout.buildDirectory.get().asFile.absolutePath)
         if (configured.isEmpty() && testNames.isNotEmpty()) {
             logger.lifecycle(
                 "[yoriwake] $path has Test tasks but applies none of $jvmTestPlugins, and is not a " +

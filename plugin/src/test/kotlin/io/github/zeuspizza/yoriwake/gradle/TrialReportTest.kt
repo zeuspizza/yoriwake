@@ -1,9 +1,13 @@
 package io.github.zeuspizza.yoriwake.gradle
 
+import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.TrialReport
 import io.github.zeuspizza.yoriwake.gradle.report.TrialReport.Evidence
 import io.github.zeuspizza.yoriwake.gradle.report.TrialReport.State
+import io.github.zeuspizza.yoriwake.gradle.report.write
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -43,9 +47,12 @@ class TrialReportTest {
 
     @Test
     fun `a task that ran no test is listed, and one that never ran is not recorded`() {
-        assertEquals(State.NO_TESTS to null, classify(recorded.copy(taskFactsFresh = false, tests = null)))
+        val skipped = recorded.copy(taskFactsFresh = false, tests = null, testClasses = 0)
+        assertEquals(State.NO_TESTS to null, classify(skipped))
         assertEquals(State.NO_TESTS to null, classify(recorded.copy(tests = 0)))
-        assertEquals(State.NOT_RECORDED to "not-run", classify(recorded.copy(taskFactsFresh = false, doctorFresh = false)))
+        assertEquals(State.NOT_RECORDED to "not-run", classify(skipped.copy(doctorFresh = false)))
+        assertEquals(State.NOT_RECORDED to "not-run", classify(skipped.copy(testClasses = 2)))
+        assertEquals(State.NOT_RECORDED to "not-run", classify(skipped.copy(testClasses = null)))
     }
 
     @Test
@@ -89,6 +96,24 @@ class TrialReportTest {
         assertEquals(listOf("jacoco-disabled", "framework"), findings.map { it.first })
         assertEquals("jacoco-disabled", TrialReport.doctorDecline(findings))
         assertNull(TrialReport.doctorDecline(listOf("supported" to "info", "framework" to "info")))
+    }
+
+    @Test
+    fun `the findings are read from the doctor's own report as it writes it`(@TempDir dir: File) {
+        fun finding(token: String, severity: Doctor.Severity) = Doctor.Finding(token, severity, "sentence \"quoted\"")
+        Doctor.write(
+            dir,
+            Doctor.Build(listOf(finding("supported", Doctor.Severity.INFO)), emptyList()),
+            Doctor.Report(
+                ":test",
+                listOf(finding("jacoco-disabled", Doctor.Severity.BLOCKS), finding("framework", Doctor.Severity.INFO)),
+                emptyList(),
+                emptyList(),
+            ),
+        )
+        val findings = TrialReport.doctorFindings(File(dir, Doctor.DOCTOR_FILE).readText())
+        assertEquals(listOf("jacoco-disabled" to "blocks", "framework" to "info"), findings)
+        assertEquals("jacoco-disabled", TrialReport.doctorDecline(findings))
     }
 
     @Test

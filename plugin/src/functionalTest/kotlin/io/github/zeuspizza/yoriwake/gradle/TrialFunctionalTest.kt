@@ -122,6 +122,76 @@ class TrialFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a second trial whose test task never got to its tests does not pass on the first trial's map`(@TempDir dir: File) {
+        val script = plainBuild + """
+
+            tasks.test {
+                val stop = project.hasProperty("stopTests")
+                doFirst { if (stop) throw GradleException("stopped before the tests") }
+            }
+        """.trimIndent()
+        val repo = project(dir, "alpha" to module(oneClass, oneTest, script = script))
+        assertContains(runner(repo, *trialArgs(dir)).build().output, "TRIAL: PASS")
+
+        val output = runner(repo, *trialArgs(dir, "-PstopTests")).buildAndFail().output
+
+        assertContains(output, ":alpha:test: not-recorded")
+        assertContains(output, "TRIAL: FAIL")
+    }
+
+    @Test
+    fun `a test task that did not run because a task it depends on failed is not counted as having no tests`(@TempDir dir: File) {
+        val script = plainBuild + """
+
+            val broken = tasks.register("broken") { doLast { throw GradleException("broken") } }
+            tasks.test { dependsOn(broken) }
+        """.trimIndent()
+        val repo = project(dir, "alpha" to module(oneClass, oneTest), "beta" to module(secondClass, secondTest, script = script))
+
+        val output = runner(repo, *trialArgs(dir)).buildAndFail().output
+
+        assertContains(output, ":alpha:test: recorded")
+        assertContains(output, ":beta:test: not-recorded not-run")
+        assertContains(output, "TRIAL: FAIL")
+    }
+
+    @Test
+    fun `a test task registered in the build's own afterEvaluate is judged too`(@TempDir dir: File) {
+        val script = plainBuild + """
+
+            afterEvaluate {
+                tasks.register<Test>("late") {
+                    useJUnitPlatform()
+                    testClassesDirs = sourceSets["test"].output.classesDirs
+                    classpath = sourceSets["test"].runtimeClasspath
+                }
+            }
+        """.trimIndent()
+        val repo = project(dir, "alpha" to module(oneClass, oneTest, script = script))
+
+        val output = runner(repo, *trialArgs(dir)).build().output
+
+        assertContains(output, ":alpha:test: recorded")
+        assertContains(output, ":alpha:late: recorded")
+    }
+
+    @Test
+    fun `a trial asked for with selection, or without the init script, fails saying how to run it`(@TempDir dir: File) {
+        val repo = project(dir, "alpha" to module(oneClass, oneTest))
+
+        val withSelect = runner(repo, *trialArgs(dir, "-Pyoriwake.select")).buildAndFail().output
+        assertContains(withSelect, "does not take -Pyoriwake.select")
+
+        val applied = minimalBuild
+        File(repo, "alpha/build.gradle.kts").writeText(applied)
+        commit(repo, "apply the plugin")
+        val noScript = runner(
+            repo, "--project-cache-dir", File(dir, "cache").absolutePath, "-Pyoriwake.trial", "test",
+        ).buildAndFail().output
+        assertContains(noScript, "runs through the init script")
+    }
+
+    @Test
     fun `a module whose test tasks the plugin cannot be applied to is not wired, and fails a trial alone`(@TempDir dir: File) {
         val script = """
             plugins { `java-base` }
@@ -180,7 +250,7 @@ class TrialFunctionalTest : FunctionalTestSupport() {
             class WritesTest {
                 @Test void writes() throws Exception {
                     java.nio.file.Files.writeString(java.nio.file.Path.of("src/test/resources/out.txt"), "x");
-                    java.nio.file.Files.writeString(java.nio.file.Path.of("../README.md"), "rewritten\n");
+                    java.nio.file.Files.writeString(java.nio.file.Path.of("..", "README.md"), "rewritten\n");
                 }
             }
         """.trimIndent()

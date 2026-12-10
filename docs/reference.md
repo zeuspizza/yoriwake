@@ -1845,16 +1845,17 @@ then run every test task once with recording on.
 ```sh
 v=<version>
 curl -fsSLO https://github.com/zeuspizza/yoriwake/releases/download/v$v/yoriwake.init.gradle.kts
-curl -fsSL https://github.com/zeuspizza/yoriwake/releases/download/v$v/SHA256SUMS | grep ' yoriwake.init.gradle.kts$' | shasum -a 256 -c -
-./gradlew -I yoriwake.init.gradle.kts --continue --project-cache-dir ../yoriwake-trial-cache -Pyoriwake.trial yoriwakeTrial
+curl -fsSL https://github.com/zeuspizza/yoriwake/releases/download/v$v/SHA256SUMS | grep ' yoriwake.init.gradle.kts$' | shasum -a 256 -c - &&
+  ./gradlew -I yoriwake.init.gradle.kts --continue --project-cache-dir ../yoriwake-trial-cache -Pyoriwake.trial yoriwakeTrial
 ```
 
 ```powershell
 $v = "<version>"
 Invoke-WebRequest "https://github.com/zeuspizza/yoriwake/releases/download/v$v/yoriwake.init.gradle.kts" -OutFile yoriwake.init.gradle.kts
 $sum = ((Invoke-WebRequest "https://github.com/zeuspizza/yoriwake/releases/download/v$v/SHA256SUMS").Content -split "`n" | Select-String ' yoriwake.init.gradle.kts$').ToString().Split(' ')[0]
-if ((Get-FileHash yoriwake.init.gradle.kts -Algorithm SHA256).Hash -ne $sum) { throw "checksum mismatch" }
-.\gradlew.bat -I yoriwake.init.gradle.kts --continue --project-cache-dir ..\yoriwake-trial-cache -Pyoriwake.trial yoriwakeTrial
+if ((Get-FileHash yoriwake.init.gradle.kts -Algorithm SHA256).Hash -ne $sum) { throw "checksum mismatch" } else {
+  .\gradlew.bat -I yoriwake.init.gradle.kts --continue --project-cache-dir ..\yoriwake-trial-cache -Pyoriwake.trial yoriwakeTrial
+}
 ```
 
 The check is what makes the script the release's: the script decides which plugin your build
@@ -1873,8 +1874,8 @@ and `trial.md`, prints one line per task and a build line, and ends with `TRIAL:
 |---|---|
 | `recorded` | Every piece of evidence is there. Failing tests are the build's own: Gradle still exits non-zero for them, so read the `TRIAL:` line. |
 | `declined` | yoriwake declined the task, with the doctor's reason, or Develocity's when Test Distribution or Predictive Test Selection shapes it. The trial does not turn Develocity off; that task cannot be tried until your team does. |
-| `not-recorded` | A piece of evidence is missing, named by the first one: `not-wired` (the script could not apply the plugin to its project), `not-run` (its compile failed), `no-map`, `no-coverage`, `stale-stamp`, `no-doctor`. |
-| `no-tests` | The task ran no test. It does not fail the trial. |
+| `not-recorded` | A piece of evidence is missing, named by the first one: `not-wired` (the script could not apply the plugin to its project), `not-run` (it has test classes but did not run, as when its compile failed), `no-map`, `no-coverage`, `stale-stamp`, `no-doctor`. |
+| `no-tests` | The task has no test classes, or ran no test. It does not fail the trial. |
 
 The trial fails when any task is `not-recorded`, or when none is `recorded`. It never prints a
 share, a time or a saving.

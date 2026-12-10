@@ -65,12 +65,22 @@ internal object TrialWiring {
                 override fun afterTest(testDescriptor: TestDescriptor, result: TestResult) {}
             })
         }
+        val testPath = if (project.path == ":") ":$testName" else "${project.path}:$testName"
+        val classDirs = project.files(project.tasks.named(testName, Test::class.java).map { it.testClassesDirs })
+        val cacheDir = project.cacheDir()
         project.tasks.named(doctor).configure { task ->
             // The doctor compiles what the test task compiles but does not run it; it reads the map
             // this run's decode wrote, so it waits for both.
             task.mustRunAfter(testName)
             task.mustRunAfter(project.tasks.matching { it.name == decode })
             task.finalizedBy(report)
+            // Tells a task with no test classes, which Gradle skips, from one that never ran.
+            val classesFile = File(MapLocation.forTask(cacheDir, testPath), TrialReport.CLASSES_FILE)
+            task.doLast(YORIWAKE_ACTION) {
+                val count = classDirs.asFileTree.matching { it.include("**/*.class") }.files.size
+                classesFile.parentFile.mkdirs()
+                writeAtomically(classesFile, "$count\n")
+            }
         }
     }
 

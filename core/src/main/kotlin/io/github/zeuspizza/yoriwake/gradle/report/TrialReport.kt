@@ -20,6 +20,9 @@ internal object TrialReport {
     /** Beside the map: the tests and failures the task's last trial run counted. */
     const val RUN_FILE = "trial-run"
 
+    /** Beside the map: the test class files the task's doctor found in this trial run. */
+    const val CLASSES_FILE = "trial-classes"
+
     enum class State(val token: String) {
         RECORDED("recorded"),
         DECLINED("declined"),
@@ -46,6 +49,8 @@ internal object TrialReport {
         /** The Develocity decline token `task-facts` carries, when this run declined. */
         val develocity: String? = null,
         val doctorFresh: Boolean = false,
+        /** Test class files the doctor counted in this run; null when it wrote none. */
+        val testClasses: Int? = null,
         /** The doctor's decline token, when it found the task declined at configuration. */
         val doctorDecline: String? = null,
         val doctorFindings: List<String> = emptyList(),
@@ -91,9 +96,10 @@ internal object TrialReport {
         e.develocity?.let { return Row(e, State.DECLINED, it) }
         e.doctorDecline?.let { return Row(e, State.DECLINED, it) }
         if (!e.taskFactsFresh) {
-            // A skipped task (no test sources) runs no action of its own, but its doctor, which
-            // compiles what it compiles, ran; one whose compile failed has neither.
-            return if (e.doctorFresh) Row(e, State.NO_TESTS, null) else Row(e, State.NOT_RECORDED, Reason.NOT_RUN.token)
+            // A task with no test classes is skipped and runs no action of its own; one that had
+            // classes but did not run (its compile or another dependency failed) is not a pass.
+            return if (e.doctorFresh && e.testClasses == 0) Row(e, State.NO_TESTS, null)
+            else Row(e, State.NOT_RECORDED, Reason.NOT_RUN.token)
         }
         if (e.tests == 0) return Row(e, State.NO_TESTS, null)
         val missing = when {

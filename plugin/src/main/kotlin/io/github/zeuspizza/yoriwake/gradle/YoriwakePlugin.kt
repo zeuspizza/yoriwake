@@ -12,6 +12,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoSwap
 import io.github.zeuspizza.yoriwake.gradle.wiring.LastLook
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import io.github.zeuspizza.yoriwake.gradle.wiring.TestTaskWiring
+import io.github.zeuspizza.yoriwake.gradle.wiring.TrialWiring
 import io.github.zeuspizza.yoriwake.gradle.wiring.cacheDir
 import org.gradle.api.Plugin
 import org.gradle.api.Project
@@ -387,12 +388,12 @@ public abstract class YoriwakePlugin : Plugin<Project> {
          * saw, with whether it applied the plugin there; [buildDirs] each project's build directory.
          */
         public fun registerTrial(root: Project, seen: () -> Map<String, Boolean>, buildDirs: () -> List<String>) {
-            io.github.zeuspizza.yoriwake.gradle.wiring.TrialWiring.registerRoot(root, seen, buildDirs)
+            TrialWiring.registerRoot(root, seen, buildDirs)
         }
 
         /** Registers a `yoriwakeTrial` on [root] that fails with [reason]. */
         public fun declineTrial(root: Project, reason: String) {
-            io.github.zeuspizza.yoriwake.gradle.wiring.TrialWiring.registerDeclined(root, reason)
+            TrialWiring.registerDeclined(root, reason)
         }
 
         /** The last resort when no branch base resolves: the working tree alone, a full run. */

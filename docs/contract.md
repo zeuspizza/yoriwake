@@ -448,7 +448,7 @@ different things in two categories. A test checks this table against the code, b
 | rules-basis | `complete`, `failed`, `from-refused-inputs`, `no-change-set`, `no-map` | `decisions.tsv` (`rules`) |
 | run-outcome | `complemented`, `full-run`, `narrowed`, `not-decided`, `selection-not-requested` | `decisions.tsv` (`outcome`) |
 | trial-reason | `no-coverage`, `no-doctor`, `no-map`, `not-run`, `not-wired`, `stale-stamp` | `trial.json` (each task's `reason` when its `state` is `not-recorded`) and the trial's console table: the first piece of evidence the task lacks. A declined task's reason is the doctor's decline token or the Develocity refusal-kind token |
-| trial-state | `declined`, `no-tests`, `not-recorded`, `recorded` | `trial.json` (each task's `state`), written by `yoriwakeTrialReport` under the root's `build/yoriwake-trial/` beside `trial.md`. Each task's counts are read from `trial-run` beside its map (`tests=N`, `failures=N`), written by the trial's own test-task listener |
+| trial-state | `declined`, `no-tests`, `not-recorded`, `recorded` | `trial.json` (each task's `state`), written by `yoriwakeTrialReport` under the root's `build/yoriwake-trial/` beside `trial.md`. Each task's counts are read from `trial-run` beside its map (`tests=N`, `failures=N`), written by the trial's own test-task listener, and from `trial-classes` beside it, the test class files the task's doctor counted |
 
 ## Versions
 

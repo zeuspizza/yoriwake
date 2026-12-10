@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.gradle.tasks
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
+import io.github.zeuspizza.yoriwake.gradle.facts.TrialPreconditions
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.TrialReport
@@ -30,7 +31,7 @@ internal abstract class TrialReportTask : DefaultTask() {
     @get:Internal
     abstract val cacheDir: Property<String>
 
-    /** [io.github.zeuspizza.yoriwake.gradle.facts.TrialPreconditions]'s answer at configuration. */
+    /** [TrialPreconditions]'s answer at configuration. */
     @get:Internal
     abstract val baseline: Property<String>
 
@@ -39,9 +40,9 @@ internal abstract class TrialReportTask : DefaultTask() {
 
     @TaskAction
     fun report() {
-        val answer = io.github.zeuspizza.yoriwake.gradle.facts.TrialPreconditions.parse(baseline.get())
         // A refusal fails configuration, so a report never runs on one.
-        answer as io.github.zeuspizza.yoriwake.gradle.facts.TrialPreconditions.Answer.Baseline
+        val answer = TrialPreconditions.parse(baseline.get()) as? TrialPreconditions.Answer.Baseline
+            ?: throw GradleException("[yoriwake] the trial has no baseline of the working tree to compare with")
         val git = ChangeDetection.directRunner(answer.top)
         val head = ChangeDetection.head(git)
         fun fresh(file: File) = file.isFile && file.lastModified() >= answer.started
@@ -56,6 +57,7 @@ internal abstract class TrialReportTask : DefaultTask() {
                 line.split("=", limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1].toIntOrNull() }
             }.toMap()
             val taskFactsFresh = fresh(taskFactsFile)
+            val classesFile = File(mapDir, TrialReport.CLASSES_FILE).takeIf(::fresh)
             TrialReport.classify(
                 TrialReport.Evidence(
                     task = path,
@@ -63,11 +65,14 @@ internal abstract class TrialReportTask : DefaultTask() {
                     taskFactsFresh = taskFactsFresh,
                     develocity = if (taskFactsFresh) Audit.TaskFacts.read(mapDir).develocity else null,
                     doctorFresh = doctorFresh,
+                    testClasses = classesFile?.readText()?.trim()?.toIntOrNull(),
                     doctorDecline = TrialReport.doctorDecline(findings),
                     doctorFindings = findings.map { it.first }.distinct(),
                     mapExists = mapDir.isDirectory,
                     coverageRecords = TrialReport.coverageRecords(mapDir),
-                    captureCommit = File(mapDir, AgentContract.CAPTURE_COMMIT_FILE).takeIf { it.isFile }
+                    // Only this run's stamp: a map an earlier trial dated must not stand in for one
+                    // this run did not record.
+                    captureCommit = File(mapDir, AgentContract.CAPTURE_COMMIT_FILE).takeIf(::fresh)
                         ?.readText()?.trim()?.ifEmpty { null },
                     head = head,
                     tests = counts["tests"],
