@@ -103,6 +103,20 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `an untracked file a selecting run would see as changed is named as forcing, an edited source as a tracked edit`(@TempDir dir: File) {
+        committed(dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest)
+        File(dir, "fixture-data.txt").writeText("read by no one\n")
+        File(dir, oneClass.first).appendText("\n// edited\n")
+
+        val output = runner(dir, "yoriwakeDoctor").build().output
+
+        assertContains(output, "fixture-data.txt")
+        val json = doctorJson(dir)
+        assertContains(json, """"token": "forcing-path"""")
+        assertContains(json, "1 tracked path differs from the base")
+    }
+
+    @Test
     fun `a GitHub workflow that runs Gradle and caches no map is named, with the cache step recommended`(@TempDir dir: File) {
         committed(
             dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest,

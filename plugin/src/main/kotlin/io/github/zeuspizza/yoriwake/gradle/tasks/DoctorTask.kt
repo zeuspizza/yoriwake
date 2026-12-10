@@ -104,6 +104,11 @@ internal abstract class DoctorTask : DefaultTask() {
             // Sources compile to classes the map knows; the rest is what can force a run.
             val (sources, rest) = change.changed.partition { it.substringAfterLast('.') in SOURCE_EXTENSIONS }
             val classified = ForcingPaths.classify(rootDir, mapDir, rest, sourceDirs, change.base)
+            // classify answers NONE when it fails, and `untold` when git cannot list the tracked
+            // tree: either way these paths are unknown, never edits that force nothing.
+            check(!classified.untold && (rest.isEmpty() || classified.origins.isNotEmpty() || classified.unnamed > 0)) {
+                "git could not tell tracked from untracked for ${rest.size} changed paths"
+            }
             classified to classified.unnamed + sources.size
         }
         val report = Doctor.task(
@@ -122,7 +127,7 @@ internal abstract class DoctorTask : DefaultTask() {
                 scanFailure = scan.exceptionOrNull()?.toString(),
                 forcing = forcing?.getOrNull()?.first?.let(::withoutTracked),
                 trackedEdits = forcing?.getOrNull()?.second,
-                forcingFailure = forcing?.exceptionOrNull()?.toString()
+                forcingFailure = forcing?.exceptionOrNull()?.let { it.message ?: it.toString() }
                     ?: if (!declined && change.base != null && change.changed == null) "git could not list the changed paths" else null,
             ),
             mapDir,

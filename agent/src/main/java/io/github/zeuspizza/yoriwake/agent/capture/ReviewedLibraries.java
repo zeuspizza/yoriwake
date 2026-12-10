@@ -157,7 +157,7 @@ public final class ReviewedLibraries {
         public final Standing standing;
         public final String reason;
 
-        Verdict(Standing standing, String reason) {
+        public Verdict(Standing standing, String reason) {
             this.standing = standing;
             this.reason = reason;
         }

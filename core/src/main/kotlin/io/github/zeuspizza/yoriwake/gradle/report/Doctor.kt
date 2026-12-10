@@ -125,7 +125,6 @@ internal object Doctor {
         baseFlag: String,
         ci: List<CiFile>?,
         mapRoot: File,
-        buildTool: String = "Gradle",
         cacheDir: String = ".gradle/yoriwake",
     ): Build {
         val findings = mutableListOf<Finding>()
@@ -133,13 +132,13 @@ internal object Doctor {
         findings += if (versionAtLeast(gradleVersion, gradleFloor)) {
             Finding(
                 Token.GRADLE_VERSION.token, Severity.INFO,
-                "$buildTool $gradleVersion, at or above the oldest this plugin is tested on ($gradleFloor)",
+                "Gradle $gradleVersion, at or above the oldest this plugin is tested on ($gradleFloor)",
             )
         } else {
             Finding(
                 Token.GRADLE_VERSION.token, Severity.BLOCKS,
-                "$buildTool $gradleVersion is older than $gradleFloor, the oldest this plugin supports: every task is declined",
-                "upgrade to $buildTool $gradleFloor or later",
+                "Gradle $gradleVersion is older than $gradleFloor, the oldest this plugin supports: every task is declined",
+                "upgrade to Gradle $gradleFloor or later",
             )
         }
         when (git) {
@@ -352,17 +351,21 @@ internal object Doctor {
         )
 
     /**
-     * The audit's remedy, unless it names a setting that runs fewer tests: that one is offered only
-     * in the opt-ins block, with what it can skip before it, never as the fix for a blocker.
+     * The audit's remedy without its routes through a setting that runs fewer tests: those are
+     * offered only in the opt-ins block, with what they can skip before them, never as the fix for
+     * a blocker. The safe routes the same remedy names stay.
      */
     private fun remedyFor(remedy: String?): String? {
         remedy ?: return null
         val narrowing = SettingsCatalog.ENTRIES.filter { it.narrowing }
-        return if (narrowing.any { e -> remedy.contains(e.property) || e.extension?.let { remedy.contains("`$it") } == true }) {
-            "an opt-in lifts this at a cost; see \"Opt-ins that run fewer tests\" below"
-        } else {
-            remedy
-        }
+        fun narrows(part: String) =
+            narrowing.any { e -> part.contains(e.property) || e.extension?.let { part.contains("`$it") } == true }
+        // The audit joins its routes as sentences, or as "...; or ..." alternatives.
+        val parts = remedy.split(Regex("""(?<=\.)\s+|;\s+or\s+"""))
+        val safe = parts.filterNot(::narrows)
+        if (safe.size == parts.size) return remedy
+        val pointer = "an opt-in lifts this at a cost; see \"Opt-ins that run fewer tests\" below"
+        return if (safe.isEmpty()) pointer else (safe + "Or $pointer").joinToString(" ")
     }
 
     private fun engines(facts: TaskFacts): List<Finding> = buildList {
@@ -486,7 +489,17 @@ internal object Doctor {
         }
         result.widening?.let { widening ->
             val lines = wideningLines(widening)
-            add(Finding(Token.WIDENING.token, Severity.WIDENS, lines.first(), source = Source.MAP, details = lines.drop(1)))
+            if (widening.unavailable == Audit.Widening.Unavailable.NO_POSITIONS) {
+                add(notChecked("What widens selection", "the map holds no record of which test JVM ran each test", Source.MAP))
+            } else {
+                val widens = widening.unavailable == null && widening.classes.isNotEmpty()
+                add(
+                    Finding(
+                        Token.WIDENING.token, if (widens) Severity.WIDENS else Severity.INFO, lines.first(),
+                        source = Source.MAP, details = lines.drop(1),
+                    ),
+                )
+            }
         } ?: add(notChecked("What widens selection", result.headline, Source.MAP))
         result.distribution?.let { add(oneClassWidth(it)) }
             ?: add(notChecked("How wide a one-class change is", result.headline, Source.MAP))

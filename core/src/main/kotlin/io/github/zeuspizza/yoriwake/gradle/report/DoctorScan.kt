@@ -35,10 +35,11 @@ internal object DoctorScan {
         clock: () -> Long = System::currentTimeMillis,
     ): Result {
         val asked = ReviewedLibraries.resourcesAsked()
-        val present = mutableSetOf<String>()
-        val texts = mutableMapOf<String, String>()
+        // Per classpath entry, so a copy of a library is judged by what its own jar holds.
+        val present = mutableMapOf<File, MutableSet<String>>()
+        val texts = mutableMapOf<File, MutableMap<String, String>>()
         val engines = linkedSetOf<String>()
-        val found = mutableListOf<Pair<String, String>>()
+        val found = mutableListOf<Pair<String, File>>()
         val unread = mutableListOf<String>()
         val started = clock()
         var entries = 0
@@ -52,7 +53,7 @@ internal object DoctorScan {
                     file.isDirectory -> file.walkTopDown().filter(File::isFile).forEach { child ->
                         entries++
                         val name = child.relativeTo(file).invariantSeparatorsPath
-                        visit(name, { child.readText() }, asked, present, texts, engines, found, file.name)
+                        visit(name, { child.readText() }, asked, present, texts, engines, found, file)
                     }
                     file.isFile -> ZipFile(file).use { zip ->
                         val all = zip.entries()
@@ -62,15 +63,39 @@ internal object DoctorScan {
                             entries++
                             visit(
                                 entry.name, { zip.getInputStream(entry).use { it.readBytes().decodeToString() } },
-                                asked, present, texts, engines, found, file.name,
+                                asked, present, texts, engines, found, file,
                             )
                         }
                     }
                 }
             }.onFailure { unread += file.name }
         }
-        val natives = found.map { (name, holder) ->
-            Native(name.substringAfterLast('/'), holder, ReviewedLibraries.onClasspath(name.substringAfterLast('/'), present::contains, texts::get))
+        val allPresent = present.values.flatten().toSet()
+        val allTexts = texts.values.fold(mutableMapOf<String, String>()) { all, t -> t.forEach(all::putIfAbsent); all }
+        val local = found.associateWith { (name, holder) ->
+            ReviewedLibraries.onClasspath(
+                name.substringAfterLast('/'), present[holder].orEmpty()::contains, { texts[holder]?.get(it) },
+            )
+        }
+        val reviewedInOwnJar = local.filter { it.value.standing == ReviewedLibraries.Standing.REVIEWED }
+            .keys.map { it.first.substringAfterLast('/') }.toSet()
+        val natives = found.map { key ->
+            val (name, holder) = key
+            val fileName = name.substringAfterLast('/')
+            val verdict = local.getValue(key).takeIf { it.standing == ReviewedLibraries.Standing.REVIEWED }
+                ?: ReviewedLibraries.onClasspath(fileName, allPresent::contains, allTexts::get).let { global ->
+                    // A loader in another jar is how some libraries ship (Netty's transports), but
+                    // not when the same file sits beside its own loader elsewhere: then this is a copy.
+                    if (global.standing == ReviewedLibraries.Standing.REVIEWED && fileName in reviewedInOwnJar) {
+                        ReviewedLibraries.Verdict(
+                            ReviewedLibraries.Standing.UNCHECKED,
+                            "a copy of a reviewed library away from its own loader",
+                        )
+                    } else {
+                        global
+                    }
+                }
+            Native(fileName, holder.name, verdict)
         }
         return Result(engines.toList(), natives, unread)
     }
@@ -79,15 +104,15 @@ internal object DoctorScan {
         name: String,
         read: () -> String,
         asked: Set<String>,
-        present: MutableSet<String>,
-        texts: MutableMap<String, String>,
+        present: MutableMap<File, MutableSet<String>>,
+        texts: MutableMap<File, MutableMap<String, String>>,
         engines: MutableSet<String>,
-        found: MutableList<Pair<String, String>>,
-        holder: String,
+        found: MutableList<Pair<String, File>>,
+        holder: File,
     ) {
         if (name in asked) {
-            present += name
-            if (!name.endsWith(".class")) texts.putIfAbsent(name, read())
+            present.getOrPut(holder) { mutableSetOf() } += name
+            if (!name.endsWith(".class")) texts.getOrPut(holder) { mutableMapOf() }.putIfAbsent(name, read())
         }
         if (name == ENGINE_SERVICE) {
             read().lineSequence().map { it.substringBefore('#').trim() }.filter(String::isNotEmpty).forEach(engines::add)

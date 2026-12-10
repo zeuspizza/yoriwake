@@ -32,8 +32,9 @@ tells you why. It runs locally, inside your build: no service, no account.
 
 ## Quick start
 
-Check the build with the doctor, record once with a full run, check with the audit whether selection pays on your suite, watch
-what it would skip, then select. Nothing is skipped without the select flag.
+Check the build with the doctor, record once with a full run, check with the audit whether
+selection pays on your suite, watch what it would skip, then select. Nothing is skipped without the
+select flag.
 
 On GitHub Actions with Gradle, [yoriwake-action](https://github.com/zeuspizza/yoriwake-action) does
 this for you: it records on the default branch and selects on pull requests ([CI](#ci)).

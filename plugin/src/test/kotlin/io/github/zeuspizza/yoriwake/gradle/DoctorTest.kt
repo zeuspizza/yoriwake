@@ -1,7 +1,9 @@
 package io.github.zeuspizza.yoriwake.gradle
 
+import io.github.zeuspizza.yoriwake.agent.capture.ReviewedLibraries
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
+import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorScan
@@ -33,11 +35,14 @@ class DoctorTest {
         scan: DoctorScan.Result? = DoctorScan.Result(emptyList(), emptyList(), emptyList()),
         recordSequentially: Boolean = false,
         narrowPlainRunners: Boolean = false,
+        forcing: ForcingPaths.Classified? = null,
+        trackedEdits: Int? = null,
+        forcingFailure: String? = null,
     ) = Doctor.TaskFacts(
         taskPath = ":app:test", captureTask = "test", scopeRefusal = refusal, testJava = 21,
         framework = framework, parallelism = parallelism, recordSequentially = recordSequentially,
         narrowPlainRunners = narrowPlainRunners, narrowDependencies = false, narrowLineOnlyChanges = false,
-        scan = scan, scanFailure = null, forcing = null, trackedEdits = null, forcingFailure = null,
+        scan = scan, scanFailure = null, forcing = forcing, trackedEdits = trackedEdits, forcingFailure = forcingFailure,
     )
 
     private fun report(facts: Doctor.TaskFacts, mapDir: File) = Doctor.task(facts, mapDir)
@@ -51,6 +56,7 @@ class DoctorTest {
         assertEquals(Doctor.Severity.BLOCKS, blocker.severity)
         assertTrue("junit-platform.properties" in blocker.sentence)
         assertTrue(report.findings.none { SettingNames.RECORD_SEQUENTIALLY in it.sentence + it.remedy + it.line })
+        assertTrue("remain safe" in "${blocker.remedy}", "${blocker.remedy}")
         assertTrue(report.recommended.none { SettingNames.RECORD_SEQUENTIALLY in "${it.line}" || "recordSequentially" in "${it.line}" })
         val optIn = report.optIns.single { "recordSequentially" in it.line!! }
         assertEquals(Doctor.Severity.NARROWS, optIn.severity)
@@ -85,8 +91,42 @@ class DoctorTest {
     fun `plain JUnit 4 is a blocker with narrowPlainRunners only as an opt-in`(@TempDir dir: File) {
         val report = report(facts(framework = Audit.TaskFacts.JUNIT4), dir)
         assertNotNull(report.findings.singleOrNull { it.token == Audit.BlockerKind.NOT_ON_JUNIT_PLATFORM.token })
-        assertTrue(report.findings.none { "narrowPlainRunners" in "${it.remedy}" })
+        val blocker = report.findings.single { it.token == Audit.BlockerKind.NOT_ON_JUNIT_PLATFORM.token }
+        assertTrue("narrowPlainRunners" !in "${blocker.remedy}")
+        // The safe route the audit names beside the opt-in stays the blocker's fix.
+        assertTrue("junit-vintage.init.gradle.kts" in "${blocker.remedy}", "${blocker.remedy}")
+        assertTrue("Opt-ins that run fewer tests" in "${blocker.remedy}")
         assertNotNull(report.optIns.singleOrNull { "narrowPlainRunners" in it.line!! })
+    }
+
+    @Test
+    fun `paths that would force a run widen, tracked edits are counted, and an unknown change set is not checked`(@TempDir dir: File) {
+        val untracked = ForcingPaths.Classified(
+            origins = mapOf("data/fixture.json" to ForcingPaths.Origin.UNTRACKED),
+            moves = emptyMap(), sourceDirOf = emptyMap(), unnamed = 0,
+        )
+        val forcing = report(facts(forcing = untracked, trackedEdits = 2), dir).findings
+        assertTrue(forcing.single { it.token == Doctor.Token.FORCING_PATH.token }.let {
+            it.severity == Doctor.Severity.WIDENS && "data/fixture.json" in it.sentence
+        })
+        assertEquals("2 tracked paths differ from the base", forcing.single { it.token == Doctor.Token.TRACKED_EDITS.token }.sentence)
+
+        val unknown = report(facts(forcingFailure = "git could not tell tracked from untracked for 3 changed paths"), dir).findings
+        assertTrue(unknown.none { it.token == Doctor.Token.TRACKED_EDITS.token || it.token == Doctor.Token.FORCING_PATH.token })
+        assertTrue(unknown.single { it.token == Doctor.Token.NOT_CHECKED.token && "change set" in it.sentence }
+            .sentence.contains("3 changed paths"))
+    }
+
+    @Test
+    fun `a map that cannot say what widens selection is not checked, never widens`(@TempDir dir: File) {
+        val mapDir = map(dir, record("[engine:junit-jupiter]/[class:a.ATest]/[method:one()]", "a.A"))
+        assertEquals(
+            Audit.Widening.Unavailable.NO_POSITIONS,
+            Audit.audit(mapDir, ":app:test", "test", Audit.DEFAULT_UNATTRIBUTABLE_CEILING).widening?.unavailable,
+        )
+        val findings = report(facts(), mapDir).findings
+        assertTrue(findings.none { it.token == Doctor.Token.WIDENING.token })
+        assertNotNull(findings.singleOrNull { it.token == Doctor.Token.NOT_CHECKED.token && "What widens selection" in it.sentence })
     }
 
     @Test
@@ -131,6 +171,26 @@ class DoctorTest {
         assertEquals(Doctor.Token.NATIVE_LEFT_OFF.token, jna.token)
         assertTrue("calls any native function" in jna.sentence)
         assertTrue(findings.any { it.token == Doctor.Token.NATIVE_SCAN_LIMITS.token && "system libraries" in it.sentence })
+    }
+
+    @Test
+    fun `a copy of a reviewed native away from its own loader is not called reviewed, a loader in another jar is`(@TempDir dir: File) {
+        val classes = File(dir, "classes").apply { mkdirs() }
+        File(classes, "META-INF/services").mkdirs()
+        File(classes, "META-INF/services/org.junit.platform.engine.TestEngine").writeText("org.junit.jupiter.engine.JupiterTestEngine\n")
+        File(classes, "libnetty_transport_native_epoll_x86_64.so").writeText("")
+        val classpath = listOf(
+            classes,
+            jar(File(dir, "zstd-jni.jar"), "com/github/luben/zstd/util/Native.class" to "", "linux/amd64/libzstd-jni-1.5.6-4.so" to ""),
+            jar(File(dir, "fat.jar"), "linux/amd64/libzstd-jni-1.5.6-4.so" to ""),
+            jar(File(dir, "netty-common.jar"), "io/netty/util/internal/NativeLibraryUtil.class" to ""),
+        )
+        val scan = DoctorScan.scan(classpath)
+        assertEquals(listOf("org.junit.jupiter.engine.JupiterTestEngine"), scan.engines)
+        fun standing(file: String, holder: String) = scan.natives.single { it.fileName == file && it.holder == holder }.verdict.standing
+        assertEquals(ReviewedLibraries.Standing.REVIEWED, standing("libzstd-jni-1.5.6-4.so", "zstd-jni.jar"))
+        assertEquals(ReviewedLibraries.Standing.UNCHECKED, standing("libzstd-jni-1.5.6-4.so", "fat.jar"))
+        assertEquals(ReviewedLibraries.Standing.REVIEWED, standing("libnetty_transport_native_epoll_x86_64.so", "classes"))
     }
 
     @Test

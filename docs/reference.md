@@ -137,7 +137,8 @@ Files in the map directory that are meant to be read:
   tests may run concurrently.
 - `audit.json`: written by `yoriwakeAudit<Task>`. The suite's shape and every blocker as tokens,
   and [what widens selection](#what-widens-selection) as `widening`.
-- `doctor.json`: written by `yoriwakeDoctor<Task>`: [what the doctor found](#checking-a-build-before-its-first-run).
+- `doctor.json`: written by `yoriwakeDoctor<Task>`:
+  [what the doctor found](#checking-a-build-before-its-first-run).
 - `observation.json`: written by an [observing run](#observing-before-you-select): what selection
   would have left out, and which of those failed.
 - `selection.tsv`: written by a selecting run that narrowed at a clean tree: the tests that ran, for
