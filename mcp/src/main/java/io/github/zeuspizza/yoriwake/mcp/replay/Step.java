@@ -63,7 +63,10 @@ final class Step {
         return null;
     }
 
-    /** Whether the query's answer runs the test: a full run, the listed tests, or a class only the run can add. */
+    /**
+     * Whether the query's answer, or one of its variants, runs the test: a full run, the listed
+     * tests, or a class only the run can add.
+     */
     @SuppressWarnings("unchecked")
     static boolean selected(Map<String, Object> answer, String id) {
         if (Boolean.TRUE.equals(answer.get("fullRun"))) {
@@ -71,8 +74,10 @@ final class Step {
         }
         Object tests = answer.get("tests");
         if (tests instanceof List) {
+            // An answer lists each test with its verdict; a variant of it, by its id alone.
             for (Object test : (List<Object>) tests) {
-                if (test instanceof Map && id.equals(((Map<String, Object>) test).get("id"))) {
+                Object listed = test instanceof Map ? ((Map<String, Object>) test).get("id") : test;
+                if (id.equals(listed)) {
                     return true;
                 }
             }

@@ -146,6 +146,17 @@ class PlainRunnerSelectionFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a query answers that every class runs, as the run does, unless narrowPlainRunners narrows it`(@TempDir dir: File) {
+        captured(dir)
+
+        val answer = queryAnswer(dir, "--variants=default,narrowPlainRunners")
+
+        assertContains(answer, "does not run on the JUnit Platform, so a selecting run runs every test")
+        assertContains(answer.substringAfter("\"default\": {").substringBefore("\n"), "\"fullRun\": true")
+        assertContains(answer.substringAfter("\"narrowPlainRunners\": {").substringBefore("\n"), "\"fullRun\": false")
+    }
+
+    @Test
     fun `an observing run records what it would leave out and leaves out nothing`(@TempDir dir: File) {
         captured(dir)
 

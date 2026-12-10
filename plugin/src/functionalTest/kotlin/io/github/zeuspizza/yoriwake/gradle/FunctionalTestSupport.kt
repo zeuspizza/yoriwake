@@ -164,6 +164,22 @@ abstract class FunctionalTestSupport {
         assertEquals(0, exit, "git ${args.joinToString(" ")} failed")
     }
 
+    /** `yoriwakeQuery`'s answer for `:test`, written outside the project, where it is no change. */
+    protected fun queryAnswer(dir: File, vararg options: String): String {
+        val out = File(dir.parentFile, "query-${dir.name}").apply { deleteRecursively() }
+        runner(dir, "yoriwakeQuery", "--output-dir=${out.absolutePath}", *options).build()
+        return File(out, out.list()!!.single { it.startsWith("test-") && it.endsWith(".json") }).readText()
+    }
+
+    /** The test classes a query's answer lists: in its `variants` entry [variant], or its own list when null. */
+    protected fun listedClasses(json: String, variant: String? = null): Set<String> {
+        val part = if (variant == null) json.substringBefore("\"variants\"")
+        else json.substringAfter("\"variants\"").substringAfter("\"$variant\": {").substringBefore("\n")
+        val ids = if (variant == null) Regex("\"id\": \"([^\"]+)\"").findAll(part).map { it.groupValues[1] }
+        else Regex("\"([^\"]+)\"").findAll(part.substringAfter("\"tests\": [").substringBefore("], \"alsoRuns\"")).map { it.groupValues[1] }
+        return ids.map { Regex("\\[class:([^\\]]+)]").find(it)!!.groupValues[1] }.toSet()
+    }
+
     protected fun ranTests(dir: File): Set<String> =
         File(dir, "build/test-results/test")
             .listFiles { f: File -> f.name.endsWith(".xml") }

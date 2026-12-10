@@ -37,16 +37,27 @@ public final class ReplayEntry implements Entry {
                     case "--yes": options.yes = true; break;
                     case "--init-script": options.initScripts.add(value(args, ++i)); break;
                     case "--plugin-version": options.pluginVersion = value(args, ++i); break;
+                    case "--per-setting": options.perSetting = true; break;
+                    case "--catalog": options.catalog = new File(value(args, ++i)); break;
+                    case "--settings": options.settings = value(args, ++i); break;
+                    case "--isolated-capture-forks": options.isolatedCaptureForks = value(args, ++i); break;
                     default: throw new IllegalArgumentException("unknown argument " + args[i]);
                 }
             }
             if (options.project == null || options.output == null) {
                 throw new IllegalArgumentException("--project and --output are required");
             }
+            if (options.perSetting && options.catalog == null) {
+                throw new IllegalArgumentException("--per-setting needs the plugin's --catalog");
+            }
+            if (!options.perSetting && options.settings != null) {
+                throw new IllegalArgumentException("--settings picks settings for --per-setting; add --per-setting");
+            }
         } catch (IllegalArgumentException e) {
             err.println("[yoriwake] replay: " + e.getMessage());
             err.println("Usage: replay --project <dir> --output <dir> [--commits N | --all] [--resume] [--keep] [--yes]"
-                    + " [--init-script <file>]... [--plugin-version <version>]");
+                    + " [--init-script <file>]... [--plugin-version <version>]"
+                    + " [--per-setting --catalog <file> [--settings <a,b,...>] [--isolated-capture-forks <n>]]");
             return 2;
         }
         try {

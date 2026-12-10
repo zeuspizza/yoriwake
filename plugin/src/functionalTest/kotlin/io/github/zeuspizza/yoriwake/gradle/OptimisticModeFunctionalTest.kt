@@ -118,6 +118,23 @@ class OptimisticModeFunctionalTest : FunctionalTestSupport() {
     private fun warnings(output: String) = output.lines().filter { "optimistic mode:" in it }
 
     @Test
+    fun `a query's optimistic variant decides what an optimistic query and run decide, beside the safe default`(
+        @TempDir root: File,
+    ) {
+        val dir = File(root, "project").apply { mkdirs() }
+        capturedWithConfigChanged(dir)
+
+        val withVariants = queryAnswer(dir, "-Pyoriwake.base=HEAD", "--variants=default,optimistic")
+        val optimisticQuery = queryAnswer(dir, "-Pyoriwake.base=HEAD", "-Pyoriwake.mode=optimistic")
+
+        assertEquals(listedClasses(withVariants), listedClasses(withVariants, "default"), withVariants)
+        assertEquals(names("B1ContextFirstTest", "B2ContextLaterTest"), listedClasses(withVariants, "default"), withVariants)
+        assertEquals(listedClasses(optimisticQuery), listedClasses(withVariants, "optimistic"), withVariants)
+        runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-Pyoriwake.mode=optimistic").build()
+        assertEquals(ranTests(dir), listedClasses(withVariants, "optimistic"), withVariants)
+    }
+
+    @Test
     fun `optimistic mode runs only what a kept rule selects, records the rest as loosened and leaves the map`(
         @TempDir dir: File,
     ) {

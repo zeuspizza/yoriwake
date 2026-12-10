@@ -225,6 +225,10 @@ internal abstract class ExplainTask : DefaultTask() {
     @get:Input
     abstract val narrowsPlainJUnit4: Property<Boolean>
 
+    /** Whether the test task runs plain JUnit 4, read when the entry is stored. */
+    @get:Internal("a fact of the test task; the task is untracked")
+    abstract val plainJUnit4: Property<Boolean>
+
     /** The build's `narrowLineOnlyChanges`, as the run resolves it. */
     @get:Input
     abstract val narrowLineOnlyChanges: Property<Boolean>
@@ -288,6 +292,8 @@ internal abstract class ExplainTask : DefaultTask() {
         val patch: org.gradle.api.provider.Provider<String>,
         val outputDir: org.gradle.api.provider.Provider<String>,
         val limit: org.gradle.api.provider.Provider<Int>,
+        /** `--variants`: the settings to decide besides the build's own, as [QueryReport.Variant.parse] reads them. */
+        val variants: org.gradle.api.provider.Provider<String>,
         /** The build's `alwaysRun` patterns, which the run hands its test JVM. */
         val alwaysRun: List<String>,
         val classGranularity: Boolean,
@@ -334,6 +340,13 @@ internal abstract class ExplainTask : DefaultTask() {
     @TaskAction
     fun explain() {
         val options = query ?: return answer()
+        requestedVariants = options.variants.orNull?.let {
+            try {
+                QueryReport.Variant.parse(it)
+            } catch (e: IllegalArgumentException) {
+                throw org.gradle.api.InvalidUserDataException("[yoriwake] --variants: ${e.message}")
+            }
+        }
         // Whatever fails, the answer says every test runs: never an empty list that reads as none.
         try {
             asked = QueryInputs.resolve(
@@ -342,12 +355,31 @@ internal abstract class ExplainTask : DefaultTask() {
             )
             answer()
         } catch (failure: Exception) {
+            variants = null
             answerEverything(explicitBase.orNull, null, "the query failed, so every test is assumed to run: $failure", null)
         }
     }
 
     /** What a query was asked beyond the pending change, resolved once; null for an explanation. */
     private var asked: QueryInputs.Resolved? = null
+
+    /** The variants a query was asked to decide besides its own answer; null when none. */
+    private var requestedVariants: List<QueryReport.Variant>? = null
+
+    /** Each requested variant's decision, once decided. */
+    private var variants: Map<String, QueryReport.VariantAnswer>? = null
+
+    /**
+     * Whether a selecting run of this task runs every test because it is off the JUnit Platform:
+     * only the Platform's filter deselects, and plain JUnit 4 only with `narrowPlainRunners`.
+     */
+    private fun offPlatformRunsEverything(options: QueryOptions, narrowPlainRunners: Boolean): Boolean =
+        !options.platform.getOrElse(true) &&
+            !(plainJUnit4.getOrElse(false) && (narrowPlainRunners || narrowsPlainJUnit4.getOrElse(false)))
+
+    private fun offPlatformReason() =
+        "${taskPath.get()} does not run on the JUnit Platform, so a selecting run runs every test" +
+            (if (plainJUnit4.getOrElse(false)) " unless narrowPlainRunners is on" else "")
 
     private fun answer() {
         val taskPath = taskPath.get()
@@ -572,14 +604,19 @@ internal abstract class ExplainTask : DefaultTask() {
         }
         val strictness = Strictness.of(this.mode.orNull)
         // The selecting run's own step, on a copy: it writes the change set and the capture markers
-        // beside the map it reads, and this task must leave the map as it was.
-        val copy = Files.createTempDirectory("yoriwake-explain").toFile()
-        try {
+        // beside the map it reads, and this task must leave the map as it was. A query's variants
+        // each take the step again on a copy of their own, with their flags.
+        fun selectingStep(
+            copy: File,
+            properties: Properties,
+            strictness: Strictness,
+            narrowDependencies: Boolean,
+            narrowLineOnly: Boolean,
+            host: ExplainingHost,
+        ): SelectingStep.Worked {
             mapDir.copyRecursively(copy, overwrite = true)
-            val properties = Properties().apply {
-                setProperty(AgentContract.CHANGE_SET_FILE_PROPERTY, File(copy, AgentContract.CHANGE_SET_FILE).absolutePath)
-                setProperty(AgentContract.MODE_PROPERTY, strictness.token())
-            }
+            properties.setProperty(AgentContract.CHANGE_SET_FILE_PROPERTY, File(copy, AgentContract.CHANGE_SET_FILE).absolutePath)
+            properties.setProperty(AgentContract.MODE_PROPERTY, strictness.token())
             val dependencyContext = dependencies?.let { held ->
                 DependencyRule.Context(
                     git = git,
@@ -590,7 +627,7 @@ internal abstract class ExplainTask : DefaultTask() {
                     jvmArguments = { held.jvmArguments.get() },
                     configurations = { held.configurations.get() },
                     ownBuildFile = ownBuildFile(facts),
-                    narrowDependencies = held.narrowDependencies,
+                    narrowDependencies = narrowDependencies,
                     effect = {
                         val read = held.testInputs?.orNull
                         val rules = environment
@@ -599,12 +636,12 @@ internal abstract class ExplainTask : DefaultTask() {
                     },
                 )
             }
-            val step = SelectingStep.run(
+            return SelectingStep.run(
                 SelectingStep.Inputs(
                     copy, rootDir, paths, base, baseOrigin, sourceDirs, facts,
                     notReadByTests.getOrElse(emptyList()), ignore, declared, observing = false,
                     dependencies = dependencyContext,
-                    narrowLineOnlyChanges = narrowLineOnlyChanges.get(),
+                    narrowLineOnlyChanges = narrowLineOnly,
                     taskInputs = { extraTaskInputs(rootDir, testInputs?.files.orEmpty(), testOwned?.files.orEmpty()) },
                     testJvmArgs = { environmentView.orNull?.jvmArgs.orEmpty() },
                     stamp = stamp,
@@ -617,8 +654,62 @@ internal abstract class ExplainTask : DefaultTask() {
                     stampedConstants = stampedConstants.getOrElse(emptyList()),
                     asked = unedited,
                 ),
+                host,
+            )
+        }
+        val copy = Files.createTempDirectory("yoriwake-explain").toFile()
+        try {
+            val properties = Properties()
+            val step = selectingStep(
+                copy, properties, strictness, dependencies?.narrowDependencies ?: false, narrowLineOnlyChanges.get(),
                 ExplainingHost(taskPath, properties) { logger.lifecycle(it) },
             )
+            // A query's variants: each the build's own settings with its flags on, decided as a run
+            // with those flags would decide it, from the same map and change set. Before the run's
+            // own refusals below, since a variant's flags can lift one (a bump narrowDependencies
+            // accepts).
+            val ids by lazy { map.entries().map { it.testId() } }
+            val testClasses by lazy { io.github.zeuspizza.yoriwake.gradle.bytecode.QueryScan.testClasses(facts.testOutputs.files) }
+            variants = requestedVariants?.associate { variant ->
+                val variantCopy = Files.createTempDirectory("yoriwake-variant").toFile()
+                try {
+                    val variantProperties = Properties()
+                    val variantStep = selectingStep(
+                        variantCopy, variantProperties,
+                        if (variant.optimistic) Strictness.OPTIMISTIC else strictness,
+                        variant.narrowDependencies || dependencies?.narrowDependencies == true,
+                        variant.narrowLineOnlyChanges || narrowLineOnlyChanges.get(),
+                        ExplainingHost(taskPath, variantProperties) {},
+                    )
+                    val variantRefused = variantProperties.getProperty(AgentContract.REFUSED_PROPERTY)
+                    variant.name to if (variantRefused != null && !variantStep.widening.forces) {
+                        QueryReport.VariantAnswer.everything(
+                            io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED.token(),
+                            variantRefused,
+                            ids.size,
+                        )
+                    } else {
+                        // In the order the answer above takes them: the decision, then the pins.
+                        val variantDecision = FilterRule.decisionFrom(
+                            FilterRule.resolveInputs { variantProperties.getProperty(it) }, variantCopy, null,
+                        )
+                        query!!.alwaysRun.takeIf { it.isNotEmpty() }?.let {
+                            variantProperties.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, it.joinToString(","))
+                        }
+                        val variantInputs = FilterRule.resolveInputs { variantProperties.getProperty(it) }
+                        if (offPlatformRunsEverything(query!!, variant.narrowPlainRunners)) {
+                            QueryReport.VariantAnswer.everything(null, offPlatformReason(), ids.size)
+                        } else {
+                            QueryReport.VariantAnswer.of(
+                                QueryAnswer.of(variantInputs, variantDecision, ids), variantStep.scoped, testClasses,
+                                wholeClasses = plainJUnit4.getOrElse(false), mapIds = ids,
+                            )
+                        }
+                    }
+                } finally {
+                    variantCopy.deleteRecursively()
+                }
+            }
             val scoped = step.scoped
             val widening = step.widening
             // A refusal of the inline widening keeps the full explanation, with what the scan found;
@@ -666,7 +757,10 @@ internal abstract class ExplainTask : DefaultTask() {
             query?.let { options ->
                 options.alwaysRun.takeIf { it.isNotEmpty() }?.let { properties.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, it.joinToString(",")) }
                 val inputs = FilterRule.resolveInputs { properties.getProperty(it) }
-                val ids = map.entries().map { it.testId() }
+                if (offPlatformRunsEverything(options, false)) {
+                    answerEverything(base, null, offPlatformReason(), null)
+                    return
+                }
                 answerDecided(options, base, stamp, strictness, scoped, QueryAnswer.of(inputs, decision, ids))
                 return
             }
@@ -746,6 +840,8 @@ internal abstract class ExplainTask : DefaultTask() {
             task = taskPath.get(), pluginVersion = McpJar.bundledVersion(), runCommand = runCommand(),
             base = base?.ifEmpty { null }, selectable = selectable, fullRun = true, fullRunKind = kind?.token(),
             refusalKind = refusalKind, reason = reason, inputs = asked?.inputs ?: QueryReport.Inputs(),
+            // Whatever made this answer everything makes every variant's too, unless each was decided.
+            variants = variants ?: requestedVariants?.associate { it.name to QueryReport.VariantAnswer.everything(kind?.token(), reason) },
         )
     )
 
@@ -762,6 +858,7 @@ internal abstract class ExplainTask : DefaultTask() {
             base = base, mapCommit = mapCommit, mode = strictness.token(),
             fullRun = answer.fullRun, fullRunKind = answer.fullRunKind, refusalKind = answer.refusalKind, reason = answer.reason,
             inputs = asked?.inputs ?: QueryReport.Inputs(),
+            variants = variants,
             changedClasses = scoped.change.classPrefixes.size,
             unmappablePathsSample = scoped.change.unmappablePaths.sorted(),
             known = answer.known,
@@ -843,6 +940,7 @@ internal abstract class ExplainTask : DefaultTask() {
                 task.narrowsPlainJUnit4.set(project.provider {
                     narrowPlainRunners && test.options is org.gradle.api.tasks.testing.junit.JUnitOptions
                 })
+                task.plainJUnit4.set(project.provider { test.options is org.gradle.api.tasks.testing.junit.JUnitOptions })
                 if (scope is ScopeOutcome.NotApplied) {
                     task.declined = scope.detail
                     task.declinedKind = scope.kind.token
@@ -942,6 +1040,7 @@ internal abstract class ExplainTask : DefaultTask() {
                     patch = query.flatMap { it.askedPatch },
                     outputDir = query.flatMap { it.askedOutputDir },
                     limit = query.flatMap { it.limit }.map { it.toInt() },
+                    variants = query.flatMap { it.variants },
                     alwaysRun = alwaysRun,
                     classGranularity = settings.classGranularity,
                     platform = test.map { it.options is org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions },

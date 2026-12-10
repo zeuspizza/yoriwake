@@ -7004,6 +7004,20 @@ MUTATIONS = [
      "        return atCommit.contains(Outcome.FAILED) ? Kind.INDUCED : Kind.ORDER_DEPENDENT;\n",
      "        return atCommit.contains(Outcome.FAILED) ? Kind.INDUCED : Kind.PRE_EXISTING;\n",
      mcp_unit_suite, "passingAloneOnBothSidesIsOrderDependentNotClean"),
+    # A setting's row in the replay's table is its query variant: a variant decided without its own
+    # flag would print the default's selection under the setting's name, and no miss.
+    ("a query's optimistic variant is decided without optimistic mode", EXPLAIN_TASK,
+     "                        if (variant.optimistic) Strictness.OPTIMISTIC else strictness,\n",
+     "                        strictness,\n",
+     functional_suite, "a query's optimistic variant decides what an optimistic query and run decide"),
+    ("a query's narrowDependencies variant is decided without the flag", EXPLAIN_TASK,
+     "                        variant.narrowDependencies || dependencies?.narrowDependencies == true,\n",
+     "                        dependencies?.narrowDependencies == true,\n",
+     functional_suite, "a query's narrowDependencies variant decides what the flag decides"),
+    ("a query's narrowLineOnlyChanges variant is decided without the flag", EXPLAIN_TASK,
+     "                        variant.narrowLineOnlyChanges || narrowLineOnlyChanges.get(),\n",
+     "                        narrowLineOnlyChanges.get(),\n",
+     functional_suite, "a query's narrowLineOnlyChanges variant decides what the flag decides"),
     # The doctor: it reads the build before any test runs, never touches the map, and offers a
     # setting that runs fewer tests only among the opt-ins, with what it can skip.
     ("the doctor stops reading in-JVM parallelism", DOCTOR_TASK,

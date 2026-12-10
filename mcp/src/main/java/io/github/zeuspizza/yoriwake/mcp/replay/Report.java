@@ -30,6 +30,7 @@ final class Report {
     private final List<Map<String, Object>> unresolved = new ArrayList<>();
     private final Map<String, Long> forced = new TreeMap<>();
     private final List<Map<String, Object>> shares = new ArrayList<>();
+    private Map<String, Object> settings;
     private int commitsBroke;
     private int commitsAllSelected;
     private int induced;
@@ -116,6 +117,11 @@ final class Report {
                 "selected", selected, "known", known, "share", share));
     }
 
+    /** The per-setting table, which {@code replay.json} carries as {@code settings}. */
+    void settings(Map<String, Object> table) {
+        settings = table;
+    }
+
     int judgedCommits() {
         return shares.size();
     }
@@ -150,6 +156,9 @@ final class Report {
         notJudged.put("unresolved", unresolved);
         notJudged.put("preExisting", preExisting);
         json.put("notJudged", notJudged);
+        if (settings != null) {
+            json.put("settings", settings);
+        }
         json.put("conditions", conditions);
         return json;
     }

@@ -118,6 +118,21 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
         const val FORCED_SHARE = "yoriwake.internal.payback.forcedShare"
 
         /**
+         * The flags as the builds `yoriwakeReplay` runs see them, which never get the replay's own -P
+         * flags: a flag passed there reads as its `gradle.properties` value, if any.
+         */
+        fun replayed(root: Project): Settings {
+            val passed = root.gradle.startParameter.projectProperties
+            val file = java.util.Properties().apply {
+                root.file("gradle.properties").takeIf { it.isFile }?.reader()?.use { load(it) }
+            }
+            return Settings({ key -> if (key in passed) file.getProperty(key) else root.providers.gradleProperty(key).orNull }) { null }
+        }
+
+        /** [name]'s value as given, unparsed, for a task that passes it on. */
+        fun raw(project: Project, name: String): org.gradle.api.provider.Provider<String> = project.providers.gradleProperty(name)
+
+        /**
          * Via `providers.gradleProperty`, which is allowed under Isolated Projects and keys the
          * configuration cache; the root build's start parameter says only whether the command line
          * passed it.

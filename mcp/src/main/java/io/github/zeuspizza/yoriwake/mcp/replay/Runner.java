@@ -38,6 +38,13 @@ final class Runner {
         boolean yes;
         List<String> initScripts = new ArrayList<>();
         String pluginVersion;
+        /** Also decides every setting at each commit, from the catalog the plugin wrote to {@link #catalog}. */
+        boolean perSetting;
+        File catalog;
+        /** {@code --settings}: the settings asked for, or null for every one. */
+        String settings;
+        /** Passed on to each recording a setting makes. */
+        String isolatedCaptureForks;
     }
 
     /** A replay that cannot start or go on, with why; the walk's state is kept for a resume. */
@@ -64,6 +71,8 @@ final class Runner {
     /** Set once the replay is stopping; guarded by this runner, so no row is written after the stop's own. */
     private boolean stopping;
     private List<String> chain;
+    /** The per-setting mode's settings; null without it. */
+    private Settings settings;
 
     Runner(Options options, PrintStream out) {
         this.options = options;
@@ -76,11 +85,20 @@ final class Runner {
         int n = options.all ? -1 : options.commits == null ? DEFAULT_COMMITS : options.commits;
         chain = chain(top, n);
         n = chain.size() - 1;
+        if (options.perSetting) {
+            try {
+                settings = Settings.read(options.catalog, options.settings);
+            } catch (IllegalArgumentException e) {
+                throw new Stop("--settings: " + e.getMessage(), 2);
+            }
+        }
+        int recordings = settings == null ? 0 : settings.measured(Settings.Kind.RECORDING).size();
+        String runs = (n + 1) + " full runs" + (recordings == 0 ? "" : " plus " + recordings + " recordings for the settings that record");
         out.println("[yoriwake] replay: " + n + " commits from " + chain.get(0).substring(0, 10) + " to "
-                + chain.get(n).substring(0, 10) + ": " + (n + 1) + " full runs, plus re-runs of each failing test.");
+                + chain.get(n).substring(0, 10) + ": " + runs + ", plus re-runs of each failing test.");
         if (options.all || n > LARGE_REPLAY) {
-            out.println("[yoriwake] replay: warning: " + n + " commits is about " + (n + 1)
-                    + " full runs of the suite; replay fewer with --commits N.");
+            out.println("[yoriwake] replay: warning: " + n + " commits is about " + runs
+                    + " of the suite; replay fewer with --commits N.");
         }
         Map<String, Object> key = key(top, n);
         File output = options.output;
@@ -138,9 +156,16 @@ final class Runner {
                 Map<String, Object> row = stepZero(worktree);
                 append(row);
                 rows.add(row);
-                long perStep = System.currentTimeMillis() - started;
+                // The settings' recordings are made once, at step 0, so they are not a step's cost.
+                long recorded = 0;
+                for (Object r : row.get("recordings") instanceof List ? (List<?>) row.get("recordings") : List.of()) {
+                    recorded += ((Number) ((Map<?, ?>) r).get("millis")).longValue();
+                }
+                long perStep = System.currentTimeMillis() - started - recorded;
                 long estimate = perStep * n;
-                out.println("[yoriwake] replay: step 0 took " + minutes(perStep) + "; the remaining " + n + " steps, about " + minutes(estimate) + ".");
+                out.println("[yoriwake] replay: step 0 took " + minutes(perStep)
+                        + (recorded == 0 ? "" : ", and the settings' recordings " + minutes(recorded))
+                        + "; the remaining " + n + " steps, about " + minutes(estimate) + ".");
                 if (options.all || n > LARGE_REPLAY) {
                     out.println("[yoriwake] replay: warning: " + n + " commits, about " + hours(estimate) + "; replay fewer with --commits N.");
                 }
@@ -191,6 +216,7 @@ final class Runner {
             throw new Stop("the first commit's run recorded no test task, so there is no map to replay from: " + trial.get("failure"), 1);
         }
         Map<String, Object> row = row(0, chain.get(0), null, "baseline");
+        row.put("recordingMillis", result.millis);
         List<Object> tasks = new ArrayList<>();
         for (Map<String, Object> task : trialTasks(trial)) {
             String path = (String) task.get("task");
@@ -202,7 +228,62 @@ final class Runner {
             tasks.add(entry);
         }
         row.put("tasks", tasks);
+        if (settings != null) {
+            row.put("recordings", recordSettings(worktree));
+        }
         return row;
+    }
+
+    /**
+     * The maps the per-setting mode decides from besides the walk's, made at the first commit: the
+     * default's map kept as it is now, and one recording per recording-time setting, each in a
+     * project cache directory of its own. A budget picks from the default's map, as it would from
+     * a previous recording.
+     */
+    private List<Object> recordSettings(File worktree) throws IOException {
+        File base = worktree.getParentFile();
+        File maps = new File(build.cacheDir, MapFiles.MAP_ROOT_DIR);
+        File c0 = cacheFor(base, SettingsTable.C0);
+        GradleBuild.deleteTree(c0);
+        GradleBuild.copyTree(maps, new File(c0, MapFiles.MAP_ROOT_DIR));
+        List<Object> recorded = new ArrayList<>();
+        for (Settings.Setting setting : settings.measured(Settings.Kind.RECORDING)) {
+            File cache = cacheFor(base, setting.name);
+            GradleBuild.deleteTree(cache);
+            if (setting.name.startsWith(Settings.BUDGET)) {
+                File copied = new File(cache, MapFiles.MAP_ROOT_DIR);
+                GradleBuild.copyTree(maps, copied);
+                // Without its capture commit the map is not current, so the run records anew.
+                MapFiles.dropCaptureCommits(copied);
+            }
+            List<String> flags = new ArrayList<>(setting.flags());
+            if (options.isolatedCaptureForks != null) {
+                flags.add("-Pyoriwake.isolatedCaptureForks=" + options.isolatedCaptureForks);
+            }
+            out.println("[yoriwake] replay: recording " + setting.name + " at the first commit");
+            GradleBuild recording = new GradleBuild(worktree, cache, options.initScripts, options.pluginVersion,
+                    System.getProperty("java.home"), out);
+            GradleBuild.Result result = recording.trial(flags);
+            Map<String, Object> trial = recording.trialJson();
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("setting", setting.name);
+            entry.put("millis", result.millis);
+            boolean ok = trial != null && recordedTasks(trial) > 0;
+            entry.put("state", ok ? "recorded" : "failed");
+            if (!ok) {
+                entry.put("error", trial == null ? result.firstError() : "it recorded no test task");
+            }
+            if (options.isolatedCaptureForks != null) {
+                entry.put("forks", options.isolatedCaptureForks);
+            }
+            recorded.add(entry);
+        }
+        return recorded;
+    }
+
+    /** The project cache directory of a map the per-setting mode keeps beside the walk's. */
+    private static File cacheFor(File base, String name) {
+        return new File(base, "cache-" + name.replaceAll("[^A-Za-z0-9._-]", "_"));
     }
 
     private Map<String, Object> step(File worktree, int k, List<Map<String, Object>> rows) throws IOException {
@@ -224,10 +305,26 @@ final class Runner {
         Map<String, Map<String, Object>> answers;
         String queryError = null;
         try {
-            answers = build.query(chain.get(lastBuilt), new File(worktree.getParentFile(), "query"));
+            answers = build.query(chain.get(lastBuilt), new File(worktree.getParentFile(), "query"),
+                    settings == null ? List.of() : settings.walkVariants());
         } catch (IOException e) {
             answers = Map.of();
             queryError = e.getMessage();
+        }
+        // Each map recorded once at the first commit, decided over everything since it.
+        Map<String, Map<String, Map<String, Object>>> onceAnswers = new LinkedHashMap<>();
+        if (settings != null) {
+            for (String map : onceMaps(rows.get(0))) {
+                GradleBuild once = new GradleBuild(worktree, cacheFor(worktree.getParentFile(), map), options.initScripts,
+                        options.pluginVersion, System.getProperty("java.home"), out);
+                try {
+                    onceAnswers.put(map, once.query(chain.get(0), new File(worktree.getParentFile(), "query-once"), settings.mapVariants()));
+                } catch (IOException e) {
+                    // Its rows read this commit as not judged; the reason is only here.
+                    out.println("[yoriwake] replay: the query on " + map + "'s map at " + commit.substring(0, 10) + " failed: " + e.getMessage());
+                    onceAnswers.put(map, Map.of());
+                }
+            }
         }
         GradleBuild.Result result = build.trial();
         Map<String, Object> trial = build.trialJson();
@@ -260,7 +357,11 @@ final class Runner {
             entry.put("fullRunKind", answer.get("fullRunKind"));
             entry.put("selected", answer.get("selected") == null ? 0L : answer.get("selected"));
             entry.put("known", answer.get("known") == null ? 0L : answer.get("known"));
-            entry.put("failures", classify(worktree, path, k, lastBuilt, answer, new ArrayList<>(MapFiles.failures(mapDir))));
+            List<Object> failures = classify(worktree, path, k, lastBuilt, answer, new ArrayList<>(MapFiles.failures(mapDir)));
+            entry.put("failures", failures);
+            if (settings != null) {
+                decide(entry, failures, path, answer, onceAnswers);
+            }
         }
         row.put("tasks", tasks);
         row.put("millis", System.currentTimeMillis() - started);
@@ -333,6 +434,68 @@ final class Runner {
         return classified;
     }
 
+    /**
+     * Each setting's decision for the task, by {@code <map>/<variant>}, and whether each failure was
+     * selected under it: from the walk's answer's variants and from each map recorded once.
+     */
+    @SuppressWarnings("unchecked")
+    private static void decide(Map<String, Object> entry, List<Object> failures, String task, Map<String, Object> answer,
+                               Map<String, Map<String, Map<String, Object>>> onceAnswers) {
+        Map<String, Map<String, Object>> byKey = new LinkedHashMap<>();
+        variants(SettingsTable.WALK, answer, byKey);
+        onceAnswers.forEach((map, answers) -> {
+            Map<String, Object> once = answers.get(task);
+            if (once != null) {
+                variants(map, once, byKey);
+            }
+        });
+        Map<String, Object> decisions = new LinkedHashMap<>();
+        byKey.forEach((key, variant) -> {
+            Map<String, Object> decision = new LinkedHashMap<>();
+            boolean full = Boolean.TRUE.equals(variant.get("fullRun"));
+            decision.put("fullRun", full);
+            decision.put("fullRunKind", variant.get("fullRunKind"));
+            decision.put("selected", full ? variant.get("known") : variant.get("selected"));
+            decision.put("known", variant.get("known"));
+            decisions.put(key, decision);
+        });
+        entry.put("decisions", decisions);
+        for (Object f : failures) {
+            Map<String, Object> failure = (Map<String, Object>) f;
+            Map<String, Object> selectedBy = new LinkedHashMap<>();
+            byKey.forEach((key, variant) -> selectedBy.put(key, Step.selected(variant, (String) failure.get("id"))));
+            failure.put("selectedBy", selectedBy);
+        }
+    }
+
+    /** An answer's variants into {@code byKey} as {@code <map>/<variant>}, in this replay's spelling of a variant. */
+    @SuppressWarnings("unchecked")
+    private static void variants(String map, Map<String, Object> answer, Map<String, Map<String, Object>> byKey) {
+        Object variants = answer.get("variants");
+        if (variants instanceof Map) {
+            ((Map<String, Object>) variants).forEach((name, variant) ->
+                    byKey.put(map + "/" + Settings.normalized(name), (Map<String, Object>) variant));
+        }
+    }
+
+    /** The maps recorded once whose recording succeeded, the default's own first among them. */
+    @SuppressWarnings("unchecked")
+    private static List<String> onceMaps(Map<String, Object> baseline) {
+        List<String> maps = new ArrayList<>();
+        Object recordings = baseline.get("recordings");
+        if (!(recordings instanceof List)) {
+            return maps;
+        }
+        maps.add(SettingsTable.C0);
+        for (Object r : (List<Object>) recordings) {
+            Map<String, Object> recording = (Map<String, Object>) r;
+            if ("recorded".equals(recording.get("state"))) {
+                maps.add((String) recording.get("setting"));
+            }
+        }
+        return maps;
+    }
+
     /** The trial's per-test lines of each re-run; null for a run that ran no test at all. */
     private List<List<String>> reruns(String task, Set<String> filters, File mapDir, int times) throws IOException {
         List<List<String>> runs = new ArrayList<>();
@@ -375,7 +538,13 @@ final class Runner {
     }
 
     private void writeReport(File output, Map<String, Object> key) throws IOException {
-        Report report = new Report(key, conditions(key), checkpoint.rows());
+        Map<String, Object> conditions = conditions(key);
+        Report report = new Report(key, conditions, checkpoint.rows());
+        if (settings != null) {
+            SettingsTable table = new SettingsTable(settingsKey(), checkpoint.rows());
+            report.settings(table.json());
+            Files.write(new File(output, "settings.md").toPath(), table.markdown(conditions).getBytes(StandardCharsets.UTF_8));
+        }
         Files.write(new File(output, "replay.md").toPath(), report.markdown().getBytes(StandardCharsets.UTF_8));
         Files.write(new File(output, "replay.json").toPath(), (Json.write(report.json()) + "\n").getBytes(StandardCharsets.UTF_8));
         out.println("[yoriwake] replay: " + report.judgedCommits() + " commits judged; the report is " + new File(output, "replay.md"));
@@ -510,7 +679,23 @@ final class Runner {
         key.put("pluginVersion", options.pluginVersion);
         key.put("jdk", System.getProperty("java.vendor") + " " + System.getProperty("java.version"));
         key.put("gradleWrapper", wrapperVersion(top));
+        key.put("settings", settingsKey());
         return key;
+    }
+
+    /** The per-setting mode's settings as the key holds them: each measured, or with why not. Empty without the mode. */
+    private List<Map<String, Object>> settingsKey() {
+        List<Map<String, Object>> list = new ArrayList<>();
+        if (settings != null) {
+            for (Settings.Setting setting : settings.all) {
+                Map<String, Object> one = new LinkedHashMap<>();
+                one.put("name", setting.name);
+                one.put("kind", setting.kind.name().toLowerCase(Locale.ROOT));
+                one.put("reason", setting.reason);
+                list.add(one);
+            }
+        }
+        return list;
     }
 
     private static String wrapperVersion(File top) {

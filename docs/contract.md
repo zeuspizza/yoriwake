@@ -457,7 +457,8 @@ different things in two categories. A test checks this table against the code, b
 
 `replay.jsonl`: one JSON object per line. The first is `{"key": {...}}`, the conditions a resume
 must match: `rootCommit`, `chainFirst`, `chainLast`, `commits`, `pluginVersion`, `jdk`,
-`gradleWrapper`. Every later line is one step, written when it finishes; a later line for the same
+`gradleWrapper`, `settings` (with `--per-setting`, each setting's `name`, `kind`: `selection`,
+`recording` or `listed`, and `reason` when it is not measured; else empty). Every later line is one step, written when it finishes; a later line for the same
 `step` replaces an earlier one:
 
 | Field | Value |
@@ -468,13 +469,24 @@ must match: `rootCommit`, `chainFirst`, `chainLast`, `commits`, `pluginVersion`,
 | `state` | `baseline` (step 0), `judged`, `unbuildable` (with `error`, Gradle's first error line), `unresolved` (the replay stopped during it; a resume runs it again) |
 | `tasks` | Per test task: `task`, `trialState` (the trial's state), `captureAfter` (the map's capture commit after the step), and for a judged step `state` (`judged`, `forced`, `undetermined` with `reason`: `guest-selection`, `not-executed`, `map-not-dated`, `no-prediction`), `fullRunKind`, `selected`, `known`, `failures` |
 | `failures` | Per failing test: `id`, `class` (`induced`, `pre-existing`, `undetermined: order-dependent`, `undetermined: unstable`, `undetermined: identity`, `undetermined: rerun-failed`), `selected`, `atCommit` and `atBase` (each re-run's `passed`, `failed` or `no_result`), and `why` when not selected. Step 0 lists the baseline's failing ids only |
+| `recordingMillis`, `recordings` | Step 0: the default's recording time; with `--per-setting`, each recording-time setting's recording at the first commit (`setting`, `millis`, `state`: `recorded` or `failed` with `error`, `forks` when passed) |
+| `decisions`, `selectedBy` | With `--per-setting`, per judged task: each decision by `<map>/<variant>` (`fullRun`, `fullRunKind`, `selected`, `known`), where `<map>` is `walk` (the step's own map), `c0` (the default's map of the first commit) or a recording-time setting's name, and `<variant>` is a `query.json` variant name with its flags sorted. Each failure's `selectedBy` says per key whether that decision ran it |
 
 `replay.json` is derived from the rows alone: `version` (1), `key`, `judgedCommits`, `missed`,
 `possibleMisses`, `recall` (`commitsThatBrokeATest`, `commitsWhoseFailuresWereAllSelected`,
 `inducedFailures`, `inducedFailuresSelected`), `forced` (task runs per full-run kind),
 `selectedShare` (`perCommit` with `selected`, `known` and `share` from 0 to 1, forced runs as 1;
 `median`, `lowest`, `highest`), `notJudged` (`undeterminedFailures`, `undeterminedTasks`,
-`unbuildable`, `unresolved`, `preExisting`) and `conditions`. `replay.md` is the same in prose.
+`unbuildable`, `unresolved`, `preExisting`), `settings` with `--per-setting`, and `conditions`.
+`replay.md` is the same in prose.
+
+`settings` (and `settings.md`, the same in prose): `rows`, the default first, then each measured
+setting and, after the recording-time ones, `default rules, map recorded once at c0`; each with
+`name`, `decision` (its key), `missed` of `inducedAtRisk`, `possibleMisses`, `judgedCommits`,
+`testsRunMedian`, `shareMedian` (0 to 1), `forcedCommits`, `recordingCost`, `notJudgedCommits` (by
+reason) and `notes`. `combined`: rows `A` and `B` with their `settings`, as a row, or with `absent`
+and why. `notJudged`: each setting not measured, with its `reason`. `statement`: what a row with no
+miss does not show.
 `replay.lock` is held while a replay runs and names its process.
 
 ## Versions

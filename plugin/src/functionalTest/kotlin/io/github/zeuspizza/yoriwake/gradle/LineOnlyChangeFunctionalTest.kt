@@ -93,6 +93,18 @@ class LineOnlyChangeFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a query's narrowLineOnlyChanges variant decides what the flag decides, beside the default`(@TempDir dir: File) {
+        selectAfter(dir, minimalBuild, javaSample, javaTests, edited = secondClass.first, edit = commentAboveThrice)
+
+        val withVariants = queryAnswer(dir, "-Pyoriwake.base=HEAD", "--variants=default,narrowLineOnlyChanges")
+        val flagged = queryAnswer(dir, "-Pyoriwake.base=HEAD", flag)
+
+        assertEquals(setOf("dev.sample.BetaTest"), listedClasses(withVariants, "default"), withVariants)
+        assertEquals(emptySet(), listedClasses(flagged), flagged)
+        assertEquals(listedClasses(flagged), listedClasses(withVariants, "narrowLineOnlyChanges"), withVariants)
+    }
+
+    @Test
     fun `with the flag, a changed operator still selects as it always did`(@TempDir dir: File) {
         val (explained, output) = selectAfter(
             dir, minimalBuild, javaSample, javaTests, edited = secondClass.first, flags = listOf(flag),

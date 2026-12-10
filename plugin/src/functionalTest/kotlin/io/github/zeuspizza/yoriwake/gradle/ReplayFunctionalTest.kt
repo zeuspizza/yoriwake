@@ -104,6 +104,39 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a replay per setting decides every setting at each commit, records the recording ones once, and lists the rest`(@TempDir dir: File) {
+        val repo = repository(dir)
+        edit(repo, alpha, "package dev.sample;\npublic class Alpha { public int twice(int n) { return n - 1; } }\n", "alpha broken")
+        edit(repo, beta, "package dev.sample;\n// thrice\npublic class Beta { public int thrice(int n) { return 3 * n; } }\n", "beta commented")
+
+        val result = runner(repo, *replayArgs(dir, "--commits", "2", "--per-setting")).build()
+
+        val out = File(repo, "build/yoriwake-replay")
+        val table = File(out, "settings.md").readText()
+        assertContains(table, "| default | 0 of 1 |")
+        assertContains(table, "| optimistic | 0 of 1 |")
+        assertContains(table, "| narrowLineOnlyChanges | 0 of 1 | 0 | ")
+        assertContains(table, "| no recording of its own |")
+        assertContains(table, "| isolatedCapture | 0 of 1 |")
+        assertContains(table, "| isolatedCaptureBudget=2x | 0 of 1 |")
+        assertContains(table, "map recorded once at c0; misses a lower bound")
+        assertContains(table, "| default rules, map recorded once at c0 | 0 of 1 |")
+        assertContains(table, "- narrowPlainRunners: no test task runs plain JUnit 4, so it cannot change which tests run")
+        assertContains(table, "- recordSequentially: not a row")
+        assertContains(File(out, "replay.json").readText(), "\"settings\":{\"rows\":[")
+        val rows = File(out, "replay.jsonl").readLines()
+        assertContains(rows[1], "{\"setting\":\"isolatedCapture\",")
+        assertContains(rows[1], "\"setting\":\"isolatedCaptureBudget=2x\",")
+        assertFalse("\"state\":\"failed\"" in rows[1], rows[1])
+        assertContains(result.output, "3 full runs plus 2 recordings for the settings that record")
+
+        val other = runner(repo, *replayArgs(dir, "--commits", "2", "--per-setting", "--settings", "narrowDependencies", "--resume")).buildAndFail()
+        assertContains(other.output, "settings was [")
+        val older = runner(repo, *replayArgs(dir, "--commits", "2", "--per-setting", "--settings", "isolatedCaptureBudget=1x")).buildAndFail()
+        assertContains(older.output, "is not a budget above 1x")
+    }
+
+    @Test
     fun `a replay asked for two chains at once, or for more history than the clone holds, is refused before any build`(@TempDir dir: File) {
         val repo = repository(dir)
 
