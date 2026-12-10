@@ -60,7 +60,13 @@ final class Checkpoint implements AutoCloseable {
             lock = null;
         }
         if (lock == null) {
-            String holder = new String(Files.readAllBytes(lockPath.toPath()), StandardCharsets.UTF_8).trim();
+            String holder;
+            try {
+                holder = new String(Files.readAllBytes(lockPath.toPath()), StandardCharsets.UTF_8).trim();
+            } catch (IOException e) {
+                // Windows locks are mandatory: the holder's pid cannot be read while it holds the lock.
+                holder = "";
+            }
             lockFile.close();
             throw new Refused("another replay is writing to " + output + " (process " + (holder.isEmpty() ? "unknown" : holder) + ")");
         }
