@@ -45,6 +45,8 @@ final class Runner {
         String settings;
         /** Passed on to each recording a setting makes. */
         String isolatedCaptureForks;
+        /** {@code --build-timeout}: minutes a build may run, 0 for no limit; null derives it from step 0. */
+        Integer buildTimeoutMinutes;
     }
 
     /** A replay that cannot start or go on, with why; the walk's state is kept for a resume. */
@@ -60,6 +62,12 @@ final class Runner {
     static final int DEFAULT_COMMITS = 10;
     static final int LARGE_REPLAY = 50;
     static final long CONFIRM_ABOVE_MILLIS = 2 * 60 * 60 * 1000L;
+    /**
+     * A build after step 0 may take this many times step 0's full run before it is stopped as hung:
+     * a re-run at another commit recompiles, and a commit may add tests, but not tenfold.
+     */
+    static final int DEADLINE_TIMES_STEP_ZERO = 5;
+    static final long DEADLINE_AT_LEAST_MILLIS = 30 * 60 * 1000L;
     static final int EXIT_STOPPED_FOR_CONFIRMATION = 3;
     private static final String STATE_FILE = "replay.state";
 
@@ -73,6 +81,10 @@ final class Runner {
     private List<String> chain;
     /** The per-setting mode's settings; null without it. */
     private Settings settings;
+    /** How long each build may run; 0 for no limit. */
+    private long deadline;
+    /** Why a re-run of the task being classified has no result, when it was stopped at its deadline. */
+    private String rerunStopped;
 
     Runner(Options options, PrintStream out) {
         this.options = options;
@@ -149,6 +161,9 @@ final class Runner {
         build = new GradleBuild(worktree, cache, options.initScripts, options.pluginVersion, System.getProperty("java.home"), out);
         List<Map<String, Object>> rows = new ArrayList<>(checkpoint.rows());
         rows.removeIf(r -> "unresolved".equals(r.get("state")));
+        // Step 0 has no measure of a build yet, so only an asked-for limit holds there.
+        deadline = options.buildTimeoutMinutes == null ? 0 : options.buildTimeoutMinutes * 60_000L;
+        build.deadline(deadline);
         boolean failed = true;
         try {
             if (rows.isEmpty()) {
@@ -161,21 +176,28 @@ final class Runner {
                 for (Object r : row.get("recordings") instanceof List ? (List<?>) row.get("recordings") : List.of()) {
                     recorded += ((Number) ((Map<?, ?>) r).get("millis")).longValue();
                 }
-                long perStep = System.currentTimeMillis() - started - recorded;
+                // Step 0 timed one query; a step asks one for the walk and one per map recorded once.
+                long query = ((Number) row.get("queryMillis")).longValue();
+                long perStep = System.currentTimeMillis() - started - recorded - query + query * (1 + onceMaps(row).size());
                 long estimate = perStep * n;
-                out.println("[yoriwake] replay: step 0 took " + minutes(perStep)
+                out.println("[yoriwake] replay: step 0 took " + minutes(perStep - query * onceMaps(row).size())
                         + (recorded == 0 ? "" : ", and the settings' recordings " + minutes(recorded))
                         + "; the remaining " + n + " steps, about " + minutes(estimate) + ".");
                 if (options.all || n > LARGE_REPLAY) {
                     out.println("[yoriwake] replay: warning: " + n + " commits, about " + hours(estimate) + "; replay fewer with --commits N.");
                 }
-                if (estimate > CONFIRM_ABOVE_MILLIS && !options.yes) {
+                if (estimate > confirmAbove() && !options.yes) {
                     out.println("[yoriwake] replay: stopped after step 0: the estimate, " + hours(estimate)
                             + ", is over two hours. To go on, run the same command with --resume --yes.");
                     failed = false;
                     options.keep = true;
                     return EXIT_STOPPED_FOR_CONFIRMATION;
                 }
+            }
+            if (options.buildTimeoutMinutes == null) {
+                long stepZero = ((Number) rows.get(0).get("recordingMillis")).longValue();
+                deadline = Math.max(DEADLINE_AT_LEAST_MILLIS, DEADLINE_TIMES_STEP_ZERO * stepZero);
+                build.deadline(deadline);
             }
             for (int k = rows.size(); k <= n; k++) {
                 synchronized (this) {
@@ -213,21 +235,34 @@ final class Runner {
                     + " (local.properties, a secret) is a likely cause.", 1);
         }
         if (!Boolean.TRUE.equals(trial.get("pass")) && recordedTasks(trial) == 0) {
-            throw new Stop("the first commit's run recorded no test task, so there is no map to replay from: " + trial.get("failure"), 1);
+            Map<String, String> own = build.ownCopies();
+            throw new Stop("the first commit's run recorded no test task, so there is no map to replay from: " + trial.get("failure")
+                    + (own.isEmpty() ? "" : ". The build applies its own copy of the plugin there: " + own), 1);
         }
         Map<String, Object> row = row(0, chain.get(0), null, "baseline");
         row.put("recordingMillis", result.millis);
+        Map<String, String> own = build.ownCopies();
+        versions(row, own);
         List<Object> tasks = new ArrayList<>();
         for (Map<String, Object> task : trialTasks(trial)) {
             String path = (String) task.get("task");
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("task", path);
             entry.put("trialState", task.get("state"));
+            entry.put("pluginVersion", ranVersion(own, path));
             entry.put("captureAfter", MapFiles.captureCommit(MapFiles.forTask(build.cacheDir, path)));
             entry.put("failures", new ArrayList<>(MapFiles.failures(MapFiles.forTask(build.cacheDir, path))));
             tasks.add(entry);
         }
         row.put("tasks", tasks);
+        // A step's queries are part of its cost, and step 0 runs none of its own: one is timed here.
+        long started = System.currentTimeMillis();
+        try {
+            build.query(chain.get(0), new File(worktree.getParentFile(), "query"), settings == null ? List.of() : settings.walkVariants());
+        } catch (IOException e) {
+            // Only its time is wanted, and a query that fails takes about as long to configure.
+        }
+        row.put("queryMillis", System.currentTimeMillis() - started);
         if (settings != null) {
             row.put("recordings", recordSettings(worktree));
         }
@@ -263,6 +298,7 @@ final class Runner {
             out.println("[yoriwake] replay: recording " + setting.name + " at the first commit");
             GradleBuild recording = new GradleBuild(worktree, cache, options.initScripts, options.pluginVersion,
                     System.getProperty("java.home"), out);
+            recording.deadline(deadline);
             GradleBuild.Result result = recording.trial(flags);
             Map<String, Object> trial = recording.trialJson();
             Map<String, Object> entry = new LinkedHashMap<>();
@@ -317,6 +353,7 @@ final class Runner {
             for (String map : onceMaps(rows.get(0))) {
                 GradleBuild once = new GradleBuild(worktree, cacheFor(worktree.getParentFile(), map), options.initScripts,
                         options.pluginVersion, System.getProperty("java.home"), out);
+                once.deadline(deadline);
                 try {
                     onceAnswers.put(map, once.query(chain.get(0), new File(worktree.getParentFile(), "query-once"), settings.mapVariants()));
                 } catch (IOException e) {
@@ -327,14 +364,42 @@ final class Runner {
             }
         }
         GradleBuild.Result result = build.trial();
-        Map<String, Object> trial = build.trialJson();
-        if (trial == null || recordedOrRan(trial) == 0) {
+        Map<String, Object> trial = result.timedOut() ? null : build.trialJson();
+        Map<String, String> own = build.ownCopies();
+        boolean otherRelease = trial != null && trialTasks(trial).stream().anyMatch(t -> otherRelease(own, (String) t.get("task")));
+        if (trial == null && !result.timedOut() && own.values().stream().anyMatch(v -> v.equals("unknown") || !v.equals(options.pluginVersion))) {
+            // Another release of the plugin cannot run this one's trial, so no test ran under the
+            // replay's release; the commit may build fine. Its tasks, as the last build listed
+            // them, are not judged.
+            Map<String, Object> row = row(k, commit, chain.get(lastBuilt), "judged");
+            versions(row, own);
+            row.put("error", result.firstError());
+            List<Object> tasks = new ArrayList<>();
+            for (Map<String, Object> last : rowTasks(rows.get(lastBuilt))) {
+                Map<String, Object> entry = new LinkedHashMap<>();
+                entry.put("task", last.get("task"));
+                entry.put("pluginVersion", ranVersion(own, (String) last.get("task")));
+                entry.put("state", "undetermined");
+                entry.put("reason", "plugin-version");
+                tasks.add(entry);
+            }
+            row.put("tasks", tasks);
+            row.put("millis", System.currentTimeMillis() - started);
+            return row;
+        }
+        if (trial == null || (recordedOrRan(trial) == 0 && !otherRelease)) {
+            if (result.timedOut()) {
+                // A build stopped mid-run may have left half a map; the commit did not build, so the map is as it was.
+                holdMaps(worktree.getParentFile(), k);
+            }
             Map<String, Object> row = row(k, commit, chain.get(lastBuilt), "unbuildable");
+            versions(row, own);
             row.put("error", result.failed() ? result.firstError() : queryError);
             row.put("millis", System.currentTimeMillis() - started);
             return row;
         }
         Map<String, Object> row = row(k, commit, chain.get(lastBuilt), "judged");
+        versions(row, own);
         List<Object> tasks = new ArrayList<>();
         for (Map<String, Object> t : trialTasks(trial)) {
             String path = (String) t.get("task");
@@ -343,7 +408,14 @@ final class Runner {
             entry.put("task", path);
             entry.put("trialState", t.get("state"));
             entry.put("captureAfter", MapFiles.captureCommit(mapDir));
+            entry.put("pluginVersion", ranVersion(own, path));
             tasks.add(entry);
+            if (otherRelease(own, path)) {
+                // Its run and its prediction came from another release than the one being replayed.
+                entry.put("state", "undetermined");
+                entry.put("reason", "plugin-version");
+                continue;
+            }
             int dated = Step.datedBase(captureBefore.get(path), chain, k, step -> leftMapCurrent(rows, step, path));
             Map<String, Object> answer = answers.get(path);
             String undetermined = Step.notJudged(t, dated, answer, queryError);
@@ -383,6 +455,7 @@ final class Runner {
             }
         });
         File mapDir = MapFiles.forTask(build.cacheDir, task);
+        rerunStopped = null;
         List<List<String>> atCommit;
         List<List<String>> atBase;
         if (filters.isEmpty()) {
@@ -426,6 +499,9 @@ final class Runner {
             failure.put("selected", selected);
             failure.put("atCommit", tokens(commitOutcomes));
             failure.put("atBase", tokens(baseOutcomes));
+            if (rerunStopped != null) {
+                failure.put("rerunError", rerunStopped);
+            }
             if (!selected) {
                 failure.put("why", why(answer));
             }
@@ -505,9 +581,44 @@ final class Runner {
             List<String> lines = MapFiles.trialTests(mapDir);
             // No test matched any filter: the test is not there, which is an answer, not a failed run.
             boolean ran = !lines.isEmpty() || result.printed("No tests found for given includes");
-            runs.add(ran ? lines : null);
+            // A re-run stopped at its deadline has no result, whatever it wrote before.
+            if (result.timedOut()) {
+                rerunStopped = result.firstError();
+            }
+            runs.add(ran && !result.timedOut() ? lines : null);
         }
         return runs;
+    }
+
+    /** The release of the plugin that ran {@code task}: the build's own copy in its project, else the replay's. */
+    private String ranVersion(Map<String, String> own, String task) {
+        String copy = own.get(projectOf(task));
+        return copy != null ? copy : options.pluginVersion;
+    }
+
+    /** Whether {@code task}'s project applied its own copy of another release, or of one it could not name. */
+    private boolean otherRelease(Map<String, String> own, String task) {
+        String copy = own.get(projectOf(task));
+        return copy != null && (copy.equals("unknown") || !copy.equals(options.pluginVersion));
+    }
+
+    private static String projectOf(String task) {
+        int at = task.lastIndexOf(':');
+        return at <= 0 ? ":" : task.substring(0, at);
+    }
+
+    /** The plugin release the step's builds applied, and the projects that applied a copy of their own. */
+    private void versions(Map<String, Object> row, Map<String, String> own) {
+        row.put("pluginVersion", options.pluginVersion);
+        if (!own.isEmpty()) {
+            row.put("buildPluginVersions", new LinkedHashMap<String, Object>(own));
+        }
+    }
+
+    /** Two hours, or what a test sets in {@code YORIWAKE_REPLAY_CONFIRM_ABOVE_SECONDS} to reach the stop without a two-hour estimate. */
+    private static long confirmAbove() {
+        String seconds = System.getenv("YORIWAKE_REPLAY_CONFIRM_ABOVE_SECONDS");
+        return seconds == null ? CONFIRM_ABOVE_MILLIS : Long.parseLong(seconds) * 1000L;
     }
 
     @SuppressWarnings("unchecked")

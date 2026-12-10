@@ -1,10 +1,13 @@
 package io.github.zeuspizza.yoriwake.gradle
 
 import java.io.File
+import java.io.OutputStream
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.gradle.testkit.runner.GradleRunner
+import org.gradle.tooling.GradleConnector
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
@@ -23,9 +26,9 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
     private val beta = "src/main/java/dev/sample/Beta.java"
 
     /** A repository with this checkout's Gradle wrapper, so every replayed commit runs its own wrapper. */
-    private fun repository(dir: File): File {
+    private fun repository(dir: File, vararg files: Pair<String, String> = arrayOf(oneClass, oneTest, secondClass, secondTest)): File {
         val repo = File(dir, "repo").apply { mkdirs() }
-        build(repo, "build.gradle.kts" to plainBuild, oneClass, oneTest, secondClass, secondTest)
+        build(repo, "build.gradle.kts" to plainBuild, *files)
         val root = File("..").absoluteFile
         listOf("gradlew", "gradlew.bat", "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties").forEach {
             File(root, it).copyTo(File(repo, it))
@@ -69,6 +72,65 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
     private fun replayArgs(dir: File, vararg extra: String) =
         arrayOf("-I", publishedInitScript(dir).absolutePath, "-Dyoriwake.initScriptVersion=$version", "yoriwakeReplay", *extra)
 
+    private fun rows(repo: File) = File(repo, "build/yoriwake-replay/replay.jsonl").readLines()
+
+    /** A build without TestKit's plugin classpath, which would refuse a build that asks for the plugin by version. */
+    private fun publishedRunner(repo: File, vararg args: String) =
+        GradleRunner.create()
+            .withProjectDir(repo)
+            .withGradleVersion(FunctionalGradle.version)
+            .withTestKitDir(FunctionalGradle.testKitDir())
+            .withArguments(*args, "--configuration-cache", "--stacktrace", "--no-watch-fs")
+            .forwardOutput()
+
+    /**
+     * Runs the replay through the Tooling API and cancels it, as Ctrl-C does, once it prints [at];
+     * the connector's daemons stop with it. Returns what it printed.
+     */
+    private fun cancelledReplay(repo: File, args: Array<String>, at: String): String {
+        val cancel = GradleConnector.newCancellationTokenSource()
+        val printed = StringBuilder()
+        val watched = object : OutputStream() {
+            override fun write(b: Int) {
+                synchronized(printed) {
+                    printed.append(b.toChar())
+                    if (b == '\n'.code && at in printed) cancel.cancel()
+                }
+            }
+        }
+        val connector = GradleConnector.newConnector()
+            .forProjectDirectory(repo)
+            .useGradleVersion(FunctionalGradle.version)
+            .useGradleUserHomeDir(FunctionalGradle.toolingApiDir())
+        try {
+            connector.connect().use { connection ->
+                runCatching {
+                    connection.newBuild()
+                        .withArguments(*args, "--stacktrace", "--no-watch-fs")
+                        .setStandardOutput(watched)
+                        .setStandardError(watched)
+                        .withCancellationToken(cancel.token())
+                        .run()
+                }
+            }
+        } finally {
+            connector.disconnect()
+        }
+        return synchronized(printed) { printed.toString() }.also(::print)
+    }
+
+    /** Every process still running whose command line names [path]. */
+    private fun processesUnder(path: File): List<String> =
+        ProcessHandle.allProcesses()
+            .filter { it.isAlive }
+            .map { it.info().commandLine().orElse("") }
+            .filter { path.absolutePath in it }
+            .toList()
+
+    /** The replay's worktree directory, as the run that kept it recorded it. */
+    private fun keptBase(repo: File): File =
+        File(java.util.Properties().apply { File(repo, "build/yoriwake-replay/replay.state").reader().use(::load) }.getProperty("dir"))
+
     @Test
     fun `a replay names what a commit broke, judges past a commit that does not build, and leaves the checkout alone`(@TempDir dir: File) {
         val repo = repository(dir)
@@ -103,18 +165,70 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
         assertFalse(File(repo, ".gradle/yoriwake").exists(), "the replay wrote a map into the checkout")
     }
 
+    /**
+     * A context built once: B1 builds it from AppConfig, B2 reads what it built. A change to AppConfig
+     * reaches B1 by coverage and B2 only through the window a shared JVM opens, which optimistic mode
+     * leaves out.
+     */
+    private val contextSources = arrayOf(
+        "src/main/java/dev/sample/Other.java" to "package dev.sample;\npublic class Other { public int one() { return 1; } }\n",
+        "src/main/java/dev/sample/Greeter.java" to """
+            package dev.sample;
+            public class Greeter {
+                private final String word;
+                public Greeter(String word) { this.word = word; }
+                public String greet(String name) { return word + " " + name; }
+            }
+        """.trimIndent(),
+        "src/main/java/dev/sample/AppConfig.java" to
+            "package dev.sample;\npublic class AppConfig { public Greeter greeter() { return new Greeter(\"hello\"); } }\n",
+        "src/main/java/dev/sample/AppContext.java" to """
+            package dev.sample;
+            public final class AppContext {
+                private static AppContext cached;
+                private final Greeter greeter;
+                private AppContext(AppConfig config) { this.greeter = config.greeter(); }
+                public static synchronized AppContext get() {
+                    if (cached == null) cached = new AppContext(new AppConfig());
+                    return cached;
+                }
+                public Greeter greeter() { return greeter; }
+            }
+        """.trimIndent(),
+        "src/test/java/dev/sample/B0UnrelatedTest.java" to """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.*;
+            class B0UnrelatedTest { @Test void runsFirst() { assertEquals(1, new Other().one()); } }
+        """.trimIndent(),
+        "src/test/java/dev/sample/B1ContextFirstTest.java" to """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.*;
+            class B1ContextFirstTest { @Test void loads() { assertNotNull(AppContext.get().greeter()); } }
+        """.trimIndent(),
+        "src/test/java/dev/sample/B2ContextLaterTest.java" to """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.*;
+            class B2ContextLaterTest { @Test void greets() { assertEquals("hello ann", AppContext.get().greeter().greet("ann")); } }
+        """.trimIndent(),
+        classOrderByName,
+    )
+
     @Test
-    fun `a replay per setting decides every setting at each commit, records the recording ones once, and lists the rest`(@TempDir dir: File) {
-        val repo = repository(dir)
-        edit(repo, alpha, "package dev.sample;\npublic class Alpha { public int twice(int n) { return n - 1; } }\n", "alpha broken")
-        edit(repo, beta, "package dev.sample;\n// thrice\npublic class Beta { public int thrice(int n) { return 3 * n; } }\n", "beta commented")
+    fun `a replay per setting names the test optimistic mode would have missed, records the recording settings once, and lists the rest`(@TempDir dir: File) {
+        val repo = repository(dir, *contextSources)
+        val config = "src/main/java/dev/sample/AppConfig.java"
+        edit(repo, config, File(repo, config).readText().replace("\"hello\"", "\"hi\""), "greeting changed")
+        edit(repo, "src/main/java/dev/sample/Other.java", "package dev.sample;\n// one\npublic class Other { public int one() { return 1; } }\n", "other commented")
 
         val result = runner(repo, *replayArgs(dir, "--commits", "2", "--per-setting")).build()
 
         val out = File(repo, "build/yoriwake-replay")
         val table = File(out, "settings.md").readText()
         assertContains(table, "| default | 0 of 1 |")
-        assertContains(table, "| optimistic | 0 of 1 |")
+        assertContains(table, "| optimistic | 1 of 1 |")
         assertContains(table, "| narrowLineOnlyChanges | 0 of 1 | 0 | ")
         assertContains(table, "| no recording of its own |")
         assertContains(table, "| isolatedCapture | 0 of 1 |")
@@ -146,5 +260,86 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
         val tooMany = runner(repo, *replayArgs(dir, "--commits", "5")).buildAndFail()
         assertContains(tooMany.output, "the history has 1 first-parent commits, fewer than the 6 a replay of 5 needs")
         assertEquals(1, output(repo, "worktree", "list").lines().count { it.isNotBlank() })
+    }
+
+    @Test
+    fun `a replay cancelled during a step writes that step as unresolved, keeps the steps before it, and a resume judges it`(@TempDir dir: File) {
+        val repo = repository(dir)
+        edit(repo, beta, "package dev.sample;\npublic class Beta { public int thrice(int n) { return 3 * n; } }\n", "beta reordered")
+        edit(repo, alpha, "package dev.sample;\npublic class Alpha { public int twice(int n) { return n - 1; } }\n", "alpha broken")
+        val broke = head(repo)
+        edit(repo, beta, "package dev.sample;\npublic class Beta { public int thrice(int n) { return n * 3; } }\n", "beta again")
+
+        cancelledReplay(repo, replayArgs(dir, "--commits", "3"), at = "[yoriwake] replay: step 2 of 3")
+
+        val stopped = rows(repo)
+        assertEquals(4, stopped.size, stopped.joinToString("\n"))
+        assertContains(stopped[1], "\"step\":0,")
+        assertContains(stopped[2], "\"step\":1,")
+        assertContains(stopped[3], "\"step\":2,")
+        assertContains(stopped[3], "\"state\":\"unresolved\"")
+        val base = keptBase(repo)
+        val deadline = System.currentTimeMillis() + 30_000
+        while (processesUnder(base).isNotEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(500)
+        assertEquals(emptyList(), processesUnder(base), "a build of the replay outlived it")
+
+        runner(repo, *replayArgs(dir, "--commits", "3", "--resume")).build()
+
+        val finished = rows(repo)
+        assertContains(finished.single { "\"commit\":\"$broke\"" in it && "unresolved" !in it }, "\"class\":\"induced\",\"selected\":true")
+        assertEquals(listOf(0, 1, 2, 3), finished.drop(1).filter { "unresolved" !in it }.map { Regex("\"step\":(\\d+)").find(it)!!.groupValues[1].toInt() })
+        assertContains(File(repo, "build/yoriwake-replay/replay.json").readText(), "\"inducedFailures\":1,\"inducedFailuresSelected\":1")
+        assertEquals(1, output(repo, "worktree", "list").lines().count { it.isNotBlank() }, "the resumed replay left its worktree")
+    }
+
+    @Test
+    fun `a replay of the whole history steps once per merge, warns and stops before a long walk, and judges a commit that applies the plugin itself only under the replay's release`(
+        @TempDir dir: File,
+    ) {
+        val settings = "settings.gradle.kts" to
+            "pluginManagement { repositories { maven { url = uri(\"${File(localRepository).toURI()}\") }; gradlePluginPortal() } }\n"
+        val repo = repository(dir, oneClass, oneTest, secondClass, secondTest, settings)
+        val c0 = head(repo)
+        val main = output(repo, "rev-parse", "--abbrev-ref", "HEAD").trim()
+        git(repo, "checkout", "-q", "-b", "side")
+        edit(repo, beta, "package dev.sample;\npublic class Beta { public int thrice(int n) { return 3 * n; } }\n", "beta on a branch")
+        val sideCommit = head(repo)
+        git(repo, "checkout", "-q", main)
+        git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "merge", "-q", "--no-ff", "-m", "merge side", "side")
+        val merge = head(repo)
+        // The build adopts the plugin, listed before `java`, at the replay's own release.
+        val adopted = minimalBuild.replace("    java\n    jacoco\n    id(\"io.github.zeuspizza.yoriwake\")\n",
+            "    id(\"io.github.zeuspizza.yoriwake\") version \"$version\"\n    java\n    jacoco\n")
+        assertTrue(adopted != minimalBuild, "the fixture's plugins block moved")
+        edit(repo, "build.gradle.kts", adopted, "yoriwake adopted")
+        val sameRelease = head(repo)
+        // Then, after `java`, at an older release that has no guard against a second copy of itself.
+        val older = minimalBuild.replace("id(\"io.github.zeuspizza.yoriwake\")", "id(\"io.github.zeuspizza.yoriwake\") version \"0.9.0\"")
+        edit(repo, "build.gradle.kts", older, "yoriwake 0.9.0")
+        val olderRelease = head(repo)
+
+        val stopped = publishedRunner(repo, *replayArgs(dir, "--all"))
+            .withEnvironment(System.getenv() + ("YORIWAKE_REPLAY_CONFIRM_ABOVE_SECONDS" to "0"))
+            .buildAndFail().output
+
+        assertContains(stopped, "replay: 3 commits from ${c0.take(10)} to ${olderRelease.take(10)}: 4 full runs")
+        assertContains(stopped, "replay: warning: 3 commits is about 4 full runs of the suite; replay fewer with --commits N.")
+        assertContains(stopped, Regex("replay: warning: 3 commits, about [0-9.]+ h; replay fewer with --commits N."))
+        assertContains(stopped, "To go on, run the same command with --resume --yes.")
+        assertEquals(2, rows(repo).size, "the stop wrote more than step 0")
+
+        publishedRunner(repo, *replayArgs(dir, "--all", "--resume", "--yes", "--keep")).build()
+
+        val rows = rows(repo).drop(1)
+        assertEquals(listOf(c0, merge, sameRelease, olderRelease), rows.map { Regex("\"commit\":\"([0-9a-f]+)\"").find(it)!!.groupValues[1] })
+        assertFalse(rows.any { sideCommit in it }, "a commit of the merged branch was stepped")
+        assertContains(rows[1], "\"base\":\"$c0\"")
+        assertContains(rows[2], "\"pluginVersion\":\"$version\"")
+        assertContains(rows[2], "\"state\":\"judged\"")
+        assertFalse("plugin-version" in rows[2], rows[2])
+        assertContains(rows[3], "\"buildPluginVersions\":{\":\":\"0.9.0\"}")
+        assertContains(rows[3], "\"state\":\"judged\"")
+        assertContains(rows[3], "\"pluginVersion\":\"0.9.0\",\"state\":\"undetermined\",\"reason\":\"plugin-version\"")
+        assertEquals(2, output(repo, "worktree", "list").lines().count { it.isNotBlank() }, "--keep did not keep the worktree")
     }
 }

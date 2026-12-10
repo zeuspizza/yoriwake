@@ -30,7 +30,8 @@ public final class ReplayEntry implements Entry {
                 switch (args[i]) {
                     case "--project": options.project = new File(value(args, ++i)); break;
                     case "--output": options.output = new File(value(args, ++i)); break;
-                    case "--commits": options.commits = number(value(args, ++i)); break;
+                    case "--commits": options.commits = number("--commits", value(args, ++i)); break;
+                    case "--build-timeout": options.buildTimeoutMinutes = number("--build-timeout", value(args, ++i)); break;
                     case "--all": options.all = true; break;
                     case "--resume": options.resume = true; break;
                     case "--keep": options.keep = true; break;
@@ -47,6 +48,9 @@ public final class ReplayEntry implements Entry {
             if (options.project == null || options.output == null) {
                 throw new IllegalArgumentException("--project and --output are required");
             }
+            if (options.buildTimeoutMinutes != null && options.buildTimeoutMinutes < 0) {
+                throw new IllegalArgumentException("--build-timeout takes minutes, 0 for no limit");
+            }
             if (options.perSetting && options.catalog == null) {
                 throw new IllegalArgumentException("--per-setting needs the plugin's --catalog");
             }
@@ -55,7 +59,7 @@ public final class ReplayEntry implements Entry {
             }
         } catch (IllegalArgumentException e) {
             err.println("[yoriwake] replay: " + e.getMessage());
-            err.println("Usage: replay --project <dir> --output <dir> [--commits N | --all] [--resume] [--keep] [--yes]"
+            err.println("Usage: replay --project <dir> --output <dir> [--commits N | --all] [--resume] [--keep] [--yes] [--build-timeout <minutes>]"
                     + " [--init-script <file>]... [--plugin-version <version>]"
                     + " [--per-setting --catalog <file> [--settings <a,b,...>] [--isolated-capture-forks <n>]]");
             return 2;
@@ -78,11 +82,11 @@ public final class ReplayEntry implements Entry {
         return args[at];
     }
 
-    private static int number(String text) {
+    private static int number(String option, String text) {
         try {
             return Integer.parseInt(text);
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("--commits takes a whole number, not " + text);
+            throw new IllegalArgumentException(option + " takes a whole number, not " + text);
         }
     }
 }
