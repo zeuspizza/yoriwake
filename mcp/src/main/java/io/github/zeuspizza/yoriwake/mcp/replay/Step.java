@@ -132,10 +132,14 @@ final class Step {
     static Classify.Outcome outcome(List<String> trialTests, String id) {
         String className = className(id);
         String method = method(id);
+        // The trial writes Gradle's name for the test, which spells parameter types by their simple
+        // name and adds [n] for each invocation of a parameterized or factory test; the id has the
+        // full names. The method's name is what both agree on.
+        String name = method == null ? null : method.indexOf('(') < 0 ? method : method.substring(0, method.indexOf('('));
         boolean passed = false;
         for (String line : trialTests) {
             String[] fields = line.split("\t", -1);
-            if (fields.length < 3 || !fields[1].equals(className) || (method != null && !fields[2].equals(method))) {
+            if (fields.length < 3 || !fields[1].equals(className) || (name != null && !sameMethod(fields[2], name))) {
                 continue;
             }
             if (fields[0].equals("FAILURE")) {
@@ -144,5 +148,9 @@ final class Step {
             passed |= fields[0].equals("SUCCESS");
         }
         return passed ? Classify.Outcome.PASSED : Classify.Outcome.NO_RESULT;
+    }
+
+    private static boolean sameMethod(String reported, String name) {
+        return reported.equals(name) || reported.startsWith(name + "(") || reported.startsWith(name + "[");
     }
 }

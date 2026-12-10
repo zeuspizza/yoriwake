@@ -95,6 +95,20 @@ class StepTest {
     }
 
     @Test
+    void aTestWithParametersIsMatchedByItsMethodNameAndFailsWhenAnyInvocationFails() {
+        String typed = "[engine:junit-jupiter]/[class:com.acme.AlphaTest]/[method:greets(java.lang.String)]";
+        String template = "[engine:junit-jupiter]/[class:com.acme.AlphaTest]/[test-template:adds(int, int)]";
+        List<String> lines = List.of(
+                "SUCCESS\tcom.acme.AlphaTest\tgreets(String)",
+                "SUCCESS\tcom.acme.AlphaTest\tadds(int, int)[1]",
+                "FAILURE\tcom.acme.AlphaTest\tadds(int, int)[2]",
+                "FAILURE\tcom.acme.AlphaTest\taddsMore(int)[1]");
+        assertEquals(Classify.Outcome.PASSED, Step.outcome(lines, typed));
+        assertEquals(Classify.Outcome.FAILED, Step.outcome(lines, template));
+        assertEquals(Classify.Outcome.NO_RESULT, Step.outcome(lines.subList(0, 1), template));
+    }
+
+    @Test
     void theMapsFailedRecordNeverStandsInForAReRunThatPassed(@TempDir File dir) throws Exception {
         // A filtered run leaves the full run's failure in the map; only the run's own lines tell the pass.
         Files.write(new File(dir, "coverage.tsv").toPath(), List.of("FAILED\t1\tcom.acme.Alpha\t" + ALPHA));

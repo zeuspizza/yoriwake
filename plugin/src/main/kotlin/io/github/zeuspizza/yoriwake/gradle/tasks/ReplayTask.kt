@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle.tasks
 
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import java.io.File
+import java.util.concurrent.TimeUnit
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.Project
@@ -81,10 +82,13 @@ internal abstract class ReplayTask : DefaultTask() {
         if (yes.getOrElse(false)) command += "--yes"
         initScripts.forEach { command += listOf("--init-script", it) }
         val process = ProcessBuilder(command).directory(rootDir).redirectErrorStream(true).start()
-        // A cancelled build stops the replay and every build it started, so nothing keeps writing.
+        // A cancelled build stops the replay first, so it stops its own build and writes the step as
+        // unresolved; whatever is still running after that is killed, so nothing keeps writing.
         val stop = Thread {
-            process.descendants().forEach { it.destroy() }
+            val descendants = process.descendants().toList()
             process.destroy()
+            if (!process.waitFor(30, TimeUnit.SECONDS)) process.destroyForcibly()
+            descendants.forEach { it.destroyForcibly() }
         }
         Runtime.getRuntime().addShutdownHook(stop)
         try {

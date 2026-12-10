@@ -8,6 +8,7 @@ import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -61,6 +62,7 @@ final class GradleBuild {
     private final String javaHome;
     private final PrintStream log;
     private volatile Process running;
+    private volatile boolean stopped;
 
     GradleBuild(File worktree, File cacheDir, List<String> initScripts, String pluginVersion, String javaHome, PrintStream log) {
         this.worktree = worktree;
@@ -146,8 +148,14 @@ final class GradleBuild {
         if (javaHome != null) {
             builder.environment().put("JAVA_HOME", javaHome);
         }
-        Process process = builder.start();
-        running = process;
+        Process process;
+        synchronized (this) {
+            if (stopped) {
+                throw new IOException("the replay stopped");
+            }
+            process = builder.start();
+            running = process;
+        }
         Deque<String> tail = new ArrayDeque<>();
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
             process.getOutputStream().close();
@@ -157,7 +165,12 @@ final class GradleBuild {
                     tail.removeFirst();
                 }
             }
-            return new Result(process.waitFor(), new ArrayList<>(tail));
+            int exit = process.waitFor();
+            if (stopped) {
+                // A build the replay killed has no result to keep.
+                throw new IOException("the replay stopped");
+            }
+            return new Result(exit, new ArrayList<>(tail));
         } catch (InterruptedException e) {
             stop();
             Thread.currentThread().interrupt();
@@ -167,9 +180,13 @@ final class GradleBuild {
         }
     }
 
-    /** Stops the running build and everything it started. */
+    /** Stops the running build and everything it started; no build starts after it. */
     void stop() {
-        Process process = running;
+        Process process;
+        synchronized (this) {
+            stopped = true;
+            process = running;
+        }
         if (process != null) {
             process.descendants().forEach(ProcessHandle::destroyForcibly);
             process.destroyForcibly();
@@ -192,5 +209,20 @@ final class GradleBuild {
             }
         }
         file.delete();
+    }
+
+    /** Copies a directory tree; links are not followed. */
+    static void copyTree(File from, File to) throws IOException {
+        Path source = from.toPath();
+        try (java.util.stream.Stream<Path> paths = Files.walk(source)) {
+            for (Path path : (Iterable<Path>) paths::iterator) {
+                Path target = to.toPath().resolve(source.relativize(path).toString());
+                if (Files.isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    Files.createDirectories(target);
+                } else if (!Files.isSymbolicLink(path)) {
+                    Files.copy(path, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        }
     }
 }

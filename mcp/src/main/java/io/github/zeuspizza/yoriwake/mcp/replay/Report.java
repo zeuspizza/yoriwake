@@ -85,12 +85,12 @@ final class Report {
                         "class", kind.token(), "selected", wasSelected, "why", failure.get("why"));
                 if (kind == Classify.Kind.INDUCED) {
                     causedHere++;
-                    if (wasSelected) {
-                        caughtHere++;
-                    } else {
+                    if (Classify.missed(kind, wasSelected)) {
                         missed.add(named);
+                    } else {
+                        caughtHere++;
                     }
-                } else if (kind == Classify.Kind.PRE_EXISTING) {
+                } else if (!kind.keptInView()) {
                     preExisting.add(named);
                 } else if (Classify.possibleMiss(kind, wasSelected)) {
                     possibleMisses.add(named);

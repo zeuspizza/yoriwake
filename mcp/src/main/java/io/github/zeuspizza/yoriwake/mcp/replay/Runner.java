@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -60,6 +61,8 @@ final class Runner {
     private volatile GradleBuild build;
     private volatile Checkpoint checkpoint;
     private volatile int current = -1;
+    /** Set once the replay is stopping; guarded by this runner, so no row is written after the stop's own. */
+    private boolean stopping;
     private List<String> chain;
 
     Runner(Options options, PrintStream out) {
@@ -114,6 +117,7 @@ final class Runner {
                 throw new Stop("the replay's worktree " + base + " is gone; start it again without --resume", 2);
             }
         } else {
+            removeKept(top, state);
             base = Files.createTempDirectory("yoriwake-replay-").toFile();
             git(top, "worktree", "add", "--detach", new File(base, "worktree").getAbsolutePath(), chain.get(0));
             Properties saved = new Properties();
@@ -132,7 +136,7 @@ final class Runner {
             if (rows.isEmpty()) {
                 long started = System.currentTimeMillis();
                 Map<String, Object> row = stepZero(worktree);
-                checkpoint.append(row);
+                append(row);
                 rows.add(row);
                 long perStep = System.currentTimeMillis() - started;
                 long estimate = perStep * n;
@@ -149,13 +153,17 @@ final class Runner {
                 }
             }
             for (int k = rows.size(); k <= n; k++) {
-                current = k;
+                synchronized (this) {
+                    if (stopping) {
+                        throw new IOException("the replay stopped");
+                    }
+                    current = k;
+                }
                 Map<String, Object> row = step(worktree, k, rows);
-                current = -1;
-                checkpoint.append(row);
+                append(row);
                 rows.add(row);
             }
-            writeReport(output, key, rows);
+            writeReport(output, key);
             failed = false;
             return 0;
         } finally {
@@ -202,6 +210,7 @@ final class Runner {
         String commit = chain.get(k);
         out.println("[yoriwake] replay: step " + k + " of " + (chain.size() - 1) + ", " + commit.substring(0, 10));
         checkout(worktree, commit);
+        holdMaps(worktree.getParentFile(), k);
         // The base the query is judged from: the last commit whose full run built.
         int lastBuilt = k - 1;
         while (lastBuilt > 0 && "unbuildable".equals(rows.get(lastBuilt).get("state"))) {
@@ -273,13 +282,30 @@ final class Runner {
             }
         });
         File mapDir = MapFiles.forTask(build.cacheDir, task);
-        List<List<String>> atCommit = reruns(task, filters, mapDir, Classify.RERUNS_AT_COMMIT);
-        checkout(worktree, chain.get(base));
+        List<List<String>> atCommit;
         List<List<String>> atBase;
-        try {
-            atBase = reruns(task, filters, mapDir, Classify.RERUNS_AT_BASE);
-        } finally {
-            checkout(worktree, chain.get(k));
+        if (filters.isEmpty()) {
+            // No failure names a class to run alone, and a run without a filter is the whole task again.
+            atCommit = Collections.nCopies(Classify.RERUNS_AT_COMMIT, null);
+            atBase = Collections.nCopies(Classify.RERUNS_AT_BASE, null);
+        } else {
+            // The re-runs record too; the next step must judge from the map the full run left.
+            File held = new File(worktree.getParentFile(), "map-before-reruns");
+            GradleBuild.deleteTree(held);
+            GradleBuild.copyTree(mapDir, held);
+            try {
+                atCommit = reruns(task, filters, mapDir, Classify.RERUNS_AT_COMMIT);
+                checkout(worktree, chain.get(base));
+                try {
+                    atBase = reruns(task, filters, mapDir, Classify.RERUNS_AT_BASE);
+                } finally {
+                    checkout(worktree, chain.get(k));
+                }
+            } finally {
+                GradleBuild.deleteTree(mapDir);
+                GradleBuild.copyTree(held, mapDir);
+                GradleBuild.deleteTree(held);
+            }
         }
         for (String id : failures) {
             List<Classify.Outcome> commitOutcomes = new ArrayList<>();
@@ -348,7 +374,7 @@ final class Runner {
         return false;
     }
 
-    private void writeReport(File output, Map<String, Object> key, List<Map<String, Object>> rows) throws IOException {
+    private void writeReport(File output, Map<String, Object> key) throws IOException {
         Report report = new Report(key, conditions(key), checkpoint.rows());
         Files.write(new File(output, "replay.md").toPath(), report.markdown().getBytes(StandardCharsets.UTF_8));
         Files.write(new File(output, "replay.json").toPath(), (Json.write(report.json()) + "\n").getBytes(StandardCharsets.UTF_8));
@@ -357,12 +383,16 @@ final class Runner {
 
     /** Ctrl-C or a killed task: the running build stops and the step in progress is written as unresolved. */
     private void interrupted() {
+        int step;
+        synchronized (this) {
+            stopping = true;
+            step = current;
+        }
         GradleBuild running = build;
         if (running != null) {
             running.stop();
         }
         Checkpoint open = checkpoint;
-        int step = current;
         if (open != null && step > 0) {
             try {
                 Map<String, Object> row = row(step, chain.get(step), null, "unresolved");
@@ -371,6 +401,61 @@ final class Runner {
             } catch (IOException ignored) {
                 // Nothing more can be kept; the step runs again on a resume either way.
             }
+        }
+    }
+
+    /** Writes a finished step's row, unless the replay is stopping: then the stop's unresolved row stands. */
+    private synchronized void append(Map<String, Object> row) throws IOException {
+        if (stopping) {
+            throw new IOException("the replay stopped");
+        }
+        checkpoint.append(row);
+        current = -1;
+    }
+
+    /**
+     * The maps as the step found them. A step started again on a resume restores them, so it judges
+     * from the maps it would have judged from, not from those its own interrupted run left.
+     */
+    private void holdMaps(File base, int k) throws IOException {
+        File maps = new File(build.cacheDir, MapFiles.MAP_ROOT_DIR);
+        File held = new File(base, "maps-before-step");
+        File marker = new File(base, "maps-before-step.step");
+        if (marker.isFile() && String.valueOf(k).equals(new String(Files.readAllBytes(marker.toPath()), StandardCharsets.UTF_8).trim())) {
+            GradleBuild.deleteTree(maps);
+            if (held.isDirectory()) {
+                GradleBuild.copyTree(held, maps);
+            }
+            return;
+        }
+        marker.delete();
+        GradleBuild.deleteTree(held);
+        if (maps.isDirectory()) {
+            GradleBuild.copyTree(maps, held);
+        }
+        Files.write(marker.toPath(), String.valueOf(k).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** A fresh run over an output that kept an earlier replay's worktree removes it, so none is left behind. */
+    private void removeKept(File top, File state) {
+        Properties saved = new Properties();
+        try (InputStream in = new FileInputStream(state)) {
+            saved.load(in);
+        } catch (IOException e) {
+            return;
+        }
+        File kept = new File(saved.getProperty("dir", ""));
+        File worktree = new File(kept, "worktree");
+        if (!worktree.isDirectory()) {
+            return;
+        }
+        try {
+            // Only a worktree git knows is removed, and its directory only after git let it go.
+            git(top, "worktree", "remove", "--force", worktree.getAbsolutePath());
+            GradleBuild.deleteTree(kept);
+            out.println("[yoriwake] replay: removed the earlier replay's worktree " + worktree);
+        } catch (IOException e) {
+            out.println("[yoriwake] replay: left the earlier replay's worktree " + worktree + ": " + e.getMessage());
         }
     }
 

@@ -16,7 +16,7 @@ import java.util.Set;
  */
 final class MapFiles {
 
-    private static final String MAP_ROOT_DIR = "yoriwake";
+    static final String MAP_ROOT_DIR = "yoriwake";
     private static final String CAPTURE_COMMIT_FILE = "capture-commit";
     private static final String COVERAGE_FILE = "coverage.tsv";
     /** Beside the map: each test the trial's last run of the task reported, with its result. */
