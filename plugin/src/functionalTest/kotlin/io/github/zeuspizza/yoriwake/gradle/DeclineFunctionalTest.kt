@@ -178,6 +178,11 @@ class DeclineFunctionalTest : FunctionalTestSupport() {
             .single(File::isFile)
             .readText()
         assertContains(audit, """"token": "gradle-too-old"""")
+
+        // The doctor answers on the builds it is meant to diagnose, not "task not found".
+        val doctor = runner("yoriwakeDoctor").build()
+        assertContains(doctor.output, "gradle-too-old")
+        assertContains(doctor.output, "Gradle $old is older than 8.14")
     }
 
     @Test

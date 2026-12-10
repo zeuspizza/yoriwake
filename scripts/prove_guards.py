@@ -280,6 +280,9 @@ ISOLATED_COMPANION = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle
 # with it, four columns left: the functions were members of `object Audit` and are now top level.
 AUDIT_COMPUTE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/AuditCompute.kt"
 AUDIT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Audit.kt"
+DOCTOR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Doctor.kt"
+DOCTOR_RENDER = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/DoctorRender.kt"
+DOCTOR_TASK = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/tasks/DoctorTask.kt"
 # The payback engine moved out of Audit.kt; its mutation anchors moved with it, which is the
 # check that the move changed no behaviour -- an anchor left behind refuses before any suite runs.
 PAYBACK = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Payback.kt"
@@ -642,6 +645,8 @@ def unit_suite():
          "--tests", "*TestInputsViewTest*",
          # The entry jar's extraction: written only when its bytes change, replaced whole.
          "--tests", "*McpJarTest*",
+         # What the doctor offers as a fix, and what it reads from the audit's computation.
+         "--tests", "*DoctorTest*",
          "--rerun"])
     if done.returncode == 0:
         return []
@@ -6966,6 +6971,24 @@ MUTATIONS = [
      "        if (value.isEmpty() || value.startsWith(\"-\") || value.indexOf('\\n') >= 0",
      "        if (value.isEmpty() || value.indexOf('\\n') >= 0",
      mcp_unit_suite, "aValueThatCouldBeASwitchNeverStartsTheBuild"),
+    # The doctor: it reads the build before any test runs, never touches the map, and offers a
+    # setting that runs fewer tests only among the opt-ins, with what it can skip.
+    ("the doctor stops reading in-JVM parallelism", DOCTOR_TASK,
+     "        val parallelism = if (declined) null else ParallelismDetector.detect(",
+     "        val parallelism = if (true) null else ParallelismDetector.detect(",
+     functional_suite, "a parallel suite is named before any test runs"),
+    ("the doctor leaves a file in the map", DOCTOR_RENDER,
+     "    writeAtomically(File(mapDir, Doctor.DOCTOR_FILE), text)",
+     "    writeAtomically(File(mapDir, Doctor.DOCTOR_FILE), text); File(mapDir, \"map-stamp\").writeText(\"\")",
+     functional_suite, "the doctor adds the map's findings and leaves the map as it was"),
+    ("a blocker's remedy names a setting that runs fewer tests", DOCTOR,
+     "        return if (narrowing.any { e ->",
+     "        return if (false && narrowing.any { e ->",
+     unit_suite, "in-JVM parallelism is a blocker whose narrowing remedy appears only among the opt-ins"),
+    ("the doctor's widest classes come from the narrow end", DOCTOR,
+     "        details = d.hubs.take(3).map {",
+     "        details = d.hubs.takeLast(3).map {",
+     unit_suite, "the one-class width is the audit's distribution, with its three widest classes"),
 ]
 # THE TESTS EACH SUITE RUNS, so a change to a test selects the guards that test is what proves.
 SUITE_TESTS = {

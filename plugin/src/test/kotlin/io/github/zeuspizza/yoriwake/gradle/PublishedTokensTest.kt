@@ -11,6 +11,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.INLINE_REFUSAL_KEY
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
+import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.wiring.FilterVerdict
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import org.junit.jupiter.api.Test
@@ -69,6 +70,9 @@ class PublishedTokensTest {
         add("audit-blocker", Audit.BlockerKind.entries.map { it.token })
         add("audit-state", Audit.State.entries.map { it.token })
         add("digest-silence", DigestSilence.entries.map { it.token })
+        add("doctor-finding", Doctor.Token.entries.map { it.token })
+        add("doctor-severity", Doctor.Severity.entries.map { it.token })
+        add("doctor-source", Doctor.Source.entries.map { it.token })
         add("line-only-kept", io.github.zeuspizza.yoriwake.gradle.change.LineOnlyKept.entries.map { it.token })
         add("forcing-path-origin", ForcingPaths.Origin.entries.map { it.token })
         add("path-ignore-protection", PathIgnore.Protection.entries.map { it.token })

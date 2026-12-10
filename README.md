@@ -32,7 +32,7 @@ tells you why. It runs locally, inside your build: no service, no account.
 
 ## Quick start
 
-Record once with a full run, check with the audit whether selection pays on your suite, watch
+Check the build with the doctor, record once with a full run, check with the audit whether selection pays on your suite, watch
 what it would skip, then select. Nothing is skipped without the select flag.
 
 On GitHub Actions with Gradle, [yoriwake-action](https://github.com/zeuspizza/yoriwake-action) does
@@ -55,6 +55,7 @@ plugins {
 ```
 
 ```bash
+./gradlew yoriwakeDoctor            # what yoriwake will make of this build, before any test runs
 ./gradlew test                      # runs everything and records a coverage map
 ./gradlew yoriwakeAuditTest         # what selection could do on this suite, before trusting it
 ./gradlew test -Pyoriwake.observe   # runs everything, reports what selection would have skipped

@@ -137,6 +137,7 @@ Files in the map directory that are meant to be read:
   tests may run concurrently.
 - `audit.json`: written by `yoriwakeAudit<Task>`. The suite's shape and every blocker as tokens,
   and [what widens selection](#what-widens-selection) as `widening`.
+- `doctor.json`: written by `yoriwakeDoctor<Task>`: [what the doctor found](#checking-a-build-before-its-first-run).
 - `observation.json`: written by an [observing run](#observing-before-you-select): what selection
   would have left out, and which of those failed.
 - `selection.tsv`: written by a selecting run that narrowed at a clean tree: the tests that ran, for
@@ -1834,6 +1835,49 @@ digests of the test task's system properties and of the variables `environmentIn
 with their salt: whoever restores it, a pull request's build included, can check a guessed value
 against them. See [The environment fingerprint](#the-environment-fingerprint).
 
+## Checking a build before its first run
+
+`./gradlew yoriwakeDoctor` reports, before any test runs, what yoriwake will make of this build and
+what to change: the Gradle version, the git checkout and the base a selecting run would diff
+against, the CI files at the root and whether one caches `.gradle/yoriwake`, and per test task its
+test JVM's Java version, its framework and JUnit Platform engines, in-JVM parallelism, native
+libraries on its classpath and paths that would force a full run. After a recording run it adds what
+the map shows: the classes that [widen selection](#what-widens-selection), how many test classes
+one changed class reaches, how many test classes shared a JVM, and the size of a cache entry. It
+builds the test classpath to scan it, runs no test, and writes nothing but `doctor.json` beside each
+task's map. `yoriwakeDoctor<Task>` checks one test task.
+
+Each finding is one line: its severity (`BLOCKS`, `widens`, `narrows`, `ok`), what was found, and on
+the next line what to do about it. The tokens are in the [contract](contract.md#published-tokens).
+
+```
+[yoriwake] :test
+[yoriwake]   BLOCKS  in-JVM parallel execution is enabled via src/test/resources/junit-platform.properties
+[yoriwake]           -> an opt-in lifts this at a cost; see "Opt-ins that run fewer tests" below
+```
+
+The settings it suggests come in two blocks, never mixed:
+
+- **Recommended settings** change nothing about which tests run: caching the map in CI, tagging a
+  test that must always run.
+- **Opt-ins that run fewer tests** are the settings that can skip a test the safe rule would run
+  (`recordSequentially`, `narrowPlainRunners`, `narrowDependencies`, `narrowLineOnlyChanges`), each
+  offered only where it applies and stated with what it can skip. They are off by default, and the
+  doctor never turns one on for you or offers turning yoriwake off.
+
+What it cannot see:
+
+- A native library a loader extracts from elsewhere, or a system library: the classpath scan reads
+  only the classpath, and lists what it read up to a budget. The capture records every native load
+  it sees.
+- What a test reaches. One changed class's width comes from the map, and is a property of the
+  suite at its last recording, not a forecast for the next change.
+- A finding it could not check says so (`not-checked`), with the reason, rather than passing.
+
+`doctor.json` holds `version` (`1`), `task`, `build` and `buildRecommended` (the build-wide
+findings), `findings`, `recommended` and `optIns`. Each entry has `token`, `severity`, `source`
+(`static`, `recorded` or `map`), `sentence`, `remedy`, `details` and `line` (the setting to add).
+
 ## Observing before you select
 
 `-Pyoriwake.observe` runs every test and records what `-Pyoriwake.select` would have left out, so a
@@ -2922,6 +2966,7 @@ Tasks, registered per `Test` task (`<Task>` is its capitalised name, e.g. `yoriw
 
 | Task | Meaning |
 |---|---|
+| `yoriwakeDoctor<Task>` | What yoriwake will make of this task, and what to change, [before its first run](#checking-a-build-before-its-first-run) and after. Runs no tests. Registered even on a task the plugin declined; `yoriwakeDoctor` runs it for every test task of the project. |
 | `yoriwakeAudit<Task>` | The suite's shape from its map, and every blocker with its remedy. Runs no tests. Registered even on a task the plugin declined. |
 | `yoriwakeExplain<Task>` | What selection would do about the current change, and which class forces a full run if one does. Compiles what the test task compiles, and runs no tests. |
 | `yoriwakeDecode<Task>` | Decodes a run's records into the map. A finalizer of the test task; you do not call it. |

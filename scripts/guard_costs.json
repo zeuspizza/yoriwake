@@ -4,6 +4,7 @@
   {"run": 43377912747, "commit": "99ad9fc2", "modes": ["fast"]}
  ],
  "estimated": [
+  "functional/DoctorFunctionalTest",
   "functional/InJvmParallelismCharacterizationTest",
   "functional/KoverFunctionalTest",
   "functional/QueryFunctionalTest",
@@ -81,6 +82,7 @@
   "functional/DeclineFunctionalTest": {"baseline": 26, "guard": 22},
   "functional/DependencyBumpFunctionalTest": {"baseline": 34, "guard": 35},
   "functional/DevelocityFunctionalTest": {"baseline": 27, "guard": 31},
+  "functional/DoctorFunctionalTest": {"baseline": 30, "guard": 25},
   "functional/EnvironmentFingerprintFunctionalTest": {"baseline": 26, "guard": 24},
   "functional/FullRunRequestFunctionalTest": {"baseline": 25, "guard": 26},
   "functional/GeneratedClasspathFilesFunctionalTest": {"baseline": 33, "guard": 29},
