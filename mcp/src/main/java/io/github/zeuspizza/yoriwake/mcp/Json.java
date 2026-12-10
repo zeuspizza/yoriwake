@@ -10,19 +10,19 @@ import java.util.Map;
  * {@link LinkedHashMap}, arrays as {@link ArrayList}, numbers as {@link Long} or {@link Double}. Input
  * that is not one well-formed value is an error, never a guess.
  */
-final class Json {
+public final class Json {
 
     private Json() {
     }
 
     /** A value that could not be read, with where reading stopped. */
-    static final class ParseException extends RuntimeException {
+    public static final class ParseException extends RuntimeException {
         ParseException(String message, int at) {
             super(message + " at offset " + at);
         }
     }
 
-    static Object parse(String text) {
+    public static Object parse(String text) {
         Reader reader = new Reader(text);
         reader.space();
         Object value = reader.value(0);
@@ -33,7 +33,7 @@ final class Json {
         return value;
     }
 
-    static String write(Object value) {
+    public static String write(Object value) {
         StringBuilder out = new StringBuilder();
         write(value, out);
         return out.toString();

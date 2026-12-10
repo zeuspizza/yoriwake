@@ -1899,6 +1899,74 @@ A second trial runs every test again and records again. A failing test does not 
 - **Maven.** There is no trial without a build edit: Maven has no init script that reaches
   Surefire's `argLine`. Apply the plugin and run `mvn yoriwake:doctor` (see [Maven](#maven)).
 
+## Replay your own history
+
+Every safety figure this project publishes was measured on projects it chose. The replay gives you
+the same answer for your own repository: for each of your last commits, what a selecting run would
+have run, and whether any test the commit broke would have been skipped.
+
+```sh
+./gradlew -I yoriwake.init.gradle.kts yoriwakeReplay --commits 10
+```
+
+It takes the last 10 first-parent commits (`--commits N`, at least 1; `--all` for the whole
+first-parent history, not with `--commits`). It works in a git worktree in a temporary directory,
+with its own project cache, running each commit's own Gradle wrapper with `--no-daemon`: your
+checkout, its map and your daemons are left alone, and you can keep working. It runs the full suite
+at the oldest commit to record a map, then, for each later commit, oldest first:
+
+1. asks `yoriwakeQuery` which tests a selecting run would run, judged from the commit the map was
+   recorded at;
+2. runs the whole suite at the commit, recording, as `yoriwakeTrial` does: this is the ground truth,
+   and its map judges the next commit;
+3. re-runs every test that failed, alone: twice at the commit and three times at the commit it was
+   judged from, reading each re-run's own result.
+
+A failure is a **miss** only when the commit caused it (it passes three times of three before the
+commit and fails again at it, or the commit added the test) and the selecting run would not have run
+it. What the re-runs cannot settle stays in the report, never counted as caught:
+
+| Class | Meaning |
+|---|---|
+| `induced` | The commit caused it: it passed every re-run before the commit and failed at least one at it, or the commit added the test. |
+| `pre-existing` | It failed at least two of three re-runs before the commit: it was already broken. |
+| `undetermined: order-dependent` | It passes alone on both sides: it failed only inside the suite. Listed as a possible miss when not selected. |
+| `undetermined: unstable` | It failed one of three re-runs before the commit. |
+| `undetermined: identity` | Its name holds an object's identity hash, which no other run reproduces. |
+| `undetermined: rerun-failed` | A re-run gave no result for it. |
+
+A commit that does not compile is listed as not built, and the next commit is judged from the last
+map a build recorded, over the changes since. A task the plugin declines (Develocity's selection
+shapes it), one whose tests did not run, or one whose map was not recorded at the commit before is
+listed as not judged, with its reason.
+
+Cost: one full run per commit plus one at the start, a query per commit, and five filtered runs per
+task with a failing test. The replay prints an estimate from the commit count before it starts, and a
+warning with `--all` or above 50 commits. After the first full run it prints the measured estimate,
+and when that is over two hours it stops there unless `--yes` was given: run the same command with
+`--resume --yes` to go on. Every step's row is written to `replay.jsonl` as it finishes; `--resume`
+continues a stopped replay, and refuses when the history, the plugin, the JDK or the Gradle wrapper
+differ, naming what changed. The worktree is removed at the end and kept, with its path printed,
+when the replay fails or with `--keep`.
+
+The report is `build/yoriwake-replay/replay.md` and `replay.json` (`--output` moves them; `clean`
+deletes the default): missed failures first, each with why selection skipped it, and the possible
+misses; recall as counts with their denominators (commits that broke a test, and among them those
+whose every failure was selected; failures caused, and selected); forced runs by kind; each commit's
+share of the tests selected, with the median, forced runs counted as the whole suite; what was not
+judged; and the conditions. A replay where no commit broke a test says recall is not measurable on
+that history. A figure from it is your repository's own, on your machine; a selected share is not a
+speed, since a build's fixed costs do not shrink. The full runs record, as every trial run does.
+
+The replay refuses, before any build, a shallow clone shorter than the replay (or any shallow clone
+with `--all`; `git fetch --unshallow` first), and a repository using Git LFS without `git lfs`
+installed. A worktree holds only what git tracks: a file your build reads but git ignores
+(`local.properties`, a secret) is missing there, which the replay names when the first commit does
+not build. Gradle only: there is no Maven replay yet.
+
+To collect the same evidence going forward on every build instead, see
+[Observing before you select](#observing-before-you-select).
+
 ## Checking a build before its first run
 
 `./gradlew yoriwakeDoctor` reports, before any test runs, what yoriwake will make of this build and
@@ -3042,8 +3110,8 @@ Tasks, registered per `Test` task (`<Task>` is its capitalised name, e.g. `yoriw
 
 Per project: `yoriwakeQuery`, which answers for every test task of the project through each one's
 `yoriwakeQuery<Task>` (see [For coding agents](#for-coding-agents)); on the root project,
-`yoriwakeMcpSetup`; with `-Pyoriwake.trial` through the init script, also `yoriwakeTrial` and
-`yoriwakeTrialReport` on the root project. One task per project rather than per test task, so `./gradlew yoriwakeQuery
+`yoriwakeMcpSetup`; through the init script, `yoriwakeReplay` (see [Replay your own history](#replay-your-own-history)),
+and with `-Pyoriwake.trial` also `yoriwakeTrial` and `yoriwakeTrialReport` on the root project. One task per project rather than per test task, so `./gradlew yoriwakeQuery
 --file x` reaches every project without naming its test tasks.
 
 ## Upgrading and your map

@@ -448,7 +448,34 @@ different things in two categories. A test checks this table against the code, b
 | rules-basis | `complete`, `failed`, `from-refused-inputs`, `no-change-set`, `no-map` | `decisions.tsv` (`rules`) |
 | run-outcome | `complemented`, `full-run`, `narrowed`, `not-decided`, `selection-not-requested` | `decisions.tsv` (`outcome`) |
 | trial-reason | `no-coverage`, `no-doctor`, `no-map`, `not-run`, `not-wired`, `stale-stamp` | `trial.json` (each task's `reason` when its `state` is `not-recorded`) and the trial's console table: the first piece of evidence the task lacks. A declined task's reason is the doctor's decline token or the Develocity refusal-kind token |
-| trial-state | `declined`, `no-tests`, `not-recorded`, `recorded` | `trial.json` (each task's `state`), written by `yoriwakeTrialReport` under the root's `build/yoriwake-trial/` beside `trial.md`. Each task's counts are read from `trial-run` beside its map (`tests=N`, `failures=N`), written by the trial's own test-task listener, and from `trial-classes` beside it, the test class files the task's doctor counted |
+| trial-state | `declined`, `no-tests`, `not-recorded`, `recorded` | `trial.json` (each task's `state`), written by `yoriwakeTrialReport` under the root's `build/yoriwake-trial/` beside `trial.md`. Each task's counts are read from `trial-run` beside its map (`tests=N`, `failures=N`), written by the trial's own test-task listener, and from `trial-classes` beside it, the test class files the task's doctor counted. `trial-tests` beside the map holds the last trial run's result per test, `<SUCCESS|FAILURE|SKIPPED> \t <class> \t <name>` per line, which the replay reads for its re-runs |
+
+## The replay's files
+
+`yoriwakeReplay` writes to `build/yoriwake-replay/` in the root project, or `--output`. See
+[Replay your own history](reference.md#replay-your-own-history).
+
+`replay.jsonl`: one JSON object per line. The first is `{"key": {...}}`, the conditions a resume
+must match: `rootCommit`, `chainFirst`, `chainLast`, `commits`, `pluginVersion`, `jdk`,
+`gradleWrapper`. Every later line is one step, written when it finishes; a later line for the same
+`step` replaces an earlier one:
+
+| Field | Value |
+|---|---|
+| `step` | 0 for the first full run, then 1 to N, oldest commit first |
+| `commit` | The step's commit |
+| `base` | The commit the query judged it from, the last one whose build recorded |
+| `state` | `baseline` (step 0), `judged`, `unbuildable` (with `error`, Gradle's first error line), `unresolved` (the replay stopped during it; a resume runs it again) |
+| `tasks` | Per test task: `task`, `trialState` (the trial's state), `captureAfter` (the map's capture commit after the step), and for a judged step `state` (`judged`, `forced`, `undetermined` with `reason`: `guest-selection`, `not-executed`, `map-not-dated`, `no-prediction`), `fullRunKind`, `selected`, `known`, `failures` |
+| `failures` | Per failing test: `id`, `class` (`induced`, `pre-existing`, `undetermined: order-dependent`, `undetermined: unstable`, `undetermined: identity`, `undetermined: rerun-failed`), `selected`, `atCommit` and `atBase` (each re-run's `passed`, `failed` or `no_result`), and `why` when not selected. Step 0 lists the baseline's failing ids only |
+
+`replay.json` is derived from the rows alone: `version` (1), `key`, `judgedCommits`, `missed`,
+`possibleMisses`, `recall` (`commitsThatBrokeATest`, `commitsWhoseFailuresWereAllSelected`,
+`inducedFailures`, `inducedFailuresSelected`), `forced` (task runs per full-run kind),
+`selectedShare` (`perCommit` with `selected`, `known` and `share` from 0 to 1, forced runs as 1;
+`median`, `lowest`, `highest`), `notJudged` (`undeterminedFailures`, `undeterminedTasks`,
+`unbuildable`, `unresolved`, `preExisting`) and `conditions`. `replay.md` is the same in prose.
+`replay.lock` is held while a replay runs and names its process.
 
 ## Versions
 
