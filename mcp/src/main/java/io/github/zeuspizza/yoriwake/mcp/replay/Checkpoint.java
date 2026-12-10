@@ -55,7 +55,8 @@ final class Checkpoint implements AutoCloseable {
         FileLock lock;
         try {
             lock = lockFile.getChannel().tryLock();
-        } catch (IOException e) {
+        } catch (IOException | java.nio.channels.OverlappingFileLockException e) {
+            // Held by this process already, or not lockable: either way, not this run's to write.
             lock = null;
         }
         if (lock == null) {
