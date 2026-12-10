@@ -155,7 +155,7 @@ internal abstract class ReplayTask : DefaultTask() {
                 task.defaultOutput = root.layout.buildDirectory.dir("yoriwake-replay").get().asFile
                 task.initScripts = root.gradle.startParameter.initScripts.map { it.absolutePath }
                 task.catalog.set(root.provider { catalogLines(root) })
-                task.isolatedCaptureForks.set(root.providers.gradleProperty(SettingNames.ISOLATED_CAPTURE_FORKS))
+                task.isolatedCaptureForks.set(Settings.raw(root, SettingNames.ISOLATED_CAPTURE_FORKS))
             }
         }
 
@@ -165,13 +165,7 @@ internal abstract class ReplayTask : DefaultTask() {
          * settings let each change.
          */
         fun catalogLines(root: Project): List<String> {
-            // As the replayed builds see the build, which never get this command's own -P flags: a flag
-            // passed there reads as its gradle.properties value, if any.
-            val passed = root.gradle.startParameter.projectProperties
-            val file = java.util.Properties().apply {
-                root.file("gradle.properties").takeIf { it.isFile }?.reader()?.use { load(it) }
-            }
-            val settings = Settings({ key -> if (key in passed) file.getProperty(key) else root.providers.gradleProperty(key).orNull }) { null }
+            val settings = Settings.replayed(root)
             val projects = root.allprojects.filter { it.tasks.withType(Test::class.java).isNotEmpty() }
             val extensions = projects.map { it.extensions.findByType(YoriwakeExtension::class.java) }
             // On only when every project with tests turns it on: otherwise a run with it changes some.
