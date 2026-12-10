@@ -2,11 +2,17 @@
  * Applies the plugin to a build that knows nothing about it, with `-I <this file>`, so the tool can
  * be tried on a real repository without editing its build.
  *
- * It applies plugin version 0.1.0, from mavenLocal if present there and otherwise from the Gradle
- * Plugin Portal. To apply another version, such as a snapshot published with
+ * The copy attached to a release applies that release's plugin; this one, plugin version 0.1.0.
+ * It resolves it from mavenLocal if present there and otherwise from the Gradle Plugin Portal. To apply another version, such as a snapshot published with
  * `:plugin:publishToMavenLocal`, pass it as a system property:
  *
  *     ./gradlew -I yoriwake.init.gradle.kts -Dyoriwake.initScriptVersion=0.1.0-SNAPSHOT test
+ *
+ * With `-Pyoriwake.trial` it also registers `yoriwakeTrial` on the root project: every test task
+ * runs in full and records, and `yoriwakeTrialReport` says per task whether it did:
+ *
+ *     ./gradlew -I yoriwake.init.gradle.kts --continue --project-cache-dir <outside the tree> \
+ *         -Pyoriwake.trial yoriwakeTrial
  */
 initscript {
     repositories {
@@ -43,13 +49,29 @@ val isolatedProjects = runCatching {
     false
 }
 
+val isolatedProjectsLine =
+    "[yoriwake] Isolated Projects is enabled, so predictive test selection is not applied to this " +
+        "build. Every way this tool has of seeing the whole build is a cross-project read that " +
+        "Isolated Projects forbids. Your build is otherwise untouched and every run is a full " +
+        "run. Turn Isolated Projects off for a build that should select."
+
 if (isolatedProjects) {
-    logger.warn(
-        "[yoriwake] Isolated Projects is enabled, so predictive test selection is not applied to this " +
-            "build. Every way this tool has of seeing the whole build is a cross-project read that " +
-            "Isolated Projects forbids. Your build is otherwise untouched and every run is a full " +
-            "run. Turn Isolated Projects off for a build that should select."
-    )
+    logger.warn(isolatedProjectsLine)
+}
+
+// Every `Test` task this script sees, with whether it applied the plugin to its project, and each
+// project's build directory: the trial's report reads them, and no project reads another's.
+val testTasksSeen = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+val buildDirs = java.util.concurrent.ConcurrentLinkedQueue<String>()
+
+gradle.rootProject {
+    if (io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin.isTrial(this)) {
+        if (isolatedProjects) {
+            io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin.declineTrial(this, "$isolatedProjectsLine The trial needs the same reads, so it cannot run either.")
+        } else {
+            io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin.registerTrial(this, { testTasksSeen.toMap() }, { buildDirs.toList() })
+        }
+    }
 }
 
 if (!isolatedProjects) allprojects {
@@ -82,7 +104,10 @@ if (!isolatedProjects) allprojects {
     // Say so when declining: a tool that quietly does nothing looks like a working one. The message
     // must not suggest `withJava()`; applying it from an init script breaks multiplatform builds.
     afterEvaluate {
-        if (configured.isEmpty() && tasks.withType(Test::class.java).isNotEmpty()) {
+        val testNames = tasks.withType(Test::class.java).names
+        testNames.forEach { testTasksSeen[if (path == ":") ":$it" else "$path:$it"] = configured.isNotEmpty() }
+        buildDirs.add(layout.buildDirectory.get().asFile.absolutePath)
+        if (configured.isEmpty() && testNames.isNotEmpty()) {
             logger.lifecycle(
                 "[yoriwake] $path has Test tasks but applies none of $jvmTestPlugins, and is not a " +
                     "Kotlin Multiplatform module this plugin can both see tests in and scope, so " +

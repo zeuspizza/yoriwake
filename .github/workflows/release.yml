@@ -184,6 +184,11 @@ jobs:
           cp -R maven/build/local-repository/. release/repository/
           cp "plugin/build/sbom/yoriwake-gradle-plugin-$version.cdx.json" release/
           cp plugin/build/bundled-agent/yoriwake-agent.jar release/
+          # The init script a trial downloads, pinned to this release's plugin.
+          pin='System.getProperty("yoriwake.initScriptVersion") ?: "0.1.0"'
+          grep -qF "$pin" scripts/yoriwake.init.gradle.kts || { echo "the init script's default version line moved"; exit 1; }
+          sed "s/initScriptVersion\") ?: \"0\.1\.0\"/initScriptVersion\") ?: \"$version\"/" scripts/yoriwake.init.gradle.kts > release/yoriwake.init.gradle.kts
+          grep -qF "initScriptVersion\") ?: \"$version\"" release/yoriwake.init.gradle.kts || { echo "the init script was not pinned to $version"; exit 1; }
           cd release
           find repository -type f ! -name '*.md5' ! -name '*.sha1' ! -name '*.sha256' ! -name '*.sha512' \
             ! -name 'maven-metadata.xml*' | sort > files
@@ -197,6 +202,7 @@ jobs:
           {
             echo "yoriwake-agent.jar"
             echo "yoriwake-gradle-plugin-$version.cdx.json"
+            echo "yoriwake.init.gradle.kts"
             echo "tested-by.json"
           } >> files
           xargs sha256sum < files > SHA256SUMS
@@ -482,4 +488,4 @@ jobs:
           latest=$([ "$newest" = "$GITHUB_REF_NAME" ] && echo true || echo false)
           gh release create "$GITHUB_REF_NAME" --verify-tag --latest="$latest" --title "yoriwake $version" --notes-file notes.md \
             "$jar" "$jar.asc" "$maven" "$maven.asc" release/yoriwake-agent.jar "release/yoriwake-gradle-plugin-$version.cdx.json" \
-            release/SHA256SUMS release/tested-by.json
+            release/yoriwake.init.gradle.kts release/SHA256SUMS release/tested-by.json

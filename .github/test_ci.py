@@ -4819,6 +4819,9 @@ def case_the_doc_tests_cover_every_doc_a_test_reads():
     return problems
 
 
+INIT_SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "yoriwake.init.gradle.kts")
+
+
 def case_a_release_collects_only_its_own_versions_files():
     with open(RELEASE, encoding="utf-8") as handle:
         script = verify_step(handle.read(), "collect the release files")
@@ -4841,6 +4844,8 @@ def case_a_release_collects_only_its_own_versions_files():
             os.makedirs(os.path.join(tmp, ".github"))
             for name in ("release_reuse.py", "ci.py"):
                 shutil.copy(os.path.join(os.path.dirname(RELEASE_REUSE), name), os.path.join(tmp, ".github"))
+            os.makedirs(os.path.join(tmp, "scripts"))
+            shutil.copy(INIT_SCRIPT, os.path.join(tmp, "scripts"))
             subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
             _git_commit(tmp, [], "c")
             _stub(bin_dir, "sha256sum", "import sys\nfor name in sys.stdin.read().split():\n    print('0' * 64 + '  ' + name)\n")
@@ -4850,6 +4855,11 @@ def case_a_release_collects_only_its_own_versions_files():
             if got != accepted:
                 problems += fail(f"files of 9.8.7{' and ' + stray if stray else ''} were "
                                  f"{'refused' if accepted else 'collected'}")
+            if accepted and got:
+                # The init script a trial downloads must load this release's plugin by default.
+                with open(os.path.join(tmp, "release", "yoriwake.init.gradle.kts"), encoding="utf-8") as stamped:
+                    if 'initScriptVersion") ?: "9.8.7"' not in stamped.read():
+                        problems += fail("the released init script is not pinned to 9.8.7")
     return problems
 
 

@@ -36,6 +36,10 @@ Check the build with the doctor, record once with a full run, check with the aud
 selection pays on your suite, watch what it would skip, then select. Nothing is skipped without the
 select flag.
 
+To try it on a Gradle build before editing it, one downloaded init script records every test
+task once and says per task whether it worked, leaving your tree as it was:
+[Try it without editing your build](docs/reference.md#try-it-without-editing-your-build).
+
 On GitHub Actions with Gradle, [yoriwake-action](https://github.com/zeuspizza/yoriwake-action) does
 this for you: it records on the default branch and selects on pull requests ([CI](#ci)).
 

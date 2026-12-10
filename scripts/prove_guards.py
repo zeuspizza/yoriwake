@@ -282,6 +282,7 @@ ISOLATED_COMPANION = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle
 AUDIT_COMPUTE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/AuditCompute.kt"
 AUDIT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Audit.kt"
 DOCTOR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Doctor.kt"
+TRIAL_REPORT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/TrialReport.kt"
 DOCTOR_RENDER = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/DoctorRender.kt"
 DOCTOR_TASK = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/tasks/DoctorTask.kt"
 # The payback engine moved out of Audit.kt; its mutation anchors moved with it, which is the
@@ -622,6 +623,8 @@ def unit_suite():
          "--tests", "*MapProvenanceTest*", "--tests", "*MapFilesReadTest*",
          # The Develocity decline: what reads a task's Develocity switches.
          "--tests", "*DevelocityDetectionTest*",
+         # The trial's verdict: which evidence makes a task recorded, and when the trial fails.
+         "--tests", "*TrialReportTest*",
          # The complement run: the selection record a complement run leaves tests out by, its
          # merge, its stamp and its removal.
          "--tests", "*SelectionRecordTest*",
@@ -6982,6 +6985,20 @@ MUTATIONS = [
      "    writeAtomically(File(mapDir, Doctor.DOCTOR_FILE), text)",
      "    writeAtomically(File(mapDir, Doctor.DOCTOR_FILE), text); File(mapDir, \"map-stamp\").writeText(\"\")",
      functional_suite, "the doctor adds the map's findings and leaves the map as it was"),
+    # The trial: a build where nothing recorded, or where the run changed the user's tree, never
+    # reads as a pass, and a task Develocity shapes is named as declined, not as a quiet empty map.
+    ("the trial passes a task that recorded no coverage", TRIAL_REPORT,
+     "            e.coverageRecords == 0 -> Reason.NO_COVERAGE",
+     "            false -> Reason.NO_COVERAGE",
+     unit_suite, "the first missing piece of evidence names why a task is not recorded"),
+    ("the trial stops naming a Develocity decline", TRIAL_REPORT,
+     "        e.develocity?.let { return Row(e, State.DECLINED, it) }",
+     "",
+     unit_suite, "a decline is read before the missing task facts a decline at configuration leaves"),
+    ("the trial passes a run that changed the working tree", TRIAL_REPORT,
+     "            changedPaths.isNotEmpty() -> ",
+     "            false -> ",
+     unit_suite, "the trial fails unless a task recorded and none failed to"),
     ("a blocker's remedy names a setting that runs fewer tests", DOCTOR,
      "        val safe = parts.filterNot(::narrows)",
      "        val safe = parts",
