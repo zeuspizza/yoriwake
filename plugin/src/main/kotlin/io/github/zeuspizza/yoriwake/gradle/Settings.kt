@@ -51,6 +51,7 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
      */
     val mode: Strictness get() = parseMode(modeValue, modePassed)
     val disabled: Boolean = parseFlag(DISABLED, lookup(DISABLED))
+    val trial: Boolean = parseFlag(TRIAL, lookup(TRIAL))
     val isolatedCapture: Boolean = parseFlag(ISOLATED_CAPTURE, lookup(ISOLATED_CAPTURE))
     /** Null when not passed, so the build's own `maxParallelForks` stands. */
     val isolatedCaptureForks: IsolatedCaptureForks? = lookup(ISOLATED_CAPTURE_FORKS)?.let {
@@ -96,6 +97,7 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
         const val BASE = SettingNames.BASE
         const val MODE = SettingNames.MODE
         const val DISABLED = "yoriwake.disabled"
+        const val TRIAL = "yoriwake.trial"
         const val ISOLATED_CAPTURE = SettingNames.ISOLATED_CAPTURE
         const val ISOLATED_CAPTURE_FORKS = SettingNames.ISOLATED_CAPTURE_FORKS
         const val ISOLATED_CAPTURE_BUDGET = SettingNames.ISOLATED_CAPTURE_BUDGET

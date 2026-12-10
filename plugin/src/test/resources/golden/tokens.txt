@@ -243,3 +243,13 @@ run-outcome	full-run
 run-outcome	narrowed
 run-outcome	not-decided
 run-outcome	selection-not-requested
+trial-reason	no-coverage
+trial-reason	no-doctor
+trial-reason	no-map
+trial-reason	not-run
+trial-reason	not-wired
+trial-reason	stale-stamp
+trial-state	declined
+trial-state	no-tests
+trial-state	not-recorded
+trial-state	recorded

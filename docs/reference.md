@@ -1836,6 +1836,69 @@ digests of the test task's system properties and of the variables `environmentIn
 with their salt: whoever restores it, a pull request's build included, can check a guessed value
 against them. See [The environment fingerprint](#the-environment-fingerprint).
 
+## Try it without editing your build
+
+On a Gradle build that does not apply yoriwake, two commands try it without changing a tracked
+file: fetch the release's init script and check its SHA-256 against the release's `SHA256SUMS`,
+then run every test task once with recording on.
+
+```sh
+v=<version>
+curl -fsSLO https://github.com/zeuspizza/yoriwake/releases/download/v$v/yoriwake.init.gradle.kts
+curl -fsSL https://github.com/zeuspizza/yoriwake/releases/download/v$v/SHA256SUMS | grep ' yoriwake.init.gradle.kts$' | shasum -a 256 -c - &&
+  ./gradlew -I yoriwake.init.gradle.kts --continue --project-cache-dir ../yoriwake-trial-cache -Pyoriwake.trial yoriwakeTrial
+```
+
+```powershell
+$v = "<version>"
+Invoke-WebRequest "https://github.com/zeuspizza/yoriwake/releases/download/v$v/yoriwake.init.gradle.kts" -OutFile yoriwake.init.gradle.kts
+$sum = ((Invoke-WebRequest "https://github.com/zeuspizza/yoriwake/releases/download/v$v/SHA256SUMS").Content -split "`n" | Select-String ' yoriwake.init.gradle.kts$').ToString().Split(' ')[0]
+if ((Get-FileHash yoriwake.init.gradle.kts -Algorithm SHA256).Hash -ne $sum) { throw "checksum mismatch" } else {
+  .\gradlew.bat -I yoriwake.init.gradle.kts --continue --project-cache-dir ..\yoriwake-trial-cache -Pyoriwake.trial yoriwakeTrial
+}
+```
+
+The check is what makes the script the release's: the script decides which plugin your build
+loads. The script pins that release's plugin; setting the system property
+`yoriwake.initScriptVersion` to another version loads that one, and the run is then no longer the
+checked release.
+
+`yoriwakeTrial` runs every test task in full, never from the build cache or up to date, then each
+task's `yoriwakeDoctor<Task>` and `yoriwakeTrialReport`, which says per task whether this run left
+the evidence that yoriwake applied and recorded: the task's facts, its map, coverage records with a
+class, a map stamped with `HEAD`, and the doctor's report. It writes `build/yoriwake-trial/trial.json`
+and `trial.md`, prints one line per task and a build line, and ends with `TRIAL: PASS` or
+`TRIAL: FAIL (<reason>)`:
+
+| State | Meaning |
+|---|---|
+| `recorded` | Every piece of evidence is there. Failing tests are the build's own: Gradle still exits non-zero for them, so read the `TRIAL:` line. |
+| `declined` | yoriwake declined the task, with the doctor's reason, or Develocity's when Test Distribution or Predictive Test Selection shapes it. The trial does not turn Develocity off; that task cannot be tried until your team does. |
+| `not-recorded` | A piece of evidence is missing, named by the first one: `not-wired` (the script could not apply the plugin to its project), `not-run` (it has test classes but did not run, as when its compile failed), `no-map`, `no-coverage`, `stale-stamp`, `no-doctor`. |
+| `no-tests` | The task has no test classes, or ran no test. It does not fail the trial. |
+
+The trial fails when any task is `not-recorded`, or when none is `recorded`. It never prints a
+share, a time or a saving.
+
+Your working tree stays as it was. Before anything is built the trial refuses, with the reason,
+outside a git work tree, without `--project-cache-dir` outside the tree (Gradle would otherwise keep
+its project cache, and the map, in `.gradle/`), or when a project's build directory is neither
+ignored by git nor outside the tree. At the end it fails when `git status` or the content of a path
+that was already modified differs, naming the paths: a test that writes into the source tree shows up
+here. `--continue` lets the verdict print after a module fails to compile; without it Gradle stops
+first.
+
+A second trial runs every test again and records again. A failing test does not stop it.
+
+- **Dependency verification.** A build with strict `verification-metadata.xml` rejects the
+  injected plugin before the script runs. The trial cannot add itself there without editing your
+  build. `--dependency-verification=lenient` lets the run go on, and also accepts every other
+  unverified artifact for that run; that is your choice to make, and the trial never passes it.
+- **Isolated Projects.** `yoriwakeTrial` fails saying so: everything the plugin needs to see the
+  whole build is a cross-project read Isolated Projects forbids.
+- **Maven.** There is no trial without a build edit: Maven has no init script that reaches
+  Surefire's `argLine`. Apply the plugin and run `mvn yoriwake:doctor` (see [Maven](#maven)).
+
 ## Checking a build before its first run
 
 `./gradlew yoriwakeDoctor` reports, before any test runs, what yoriwake will make of this build and
@@ -2863,6 +2926,7 @@ Every property is a Gradle project property: `-P<name>` on the command line or i
 | `yoriwake.alwaysRun=<glob>[,<glob>…]` | Tests that may never be skipped, for this run. |
 | `yoriwake.trustedMaps=<file>` | Narrow only from a map whose digest the file lists. See [Who can write the map you restore](#who-can-write-the-map-you-restore). |
 | `yoriwake.disabled` | Leave the build entirely alone: nothing scoped, injected, captured or selected. |
+| `yoriwake.trial` | Through the init script: run every test task in full, recording, and report whether each recorded. See [Try it without editing your build](#try-it-without-editing-your-build). Refuses `yoriwake.select` and `yoriwake.observe`. |
 | `yoriwake.narrowPlainRunners` | Let a selecting run of a plain JUnit 4 task leave out whole test classes. Overrides the build's `narrowPlainRunners`; `=false` turns it off. See [Narrowing plain JUnit 4 by class](#narrowing-plain-junit-4-by-class). |
 | `yoriwake.narrowDependencies` | Judge a changed build file by its text when the map records no test inputs. Overrides the build's `narrowDependencies`; `=false` turns it off. See [Dependency bumps](#dependency-bumps). |
 | `yoriwake.narrowLineOnlyChanges` | Let a selecting run narrow an edit that changes only comments, blank lines or line breaks. Overrides the build's `narrowLineOnlyChanges`; `=false` turns it off. See [Line-only changes](#line-only-changes). |
@@ -2978,7 +3042,8 @@ Tasks, registered per `Test` task (`<Task>` is its capitalised name, e.g. `yoriw
 
 Per project: `yoriwakeQuery`, which answers for every test task of the project through each one's
 `yoriwakeQuery<Task>` (see [For coding agents](#for-coding-agents)); on the root project,
-`yoriwakeMcpSetup`. One task per project rather than per test task, so `./gradlew yoriwakeQuery
+`yoriwakeMcpSetup`; with `-Pyoriwake.trial` through the init script, also `yoriwakeTrial` and
+`yoriwakeTrialReport` on the root project. One task per project rather than per test task, so `./gradlew yoriwakeQuery
 --file x` reaches every project without naming its test tasks.
 
 ## Upgrading and your map

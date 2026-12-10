@@ -12,6 +12,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoSwap
 import io.github.zeuspizza.yoriwake.gradle.wiring.LastLook
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import io.github.zeuspizza.yoriwake.gradle.wiring.TestTaskWiring
+import io.github.zeuspizza.yoriwake.gradle.wiring.TrialWiring
 import io.github.zeuspizza.yoriwake.gradle.wiring.cacheDir
 import org.gradle.api.Plugin
 import org.gradle.api.Project
@@ -378,6 +379,22 @@ public abstract class YoriwakePlugin : Plugin<Project> {
 
         /** Whether `-Pyoriwake.disabled` is on for [project], as the plugin reads it. */
         public fun isDisabled(project: Project): Boolean = Settings.of(project).disabled
+
+        /** Whether `-Pyoriwake.trial` is on for [project], as the plugin reads it. */
+        public fun isTrial(project: Project): Boolean = Settings.of(project).trial
+
+        /**
+         * Registers the trial's tasks on [root]. [seen] answers every test task path the init script
+         * saw, with whether it applied the plugin there; [buildDirs] each project's build directory.
+         */
+        public fun registerTrial(root: Project, seen: () -> Map<String, Boolean>, buildDirs: () -> List<String>) {
+            TrialWiring.registerRoot(root, seen, buildDirs)
+        }
+
+        /** Registers a `yoriwakeTrial` on [root] that fails with [reason]. */
+        public fun declineTrial(root: Project, reason: String) {
+            TrialWiring.registerDeclined(root, reason)
+        }
 
         /** The last resort when no branch base resolves: the working tree alone, a full run. */
         internal const val DEFAULT_BASE = "HEAD"

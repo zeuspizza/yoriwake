@@ -220,6 +220,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 narrowDependencies = narrowDependencies,
                 narrowLineOnlyChanges = narrowLineOnlyChanges,
             )
+            if (settings.trial) TrialWiring.wire(project, name, settings)
             if (wired) {
                 ExplainTask.register(project, name, settings, fullRunBranches, schedule, notReadByTests, pathIgnore, pathIgnoreDefaults, stampedFiles, environment, largeChange, narrowPlainRunners, narrowDependencies, narrowLineOnlyChanges, declarations, alwaysRun, recordSequentially, query) { t ->
                     configured.getValue(t.name).let { Triple(it.mapDir, it.outcome, it.fromBuildScript) }
