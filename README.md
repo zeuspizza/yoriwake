@@ -79,6 +79,7 @@ for Failsafe):
 ```
 
 ```bash
+mvn yoriwake:doctor                 # what yoriwake will make of this build, before any test runs
 mvn verify                          # runs everything and records a coverage map
 mvn yoriwake:audit                  # what selection could do on this suite, before trusting it
 mvn verify -Dyoriwake.observe       # runs everything, reports what selection would have skipped
