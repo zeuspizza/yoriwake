@@ -71,12 +71,14 @@ doctor-finding	forcing-path
 doctor-finding	framework
 doctor-finding	git
 doctor-finding	gradle-version
+doctor-finding	maven-version
 doctor-finding	native-left-off
 doctor-finding	native-reviewed
 doctor-finding	native-scan-limits
 doctor-finding	native-unreviewed
 doctor-finding	no-base
 doctor-finding	no-map
+doctor-finding	not-attached
 doctor-finding	not-checked
 doctor-finding	one-class-width
 doctor-finding	opt-in

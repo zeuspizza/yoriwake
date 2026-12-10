@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.agent.capture.ReviewedLibraries
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
+import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import java.io.File
@@ -38,6 +39,8 @@ internal object Doctor {
     enum class Token(val token: String) {
         SUPPORTED("supported"),
         GRADLE_VERSION("gradle-version"),
+        MAVEN_VERSION("maven-version"),
+        NOT_ATTACHED("not-attached"),
         TEST_JVM_JAVA("test-jvm-java"),
         FRAMEWORK("framework"),
         ENGINE("engine"),
@@ -115,32 +118,127 @@ internal object Doctor {
         data class Unreadable(val cause: String) : Git
     }
 
-    /** The CI configuration found at the root: each file's path and whether it runs Gradle and caches the map. */
+    /** The CI configuration found at the root: each file's path and whether it runs the build and caches the map. */
     data class CiFile(val path: String, val github: Boolean, val runsBuild: Boolean, val cachesMap: Boolean)
 
+    /** What differs between the two build tools in what the doctor says. */
+    enum class Host(
+        val tool: String,
+        val versionToken: Token,
+        /** How a property is passed on the command line. */
+        val flag: String,
+        val cacheDir: String,
+        val runsBuild: Regex,
+        /** Whether zeuspizza/yoriwake-action runs this tool's builds. */
+        val action: Boolean,
+        /** Where the test JVM's Java is chosen. */
+        val javaFrom: String,
+        /** Why the test JVM's Java version was not read. */
+        val javaUnread: String,
+        val alwaysRunLine: String,
+        /** Whether plain JUnit 4 classes can be narrowed rather than declined. */
+        val narrowsPlainRunners: Boolean,
+        /** Whether settings have a build-script form beside the command-line property. */
+        val extensionDsl: Boolean,
+    ) {
+        GRADLE(
+            "Gradle", Token.GRADLE_VERSION, "-P", ".gradle/yoriwake", Regex("gradlew|gradle "), true,
+            "the test task's javaLauncher", "the test task's launcher did not say",
+            "yoriwake { alwaysRun.add(\"<test class or glob>\") }", narrowsPlainRunners = true, extensionDsl = true,
+        ),
+        MAVEN(
+            "Maven", Token.MAVEN_VERSION, "-D", ".yoriwake", Regex("mvnw|mvn "), false,
+            "Surefire's or Failsafe's jvm, or a toolchain",
+            "the POM or the command line names another JDK (Surefire's or Failsafe's jvm, or a toolchain), whose version is not read here",
+            "-D${SettingsCatalog.ALWAYS_RUN}=<test class or glob>  (or the module's <alwaysRun>)",
+            narrowsPlainRunners = false, extensionDsl = false,
+        ),
+    }
+
+    /**
+     * What of [changed] would force a selecting run, classified as the run classifies it, and how
+     * many changed paths are tracked edits. Sources compile to classes the map knows; the rest is
+     * what can force a run. Fails when git cannot tell tracked from untracked.
+     */
+    fun forcing(rootDir: File, mapDir: File, changed: List<String>, sourceDirs: List<String>, base: String): Pair<ForcingPaths.Classified, Int> {
+        val (sources, rest) = changed.partition { it.substringAfterLast('.') in SOURCE_EXTENSIONS }
+        val classified = ForcingPaths.classify(rootDir, mapDir, rest, sourceDirs, base)
+        // classify answers NONE when it fails, and `untold` when git cannot list the tracked tree:
+        // either way these paths are unknown, never edits that force nothing.
+        check(!classified.untold && (rest.isEmpty() || classified.origins.isNotEmpty() || classified.unnamed > 0)) {
+            "git could not tell tracked from untracked for ${rest.size} changed paths"
+        }
+        // Its tracked paths are counted as edits, not as forcing.
+        val untracked = ForcingPaths.Classified(
+            classified.origins, classified.moves, classified.sourceDirOf, 0, classified.names, untold = false,
+            holdingSources = classified.holdingSources, underSources = classified.underSources,
+        )
+        return untracked to classified.unnamed + sources.size
+    }
+
+    private val SOURCE_EXTENSIONS = setOf("java", "kt", "groovy", "scala")
+
+    /** Whether [rootDir] is a git checkout, and the base a selecting run diffs against: [explicit], else the run's own fallback. */
+    fun git(runner: ChangeDetection.Runner, explicit: ChangeDetection.Base?): Git = runCatching {
+        val inside = runner.run(listOf("rev-parse", "--is-inside-work-tree"))?.firstOrNull()
+        if (inside != "true") return@runCatching Git.NotACheckout
+        val shallow = runner.run(listOf("rev-parse", "--is-shallow-repository"))?.firstOrNull()?.toBooleanStrictOrNull()
+        val base = explicit ?: ChangeDetection.defaultBase(runner)
+        Git.Checkout(shallow, base?.ref, base?.origin)
+    }.getOrElse { Git.Unreadable(it.toString()) }
+
+    /** The CI configuration files at [root], and what each says about running [host]'s build and caching the map. */
+    fun ciFiles(root: File, host: Host): List<CiFile>? = runCatching {
+        val workflows = File(root, ".github/workflows").listFiles { f -> f.isFile && (f.extension == "yml" || f.extension == "yaml") }
+            .orEmpty().sortedBy { it.name }.map { it to true }
+        val others = listOf(".gitlab-ci.yml", "Jenkinsfile", "azure-pipelines.yml", ".circleci/config.yml")
+            .map { File(root, it) }.filter(File::isFile).map { it to false }
+        (workflows + others).map { (file, github) ->
+            val text = file.readText()
+            CiFile(
+                path = file.relativeTo(root).invariantSeparatorsPath,
+                github = github,
+                runsBuild = host.runsBuild.containsMatchIn(text),
+                cachesMap = text.contains(host.cacheDir) || host.action && text.contains("yoriwake-action"),
+            )
+        }
+    }.getOrNull()
+
     fun build(
-        gradleVersion: String,
-        gradleFloor: String,
+        host: Host,
+        version: String,
+        floor: String,
         git: Git,
-        baseFlag: String,
         ci: List<CiFile>?,
         mapRoot: File,
-        cacheDir: String = ".gradle/yoriwake",
+        /** False for a pre-release the build declines. */
+        released: Boolean = true,
+        /** Why yoriwake does not join this build at all, when it does not. */
+        notAttached: Finding? = null,
     ): Build {
+        val cacheDir = host.cacheDir
+        val baseFlag = "${host.flag}${SettingNames.BASE}"
         val findings = mutableListOf<Finding>()
         val recommended = mutableListOf<Finding>()
-        findings += if (versionAtLeast(gradleVersion, gradleFloor)) {
+        findings += if (!released) {
             Finding(
-                Token.GRADLE_VERSION.token, Severity.INFO,
-                "Gradle $gradleVersion, at or above the oldest this plugin is tested on ($gradleFloor)",
+                host.versionToken.token, Severity.BLOCKS,
+                "${host.tool} $version is not a release: every task is declined",
+                "run the build on a released ${host.tool}, $floor or later",
+            )
+        } else if (versionAtLeast(version, floor)) {
+            Finding(
+                host.versionToken.token, Severity.INFO,
+                "${host.tool} $version, at or above the oldest this plugin is tested on ($floor)",
             )
         } else {
             Finding(
-                Token.GRADLE_VERSION.token, Severity.BLOCKS,
-                "Gradle $gradleVersion is older than $gradleFloor, the oldest this plugin supports: every task is declined",
-                "upgrade to Gradle $gradleFloor or later",
+                host.versionToken.token, Severity.BLOCKS,
+                "${host.tool} $version is older than $floor, the oldest this plugin supports: every task is declined",
+                "upgrade to ${host.tool} $floor or later",
             )
         }
+        notAttached?.let { findings += it }
         when (git) {
             Git.NotACheckout -> findings += Finding(
                 Token.GIT.token, Severity.BLOCKS,
@@ -184,7 +282,7 @@ internal object Doctor {
                 findings += Finding(
                     Token.CI_RECIPE.token, Severity.INFO,
                     "CI configuration: ${ci.joinToString(", ") { it.path }}",
-                    if (ci.any(CiFile::github)) {
+                    if (host.action && ci.any(CiFile::github)) {
                         "on GitHub Actions, run the build through zeuspizza/yoriwake-action, which caches the map; see $REFERENCE#ci"
                     } else {
                         "cache $cacheDir between builds and restore the newest; see $REFERENCE#without-the-action"
@@ -201,7 +299,8 @@ internal object Doctor {
                     recommended += Finding(
                         Token.CACHE_STEP.token, Severity.INFO,
                         "keep the map between CI builds: it changes which tests run on no build, only whether a map exists to select from",
-                        line = "uses: zeuspizza/yoriwake-action (or a cache step for $cacheDir; $REFERENCE#without-the-action)",
+                        line = if (host.action) "uses: zeuspizza/yoriwake-action (or a cache step for $cacheDir; $REFERENCE#without-the-action)"
+                        else "a cache step for $cacheDir ($REFERENCE#without-the-action)",
                     )
                 }
             }
@@ -280,8 +379,15 @@ internal object Doctor {
         val forcing: ForcingPaths.Classified?,
         val trackedEdits: Int?,
         val forcingFailure: String?,
-        val propertyPrefix: String = "-P",
-    )
+        val host: Host = Host.GRADLE,
+        /** A run's own decline beyond [scopeRefusal], read from the configuration: its token and sentence. */
+        val runDecline: Pair<String, String>? = null,
+        /** Why in-JVM parallelism could not be read, when it could not. */
+        val parallelismUnread: String? = null,
+    ) {
+        /** Whether a run declines this task, so that nothing is recorded or selected for it. */
+        val declined: Boolean get() = scopeRefusal != null || runDecline != null
+    }
 
     fun task(facts: TaskFacts, mapDir: File): Report {
         val findings = mutableListOf<Finding>()
@@ -291,7 +397,7 @@ internal object Doctor {
         findings += forcing(facts)
         findings += recorded(facts, Audit.TaskFacts.read(mapDir))
         findings += map(facts, mapDir)
-        return Report(facts.taskPath, findings, recommended(findings), optIns(facts, findings))
+        return Report(facts.taskPath, findings, recommended(facts, findings), optIns(facts, findings))
     }
 
     /** The task's declines, framework and parallelism, worded by the audit's own blockers. */
@@ -304,11 +410,11 @@ internal object Doctor {
                     Finding(
                         Token.TEST_JVM_JAVA.token, Severity.BLOCKS,
                         "the test JVM runs Java $java, older than $AGENT_JAVA_FLOOR, which the agent needs",
-                        "run the tests on Java $AGENT_JAVA_FLOOR or later (the test task's javaLauncher)",
+                        "run the tests on Java $AGENT_JAVA_FLOOR or later (${facts.host.javaFrom})",
                     )
                 },
             )
-        } ?: add(notChecked("The test JVM's Java version", "the test task's launcher did not say"))
+        } ?: add(notChecked("The test JVM's Java version", facts.host.javaUnread))
         val platform = facts.framework == Audit.TaskFacts.PLATFORM
         val junit4 = facts.framework == Audit.TaskFacts.JUNIT4
         // The run's own facts, as the audit reads them after a run, so its blockers word each one.
@@ -318,18 +424,22 @@ internal object Doctor {
             plainNarrowed = if (junit4 && facts.narrowPlainRunners) true else null,
             parallelismOverride = if (platform && facts.recordSequentially && facts.parallelism != null) "recordSequentially" else null,
         )
-        val blockers = Audit.blockers(asRun, facts.scopeRefusal).filter {
+        val blockers = Audit.blockers(asRun, facts.scopeRefusal, maven = facts.host == Host.MAVEN).filter {
             it.token in STATIC_BLOCKERS || facts.scopeRefusal != null && it.token == Audit.BlockerKind.SCOPE_NOT_APPLIED.token
         }
         blockers.forEach { add(Finding(it.token, Severity.BLOCKS, it.detail, remedyFor(it.remedy))) }
-        if (facts.scopeRefusal == null) {
+        facts.runDecline?.let { (token, sentence) -> add(Finding(token, Severity.BLOCKS, sentence.removePrefix("$token: "))) }
+        if (!facts.declined) {
             add(Finding(Token.SUPPORTED.token, Severity.INFO, "yoriwake configures ${facts.taskPath}: it records and selects for it"))
         }
         facts.framework?.let {
             add(Finding(Token.FRAMEWORK.token, Severity.INFO, "framework: $it"))
         }
         when {
-            facts.parallelism == null -> add(Finding(Token.PARALLELISM.token, Severity.INFO, "no in-JVM parallelism enabled"))
+            facts.parallelism == null -> add(
+                facts.parallelismUnread?.let { notChecked("In-JVM parallelism", it) }
+                    ?: Finding(Token.PARALLELISM.token, Severity.INFO, "no in-JVM parallelism enabled"),
+            )
             asRun.parallelismOverride != null -> add(
                 Finding(
                     Token.PARALLELISM.token, Severity.INFO,
@@ -469,7 +579,7 @@ internal object Doctor {
 
     /** What the map adds once a recording run wrote one: the audit's own figures, read, not recomputed. */
     private fun map(facts: TaskFacts, mapDir: File): List<Finding> = buildList {
-        if (facts.scopeRefusal != null) return@buildList
+        if (facts.declined) return@buildList
         if (!File(mapDir, AgentContract.COVERAGE_FILE).isFile) {
             add(
                 Finding(
@@ -536,14 +646,14 @@ internal object Doctor {
     }
 
     /** Settings that change which tests run on no build: never one the catalog marks narrowing. */
-    private fun recommended(findings: List<Finding>): List<Finding> = buildList {
+    private fun recommended(facts: TaskFacts, findings: List<Finding>): List<Finding> = buildList {
         if (findings.any { it.token == Token.SUPPORTED.token }) {
             add(
                 Finding(
                     Token.ALWAYS_RUN.token, Severity.INFO,
                     "pin any test whose dependencies the map cannot see (state outside the JVM, a file a build step " +
                         "writes, an order dependence) so it is never skipped; the doctor has no evidence to name one",
-                    line = "yoriwake { alwaysRun.add(\"<test class or glob>\") }",
+                    line = facts.host.alwaysRunLine,
                 ),
             )
         }
@@ -555,11 +665,13 @@ internal object Doctor {
      */
     private fun optIns(facts: TaskFacts, findings: List<Finding>): List<Finding> {
         val blocked = findings.map { it.token }.toSet()
-        val selects = facts.scopeRefusal == null
+        val selects = !facts.declined
         val applies = mapOf(
             SettingNames.RECORD_SEQUENTIALLY to (selects && facts.framework == Audit.TaskFacts.PLATFORM &&
                 Audit.BlockerKind.IN_JVM_PARALLELISM.token in blocked),
-            SettingsCatalog.NARROW_PLAIN_RUNNERS to (selects && facts.framework == Audit.TaskFacts.JUNIT4 && !facts.narrowPlainRunners),
+            // Maven runs only on the JUnit Platform: plain JUnit 4 is declined there, not narrowed.
+            SettingsCatalog.NARROW_PLAIN_RUNNERS to (selects && facts.host.narrowsPlainRunners &&
+                facts.framework == Audit.TaskFacts.JUNIT4 && !facts.narrowPlainRunners),
             SettingNames.NARROW_DEPENDENCIES to (selects && !facts.narrowDependencies),
             SettingNames.NARROW_LINE_ONLY_CHANGES to (selects && !facts.narrowLineOnlyChanges),
         )
@@ -569,8 +681,11 @@ internal object Doctor {
                 Finding(
                     Token.OPT_IN.token, Severity.NARROWS,
                     "${entry.extension ?: entry.property} narrows: ${entry.cost}",
-                    line = if (entry.extension != null) "yoriwake { ${entry.extension} = true }  (or ${facts.propertyPrefix}${entry.property})"
-                    else "${facts.propertyPrefix}${entry.property}",
+                    line = if (entry.extension != null && facts.host.extensionDsl) {
+                        "yoriwake { ${entry.extension} = true }  (or ${facts.host.flag}${entry.property})"
+                    } else {
+                        "${facts.host.flag}${entry.property}"
+                    },
                 )
             }
     }

@@ -247,6 +247,7 @@ PARALLEL_READ_BACK = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/eng
 MAVEN_HOST = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/host/MavenHost.java"
 MAVEN_DECLINES = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Declines.kt"
 MAVEN_LISTENER = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ChainedListener.kt"
+MAVEN_DOCTOR = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/DoctorMojo.kt"
 MAVEN_RECORDING = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Recording.kt"
 MAVEN_RUN_DECLINES = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/RunDeclines.kt"
 MAVEN_UNION_TRUST = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/UnionTrust.kt"
@@ -6985,6 +6986,10 @@ MUTATIONS = [
      "        val safe = parts.filterNot(::narrows)",
      "        val safe = parts",
      unit_suite, "in-JVM parallelism is a blocker whose narrowing remedy appears only among the opt-ins"),
+    ("the Maven doctor stops reading in-JVM parallelism", MAVEN_DOCTOR,
+     "                    parallelism = facts?.parallelism,",
+     "                    parallelism = null,",
+     maven_suite, "a parallel suite is named before any test runs, its opt-in only among the opt-ins"),
     ("the doctor's widest classes come from the narrow end", DOCTOR,
      "        details = d.hubs.take(3).map {",
      "        details = d.hubs.takeLast(3).map {",

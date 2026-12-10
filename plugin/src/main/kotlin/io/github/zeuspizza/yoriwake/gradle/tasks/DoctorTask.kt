@@ -101,15 +101,7 @@ internal abstract class DoctorTask : DefaultTask() {
         )
         val change = service.changeSet
         val forcing = if (declined || change.base == null || change.changed == null) null else runCatching {
-            // Sources compile to classes the map knows; the rest is what can force a run.
-            val (sources, rest) = change.changed.partition { it.substringAfterLast('.') in SOURCE_EXTENSIONS }
-            val classified = ForcingPaths.classify(rootDir, mapDir, rest, sourceDirs, change.base)
-            // classify answers NONE when it fails, and `untold` when git cannot list the tracked
-            // tree: either way these paths are unknown, never edits that force nothing.
-            check(!classified.untold && (rest.isEmpty() || classified.origins.isNotEmpty() || classified.unnamed > 0)) {
-                "git could not tell tracked from untracked for ${rest.size} changed paths"
-            }
-            classified to classified.unnamed + sources.size
+            Doctor.forcing(rootDir, mapDir, change.changed, sourceDirs, change.base)
         }
         val report = Doctor.task(
             Doctor.TaskFacts(
@@ -125,7 +117,7 @@ internal abstract class DoctorTask : DefaultTask() {
                 narrowLineOnlyChanges = narrowLineOnlyChanges.getOrElse(false),
                 scan = scan.getOrNull(),
                 scanFailure = scan.exceptionOrNull()?.toString(),
-                forcing = forcing?.getOrNull()?.first?.let(::withoutTracked),
+                forcing = forcing?.getOrNull()?.first,
                 trackedEdits = forcing?.getOrNull()?.second,
                 forcingFailure = forcing?.exceptionOrNull()?.let { it.message ?: it.toString() }
                     ?: if (!declined && change.base != null && change.changed == null) "git could not list the changed paths" else null,
@@ -137,16 +129,8 @@ internal abstract class DoctorTask : DefaultTask() {
         Doctor.lines(report).forEach { logger.lifecycle("[yoriwake] $it") }
     }
 
-    /** The classification without its tracked paths, which the doctor counts as edits, not as forcing. */
-    private fun withoutTracked(c: ForcingPaths.Classified) = ForcingPaths.Classified(
-        c.origins, c.moves, c.sourceDirOf, 0, c.names, untold = false,
-        holdingSources = c.holdingSources, underSources = c.underSources,
-    )
-
     internal companion object {
         const val AGGREGATE = "yoriwakeDoctor"
-
-        private val SOURCE_EXTENSIONS = setOf("java", "kt", "groovy", "scala")
 
         fun nameFor(testName: String) = "$AGGREGATE${testName.replaceFirstChar(Char::uppercase)}"
 

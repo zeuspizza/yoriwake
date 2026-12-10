@@ -8,7 +8,8 @@
   "functional/InJvmParallelismCharacterizationTest",
   "functional/KoverFunctionalTest",
   "functional/QueryFunctionalTest",
-  "functional/SpringScanFunctionalTest"
+  "functional/SpringScanFunctionalTest",
+  "maven/DoctorFunctionalTest"
  ],
  "suites": {
   "fast/ci": {"baseline": 15, "guard": 8},
@@ -128,6 +129,7 @@
   "maven/DeclineFunctionalTest": {"baseline": 16, "guard": 12},
   "maven/DefaultBaseFunctionalTest": {"baseline": 37, "guard": 34},
   "maven/DevelocityFunctionalTest": {"baseline": 46, "guard": 28},
+  "maven/DoctorFunctionalTest": {"baseline": 30, "guard": 25},
   "maven/EnvironmentFingerprintFunctionalTest": {"baseline": 55, "guard": 56},
   "maven/FailsafeFunctionalTest": {"baseline": 24, "guard": 17},
   "maven/ForkingFunctionalTest": {"baseline": 6, "guard": 7},

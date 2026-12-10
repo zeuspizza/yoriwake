@@ -1846,7 +1846,8 @@ libraries on its classpath and paths that would force a full run. After a record
 the map shows: the classes that [widen selection](#what-widens-selection), how many test classes
 one changed class reaches, how many test classes shared a JVM, and the size of a cache entry. It
 builds the test classpath to scan it, runs no test, and writes nothing but `doctor.json` beside each
-task's map. `yoriwakeDoctor<Task>` checks one test task.
+task's map. `yoriwakeDoctor<Task>` checks one test task. On Maven it is
+`mvn test-compile yoriwake:doctor`, and the map directory to cache is `.yoriwake`.
 
 Each finding is one line: its severity (`BLOCKS`, `widens`, `narrows`, `ok`), what was found, and on
 the next line what to do about it. The tokens are in the [contract](contract.md#published-tokens).
@@ -2601,7 +2602,9 @@ the Gradle plugin.
   a POM of its own, is a build this one does not include, whose files are left out
   (`default:nested-build`); without one, the module's directory is the root, with maps of its own.
 - **Goals**: `mvn yoriwake:audit` and `mvn test-compile yoriwake:explain` are `yoriwakeAuditTest`
-  and `yoriwakeExplain`, `mvn test-compile yoriwake:query` and `mvn yoriwake:mcp-setup` are
+  and `yoriwakeExplain`, `mvn test-compile yoriwake:doctor` is
+  [`yoriwakeDoctor`](#checking-a-build-before-its-first-run) (without `test-compile`, what needs
+  compiled resources is not checked), `mvn test-compile yoriwake:query` and `mvn yoriwake:mcp-setup` are
   `yoriwakeQuery` and `yoriwakeMcpSetup` ([For coding agents](#for-coding-agents));
   `-Dyoriwake.execution=<id>` picks one execution. `explain` compares the
   environment as the selecting run would, so pass it the same `-D` values, and names the variables
