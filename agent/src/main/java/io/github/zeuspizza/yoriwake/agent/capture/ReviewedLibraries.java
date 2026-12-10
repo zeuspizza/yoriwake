@@ -1,5 +1,11 @@
 package io.github.zeuspizza.yoriwake.agent.capture;
 
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
@@ -19,7 +25,7 @@ import java.util.regex.Pattern;
  * versions reviewed, read from the version file beside the guard class: a release that adds
  * another way to turn the feature on is not covered by the review of one that had none.
  */
-final class ReviewedLibraries {
+public final class ReviewedLibraries {
 
     /**
      * Loading class, then the file name; for a conditional entry, then the guard classes, the
@@ -124,7 +130,137 @@ final class ReviewedLibraries {
         }
     }
 
+    /**
+     * Native libraries the reference lists as reviewed and left off, by file name, each with what
+     * its review found. Netty-tcnative's OpenSSL build, which ships files of the BoringSSL build's
+     * names, is told apart by the artifact it lacks, in {@link #onClasspath}.
+     */
+    private static final String[][] LEFT_OFF = {
+        {"(lib)?jnidispatch\\.(so|dylib|jnilib|dll)", "JNA: calls any native function a test names"},
+    };
+
+    private static final Pattern[] LEFT_OFF_PATTERNS = new Pattern[LEFT_OFF.length];
+
+    static {
+        for (int i = 0; i < LEFT_OFF.length; i++) {
+            LEFT_OFF_PATTERNS[i] = Pattern.compile(LEFT_OFF[i][0]);
+        }
+    }
+
     private ReviewedLibraries() {}
+
+    /** What a native file found on a test classpath is, as far as the classpath alone can tell. */
+    public enum Standing { REVIEWED, LEFT_OFF, UNCHECKED, UNREVIEWED }
+
+    /** A {@link Standing} and the sentence that names why. */
+    public static final class Verdict {
+        public final Standing standing;
+        public final String reason;
+
+        Verdict(Standing standing, String reason) {
+            this.standing = standing;
+            this.reason = reason;
+        }
+    }
+
+    /**
+     * The classpath resources {@link #onClasspath} may ask about: each entry's loading class and
+     * guard classes as {@code .class} paths, and its version files. A scan collects these in one pass.
+     */
+    public static Set<String> resourcesAsked() {
+        Set<String> asked = new LinkedHashSet<>();
+        for (String[] entry : REVIEWED) {
+            asked.add(entry[0].replace('.', '/') + ".class");
+            if (entry.length > 2 && !entry[2].contains(":")) {
+                for (String guard : entry[2].split(",")) {
+                    asked.add(guard + ".class");
+                }
+                if (!entry[3].contains("#")) {
+                    asked.add(entry[3]);
+                }
+            } else if (entry.length > 2 && entry[2].startsWith("identity:")) {
+                asked.add(identityFile(entry));
+            }
+        }
+        return asked;
+    }
+
+    /**
+     * How a native file named {@code fileName}, found in a jar or directory of a test classpath,
+     * stands against the reviewed list, read without loading it: the entry's loading class must be
+     * on that classpath ({@code present}), and a conditional entry's guard classes and version
+     * ({@code text} answers a version file's content, or null). An entry the review identifies by
+     * the bytes it loads, or by a version compiled into a class, cannot be told from the classpath.
+     */
+    public static Verdict onClasspath(String fileName, Predicate<String> present, Function<String, String> text) {
+        for (int i = 0; i < LEFT_OFF.length; i++) {
+            if (LEFT_OFF_PATTERNS[i].matcher(fileName).matches()) {
+                return new Verdict(Standing.LEFT_OFF, LEFT_OFF[i][1]);
+            }
+        }
+        List<Verdict> found = new ArrayList<>();
+        for (int i = 0; i < REVIEWED.length; i++) {
+            String[] entry = REVIEWED[i];
+            if (!PATTERNS[i].matcher(fileName).matches()) {
+                continue;
+            }
+            if (!present.test(entry[0].replace('.', '/') + ".class")) {
+                continue;
+            }
+            if (entry.length == 2) {
+                return new Verdict(Standing.REVIEWED, "loaded by " + entry[0]);
+            }
+            if (entry[2].startsWith("digest:")) {
+                found.add(new Verdict(Standing.UNCHECKED, "reviewed only for builds told apart by their bytes"));
+            } else if (entry[2].startsWith("identity:")) {
+                String version = version(text.apply(identityFile(entry)));
+                if (version == null) {
+                    found.add(new Verdict(Standing.LEFT_OFF,
+                        "not the " + entry[3] + " build: reads a configuration file and modules from paths "
+                            + "the environment names"));
+                } else if (List.of(entry[4].split(",")).contains(version)) {
+                    return new Verdict(Standing.REVIEWED, entry[3] + " " + version);
+                } else {
+                    found.add(new Verdict(Standing.UNREVIEWED, entry[3] + " " + version + " was not reviewed"));
+                }
+            } else if (entry[3].contains("#")) {
+                found.add(new Verdict(Standing.UNCHECKED, "its reviewed versions are compiled into a class"));
+            } else {
+                boolean guarded = true;
+                for (String guard : entry[2].split(",")) {
+                    guarded &= present.test(guard + ".class");
+                }
+                String version = version(text.apply(entry[3]));
+                if (guarded && version != null && List.of(entry[4].split(",")).contains(version)) {
+                    return new Verdict(Standing.REVIEWED, "at reviewed version " + version);
+                }
+                found.add(new Verdict(Standing.UNREVIEWED,
+                    version == null ? "its version could not be read" : "version " + version + " was not reviewed"));
+            }
+        }
+        if (!found.isEmpty()) {
+            return found.get(0);
+        }
+        return new Verdict(Standing.UNREVIEWED, "on no list of reviewed libraries");
+    }
+
+    private static String identityFile(String[] entry) {
+        return "META-INF/maven/" + entry[2].substring("identity:".length()) + "/" + entry[3] + "/pom.properties";
+    }
+
+    /** The {@code version} of a {@code pom.properties} text, or null. */
+    private static String version(String properties) {
+        if (properties == null) {
+            return null;
+        }
+        for (String line : properties.split("\\R")) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith("version=")) {
+                return trimmed.substring("version=".length()).trim();
+            }
+        }
+        return null;
+    }
 
     /** Whether {@code loadingClass}, a binary name, loading a file named {@code fileName} is reviewed. */
     static boolean reviewed(String loadingClass, String fileName) {
