@@ -62,6 +62,7 @@ import io.github.zeuspizza.yoriwake.gradle.fullRunBranches
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.runPlan
 import io.github.zeuspizza.yoriwake.gradle.tasks.AuditTask
+import io.github.zeuspizza.yoriwake.gradle.tasks.DoctorTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.DecodeTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.ExplainTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.QueryTask
@@ -210,6 +211,14 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 // Resolved when the cache entry stores, so it is the build's whole configure cost; a
                 // reused entry replays the last configuring build's figure, and the verdict says so.
                 configureCost = project.provider { BuildMemo.of(project)?.configureCost() },
+            )
+            DoctorTask.register(
+                project, name, File(project.cacheDir(), AgentContract.MAP_ROOT_DIR),
+                outcome = { t -> configured.getValue(t.name).let { it.mapDir to it.outcome as? ScopeOutcome.NotApplied } },
+                recordSequentially = recordSequentially,
+                narrowPlainRunners = narrowPlainRunners,
+                narrowDependencies = narrowDependencies,
+                narrowLineOnlyChanges = narrowLineOnlyChanges,
             )
             if (wired) {
                 ExplainTask.register(project, name, settings, fullRunBranches, schedule, notReadByTests, pathIgnore, pathIgnoreDefaults, stampedFiles, environment, largeChange, narrowPlainRunners, narrowDependencies, narrowLineOnlyChanges, declarations, alwaysRun, recordSequentially, query) { t ->

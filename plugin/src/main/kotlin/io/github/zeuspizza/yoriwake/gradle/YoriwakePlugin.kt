@@ -1,9 +1,11 @@
 package io.github.zeuspizza.yoriwake.gradle
 
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.tasks.AuditTask
+import io.github.zeuspizza.yoriwake.gradle.tasks.DoctorTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.McpSetupTask
 import io.github.zeuspizza.yoriwake.gradle.wiring.AgentJar
 import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoSwap
@@ -144,6 +146,9 @@ public abstract class YoriwakePlugin : Plugin<Project> {
             AuditTask.register(project, name, settings, { test ->
                 Triple(MapLocation.forTask(project.cacheDir(), test.path), refusal, null)
             })
+            DoctorTask.register(project, name, File(project.cacheDir(), AgentContract.MAP_ROOT_DIR), { test ->
+                MapLocation.forTask(project.cacheDir(), test.path) to refusal
+            })
         }
     }
 
@@ -190,6 +195,9 @@ public abstract class YoriwakePlugin : Plugin<Project> {
         project.tasks.withType(Test::class.java).names.toList().forEach { name ->
             AuditTask.register(project, name, settings, { test ->
                 Triple(MapLocation.forTask(project.cacheDir(), test.path), refusal, null)
+            })
+            DoctorTask.register(project, name, File(project.cacheDir(), AgentContract.MAP_ROOT_DIR), { test ->
+                MapLocation.forTask(project.cacheDir(), test.path) to refusal
             })
         }
     }
@@ -242,6 +250,9 @@ public abstract class YoriwakePlugin : Plugin<Project> {
         tests.forEach { name ->
             AuditTask.register(project, name, settings, { test ->
                 Triple(MapLocation.forTask(project.cacheDir(), test.path), refusal, null)
+            })
+            DoctorTask.register(project, name, File(project.cacheDir(), AgentContract.MAP_ROOT_DIR), { test ->
+                MapLocation.forTask(project.cacheDir(), test.path) to refusal
             })
         }
     }

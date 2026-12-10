@@ -1,0 +1,577 @@
+package io.github.zeuspizza.yoriwake.gradle.report
+
+import io.github.zeuspizza.yoriwake.agent.capture.ReviewedLibraries
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.gradle.SettingNames
+import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
+import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
+import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
+import java.io.File
+import java.util.zip.GZIPOutputStream
+
+/**
+ * `yoriwakeDoctor`: whether yoriwake can help this build and how to set it up, before any test runs.
+ * Every answer is a finding the rest of the plugin already computes (the audit's blockers and its
+ * map statistics, the run's parallelism detector, the reviewed native libraries, the forcing-path
+ * origins), formatted, never recomputed, so the doctor cannot disagree with the run that acts on it.
+ *
+ * A setting that makes a run select fewer tests than the safe rule is never a plain recommendation:
+ * it is listed apart, with what it can skip, and with severity `narrows`.
+ */
+internal object Doctor {
+
+    const val DOCTOR_FILE = "doctor.json"
+
+    /** Bumped when the payload's shape changes. */
+    const val PAYLOAD_VERSION = 1
+
+    /** The oldest test JVM the agent runs in. */
+    const val AGENT_JAVA_FLOOR = 11
+
+    const val REFERENCE = "https://github.com/zeuspizza/yoriwake/blob/main/docs/reference.md"
+
+    enum class Severity(val token: String) { BLOCKS("blocks"), WIDENS("widens"), NARROWS("narrows"), INFO("info") }
+
+    enum class Source(val token: String) { STATIC("static"), RECORDED("recorded"), MAP("map") }
+
+    /** Every finding token the doctor writes besides the audit's blocker tokens, which it reuses. */
+    enum class Token(val token: String) {
+        SUPPORTED("supported"),
+        GRADLE_VERSION("gradle-version"),
+        TEST_JVM_JAVA("test-jvm-java"),
+        FRAMEWORK("framework"),
+        ENGINE("engine"),
+        ENGINE_UNKNOWN("engine-unknown"),
+        ENGINE_RUNS_EVERY_SPEC("engine-runs-every-spec"),
+        PARALLELISM("parallelism"),
+        NATIVE_REVIEWED("native-reviewed"),
+        NATIVE_LEFT_OFF("native-left-off"),
+        NATIVE_UNREVIEWED("native-unreviewed"),
+        NATIVE_SCAN_LIMITS("native-scan-limits"),
+        GIT("git"),
+        SHALLOW_CLONE("shallow-clone"),
+        BASE("base"),
+        NO_BASE("no-base"),
+        FORCING_PATH("forcing-path"),
+        TRACKED_EDITS("tracked-edits"),
+        CI_RECIPE("ci-recipe"),
+        CI_NO_CACHE("ci-no-cache"),
+        RECORDED_DIFFERS("recorded-differs"),
+        NO_MAP("no-map"),
+        WIDENING("widening"),
+        ONE_CLASS_WIDTH("one-class-width"),
+        SHARED_JVMS("shared-jvms"),
+        CACHE_SIZE("cache-size"),
+        CACHE_STEP("cache-step"),
+        ALWAYS_RUN("always-run"),
+        OPT_IN("opt-in"),
+        NOT_CHECKED("not-checked"),
+    }
+
+    /**
+     * One answer: [sentence] says what was found, [remedy] what to do about it, [details] any
+     * listing that belongs under it, and [line] the line to add, for a recommendation or an opt-in.
+     */
+    data class Finding(
+        val token: String,
+        val severity: Severity,
+        val sentence: String,
+        val remedy: String? = null,
+        val source: Source = Source.STATIC,
+        val details: List<String> = emptyList(),
+        val line: String? = null,
+    )
+
+    /** A task's findings, and the two blocks a user adds lines from, kept apart. */
+    data class Report(
+        val task: String,
+        val findings: List<Finding>,
+        val recommended: List<Finding>,
+        val optIns: List<Finding>,
+    )
+
+    /** What the build as a whole answers, printed once per build. */
+    data class Build(val findings: List<Finding>, val recommended: List<Finding>)
+
+    /** A fact the doctor could not read, with why: never an absent line (an unread fact is not "none"). */
+    fun notChecked(what: String, cause: String, source: Source = Source.STATIC) =
+        Finding(Token.NOT_CHECKED.token, Severity.INFO, "$what could not be checked: $cause", source = source)
+
+    /** The JUnit Platform engines this tool knows, by implementation class, with the id the map records. */
+    val KNOWN_ENGINES = mapOf(
+        "org.junit.jupiter.engine.JupiterTestEngine" to "junit-jupiter",
+        "org.junit.vintage.engine.VintageTestEngine" to "junit-vintage",
+        "org.junit.platform.suite.engine.SuiteTestEngine" to "junit-platform-suite",
+        "org.spockframework.runtime.SpockEngine" to "spock",
+        "io.kotest.runner.junit.platform.KotestJunitPlatformTestEngine" to "kotest",
+        "com.tngtech.archunit.junit.internal.ArchUnitTestEngine" to "archunit",
+        "net.jqwik.engine.JqwikTestEngine" to "jqwik",
+    )
+
+    /** How a selecting run's base resolves, the way `yoriwakeExplain` resolves it. */
+    sealed interface Git {
+        data class Checkout(val shallow: Boolean?, val base: String?, val origin: String?) : Git
+        object NotACheckout : Git
+        data class Unreadable(val cause: String) : Git
+    }
+
+    /** The CI configuration found at the root: each file's path and whether it runs Gradle and caches the map. */
+    data class CiFile(val path: String, val github: Boolean, val runsBuild: Boolean, val cachesMap: Boolean)
+
+    fun build(
+        gradleVersion: String,
+        gradleFloor: String,
+        git: Git,
+        baseFlag: String,
+        ci: List<CiFile>?,
+        mapRoot: File,
+        cacheDir: String = ".gradle/yoriwake",
+    ): Build {
+        val findings = mutableListOf<Finding>()
+        val recommended = mutableListOf<Finding>()
+        findings += if (versionAtLeast(gradleVersion, gradleFloor)) {
+            Finding(
+                Token.GRADLE_VERSION.token, Severity.INFO,
+                "Gradle $gradleVersion, at or above the oldest this plugin is tested on ($gradleFloor)",
+            )
+        } else {
+            Finding(
+                Token.GRADLE_VERSION.token, Severity.BLOCKS,
+                "Gradle $gradleVersion is older than $gradleFloor, the oldest this plugin supports: every task is declined",
+                "upgrade to Gradle $gradleFloor or later",
+            )
+        }
+        when (git) {
+            Git.NotACheckout -> findings += Finding(
+                Token.GIT.token, Severity.BLOCKS,
+                "this is not a git checkout, so a selecting run has no change set and runs every test",
+                "run from a git clone with history",
+            )
+            is Git.Unreadable -> findings += notChecked("Git", git.cause)
+            is Git.Checkout -> {
+                when (git.shallow) {
+                    true -> findings += Finding(
+                        Token.SHALLOW_CLONE.token, Severity.WIDENS,
+                        "this clone is shallow: a base outside its history leaves a selecting run no change set, and it runs every test",
+                        "fetch enough history to reach the base (on GitHub Actions, `fetch-depth: 0`)",
+                    )
+                    false -> findings += Finding(Token.GIT.token, Severity.INFO, "a git checkout with full history")
+                    null -> findings += notChecked("Whether this clone is shallow", "git did not answer")
+                }
+                findings += if (git.base != null) {
+                    Finding(
+                        Token.BASE.token, Severity.INFO,
+                        "a selecting run diffs against ${git.base} (${git.origin}), widened to the map's age",
+                    )
+                } else {
+                    Finding(
+                        Token.NO_BASE.token, Severity.BLOCKS,
+                        "no base resolves: no upstream, no origin/HEAD and no main or master to diff against, so a " +
+                            "selecting run has no change set and runs every test",
+                        "name one with $baseFlag=<ref>",
+                    )
+                }
+            }
+        }
+        when {
+            ci == null -> findings += notChecked("The CI configuration", "the root directory could not be listed")
+            ci.isEmpty() -> findings += Finding(
+                Token.CI_RECIPE.token, Severity.INFO,
+                "no CI configuration found at the root; on any CI system, cache $cacheDir between builds",
+                "see $REFERENCE#without-the-action",
+            )
+            else -> {
+                findings += Finding(
+                    Token.CI_RECIPE.token, Severity.INFO,
+                    "CI configuration: ${ci.joinToString(", ") { it.path }}",
+                    if (ci.any(CiFile::github)) {
+                        "on GitHub Actions, run the build through zeuspizza/yoriwake-action, which caches the map; see $REFERENCE#ci"
+                    } else {
+                        "cache $cacheDir between builds and restore the newest; see $REFERENCE#without-the-action"
+                    },
+                )
+                ci.filter { it.github && it.runsBuild && !it.cachesMap }.forEach { file ->
+                    findings += Finding(
+                        Token.CI_NO_CACHE.token, Severity.WIDENS,
+                        "${file.path} runs the build and no step caches $cacheDir, so the map will not survive " +
+                            "between builds and every CI run records instead of selecting",
+                    )
+                }
+                if (ci.any { it.github && it.runsBuild && !it.cachesMap }) {
+                    recommended += Finding(
+                        Token.CACHE_STEP.token, Severity.INFO,
+                        "keep the map between CI builds: it changes which tests run on no build, only whether a map exists to select from",
+                        line = "uses: zeuspizza/yoriwake-action (or a cache step for $cacheDir; $REFERENCE#without-the-action)",
+                    )
+                }
+            }
+        }
+        findings += cacheSize(mapRoot, cacheDir)
+        return Build(findings, recommended)
+    }
+
+    /** What a cache entry of this build's maps holds, records excluded, as measured here. */
+    private fun cacheSize(mapRoot: File, cacheDir: String): Finding {
+        val none = Finding(Token.CACHE_SIZE.token, Severity.INFO, "no map in $cacheDir yet: nothing to cache until a recording run", source = Source.MAP)
+        return runCatching {
+            // The doctor's own reports are left out, so a second doctor run reads the same size as the first.
+            val files = mapRoot.walkTopDown()
+                .onEnter { it.name != AgentContract.RAW_DIR }
+                .filter { it.isFile && it.name != DOCTOR_FILE }
+                .toList()
+            if (files.isEmpty()) return none
+            val bytes = files.sumOf(File::length)
+            val gzip = CountingSink().use { sink ->
+                GZIPOutputStream(sink).use { z -> files.forEach { f -> f.inputStream().use { it.copyTo(z) } } }
+                sink.count
+            }
+            // A provider's own compression differs, hence an estimate; the limit is the reference's.
+            val entries = if (gzip > 0) (10L * 1024 * 1024 * 1024 / gzip) else null
+            Finding(
+                Token.CACHE_SIZE.token, Severity.INFO,
+                "$cacheDir holds ${mb(bytes)} without raw records (measured here), about ${mb(gzip)} gzip-compressed " +
+                    "(an estimate: the cache compresses on its own)" +
+                    (entries?.let { "; GitHub's default 10 GB per repository holds about $it entries of this size, one per default-branch commit" } ?: ""),
+                "see $REFERENCE#how-much-cache-it-takes",
+                source = Source.MAP,
+            )
+        }.getOrElse { notChecked("The size of $cacheDir", it.toString(), Source.MAP) }
+    }
+
+    private class CountingSink : java.io.OutputStream() {
+        var count = 0L
+        override fun write(b: Int) { count++ }
+        override fun write(b: ByteArray, off: Int, len: Int) { count += len }
+    }
+
+    private fun mb(bytes: Long) = String.format(java.util.Locale.ROOT, "%.1f MB", bytes / 1_000_000.0)
+
+    /** Whether [version] is at least [floor], comparing numeric parts; an unparsable one is not. */
+    fun versionAtLeast(version: String, floor: String): Boolean {
+        fun parts(v: String): List<Int>? = v.substringBefore('-').split('.').map { it.toIntOrNull() ?: return null }
+        val a = parts(version) ?: return false
+        val b = parts(floor) ?: return false
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val x = a.getOrElse(i) { 0 }
+            val y = b.getOrElse(i) { 0 }
+            if (x != y) return x > y
+        }
+        return true
+    }
+
+    /** What the task's configuration settled, read once configuration is finished. */
+    data class TaskFacts(
+        val taskPath: String,
+        val captureTask: String,
+        val scopeRefusal: ScopeOutcome.NotApplied?,
+        /** The test JVM's Java language version, or null when the launcher could not say. */
+        val testJava: Int?,
+        /** [Audit.TaskFacts.PLATFORM], [Audit.TaskFacts.JUNIT4], `TestNG`, or another options type. */
+        val framework: String?,
+        /** Where in-JVM parallelism is enabled, from the run's own detector; null when it is not. */
+        val parallelism: String?,
+        val recordSequentially: Boolean,
+        val narrowPlainRunners: Boolean,
+        val narrowDependencies: Boolean,
+        val narrowLineOnlyChanges: Boolean,
+        val scan: DoctorScan.Result?,
+        val scanFailure: String?,
+        /** The forcing-path origins of the change set's untracked paths, and how many tracked paths changed. */
+        val forcing: ForcingPaths.Classified?,
+        val trackedEdits: Int?,
+        val forcingFailure: String?,
+        val propertyPrefix: String = "-P",
+    )
+
+    fun task(facts: TaskFacts, mapDir: File): Report {
+        val findings = mutableListOf<Finding>()
+        findings += support(facts)
+        findings += engines(facts)
+        findings += natives(facts)
+        findings += forcing(facts)
+        findings += recorded(facts, Audit.TaskFacts.read(mapDir))
+        findings += map(facts, mapDir)
+        return Report(facts.taskPath, findings, recommended(findings), optIns(facts, findings))
+    }
+
+    /** The task's declines, framework and parallelism, worded by the audit's own blockers. */
+    private fun support(facts: TaskFacts): List<Finding> = buildList {
+        facts.testJava?.let { java ->
+            add(
+                if (java >= AGENT_JAVA_FLOOR) {
+                    Finding(Token.TEST_JVM_JAVA.token, Severity.INFO, "the test JVM runs Java $java (the agent needs $AGENT_JAVA_FLOOR or later)")
+                } else {
+                    Finding(
+                        Token.TEST_JVM_JAVA.token, Severity.BLOCKS,
+                        "the test JVM runs Java $java, older than $AGENT_JAVA_FLOOR, which the agent needs",
+                        "run the tests on Java $AGENT_JAVA_FLOOR or later (the test task's javaLauncher)",
+                    )
+                },
+            )
+        } ?: add(notChecked("The test JVM's Java version", "the test task's launcher did not say"))
+        val platform = facts.framework == Audit.TaskFacts.PLATFORM
+        val junit4 = facts.framework == Audit.TaskFacts.JUNIT4
+        // The run's own facts, as the audit reads them after a run, so its blockers word each one.
+        val asRun = Audit.TaskFacts(
+            framework = facts.framework,
+            parallelism = facts.parallelism,
+            plainNarrowed = if (junit4 && facts.narrowPlainRunners) true else null,
+            parallelismOverride = if (platform && facts.recordSequentially && facts.parallelism != null) "recordSequentially" else null,
+        )
+        val blockers = Audit.blockers(asRun, facts.scopeRefusal).filter {
+            it.token in STATIC_BLOCKERS || facts.scopeRefusal != null && it.token == Audit.BlockerKind.SCOPE_NOT_APPLIED.token
+        }
+        blockers.forEach { add(Finding(it.token, Severity.BLOCKS, it.detail, remedyFor(it.remedy))) }
+        if (facts.scopeRefusal == null) {
+            add(Finding(Token.SUPPORTED.token, Severity.INFO, "yoriwake configures ${facts.taskPath}: it records and selects for it"))
+        }
+        facts.framework?.let {
+            add(Finding(Token.FRAMEWORK.token, Severity.INFO, "framework: $it"))
+        }
+        when {
+            facts.parallelism == null -> add(Finding(Token.PARALLELISM.token, Severity.INFO, "no in-JVM parallelism enabled"))
+            asRun.parallelismOverride != null -> add(
+                Finding(
+                    Token.PARALLELISM.token, Severity.INFO,
+                    "in-JVM parallelism is enabled via ${facts.parallelism}; recordSequentially records the map one test at a time",
+                ),
+            )
+        }
+        if (junit4 && facts.narrowPlainRunners) {
+            add(Finding(Token.FRAMEWORK.token, Severity.INFO, "narrowPlainRunners is on: selection leaves out whole plain JUnit 4 classes"))
+        }
+    }
+
+    /** The blockers a static reading can establish, before any run. */
+    private val STATIC_BLOCKERS: Set<String> =
+        Audit.BlockerKind.entries.filter { it.declined }.map { it.token }.toSet() + setOf(
+            Audit.BlockerKind.IN_JVM_PARALLELISM.token,
+            Audit.BlockerKind.NOT_ON_JUNIT_PLATFORM.token,
+            Audit.BlockerKind.FRAMEWORK_UNKNOWN.token,
+        )
+
+    /**
+     * The audit's remedy without its routes through a setting that runs fewer tests: those are
+     * offered only in the opt-ins block, with what they can skip before them, never as the fix for
+     * a blocker. The safe routes the same remedy names stay.
+     */
+    private fun remedyFor(remedy: String?): String? {
+        remedy ?: return null
+        val narrowing = SettingsCatalog.ENTRIES.filter { it.narrowing }
+        fun narrows(part: String) =
+            narrowing.any { e -> part.contains(e.property) || e.extension?.let { part.contains("`$it") } == true }
+        // The audit joins its routes as sentences, or as "...; or ..." alternatives.
+        val parts = remedy.split(Regex("""(?<=\.)\s+|;\s+or\s+"""))
+        val safe = parts.filterNot(::narrows)
+        if (safe.size == parts.size) return remedy
+        val pointer = "an opt-in lifts this at a cost; see \"Opt-ins that run fewer tests\" below"
+        return if (safe.isEmpty()) pointer else (safe + "Or $pointer").joinToString(" ")
+    }
+
+    private fun engines(facts: TaskFacts): List<Finding> = buildList {
+        val scan = facts.scan ?: return@buildList
+        scan.engines.forEach { engine ->
+            val id = KNOWN_ENGINES[engine]
+            when {
+                id == "kotest" -> add(
+                    Finding(
+                        Token.ENGINE_RUNS_EVERY_SPEC.token, Severity.WIDENS,
+                        "JUnit Platform engine $engine (Kotest): known, and every Kotest spec runs under selection, " +
+                            "since the engine runs its own spec list",
+                    ),
+                )
+                id != null -> add(Finding(Token.ENGINE.token, Severity.INFO, "JUnit Platform engine $engine ($id): known"))
+                else -> add(
+                    Finding(
+                        Token.ENGINE_UNKNOWN.token, Severity.WIDENS,
+                        "JUnit Platform engine $engine: unknown, so a test JVM that runs it applies the wider rule " +
+                            "to test-class edits",
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun natives(facts: TaskFacts): List<Finding> = buildList {
+        val scan = facts.scan ?: run {
+            add(notChecked("The test runtime classpath", facts.scanFailure ?: "it could not be read"))
+            return@buildList
+        }
+        scan.natives.groupBy { it.fileName to it.holder }.keys.forEach { key ->
+            val native = scan.natives.first { (it.fileName to it.holder) == key }
+            val name = "${native.fileName} in ${native.holder}"
+            add(
+                when (native.verdict.standing) {
+                    ReviewedLibraries.Standing.REVIEWED ->
+                        Finding(Token.NATIVE_REVIEWED.token, Severity.INFO, "native library $name: reviewed (${native.verdict.reason})")
+                    ReviewedLibraries.Standing.LEFT_OFF -> Finding(
+                        Token.NATIVE_LEFT_OFF.token, Severity.WIDENS,
+                        "native library $name: reviewed and left off (${native.verdict.reason}); a test JVM that loads " +
+                            "it may run every later test after any change",
+                    )
+                    ReviewedLibraries.Standing.UNCHECKED ->
+                        notChecked("Whether native library $name is reviewed", "${native.verdict.reason}; the capture decides when it loads")
+                    ReviewedLibraries.Standing.UNREVIEWED -> Finding(
+                        Token.NATIVE_UNREVIEWED.token, Severity.WIDENS,
+                        "native library $name: not reviewed (${native.verdict.reason}); a test JVM that loads it may " +
+                            "run every later test after any change",
+                    )
+                },
+            )
+        }
+        if (scan.unread.isNotEmpty()) {
+            add(notChecked("${scan.unread.size} classpath entries", "not read (${scan.unread.take(3).joinToString()}${if (scan.unread.size > 3) ", ..." else ""})"))
+        }
+        add(
+            Finding(
+                Token.NATIVE_SCAN_LIMITS.token, Severity.INFO,
+                "the classpath scan cannot see system libraries, or files a loader extracts from elsewhere; the " +
+                    "capture records every native load it sees",
+            ),
+        )
+    }
+
+    /** The changed paths a selecting run would see now that git does not track, with their origins. */
+    private fun forcing(facts: TaskFacts): List<Finding> = buildList {
+        facts.forcingFailure?.let { add(notChecked("The change set", it)); return@buildList }
+        val classified = facts.forcing ?: return@buildList
+        val lines = ForcingPaths.lines(facts.taskPath, classified)
+        lines.forEach { add(Finding(Token.FORCING_PATH.token, Severity.WIDENS, it)) }
+        facts.trackedEdits?.takeIf { it > 0 }?.let {
+            add(Finding(Token.TRACKED_EDITS.token, Severity.INFO, "$it tracked ${if (it == 1) "path differs" else "paths differ"} from the base"))
+        }
+    }
+
+    /** A recorded fact that disagrees with the static reading: both printed, the run's trusted. */
+    private fun recorded(facts: TaskFacts, recorded: Audit.TaskFacts): List<Finding> = buildList {
+        if (recorded.framework != null && facts.framework != null && recorded.framework != facts.framework) {
+            add(
+                Finding(
+                    Token.RECORDED_DIFFERS.token, Severity.INFO,
+                    "the last run recorded framework ${recorded.framework}, where the configuration reads ${facts.framework}: " +
+                        "the run's is what happened",
+                    source = Source.RECORDED,
+                ),
+            )
+        }
+        // Only once a run recorded its facts: before that, the file is absent and says nothing.
+        if (recorded.framework != null && recorded.parallelism != facts.parallelism) {
+            add(
+                Finding(
+                    Token.RECORDED_DIFFERS.token, Severity.INFO,
+                    "the last run recorded in-JVM parallelism ${recorded.parallelism?.let { "via $it" } ?: "off"}, where the " +
+                        "configuration reads ${facts.parallelism?.let { "via $it" } ?: "off"}: the run's is what happened",
+                    source = Source.RECORDED,
+                ),
+            )
+        }
+    }
+
+    /** What the map adds once a recording run wrote one: the audit's own figures, read, not recomputed. */
+    private fun map(facts: TaskFacts, mapDir: File): List<Finding> = buildList {
+        if (facts.scopeRefusal != null) return@buildList
+        if (!File(mapDir, AgentContract.COVERAGE_FILE).isFile) {
+            add(
+                Finding(
+                    Token.NO_MAP.token, Severity.INFO,
+                    "no map yet: run ${facts.captureTask} once with the plugin applied, then run the doctor again for " +
+                        "what widens selection and how wide a one-class change is",
+                    source = Source.MAP,
+                ),
+            )
+            return@buildList
+        }
+        val result = runCatching {
+            Audit.audit(mapDir, facts.taskPath, facts.captureTask, Audit.DEFAULT_UNATTRIBUTABLE_CEILING, null, emptyList())
+        }.getOrElse {
+            add(notChecked("The map", it.toString(), Source.MAP))
+            return@buildList
+        }
+        result.widening?.let { widening ->
+            val lines = wideningLines(widening)
+            if (widening.unavailable == Audit.Widening.Unavailable.NO_POSITIONS) {
+                add(notChecked("What widens selection", "the map holds no record of which test JVM ran each test", Source.MAP))
+            } else {
+                val widens = widening.unavailable == null && widening.classes.isNotEmpty()
+                add(
+                    Finding(
+                        Token.WIDENING.token, if (widens) Severity.WIDENS else Severity.INFO, lines.first(),
+                        source = Source.MAP, details = lines.drop(1),
+                    ),
+                )
+            }
+        } ?: add(notChecked("What widens selection", result.headline, Source.MAP))
+        result.distribution?.let { add(oneClassWidth(it)) }
+            ?: add(notChecked("How wide a one-class change is", result.headline, Source.MAP))
+        sharedJvms(mapDir)?.let(::add)
+    }
+
+    /** The audit's one-class distribution, and what can make a real change wider. */
+    fun oneClassWidth(d: Audit.Distribution): Finding = Finding(
+        Token.ONE_CLASS_WIDTH.token, Severity.INFO,
+        "a change to one class reaches a median ${percent(d.medianShare)} of this suite (p90 ${percent(d.p90Share)}, " +
+            "max ${percent(d.maxShare)}), from this map's recorded coverage, for a change to one class; a real " +
+            "change set selects the union, and the byte rules (a changed compile-time constant, a copied inline " +
+            "body) and the windows listed under what widens selection can widen it",
+        source = Source.MAP,
+        details = d.hubs.take(3).map { "${percent(it.share).padStart(6)}  ${it.className}" },
+    )
+
+    /** How many of the map's test JVMs were recorded shared: a count, with no verdict on isolating them. */
+    private fun sharedJvms(mapDir: File): Finding? {
+        val file = File(mapDir, AgentContract.JVM_MODE_FILE)
+        if (!file.isFile) return notChecked("Which test JVMs were recorded shared", "the map has no ${AgentContract.JVM_MODE_FILE}", Source.MAP)
+        val modes = runCatching { file.readLines().filter(String::isNotBlank).map { it.substringAfterLast('\t') } }
+            .getOrElse { return notChecked("Which test JVMs were recorded shared", it.toString(), Source.MAP) }
+        val shared = modes.count { it == AgentContract.MODE_SHARED }
+        if (shared == 0) return null
+        return Finding(
+            Token.SHARED_JVMS.token, Severity.INFO,
+            "$shared of ${modes.size} test JVMs of this map were recorded shared, where one class's first touch can " +
+                "widen selection to the tests after it",
+            "whether recording each class in its own JVM would pay off is not judged here; see " +
+                "$REFERENCE#recording-each-test-class-in-its-own-jvm",
+            source = Source.MAP,
+        )
+    }
+
+    /** Settings that change which tests run on no build: never one the catalog marks narrowing. */
+    private fun recommended(findings: List<Finding>): List<Finding> = buildList {
+        if (findings.any { it.token == Token.SUPPORTED.token }) {
+            add(
+                Finding(
+                    Token.ALWAYS_RUN.token, Severity.INFO,
+                    "pin any test whose dependencies the map cannot see (state outside the JVM, a file a build step " +
+                        "writes, an order dependence) so it is never skipped; the doctor has no evidence to name one",
+                    line = "yoriwake { alwaysRun.add(\"<test class or glob>\") }",
+                ),
+            )
+        }
+    }
+
+    /**
+     * The narrowing settings that apply to this task, from the catalog, each with what it can skip.
+     * Bypass modes are never offered.
+     */
+    private fun optIns(facts: TaskFacts, findings: List<Finding>): List<Finding> {
+        val blocked = findings.map { it.token }.toSet()
+        val selects = facts.scopeRefusal == null
+        val applies = mapOf(
+            SettingNames.RECORD_SEQUENTIALLY to (selects && facts.framework == Audit.TaskFacts.PLATFORM &&
+                Audit.BlockerKind.IN_JVM_PARALLELISM.token in blocked),
+            SettingsCatalog.NARROW_PLAIN_RUNNERS to (selects && facts.framework == Audit.TaskFacts.JUNIT4 && !facts.narrowPlainRunners),
+            SettingNames.NARROW_DEPENDENCIES to (selects && !facts.narrowDependencies),
+            SettingNames.NARROW_LINE_ONLY_CHANGES to (selects && !facts.narrowLineOnlyChanges),
+        )
+        return SettingsCatalog.ENTRIES
+            .filter { it.narrowing && !it.bypass && applies[it.property] == true }
+            .map { entry ->
+                Finding(
+                    Token.OPT_IN.token, Severity.NARROWS,
+                    "${entry.extension ?: entry.property} narrows: ${entry.cost}",
+                    line = if (entry.extension != null) "yoriwake { ${entry.extension} = true }  (or ${facts.propertyPrefix}${entry.property})"
+                    else "${facts.propertyPrefix}${entry.property}",
+                )
+            }
+    }
+}
