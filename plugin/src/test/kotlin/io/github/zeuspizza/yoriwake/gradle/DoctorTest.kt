@@ -38,11 +38,15 @@ class DoctorTest {
         forcing: ForcingPaths.Classified? = null,
         trackedEdits: Int? = null,
         forcingFailure: String? = null,
+        host: Doctor.Host = Doctor.Host.GRADLE,
+        runDecline: Pair<String, String>? = null,
+        parallelismUnread: String? = null,
     ) = Doctor.TaskFacts(
         taskPath = ":app:test", captureTask = "test", scopeRefusal = refusal, testJava = 21,
         framework = framework, parallelism = parallelism, recordSequentially = recordSequentially,
         narrowPlainRunners = narrowPlainRunners, narrowDependencies = false, narrowLineOnlyChanges = false,
         scan = scan, scanFailure = null, forcing = forcing, trackedEdits = trackedEdits, forcingFailure = forcingFailure,
+        host = host, runDecline = runDecline, parallelismUnread = parallelismUnread,
     )
 
     private fun report(facts: Doctor.TaskFacts, mapDir: File) = Doctor.task(facts, mapDir)
@@ -97,6 +101,33 @@ class DoctorTest {
         assertTrue("junit-vintage.init.gradle.kts" in "${blocker.remedy}", "${blocker.remedy}")
         assertTrue("Opt-ins that run fewer tests" in "${blocker.remedy}")
         assertNotNull(report.optIns.singleOrNull { "narrowPlainRunners" in it.line!! })
+    }
+
+    @Test
+    fun `on Maven plain JUnit 4 is declined, never narrowed, and opt-ins are command-line properties`(@TempDir dir: File) {
+        val report = report(facts(framework = Audit.TaskFacts.JUNIT4, host = Doctor.Host.MAVEN), dir)
+        assertNotNull(report.findings.singleOrNull { it.token == Audit.BlockerKind.NOT_ON_JUNIT_PLATFORM.token })
+        assertTrue("narrowPlainRunners" !in report.text(), report.text())
+        assertTrue(report.optIns.isNotEmpty())
+        assertTrue(report.optIns.all { it.line!!.startsWith("-Dyoriwake.") }, report.optIns.joinToString { "${it.line}" })
+    }
+
+    @Test
+    fun `a run's own decline blocks the task, which is then neither supported nor offered opt-ins`(@TempDir dir: File) {
+        val sentence = "lib come(s) from a repository, not this build (add -am); every test runs"
+        val report = report(facts(runDecline = "reactor-module-from-repository" to "reactor-module-from-repository: $sentence"), dir)
+        val decline = report.findings.single { it.token == "reactor-module-from-repository" }
+        assertEquals(Doctor.Severity.BLOCKS, decline.severity)
+        assertEquals(sentence, decline.sentence)
+        assertTrue(report.findings.none { it.token == Doctor.Token.SUPPORTED.token || it.token == Doctor.Token.NO_MAP.token })
+        assertTrue(report.optIns.isEmpty())
+    }
+
+    @Test
+    fun `parallelism that could not be read is not checked, never absent`(@TempDir dir: File) {
+        val report = report(facts(parallelismUnread = "the test resources are not compiled yet"), dir)
+        assertTrue(report.findings.none { it.token == Doctor.Token.PARALLELISM.token })
+        assertTrue(report.findings.any { it.token == Doctor.Token.NOT_CHECKED.token && "not compiled yet" in it.sentence })
     }
 
     @Test
@@ -275,23 +306,38 @@ class DoctorTest {
     fun `a GitHub workflow running Gradle without caching the map widens, and the cache step is recommended`(@TempDir dir: File) {
         File(dir, ".github/workflows").mkdirs()
         File(dir, ".github/workflows/ci.yml").writeText("steps:\n  - run: ./gradlew test\n")
-        val build = Doctor.build("9.1.0", "8.14", Doctor.Git.Checkout(false, "abc", "merge base with origin/main"), "-Pyoriwake.base",
-            io.github.zeuspizza.yoriwake.gradle.facts.DoctorBuildService.ciFiles(dir), File(dir, "none"))
+        val build = Doctor.build(Doctor.Host.GRADLE, "9.1.0", "8.14", Doctor.Git.Checkout(false, "abc", "merge base with origin/main"),
+            Doctor.ciFiles(dir, Doctor.Host.GRADLE), File(dir, "none"))
         assertTrue(build.findings.any { it.token == Doctor.Token.CI_NO_CACHE.token && "will not survive" in it.sentence })
         assertNotNull(build.recommended.singleOrNull { it.token == Doctor.Token.CACHE_STEP.token })
         File(dir, ".github/workflows/ci.yml").writeText("steps:\n  - uses: zeuspizza/yoriwake-action@v1\n")
-        val cached = Doctor.build("9.1.0", "8.14", Doctor.Git.Checkout(false, "abc", "x"), "-Pyoriwake.base",
-            io.github.zeuspizza.yoriwake.gradle.facts.DoctorBuildService.ciFiles(dir), File(dir, "none"))
+        val cached = Doctor.build(Doctor.Host.GRADLE, "9.1.0", "8.14", Doctor.Git.Checkout(false, "abc", "x"),
+            Doctor.ciFiles(dir, Doctor.Host.GRADLE), File(dir, "none"))
         assertTrue(cached.recommended.isEmpty())
     }
 
     @Test
     fun `git and the base are named, or why there is none`() {
-        fun tokens(git: Doctor.Git) = Doctor.build("9.1.0", "8.14", git, "-Pyoriwake.base", emptyList(), File("none")).findings.map { it.token }
+        fun tokens(git: Doctor.Git) = Doctor.build(Doctor.Host.GRADLE, "9.1.0", "8.14", git, emptyList(), File("none")).findings.map { it.token }
         assertTrue(Doctor.Token.SHALLOW_CLONE.token in tokens(Doctor.Git.Checkout(true, "abc", "x")))
-        val none = Doctor.build("9.1.0", "8.14", Doctor.Git.Checkout(false, null, null), "-Pyoriwake.base", emptyList(), File("none"))
+        val none = Doctor.build(Doctor.Host.GRADLE, "9.1.0", "8.14", Doctor.Git.Checkout(false, null, null), emptyList(), File("none"))
         assertEquals("name one with -Pyoriwake.base=<ref>", none.findings.single { it.token == Doctor.Token.NO_BASE.token }.remedy)
         assertTrue(Doctor.Token.GIT.token in tokens(Doctor.Git.NotACheckout))
+    }
+
+    @Test
+    fun `a pre-release the build declines blocks, and so does a build yoriwake does not join`() {
+        val notAttached = Doctor.Finding(Doctor.Token.NOT_ATTACHED.token, Doctor.Severity.BLOCKS, "not loaded")
+        val build = Doctor.build(
+            Doctor.Host.MAVEN, "4.0.0-rc-4", "3.9.0", Doctor.Git.NotACheckout, emptyList(), File("none"),
+            released = false, notAttached = notAttached,
+        )
+        val version = build.findings.single { it.token == Doctor.Token.MAVEN_VERSION.token }
+        assertEquals(Doctor.Severity.BLOCKS, version.severity)
+        assertTrue("not a release" in version.sentence, version.sentence)
+        assertTrue(notAttached in build.findings)
+        val released = Doctor.build(Doctor.Host.MAVEN, "3.9.9", "3.9.0", Doctor.Git.NotACheckout, emptyList(), File("none"))
+        assertEquals(Doctor.Severity.INFO, released.findings.single { it.token == Doctor.Token.MAVEN_VERSION.token }.severity)
     }
 
     @Test
@@ -299,7 +345,7 @@ class DoctorTest {
         File(dir, "a/raw").mkdirs()
         File(dir, "a/raw/big").writeBytes(ByteArray(3_000_000))
         File(dir, "a/coverage.tsv").writeBytes(ByteArray(1_000_000) { 'x'.code.toByte() })
-        val size = Doctor.build("9.1.0", "8.14", Doctor.Git.NotACheckout, "-Pyoriwake.base", emptyList(), dir)
+        val size = Doctor.build(Doctor.Host.GRADLE, "9.1.0", "8.14", Doctor.Git.NotACheckout, emptyList(), dir)
             .findings.single { it.token == Doctor.Token.CACHE_SIZE.token }
         assertTrue(size.sentence.contains("1.0 MB without raw records"), size.sentence)
         assertTrue("an estimate" in size.sentence)

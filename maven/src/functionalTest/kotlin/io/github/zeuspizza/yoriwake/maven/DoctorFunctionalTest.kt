@@ -1,0 +1,128 @@
+package io.github.zeuspizza.yoriwake.maven
+
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** `mvn yoriwake:doctor`: what yoriwake will make of each execution, before and after a recording run. */
+class DoctorFunctionalTest {
+
+    private val maven = FunctionalMaven.MATRIX[1]
+
+    private val parallel = "<properties><configurationParameters>junit.jupiter.execution.parallel.enabled=true\n" +
+        "junit.jupiter.execution.parallel.mode.default=concurrent</configurationParameters></properties>"
+
+    private fun git(project: File, vararg arguments: String): String {
+        val process = ProcessBuilder(listOf("git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false") + arguments)
+            .directory(project).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        check(process.waitFor() == 0) { "git ${arguments.joinToString(" ")} failed:\n$output" }
+        return output.trim()
+    }
+
+    private fun File.edit(transform: (String) -> String) = writeText(transform(readText()))
+
+    /** The demo, `lib`'s Surefire configured as [surefire], with [extra] files, committed. */
+    private fun committed(dir: File, surefire: String = "", vararg extra: Pair<String, String>): File =
+        FunctionalMaven.copy(FunctionalMaven.demo, dir).also { project ->
+            if (surefire.isNotEmpty()) {
+                File(project, "lib/pom.xml").edit {
+                    it.replace(
+                        "<artifactId>lib</artifactId>",
+                        "<artifactId>lib</artifactId>\n  <build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId>" +
+                            "<configuration>$surefire</configuration></plugin></plugins></build>",
+                    )
+                }
+            }
+            extra.forEach { (path, text) -> File(project, path).apply { parentFile.mkdirs() }.writeText(text) }
+            File(project, ".gitignore").writeText("target/\n")
+            git(project, "init", "-q")
+            git(project, "add", ".")
+            git(project, "commit", "-q", "-m", "demo")
+        }
+
+    private fun libMap(project: File): File =
+        File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-maven-surefire-plugin-default-test-") }
+
+    @Test
+    fun `a parallel suite is named before any test runs, its opt-in only among the opt-ins`(@TempDir dir: File) {
+        val project = committed(dir, parallel)
+
+        val output = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib").succeeded().output
+
+        assertFalse("Tests run:" in output, output)
+        val lib = output.substringAfter("[yoriwake] lib surefire:test (default-test)")
+        assertContains(lib, "in-JVM parallel execution is enabled via")
+        val optIns = lib.indexOf("Opt-ins that run fewer tests")
+        assertTrue(optIns > 0, lib)
+        assertTrue(lib.indexOf("-Dyoriwake.recordSequentially") > optIns, "recordSequentially appears before the opt-ins block")
+        assertFalse("narrowPlainRunners" in lib, lib)
+        assertContains(File(libMap(project), "doctor.json").readText(), """"token": "in-jvm-parallelism"""")
+    }
+
+    @Test
+    fun `after a recording run the doctor adds the map's findings and leaves the map as it was`(@TempDir dir: File) {
+        val project = committed(dir)
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
+        val map = libMap(project)
+        fun mapFiles() = map.walkTopDown().filter(File::isFile).filter { it.name != "doctor.json" }
+            .associate { it.relativeTo(map).path to it.readBytes().toList() }
+        val before = mapFiles()
+
+        val output = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib").succeeded().output
+
+        assertEquals(before, mapFiles(), "the doctor changed the map")
+        assertFalse("Tests run:" in output, output)
+        assertContains(output, "a change to one class reaches a median")
+        assertContains(File(map, "doctor.json").readText(), """"token": "one-class-width"""")
+    }
+
+    @Test
+    fun `an execution the run declines is named as declined, never as supported`(@TempDir dir: File) {
+        val project = committed(dir, "<forkCount>0</forkCount>")
+
+        FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib").succeeded()
+
+        val json = File(libMap(project), "doctor.json").readText()
+        assertContains(json, """"token": "scope-not-applied"""")
+        assertContains(json, "forkCount=0 runs the tests inside Maven's own JVM")
+        assertFalse(""""token": "supported"""" in json, json)
+    }
+
+    @Test
+    fun `an untracked file is named as forcing, an edited source as a tracked edit, and uncompiled parallelism as not checked`(@TempDir dir: File) {
+        val project = committed(dir)
+        File(project, "fixture-data.txt").writeText("read by no one\n")
+        File(project, "lib/src/main/java/dev/demo/lib/Counter.java").appendText("\n// edited\n")
+
+        val output = FunctionalMaven.run(maven, project, "yoriwake:doctor", "-pl", "lib").succeeded().output
+
+        assertContains(output, "fixture-data.txt")
+        val json = File(libMap(project), "doctor.json").readText()
+        assertContains(json, """"token": "forcing-path"""")
+        assertContains(json, "1 tracked path differs from the base")
+        assertContains(output, "the test resources are not compiled yet")
+        assertFalse("no in-JVM parallelism enabled" in output, output)
+    }
+
+    @Test
+    fun `the build section prints once, and a workflow that runs Maven without caching the map is named`(@TempDir dir: File) {
+        val project = committed(
+            dir, "",
+            ".github/workflows/ci.yml" to "on: push\njobs:\n  test:\n    steps:\n      - run: ./mvnw verify\n",
+        )
+
+        val output = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor").succeeded().output
+
+        assertEquals(1, Regex("""\[yoriwake] Build$""", RegexOption.MULTILINE).findAll(output).count(), output)
+        assertContains(output, "Maven ")
+        assertContains(output, ".github/workflows/ci.yml runs the build and no step caches .yoriwake")
+        assertFalse("zeuspizza/yoriwake-action" in output, output)
+        assertContains(output, "[yoriwake] lib surefire:test (default-test)")
+        assertContains(output, "[yoriwake] app surefire:test (default-test)")
+    }
+}

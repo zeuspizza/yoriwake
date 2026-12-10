@@ -24,6 +24,8 @@ internal class YoriwakeLifecycle @Inject constructor(
 ) : AbstractMavenLifecycleParticipant() {
 
     override fun afterProjectsRead(session: MavenSession) {
+        // Tells `yoriwake:doctor` the extension was loaded, whatever this build then decides.
+        session.repositorySession.data.set(ATTACHED, true)
         if (!Settings.of(session).enabled) return
         val version = runtime.mavenVersion
         val token = ScopeOutcome.NotApplied.Kind.MAVEN_VERSION.token
@@ -122,16 +124,19 @@ internal class YoriwakeLifecycle @Inject constructor(
         }
     }
 
-    /** For the functional suite, which runs Maven 4 before its release. */
-    private fun allowsPreRelease(session: MavenSession) =
-        (session.userProperties.getProperty(PRE_RELEASE_PROPERTY) ?: session.systemProperties.getProperty(PRE_RELEASE_PROPERTY)) == "true"
+    internal companion object {
+        /** Set on the repository session once this participant runs. */
+        const val ATTACHED = "io.github.zeuspizza.yoriwake.attached"
 
-    private companion object {
         const val MAVEN_FLOOR = "3.9.0"
         const val PRE_RELEASE_PROPERTY = "yoriwake.internal.mavenPreRelease"
 
         /** An alpha, beta or release candidate: a version with a qualifier after its numbers. */
         val PRE_RELEASE = Regex("""\d+(\.\d+)*-.+""")
+
+        /** For the functional suite, which runs Maven 4 before its release. */
+        fun allowsPreRelease(session: MavenSession) =
+            (session.userProperties.getProperty(PRE_RELEASE_PROPERTY) ?: session.systemProperties.getProperty(PRE_RELEASE_PROPERTY)) == "true"
 
         val log = LoggerFactory.getLogger(YoriwakeLifecycle::class.java)
     }
