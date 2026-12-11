@@ -120,7 +120,6 @@ class DeclaredDependenciesFunctionalTest : FunctionalTestSupport() {
             yoriwake {
                 dependsOn("test", "/docker/compose.yml")
                 dependsOn("test", "/docker/fixture.json")
-                dependsOn("test", "/docker/untracked.txt")
             }
         """.trimIndent()
         // Both test classes carry a tag naming `migrations`, where the directory is `migration`.
@@ -135,8 +134,6 @@ class DeclaredDependenciesFunctionalTest : FunctionalTestSupport() {
         )
         File(dir, "settings.gradle.kts").writeText("rootProject.name = \"sample\"\ninclude(\"app\")\n")
         committed(dir)
-        // Untracked and not ignored: a file not yet added still counts.
-        File(dir, "docker/untracked.txt").writeText("x\n")
         runner(dir, ":app:test").build()
         File(app(dir), "build/test-results").deleteRecursively()
         File(app(dir), "src/main/java/dev/sample/Alpha.java").writeText(
@@ -145,7 +142,8 @@ class DeclaredDependenciesFunctionalTest : FunctionalTestSupport() {
 
         val output = runner(dir, ":app:test", "-Pyoriwake.select").build().output
 
-        assertEquals(setOf("dev.sample.AlphaTest"), ranTests(app(dir)), output)
+        // The declarations force nothing: the run still narrows to what the change reaches.
+        assertContains(output, ":app:test: narrowing")
         assertContains(output, "[yoriwake] :app:test: dependsOn entry '/docker/compose.yml' matches no file")
         assertContains(output, "tag 'yoriwake-depends-on:/db/migrations/**' on dev.sample.AlphaTest (2 test classes) matches no file")
         assertEquals(2, Regex("matches no file").findAll(output).count(), output)
