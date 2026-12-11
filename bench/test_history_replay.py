@@ -1018,9 +1018,12 @@ POM = ("<project><parent><groupId>org.demo</groupId></parent>"
        "<artifactId>{artifact}</artifactId></project>")
 
 
-def _module_builds(project):
+RAN = "[INFO] --- surefire:3.2.5:test (default-test) @ demo-util ---\n[INFO] BUILD SUCCESS\n"
+
+
+def _module_builds(project, log_text=RAN):
     """A real `Builds` of a Maven `project` over a temporary checkout whose measured module's POM
-    names `demo-util`, its Maven runs recorded instead of run."""
+    names `demo-util`, its Maven runs recorded instead of run, each writing `log_text`."""
     checkout = tempfile.mkdtemp(prefix="history-module-")
     TMP.append(checkout)
     module = project.get("module") or ""
@@ -1029,8 +1032,12 @@ def _module_builds(project):
         handle.write(POM.format(artifact="demo-util"))
     builds = hr.Builds(project, checkout, os.path.join(checkout, "logs"))
     calls = []
-    builds._maven = lambda arguments, log, select=False, timeout=None: \
-        calls.append(arguments) or (hr.OK, 1.0)
+    def maven(arguments, log, select=False, timeout=None):
+        calls.append(arguments)
+        with open(log, "w") as handle:
+            handle.write(log_text)
+        return hr.OK, 1.0
+    builds._maven = maven
     return builds, calls
 
 
@@ -1077,11 +1084,79 @@ def case_a_module_scoped_maven_project_walks_its_measured_module():
     open(os.path.join(reports, "TEST-b.xml"), "w").close()
     if root.report_paths() != [os.path.join(reports, "TEST-b.xml")]:
         failures += fail(f"the root module's failsafe reports: {root.report_paths()}")
+    builds, calls = _module_builds({"name": "camel", "build": "maven", "module": "core/camel-util"})
+    builds.explain("base")
+    if calls[0][:4] != ["-pl", "core/camel-util", "-am", "test-compile"]:
+        failures += fail(f"the module walk's explain: {calls}")
     whole, calls = _module_builds({"name": "shenyu", "build": "maven", "module": "m",
                                    "scope": "reactor"})
     whole.record()
-    if calls != [["test", "-Dmaven.test.failure.ignore=true"]]:
-        failures += fail(f"a reactor's command changed: {calls}")
+    whole.explain("base")
+    if calls[0] != ["test", "-Dmaven.test.failure.ignore=true"] or calls[1][0] != "test-compile":
+        failures += fail(f"a reactor's commands changed: {calls}")
+    return failures
+
+
+def case_a_module_walk_run_that_measured_other_tests_is_not_measured():
+    """As the sweep refuses such an arm: another execution's tests ran beside the measured one, or
+    the full run's measured execution never ran."""
+    failures = 0
+    project = {"name": "camel", "build": "maven", "module": "core/camel-util"}
+    other = RAN + "[INFO] --- surefire:3.2.5:test (slow) @ demo-util ---\n"
+    builds, _ = _module_builds(project, other)
+    for arm in (builds.record(), builds.select("base")):
+        if arm.status != hr.INVALID or "demo-util surefire (slow)" not in arm.detail:
+            failures += fail(f"a run beside another execution: {arm.status} {arm.detail}")
+    builds, _ = _module_builds(project, "[INFO] BUILD SUCCESS\n")
+    if builds.record().status != hr.INVALID or builds.select("base").status != hr.OK:
+        failures += fail("a full run whose measured execution never ran was measured")
+    builds, _ = _module_builds(project)
+    if builds.record().status != hr.OK:
+        failures += fail("a full run of the measured execution alone was not ok")
+
+    class Invalid(Stubs):
+        def select(self, base):
+            return hr.Arm(hr.INVALID, detail="tests of x ran beside the measured execution")
+    _, rows = walk(Invalid(), pairs("c1"))
+    if (rows[0].get("reason"), rows[0].get("detail")) != \
+            ("select-failed", "tests of x ran beside the measured execution"):
+        failures += fail(f"the row of an invalid selecting run: {rows[0]}")
+    return failures
+
+
+def case_a_module_walk_preflight_validates_the_module_and_names_its_execution():
+    failures = 0
+    measured = "demo-util surefire:test (default-test)"
+    log_text = ("[INFO] [yoriwake] attached to Maven 3.9.16\n"
+                f"[DEBUG] [yoriwake] {measured}: scope Applied\n")
+    project = {"name": "camel", "build": "maven", "module": "core/camel-util"}
+    builds, calls = _module_builds(project, log_text)
+
+    class Recorded(hr.Builds):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._maven = builds._maven
+
+    saved = (hr.Builds, hr.stage_commit)
+    hr.Builds, hr.stage_commit = Recorded, lambda project, checkout, sha: sha
+    try:
+        got = hr.preflight(project, builds.checkout, "sha", builds.logs)
+        if calls != [["-pl", "core/camel-util", "-am", "validate", hr.PREFLIGHT_DEBUG]] \
+                or got["verdict"] != hr.ATTACHED:
+            failures += fail(f"the module preflight: {calls} gave {got}")
+        def no_jdk(*args, **kwargs):
+            raise SystemExit("needs JDK 25; none was found")
+        builds._maven = no_jdk
+        if hr.preflight(project, builds.checkout, "sha", builds.logs)["verdict"] != hr.UNDECIDED:
+            failures += fail("a preflight job lacking the project's JDK refused the project")
+        os.remove(os.path.join(builds.checkout, "core/camel-util/pom.xml"))
+        try:
+            hr.preflight(project, builds.checkout, "sha", builds.logs)
+            failures += fail("a module whose POM is gone was not refused")
+        except SystemExit:
+            pass
+    finally:
+        hr.Builds, hr.stage_commit = saved
     return failures
 
 
@@ -1097,6 +1172,9 @@ def case_a_module_walk_preflight_counts_only_the_measured_execution():
         failures += fail(f"an upstream module's scope line made the measured one attached: {got}")
     if _verdict(log)["verdict"] != hr.ATTACHED:
         failures += fail("a reactor's preflight no longer counts every execution")
+    scoped = log + f"[DEBUG] [yoriwake] {measured}: scope Applied\n"
+    if _verdict(scoped, measured=measured)["verdict"] != hr.ATTACHED:
+        failures += fail("the measured execution's own scope line did not count")
     return failures
 
 
@@ -1115,6 +1193,9 @@ def case_a_project_the_preflight_cannot_walk_is_refused_and_the_rest_still_check
 
         def _module_scoped(self):
             return False
+
+        def _scope_args(self):
+            return []
 
         def _maven(self, arguments, log, timeout=None):
             return hr.OK, 1.0

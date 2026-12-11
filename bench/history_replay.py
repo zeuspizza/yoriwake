@@ -37,7 +37,8 @@ commit its walk starts from; a project the plugin declines outright, or one the 
 walk, runs no shard and the merge names it as not measured.
 
 Every commit of the window ends in one outcome: `measured`, or `excluded` with its reason:
-`does-not-build` (C's full run failed for a reason other than tests), `not-staged` (the harness
+`does-not-build` (C's full run failed for a reason other than tests, or a module walk's ran tests
+other than the measured execution's), `not-staged` (the harness
 could not stage C), `parent-not-staged`, `parent-did-not-build` or `parent-timed-out` (no map and no truth at the
 parent), `timed-out` (C's full run), `select-failed` (the selecting run failed for a non-test
 reason), `up-to-date` (Gradle found the selecting run's test task UP-TO-DATE, so it ran no test) or
@@ -80,6 +81,9 @@ EXCLUDED_REASONS = ("does-not-build", "not-staged", "parent-not-staged", "parent
 # The status of a `not_measured` entry: a failure, or a skip by design that never turns a run red.
 NOT_MEASURED, BY_DESIGN = "not-measured", "by-design"
 OK, BUILD_FAILED, TIMED_OUT = "ok", "build-failed", "timed-out"
+# A module walk's run that measured something other than the measured execution; its detail says
+# what.
+INVALID = "invalid"
 RERUNS = 3
 DEFAULT_BUDGET_MINUTES = 300
 # How many failing tests a row names; the counts are always whole.
@@ -326,7 +330,8 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
             elif full.status != OK:
                 row.update(outcome=EXCLUDED, reason="does-not-build", detail=full.detail)
             elif selected.status != OK:
-                row.update(outcome=EXCLUDED, reason="select-failed", detail=selected.status)
+                why = selected.detail if selected.status == INVALID else selected.status
+                row.update(outcome=EXCLUDED, reason="select-failed", detail=why)
             elif selected.up_to_date:
                 # No test ran, so its unrun tests are not skips by selection.
                 kinds = sorted(set((selected.declines or {}).values()))
@@ -615,8 +620,9 @@ class Builds:
         return self.maven and not self.reactor
 
     def _scope_args(self):
-        """The module walk's `-pl <module> -am`: the module and what it depends on."""
-        return ["-pl", self.module, "-am"] if self.module else []
+        """A module walk's `-pl <module> -am`: the module and what it depends on; nothing for a
+        reactor or the root module."""
+        return ["-pl", self.module, "-am"] if self._module_scoped() and self.module else []
 
     def _coordinates(self):
         """The measured module's `(groupId, artifactId)`, read at each run as a commit may change
@@ -694,6 +700,10 @@ class Builds:
             status = _gradle_status(code, log)
         report = read_reports(self.report_paths(), since, self._module_of)
         detail, records, up_to_date = None, None, False
+        if status == OK and self._module_scoped():
+            status, detail = self._invalid(log, select)
+        if status == INVALID:
+            return Arm(status, Report(), seconds, detail)
         if status == BUILD_FAILED:
             detail = os.path.basename(log)
         elif select:
@@ -703,10 +713,25 @@ class Builds:
             declines, floor = log_declines(log)
             if self._module_scoped():
                 declines = own_maven_declines(declines, self._measured_name())
-            elif not self.reactor:
+            elif not self.maven:
                 declines = own_declines(declines, self.project)
             return Arm(status, report, seconds, detail, records, up_to_date, declines, floor)
         return Arm(status, report, seconds, detail, records, up_to_date)
+
+    def _invalid(self, log, select):
+        """`(INVALID, why)` when a module walk's run measured something other than the measured
+        execution, as the sweep refuses such an arm: another test execution ran (one bound to its
+        own skip property ignores `-DskipTests`, and its reports may share the directory), or a
+        full run's measured execution did not run. `(OK, None)` otherwise."""
+        found = self._coordinates()
+        if found is None:
+            return INVALID, f"{self.module or 'the root'}'s POM names no coordinates"
+        others = maven_build.other_tests_ran(log, found[1], self.execution)
+        if others:
+            return INVALID, f"tests of {', '.join(others)} ran beside the measured execution"
+        if not select and not maven_build.execution_ran(log, found[1], self.execution):
+            return INVALID, f"{self.execution.name(found[1])} did not run"
+        return OK, None
 
     def map_dirs(self):
         if self.reactor:
@@ -762,9 +787,9 @@ class Builds:
                       f"{self.run.MAVEN_PLUGIN_VERSION}:explain")
             # The map was recorded with the flag: without it the ask refuses on a changed
             # environment.
-            status, _ = self._maven([*([] if self.reactor else self._scope_args()),
-                                     "test-compile", plugin, "-Dmaven.test.failure.ignore=true",
-                                     f"-Dyoriwake.base={base}", "-Dyoriwake.mode=optimistic"], log)
+            status, _ = self._maven([*self._scope_args(), "test-compile", plugin,
+                                     "-Dmaven.test.failure.ignore=true", f"-Dyoriwake.base={base}",
+                                     "-Dyoriwake.mode=optimistic"], log)
         else:
             code, _ = self.run.gradle(self.checkout, self.project,
                                       [*self.run.INIT_SCRIPT_ARGS,
@@ -957,9 +982,14 @@ def preflight(project, checkout, sha, logs):
         # A module whose POM names no coordinates cannot be walked: refused, not undecided.
         measured = (builds.execution.name(maven_build.coordinates(checkout, builds.module)[1])
                     if module else None)
-        status, _ = builds._maven([*(builds._scope_args() if module else []), "validate",
-                                   PREFLIGHT_DEBUG], log, timeout=PREFLIGHT_TIMEOUT_SECONDS)
-        result.update(preflight_verdict(log, status, measured))
+        try:
+            status, _ = builds._maven([*builds._scope_args(), "validate", PREFLIGHT_DEBUG], log,
+                                      timeout=PREFLIGHT_TIMEOUT_SECONDS)
+        except SystemExit as unprepared:
+            # This job's environment (a JDK it lacks, say), not the project: its shards may walk.
+            result.update(verdict=UNDECIDED, kind=None, detail=str(unprepared)[:300])
+        else:
+            result.update(preflight_verdict(log, status, measured))
     result["seconds"] = round(time.monotonic() - started, 1)
     return result
 
@@ -1107,9 +1137,9 @@ def merge(directory, planned, preflight=None):
     and their sums. A planned shard with no readable file is named missing, never counted zero, and
     so is a project whose every commit was excluded. Each arm that measured nothing is also an entry
     of `not_measured` (`not_measured_entries`), and so is a project the `preflight` verdicts found
-    declined or refused, whose shards never ran and are not missing. A red commit's shard (`plan`) is filed
-    under `red`, per project and commit, outside the window's rows and its continuity check; one
-    that left no file or did not measure its commit is named missing."""
+    declined or refused, whose shards never ran and are not missing. A red commit's shard (`plan`)
+    is filed under `red`, per project and commit, outside the window's rows and its continuity
+    check; one that left no file or did not measure its commit is named missing."""
     found = {}
     for root, _, files in os.walk(directory):
         for name in files:
