@@ -40,7 +40,13 @@ import java.util.UUID
  * the execution starts. The answers reach the test JVM through its run file, as every other contract
  * property does.
  */
-internal class Selection(private val session: MavenSession, private val root: File, private val log: Logger) {
+internal class Selection(
+    private val session: MavenSession,
+    private val root: File,
+    private val log: Logger,
+    /** The mode a query's variant decides under instead of `-Dyoriwake.mode`; null for the invocation's own. */
+    private val modeOverride: Strictness? = null,
+) {
 
     /**
      * This invocation's git: the answers that cannot move are asked once per session, every other
@@ -61,7 +67,7 @@ internal class Selection(private val session: MavenSession, private val root: Fi
     private val settings by lazy { Settings.of(session) }
 
     /** `-Dyoriwake.mode`, read once per invocation. */
-    private val mode by lazy { Settings.modeOf(session) }
+    private val mode by lazy { modeOverride ?: Settings.modeOf(session) }
 
     /** Whether this invocation asked for optimistic mode; only a selecting execution applies it. */
     val optimistic: Boolean get() = mode == Strictness.OPTIMISTIC

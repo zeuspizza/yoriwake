@@ -780,8 +780,8 @@ def decoder_suite():
 
 def maven_unit_suite():
     """The Maven plugin's unit tests of the classpath digest a Maven build stamps its record with,
-    and of the entry jar it nests."""
-    done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--tests", "*McpJarBundleTest*", "--rerun"])
+    of the entry jar it nests, and of the test results a replayed build reports."""
+    done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--tests", "*McpJarBundleTest*", "--tests", "*ReplayTrialTest*", "--rerun"])
     if done.returncode == 0:
         return []
     lines = (done.stdout + done.stderr).splitlines()
@@ -6057,7 +6057,7 @@ MUTATIONS = [
     # Surefire fails its mojo when a test fails, and the decode must run then too, as Gradle's
     # finalizer does: otherwise a failing capture never reaches the map.
     ("the Maven decode does not run after a failed test", MAVEN_LISTENER,
-     "    override fun mojoFailed(event: ExecutionEvent) {\n        recording.ended(event, succeeded = false)\n",
+     "    override fun mojoFailed(event: ExecutionEvent) {\n        hooks.forEach { it.ended(event, succeeded = false) }\n",
      "    override fun mojoFailed(event: ExecutionEvent) {\n",
      maven_suite, "a run with a failing test still decodes and dates the map"),
     # Classes this session did not compile cannot be vouched for, so their run captures nothing.
@@ -7072,6 +7072,18 @@ MUTATIONS = [
      "        details = d.hubs.take(3).map {",
      "        details = d.hubs.takeLast(3).map {",
      unit_suite, "the one-class width is the audit's distribution, with its three widest classes"),
+    # A replayed commit from before the POM declared JaCoCo records only through the agent the replay adds.
+    ("a replayed commit without JaCoCo of its own gets no agent",
+     "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/YoriwakeLifecycle.kt",
+     "            session.projects.filter { TestExecutions.of(session, listOf(it)).isNotEmpty() }.forEach(ReplayWiring::addJacoco)",
+     "            session.projects.filter { false }.forEach(ReplayWiring::addJacoco)",
+     maven_suite, "the doctor replays the history, judging the commits before adoption, and recommends in Maven's form"),
+    # A test deleted at a commit leaves its old report behind: counting it judges a test that no longer exists.
+    ("a replayed execution's results count a report from an earlier build",
+     "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ReplayWiring.kt",
+     '            val files = reports.listFiles { f -> f.name.startsWith("TEST-") && f.name.endsWith(".xml") && f.lastModified() >= from }',
+     '            val files = reports.listFiles { f -> f.name.startsWith("TEST-") && f.name.endsWith(".xml") }',
+     maven_unit_suite, "each test case of a report written since the execution started is one line, an older report none"),
 ]
 # THE TESTS EACH SUITE RUNS, so a change to a test selects the guards that test is what proves.
 SUITE_TESTS = {

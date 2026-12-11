@@ -1974,7 +1974,7 @@ The replay refuses, before any build, a shallow clone shorter than the replay (o
 with `--all`; `git fetch --unshallow` first), and a repository using Git LFS without `git lfs`
 installed. A worktree holds only what git tracks: a file your build reads but git ignores
 (`local.properties`, a secret) is missing there, which the replay names when the first commit does
-not build. Gradle only: there is no Maven replay yet.
+not build. On Maven it is `mvn yoriwake:replay`: see [On Maven](#replaying-on-maven).
 
 ### Every setting on your history
 
@@ -2013,6 +2013,40 @@ estimate before the first commit counts the recordings, and the one after it tho
 
 A setting with no missed failure on these commits has not been shown safe: it missed none of the
 failures they caused. A resume with other `--settings` is refused.
+
+### Replaying on Maven
+
+```sh
+mvn yoriwake:replay -Dyoriwake.replay.commits=10
+mvn yoriwake:replay -Dyoriwake.replay.commits=10 -Dyoriwake.replay.perSetting
+```
+
+The same replay, with user properties for its options: `-Dyoriwake.replay.commits=N` or
+`-Dyoriwake.replay.all` (both together are refused before any build), `.resume`, `.keep`, `.yes`,
+`.output=<dir>`, `.buildTimeout=<minutes>`, `.perSetting` and `.settings=a,b`. Every rule above
+holds; only how each commit is built differs:
+
+- Each commit is built by the Maven running the goal, with its settings, local repository and
+  `-D` properties, to `verify` over the whole reactor, with test failures ignored and the build cache
+  extension's cache off. A Surefire `test` or Failsafe `integration-test` execution of a module is
+  what a task is on Gradle; a failure is re-run in its module alone (`-pl <module> -am`, `-Dtest`
+  or `-Dit.test`).
+- The plugin, at the version running the replay, joins each build through `.mvn/extensions.xml`
+  (merged with the commit's own), and JaCoCo's `prepare-agent` is added to each module whose POM
+  has none. A commit from before the POM declared yoriwake or JaCoCo is therefore recorded and judged
+  too; a copy of the plugin a commit's POM declares is switched off for the replay.
+- Every commit is judged under HEAD's yoriwake `<configuration>`, not the one it declared; the
+  report's conditions say so, and a resume with another configuration is refused.
+- A reactor where any module fails to build is listed as not built, with Maven's first `[ERROR]`
+  line, and the maps are put back as they were before it.
+- Per setting: optimistic mode and `narrowLineOnlyChanges` are decided; `narrowPlainRunners` is
+  listed "not on Maven", `isolatedCaptureBudget` "records shared on Maven", and `narrowDependencies`
+  as not judged on Maven (the replay's query judges no dependency bump). `isolatedCapture` records
+  once at the first commit, as on Gradle.
+
+The report is `target/yoriwake-replay/` of the reactor root, which `mvn clean` deletes
+(`-Dyoriwake.replay.output` moves it). The cost is Gradle's: one full `verify` per commit plus one at
+the start, so a build whose `verify` starts external services pays for them at every commit.
 
 To collect the same evidence going forward on every build instead, see
 [Observing before you select](#observing-before-you-select).
@@ -2094,7 +2128,16 @@ under "From a replay of this build's history":
 The answer is also written to `doctor.json` in the map root (`.gradle/yoriwake/doctor.json`): `version`,
 and `replay` with `state` (`recommended`, `no-set`, `cannot-tell`, `stale`, `no-table` or
 `not-checked`), `findings`, `recommended` (each with its `line`) and `questions` (`token`,
-`question`, and the lines `yes` and `no` add). Maven has no replay yet: `mvn yoriwake:doctor` says so.
+`question`, and the lines `yes` and `no` add).
+
+On Maven, `mvn test-compile yoriwake:doctor -Dyoriwake.replay` runs
+[the Maven replay](#replaying-on-maven) with every setting decided (`-Dyoriwake.replay.commits=N`,
+1 to 200, default 10, or `.all`; `.yes` and `.resume`), as `mvn yoriwake:replay
+-Dyoriwake.replay.perSetting` followed by `mvn yoriwake:doctor` would. Without the flag it reads
+`target/yoriwake-replay` (`-Dyoriwake.replay.output=<dir>` reads another), and the answer goes to
+`.yoriwake/doctor.json`. Its lines are Maven's: an element of the plugin's `<configuration>` where
+the plugin reads one (`<narrowLineOnlyChanges>true</narrowLineOnlyChanges>`), otherwise the `-D`
+property and the job it belongs on.
 
 With questions, the doctor prints a command that asks them one at a time in a terminal:
 
@@ -2831,7 +2874,8 @@ the Gradle plugin.
   and `yoriwakeExplain`, `mvn test-compile yoriwake:doctor` is
   [`yoriwakeDoctor`](#checking-a-build-before-its-first-run) (without `test-compile`, what needs
   compiled resources is not checked), `mvn test-compile yoriwake:query` and `mvn yoriwake:mcp-setup` are
-  `yoriwakeQuery` and `yoriwakeMcpSetup` ([For coding agents](#for-coding-agents));
+  `yoriwakeQuery` and `yoriwakeMcpSetup` ([For coding agents](#for-coding-agents)), and
+  `mvn yoriwake:replay` is `yoriwakeReplay` ([Replaying on Maven](#replaying-on-maven));
   `-Dyoriwake.execution=<id>` picks one execution. `explain` compares the
   environment as the selecting run would, so pass it the same `-D` values, and names the variables
   the tests read that are not compared.
@@ -3003,9 +3047,11 @@ opens no connection.
 Options, each repeatable where it names a list: `--file` (a path, relative to the build's root, to
 the repository, or absolute), `--class` (a class; its source file in any project of the build),
 `--patch` (a unified diff file; both sides of each file it touches), `--test-task`, `--output-dir`,
-`--limit`, `--variants` (Gradle only; see `variants` below), or `--request`, a file holding them,
+`--limit`, `--variants` (see `variants` below), or `--request`, a file holding them,
 which is how the MCP server passes them. On Maven:
-`-Dyoriwake.query.files`, `classes` (comma-separated), `patch`, `outputDir`, `limit`, or `request`. What they name only joins the pending change, every edit since the map's capture: the run
+`-Dyoriwake.query.files`, `classes` (comma-separated), `patch`, `outputDir`, `limit`, `variants`, or
+`request`; there a `narrowDependencies` variant decides as the build's own settings do, since a query
+on Maven judges no dependency bump. What they name only joins the pending change, every edit since the map's capture: the run
 executes the whole working tree, so an answer for one file alone would name fewer tests than it
 runs. A class no project's sources hold is listed in `inputs.unresolved`. Ask after editing where
 you can: a file asked about before its edit is judged on the bytes it has now, and an edit to a

@@ -9,7 +9,8 @@
   "functional/KoverFunctionalTest",
   "functional/QueryFunctionalTest",
   "functional/SpringScanFunctionalTest",
-  "maven/DoctorFunctionalTest"
+  "maven/DoctorFunctionalTest",
+  "maven/ReplayFunctionalTest"
  ],
  "suites": {
   "fast/ci": {"baseline": 15, "guard": 8},
@@ -139,6 +140,7 @@
   "maven/OptimisticModeFunctionalTest": {"baseline": 32, "guard": 30},
   "maven/PathsNoTestReadsFunctionalTest": {"baseline": 28, "guard": 30},
   "maven/ReleasedDependenciesFunctionalTest": {"baseline": 65, "guard": 58},
+  "maven/ReplayFunctionalTest": {"baseline": 95, "guard": 95},
   "maven/ScopeFunctionalTest": {"baseline": 8, "guard": 6},
   "maven/SelectionFunctionalTest": {"baseline": 55, "guard": 53},
   "maven/SequentialRecordingFunctionalTest": {"baseline": 20, "guard": 19},

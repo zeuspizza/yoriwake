@@ -5,7 +5,9 @@ import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
+import io.github.zeuspizza.yoriwake.gradle.report.DoctorReplay
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorScan
+import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import io.github.zeuspizza.yoriwake.gradle.report.buildLines
 import io.github.zeuspizza.yoriwake.gradle.report.lines
 import io.github.zeuspizza.yoriwake.gradle.report.write
@@ -62,12 +64,7 @@ class DoctorMojo : AbstractMojo() {
                 notAttached = notAttached(),
             ).also {
                 Doctor.buildLines(it).forEach { line -> log.info("[yoriwake] $line") }
-                // The replay walks history with Gradle's wrapper; there is no Maven replay to read or run.
-                val asked = session.userProperties.getProperty(SettingNames.REPLAY) != null
-                log.info(
-                    "[yoriwake] " + (if (asked) "-D${SettingNames.REPLAY}: " else "") +
-                        "the replay and the settings it recommends are Gradle-only for now; these are the quick checks",
-                )
+                replaySection(root, home, git)
             }
         }
         val base = (gitFacts as? Doctor.Git.Checkout)?.base
@@ -130,6 +127,52 @@ class DoctorMojo : AbstractMojo() {
             Doctor.write(mapDir, build, report)
             Doctor.lines(report).forEach { log.info("[yoriwake] $it") }
         }
+    }
+
+    /**
+     * The replay section, once per invocation: with `-Dyoriwake.replay`, the replay of the last
+     * commits runs first with every setting decided (`mvn yoriwake:replay -Dyoriwake.replay.perSetting`);
+     * then the recommendation is read from its table and written to the root `doctor.json`.
+     */
+    private fun replaySection(root: File, home: File, git: ChangeDetection.Runner) {
+        val asked = ReplayMojo.Asked.of(session)
+        val replay = session.userProperties.getProperty(SettingNames.REPLAY) != null
+        val dir = ReplayMojo.output(root, asked)
+        val catalog = runCatching { ReplayMojo.catalogLines(session) }.getOrNull()
+        var stopped: String? = null
+        val started = System.currentTimeMillis()
+        if (!replay && asked.commits != null) log.info("[yoriwake] -D${ReplayMojo.COMMITS} is for -D${SettingNames.REPLAY}; no replay was started")
+        if (replay) {
+            val refusal = (if (asked.all) null else DoctorReplay.refuseCommits(asked.commits, Doctor.Host.MAVEN)) ?: asked.refusal()
+            if (refusal != null) {
+                log.info("[yoriwake] $refusal")
+            } else {
+                val launch = ReplayMojo.Asked(
+                    commits = asked.commits ?: if (asked.all) null else DoctorReplay.DEFAULT_COMMITS.toString(), all = asked.all,
+                    resume = asked.resume, keep = asked.keep, yes = asked.yes, output = dir.path, perSetting = true,
+                    settings = asked.settings, buildTimeout = asked.buildTimeout,
+                )
+                val exit = runCatching { ReplayMojo.launch(session, launch) { log.info(it) } }
+                stopped = exit.exceptionOrNull()?.let { "it did not start: ${it.message}" }
+                    ?: exit.getOrNull()?.takeIf { it != 0 }?.let { "it stopped with exit $it, for the reason printed above" }
+            }
+        }
+        val section = stopped?.let { DoctorReplay.unfinished(dir, started, it, Doctor.Host.MAVEN) } ?: DoctorReplay.read(
+            dir, McpJar.bundledVersion(),
+            inHistory = { git.run(listOf("merge-base", "--is-ancestor", it, "HEAD")) != null },
+            catalog = catalog?.let(DoctorReplay::catalog),
+            defaultOutput = dir.absoluteFile == ReplayMojo.defaultOutput(root).absoluteFile,
+            host = Doctor.Host.MAVEN,
+        )
+        val file = File(home, Doctor.DOCTOR_FILE)
+        runCatching { DoctorReplay.write(file, section) }.exceptionOrNull()?.let { log.info("[yoriwake] could not write $file: $it") }
+        val wizard = if (section.questions.isEmpty()) null else runCatching {
+            McpJar.extractTo(home)?.let {
+                McpJar.command(it, listOf("doctor", "--interactive", file.absolutePath))
+                    .joinToString(" ") { arg -> if (arg.any(Char::isWhitespace)) "\"$arg\"" else arg }
+            }
+        }.getOrNull()
+        DoctorReplay.lines(section, wizard).forEach { log.info("[yoriwake] $it") }
     }
 
     /** Why yoriwake does nothing in this build, when the extension is missing or switched off. */

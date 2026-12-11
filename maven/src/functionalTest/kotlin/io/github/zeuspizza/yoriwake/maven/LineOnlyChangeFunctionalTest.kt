@@ -62,6 +62,28 @@ class LineOnlyChangeFunctionalTest {
     }
 
     @Test
+    fun `a query's variants decide what each flag decides, beside the default, and an unknown one is refused`(@TempDir dir: File) {
+        val project = edited(dir)
+        val query = arrayOf("test-compile", "yoriwake:query", "-pl", "lib", "-Dyoriwake.base=HEAD~1")
+
+        FunctionalMaven.run(maven, project, *query, "-Dyoriwake.query.variants=default,narrowLineOnlyChanges,optimistic").succeeded()
+        val answer = File(mapDir(project), "query.json").readText()
+
+        assertEquals(setOf("dev.demo.lib.GreeterTest"), variantClasses(answer, "default"), answer)
+        assertEquals(emptySet(), variantClasses(answer, "narrowLineOnlyChanges"), answer)
+        assertEquals(variantClasses(answer, "default"), variantClasses(answer, "optimistic"), answer)
+
+        val refused = FunctionalMaven.run(maven, project, *query, "-Dyoriwake.query.variants=sometimes")
+        assertTrue(refused.exitCode != 0 && "sometimes" in refused.output, refused.output)
+    }
+
+    /** The test classes one variant of a query's answer lists. */
+    private fun variantClasses(json: String, variant: String): Set<String> {
+        val part = json.substringAfter("\"variants\"").substringAfter("\"$variant\": {").substringBefore("\n")
+        return Regex("\\[class:([^\\]]+)]").findAll(part.substringAfter("\"tests\": [").substringBefore("], \"alsoRuns\"")).map { it.groupValues[1] }.toSet()
+    }
+
+    @Test
     fun `without the flag, the same edit runs the tests that cover the class`(@TempDir dir: File) {
         val project = edited(dir)
 

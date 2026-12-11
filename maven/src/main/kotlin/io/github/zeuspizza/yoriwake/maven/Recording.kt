@@ -53,7 +53,7 @@ internal class Recording(
     private val wired: Map<String, ScopeOutcome>,
     /** The packages of the whole reactor, which the loaded-class union may speak for. */
     private val reactorPackages: List<String>,
-) {
+) : ChainedListener.Hooks {
 
     /** The top of the reactor, where git runs and the maps live. */
     private val root: File = (session.request.multiModuleProjectDirectory ?: session.topLevelProject.basedir).absoluteFile
@@ -132,7 +132,7 @@ internal class Recording(
         goal in TEST_PHASES || goal.contains("surefire") || goal.contains("failsafe")
     }
 
-    fun started(event: ExecutionEvent) {
+    override fun started(event: ExecutionEvent) {
         val execution = event.mojoExecution ?: return
         // Read before wiring edits a configuration: an execution after this one compares it as the POM set it.
         val noted = earlier.noteOf(event.project, execution)
@@ -164,7 +164,7 @@ internal class Recording(
         }
     }
 
-    fun ended(event: ExecutionEvent, succeeded: Boolean) {
+    override fun ended(event: ExecutionEvent, succeeded: Boolean) {
         val execution = event.mojoExecution ?: return
         val phase = execution.lifecyclePhase
         if (phase == "compile" || phase == "test-compile") {

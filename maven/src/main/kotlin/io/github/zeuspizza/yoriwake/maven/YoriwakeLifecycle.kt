@@ -26,7 +26,13 @@ internal class YoriwakeLifecycle @Inject constructor(
     override fun afterProjectsRead(session: MavenSession) {
         // Tells `yoriwake:doctor` the extension was loaded, whatever this build then decides.
         session.repositorySession.data.set(ATTACHED, true)
-        if (!Settings.of(session).enabled) return
+        val replay = ReplayWiring.active(session)
+        if (replay) {
+            // A replayed commit's POM may declare its own copy of the plugin: the replay's copy alone wires the build.
+            if (!ReplayWiring.ours(session) || !session.repositorySession.data.set(ReplayWiring.CLAIMED, null, true)) return
+        } else if (!Settings.of(session).enabled) {
+            return
+        }
         val version = runtime.mavenVersion
         val token = ScopeOutcome.NotApplied.Kind.MAVEN_VERSION.token
         if (!runtime.isMavenVersion("[$MAVEN_FLOOR,)")) {
@@ -39,6 +45,15 @@ internal class YoriwakeLifecycle @Inject constructor(
         }
         log.info("[yoriwake] attached to Maven $version")
         warnLicencePlugins(session)
+        val trial = ReplayWiring.trialDir(session)?.let(::ReplayTrial)
+        if (replay) {
+            if (ReplayWiring.rerun(session)) {
+                // A filtered re-run reports its tests' results and leaves every map as it was.
+                trial?.let { session.request.executionListener = ChainedListener(session.request.executionListener, listOf(it)) }
+                return
+            }
+            session.projects.filter { TestExecutions.of(session, listOf(it)).isNotEmpty() }.forEach(ReplayWiring::addJacoco)
+        }
 
         val facts = ReactorFacts(session)
         val wired = mutableMapOf<String, ScopeOutcome>()
@@ -83,10 +98,12 @@ internal class YoriwakeLifecycle @Inject constructor(
                 }
             }
         }
-        if (wired.values.any { it !is ScopeOutcome.NotApplied }) {
-            val packages = facts.packages
-            session.request.executionListener = ChainedListener(session.request.executionListener, Recording(session, wired, packages))
-        }
+        if (replay) ReplayWiring.writeExecutions(session, wired)
+        val hooks = listOfNotNull(
+            if (wired.values.any { it !is ScopeOutcome.NotApplied }) Recording(session, wired, facts.packages) else null,
+            trial,
+        )
+        if (hooks.isNotEmpty()) session.request.executionListener = ChainedListener(session.request.executionListener, hooks)
     }
 
     /** A test execution, the JaCoCo goal whose agent reaches its JVMs, and why it is declined, if it is. */

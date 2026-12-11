@@ -19,6 +19,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.change.QueryInputs
 import io.github.zeuspizza.yoriwake.gradle.report.QueryReport
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
+import io.github.zeuspizza.yoriwake.gradle.bytecode.QueryScan
 import org.apache.maven.execution.MavenSession
 import org.apache.maven.plugin.AbstractMojo
 import org.apache.maven.plugins.annotations.LifecyclePhase
@@ -68,9 +69,14 @@ internal class Explaining(private val session: MavenSession, private val project
         val asked: QueryInputs.Resolved,
         val limit: Int?,
         val base: String?,
+        /** The settings to decide besides the build's own, each on a copy of its own; null for none. */
+        val variants: List<QueryReport.Variant>? = null,
     )
 
     private var query: Query? = null
+
+    /** The current execution's variant decisions, when its query asked for any. */
+    private var variants: Map<String, QueryReport.VariantAnswer>? = null
 
     /**
      * Explains every execution, or only [execution]. With [query], resolved against the reactor's
@@ -105,6 +111,7 @@ internal class Explaining(private val session: MavenSession, private val project
         dependsOn: List<Settings.DependsOn>,
     ) {
         val name = each.name
+        variants = null
         // Declined as the build would decline it, in the same order, before any selection step.
         val agentGoal = each.ownAgentGoal.takeIf { JacocoAdoption.executions(project, it).isNotEmpty() }
             ?: JacocoAdoption.PREPARE_AGENT
@@ -132,36 +139,37 @@ internal class Explaining(private val session: MavenSession, private val project
             unanswered(mapDir, name, null, reason, token, selectable = false)
             return
         }
-        // The selecting steps write the change set and the capture markers beside the map they read.
-        val copy = Files.createTempDirectory("yoriwake-explain").toFile()
-        try {
+        // Read as the selecting run reads it, so that a map it would refuse is refused here.
+        val environment = runCatching {
+            val configuration = (each.execution.configuration as? Xpp3Dom)?.let { Xpp3Dom(it) } ?: Xpp3Dom("configuration")
+            // The run's configuration carries Surefire's default, which reads the `jvm` user property.
+            if (configuration.getChild("jvm") == null) configuration.addChild(Xpp3Dom("jvm").apply { value = "\${jvm}" })
+            val fork = Recording.ForkEnvironment(session, root)
+            fork.of(
+                project, Recording.ForkEnvironment.Execution(each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version),
+                configuration, Recording.arguments(fork.resolved(project, fork.argLine(project, configuration)).orEmpty()),
+                Settings.environmentOf(project, session),
+            )
+        }.getOrNull()
+        val fork = Recording.ForkEnvironment(session, root)
+        // A Failsafe execution trusts no union: integration tests commonly drive an application
+        // another JVM runs, which no union sees.
+        val unionFilter = if (each.plugin.artifactId == Recording.FAILSAFE) UnionTrust.UNVETTED else Recording.unionFilterOf(
+            each.execution.configuration as? Xpp3Dom, { fork.resolved(project, it) }, { Declines.property(project, session, it) },
+        )
+        val view by lazy {
+            classpathView(
+                session, root, project, classpath, each.execution.configuration as? Xpp3Dom,
+                each.plugin.artifactId == Recording.FAILSAFE,
+            )
+        }
+        // The selecting run's steps on [copy], under [selection]'s mode: the properties they set and what they worked out.
+        fun select(copy: File, selection: Selection, narrowLineOnlyChanges: Boolean): Pair<Properties, Triple<SelectingStep.Worked, String, Set<String>>?> {
             if (mapDir.isDirectory) mapDir.copyRecursively(copy, overwrite = true)
             val properties = Properties().apply { setProperty(AgentContract.MAP_DIR_PROPERTY, copy.path) }
             var worked: Triple<SelectingStep.Worked, String, Set<String>>? = null
-            // Read as the selecting run reads it, so that a map it would refuse is refused here.
-            val environment = runCatching {
-                val configuration = (each.execution.configuration as? Xpp3Dom)?.let { Xpp3Dom(it) } ?: Xpp3Dom("configuration")
-                // The run's configuration carries Surefire's default, which reads the `jvm` user property.
-                if (configuration.getChild("jvm") == null) configuration.addChild(Xpp3Dom("jvm").apply { value = "\${jvm}" })
-                val fork = Recording.ForkEnvironment(session, root)
-                fork.of(
-                    project, Recording.ForkEnvironment.Execution(each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version),
-                    configuration, Recording.arguments(fork.resolved(project, fork.argLine(project, configuration)).orEmpty()),
-                    Settings.environmentOf(project, session),
-                )
-            }.getOrNull()
-            val fork = Recording.ForkEnvironment(session, root)
-            // A Failsafe execution trusts no union: integration tests commonly drive an application
-            // another JVM runs, which no union sees.
-            val unionFilter = if (each.plugin.artifactId == Recording.FAILSAFE) UnionTrust.UNVETTED else Recording.unionFilterOf(
-                each.execution.configuration as? Xpp3Dom, { fork.resolved(project, it) }, { Declines.property(project, session, it) },
-            )
             selection.apply(
-                name, copy, project.basedir.relativeTo(root).invariantSeparatorsPath,
-                classpathView(
-                    session, root, project, classpath, each.execution.configuration as? Xpp3Dom,
-                    each.plugin.artifactId == Recording.FAILSAFE,
-                ),
+                name, copy, project.basedir.relativeTo(root).invariantSeparatorsPath, view,
                 environment = environment, undated = null, isolatedCapture = false,
                 stamp = { error("an explanation writes no selection record") },
                 stopsAfterFailure = true,
@@ -169,13 +177,23 @@ internal class Explaining(private val session: MavenSession, private val project
                 explaining = true,
                 listedName = mapDir.name,
                 worked = { done, base, unedited -> worked = Triple(done, base, unedited) },
-                narrowLineOnlyChanges = Settings.narrowLineOnlyChangesOf(project, session),
+                narrowLineOnlyChanges = narrowLineOnlyChanges,
                 unionFilter = unionFilter,
                 ignore = ignore,
                 stampedConstants = Settings.stampedConstantsOf(project, session),
                 dependsOn = dependsOn,
                 extraPaths = query?.asked?.paths.orEmpty(),
             )
+            return properties to worked
+        }
+        val narrowLineOnly = Settings.narrowLineOnlyChangesOf(project, session)
+        // The selecting steps write the change set and the capture markers beside the map they read.
+        val copy = Files.createTempDirectory("yoriwake-explain").toFile()
+        try {
+            val (properties, worked) = select(copy, selection, narrowLineOnly)
+            variants = query?.variants?.associate { variant ->
+                variant.name to decideVariant(variant, { c, s, n -> select(c, s, n) }, selection, root, narrowLineOnly, unionFilter, facts.framework == Audit.TaskFacts.PLATFORM)
+            }
             val refused = properties.getProperty(AgentContract.REFUSED_PROPERTY)
             val done = worked
             if (refused != null || done == null) {
@@ -225,6 +243,46 @@ internal class Explaining(private val session: MavenSession, private val project
         }
     }
 
+    /**
+     * One variant's decision: the selecting steps again on a copy of their own, under the variant's
+     * mode and flags, decided as a run with those flags would decide it. `narrowDependencies` is not
+     * decided here: an explanation judges no dependency bump, so a build file's change forces as it
+     * does without the setting. Plain JUnit 4 is not selected on Maven, so `narrowPlainRunners`
+     * changes nothing.
+     */
+    private fun decideVariant(
+        variant: QueryReport.Variant,
+        select: (File, Selection, Boolean) -> Pair<Properties, Triple<SelectingStep.Worked, String, Set<String>>?>,
+        selection: Selection,
+        root: File,
+        narrowLineOnly: Boolean,
+        unionFilter: String?,
+        platform: Boolean,
+    ): QueryReport.VariantAnswer {
+        val copy = Files.createTempDirectory("yoriwake-variant").toFile()
+        try {
+            val chosen = if (variant.optimistic) Selection(session, root, consoleLog, Strictness.OPTIMISTIC) else selection
+            val (properties, worked) = select(copy, chosen, variant.narrowLineOnlyChanges || narrowLineOnly)
+            val refused = properties.getProperty(AgentContract.REFUSED_PROPERTY)
+            val ids = MapReader.read(copy, unionFilter).entries().map { it.testId() }
+            if (refused != null || worked == null) {
+                return QueryReport.VariantAnswer.everything(
+                    Selector.Decision.FullRunKind.DAEMON_REFUSED.token(), refused ?: "selection decided nothing for it", ids.size,
+                )
+            }
+            if (!platform) return QueryReport.VariantAnswer.everything(null, "the execution does not run on the JUnit Platform", ids.size)
+            val decision = FilterRule.decisionFrom(FilterRule.resolveInputs { properties.getProperty(it) }, copy)
+            return QueryReport.VariantAnswer.of(
+                QueryAnswer.of(FilterRule.resolveInputs { properties.getProperty(it) }, decision, ids),
+                worked.first.scoped,
+                QueryScan.testClasses(listOfNotNull(project.build?.testOutputDirectory?.let(::File))),
+                mapIds = ids,
+            )
+        } finally {
+            copy.deleteRecursively()
+        }
+    }
+
     private fun runCommand(): String = "mvn verify -D${SettingNames.SELECT}" + (query?.base?.let { " -D${SettingNames.BASE}=$it" } ?: "")
 
     /** Where every declined or refused outcome goes: `explain.json`, or a query's full-run answer. */
@@ -245,6 +303,9 @@ internal class Explaining(private val session: MavenSession, private val project
         task = name, pluginVersion = McpJar.bundledVersion(), runCommand = runCommand(), base = base?.ifEmpty { null },
         selectable = selectable, fullRun = true, fullRunKind = kind?.token(), refusalKind = refusalKind, reason = reason,
         inputs = query?.asked?.inputs ?: QueryReport.Inputs(),
+        variants = variants ?: query?.variants?.associate {
+            it.name to QueryReport.VariantAnswer.everything(kind?.token(), reason)
+        },
     )
 
     private fun decided(
@@ -263,6 +324,7 @@ internal class Explaining(private val session: MavenSession, private val project
         val common = QueryReport.Answer(
             task = name, pluginVersion = everything.pluginVersion, runCommand = everything.runCommand, base = base,
             mode = strictness.token(), fullRun = false, inputs = asked.asked.inputs.withUnedited(unedited),
+            variants = variants,
         )
         return QueryReport.decided(
             common, answer, scoped, listOfNotNull(project.build?.testOutputDirectory?.let(::File)), classpath,

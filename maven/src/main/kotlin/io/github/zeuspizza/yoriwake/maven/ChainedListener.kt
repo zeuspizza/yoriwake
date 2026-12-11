@@ -4,24 +4,30 @@ import org.apache.maven.execution.ExecutionEvent
 import org.apache.maven.execution.ExecutionListener
 
 /**
- * Maven's own execution listener with [recording] heard first, on the events it acts on. Every event
- * still reaches [delegate], which prints the build's console.
+ * Maven's own execution listener with [hooks] heard first, in order, on the events they act on.
+ * Every event still reaches [delegate], which prints the build's console.
  */
-internal class ChainedListener(private val delegate: ExecutionListener?, private val recording: Recording) : ExecutionListener {
+internal class ChainedListener(private val delegate: ExecutionListener?, private val hooks: List<Hooks>) : ExecutionListener {
+
+    /** What hears a mojo start and end. */
+    interface Hooks {
+        fun started(event: ExecutionEvent)
+        fun ended(event: ExecutionEvent, succeeded: Boolean)
+    }
 
     override fun mojoStarted(event: ExecutionEvent) {
-        recording.started(event)
+        hooks.forEach { it.started(event) }
         delegate?.mojoStarted(event)
     }
 
     override fun mojoSucceeded(event: ExecutionEvent) {
-        recording.ended(event, succeeded = true)
+        hooks.forEach { it.ended(event, succeeded = true) }
         delegate?.mojoSucceeded(event)
     }
 
     // Surefire fails its mojo when a test fails: the decode runs here too, as Gradle's finalizer does.
     override fun mojoFailed(event: ExecutionEvent) {
-        recording.ended(event, succeeded = false)
+        hooks.forEach { it.ended(event, succeeded = false) }
         delegate?.mojoFailed(event)
     }
 

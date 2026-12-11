@@ -55,6 +55,13 @@ class QueryMojo : AbstractMojo() {
     private var limit: Int? = null
 
     /**
+     * Settings to decide besides the build's own, comma-separated (`optimistic`,
+     * `narrowLineOnlyChanges`, or several joined by `+`), each into the answer's `variants`.
+     */
+    @Parameter(property = "yoriwake.query.variants")
+    private var variants: String? = null
+
+    /**
      * A properties file carrying the request instead (`files` and `classes` one per line, `patch`,
      * `outputDir`, `execution`), ended by a `#end` line: the MCP server's channel, so no value it
      * passes reaches Maven's command line.
@@ -82,6 +89,13 @@ class QueryMojo : AbstractMojo() {
                 ),
                 limit,
                 session.userProperties.getProperty(SettingNames.BASE),
+                variants?.let {
+                    try {
+                        QueryReport.Variant.parse(it)
+                    } catch (e: IllegalArgumentException) {
+                        throw MojoExecutionException("[yoriwake] -Dyoriwake.query.variants: ${e.message}")
+                    }
+                },
             )
         }
         out ?: return
