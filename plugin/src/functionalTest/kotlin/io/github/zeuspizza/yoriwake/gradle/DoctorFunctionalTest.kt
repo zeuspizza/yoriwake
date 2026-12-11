@@ -97,7 +97,13 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
             }
             return out
         }
-        assertEquals(setOf("[yoriwake] Build", "[yoriwake] :a:slowTest", "[yoriwake] :a:test", "[yoriwake] :b:test"), sections(first).keys)
+        assertEquals(
+            setOf(
+                "[yoriwake] Build", "[yoriwake] :a:slowTest", "[yoriwake] :a:test", "[yoriwake] :b:test",
+                "[yoriwake] From a replay of this build's history",
+            ),
+            sections(first).keys,
+        )
         assertEquals(sections(first), sections(second))
         val doctors = File(dir, ".gradle/yoriwake").walkTopDown().filter { it.name == "doctor.json" }.count()
         // One per task, and the build's own.
