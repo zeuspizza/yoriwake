@@ -877,6 +877,14 @@ public final class AgentContract {
      */
     public static final String CLASS_RUNS_WHOLE_NOTE = "class-runs-whole";
 
+    /**
+     * {@code glob \t class [\t resolved]}: a {@code yoriwake-depends-on:} tag's glob as written, one
+     * test class carrying it, and the glob over root-relative paths when the run was handed its
+     * project's directory. One per distinct glob and class, on every run that discovers tests, so
+     * the build can report a tag that matches no file.
+     */
+    public static final String DEPENDS_ON_TAG_NOTE = "depends-on-tag";
+
     /** A JUnit 4 class whose runner is not on the allow-list. */
     public static final String CLASS_RUNS_WHOLE_JUNIT4_RUNNER = "junit4-runner";
 
@@ -897,6 +905,15 @@ public final class AgentContract {
      * of the rows alone never sees one.
      */
     public static final String RULES_LINE_PREFIX = "#+";
+
+    /**
+     * Starts a reached-by line, {@code #>test \t class,class}: every changed class behind the test's
+     * coverage rules, as the rule matched it (a changed class prefix, an exact compiled name from
+     * the changed bytes, or the changed test class itself), the class reaching the most included
+     * rows of the record first, ties by name. One per row that has any, after the rule lines, and
+     * only when they are written.
+     */
+    public static final String REACHED_BY_LINE_PREFIX = "#>";
 
     /**
      * Starts an observation line, {@code #?test \t verdict \t reason}: the row a selecting run would

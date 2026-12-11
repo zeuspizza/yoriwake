@@ -10,6 +10,7 @@ import static io.github.zeuspizza.yoriwake.agent.contract.AgentContract.JVM_NOTE
 import static io.github.zeuspizza.yoriwake.agent.contract.AgentContract.NOTE_PREFIX;
 import static io.github.zeuspizza.yoriwake.agent.contract.AgentContract.OBSERVATION_LINE_PREFIX;
 import static io.github.zeuspizza.yoriwake.agent.contract.AgentContract.RAN_LINE_PREFIX;
+import static io.github.zeuspizza.yoriwake.agent.contract.AgentContract.REACHED_BY_LINE_PREFIX;
 import static io.github.zeuspizza.yoriwake.agent.contract.AgentContract.ROWS_NOTE;
 import static io.github.zeuspizza.yoriwake.agent.contract.AgentContract.RULES_LINE_PREFIX;
 import static io.github.zeuspizza.yoriwake.agent.contract.AgentContract.RULES_NOTE;
@@ -30,7 +31,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * What the selector decided about every test it saw, and why, as a file a script can read. JUnit
@@ -184,6 +189,10 @@ public final class DecisionRecord {
             for (Row row : snapshot) {
                 out.append(RULES_LINE_PREFIX).append(Tsv.join(row.testId, tokensFor(rules, row))).append('\n');
             }
+            for (Map.Entry<String, List<String>> named : reachedBy(rules, snapshot).entrySet()) {
+                out.append(REACHED_BY_LINE_PREFIX).append(Tsv.join(named.getKey(), String.join(",", named.getValue())))
+                        .append('\n');
+            }
         }
         for (Row row : snapshot) {
             if (row.observed != null) {
@@ -211,6 +220,27 @@ public final class DecisionRecord {
             return rules.tokensFor(row.testId, row.selecting());
         } catch (Throwable failed) {
             return RULE_UNKNOWN;
+        }
+    }
+
+    /**
+     * Each row's changed classes, widest first over the rows that ran. Never throws: names that
+     * cannot be computed cost the reached-by lines, not the record.
+     */
+    private static Map<String, List<String>> reachedBy(Rules rules, List<Row> snapshot) {
+        try {
+            // Sets: a test the record holds twice reaches its classes once.
+            Set<String> named = new LinkedHashSet<>();
+            Set<String> included = new HashSet<>();
+            for (Row row : snapshot) {
+                named.add(row.testId);
+                if (row.verdict.included()) {
+                    included.add(row.testId);
+                }
+            }
+            return rules.widestFirst(named, included);
+        } catch (Throwable failed) {
+            return Collections.emptyMap();
         }
     }
 

@@ -110,7 +110,7 @@ UTF-8, one entry per line unless stated.
 | `JVM_MODE_FILE` | `jvm-mode.tsv` | plugin | plugin, people, tools | `jvm \t mode`: how that JVM was recorded, `isolated` or `shared` (see [Recording modes](#recording-modes)) |
 | `ENVIRONMENT_FILE` | `environment.tsv` | plugin | plugin, people, tools | `jvm \t fingerprint-id`: the environment that JVM was recorded in. A JVM that ran a test and has no row makes a selecting run run everything, as `environment-unrecorded` |
 | `ENVIRONMENT_FINGERPRINTS_FILE` | `environment-fingerprints.tsv` | plugin | plugin, people, tools | `fingerprint-id \t component \t value`, one block per environment: `jdk.version`, `jdk.vendor` (or `jdk.executable`, or `jdk.unavailable`), `os.name` and `os.arch` in plain text, and under Maven `maven.user-properties`, the plain marker `compared` (the user properties themselves are `sys:<name>` rows); `sys:<name>` and `env:<name>` as salted SHA-256 digests of their values, never the values. See [the environment fingerprint](reference.md#the-environment-fingerprint) |
-| `DECISIONS_FILE` | `decisions.tsv` | agent | people, tools | `test \t verdict \t reason` rows after `#!key \t value` notes, then `#+` rule lines (see [Decision rules](#decision-rules)). Last writer wins |
+| `DECISIONS_FILE` | `decisions.tsv` | agent | people, tools | `test \t verdict \t reason` rows after `#!key \t value` notes, then `#+` rule lines and `#>` reached-by lines (see [Decision rules](#decision-rules)). Last writer wins |
 | `DECISIONS_PART_SUFFIX` | `.part` | agent | people, tools | Ends `decisions.tsv.<pid>-<writer>.part`, one per writer, same format |
 | `OBSERVATION_FILE` | `observation.json` | plugin | people, tools | After an observing run: the failing tests selection would have left out, and the recorded time of the tests it would have skipped. See [Observing before you select](reference.md#observing-before-you-select) |
 | `SELECTION_FILE` | `selection.tsv` | plugin | plugin, agent | After a selecting run that narrowed, at a clean tree: the tests that ran to an outcome, stamped. Removed after any other selecting run. See [The selection record](#the-selection-record) |
@@ -291,6 +291,7 @@ Lines in `decisions.tsv` that start with `#!`. Values are escaped: `\\`, `\t`, `
 | `PLAIN_FILTER_UNHOOKED` | `unhooked` | Plain filter: the executor's shape is not one the hook knows, so every class ran |
 | `PLAIN_FILTER_UNSUPPORTED` | `unsupported` | Plain filter: a judgement threw, so at least the class it was judging ran; the other classes were still judged. A hook that could not load the judgement at all runs every class, and the note stays `hooked` |
 | `CLASS_RUNS_WHOLE_NOTE` | `class-runs-whole` | `<token>=<count>`, comma-separated: how many classes ran whole because of a runner or shape selection does not judge, by the tokens below |
+| `DEPENDS_ON_TAG_NOTE` | `depends-on-tag` | `glob \t class [\t resolved]`: a `yoriwake-depends-on:` tag's glob as written, one test class carrying it, and the glob over root-relative paths when the run was handed its project's directory. One per distinct glob and class, on every run that discovers tests; the build reports a tag that matches no file |
 | `CLASS_RUNS_WHOLE_JUNIT4_RUNNER` | `junit4-runner` | Ran whole: a JUnit 4 class whose runner is not on the allow-list |
 | `CLASS_RUNS_WHOLE_JUNIT4_SHAPE` | `junit4-shape` | Ran whole: a JUnit 4 class whose tests' descriptions name another class, no method, or none at all |
 | `CLASS_RUNS_WHOLE_JUNIT4_NOT_FILTERABLE` | `junit4-not-filterable` | Ran whole: a JUnit 4 class whose runner cannot be filtered |
@@ -343,6 +344,23 @@ row whose line names a rule outside the `shares-jvm-*` family, `class-granularit
 | `RULE_CLASS_RUNS_WHOLE` | `class-runs-whole` | Its class uses a runner or construct selection does not leave out, so the whole class runs |
 | `RULE_NONE` | `none` | Nothing would run it |
 | `RULE_UNKNOWN` | `unknown` | Its rules could not be computed |
+
+After the rule lines, one line per row a coverage rule (`reaches-change`, `changed-bytes`,
+`own-class-changed`, `class-setup`) runs names the changed classes behind it:
+
+```
+#>test \t class,class
+```
+
+Each class is the string the rule matched: a prefix of `yoriwake.change.classes` (or of
+`yoriwake.change.linesOnly`, when unjudged), an exact compiled name of `yoriwake.change.bytes`, or
+the changed test class itself. All of them, the class reaching the most included rows of the
+record first, ties by name. Written under the same condition as the rule lines, and recorded, never
+read back. A row only another rule runs has no line.
+
+| Constant | Prefix | Starts |
+|---|---|---|
+| `REACHED_BY_LINE_PREFIX` | `#>` | Every reached-by line |
 
 A parameterised test or container carries the rules of the invocations recorded beneath it. The
 whole-run forcing rules are `forcing-kinds`, and the daemon's own refusal is `refusal-kind`.

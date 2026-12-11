@@ -30,6 +30,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.declinedLeftAloneMarker
 import org.apache.maven.MavenExecutionException
 import org.apache.maven.execution.MavenSession
 import org.slf4j.Logger
+import io.github.zeuspizza.yoriwake.gradle.report.UnmatchedDeclarations
 import java.io.File
 import java.util.Properties
 import java.util.UUID
@@ -202,6 +203,11 @@ internal class Selection(
             throw MavenExecutionException(rejected.message, null as Throwable?)
         }
         plan.notes.forEach { host.lifecycle("[yoriwake] $name: $it") }
+        // Explaining reports them itself, beside the tags.
+        if (plan.selecting && !plan.observing && !explaining && dependsOn.isNotEmpty()) {
+            UnmatchedDeclarations.entries(dependsOn.map { it.resolved to it.glob }) { ChangeDetection.rawGit(root, it) }
+                .forEach { host.warn(UnmatchedDeclarations.entryLine(name, it)) }
+        }
         // In the run file only when this execution selects: absent, the fork applies the safe rule.
         if (optimistic) {
             val flag = "-D${SettingNames.MODE}=${Strictness.OPTIMISTIC.token()}"

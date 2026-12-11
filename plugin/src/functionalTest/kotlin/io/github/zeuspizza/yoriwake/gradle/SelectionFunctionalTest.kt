@@ -795,6 +795,10 @@ class SelectionFunctionalTest : FunctionalTestSupport() {
         val beta = rows.single { it.contains("BetaTest") }.split("\t")
         assertEquals("included", beta[1], beta.toString())
         assertEquals("ALWAYS_RUN", beta[2], "the pin must be distinguishable from a selection hit")
+        // The changed class behind the coverage hit is named; the pin names none.
+        val reachedBy = File(mapDir, AgentContract.DECISIONS_FILE).readLines()
+            .filter { it.startsWith(AgentContract.REACHED_BY_LINE_PREFIX) }
+        assertTrue(reachedBy.isNotEmpty() && reachedBy.all { it.contains("AlphaTest") && it.endsWith("\tdev.sample.Alpha") }, reachedBy.toString())
     }
 
     /**

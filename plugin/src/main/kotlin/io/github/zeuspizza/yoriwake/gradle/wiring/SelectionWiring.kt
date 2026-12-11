@@ -54,6 +54,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTreeDriftSource
 import io.github.zeuspizza.yoriwake.gradle.change.accountedFor
 import io.github.zeuspizza.yoriwake.gradle.change.cachedRawGit
+import io.github.zeuspizza.yoriwake.gradle.report.UnmatchedDeclarations
 import io.github.zeuspizza.yoriwake.gradle.change.changeSet
 import io.github.zeuspizza.yoriwake.gradle.change.changedPaths
 import io.github.zeuspizza.yoriwake.gradle.change.classpathFilesRule
@@ -154,6 +155,15 @@ internal fun TestTaskWiring.configureSelection(
         return
     }
     val observing = runPlan.observing
+    if (!observing && declarations.isNotEmpty()) {
+        // At execution, before any refusal returns: a run that runs everything is no reason to keep quiet.
+        val gitRoot = project.rootDir
+        val entries = declarations.map { it.resolved to it.glob }
+        test.doFirst(YORIWAKE_ACTION) {
+            UnmatchedDeclarations.entries(entries) { ChangeDetection.rawGit(gitRoot, it) }
+                .forEach { test.logger.warn(UnmatchedDeclarations.entryLine(test.path, it)) }
+        }
+    }
     // Read before any refusal below, so a list that cannot be read fails every selecting run alike.
     val trusted = trustedDigest(project, settings, mapDir)
 

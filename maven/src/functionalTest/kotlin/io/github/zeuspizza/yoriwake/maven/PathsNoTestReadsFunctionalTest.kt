@@ -387,6 +387,25 @@ class PathsNoTestReadsFunctionalTest {
     }
 
     @Test
+    fun `a dependsOn entry that matches no file is reported by a selecting run and by explain`(@TempDir dir: File) {
+        val project = captured(
+            dir, "<dependsOn><entry>default-test=/docker/compose.yml</entry><entry>default-test=/docker/compose.yaml</entry></dependsOn>",
+            "docker/compose.yaml" to "services: {}\n",
+        )
+        write(project, "docs/guide.md", "# Guide, again\n")
+
+        val output = selecting(project)
+
+        assertContains(output, "[yoriwake] lib surefire:test (default-test): dependsOn entry '/docker/compose.yml' matches no file")
+        assertEquals(1, Regex("matches no file").findAll(output).count(), output)
+
+        val explained = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:explain", "-pl", "lib", "-Dyoriwake.base=HEAD")
+            .succeeded().output
+        assertContains(explained, "dependsOn entry '/docker/compose.yml' matches no file")
+        assertContains(File(mapDir(project), "explain.json").readText(), """{ "kind": "dependsOn", "glob": "/docker/compose.yml" }""")
+    }
+
+    @Test
     fun `a dependsOn entry naming no execution of the build is unused and named`(@TempDir dir: File) {
         // As in a build of one module, or one without the profile that adds the execution.
         val project = configured(dir, "<dependsOn><entry>integration=/docker/**</entry></dependsOn>")

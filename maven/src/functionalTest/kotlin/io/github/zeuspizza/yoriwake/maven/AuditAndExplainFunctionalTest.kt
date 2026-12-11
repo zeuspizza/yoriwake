@@ -192,7 +192,30 @@ class AuditAndExplainFunctionalTest {
         assertContains(output, "[yoriwake] lib surefire:test (default-test) would run 1 of 2 known tests")
         val map = File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }
         assertTrue(File(map, "explain.json").isFile, "no explain.json in $map")
+        assertContains(File(map, "explain.json").readText(), "\"classes\": [\"dev.demo.lib.Greeter\"] }")
         assertFalse(File(map, "change-set").exists() || File(map, "selection-start.pending").exists(), "explain wrote into the map")
+    }
+
+    @Test
+    fun `a selecting run reports a depends-on tag that matches no file`(@TempDir dir: File) {
+        val project = committed(dir)
+        for (test in listOf("GreeterTest", "CounterTest")) {
+            File(project, "lib/src/test/java/dev/demo/lib/$test.java").edit {
+                it.replace("\nclass $test", "\n@org.junit.jupiter.api.Tag(\"yoriwake-depends-on:src/main/resources/missing/**\")\nclass $test")
+            }
+        }
+        git(project, "commit", "-q", "-am", "tagged")
+        FunctionalMaven.run(maven, project, "verify").succeeded()
+        File(project, "lib/src/main/java/dev/demo/lib/Greeter.java").edit { it.replace("\"Hello, \"", "\"Hello,\" + \" \"") }
+        git(project, "commit", "-q", "-am", "an edit")
+
+        val output = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1")
+            .succeeded().output
+
+        assertContains(
+            output,
+            "tag 'yoriwake-depends-on:src/main/resources/missing/**' on dev.demo.lib.CounterTest (2 test classes) matches no file",
+        )
     }
 
     @Test

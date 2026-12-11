@@ -36,6 +36,8 @@
   "digestBytesStale": true,
   "digestAddedSample": ["com.acme.X", "com.acme.Y"],
   "loosened": [],
+  "reachedBy": [],
+  "unmatchedDeclarations": [],
   "refusals": [
     { "class": "com.acme.Other", "reason": "no bytes" },
     { "class": "com.acme.Thing", "reason": "a constant changed" }

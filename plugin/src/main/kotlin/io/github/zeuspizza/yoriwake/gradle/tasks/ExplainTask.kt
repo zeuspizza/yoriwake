@@ -41,6 +41,8 @@ import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import io.github.zeuspizza.yoriwake.gradle.report.PathIgnoreReport
 import io.github.zeuspizza.yoriwake.gradle.report.loosenedTests
+import io.github.zeuspizza.yoriwake.gradle.report.reachedByTests
+import io.github.zeuspizza.yoriwake.gradle.report.UnmatchedDeclarations
 import io.github.zeuspizza.yoriwake.gradle.report.selectionShare
 import io.github.zeuspizza.yoriwake.gradle.report.writeExplanation
 import io.github.zeuspizza.yoriwake.gradle.report.writeUnanswered
@@ -277,6 +279,10 @@ internal abstract class ExplainTask : DefaultTask() {
     /** Each glob the build declares every test of this task depends on: resolved, and as written. */
     @get:Internal("matched against the change set in the action; the task is untracked")
     var declared: List<Pair<String, String>> = emptyList()
+
+    /** The test task's project directory relative to the root, `""` for the root project: what its tags resolve against. */
+    @get:Internal("resolves the last test run's depends-on tags; the task is untracked")
+    var projectDir: String = ""
 
     /**
      * Set on a `yoriwakeQuery<Task>` task: it answers which tests the run would run into `query.json`
@@ -764,12 +770,19 @@ internal abstract class ExplainTask : DefaultTask() {
                 answerDecided(options, base, stamp, strictness, scoped, QueryAnswer.of(inputs, decision, ids))
                 return
             }
+            // Tags only a test JVM sees, so the last test run's; entries as the build declares them now.
+            val unmatched = UnmatchedDeclarations.explain(
+                taskPath, declared, mapDir, projectDir, { ChangeDetection.rawGit(rootDir, it) }, logger::warn, logger::lifecycle,
+            )
             writeExplanation(
                 mapDir, taskPath, base, scoped, established, decision, widening, capture, step.forcing, branch,
                 PathIgnoreReport.evidence(scoped.ignore, mapDir),
                 unconfirmed,
                 mode = strictness.token(),
                 loosened = loosened,
+                reachedBy = reachedByTests(map, decision),
+                unmatchedEntries = unmatched.entries,
+                unmatchedTags = unmatched.tags,
             )
             if (decision.isFullRun) {
                 logger.lifecycle(
@@ -970,6 +983,7 @@ internal abstract class ExplainTask : DefaultTask() {
                     task.normalizedAttributes.set(it.attributes)
                 }
                 task.declared = declarations.filter { it.task == testName }.map { it.resolved to it.glob }
+                task.projectDir = project.rootDir.toPath().relativize(project.projectDir.toPath()).joinToString("/")
                 task.testInputs = test.inputs.files
                 task.testOwned = test.classpath + test.testClassesDirs
                 task.buildLogicDirs = buildLogicDirs(project)

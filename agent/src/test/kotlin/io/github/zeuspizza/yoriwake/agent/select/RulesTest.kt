@@ -354,4 +354,124 @@ class RulesTest {
         assertEquals("none", decision.tokens(id("dev.OtherTest")))
         assertFalse(decision.isFullRun, decision.fullRunReason())
     }
+
+    private fun Selector.Decision.classes(id: String) = assertNotNull(rules()).classesFor(id).toList()
+
+    @Test
+    fun `a test covering two changed classes names both`(@TempDir dir: File) {
+        val decision = decide(
+            map(dir, listOf(id("dev.AlphaBetaTest") to "dev.Alpha,dev.Beta,dev.Other", id("dev.OtherTest") to "dev.Other")),
+            AgentContract.CHANGED_CLASSES_PROPERTY to "dev.Alpha,dev.Beta",
+        )
+
+        assertEquals(listOf("dev.Alpha", "dev.Beta"), decision.classes(id("dev.AlphaBetaTest")))
+        assertEquals(emptyList(), decision.classes(id("dev.OtherTest")))
+    }
+
+    @Test
+    fun `an edited test class names itself`(@TempDir dir: File) {
+        val decision = decide(
+            map(dir, listOf(id("dev.GammaTest") to "dev.Calc")),
+            AgentContract.CHANGED_CLASSES_PROPERTY to "dev.GammaTest",
+            AgentContract.OWN_TEST_CLASSES_PROPERTY to "dev.GammaTest",
+            AgentContract.EXEMPT_TEST_CLASSES_PROPERTY to "dev.GammaTest",
+        )
+
+        assertEquals(listOf("dev.GammaTest"), decision.classes(id("dev.GammaTest")))
+    }
+
+    @Test
+    fun `class setup coverage names the class it held on every test of that class`(@TempDir dir: File) {
+        val decision = decide(
+            map(
+                dir,
+                listOf(
+                    "[yoriwake:class][engine:junit-jupiter]/[class:dev.SetupTest]" to "dev.Delta",
+                    "[engine:junit-jupiter]/[class:dev.SetupTest]/[method:a()]" to "dev.Other",
+                    "[engine:junit-jupiter]/[class:dev.SetupTest]/[method:b()]" to "dev.Other",
+                ),
+                outcome = { if (it.startsWith("[yoriwake")) "NONE" else "SUCCESSFUL" },
+            ),
+            AgentContract.CHANGED_CLASSES_PROPERTY to "dev.Delta",
+        )
+
+        assertEquals(listOf("dev.Delta"), decision.classes("[engine:junit-jupiter]/[class:dev.SetupTest]/[method:a()]"))
+        assertEquals(listOf("dev.Delta"), decision.classes("[engine:junit-jupiter]/[class:dev.SetupTest]/[method:b()]"))
+        // A container carries what its recorded children name.
+        assertEquals(listOf("dev.Delta"), decision.classes("[engine:junit-jupiter]/[class:dev.SetupTest]"))
+    }
+
+    @Test
+    fun `changed bytes of a nested class are named as compiled`(@TempDir dir: File) {
+        val decision = decide(
+            map(dir, listOf(id("dev.FooTest") to "dev.Foo\$Bar")),
+            AgentContract.CHANGED_CLASSES_PROPERTY to "", AgentContract.ACCOUNTED_PROPERTY to "true",
+            AgentContract.CHANGED_BYTES_PROPERTY to "dev.Foo\$Bar",
+        )
+
+        assertEquals(listOf("dev.Foo\$Bar"), decision.classes(id("dev.FooTest")))
+    }
+
+    @Test
+    fun `a test only a shared JVM runs names no class`(@TempDir dir: File) {
+        val decision = decide(
+            map(
+                dir,
+                listOf(id("AlphaTest") to "dev.Alpha", id("BetaTest") to "dev.Beta"),
+                firstTouches = listOf("j\t1\tdev.Alpha"),
+            ),
+            AgentContract.CHANGED_CLASSES_PROPERTY to "dev.Alpha",
+        )
+
+        assertEquals("shares-jvm-changed-class", decision.tokens(id("BetaTest")))
+        assertEquals(emptyList(), decision.classes(id("BetaTest")))
+    }
+
+    @Test
+    fun `classes are listed widest first, every one of them`(@TempDir dir: File) {
+        val changed = (1..6).map { "dev.C$it" } + "dev.Util"
+        val decision = decide(
+            map(
+                dir,
+                listOf(
+                    id("dev.AllTest") to changed.joinToString(","),
+                    id("dev.UtilTest") to "dev.Util",
+                    id("dev.OtherUtilTest") to "dev.Util,dev.C6",
+                ),
+            ),
+            AgentContract.CHANGED_CLASSES_PROPERTY to changed.joinToString(","),
+        )
+        val selected = listOf(id("dev.AllTest"), id("dev.UtilTest"), id("dev.OtherUtilTest"))
+
+        val ordered = assertNotNull(decision.rules()).widestFirst(selected, selected)
+
+        assertEquals(
+            listOf("dev.Util", "dev.C6", "dev.C1", "dev.C2", "dev.C3", "dev.C4", "dev.C5"),
+            ordered[id("dev.AllTest")],
+        )
+        assertEquals(listOf(id("dev.AllTest"), id("dev.UtilTest"), id("dev.OtherUtilTest")), ordered.keys.toList())
+    }
+
+    @Test
+    fun `naming the classes changes nothing the decision selects`(@TempDir dir: File) {
+        val decision = decide(
+            map(
+                dir,
+                listOf(
+                    id("dev.AlphaTest") to "dev.Alpha",
+                    id("dev.BetaTest") to "dev.Beta",
+                    id("dev.BothTest") to "dev.Alpha,dev.Gamma",
+                    id("dev.NoneTest") to "dev.Other",
+                ),
+            ),
+            AgentContract.CHANGED_CLASSES_PROPERTY to "dev.Alpha,dev.Gamma",
+        )
+
+        assertFalse(decision.isFullRun, decision.fullRunReason())
+        assertEquals(
+            setOf(id("dev.AlphaTest"), id("dev.BothTest")),
+            listOf("dev.AlphaTest", "dev.BetaTest", "dev.BothTest", "dev.NoneTest").map(::id).filter(decision::includes).toSet(),
+        )
+        assertEquals(listOf("dev.Alpha", "dev.Gamma"), decision.classes(id("dev.BothTest")))
+    }
 }

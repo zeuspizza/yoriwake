@@ -33,6 +33,8 @@
   "digestRecorded": 0,
   "digestBytesStale": false,
   "digestAddedSample": [],
+  "reachedBy": [],
+  "unmatchedDeclarations": [],
   "refusals": [
   ]
 }
