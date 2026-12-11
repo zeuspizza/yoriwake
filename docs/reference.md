@@ -1896,6 +1896,8 @@ A second trial runs every test again and records again. A failing test does not 
   unverified artifact for that run; that is your choice to make, and the trial never passes it.
 - **Isolated Projects.** `yoriwakeTrial` fails saying so: everything the plugin needs to see the
   whole build is a cross-project read Isolated Projects forbids.
+- **A build that applies yoriwake itself.** The script leaves each project that applies the plugin
+  to the build's own copy, whatever its release, and applies its own only to the others.
 - **Maven.** There is no trial without a build edit: Maven has no init script that reaches
   Surefire's `argLine`. Apply the plugin and run `mvn yoriwake:doctor` (see [Maven](#maven)).
 
@@ -1940,10 +1942,19 @@ map a build recorded, over the changes since. A task the plugin declines (Develo
 shapes it), one whose tests did not run, or one whose map was not recorded at the commit before is
 listed as not judged, with its reason.
 
+A commit whose build applies yoriwake itself runs with its own copy of the plugin, as it does for
+you. Each row records the release that ran; a task whose project applied another release than the
+replay's is not judged (`plugin-version`), since its run and its prediction came from that release.
+
+Each build after the first may run five times as long as the first full run, and at least 30
+minutes. One that runs longer, as a hung test makes it, is stopped with every process it started:
+a full run's commit is listed as not built, with the deadline as its error, and a re-run gives no
+result. `--build-timeout <minutes>` sets the limit for every build, the first included; 0 lifts it.
+
 Cost: one full run per commit plus one at the start, a query per commit, and five filtered runs per
 task with a failing test. The replay prints an estimate from the commit count before it starts, and a
-warning with `--all` or above 50 commits. After the first full run it prints the measured estimate,
-and when that is over two hours it stops there unless `--yes` was given: run the same command with
+warning with `--all` or above 50 commits. After the first full run it times one query and prints the
+measured estimate, each commit's queries counted, and when that is over two hours it stops there unless `--yes` was given: run the same command with
 `--resume --yes` to go on. Every step's row is written to `replay.jsonl` as it finishes; `--resume`
 continues a stopped replay, and refuses when the history, the plugin, the JDK or the Gradle wrapper
 differ, naming what changed. The worktree is removed at the end and kept, with its path printed,
@@ -1997,7 +2008,7 @@ judge. `--settings a,b` measures only those; the rest are listed "not requested"
 
 Cost: the same full runs as without `--per-setting`, one recording per recording-time setting, and
 one more query per commit for each map recorded once (the default's and each setting's). The
-estimate before the first commit counts the recordings. More commits give more failures at risk.
+estimate before the first commit counts the recordings, and the one after it those queries. More commits give more failures at risk.
 
 A setting with no missed failure on these commits has not been shown safe: it missed none of the
 failures they caused. A resume with other `--settings` is refused.

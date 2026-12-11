@@ -20,7 +20,9 @@ import java.util.Map;
  * Every Gradle build the replay starts, and nothing else: the walk asks for a query, a trial run or
  * a filtered re-run and gets back what the build left. Each build is the checkout's own wrapper,
  * with the replay's project cache directory, the init script that applies the plugin, and no
- * daemon, so none outlives its step and none is shared with the user's own builds.
+ * daemon, so none outlives its step and none is shared with the user's own builds. Each configures
+ * anew, without the configuration cache, so the init script sees which projects apply their own
+ * copy of the plugin. A build that runs past its deadline is stopped with everything it started.
  */
 final class GradleBuild {
 
@@ -29,23 +31,33 @@ final class GradleBuild {
         final int exit;
         final List<String> lines;
         final long millis;
+        /** The deadline it ran past, when the replay stopped it for that; 0 otherwise. */
+        final long timedOutAfter;
 
         Result(int exit, List<String> lines) {
-            this(exit, lines, 0);
+            this(exit, lines, 0, 0);
         }
 
-        Result(int exit, List<String> lines, long millis) {
+        Result(int exit, List<String> lines, long millis, long timedOutAfter) {
             this.exit = exit;
             this.lines = lines;
             this.millis = millis;
+            this.timedOutAfter = timedOutAfter;
         }
 
         boolean failed() {
-            return exit != 0;
+            return exit != 0 || timedOut();
         }
 
-        /** Gradle's own first line under "What went wrong", or the last line printed. */
+        boolean timedOut() {
+            return timedOutAfter > 0;
+        }
+
+        /** Gradle's own first line under "What went wrong", or the last line printed; a stopped build says why. */
         String firstError() {
+            if (timedOut()) {
+                return timedOutMessage(timedOutAfter);
+            }
             for (int i = 0; i < lines.size() - 1; i++) {
                 if (lines.get(i).startsWith("* What went wrong:")) {
                     return lines.get(i + 1).trim();
@@ -69,6 +81,8 @@ final class GradleBuild {
     private final PrintStream log;
     private volatile Process running;
     private volatile boolean stopped;
+    /** How long a build may run before it is stopped; 0 for no limit. */
+    private volatile long deadlineMillis;
 
     GradleBuild(File worktree, File cacheDir, List<String> initScripts, String pluginVersion, String javaHome, PrintStream log) {
         this.worktree = worktree;
@@ -77,6 +91,38 @@ final class GradleBuild {
         this.pluginVersion = pluginVersion;
         this.javaHome = javaHome;
         this.log = log;
+    }
+
+    /** Stops each later build that runs longer than {@code millis}; 0 lets it run. */
+    void deadline(long millis) {
+        deadlineMillis = millis;
+    }
+
+    static String timedOutMessage(long millis) {
+        return "the build ran past the replay's deadline of " + Math.max(1, Math.round(millis / 60000.0))
+                + " min and was stopped (--build-timeout sets it)";
+    }
+
+    /**
+     * The projects of the last build that applied their own copy of the plugin, each with that
+     * copy's release, as the init script wrote them; empty when none did.
+     */
+    Map<String, String> ownCopies() throws IOException {
+        Map<String, String> copies = new LinkedHashMap<>();
+        if (!pluginVersions().isFile()) {
+            return copies;
+        }
+        for (String line : Files.readAllLines(pluginVersions().toPath(), StandardCharsets.UTF_8)) {
+            int at = line.lastIndexOf('=');
+            if (at > 0) {
+                copies.put(line.substring(0, at), line.substring(at + 1));
+            }
+        }
+        return copies;
+    }
+
+    private File pluginVersions() {
+        return new File(cacheDir.getPath() + ".plugin-versions");
     }
 
     /** Which tests a selecting run of the commit would run, judged from {@code base}: one answer per test task. */
@@ -156,6 +202,7 @@ final class GradleBuild {
         command.add("--no-daemon");
         command.add("--console=plain");
         command.add("--no-build-cache");
+        command.add("--no-configuration-cache");
         command.add("--project-cache-dir");
         command.add(cacheDir.getAbsolutePath());
         for (String script : initScripts) {
@@ -165,6 +212,9 @@ final class GradleBuild {
         if (pluginVersion != null) {
             command.add("-Dyoriwake.initScriptVersion=" + pluginVersion);
         }
+        File versions = pluginVersions();
+        versions.delete();
+        command.add("-Dyoriwake.replay.pluginVersions=" + versions.getAbsolutePath());
         command.addAll(args);
         log.println("[yoriwake] replay: " + String.join(" ", args));
         ProcessBuilder builder = new ProcessBuilder(command).directory(worktree).redirectErrorStream(true);
@@ -180,6 +230,24 @@ final class GradleBuild {
             process = builder.start();
             running = process;
         }
+        long deadline = deadlineMillis;
+        java.util.concurrent.atomic.AtomicBoolean timedOut = new java.util.concurrent.atomic.AtomicBoolean();
+        Thread watchdog = null;
+        if (deadline > 0) {
+            watchdog = new Thread(() -> {
+                try {
+                    if (!process.waitFor(deadline, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                        timedOut.set(true);
+                        log.println("[yoriwake] replay: " + timedOutMessage(deadline));
+                        destroyTree(process);
+                    }
+                } catch (InterruptedException ignored) {
+                    // The build ended first.
+                }
+            }, "yoriwake-replay-deadline");
+            watchdog.setDaemon(true);
+            watchdog.start();
+        }
         Deque<String> tail = new ArrayDeque<>();
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
             process.getOutputStream().close();
@@ -194,13 +262,16 @@ final class GradleBuild {
                 // A build the replay killed has no result to keep.
                 throw new IOException("the replay stopped");
             }
-            return new Result(exit, new ArrayList<>(tail), System.currentTimeMillis() - started);
+            return new Result(exit, new ArrayList<>(tail), System.currentTimeMillis() - started, timedOut.get() ? deadline : 0);
         } catch (InterruptedException e) {
             stop();
             Thread.currentThread().interrupt();
             throw new IOException("interrupted");
         } finally {
             running = null;
+            if (watchdog != null) {
+                watchdog.interrupt();
+            }
         }
     }
 
@@ -212,9 +283,15 @@ final class GradleBuild {
             process = running;
         }
         if (process != null) {
-            process.descendants().forEach(ProcessHandle::destroyForcibly);
-            process.destroyForcibly();
+            destroyTree(process);
         }
+    }
+
+    /** The process and everything it started, listed before any is killed so none is orphaned first. */
+    private static void destroyTree(Process process) {
+        List<ProcessHandle> descendants = process.descendants().collect(java.util.stream.Collectors.toList());
+        descendants.forEach(ProcessHandle::destroyForcibly);
+        process.destroyForcibly();
     }
 
     private static String read(File file) throws IOException {

@@ -59,6 +59,14 @@ internal abstract class ReplayTask : DefaultTask() {
 
     @get:Input
     @get:Optional
+    @get:Option(
+        option = "build-timeout",
+        description = "Minutes each replayed build may run before it is stopped as hung (default: 5 times step 0's, at least 30; 0 for no limit)",
+    )
+    abstract val buildTimeout: Property<String>
+
+    @get:Input
+    @get:Optional
     @get:Option(option = "per-setting", description = "Also decides each commit under every opt-in setting, into one table")
     abstract val perSetting: Property<Boolean>
 
@@ -106,6 +114,7 @@ internal abstract class ReplayTask : DefaultTask() {
         if (resume.getOrElse(false)) command += "--resume"
         if (keep.getOrElse(false)) command += "--keep"
         if (yes.getOrElse(false)) command += "--yes"
+        buildTimeout.orNull?.let { command += listOf("--build-timeout", it) }
         initScripts.forEach { command += listOf("--init-script", it) }
         if (perSetting.getOrElse(false)) {
             // A file, not arguments: the catalog's reasons are sentences.

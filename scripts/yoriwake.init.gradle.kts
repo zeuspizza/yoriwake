@@ -65,6 +65,26 @@ val testTasksSeen = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 val buildDirs = java.util.concurrent.ConcurrentLinkedQueue<String>()
 val appliedTo = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
+// A build that applies the plugin itself keeps its own copy, whatever its release: a second copy
+// would fail on the extension both create, and the build's own is what its users run. Each such
+// project's version is written where the replay asks (`-Dyoriwake.replay.pluginVersions=<file>`),
+// so a commit built with another release than the replay's is not judged as if it were the same.
+val pluginId = "io.github.zeuspizza.yoriwake"
+val ownCopies = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+/** A plugin copy's release: its bundled jar's manifest, else its jar's file name, else "unknown". */
+fun releaseOf(plugin: Any): String {
+    val loader = plugin.javaClass.classLoader
+    val bundled = runCatching {
+        loader.getResourceAsStream("yoriwake-mcp.jar")?.use { stream ->
+            java.util.jar.JarInputStream(stream).use { it.manifest?.mainAttributes?.getValue("Implementation-Version") }
+        }
+    }.getOrNull()
+    if (bundled != null) return bundled
+    val location = runCatching { plugin.javaClass.protectionDomain.codeSource.location.path }.getOrNull().orEmpty()
+    return Regex("yoriwake-gradle-plugin-(.+)\\.jar$").find(location)?.groupValues?.get(1) ?: "unknown"
+}
+
 // Once the whole build is configured, as the plugin wires its test tasks: a task a build registers
 // in its own `afterEvaluate` is judged too. Registered before the trial's own callback, which reads
 // the build directories.
@@ -74,6 +94,11 @@ if (!isolatedProjects) gradle.projectsEvaluated {
             testTasksSeen[if (path == ":") ":$it" else "$path:$it"] = path in appliedTo
         }
         buildDirs.add(layout.buildDirectory.get().asFile.absolutePath)
+    }
+    // The root build alone: an included build's projects are not the replay's to judge, and its
+    // write would replace the root's.
+    if (gradle.parent == null) System.getProperty("yoriwake.replay.pluginVersions")?.let { file ->
+        java.io.File(file).writeText(ownCopies.toSortedMap().entries.joinToString("") { "${it.key}=${it.value}\n" })
     }
 }
 
@@ -108,8 +133,13 @@ gradle.rootProject {
 
 if (!isolatedProjects) allprojects {
     val configured = mutableSetOf<String>()
-    fun configureOnce(reason: String) {
-        if (!configured.add("yoriwake")) return
+    fun keepOwnCopy() {
+        appliedTo.add(path)
+        ownCopies[path] = releaseOf(plugins.getPlugin(pluginId))
+        logger.info("[yoriwake] $path applies yoriwake ${ownCopies[path]} itself; this script leaves it to that copy")
+    }
+
+    fun applyThisCopy(reason: String) {
         appliedTo.add(path)
         logger.info("[yoriwake] configuring $path via $reason")
         // The plugin reads JaCoCo but never attaches it, so a host without jacoco would get no map.
@@ -120,6 +150,26 @@ if (!isolatedProjects) allprojects {
             apply(plugin = "jacoco")
         }
         apply<io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin>()
+    }
+
+    fun configureOnce(reason: String) {
+        if (!configured.add("yoriwake")) return
+        if (plugins.hasPlugin(pluginId)) {
+            keepOwnCopy()
+            return
+        }
+        // `java` listed before the plugin in a `plugins {}` block fires here before the plugin is
+        // applied. Its classes are already on the build's classpath then, so the choice waits until
+        // the build script has run; a build that only puts it there (`apply false`) gets this copy.
+        val brought = runCatching {
+            buildscript.classLoader.loadClass(io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin::class.java.name) !==
+                io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin::class.java
+        }.getOrDefault(false)
+        if (brought && !state.executed) {
+            afterEvaluate { if (plugins.hasPlugin(pluginId)) keepOwnCopy() else applyThisCopy(reason) }
+        } else {
+            applyThisCopy(reason)
+        }
     }
 
     jvmTestPlugins.forEach { id ->
