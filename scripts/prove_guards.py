@@ -328,6 +328,7 @@ MCP_SELECT_TESTS = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/SelectTes
 REPLAY_CLASSIFY = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/replay/Classify.java"
 REPLAY_STEP = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/replay/Step.java"
 REPLAY_REPORT = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/replay/Report.java"
+DOCTOR_WIZARD = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/doctor/Wizard.java"
 # The user docs whose names, flags, tokens and printed lines the reference suite checks against the
 # code.
 REFERENCE_DOC = "docs/reference.md"
@@ -7062,6 +7063,11 @@ MUTATIONS = [
      "        if (a == null || a.absent != null || a.missed > 0) {\n",
      "        if (a == null || a.absent != null) {\n",
      unit_suite, "a row A that missed a failure recommends nothing"),
+    # The wizard adds no rule of its own: each answer's lines are the doctor's, as printed.
+    ("the wizard gives its own lines for an answer", DOCTOR_WIZARD,
+     '            configuration.addAll(strings(question.get(yes ? "yes" : "no")));\n',
+     '            configuration.addAll(strings(question.get("yes")));\n',
+     mcp_unit_suite, "everyCombinationOfAnswersGivesTheRecommendedLinesAndEachAnswersOwnLines"),
     ("the doctor's widest classes come from the narrow end", DOCTOR,
      "        details = d.hubs.take(3).map {",
      "        details = d.hubs.takeLast(3).map {",

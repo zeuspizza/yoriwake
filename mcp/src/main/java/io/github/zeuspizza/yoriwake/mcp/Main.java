@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.mcp;
 
+import io.github.zeuspizza.yoriwake.mcp.doctor.Wizard;
 import io.github.zeuspizza.yoriwake.mcp.replay.ReplayEntry;
 import java.io.PrintStream;
 import java.util.Arrays;
@@ -12,7 +13,7 @@ import java.util.List;
 public final class Main {
 
     /** Every entry the jar carries, in the order they are listed. */
-    static final List<Entry> ENTRIES = List.of(new VersionEntry(), new ServeEntry(), new ReplayEntry());
+    static final List<Entry> ENTRIES = List.of(new VersionEntry(), new ServeEntry(), new ReplayEntry(), new Wizard());
 
     private Main() {
     }
