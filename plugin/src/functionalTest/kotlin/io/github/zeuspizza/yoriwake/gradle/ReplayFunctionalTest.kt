@@ -271,6 +271,12 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
         edit(repo, beta, "package dev.sample;\npublic class Beta { public int thrice(int n) { return n * 3; } }\n", "beta again")
 
         cancelledReplay(repo, replayArgs(dir, "--commits", "3"), at = "[yoriwake] replay: step 2 of 3")
+        // The replay writes its stop row from its own shutdown, which can end after the daemon has.
+        val base = keptBase(repo)
+        val deadline = System.currentTimeMillis() + 60_000
+        while ((rows(repo).none { "unresolved" in it } || processesUnder(base).isNotEmpty()) && System.currentTimeMillis() < deadline) {
+            Thread.sleep(500)
+        }
 
         val stopped = rows(repo)
         assertEquals(4, stopped.size, stopped.joinToString("\n"))
@@ -278,9 +284,6 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
         assertContains(stopped[2], "\"step\":1,")
         assertContains(stopped[3], "\"step\":2,")
         assertContains(stopped[3], "\"state\":\"unresolved\"")
-        val base = keptBase(repo)
-        val deadline = System.currentTimeMillis() + 30_000
-        while (processesUnder(base).isNotEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(500)
         assertEquals(emptyList(), processesUnder(base), "a build of the replay outlived it")
 
         runner(repo, *replayArgs(dir, "--commits", "3", "--resume")).build()
