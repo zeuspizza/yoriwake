@@ -67,8 +67,18 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
     companion object {
         private const val NAME = "yoriwakeDoctorBuild"
 
+        /**
+         * One per build, or one per copy of the plugin when the build loads it through several
+         * classloaders (a project applying its own beside the init script's): the name is then
+         * registered against another class, and this copy keeps a service of its own.
+         */
         fun register(project: Project, mapRoot: File): Provider<DoctorBuildService> =
-            project.gradle.sharedServices.registerIfAbsent(NAME, DoctorBuildService::class.java) { spec ->
+            runCatching { register(project, mapRoot, NAME) }.getOrElse {
+                register(project, mapRoot, NAME + "-" + Integer.toHexString(System.identityHashCode(DoctorBuildService::class.java)))
+            }
+
+        private fun register(project: Project, mapRoot: File, name: String): Provider<DoctorBuildService> =
+            project.gradle.sharedServices.registerIfAbsent(name, DoctorBuildService::class.java) { spec ->
                 spec.parameters.rootDir.set(project.rootDir)
                 spec.parameters.mapRoot.set(mapRoot)
                 spec.parameters.gradleVersion.set(project.gradle.gradleVersion)

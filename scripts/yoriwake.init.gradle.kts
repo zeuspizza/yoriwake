@@ -95,7 +95,9 @@ if (!isolatedProjects) gradle.projectsEvaluated {
         }
         buildDirs.add(layout.buildDirectory.get().asFile.absolutePath)
     }
-    System.getProperty("yoriwake.replay.pluginVersions")?.let { file ->
+    // The root build alone: an included build's projects are not the replay's to judge, and its
+    // write would replace the root's.
+    if (gradle.parent == null) System.getProperty("yoriwake.replay.pluginVersions")?.let { file ->
         java.io.File(file).writeText(ownCopies.toSortedMap().entries.joinToString("") { "${it.key}=${it.value}\n" })
     }
 }
@@ -163,7 +165,7 @@ if (!isolatedProjects) allprojects {
             buildscript.classLoader.loadClass(io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin::class.java.name) !==
                 io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin::class.java
         }.getOrDefault(false)
-        if (brought) {
+        if (brought && !state.executed) {
             afterEvaluate { if (plugins.hasPlugin(pluginId)) keepOwnCopy() else applyThisCopy(reason) }
         } else {
             applyThisCopy(reason)
