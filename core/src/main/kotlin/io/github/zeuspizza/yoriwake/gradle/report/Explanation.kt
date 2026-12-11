@@ -35,6 +35,8 @@ internal fun writeExplanation(
     mode: String = io.github.zeuspizza.yoriwake.agent.select.Strictness.SAFE.token(),
     /** Each test the safe rule runs and [mode] leaves out, with its rule line, from [loosenedTests]. */
     loosened: List<Pair<String, String>> = emptyList(),
+    /** Each selected test with the changed classes behind its coverage rules, from [reachedByTests]. */
+    reachedBy: List<Pair<String, List<String>>> = emptyList(),
 ) {
     val known = decision.knownTests()
     val selected = if (decision.isFullRun) known else decision.selectedCount()
@@ -136,6 +138,9 @@ internal fun writeExplanation(
         append("""  "loosened": [""")
         append(loosened.joinToString(", ") { (test, rules) -> """{ "test": ${Json.string(test)}, "rules": ${Json.string(rules)} }""" })
         append("],").append('\n')
+        append("""  "reachedBy": [""")
+        append(reachedBy.joinToString(", ") { (test, classes) -> """{ "test": ${Json.string(test)}, "classes": ${Json.strings(classes)} }""" })
+        append("],").append('\n')
         append("""  "refusals": [""").append('\n')
         append(
             established.refusals.entries.sortedBy { it.key }.joinToString(",\n") { (prefix, reason) ->
@@ -166,6 +171,28 @@ internal fun loosenedTests(
         .distinct().sorted()
         .filter { safe.includes(it) && !decision.includes(it) }
         .map { it to rules.tokensFor(it, io.github.zeuspizza.yoriwake.agent.select.Verdict.LOOSENED) }
+}
+
+/**
+ * Each test of [map] that [decision] selects by a coverage rule, sorted, with the changed classes
+ * behind it, widest first over the selected tests; empty for a full run, or when the names could
+ * not be computed.
+ */
+internal fun reachedByTests(
+    map: io.github.zeuspizza.yoriwake.agent.select.MapReader.Result,
+    decision: io.github.zeuspizza.yoriwake.agent.select.Selector.Decision,
+): List<Pair<String, List<String>>> {
+    if (decision.isFullRun) return emptyList()
+    val rules = decision.rules() ?: return emptyList()
+    val selected = map.entries().map { it.testId() }
+        .filter {
+            it != io.github.zeuspizza.yoriwake.agent.contract.AgentContract.UNATTRIBUTED_RECORD_ID &&
+                !it.startsWith(io.github.zeuspizza.yoriwake.agent.contract.AgentContract.CLASS_SCOPED_RECORD_PREFIX)
+        }
+        .distinct().sorted()
+        .filter { decision.includes(it) }
+    return runCatching { rules.widestFirst(selected, selected).map { (test, classes) -> test to classes } }
+        .getOrDefault(emptyList())
 }
 
 /** Where `yoriwakeExplain` writes the decision for a machine to read. */
@@ -226,6 +253,7 @@ internal fun writeUnanswered(
         append("""  "digestRecorded": 0,""").append('\n')
         append("""  "digestBytesStale": false,""").append('\n')
         append("""  "digestAddedSample": [],""").append('\n')
+        append("""  "reachedBy": [],""").append('\n')
         append("""  "refusals": [""").append('\n')
         append("  ]\n").append("}\n")
     }

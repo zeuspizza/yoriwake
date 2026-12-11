@@ -2,13 +2,17 @@ package io.github.zeuspizza.yoriwake.agent.select;
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * Every rule that would run each test under one change, and every full-run kind that held, for the
@@ -22,20 +26,25 @@ public final class Rules {
     private final List<Selector.Decision.FullRunKind> forcing;
     private final Map<String, EnumSet<Rule>> byTest;
     private final Set<String> knownTestIds;
-    // Built on first lookup: the rules and the knownness of every id that has recorded children.
+    private final Map<String, Set<String>> reachedBy;
+    // Built on first lookup: the rules, changed classes and knownness of every id that has recorded
+    // children.
     private Map<String, EnumSet<Rule>> beneath;
+    private Map<String, Set<String>> classesBeneath;
     private Set<String> knownParents;
 
     Rules(String basis, List<Selector.Decision.FullRunKind> forcing, Map<String, EnumSet<Rule>> byTest,
-            Set<String> knownTestIds) {
+            Set<String> knownTestIds, Map<String, Set<String>> reachedBy) {
         this.basis = basis;
         this.forcing = Collections.unmodifiableList(new ArrayList<>(forcing));
         this.byTest = byTest;
         this.knownTestIds = knownTestIds;
+        this.reachedBy = reachedBy;
     }
 
     static Rules notComputed(String basis, List<Selector.Decision.FullRunKind> forcing) {
-        return new Rules(basis, forcing, null, Collections.<String>emptySet());
+        return new Rules(basis, forcing, null, Collections.<String>emptySet(),
+                Collections.<String, Set<String>>emptyMap());
     }
 
     /** One of the {@code AgentContract.RULES_*} values. */
@@ -112,6 +121,52 @@ public final class Rules {
         return String.join(",", tokens);
     }
 
+    /**
+     * The changed classes behind this test's coverage rules, its recorded children's included: what
+     * its coverage, its class's setup coverage or its own changed class matched. Empty for a test
+     * only a non-coverage rule runs.
+     */
+    public synchronized Set<String> classesFor(String id) {
+        Set<String> found = new TreeSet<>();
+        if (!computed()) {
+            return found;
+        }
+        indexClasses();
+        Set<String> own = reachedBy.get(id);
+        if (own != null) {
+            found.addAll(own);
+        }
+        Set<String> children = classesBeneath.get(id);
+        if (children != null) {
+            found.addAll(children);
+        }
+        return found;
+    }
+
+    /**
+     * {@link #classesFor} of each id in {@code named} that has any, in {@code named}'s order, each
+     * list widest first: by how many of {@code selected} each class reaches, ties by name.
+     */
+    public Map<String, List<String>> widestFirst(Collection<String> named, Collection<String> selected) {
+        Map<String, Integer> reach = new HashMap<>();
+        for (String id : selected) {
+            for (String name : classesFor(id)) {
+                reach.merge(name, 1, Integer::sum);
+            }
+        }
+        Comparator<String> widest = Comparator.<String>comparingInt(name -> -reach.getOrDefault(name, 0))
+                .thenComparing(Comparator.naturalOrder());
+        Map<String, List<String>> ordered = new LinkedHashMap<>();
+        for (String id : named) {
+            List<String> names = new ArrayList<>(classesFor(id));
+            if (!names.isEmpty()) {
+                names.sort(widest);
+                ordered.put(id, names);
+            }
+        }
+        return ordered;
+    }
+
     /** Every id that is a parent of a recorded one, as the subtree rule matches it: a prefix ending at a '/'. */
     private void indexChildren() {
         if (beneath != null) {
@@ -131,5 +186,26 @@ public final class Rules {
         }
         knownParents = parents;
         beneath = index;
+    }
+
+    /**
+     * As {@link #indexChildren}, for the changed classes. Apart from it, so a failure naming them
+     * never reaches the rule lines.
+     */
+    private void indexClasses() {
+        if (classesBeneath != null) {
+            return;
+        }
+        Map<String, Set<String>> classes = new HashMap<>();
+        for (String known : knownTestIds) {
+            Set<String> names = reachedBy.get(known);
+            if (names == null) {
+                continue;
+            }
+            for (int slash = known.indexOf('/'); slash >= 0; slash = known.indexOf('/', slash + 1)) {
+                classes.computeIfAbsent(known.substring(0, slash), key -> new HashSet<>()).addAll(names);
+            }
+        }
+        classesBeneath = classes;
     }
 }

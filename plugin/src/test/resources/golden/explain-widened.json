@@ -36,6 +36,7 @@
   "digestBytesStale": true,
   "digestAddedSample": [],
   "loosened": [],
+  "reachedBy": [],
   "refusals": [
 
   ]

@@ -124,7 +124,8 @@ Files in the map directory that are meant to be read:
 
 - `decisions.tsv`: one row per test, `id <tab> included|excluded <tab> reason`. The test result
   XML shows what ran; this shows why anything did not. After the rows, `#+` lines name every rule
-  that would run each test, not only the one that decided it; see
+  that would run each test, not only the one that decided it, and `#>` lines the changed classes
+  behind each test its coverage selected, the widest first; see
   [the contract](contract.md#decision-rules).
 - `explain.json`: written by `yoriwakeExplain<Task>`. Carries `fullRunKind` and `refusalKind` as
   tokens, so a script can branch on the cause without matching English. `forcingPathOrigins` lists
@@ -134,7 +135,9 @@ Files in the map directory that are meant to be read:
   `not-read` or `no-read-evidence`); `notIgnored` each one an entry matched that stayed, with its
   protection. An entry that is one of the [defaults](#the-defaults) carries `"default": true`.
   `parallelismUnconfirmed` says why the last run's test JVM recorded nothing, when it found its
-  tests may run concurrently.
+  tests may run concurrently. `reachedBy` lists each test selected by its coverage, with the
+  changed classes behind it (`classes`), the class reaching the most selected tests first; empty
+  for a full run.
 - `audit.json`: written by `yoriwakeAudit<Task>`. The suite's shape and every blocker as tokens,
   and [what widens selection](#what-widens-selection) as `widening`.
 - `doctor.json`: written by `yoriwakeDoctor<Task>`:

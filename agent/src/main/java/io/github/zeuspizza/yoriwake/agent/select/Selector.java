@@ -687,7 +687,104 @@ public final class Selector {
         if (startupTouched && !startupUndated && byTest.keySet().containsAll(knownTestIds)) {
             forcing.add(Decision.FullRunKind.STARTUP_COVERAGE);
         }
-        return new Rules(basis, forcing, byTest, knownTestIds);
+        Map<String, Set<String>> reachedBy;
+        try {
+            reachedBy = reachedBy(tests, classScoped, byTest, changed, bytes, change.ownTestClasses());
+        } catch (RuntimeException failed) {
+            // Naming is only a record: a failure costs the names, never the rules beside them.
+            reachedBy = new HashMap<>();
+        }
+        return new Rules(basis, forcing, byTest, knownTestIds, reachedBy);
+    }
+
+    /**
+     * The changed classes behind each test's coverage rules, as the strings those rules matched:
+     * a change-set prefix, an exact compiled name from the changed bytes, or the changed own test
+     * class. Looked up only for a test whose rules {@link #rules} already found, so a test no
+     * coverage rule runs costs nothing and names nothing.
+     */
+    private static Map<String, Set<String>> reachedBy(List<MapReader.Entry> tests, List<MapReader.Entry> classScoped,
+            Map<String, EnumSet<Rule>> byTest, Collection<String> changed, Set<String> bytes,
+            Collection<String> ownTestClasses) {
+        Map<String, Set<String>> names = new HashMap<>();
+        for (MapReader.Entry test : tests) {
+            EnumSet<Rule> rules = byTest.get(test.testId());
+            if (rules == null) {
+                continue;
+            }
+            if (rules.contains(Rule.REACHES_CHANGE)) {
+                addAll(names, test.testId(), prefixesCovered(test, changed));
+            }
+            if (rules.contains(Rule.CHANGED_BYTES)) {
+                addAll(names, test.testId(), bytesCovered(test, bytes));
+            }
+            if (rules.contains(Rule.OWN_CLASS_CHANGED)) {
+                addAll(names, test.testId(), changedOwnClasses(test.testId(), ownTestClasses, changed));
+                addAll(names, test.testId(), changedOwnClasses(test.testId(), ownTestClasses, bytes));
+            }
+        }
+        for (MapReader.Entry entry : classScoped) {
+            Set<String> held = new HashSet<>(prefixesCovered(entry, changed));
+            held.addAll(bytesCovered(entry, bytes));
+            if (held.isEmpty()) {
+                continue;
+            }
+            for (String scope : classScopesOf(entry)) {
+                for (MapReader.Entry test : tests) {
+                    if (test.testId().startsWith(scope)) {
+                        addAll(names, test.testId(), held);
+                    }
+                }
+            }
+        }
+        return names;
+    }
+
+    private static void addAll(Map<String, Set<String>> names, String testId, Collection<String> found) {
+        if (!found.isEmpty()) {
+            names.computeIfAbsent(testId, key -> new HashSet<>()).addAll(found);
+        }
+    }
+
+    /** Every prefix {@link #intersects} would match against this entry's coverage. */
+    private static List<String> prefixesCovered(MapReader.Entry entry, Collection<String> prefixes) {
+        List<String> found = new ArrayList<>();
+        for (String prefix : prefixes) {
+            for (String covered : entry.coveredClasses()) {
+                if (matchesSourceFile(covered, prefix, prefixes)) {
+                    found.add(prefix);
+                    break;
+                }
+            }
+        }
+        return found;
+    }
+
+    /** Every name {@link #recordsAny} would match in this entry's coverage. */
+    private static List<String> bytesCovered(MapReader.Entry entry, Set<String> names) {
+        List<String> found = new ArrayList<>();
+        for (String covered : entry.coveredClasses()) {
+            if (names.contains(covered)) {
+                found.add(covered);
+            }
+        }
+        return found;
+    }
+
+    /** Every changed own test class {@link #ofChangedOwnClass} would find for this test. */
+    private static List<String> changedOwnClasses(
+            String testId, Collection<String> ownTestClasses, Collection<String> changedClassPrefixes) {
+        List<String> found = new ArrayList<>();
+        String name = testClassOf(testId);
+        if (name == null) {
+            return found;
+        }
+        for (String prefix : changedClassPrefixes) {
+            if (ownTestClasses.contains(prefix) && (name.equals(prefix) || name.startsWith(prefix + "$"))) {
+                found.add(prefix);
+            }
+        }
+        return found;
     }
 
     /**

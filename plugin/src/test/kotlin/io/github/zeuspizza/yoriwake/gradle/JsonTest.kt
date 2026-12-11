@@ -175,12 +175,13 @@ class JsonTest {
             fullRun(),
             InlineWidening.widened(emptyList(), setOf(hostile), digest(setOf(hostile), hostile)),
             CaptureDecision(capture = false, fullRun = true, mapCurrent = false, reason = hostile),
+            reachedBy = listOf(hostile to listOf(hostile)),
         )
 
         val values = strings(File(dir, YoriwakePlugin.EXPLANATION_FILE).readText())
         // task, base, the path sample, the forcing path, captureReason, inliners, digestSilence,
-        // the digest sample, and the refusal's class and reason.
-        assertEquals(10, values.count { it == hostile }, values.toString())
+        // the digest sample, the refusal's class and reason, and the reached-by test and class.
+        assertEquals(12, values.count { it == hostile }, values.toString())
     }
 
     @Test

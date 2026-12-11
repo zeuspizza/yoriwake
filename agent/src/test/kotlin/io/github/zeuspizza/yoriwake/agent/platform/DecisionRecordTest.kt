@@ -465,6 +465,54 @@ class DecisionRecordTest {
     }
 
     @Test
+    fun `each row a coverage rule runs names its changed classes after the rule lines`(@TempDir dir: File) {
+        DecisionRecord().apply {
+            add("AlphaTest", Verdict.REACHES_CHANGE)
+            add("BetaTest", Verdict.SKIPPED)
+        }.writeTo(dir, rules(dir))
+
+        val lines = read(dir).lines()
+        assertEquals(listOf("#>AlphaTest\tdev.Alpha"), lines.filter { it.startsWith(AgentContract.REACHED_BY_LINE_PREFIX) })
+        assertTrue(lines.indexOf("#>AlphaTest\tdev.Alpha") > lines.indexOf("#+BetaTest\tnone"))
+        assertEquals(listOf("AlphaTest\tincluded\tREACHES_CHANGE", "BetaTest\texcluded\tSKIPPED"), rows(dir))
+        assertEquals("2", notes(dir)[AgentContract.ROWS_NOTE])
+    }
+
+    @Test
+    fun `a full run still names what coverage alone would have selected`(@TempDir dir: File) {
+        DecisionRecord().apply {
+            add("AlphaTest", Verdict.DAEMON_REFUSED)
+            add("BetaTest", Verdict.DAEMON_REFUSED)
+        }.writeTo(dir, rules(dir, refused = true))
+
+        assertEquals(
+            listOf("#>AlphaTest\tdev.Alpha"),
+            read(dir).lines().filter { it.startsWith(AgentContract.REACHED_BY_LINE_PREFIX) },
+        )
+    }
+
+    @Test
+    fun `names that cannot be computed cost only the reached-by lines`(@TempDir dir: File) {
+        val throwing = object : HashMap<String, Set<String>>() {
+            override fun get(key: String): Set<String>? = throw IllegalStateException("broken")
+        }
+        val constructor = io.github.zeuspizza.yoriwake.agent.select.Rules::class.java.declaredConstructors.single()
+            .apply { isAccessible = true }
+        val broken = constructor.newInstance(
+            AgentContract.RULES_COMPLETE, emptyList<Selector.Decision.FullRunKind>(),
+            hashMapOf("AlphaTest" to java.util.EnumSet.of(io.github.zeuspizza.yoriwake.agent.select.Rule.REACHES_CHANGE)),
+            setOf("AlphaTest"), throwing,
+        ) as io.github.zeuspizza.yoriwake.agent.select.Rules
+
+        DecisionRecord().apply { add("AlphaTest", Verdict.REACHES_CHANGE) }.writeTo(dir, broken)
+
+        val lines = read(dir).lines()
+        assertEquals(listOf("#+AlphaTest\treaches-change"), lines.filter { it.startsWith(AgentContract.RULES_LINE_PREFIX) })
+        assertFalse(lines.any { it.startsWith(AgentContract.REACHED_BY_LINE_PREFIX) }, read(dir))
+        assertEquals(AgentContract.RULES_COMPLETE, notes(dir)[AgentContract.RULES_NOTE])
+    }
+
+    @Test
     fun `a record with no rules writes no rule lines and no rule notes`(@TempDir dir: File) {
         DecisionRecord().apply { add("a", Verdict.SELECTION_NOT_REQUESTED) }.writeTo(dir, null)
 

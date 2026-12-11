@@ -41,6 +41,7 @@ import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import io.github.zeuspizza.yoriwake.gradle.report.PathIgnoreReport
 import io.github.zeuspizza.yoriwake.gradle.report.loosenedTests
+import io.github.zeuspizza.yoriwake.gradle.report.reachedByTests
 import io.github.zeuspizza.yoriwake.gradle.report.selectionShare
 import io.github.zeuspizza.yoriwake.gradle.report.writeExplanation
 import io.github.zeuspizza.yoriwake.gradle.report.writeUnanswered
@@ -770,6 +771,7 @@ internal abstract class ExplainTask : DefaultTask() {
                 unconfirmed,
                 mode = strictness.token(),
                 loosened = loosened,
+                reachedBy = reachedByTests(map, decision),
             )
             if (decision.isFullRun) {
                 logger.lifecycle(

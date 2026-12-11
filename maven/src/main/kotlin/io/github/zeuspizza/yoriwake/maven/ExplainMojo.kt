@@ -10,6 +10,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.SelectingStep
 import io.github.zeuspizza.yoriwake.gradle.report.PathIgnoreReport
 import io.github.zeuspizza.yoriwake.gradle.report.loosenedTests
+import io.github.zeuspizza.yoriwake.gradle.report.reachedByTests
 import io.github.zeuspizza.yoriwake.gradle.report.selectionShare
 import io.github.zeuspizza.yoriwake.gradle.report.writeExplanation
 import io.github.zeuspizza.yoriwake.gradle.report.writeUnanswered
@@ -217,12 +218,14 @@ internal class Explaining(private val session: MavenSession, private val project
                 return
             }
             val safe = decision.safe()
-            val loosened = if (safe == null) emptyList() else loosenedTests(MapReader.read(copy, unionFilter), safe, decision, decision.rules())
+            val map = MapReader.read(copy, unionFilter)
+            val loosened = if (safe == null) emptyList() else loosenedTests(map, safe, decision, decision.rules())
             writeExplanation(
                 mapDir, name, base, step.scoped, step.established, decision, step.widening, step.capture, step.forcing,
                 ignoredEvidence = PathIgnoreReport.evidence(step.scoped.ignore, mapDir),
                 mode = strictness.token(),
                 loosened = loosened,
+                reachedBy = reachedByTests(map, decision),
             )
             if (decision.isFullRun) {
                 consoleLog.info("[yoriwake] $name would run everything: ${decision.fullRunReason()}")

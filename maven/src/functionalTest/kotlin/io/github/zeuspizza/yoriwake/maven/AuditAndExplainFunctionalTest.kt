@@ -192,6 +192,7 @@ class AuditAndExplainFunctionalTest {
         assertContains(output, "[yoriwake] lib surefire:test (default-test) would run 1 of 2 known tests")
         val map = File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }
         assertTrue(File(map, "explain.json").isFile, "no explain.json in $map")
+        assertContains(File(map, "explain.json").readText(), "\"classes\": [\"dev.demo.lib.Greeter\"] }")
         assertFalse(File(map, "change-set").exists() || File(map, "selection-start.pending").exists(), "explain wrote into the map")
     }
 

@@ -91,6 +91,8 @@ class AuditAndExplainFunctionalTest : FunctionalTestSupport() {
         assertContains(json, "\"fullRun\": false")
         assertContains(json, "\"selected\":")
         assertContains(json, "\"known\":")
+        assertContains(json, "\"reachedBy\": [{ \"test\": \"[engine:junit-jupiter]/[class:dev.sample.AlphaTest]/[method:")
+        assertContains(json, "\"classes\": [\"dev.sample.Alpha\"] }")
 
         // Again, from the stored entry, which is where a configuration-cache defect surfaces.
         val second = runner(dir, "yoriwakeExplainTest").build().output
