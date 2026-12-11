@@ -74,7 +74,11 @@ internal object EnvironmentFingerprint {
 
     /**
      * What a team configured, and the paths that differ between checkouts, runners and users; each
-     * is replaced by a placeholder before a value is digested or stored.
+     * is replaced by a placeholder before a value is digested or stored. So is the build JVM's OS
+     * version, which a value can carry (a User-Agent string, a banner): the fingerprint compares
+     * the OS by name and architecture only, and runners of one pool differ in their kernel. A
+     * version of two parts or fewer and only digits, such as `10.0`, stays as it is: it could as
+     * well be a version of the build's own.
      */
     class Rules(
         private val systemPropertyIgnore: List<String>,
@@ -82,6 +86,7 @@ internal object EnvironmentFingerprint {
         rootDir: String,
         gradleUserHome: String,
         userHome: String,
+        osVersion: String? = System.getProperty("os.version"),
     ) : Serializable {
         // Longest first, so a checkout under the home directory is named as the checkout.
         private val placeholders: List<Pair<String, String>> = listOf(
@@ -92,8 +97,15 @@ internal object EnvironmentFingerprint {
             .distinct()
             .sortedByDescending { it.first.length }
 
-        fun normalize(value: String): String =
-            placeholders.fold(value) { text, (path, name) -> text.replace(path, name) }
+        // A whole token only, so a longer version that starts with it is not cut in two.
+        private val osVersionToken: Regex? = osVersion
+            ?.takeIf { version -> version.any { !it.isDigit() && it != '.' } || version.count { it == '.' } >= 2 }
+            ?.let { Regex("(?<![\\p{Alnum}._-])" + Regex.escape(it) + "(?![\\p{Alnum}._-])") }
+
+        fun normalize(value: String): String {
+            val paths = placeholders.fold(value) { text, (path, name) -> text.replace(path, name) }
+            return osVersionToken?.replace(paths, "<os-version>") ?: paths
+        }
 
         fun ignoresProperty(name: String) = systemPropertyIgnore.any { Glob.matches(it.trim(), name) }
 

@@ -299,6 +299,39 @@ class EnvironmentFingerprintTest {
         assertFalse(stored.contains("/home/ci"))
     }
 
+    private fun onKernel(osVersion: String) =
+        EnvironmentFingerprint.Rules(emptyList(), emptyList(), "/work/checkout", "/home/ci/.gradle", "/home/ci", osVersion)
+
+    private fun checkOnKernel(jvmArgs: List<String>, osVersion: String) =
+        EnvironmentFingerprint.check(mapDir, view(jvmArgs = jvmArgs), onKernel(osVersion)).verdict
+
+    @Test
+    fun `a property carrying the build JVM's OS version is no change on another kernel`() {
+        recordedUnder(view(jvmArgs = listOf("-Dagent=Tool (Linux 7.0.0-1018-aws)")), onKernel("7.0.0-1018-aws"))
+        assertEquals(Verdict.Matches, checkOnKernel(listOf("-Dagent=Tool (Linux 7.0.0-1020-azure)"), "7.0.0-1020-azure"))
+        assertFalse(File(mapDir, AgentContract.ENVIRONMENT_FINGERPRINTS_FILE).readText().contains("7.0.0-1018-aws"))
+    }
+
+    @Test
+    fun `the rest of a property carrying the OS version is still compared`() {
+        recordedUnder(view(jvmArgs = listOf("-Dagent=Tool (Linux 7.0.0-1018-aws)")), onKernel("7.0.0-1018-aws"))
+        val verdict = checkOnKernel(listOf("-Dagent=Tool/2 (Linux 7.0.0-1020-azure)"), "7.0.0-1020-azure")
+        assertIs<Verdict.Changed>(verdict)
+        assertEquals("sys:agent", verdict.component)
+    }
+
+    @Test
+    fun `an OS version of two numbers is not replaced, as it could be the build's own version`() {
+        recordedUnder(view(jvmArgs = listOf("-Dlib.version=10.0")), onKernel("10.0"))
+        assertIs<Verdict.Changed>(checkOnKernel(listOf("-Dlib.version=11.0"), "11.0"))
+    }
+
+    @Test
+    fun `an OS version is replaced only as a whole token`() {
+        recordedUnder(view(jvmArgs = listOf("-Dkernel=6.8.0-1015-azure-extra")), onKernel("6.8.0-1015-azure"))
+        assertIs<Verdict.Changed>(checkOnKernel(listOf("-Dkernel=6.8.0-1016-azure-extra"), "6.8.0-1016-azure"))
+    }
+
     @Test
     fun `a map with no fingerprint, or a JVM without one, is unrecorded`() {
         File(mapDir, AgentContract.POSITIONS_FILE).writeText(Tsv.join("run/worker-1", "1", "t") + "\n")
