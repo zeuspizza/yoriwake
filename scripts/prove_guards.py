@@ -285,6 +285,7 @@ DOCTOR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Doctor
 TRIAL_REPORT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/TrialReport.kt"
 DOCTOR_RENDER = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/DoctorRender.kt"
 DOCTOR_TASK = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/tasks/DoctorTask.kt"
+DOCTOR_REPLAY = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/DoctorReplay.kt"
 # The payback engine moved out of Audit.kt; its mutation anchors moved with it, which is the
 # check that the move changed no behaviour -- an anchor left behind refuses before any suite runs.
 PAYBACK = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Payback.kt"
@@ -654,6 +655,8 @@ def unit_suite():
          "--tests", "*McpJarTest*",
          # What the doctor offers as a fix, and what it reads from the audit's computation.
          "--tests", "*DoctorTest*",
+         # What the doctor recommends from a replay's table, and what it refuses to.
+         "--tests", "*DoctorReplayTest*",
          "--rerun"])
     if done.returncode == 0:
         return []
@@ -7050,6 +7053,15 @@ MUTATIONS = [
      "                    parallelism = facts?.parallelism,",
      "                    parallelism = null,",
      maven_suite, "a parallel suite is named before any test runs, its opt-in only among the opt-ins"),
+    # A replay where no commit broke a test is no evidence: "0 missed" over nothing at risk.
+    ("the doctor recommends from a table with no failure at risk", DOCTOR_REPLAY,
+     "        if (m == 0L || (a != null && a.absent == null && a.atRisk == 0L)) {\n",
+     "        if (false) {\n",
+     unit_suite, "a table whose failures at risk are 0 recommends nothing, even with a row A"),
+    ("the doctor recommends a combined row that missed a failure", DOCTOR_REPLAY,
+     "        if (a == null || a.absent != null || a.missed > 0) {\n",
+     "        if (a == null || a.absent != null) {\n",
+     unit_suite, "a row A that missed a failure recommends nothing"),
     ("the doctor's widest classes come from the narrow end", DOCTOR,
      "        details = d.hubs.take(3).map {",
      "        details = d.hubs.takeLast(3).map {",

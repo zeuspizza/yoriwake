@@ -125,4 +125,15 @@ class DoctorFunctionalTest {
         assertContains(output, "[yoriwake] lib surefire:test (default-test)")
         assertContains(output, "[yoriwake] app surefire:test (default-test)")
     }
+
+    @Test
+    fun `a replay asked of Maven is Gradle-only, and the quick checks still run`(@TempDir dir: File) {
+        val project = committed(dir)
+
+        val output = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib", "-Dyoriwake.replay").succeeded().output
+
+        assertFalse("Tests run:" in output, output)
+        assertContains(output, "-Dyoriwake.replay: the replay and the settings it recommends are Gradle-only for now")
+        assertContains(output, "[yoriwake] lib surefire:test (default-test)")
+    }
 }

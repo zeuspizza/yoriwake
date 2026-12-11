@@ -33,7 +33,7 @@ internal object Doctor {
 
     enum class Severity(val token: String) { BLOCKS("blocks"), WIDENS("widens"), NARROWS("narrows"), INFO("info") }
 
-    enum class Source(val token: String) { STATIC("static"), RECORDED("recorded"), MAP("map") }
+    enum class Source(val token: String) { STATIC("static"), RECORDED("recorded"), MAP("map"), REPLAY("replay") }
 
     /** Every finding token the doctor writes besides the audit's blocker tokens, which it reuses. */
     enum class Token(val token: String) {
@@ -68,6 +68,13 @@ internal object Doctor {
         CACHE_STEP("cache-step"),
         ALWAYS_RUN("always-run"),
         OPT_IN("opt-in"),
+        REPLAY_NONE("replay-none"),
+        REPLAY_STALE("replay-stale"),
+        REPLAY_CANNOT_TELL("replay-cannot-tell"),
+        REPLAY_NO_SET("replay-no-set"),
+        REPLAY_MEASURED("replay-measured"),
+        REPLAY_OPTIMISTIC("replay-optimistic"),
+        REPLAY_RECORDING("replay-recording"),
         NOT_CHECKED("not-checked"),
     }
 

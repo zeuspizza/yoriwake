@@ -21,4 +21,5 @@ internal object SettingNames {
     const val MEASURE_TOLL = "yoriwake.audit.measureToll"
     const val INSTRUMENTED_SECONDS = "yoriwake.audit.instrumentedSeconds"
     const val UNINSTRUMENTED_SECONDS = "yoriwake.audit.uninstrumentedSeconds"
+    const val REPLAY = "yoriwake.replay"
 }

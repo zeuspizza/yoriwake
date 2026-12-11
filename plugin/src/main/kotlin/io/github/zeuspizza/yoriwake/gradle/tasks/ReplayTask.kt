@@ -100,59 +100,99 @@ internal abstract class ReplayTask : DefaultTask() {
 
     @TaskAction
     fun replay() {
-        val jar = McpJar.extractTo(cacheDir)
-            ?: throw GradleException("[yoriwake] this plugin build does not bundle the replay's jar")
-        val java = File(File(System.getProperty("java.home"), "bin"), if (File.separatorChar == '\\') "java.exe" else "java")
-        val command = mutableListOf(
-            java.absolutePath, "-jar", jar.absolutePath, "replay",
-            "--project", rootDir.absolutePath,
-            "--output", output.orNull?.let { File(it).absoluteFile.path } ?: defaultOutput.absolutePath,
-            "--plugin-version", McpJar.bundledVersion(),
-        )
-        commits.orNull?.let { command += listOf("--commits", it) }
-        if (all.getOrElse(false)) command += "--all"
-        if (resume.getOrElse(false)) command += "--resume"
-        if (keep.getOrElse(false)) command += "--keep"
-        if (yes.getOrElse(false)) command += "--yes"
-        buildTimeout.orNull?.let { command += listOf("--build-timeout", it) }
-        initScripts.forEach { command += listOf("--init-script", it) }
-        if (perSetting.getOrElse(false)) {
-            // A file, not arguments: the catalog's reasons are sentences.
-            val file = File(cacheDir, "replay-settings.tsv")
-            file.parentFile.mkdirs()
-            file.writeText(catalog.get().joinToString("") { "$it\n" })
-            command += listOf("--per-setting", "--catalog", file.absolutePath)
-            settings.orNull?.let { command += listOf("--settings", it) }
-            isolatedCaptureForks.orNull?.let { command += listOf("--isolated-capture-forks", it) }
-        } else if (settings.isPresent) {
+        if (settings.isPresent && !perSetting.getOrElse(false)) {
             throw GradleException("[yoriwake] --settings picks settings for --per-setting; add --per-setting")
         }
-        val process = ProcessBuilder(command).directory(rootDir).redirectErrorStream(true).start()
-        // A cancelled build stops the replay first, so it stops its own build and writes the step as
-        // unresolved; whatever is still running after that is killed, so nothing keeps writing.
-        val stop = Thread {
-            val descendants = process.descendants().toList()
-            process.destroy()
-            if (!process.waitFor(30, TimeUnit.SECONDS)) process.destroyForcibly()
-            descendants.forEach { it.destroyForcibly() }
-        }
-        Runtime.getRuntime().addShutdownHook(stop)
-        try {
-            process.outputStream.close()
-            process.inputStream.bufferedReader().useLines { lines -> lines.forEach { logger.lifecycle(it) } }
-            val exit = process.waitFor()
-            if (exit != 0) throw GradleException("[yoriwake] the replay did not complete (exit $exit); its reason is printed above")
-        } catch (e: InterruptedException) {
-            stop.run()
-            Thread.currentThread().interrupt()
-            throw GradleException("[yoriwake] the replay was cancelled", e)
-        } finally {
-            runCatching { Runtime.getRuntime().removeShutdownHook(stop) }
-        }
+        val exit = launch(
+            Launch(
+                cacheDir = cacheDir, rootDir = rootDir,
+                output = output.orNull?.let { File(it).absoluteFile } ?: defaultOutput,
+                commits = commits.orNull, all = all.getOrElse(false), resume = resume.getOrElse(false),
+                keep = keep.getOrElse(false), yes = yes.getOrElse(false), buildTimeout = buildTimeout.orNull,
+                initScripts = initScripts,
+                catalog = if (perSetting.getOrElse(false)) catalog.get() else null,
+                settings = settings.orNull, isolatedCaptureForks = isolatedCaptureForks.orNull,
+            ),
+        ) { logger.lifecycle(it) }
+        if (exit != 0) throw GradleException("[yoriwake] the replay did not complete (exit $exit); its reason is printed above")
     }
+
+    /** What one replay is asked: [catalog] the per-setting catalog lines, null for a replay without `--per-setting`. */
+    internal class Launch(
+        val cacheDir: File,
+        val rootDir: File,
+        val output: File,
+        val commits: String?,
+        val all: Boolean = false,
+        val resume: Boolean = false,
+        val keep: Boolean = false,
+        val yes: Boolean = false,
+        val buildTimeout: String? = null,
+        val initScripts: List<String> = emptyList(),
+        val catalog: List<String>?,
+        val settings: String? = null,
+        val isolatedCaptureForks: String? = null,
+    )
 
     internal companion object {
         const val NAME = "yoriwakeReplay"
+
+        /** The entry jar's arguments for [launch], [catalogFile] holding its catalog lines. */
+        fun arguments(launch: Launch, catalogFile: File?): List<String> = buildList {
+            addAll(listOf("replay", "--project", launch.rootDir.absolutePath, "--output", launch.output.absolutePath))
+            addAll(listOf("--plugin-version", McpJar.bundledVersion()))
+            launch.commits?.let { addAll(listOf("--commits", it)) }
+            if (launch.all) add("--all")
+            if (launch.resume) add("--resume")
+            if (launch.keep) add("--keep")
+            if (launch.yes) add("--yes")
+            launch.buildTimeout?.let { addAll(listOf("--build-timeout", it)) }
+            launch.initScripts.forEach { addAll(listOf("--init-script", it)) }
+            if (catalogFile != null) {
+                addAll(listOf("--per-setting", "--catalog", catalogFile.absolutePath))
+                launch.settings?.let { addAll(listOf("--settings", it)) }
+                launch.isolatedCaptureForks?.let { addAll(listOf("--isolated-capture-forks", it)) }
+            }
+        }
+
+        /**
+         * Runs the replay as the bundled jar's own process, each line it prints passed to [print],
+         * and returns its exit code. `yoriwakeDoctor --replay` starts it the same way.
+         */
+        fun launch(launch: Launch, print: (String) -> Unit): Int {
+            val jar = McpJar.extractTo(launch.cacheDir)
+                ?: throw GradleException("[yoriwake] this plugin build does not bundle the replay's jar")
+            val catalogFile = launch.catalog?.let { lines ->
+                // A file, not arguments: the catalog's reasons are sentences.
+                File(launch.cacheDir, "replay-settings.tsv").also {
+                    it.parentFile.mkdirs()
+                    it.writeText(lines.joinToString("") { line -> "$line\n" })
+                }
+            }
+            val java = File(File(System.getProperty("java.home"), "bin"), if (File.separatorChar == '\\') "java.exe" else "java")
+            val command = listOf(java.absolutePath, "-jar", jar.absolutePath) + arguments(launch, catalogFile)
+            val process = ProcessBuilder(command).directory(launch.rootDir).redirectErrorStream(true).start()
+            // A cancelled build stops the replay first, so it stops its own build and writes the step as
+            // unresolved; whatever is still running after that is killed, so nothing keeps writing.
+            val stop = Thread {
+                val descendants = process.descendants().toList()
+                process.destroy()
+                if (!process.waitFor(30, TimeUnit.SECONDS)) process.destroyForcibly()
+                descendants.forEach { it.destroyForcibly() }
+            }
+            Runtime.getRuntime().addShutdownHook(stop)
+            try {
+                process.outputStream.close()
+                process.inputStream.bufferedReader().useLines { lines -> lines.forEach(print) }
+                return process.waitFor()
+            } catch (e: InterruptedException) {
+                stop.run()
+                Thread.currentThread().interrupt()
+                throw GradleException("[yoriwake] the replay was cancelled", e)
+            } finally {
+                runCatching { Runtime.getRuntime().removeShutdownHook(stop) }
+            }
+        }
 
         /** On the root project, by the init script: every replayed build applies the plugin through it. */
         fun register(root: Project, cacheDir: File) {

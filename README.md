@@ -64,6 +64,7 @@ plugins {
 
 ```bash
 ./gradlew yoriwakeDoctor            # what yoriwake will make of this build, before any test runs
+./gradlew yoriwakeDoctor --replay   # optional: the settings measured on your last 10 commits
 ./gradlew test                      # runs everything and records a coverage map
 ./gradlew yoriwakeAuditTest         # what selection could do on this suite, before trusting it
 ./gradlew test -Pyoriwake.observe   # runs everything, reports what selection would have skipped

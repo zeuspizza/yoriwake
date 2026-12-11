@@ -251,6 +251,28 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `the doctor's replay writes the per-setting table and recommends from it, as a later doctor does`(@TempDir dir: File) {
+        val repo = repository(dir, *contextSources)
+        val config = "src/main/java/dev/sample/AppConfig.java"
+        edit(repo, config, File(repo, config).readText().replace("\"hello\"", "\"hi\""), "greeting changed")
+        edit(repo, "src/main/java/dev/sample/Other.java", "package dev.sample;\n// one\npublic class Other { public int one() { return 1; } }\n", "other commented")
+        val init = arrayOf("-I", publishedInitScript(dir).absolutePath, "-Dyoriwake.initScriptVersion=$version")
+
+        val replayed = runner(repo, *init, "yoriwakeDoctor", "--replay", "--commits", "2", "--yes").build().output
+        val later = runner(repo, *init, "yoriwakeDoctor").build().output
+
+        assertContains(File(repo, "build/yoriwake-replay/replay.json").readText(), "\"settings\":{\"rows\":[")
+        fun section(output: String) = output.lines().filter { it.startsWith("[yoriwake]") }
+            .dropWhile { "From a replay of this build's history" !in it }
+            .takeWhile { it.startsWith("[yoriwake]  ") || "From a replay" in it }
+        val fromReplay = section(replayed)
+        assertTrue(fromReplay.isNotEmpty(), replayed)
+        assertContains(fromReplay.joinToString("\n"), "missed 0 of 1 failures")
+        assertContains(fromReplay.joinToString("\n"), "if you accept that: yoriwake { narrowLineOnlyChanges = true }")
+        assertEquals(fromReplay, section(later))
+    }
+
+    @Test
     fun `a replay asked for two chains at once, or for more history than the clone holds, is refused before any build`(@TempDir dir: File) {
         val repo = repository(dir)
 

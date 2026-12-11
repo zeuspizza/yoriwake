@@ -199,7 +199,7 @@ public abstract class YoriwakePlugin : Plugin<Project> {
             })
             DoctorTask.register(project, name, File(project.cacheDir(), AgentContract.MAP_ROOT_DIR), { test ->
                 MapLocation.forTask(project.cacheDir(), test.path) to refusal
-            })
+            }, crossProject = false)
         }
     }
 

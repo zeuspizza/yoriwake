@@ -60,7 +60,15 @@ class DoctorMojo : AbstractMojo() {
                 mapRoot = home,
                 released = !YoriwakeLifecycle.PRE_RELEASE.matches(version) || YoriwakeLifecycle.allowsPreRelease(session),
                 notAttached = notAttached(),
-            ).also { Doctor.buildLines(it).forEach { line -> log.info("[yoriwake] $line") } }
+            ).also {
+                Doctor.buildLines(it).forEach { line -> log.info("[yoriwake] $line") }
+                // The replay walks history with Gradle's wrapper; there is no Maven replay to read or run.
+                val asked = session.userProperties.getProperty(SettingNames.REPLAY) != null
+                log.info(
+                    "[yoriwake] " + (if (asked) "-D${SettingNames.REPLAY}: " else "") +
+                        "the replay and the settings it recommends are Gradle-only for now; these are the quick checks",
+                )
+            }
         }
         val base = (gitFacts as? Doctor.Git.Checkout)?.base
         val changed = base?.let { runCatching { ChangeDetection.changedPaths(git, root, it) }.getOrNull() }

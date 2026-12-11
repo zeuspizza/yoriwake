@@ -138,7 +138,8 @@ Files in the map directory that are meant to be read:
 - `audit.json`: written by `yoriwakeAudit<Task>`. The suite's shape and every blocker as tokens,
   and [what widens selection](#what-widens-selection) as `widening`.
 - `doctor.json`: written by `yoriwakeDoctor<Task>`:
-  [what the doctor found](#checking-a-build-before-its-first-run).
+  [what the doctor found](#checking-a-build-before-its-first-run). The one in the map root is
+  `yoriwakeDoctor`'s [answer from a replay](#settings-measured-on-your-history).
 - `observation.json`: written by an [observing run](#observing-before-you-select): what selection
   would have left out, and which of those failed.
 - `selection.tsv`: written by a selecting run that narrowed at a clean tree: the tests that ran, for
@@ -2060,6 +2061,50 @@ What it cannot see:
 findings), `findings`, `recommended` and `optIns`. Each entry has `token`, `severity`, `source`
 (`static`, `recorded` or `map`), `sentence`, `remedy`, `details` and `line` (the setting to add).
 
+### Settings measured on your history
+
+```sh
+./gradlew yoriwakeDoctor --replay              # the last 10 commits
+./gradlew yoriwakeDoctor --replay --commits 50 # up to 200
+```
+
+`--replay` runs, after the checks above, the [replay of every setting](#every-setting-on-your-history)
+over the last N first-parent commits (`--commits N`, 1 to 200, default 10; `--yes` and `--resume`
+as for `yoriwakeReplay`), with its estimate, its two-hour stop and its checkpoint, then reads its
+table. Without `--replay` the doctor reads the table a replay left in `build/yoriwake-replay`
+(`-Pyoriwake.replay=<dir>` reads another), and runs no test. Its answer, printed once per build
+under "From a replay of this build's history":
+
+- **A measured set.** The selection-time settings that, decided together, missed none of the
+  failures the replayed commits caused ("0 of m"), with the tests they ran against the default's,
+  listed as opt-ins that run fewer tests, each with what it can skip before its line.
+- **Nothing to add** when the table cannot back a set: no commit broke a test (m is 0: replay more
+  commits); the settings together missed a failure, or none missed nothing (the single settings
+  that missed none are listed, without lines); or the table is stale, from another plugin version
+  or ending at a commit outside HEAD's history (replay again).
+- **Questions the replay cannot decide**, each with what yes and no add: optimistic mode, when it
+  ran fewer tests than the default, with the failures it missed; and a recording-time setting
+  (isolated capture), when one missed nothing on top of the set, with its fewer tests and its longer
+  recording. Neither is ever part of the set.
+- **No table:** which settings a replay would decide for this build, which it would not and why,
+  what it costs (for 10 commits, 11 full runs plus re-runs, and one recording per setting that
+  records), and the command.
+
+The answer is also written to `doctor.json` in the map root (`.gradle/yoriwake/doctor.json`): `version`,
+and `replay` with `state` (`recommended`, `no-set`, `cannot-tell`, `stale`, `no-table` or
+`not-checked`), `findings`, `recommended` (each with its `line`) and `questions` (`token`,
+`question`, and the lines `yes` and `no` add). Maven has no replay yet: `mvn yoriwake:doctor` says so.
+
+With questions, the doctor prints a command that asks them one at a time in a terminal:
+
+```sh
+java -jar .gradle/yoriwake-mcp/yoriwake-mcp.jar doctor --interactive .gradle/yoriwake/doctor.json
+```
+
+It asks each question, prints the configuration your answers give (the same lines the printed form
+gives for them), and on a final yes writes them to a file you name. It never edits a build script.
+Without a terminal it prints the questions and asks nothing.
+
 ## Observing before you select
 
 `-Pyoriwake.observe` runs every test and records what `-Pyoriwake.select` would have left out, so a
@@ -3057,6 +3102,7 @@ Every property is a Gradle project property: `-P<name>` on the command line or i
 | `yoriwake.audit.measureToll` | With the audit: answer the payback question from two supplied timings. `-D` on Maven. |
 | `yoriwake.audit.instrumentedSeconds=<s>` | With `measureToll`: a full instrumented run's duration. `-D` on Maven. |
 | `yoriwake.audit.uninstrumentedSeconds=<s>` | With `measureToll`: the same run with `yoriwake.disabled` (`-Dyoriwake.enabled=false` on Maven). |
+| `yoriwake.replay=<dir>` | Where `yoriwakeDoctor` reads a replay's table; default `build/yoriwake-replay`. See [Settings measured on your history](#settings-measured-on-your-history). |
 
 `yoriwake.internal.*` properties exist for this project's own measurements and are unsupported:
 they may change or disappear in any release.

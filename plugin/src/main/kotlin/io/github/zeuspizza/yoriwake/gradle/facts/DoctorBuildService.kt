@@ -1,13 +1,19 @@
 package io.github.zeuspizza.yoriwake.gradle.facts
 
+import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.Settings
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
+import io.github.zeuspizza.yoriwake.gradle.report.DoctorReplay
 import io.github.zeuspizza.yoriwake.gradle.report.buildLines
+import io.github.zeuspizza.yoriwake.gradle.tasks.ReplayTask
+import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
+import io.github.zeuspizza.yoriwake.gradle.wiring.cacheDir
 import org.gradle.api.Project
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.logging.Logger
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
 import org.gradle.api.services.BuildService
@@ -27,12 +33,25 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
         val mapRoot: DirectoryProperty
         val gradleVersion: Property<String>
         val explicitBase: Property<String>
+
+        /** Where the replay writes and the doctor reads `replay.json`. */
+        val replayDir: DirectoryProperty
+
+        /** Whether [replayDir] is the replay's default output, which `clean` deletes. */
+        val defaultReplayDir: Property<Boolean>
+
+        /** The settings a replay would judge for this build, as `yoriwakeReplay` passes them; absent when unread. */
+        val catalog: ListProperty<String>
+        val cacheDir: DirectoryProperty
+        val initScripts: ListProperty<String>
     }
 
     /** The base a selecting run diffs against and the paths changed since, for each task's forcing paths. */
     class ChangeSet(val base: String?, val changed: List<String>?)
 
     private val printed = AtomicBoolean(false)
+
+    private val replayed = AtomicBoolean(false)
 
     private val git by lazy { ChangeDetection.directRunner(parameters.rootDir.get().asFile) }
 
@@ -64,6 +83,53 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
         }
     }
 
+    /**
+     * The replay section, printed once per build by the first `yoriwakeDoctor` to ask: with
+     * [replay], #170's replay of the last [commits] runs first (refused outside 1-200, the quick
+     * checks having run already); then the recommendation is read from its table and written to the
+     * root `doctor.json`.
+     */
+    fun replayOnce(logger: Logger, replay: Boolean, commits: String?, yes: Boolean, resume: Boolean) {
+        if (!replayed.compareAndSet(false, true)) return
+        val root = parameters.rootDir.get().asFile
+        val dir = parameters.replayDir.get().asFile
+        val catalog = parameters.catalog.orNull
+        if (replay) {
+            val refusal = DoctorReplay.refuseCommits(commits)
+            when {
+                refusal != null -> logger.lifecycle("[yoriwake] $refusal")
+                catalog == null -> logger.lifecycle("[yoriwake] the replay did not start: the build's projects could not be read")
+                else -> {
+                    val launch = ReplayTask.Launch(
+                        cacheDir = parameters.cacheDir.get().asFile, rootDir = root, output = dir,
+                        commits = commits ?: DoctorReplay.DEFAULT_COMMITS.toString(), resume = resume, yes = yes,
+                        initScripts = parameters.initScripts.getOrElse(emptyList()), catalog = catalog,
+                    )
+                    val exit = runCatching { ReplayTask.launch(launch) { logger.lifecycle(it) } }
+                    exit.exceptionOrNull()?.let { logger.lifecycle("[yoriwake] the replay did not start: ${it.message}") }
+                    exit.getOrNull()?.takeIf { it != 0 }?.let {
+                        logger.lifecycle("[yoriwake] the replay did not complete (exit $it); its reason is printed above")
+                    }
+                }
+            }
+        }
+        val section = DoctorReplay.read(
+            dir, McpJar.bundledVersion(),
+            inHistory = { git.run(listOf("merge-base", "--is-ancestor", it, "HEAD")) != null },
+            catalog = catalog?.let(DoctorReplay::catalog),
+            defaultOutput = parameters.defaultReplayDir.getOrElse(false),
+        )
+        val file = File(parameters.mapRoot.get().asFile, Doctor.DOCTOR_FILE)
+        runCatching { DoctorReplay.write(file, section) }
+            .exceptionOrNull()?.let { logger.lifecycle("[yoriwake] could not write $file: $it") }
+        val wizard = if (section.questions.isEmpty()) null else runCatching {
+            McpJar.extractTo(parameters.cacheDir.get().asFile)?.let {
+                McpJar.command(it, listOf("doctor", "--interactive", file.absolutePath)).joinToString(" ")
+            }
+        }.getOrNull()
+        DoctorReplay.lines(section, wizard).forEach { logger.lifecycle("[yoriwake] $it") }
+    }
+
     companion object {
         private const val NAME = "yoriwakeDoctorBuild"
 
@@ -72,17 +138,33 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
          * classloaders (a project applying its own beside the init script's): the name is then
          * registered against another class, and this copy keeps a service of its own.
          */
-        fun register(project: Project, mapRoot: File): Provider<DoctorBuildService> =
-            runCatching { register(project, mapRoot, NAME) }.getOrElse {
-                register(project, mapRoot, NAME + "-" + Integer.toHexString(System.identityHashCode(DoctorBuildService::class.java)))
+        fun register(project: Project, mapRoot: File, crossProject: Boolean): Provider<DoctorBuildService> =
+            runCatching { register(project, mapRoot, crossProject, NAME) }.getOrElse {
+                register(project, mapRoot, crossProject, NAME + "-" + Integer.toHexString(System.identityHashCode(DoctorBuildService::class.java)))
             }
 
-        private fun register(project: Project, mapRoot: File, name: String): Provider<DoctorBuildService> =
+        private fun register(project: Project, mapRoot: File, crossProject: Boolean, name: String): Provider<DoctorBuildService> =
             project.gradle.sharedServices.registerIfAbsent(name, DoctorBuildService::class.java) { spec ->
                 spec.parameters.rootDir.set(project.rootDir)
                 spec.parameters.mapRoot.set(mapRoot)
                 spec.parameters.gradleVersion.set(project.gradle.gradleVersion)
                 Settings.of(project).base?.let(spec.parameters.explicitBase::set)
+                val explicitReplay = Settings.raw(project, SettingNames.REPLAY).orNull
+                // Under Isolated Projects the root's build directory and the other projects' tasks
+                // cannot be read from here: the replay's default is then the conventional one, and
+                // which settings it would judge is reported as not checked.
+                val defaultReplay = if (crossProject) {
+                    project.rootProject.layout.buildDirectory.dir("yoriwake-replay").get().asFile
+                } else {
+                    File(project.rootDir, "build/yoriwake-replay")
+                }
+                spec.parameters.replayDir.set(explicitReplay?.let { project.rootProject.file(it) } ?: defaultReplay)
+                spec.parameters.defaultReplayDir.set(explicitReplay == null)
+                if (crossProject) {
+                    spec.parameters.catalog.set(project.provider { runCatching { ReplayTask.catalogLines(project.rootProject) }.getOrNull() })
+                }
+                spec.parameters.cacheDir.set(project.cacheDir())
+                spec.parameters.initScripts.set(project.gradle.startParameter.initScripts.map { it.absolutePath })
             }
     }
 }
