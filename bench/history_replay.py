@@ -29,11 +29,12 @@ executions. With `--isolated`, a second map recorded with a fresh test JVM per c
 walks beside the shared one: a second selecting run against it and a second recording per commit.
 
 A project file with `scope = "reactor"` (Maven only) runs the whole reactor's Surefire tests,
-`mvn test` at the root with every module, instead of the one measured module of a sweep's arms.
+`mvn test` at the root with every module. Any other Maven project walks the module its sweep
+measures, as the sweep's arms run it: `-pl <module> -am`, only the measured execution's tests.
 
 Before any shard, `preflight` builds each Maven project once with the plugin (`mvn validate`) at the
-commit its walk starts from; a project the plugin declines outright runs no shard and the merge
-names it as not measured.
+commit its walk starts from; a project the plugin declines outright, or one the harness refuses to
+walk, runs no shard and the merge names it as not measured.
 
 Every commit of the window ends in one outcome: `measured`, or `excluded` with its reason:
 `does-not-build` (C's full run failed for a reason other than tests), `not-staged` (the harness
@@ -567,6 +568,13 @@ def own_declines(declines, project):
     return {name: kind for name, kind in declines.items() if name in own}
 
 
+def own_maven_declines(declines, measured):
+    """The declines of a module walk's build that are the measured execution's or the whole
+    build's: an upstream module's execution, built with its tests skipped, says nothing about why
+    the measured one wrote no record."""
+    return {name: kind for name, kind in declines.items() if name in ("*", measured)}
+
+
 def _gradle_status(code, log):
     import run  # noqa: PLC0415
     if code == 0:
@@ -590,15 +598,34 @@ class Builds:
         self.run, self.project, self.checkout, self.logs = run, project, checkout, logs
         self.maven = maven_build.is_maven(project)
         self.reactor = reactor(project)
-        if self.maven and not self.reactor:
-            raise SystemExit(f"{project['name']}: a Maven project walks its whole reactor; set "
-                             f"scope = \"reactor\"")
         self.module = project.get("module") or ""
+        # A Maven project not walked as a whole reactor walks its measured execution's module.
+        self.execution = maven_build.Execution(project) if self.maven else None
         self.task = run.test_task_path(project)
         self.counter = 0
         # The reports of this commit's lone runs, per (class, module, attempt).
         self.alone = {}
         os.makedirs(logs, exist_ok=True)
+
+    def _module_scoped(self):
+        return self.maven and not self.reactor
+
+    def _scope_args(self):
+        """The module walk's `-pl <module> -am`: the module and what it depends on."""
+        return ["-pl", self.module, "-am"] if self.module else []
+
+    def _coordinates(self):
+        """The measured module's `(groupId, artifactId)`, read at each run as a commit may change
+        its POM; None when this commit's POM names none, which the run itself then reports."""
+        try:
+            return maven_build.coordinates(self.checkout, self.module)
+        except SystemExit:
+            return None
+
+    def _measured_name(self):
+        """How the plugin names the measured execution, None when its POM cannot say."""
+        found = self._coordinates()
+        return self.execution.name(found[1]) if found else None
 
     def _log(self, stem):
         self.counter += 1
@@ -615,6 +642,13 @@ class Builds:
                     found += [os.path.join(root, f) for f in files
                               if f.startswith("TEST-") and f.endswith(".xml")]
             return found
+        if self._module_scoped():
+            directory = maven_build.reports_dir(self.checkout, self.module, self.execution.reports)
+            try:
+                return [os.path.join(directory, f) for f in os.listdir(directory)
+                        if f.startswith("TEST-") and f.endswith(".xml")]
+            except OSError:
+                return []
         directory = os.path.join(self.checkout, self.run.module_path(self.run.module_dir(self.project)),
                                  self.run.build_dir(self.project), "test-results",
                                  self.run.test_task_name(self.project))
@@ -649,7 +683,7 @@ class Builds:
     def _arm(self, stem, gradle_args, maven_args, select=False):
         log = self._log(stem)
         since = time.time()
-        if self.reactor:
+        if self.maven:
             status, seconds = self._maven(maven_args, log, select)
         else:
             code, seconds = self.run.gradle(self.checkout, self.project, gradle_args, log)
@@ -661,9 +695,11 @@ class Builds:
         elif select:
             records = self.records(since)
             detail = forced(records)
-            up_to_date = not self.reactor and _task_up_to_date(log, self.task)
+            up_to_date = not self.maven and _task_up_to_date(log, self.task)
             declines, floor = log_declines(log)
-            if not self.reactor:
+            if self._module_scoped():
+                declines = own_maven_declines(declines, self._measured_name())
+            elif not self.reactor:
                 declines = own_declines(declines, self.project)
             return Arm(status, report, seconds, detail, records, up_to_date, declines, floor)
         return Arm(status, report, seconds, detail, records, up_to_date)
@@ -673,6 +709,10 @@ class Builds:
             root = maven_build.maps_root(self.checkout)
             return [os.path.join(root, d) for d in (sorted(os.listdir(root))
                                                     if os.path.isdir(root) else [])]
+        if self._module_scoped():
+            found = self._coordinates()
+            directory = found and maven_build.find_map(self.checkout, self.execution.key(*found))
+            return [directory] if directory else []
         directory = self.run.find_map(self.checkout, self.module,
                                       self.run.test_task_name(self.project))
         return [directory] if directory else []
@@ -683,19 +723,29 @@ class Builds:
         return {os.path.basename(directory): self.run.read_decision_record(directory, since)
                 for directory in self.map_dirs()}
 
+    def _maven_test(self):
+        """The Maven arguments that run the tests: every module's for a reactor; for a module walk
+        the module and its upstream built with tests skipped, and only the measured execution's
+        tests run (staged with `skipTests` false, `maven_build.stage`). A failing test is a
+        result, not a failed build."""
+        if self.reactor:
+            return ["test", "-Dmaven.test.failure.ignore=true"]
+        return [*self._scope_args(), self.execution.phase, "-DskipTests",
+                "-Dmaven.test.failure.ignore=true"]
+
     def record(self, isolated=False):
         flags = [self.run.ISOLATED_CAPTURE_FLAG] if isolated else []
         return self._arm("record-isolated" if isolated else "record",
                          [*self.run.INIT_SCRIPT_ARGS, self.task, *flags, "--rerun-tasks",
                           "--continue", *self.run.TIMING_ARM_FLAGS],
-                         ["test", "-Dmaven.test.failure.ignore=true",
+                         [*(self._maven_test() if self.maven else []),
                           *(["-Dyoriwake.isolatedCapture"] if isolated else [])])
 
     def select(self, base, isolated=False):
         return self._arm("select-isolated" if isolated else "select",
                          [*self.run.INIT_SCRIPT_ARGS, self.task, "-Pyoriwake.select",
                           f"-Pyoriwake.base={base}", "--continue", *self.run.TIMING_ARM_FLAGS],
-                         ["test", "-Dmaven.test.failure.ignore=true", "-Dyoriwake.select",
+                         [*(self._maven_test() if self.maven else []), "-Dyoriwake.select",
                           f"-Dyoriwake.base={base}"], select=True)
 
     def explain(self, base):
@@ -703,12 +753,13 @@ class Builds:
         `{"cause": "explain-failed" | "no-explanation", "cause_detail", "log"}`."""
         log = self._log("explain-optimistic")
         since = time.time()
-        if self.reactor:
+        if self.maven:
             plugin = (f"{maven_build.PLUGIN_GROUP}:{maven_build.PLUGIN_ARTIFACT}:"
                       f"{self.run.MAVEN_PLUGIN_VERSION}:explain")
             # The map was recorded with the flag: without it the ask refuses on a changed
             # environment.
-            status, _ = self._maven(["test-compile", plugin, "-Dmaven.test.failure.ignore=true",
+            status, _ = self._maven([*([] if self.reactor else self._scope_args()),
+                                     "test-compile", plugin, "-Dmaven.test.failure.ignore=true",
                                      f"-Dyoriwake.base={base}", "-Dyoriwake.mode=optimistic"], log)
         else:
             code, _ = self.run.gradle(self.checkout, self.project,
@@ -751,6 +802,11 @@ class Builds:
                            # needs the agent's to be defined.
                            f"-D{maven_build.ENABLED_PROPERTY}=false",
                            "-Dmaven.test.failure.ignore=true"], log)
+        elif self.maven:
+            self._maven([*self._scope_args(), self.execution.phase, "-DskipTests",
+                         f"-D{self.execution.filter}={cls}", f"-D{self.execution.no_match}=false",
+                         f"-D{maven_build.ENABLED_PROPERTY}=false",
+                         "-Dmaven.test.failure.ignore=true"], log)
         else:
             self.run.gradle(self.checkout, self.project,
                             [self.task, "--tests", cls, *self.run.TIMING_ARM_FLAGS], log)
@@ -786,13 +842,12 @@ class MapSwap:
         self.saved = None
 
     def _dir(self):
-        run = self.builds.run
         if self.builds.reactor:
             # Every execution's map: the reactor's maps are swapped together.
             root = maven_build.maps_root(self.builds.checkout)
             return root if os.path.isdir(root) else None
-        return run.find_map(self.builds.checkout, self.builds.module,
-                            run.test_task_name(self.builds.project))
+        found = self.builds.map_dirs()
+        return found[0] if found else None
 
     def around(self, action):
         run = self.builds.run
@@ -839,7 +894,9 @@ def stage_commit(project, checkout, sha):
 
 # ---- preflight ----------------------------------------------------------------------------------
 
-ATTACHED, DECLINED, UNDECIDED = "attached", "declined", "undecided"
+ATTACHED, DECLINED, UNDECIDED, REFUSED = "attached", "declined", "undecided", "refused"
+# The verdicts that take a project's shards out of the run.
+TAKEN_OUT = (DECLINED, REFUSED)
 # Wired executions are named at debug only; this one logger's debug tells "every execution
 # declined" from "none named". Maven reads command-line properties before it sets up logging.
 PREFLIGHT_DEBUG = ("-Dorg.slf4j.simpleLogger.log.io.github.zeuspizza.yoriwake.maven."
@@ -850,23 +907,29 @@ PREFLIGHT_TIMEOUT_SECONDS = 15 * 60
 SCOPE_LINE = re.compile(r"^\[yoriwake\] .+: scope ")
 
 
-def preflight_verdict(log, status):
+def preflight_verdict(log, status, measured=None):
     """`{verdict, kind, detail}` from a preflight build's log: `declined` when the plugin declined
     the whole build, or attached and declined every execution it named; `attached` when it attached
     and wired at least one; `undecided` otherwise, which takes nothing out (no plugin line means the
-    plugin was not staged, not that it declined)."""
+    plugin was not staged, not that it declined). With `measured`, a module walk's execution name,
+    only that execution's lines count: an upstream module's say nothing about the measured one."""
     import run  # noqa: PLC0415
     declines, floor = log_declines(log)
     if "*" in declines:
         return {"verdict": DECLINED, "kind": declines["*"], "detail": (floor or "")[:300]}
+    if measured is not None:
+        declines = own_maven_declines(declines, measured)
     lines = maven_build.plugin_lines(log)
     attached = maven_build.attached(log)
-    scoped = any(SCOPE_LINE.match(line) for line in lines)
+    scoped = any(SCOPE_LINE.match(line) and (measured is None
+                                              or line.startswith(f"[yoriwake] {measured}: "))
+                 for line in lines)
     if attached and scoped:
         return {"verdict": ATTACHED, "kind": None, "detail": None}
     if attached and declines:
         kind = Counter(declines.values()).most_common(1)[0][0]
-        first = next((line for line in lines if run.DECLINE_LINE.match(line)), "")
+        first = next((line for line in lines if (found := run.DECLINE_LINE.match(line))
+                      and found.group(1) in declines), "")
         return {"verdict": DECLINED, "kind": kind,
                 "detail": f"{len(declines)} declined, none wired: {first}"[:300]}
     return {"verdict": UNDECIDED, "kind": None,
@@ -883,9 +946,13 @@ def preflight(project, checkout, sha, logs):
     if stage_commit(project, checkout, sha) is None:
         result.update(verdict=UNDECIDED, kind=None, detail=f"{sha[:12]} could not be staged")
     else:
-        status, _ = builds._maven(["validate", PREFLIGHT_DEBUG], log,
-                                  timeout=PREFLIGHT_TIMEOUT_SECONDS)
-        result.update(preflight_verdict(log, status))
+        module = builds._module_scoped()
+        # A module whose POM names no coordinates cannot be walked: refused, not undecided.
+        measured = (builds.execution.name(maven_build.coordinates(checkout, builds.module)[1])
+                    if module else None)
+        status, _ = builds._maven([*(builds._scope_args() if module else []), "validate",
+                                   PREFLIGHT_DEBUG], log, timeout=PREFLIGHT_TIMEOUT_SECONDS)
+        result.update(preflight_verdict(log, status, measured))
     result["seconds"] = round(time.monotonic() - started, 1)
     return result
 
@@ -902,9 +969,9 @@ def start_of(checkout, args):
 
 
 def without_declined(planned, verdicts):
-    """The planned shards less those of a project the preflight found declined."""
-    declined = {v["project"] for v in verdicts if v.get("verdict") == DECLINED}
-    return [entry for entry in planned if entry["project"] not in declined]
+    """The planned shards less those of a project the preflight found declined or refused."""
+    out = {v["project"] for v in verdicts if v.get("verdict") in TAKEN_OUT}
+    return [entry for entry in planned if entry["project"] not in out]
 
 
 def commit_lines(name, total, budget_minutes, **bar):
@@ -1033,7 +1100,7 @@ def merge(directory, planned, preflight=None):
     and their sums. A planned shard with no readable file is named missing, never counted zero, and
     so is a project whose every commit was excluded. Each arm that measured nothing is also an entry
     of `not_measured` (`not_measured_entries`), and so is a project the `preflight` verdicts found
-    declined, whose shards never ran and are not missing. A red commit's shard (`plan`) is filed
+    declined or refused, whose shards never ran and are not missing. A red commit's shard (`plan`) is filed
     under `red`, per project and commit, outside the window's rows and its continuity check; one
     that left no file or did not measure its commit is named missing."""
     found = {}
@@ -1042,10 +1109,11 @@ def merge(directory, planned, preflight=None):
             if name.startswith("history-") and name.endswith(".json"):
                 found[name] = os.path.join(root, name)
     projects, missing, not_measured = {}, [], []
-    declined = {v["project"]: v for v in preflight or [] if v.get("verdict") == DECLINED}
-    for name, verdict in sorted(declined.items()):
-        not_measured.append(_not_measured(name, "shared", f"declined:{verdict.get('kind')}",
-                                          verdict.get("detail")))
+    taken_out = {v["project"]: v for v in preflight or [] if v.get("verdict") in TAKEN_OUT}
+    for name, verdict in sorted(taken_out.items()):
+        cause = (REFUSED if verdict["verdict"] == REFUSED
+                 else f"declined:{verdict.get('kind')}")
+        not_measured.append(_not_measured(name, "shared", cause, verdict.get("detail")))
     red = {}
     for entry in without_declined(planned, preflight or []):
         name = shard_file(entry["project"], entry["shard"], entry["of"])
@@ -1363,7 +1431,8 @@ def main(argv=None):
         parser.add_argument("--plan", required=True, help="the plan job's JSON, or a file of it")
         parser.add_argument("--logs", required=True)
         parser.add_argument("--out", required=True, help="the verdicts")
-        parser.add_argument("--shards", required=True, help="the plan less declined projects")
+        parser.add_argument("--shards", required=True,
+                            help="the plan less declined and refused projects")
         args = parser.parse_args(argv[1:])
         planned = _plan_arg(args.plan)
         import run  # noqa: PLC0415
@@ -1380,9 +1449,15 @@ def main(argv=None):
                 verdicts.append({"project": project["name"], "verdict": UNDECIDED, "kind": None,
                                  "detail": f"no checkout: {failed_clone}"[:300]})
                 continue
-            verdicts.append(preflight(project, checkout, sha, logs) if sha else
-                            {"project": project["name"], "verdict": UNDECIDED, "kind": None,
-                             "detail": "the window holds no commit"})
+            try:
+                verdicts.append(preflight(project, checkout, sha, logs) if sha else
+                                {"project": project["name"], "verdict": UNDECIDED, "kind": None,
+                                 "detail": "the window holds no commit"})
+            except SystemExit as refused:
+                # The harness cannot walk it: its shards would die the same way, with no reason
+                # on the run page.
+                verdicts.append({"project": project["name"], "verdict": REFUSED, "kind": None,
+                                 "detail": str(refused)[:300]})
             print(f"{project['name']}: {verdicts[-1]['verdict']} {verdicts[-1].get('kind') or ''}",
                   flush=True)
             # After each project, so a job stopped midway still hands on what it decided.

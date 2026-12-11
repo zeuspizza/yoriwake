@@ -435,7 +435,7 @@ def case_a_root_module_report_reruns_without_a_module():
 
 def case_the_reactor_explain_asks_in_the_environment_of_the_map():
     builds = hr.Builds.__new__(hr.Builds)
-    builds.reactor, builds.counter, builds.logs = True, 0, "/logs"
+    builds.reactor, builds.maven, builds.counter, builds.logs = True, True, 0, "/logs"
     builds.run = type("Run", (), {"MAVEN_PLUGIN_VERSION": "1"})
     builds.map_dirs = lambda: []
     calls = []
@@ -475,7 +475,7 @@ def case_an_optimistic_ask_that_answered_nothing_says_why():
     if hr.failure_line(log) != "Failed to execute goal x: boom":
         failures += fail(f"Maven's first error: {hr.failure_line(log)!r}")
     builds = hr.Builds.__new__(hr.Builds)
-    builds.reactor, builds.counter, builds.logs = False, 0, directory
+    builds.reactor, builds.maven, builds.counter, builds.logs = False, False, 0, directory
     builds.checkout, builds.project, builds.task = directory, {}, ":core:test"
     builds.map_dirs = lambda: []
     for code, text, wanted in ((1, GRADLE_REFUSAL, "explain-failed"), (0, "", "no-explanation")):
@@ -787,13 +787,13 @@ def case_a_declined_build_names_the_decline_kind_not_no_record():
     return failures
 
 
-def _verdict(text, status=hr.OK):
+def _verdict(text, status=hr.OK, measured=None):
     directory = tempfile.mkdtemp(prefix="history-preflight-")
     TMP.append(directory)
     log = os.path.join(directory, "preflight.log")
     with open(log, "w") as handle:
         handle.write(text)
-    return hr.preflight_verdict(log, status)
+    return hr.preflight_verdict(log, status, measured)
 
 
 def case_the_preflight_takes_out_only_a_project_the_plugin_declines_outright():
@@ -966,7 +966,8 @@ def case_red_commits_are_one_commit_shards_kept_apart_from_the_window():
 def case_many_missed_tests_of_one_class_cost_at_most_three_lone_runs_per_commit():
     failures = 0
     builds = hr.Builds.__new__(hr.Builds)
-    builds.reactor, builds.alone, builds.counter, builds.logs = False, {}, 0, "/logs"
+    builds.reactor, builds.maven, builds.alone, builds.counter, builds.logs = \
+        False, False, {}, 0, "/logs"
     builds.checkout, builds.project, builds.task = "/c", {}, ":test"
     builds.report_paths = lambda: []
     runs = []
@@ -985,6 +986,139 @@ def case_many_missed_tests_of_one_class_cost_at_most_three_lone_runs_per_commit(
             failures += fail("the next commit reused the last commit's lone runs")
     finally:
         hr.read_reports = saved
+    return failures
+
+POM = ("<project><parent><groupId>org.demo</groupId></parent>"
+       "<artifactId>{artifact}</artifactId></project>")
+
+
+def _module_builds(project):
+    """A real `Builds` of a Maven `project` over a temporary checkout whose measured module's POM
+    names `demo-util`, its Maven runs recorded instead of run."""
+    checkout = tempfile.mkdtemp(prefix="history-module-")
+    TMP.append(checkout)
+    module = project.get("module") or ""
+    os.makedirs(os.path.join(checkout, module), exist_ok=True)
+    with open(os.path.join(checkout, module, "pom.xml"), "w") as handle:
+        handle.write(POM.format(artifact="demo-util"))
+    builds = hr.Builds(project, checkout, os.path.join(checkout, "logs"))
+    calls = []
+    builds._maven = lambda arguments, log, select=False, timeout=None: \
+        calls.append(arguments) or (hr.OK, 1.0)
+    return builds, calls
+
+
+def case_a_module_scoped_maven_project_walks_its_measured_module():
+    """As the sweep runs it: the module and its upstream, only the measured execution's tests."""
+    failures = 0
+    builds, calls = _module_builds({"name": "camel", "build": "maven", "module": "core/camel-util"})
+    builds.record()
+    builds.select("base")
+    builds._run_alone("a.T", "core/camel-util", 0)
+    head = ["-pl", "core/camel-util", "-am", "test", "-DskipTests",
+            "-Dmaven.test.failure.ignore=true"]
+    wanted = [head, head + ["-Dyoriwake.select", "-Dyoriwake.base=base"],
+              ["-pl", "core/camel-util", "-am", "test", "-DskipTests", "-Dtest=a.T",
+               "-Dsurefire.failIfNoSpecifiedTests=false", "-Dyoriwake.enabled=false",
+               "-Dmaven.test.failure.ignore=true"]]
+    if calls != wanted:
+        failures += fail(f"the module walk's commands: {calls}")
+    reports = os.path.join(builds.checkout, "core/camel-util/target/surefire-reports")
+    os.makedirs(reports)
+    open(os.path.join(reports, "TEST-a.T.xml"), "w").close()
+    if builds.report_paths() != [os.path.join(reports, "TEST-a.T.xml")]:
+        failures += fail(f"the module walk's reports: {builds.report_paths()}")
+    if builds._module_of(os.path.join(reports, "TEST-a.T.xml")) != "core/camel-util":
+        failures += fail("a module walk's report is not the module's")
+    key = "org.demo:demo-util:maven-surefire-plugin:default-test"
+    found = hr.maven_build.map_dir_of(builds.checkout, key)
+    os.makedirs(found)
+    open(os.path.join(found, "coverage.tsv"), "w").close()
+    if builds.map_dirs() != [found]:
+        failures += fail(f"the module walk's map: {builds.map_dirs()}")
+    declines = {"*": "maven-version", "demo-util surefire:test (default-test)": "x",
+                "demo-core surefire:test (default-test)": "y"}
+    if hr.own_maven_declines(declines, builds._measured_name()) != \
+            {"*": "maven-version", "demo-util surefire:test (default-test)": "x"}:
+        failures += fail("an upstream module's decline was kept as the measured execution's")
+    root, calls = _module_builds({"name": "jsoup", "build": "maven", "module": "",
+                                  "test_plugin": "failsafe", "execution": "default"})
+    root.record()
+    if calls != [["verify", "-DskipTests", "-Dmaven.test.failure.ignore=true"]]:
+        failures += fail(f"the root module walk's command: {calls}")
+    reports = os.path.join(root.checkout, "target", "failsafe-reports")
+    os.makedirs(reports)
+    open(os.path.join(reports, "TEST-b.xml"), "w").close()
+    if root.report_paths() != [os.path.join(reports, "TEST-b.xml")]:
+        failures += fail(f"the root module's failsafe reports: {root.report_paths()}")
+    whole, calls = _module_builds({"name": "shenyu", "build": "maven", "module": "m",
+                                   "scope": "reactor"})
+    whole.record()
+    if calls != [["test", "-Dmaven.test.failure.ignore=true"]]:
+        failures += fail(f"a reactor's command changed: {calls}")
+    return failures
+
+
+def case_a_module_walk_preflight_counts_only_the_measured_execution():
+    failures = 0
+    measured = "demo-util surefire:test (default-test)"
+    log = ("[INFO] [yoriwake] attached to Maven 3.9.16\n"
+           "[DEBUG] [yoriwake] demo-parent surefire:test (default-test): scope Applied\n"
+           f"[WARNING] [yoriwake] {measured} declined, surefire-version: too old\n")
+    got = _verdict(log, measured=measured)
+    if (got["verdict"], got["kind"]) != (hr.DECLINED, "surefire-version") \
+            or measured not in got["detail"]:
+        failures += fail(f"an upstream module's scope line made the measured one attached: {got}")
+    if _verdict(log)["verdict"] != hr.ATTACHED:
+        failures += fail("a reactor's preflight no longer counts every execution")
+    return failures
+
+
+def case_a_project_the_preflight_cannot_walk_is_refused_and_the_rest_still_checked():
+    failures = 0
+    directory = tempfile.mkdtemp(prefix="history-refused-")
+    TMP.append(directory)
+    import run  # noqa: PLC0415
+    planned = [{"project": "camel", "shard": 1, "of": 1, "args": []},
+               {"project": "dubbo", "shard": 1, "of": 1, "args": []}]
+
+    class Fake:
+        def __init__(self, project, checkout, logs):
+            if project["name"] == "camel":
+                raise SystemExit("camel: cannot be walked")
+
+        def _module_scoped(self):
+            return False
+
+        def _maven(self, arguments, log, timeout=None):
+            return hr.OK, 1.0
+
+    saved = (hr.load_project, run.checkout_project, hr.start_of, hr.Builds, hr.stage_commit)
+    hr.load_project = lambda path: {"name": os.path.basename(path)[:-5], "build": "maven"}
+    run.checkout_project = lambda project: directory
+    hr.start_of = lambda checkout, args: "sha"
+    hr.Builds = Fake
+    hr.stage_commit = lambda project, checkout, sha: sha
+    out, shards = os.path.join(directory, "preflight.json"), os.path.join(directory, "shards.json")
+    try:
+        hr.main(["preflight", "--plan", json.dumps(planned), "--logs", directory, "--out", out,
+                 "--shards", shards])
+    finally:
+        hr.load_project, run.checkout_project, hr.start_of, hr.Builds, hr.stage_commit = saved
+    with open(out) as handle:
+        verdicts = json.load(handle)
+    if [(v["project"], v["verdict"]) for v in verdicts] != \
+            [("camel", hr.REFUSED), ("dubbo", hr.UNDECIDED)] \
+            or verdicts[0]["detail"] != "camel: cannot be walked":
+        failures += fail(f"the preflight's verdicts: {verdicts}")
+    with open(shards) as handle:
+        if [e["project"] for e in json.load(handle)] != ["dubbo"]:
+            failures += fail("the refused project's shards were kept")
+    merged = hr.merge(directory, planned, verdicts)
+    refused = [e for e in merged["not_measured"] if e["project"] == "camel"]
+    if [(e["cause"], e["status"], e["cause_detail"]) for e in refused] != \
+            [(hr.REFUSED, hr.NOT_MEASURED, "camel: cannot be walked")]:
+        failures += fail(f"the merge of a refused project: {merged['not_measured']}")
     return failures
 
 

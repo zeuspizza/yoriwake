@@ -9,7 +9,7 @@ name: history
 # selecting run against the map recorded at the parent and a recording full run at the commit,
 # which is that commit's ground truth and its child's map (bench/history_replay.py). Before the
 # shards, a preflight builds each Maven project once with the plugin and takes out one the plugin
-# declines outright, so it spends no runner. The merge job sums the shards into `history.json`,
+# declines outright or the harness refuses to walk, so it spends no runner. The merge job sums the shards into `history.json`,
 # names any shard that left no file and any arm that measured nothing, writes the run page and
 # attaches the file to a draft release for a maintainer to publish; a run with either ends red and
 # PARTIAL.
@@ -134,8 +134,9 @@ jobs:
           if-no-files-found: error
 
   # Each Maven project built once with the plugin, at the commit its walk starts from, before any
-  # shard (bench/history_replay.py preflight): one the plugin declines outright runs no shard, and
-  # the merge names it. A preflight that fails or cannot decide takes nothing out.
+  # shard (bench/history_replay.py preflight): one the plugin declines outright, or the harness
+  # refuses to walk, runs no shard, and the merge names it. A preflight job that fails, or a project
+  # it cannot decide, takes nothing out.
   preflight:
     needs: [plan, publish]
     runs-on: ubuntu-24.04
