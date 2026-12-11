@@ -70,7 +70,7 @@ class WizardTest {
     private static List<String> printedLines(String output) {
         List<String> lines = new ArrayList<>();
         boolean in = false;
-        for (String line : output.split("\n")) {
+        for (String line : output.split("\\R")) {
             if (line.equals("The lines to add:")) {
                 in = true;
             } else if (in && line.startsWith("  ")) {
