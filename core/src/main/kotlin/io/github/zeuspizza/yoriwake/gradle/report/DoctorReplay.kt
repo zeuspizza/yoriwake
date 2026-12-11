@@ -160,7 +160,7 @@ internal object DoctorReplay {
         }
         val rows = (settings["rows"] as? List<*>)?.map { Row(it as? Map<*, *> ?: throw IllegalArgumentException("a row is not an object")) }
             ?: throw IllegalArgumentException("the settings table has no rows")
-        val combined = (settings["combined"] as? List<*>)?.map { Row(combinedRow(it)) }.orEmpty()
+        val combined = (settings["combined"] as? List<*>)?.map { Row(it as? Map<*, *> ?: throw IllegalArgumentException("a combined row is not an object")) }.orEmpty()
         val default = rows.firstOrNull() ?: throw IllegalArgumentException("the settings table has no default row")
         val a = combined.firstOrNull { it.name == "A" }
         val b = combined.firstOrNull { it.name == "B" }
@@ -201,7 +201,8 @@ internal object DoctorReplay {
             )
         }
         val recommended = a.settings.map { optIn(it) ?: throw IllegalArgumentException("$it is not a setting of this plugin version") }
-        val rowB = if (b != null && b.absent == null) rowBQuestion(a, b) else null
+        // Row B is asked only when it, measured together, missed none of the failures at risk too.
+        val rowB = if (b != null && b.absent == null && b.missed == 0L && b.atRisk > 0) rowBQuestion(a, b) else null
         return Section(
             State.RECOMMENDED,
             listOf(
@@ -218,8 +219,6 @@ internal object DoctorReplay {
         )
     }
 
-    /** A combined row's figures, its name and settings beside them, as `replay.json` nests them. */
-    private fun combinedRow(json: Any?): Map<*, *> = json as? Map<*, *> ?: throw IllegalArgumentException("a combined row is not an object")
 
     /** Optimistic mode, never combined and never recommended outright: asked when it ran fewer tests than the default. */
     private fun optimisticQuestion(rows: List<Row>, default: Row): List<Question> {
@@ -295,6 +294,26 @@ internal object DoctorReplay {
         )
     }
 
+    /**
+     * A `--replay` asked for in this build that did not finish leaves no table of its own: one
+     * written before [started] is not the answer to it, so the doctor names the stop and recommends
+     * nothing from an older table.
+     */
+    fun unfinished(dir: File, started: Long, why: String): Section? {
+        val file = File(dir, "replay.json")
+        if (file.isFile && file.lastModified() >= started) return null
+        return Section(
+            State.NOT_CHECKED,
+            listOf(
+                Finding(
+                    Doctor.Token.REPLAY_NONE.token, Severity.INFO, "the replay asked for did not finish: $why; nothing is recommended",
+                    remedy = "$COMMAND --resume --yes, with the same --commits, continues a replay that stopped",
+                    source = Doctor.Source.REPLAY,
+                ),
+            ),
+        )
+    }
+
     /** Refuses a `--commits` outside 1-[MAX_COMMITS], before the replay starts; null when it is in range. */
     fun refuseCommits(commits: String?): String? {
         if (commits == null) return null
@@ -333,24 +352,14 @@ internal object DoctorReplay {
 
     /** Writes the section as the root `doctor.json`, which the wizard reads. */
     fun write(file: File, section: Section) {
-        fun finding(f: Finding) = buildString {
-            append("{\"token\": ").append(Json.string(f.token))
-            append(", \"severity\": ").append(Json.string(f.severity.token))
-            append(", \"source\": ").append(Json.string(f.source.token))
-            append(", \"sentence\": ").append(Json.string(f.sentence))
-            append(", \"remedy\": ").append(Json.string(f.remedy))
-            append(", \"details\": ").append(Json.strings(f.details))
-            append(", \"line\": ").append(Json.string(f.line))
-            append("}")
-        }
         fun array(items: List<String>) = if (items.isEmpty()) "[]" else items.joinToString(",\n      ", "[\n      ", "\n    ]")
         val text = buildString {
             append("{\n")
             append("  \"version\": ").append(Doctor.PAYLOAD_VERSION).append(",\n")
             append("  \"replay\": {\n")
             append("    \"state\": ").append(Json.string(section.state.token)).append(",\n")
-            append("    \"findings\": ").append(array(section.findings.map(::finding))).append(",\n")
-            append("    \"recommended\": ").append(array(section.recommended.map(::finding))).append(",\n")
+            append("    \"findings\": ").append(array(section.findings.map(::json))).append(",\n")
+            append("    \"recommended\": ").append(array(section.recommended.map(::json))).append(",\n")
             append("    \"questions\": ").append(
                 array(
                     section.questions.map { q ->

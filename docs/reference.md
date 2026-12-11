@@ -2071,7 +2071,8 @@ findings), `findings`, `recommended` and `optIns`. Each entry has `token`, `seve
 `--replay` runs, after the checks above, the [replay of every setting](#every-setting-on-your-history)
 over the last N first-parent commits (`--commits N`, 1 to 200, default 10; `--yes` and `--resume`
 as for `yoriwakeReplay`), with its estimate, its two-hour stop and its checkpoint, then reads its
-table. Without `--replay` the doctor reads the table a replay left in `build/yoriwake-replay`
+table; a replay that stops (its two-hour stop, a failed build) recommends nothing, and
+`--replay --resume --yes` with the same `--commits` continues it. Without `--replay` the doctor reads the table a replay left in `build/yoriwake-replay`
 (`-Pyoriwake.replay=<dir>` reads another), and runs no test. Its answer, printed once per build
 under "From a replay of this build's history":
 

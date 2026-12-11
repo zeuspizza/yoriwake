@@ -157,4 +157,45 @@ class WizardTest {
         assertEquals(List.of(A1, A2), printedLines(output));
         assertTrue(console.prompts.isEmpty());
     }
+
+    private static int exit(Wizard wizard, String... args) {
+        return wizard.run(args, new PrintStream(OutputStream.nullOutputStream()), new PrintStream(OutputStream.nullOutputStream()));
+    }
+
+    @Test
+    void aWrongInvocationOrAFileWithoutAReplayAnswerFails(@TempDir File dir) throws IOException {
+        File noReplay = new File(dir, "task-doctor.json");
+        Files.write(noReplay.toPath(), "{\"version\": 1, \"findings\": []}".getBytes(StandardCharsets.UTF_8));
+
+        assertEquals(2, exit(new Wizard(null)));
+        assertEquals(2, exit(new Wizard(null), "--interactive"));
+        assertEquals(1, exit(new Wizard(null), "--interactive", new File(dir, "missing.json").getPath()));
+        assertEquals(1, exit(new Wizard(null), "--interactive", noReplay.getPath()));
+    }
+
+    @Test
+    void anEndOfInputMidwayWritesNothing(@TempDir File dir) throws IOException {
+        String output = run(new Wizard(new Scripted("y")), doctorJson(dir, true));
+
+        assertTrue(output.contains("No answer; nothing written."), output);
+        assertEquals(List.of("doctor.json"), Arrays.asList(dir.list()));
+    }
+
+    @Test
+    void anAnswerOtherThanYesOrNoIsAskedAgain(@TempDir File dir) throws IOException {
+        Scripted console = new Scripted("maybe", "y", "n", "n");
+
+        String output = run(new Wizard(console), doctorJson(dir, true));
+
+        assertTrue(output.contains("Answer y or n."), output);
+        assertEquals(List.of(A1, A2, OPTIMISTIC), printedLines(output));
+    }
+
+    @Test
+    void anEmptyFileNameWritesNothing(@TempDir File dir) throws IOException {
+        String output = run(new Wizard(new Scripted("n", "n", "y", "  ")), doctorJson(dir, true));
+
+        assertTrue(output.contains("Nothing written."), output);
+        assertEquals(List.of("doctor.json"), Arrays.asList(dir.list()));
+    }
 }

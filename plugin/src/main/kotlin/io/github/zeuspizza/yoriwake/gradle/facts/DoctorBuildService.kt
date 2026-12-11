@@ -94,11 +94,14 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
         val root = parameters.rootDir.get().asFile
         val dir = parameters.replayDir.get().asFile
         val catalog = parameters.catalog.orNull
+        var stopped: String? = null
+        val started = System.currentTimeMillis()
+        if (!replay && commits != null) logger.lifecycle("[yoriwake] --commits is for --replay; no replay was started")
         if (replay) {
             val refusal = DoctorReplay.refuseCommits(commits)
             when {
                 refusal != null -> logger.lifecycle("[yoriwake] $refusal")
-                catalog == null -> logger.lifecycle("[yoriwake] the replay did not start: the build's projects could not be read")
+                catalog == null -> stopped = "the build's projects could not be read"
                 else -> {
                     val launch = ReplayTask.Launch(
                         cacheDir = parameters.cacheDir.get().asFile, rootDir = root, output = dir,
@@ -106,14 +109,12 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
                         initScripts = parameters.initScripts.getOrElse(emptyList()), catalog = catalog,
                     )
                     val exit = runCatching { ReplayTask.launch(launch) { logger.lifecycle(it) } }
-                    exit.exceptionOrNull()?.let { logger.lifecycle("[yoriwake] the replay did not start: ${it.message}") }
-                    exit.getOrNull()?.takeIf { it != 0 }?.let {
-                        logger.lifecycle("[yoriwake] the replay did not complete (exit $it); its reason is printed above")
-                    }
+                    stopped = exit.exceptionOrNull()?.let { "it did not start: ${it.message}" }
+                        ?: exit.getOrNull()?.takeIf { it != 0 }?.let { "it stopped with exit $it, for the reason printed above" }
                 }
             }
         }
-        val section = DoctorReplay.read(
+        val section = stopped?.let { DoctorReplay.unfinished(dir, started, it) } ?: DoctorReplay.read(
             dir, McpJar.bundledVersion(),
             inHistory = { git.run(listOf("merge-base", "--is-ancestor", it, "HEAD")) != null },
             catalog = catalog?.let(DoctorReplay::catalog),
@@ -124,7 +125,8 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
             .exceptionOrNull()?.let { logger.lifecycle("[yoriwake] could not write $file: $it") }
         val wizard = if (section.questions.isEmpty()) null else runCatching {
             McpJar.extractTo(parameters.cacheDir.get().asFile)?.let {
-                McpJar.command(it, listOf("doctor", "--interactive", file.absolutePath)).joinToString(" ")
+                McpJar.command(it, listOf("doctor", "--interactive", file.absolutePath))
+                    .joinToString(" ") { arg -> if (arg.any(Char::isWhitespace)) "\"$arg\"" else arg }
             }
         }.getOrNull()
         DoctorReplay.lines(section, wizard).forEach { logger.lifecycle("[yoriwake] $it") }
@@ -158,7 +160,7 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
                 } else {
                     File(project.rootDir, "build/yoriwake-replay")
                 }
-                spec.parameters.replayDir.set(explicitReplay?.let { project.rootProject.file(it) } ?: defaultReplay)
+                spec.parameters.replayDir.set(explicitReplay?.let { File(it).let { f -> if (f.isAbsolute) f else File(project.rootDir, it) } } ?: defaultReplay)
                 spec.parameters.defaultReplayDir.set(explicitReplay == null)
                 if (crossProject) {
                     spec.parameters.catalog.set(project.provider { runCatching { ReplayTask.catalogLines(project.rootProject) }.getOrNull() })

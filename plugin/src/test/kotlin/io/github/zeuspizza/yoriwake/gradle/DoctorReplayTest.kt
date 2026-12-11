@@ -202,6 +202,57 @@ class DoctorReplayTest {
     }
 
     @Test
+    fun `a row B that missed a failure is not asked`(@TempDir dir: File) {
+        val b = combined("B", listOf("narrowDependencies", "narrowLineOnlyChanges", "isolatedCapture"), row("x", 1, 3, testsRun = 20))
+        table(dir, listOf(row("default", 0, 3), row("narrowDependencies", 0, 3), row("narrowLineOnlyChanges", 0, 3)), listOf(rowA, b))
+
+        val section = read(dir)
+
+        assertEquals(DoctorReplay.State.RECOMMENDED, section.state)
+        assertTrue(section.questions.isEmpty(), section.questions.toString())
+    }
+
+    @Test
+    fun `a row A naming a setting this plugin version does not know recommends nothing`(@TempDir dir: File) {
+        table(dir, listOf(row("default", 0, 3)), listOf(combined("A", listOf("narrowSomethingNew"), row("x", 0, 3))))
+
+        val section = read(dir)
+
+        assertEquals(DoctorReplay.State.NOT_CHECKED, section.state)
+        assertTrue(section.recommended.isEmpty())
+        assertFalse("if you accept that" in section.text())
+    }
+
+    @Test
+    fun `without a set, optimistic mode is still only a question`(@TempDir dir: File) {
+        table(
+            dir,
+            listOf(row("default", 0, 3, testsRun = 90), row("optimistic", 1, 3, testsRun = 60)),
+            listOf(combined("A", emptyList(), null, "no selection-time setting missed none of the failures at risk")),
+        )
+
+        val section = read(dir)
+
+        assertEquals(DoctorReplay.State.NO_SET, section.state)
+        assertTrue(section.recommended.isEmpty())
+        assertEquals(Doctor.Token.REPLAY_OPTIMISTIC.token, section.questions.single().token)
+    }
+
+    @Test
+    fun `a replay asked for that did not finish recommends nothing from an older table`(@TempDir dir: File) {
+        table(dir, listOf(row("default", 0, 3), row("narrowDependencies", 0, 3)), listOf(combined("A", listOf("narrowDependencies"), row("x", 0, 3))))
+        File(dir, "replay.json").setLastModified(1_000)
+
+        val older = assertNotNull(DoctorReplay.unfinished(dir, started = 2_000, why = "it stopped with exit 3"))
+        val fresh = DoctorReplay.unfinished(dir, started = 500, why = "it stopped with exit 3")
+
+        assertTrue(older.recommended.isEmpty())
+        assertContains(older.findings.single().sentence, "did not finish: it stopped with exit 3")
+        assertContains(older.findings.single().remedy.orEmpty(), "--resume --yes")
+        assertNull(fresh, "a table the stopped replay wrote is read as usual")
+    }
+
+    @Test
     fun `without a table the doctor names what a replay would decide and what it costs`(@TempDir dir: File) {
         val onlyIsolated = DoctorReplay.catalog(
             listOf(
