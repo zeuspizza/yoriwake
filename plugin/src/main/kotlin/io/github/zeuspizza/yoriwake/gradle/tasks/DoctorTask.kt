@@ -18,6 +18,7 @@ import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.UntrackedTask
+import org.gradle.api.tasks.options.Option
 import org.gradle.api.tasks.testing.Test
 import java.io.File
 
@@ -149,8 +150,9 @@ internal abstract class DoctorTask : DefaultTask() {
             narrowPlainRunners: Boolean = false,
             narrowDependencies: Boolean = false,
             narrowLineOnlyChanges: Boolean = false,
+            crossProject: Boolean = true,
         ) {
-            val service = DoctorBuildService.register(project, mapRoot)
+            val service = DoctorBuildService.register(project, mapRoot, crossProject)
             val task = project.tasks.register(nameFor(testName), DoctorTask::class.java) { task ->
                 task.group = "verification"
                 task.description = "Reports whether yoriwake can help this test task and how to set it up, without running tests"
@@ -194,11 +196,49 @@ internal abstract class DoctorTask : DefaultTask() {
                 }
             }
             val aggregate = if (AGGREGATE in project.tasks.names) project.tasks.named(AGGREGATE)
-            else project.tasks.register(AGGREGATE) {
+            else project.tasks.register(AGGREGATE, DoctorAggregateTask::class.java) {
                 it.group = "verification"
-                it.description = "Reports whether yoriwake can help each test task of this project and how to set it up, without running tests"
+                it.description = "Reports whether yoriwake can help each test task of this project and how to set it up, " +
+                    "and what a replay of its history recommends; runs no tests without --replay"
+                it.usesService(service)
+                it.service.set(service)
             }
             aggregate.configure { it.dependsOn(task) }
         }
+    }
+}
+
+/**
+ * `yoriwakeDoctor`: every `yoriwakeDoctor<Task>` of the project, then the build's replay section,
+ * once per build. With `--replay` it first runs the replay of the last commits through the replay's
+ * own engine, as `yoriwakeReplay --per-setting` does.
+ */
+@UntrackedTask(because = "it reads the replay's table, which changes between runs")
+internal abstract class DoctorAggregateTask : DefaultTask() {
+
+    @get:Internal
+    @get:Option(option = "replay", description = "Also replays the last commits and recommends the settings measured there")
+    abstract val replay: Property<Boolean>
+
+    @get:Internal
+    @get:Option(option = "commits", description = "With --replay, how many of the last commits to replay (default 10, at most 200)")
+    abstract val commits: Property<String>
+
+    @get:Internal
+    @get:Option(option = "yes", description = "With --replay, goes on past the replay's first full run even when its estimate is over two hours")
+    abstract val yes: Property<Boolean>
+
+    @get:Internal
+    @get:Option(option = "resume", description = "With --replay, continues a replay that stopped, under the same conditions")
+    abstract val resume: Property<Boolean>
+
+    @get:Internal
+    abstract val service: Property<DoctorBuildService>
+
+    @TaskAction
+    fun doctor() {
+        service.get().replayOnce(
+            logger, replay.getOrElse(false), commits.orNull, yes.getOrElse(false), resume.getOrElse(false),
+        )
     }
 }

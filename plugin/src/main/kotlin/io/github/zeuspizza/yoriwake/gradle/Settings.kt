@@ -110,6 +110,7 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
         const val MEASURE_TOLL = SettingNames.MEASURE_TOLL
         const val INSTRUMENTED_SECONDS = SettingNames.INSTRUMENTED_SECONDS
         const val UNINSTRUMENTED_SECONDS = SettingNames.UNINSTRUMENTED_SECONDS
+        const val REPLAY = SettingNames.REPLAY
 
         const val LOADED = "yoriwake.internal.loaded"
         const val JACOCO_DEFAULT = "yoriwake.internal.jacocoDefault"

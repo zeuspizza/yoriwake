@@ -41,9 +41,10 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
         assertTrue(
             output.indexOf("recordSequentially narrows") < output.indexOf("if you accept that: yoriwake { recordSequentially"),
         )
-        // Nothing but doctor.json beside the map: no map was started.
-        val written = File(dir, ".gradle/yoriwake").walkTopDown().filter(File::isFile).map { it.name }.toList()
-        assertEquals(listOf("doctor.json"), written)
+        // Nothing but doctor.json beside the map and the build's own at the root: no map was started.
+        val root = File(dir, ".gradle/yoriwake")
+        val written = root.walkTopDown().filter(File::isFile).map { it.relativeTo(root).path.substringAfter('/', "") }.toList()
+        assertEquals(listOf("", "doctor.json"), written.sorted())
         val json = doctorJson(dir)
         assertContains(json, """"token": "in-jvm-parallelism", "severity": "blocks"""")
         assertContains(json, """"severity": "narrows"""")
@@ -96,10 +97,17 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
             }
             return out
         }
-        assertEquals(setOf("[yoriwake] Build", "[yoriwake] :a:slowTest", "[yoriwake] :a:test", "[yoriwake] :b:test"), sections(first).keys)
+        assertEquals(
+            setOf(
+                "[yoriwake] Build", "[yoriwake] :a:slowTest", "[yoriwake] :a:test", "[yoriwake] :b:test",
+                "[yoriwake] From a replay of this build's history",
+            ),
+            sections(first).keys,
+        )
         assertEquals(sections(first), sections(second))
         val doctors = File(dir, ".gradle/yoriwake").walkTopDown().filter { it.name == "doctor.json" }.count()
-        assertEquals(3, doctors)
+        // One per task, and the build's own.
+        assertEquals(4, doctors)
     }
 
     @Test
@@ -127,5 +135,66 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
 
         assertContains(output, ".github/workflows/ci.yml runs the build and no step caches .gradle/yoriwake")
         assertContains(output, "zeuspizza/yoriwake-action")
+    }
+
+    private fun head(dir: File) =
+        ProcessBuilder("git", "rev-parse", "HEAD").directory(dir).start().inputStream.bufferedReader().readText().trim()
+
+    private val pluginVersion = requireNotNull(System.getProperty("yoriwake.pluginVersion")) {
+        "yoriwake.pluginVersion is not set; run through the functionalTest task"
+    }
+
+    @Test
+    fun `a replay's measured settings print once in a two-project build, among the opt-ins, and its trade-off as a question`(@TempDir dir: File) {
+        build(
+            dir,
+            "settings.gradle.kts" to "include(\"a\", \"b\")",
+            "a/build.gradle.kts" to minimalBuild, "b/build.gradle.kts" to minimalBuild,
+            "a/" + oneClass.first to oneClass.second, "a/" + oneTest.first to oneTest.second,
+            "b/" + oneClass.first to oneClass.second, "b/" + oneTest.first to oneTest.second,
+        )
+        ignoreBuildOutputs(dir)
+        git(dir, "init")
+        git(dir, "add", ".")
+        git(dir, "-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-m", "base")
+        fun row(name: String, missed: Int, run: Int) =
+            """{"name":"$name","missed":$missed,"inducedAtRisk":3,"testsRunMedian":$run,"shareMedian":${run / 200.0},""" +
+                """"recordingCost":"no recording of its own"}"""
+        val a = row("A", 0, 40).dropLast(1) + ""","settings":["narrowDependencies","narrowLineOnlyChanges"]}"""
+        File(dir, "build/yoriwake-replay").mkdirs()
+        File(dir, "build/yoriwake-replay/replay.json").writeText(
+            """{"version":1,"key":{"chainLast":"${head(dir)}","commits":10,"pluginVersion":"$pluginVersion"},""" +
+                """"settings":{"rows":[${row("default", 0, 120)},${row("optimistic", 1, 80)}],"combined":[$a],"notJudged":[]}}""",
+        )
+
+        val output = runner(dir, "yoriwakeDoctor").build().output
+
+        assertEquals(1, Regex("""\[yoriwake] From a replay of this build's history$""", RegexOption.MULTILINE).findAll(output).count(), output)
+        assertContains(output, "measured on 10 commits up to")
+        assertContains(output, "missed 0 of 3 failures")
+        val section = output.substringAfter("From a replay of this build's history")
+        assertTrue(section.indexOf("narrowDependencies narrows") < section.indexOf("if you accept that: yoriwake { narrowDependencies = true }"))
+        assertContains(section, "would you accept 1 missed of 3 failures for 33.3% fewer tests?")
+        assertContains(section, "doctor --interactive")
+        val root = File(dir, ".gradle/yoriwake/doctor.json").readText()
+        assertContains(root, """"state": "recommended"""")
+        assertContains(root, "-Pyoriwake.mode=optimistic")
+    }
+
+    @Test
+    fun `without a replay the doctor says what one would decide, and a commit count over 200 is refused after the quick checks`(@TempDir dir: File) {
+        committed(dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest)
+
+        val plain = runner(dir, "yoriwakeDoctor").build()
+        val refused = runner(dir, "yoriwakeDoctor", "--replay", "--commits", "201").build()
+
+        assertNull(plain.task(":test"))
+        assertContains(plain.output, "no replay of this build's history was found")
+        assertContains(plain.output, "11 full runs plus re-runs")
+        assertContains(plain.output, "./gradlew yoriwakeDoctor --replay")
+        assertNull(refused.task(":test"))
+        assertContains(refused.output, "--commits takes 1 to 200, not 201; the replay did not start")
+        assertContains(refused.output, "[yoriwake] :test")
+        assertTrue(!File(dir, "build/yoriwake-replay").exists(), "a refused replay wrote its output")
     }
 }

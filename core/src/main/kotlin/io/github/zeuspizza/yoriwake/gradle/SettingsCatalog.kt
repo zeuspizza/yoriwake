@@ -136,6 +136,7 @@ internal object SettingsCatalog {
         Entry(SettingNames.MEASURE_TOLL, narrowing = false, Read.ALWAYS),
         Entry(SettingNames.INSTRUMENTED_SECONDS, narrowing = false, Read.ALWAYS),
         Entry(SettingNames.UNINSTRUMENTED_SECONDS, narrowing = false, Read.ALWAYS),
+        Entry(SettingNames.REPLAY, narrowing = false, Read.ALWAYS),
     )
 
     fun of(property: String): Entry? = ENTRIES.firstOrNull { it.property == property }

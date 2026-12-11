@@ -1,0 +1,377 @@
+package io.github.zeuspizza.yoriwake.gradle.report
+
+import io.github.zeuspizza.yoriwake.gradle.SettingNames
+import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
+import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
+import io.github.zeuspizza.yoriwake.gradle.report.Doctor.Finding
+import io.github.zeuspizza.yoriwake.gradle.report.Doctor.Severity
+import java.io.File
+import java.util.Locale
+import kotlin.math.roundToLong
+
+/**
+ * The doctor's answer from a replay of this build's own history: the settings `yoriwakeReplay
+ * --per-setting` measured together without a miss, read from its `replay.json`, never recomputed.
+ * A count of missed failures always stands beside the failures that could have been missed; a table
+ * that cannot back a recommendation (no failure at risk, a miss, another plugin version, a chain off
+ * HEAD's history) yields no line to add. What the table cannot decide is asked, with each answer's lines.
+ */
+internal object DoctorReplay {
+
+    const val DEFAULT_COMMITS = 10
+    const val MAX_COMMITS = 200
+
+    /** The command that runs the replay the doctor reads. */
+    const val COMMAND = "./gradlew yoriwakeDoctor --replay"
+
+    const val HEADING = "From a replay of this build's history"
+    const val QUESTIONS_HEADING = "Questions the replay cannot decide"
+
+    /** One trade-off the table leaves to the user, with the lines each answer adds to [Section.recommended]'s. */
+    data class Question(val token: String, val question: String, val yes: List<String>, val no: List<String>)
+
+    /**
+     * What the doctor says from the replay: [findings] what was found, [recommended] the measured
+     * set (each `narrows`, its cost before its line), [questions] what only the user can decide.
+     */
+    data class Section(
+        val state: State,
+        val findings: List<Finding>,
+        val recommended: List<Finding> = emptyList(),
+        val questions: List<Question> = emptyList(),
+    )
+
+    enum class State(val token: String) {
+        RECOMMENDED("recommended"),
+        NO_SET("no-set"),
+        CANNOT_TELL("cannot-tell"),
+        STALE("stale"),
+        NO_TABLE("no-table"),
+        NOT_CHECKED("not-checked"),
+    }
+
+    /** The `-P` flag a replayed setting is turned on with, by its name in the table (`isolatedCaptureBudget=2x`). */
+    private fun flag(name: String, entry: SettingsCatalog.Entry): String {
+        val value = name.substringAfter('=', "")
+        return when {
+            entry.property == SettingNames.MODE -> "-P${SettingNames.MODE}=optimistic"
+            value.isNotEmpty() -> "-P${entry.property}=$value"
+            else -> "-P${entry.property}"
+        }
+    }
+
+    private fun entry(name: String): SettingsCatalog.Entry? =
+        SettingsCatalog.ENTRIES.firstOrNull {
+            it.replay != null && it.replay != SettingsCatalog.Replay.LISTED && it.replayName == name.substringBefore('=')
+        }
+
+    /** The line to add for a replayed setting, in the form the catalog gives it. */
+    fun line(name: String): String? {
+        val entry = entry(name) ?: return null
+        return when {
+            entry.extension != null -> "yoriwake { ${entry.extension} = true }"
+            entry.property == SettingNames.MODE -> "${flag(name, entry)}  (beside -P${SettingNames.SELECT}, on the selecting job)"
+            entry.read == SettingsCatalog.Read.RECORDING -> "${flag(name, entry)}  (on the recording job)"
+            else -> "${flag(name, entry)}  (on the selecting job)"
+        }
+    }
+
+    private fun optIn(name: String): Finding? {
+        val entry = entry(name) ?: return null
+        return Finding(
+            Doctor.Token.OPT_IN.token, Severity.NARROWS, "$name narrows: ${entry.cost}",
+            source = Doctor.Source.REPLAY, line = line(name),
+        )
+    }
+
+    /** One row of the table, as `replay.json` holds it. */
+    private class Row(private val json: Map<*, *>) {
+        val name = json["name"] as? String ?: throw IllegalArgumentException("a row without a name")
+        val absent = json["absent"] as? String
+
+        // An absent combined row carries its reason only.
+        private fun count(field: String): Long = (json[field] as? Number)?.toLong()
+            ?: if (absent != null) 0 else throw IllegalArgumentException("$name has no $field")
+
+        val missed = count("missed")
+        val atRisk = count("inducedAtRisk")
+        val testsRun = (json["testsRunMedian"] as? Number)?.toDouble()
+        val share = (json["shareMedian"] as? Number)?.toDouble()
+        val recordingCost = json["recordingCost"] as? String
+        val settings = (json["settings"] as? List<*>)?.filterIsInstance<String>().orEmpty()
+
+        fun missedText() = "$missed of $atRisk"
+
+        fun runText() = if (testsRun == null) "no commit judged" else
+            "a median ${testsRun.roundToLong()} tests per commit" + (share?.let { " (${percent(it)} of the suite)" } ?: "")
+    }
+
+    /**
+     * Reads `replay.json` in [dir]. [pluginVersion] is the applied plugin's, [inHistory] answers
+     * whether a commit is HEAD or an ancestor of it, [catalog] the settings a replay would judge
+     * for this build (null when it could not be read), [defaultOutput] whether [dir] is the replay's
+     * default output, which `clean` deletes.
+     */
+    fun read(
+        dir: File,
+        pluginVersion: String,
+        inHistory: (String) -> Boolean,
+        catalog: List<SettingsCatalog.ReplaySetting>?,
+        defaultOutput: Boolean,
+    ): Section {
+        val file = File(dir, "replay.json")
+        if (!file.isFile) return withoutTable("no replay of this build's history was found in $dir", catalog, defaultOutput)
+        return runCatching { fromTable(file, pluginVersion, inHistory, catalog, defaultOutput) }.getOrElse {
+            Section(State.NOT_CHECKED, listOf(Doctor.notChecked("The replay in $dir", it.message ?: it.toString(), Doctor.Source.REPLAY)))
+        }
+    }
+
+    private fun fromTable(
+        file: File,
+        pluginVersion: String,
+        inHistory: (String) -> Boolean,
+        catalog: List<SettingsCatalog.ReplaySetting>?,
+        defaultOutput: Boolean,
+    ): Section {
+        val json = Json.parse(file.readText()) as? Map<*, *> ?: throw IllegalArgumentException("replay.json is not an object")
+        val key = json["key"] as? Map<*, *> ?: throw IllegalArgumentException("replay.json has no key")
+        val settings = json["settings"] as? Map<*, *>
+            ?: return withoutTable(
+                "the replay in ${file.parentFile} did not decide each setting (it ran without --per-setting)", catalog, defaultOutput,
+            )
+        val ranVersion = key["pluginVersion"] as? String
+        val last = key["chainLast"] as? String ?: throw IllegalArgumentException("replay.json names no last commit")
+        val commits = (key["commits"] as? Number)?.toLong() ?: throw IllegalArgumentException("replay.json names no commit count")
+        val stale = when {
+            ranVersion != pluginVersion -> "it ran plugin $ranVersion, and this build applies $pluginVersion"
+            !inHistory(last) -> "its last commit ${last.take(12)} is not in HEAD's history"
+            else -> null
+        }
+        if (stale != null) {
+            return Section(
+                State.STALE,
+                listOf(
+                    Finding(
+                        Doctor.Token.REPLAY_STALE.token, Severity.INFO, "the replay in ${file.parentFile} is stale: $stale",
+                        remedy = "replay again: $COMMAND", source = Doctor.Source.REPLAY,
+                    ),
+                ),
+            )
+        }
+        val rows = (settings["rows"] as? List<*>)?.map { Row(it as? Map<*, *> ?: throw IllegalArgumentException("a row is not an object")) }
+            ?: throw IllegalArgumentException("the settings table has no rows")
+        val combined = (settings["combined"] as? List<*>)?.map { Row(it as? Map<*, *> ?: throw IllegalArgumentException("a combined row is not an object")) }.orEmpty()
+        val default = rows.firstOrNull() ?: throw IllegalArgumentException("the settings table has no default row")
+        val a = combined.firstOrNull { it.name == "A" }
+        val b = combined.firstOrNull { it.name == "B" }
+        val heading = "measured on $commits commits up to ${last.take(12)}"
+        val m = default.atRisk
+        if (m == 0L || (a != null && a.absent == null && a.atRisk == 0L)) {
+            return Section(
+                State.CANNOT_TELL,
+                listOf(
+                    Finding(
+                        Doctor.Token.REPLAY_CANNOT_TELL.token, Severity.INFO,
+                        "$heading: no replayed commit broke a test, so the replay cannot tell whether a setting misses",
+                        remedy = "replay more commits: $COMMAND --commits <N>, up to $MAX_COMMITS", source = Doctor.Source.REPLAY,
+                    ),
+                ),
+            )
+        }
+        val questions = optimisticQuestion(rows, default)
+        if (a == null || a.absent != null || a.missed > 0) {
+            val why = when {
+                a == null -> "the table has no combined row"
+                a.absent != null -> a.absent
+                else -> "the selection-time settings together missed ${a.missedText()} failures the commits caused"
+            }
+            val clean = rows.drop(1).filter {
+                it.missed == 0L && it.atRisk > 0 && it.name != SettingsCatalog.OPTIMISTIC && entry(it.name) != null
+            }
+            return Section(
+                State.NO_SET,
+                listOf(
+                    Finding(
+                        Doctor.Token.REPLAY_NO_SET.token, Severity.INFO, "$heading: no set of settings is recommended: $why",
+                        details = clean.map { "${it.name} alone missed ${it.missedText()}, ran ${it.runText()}" },
+                        source = Doctor.Source.REPLAY,
+                    ),
+                ),
+                questions = questions,
+            )
+        }
+        val recommended = a.settings.map { optIn(it) ?: throw IllegalArgumentException("$it is not a setting of this plugin version") }
+        // Row B is asked only when it, measured together, missed none of the failures at risk too.
+        val rowB = if (b != null && b.absent == null && b.missed == 0L && b.atRisk > 0) rowBQuestion(a, b) else null
+        return Section(
+            State.RECOMMENDED,
+            listOf(
+                Finding(
+                    Doctor.Token.REPLAY_MEASURED.token, Severity.NARROWS,
+                    "$heading: ${a.settings.joinToString(" + ")} together missed ${a.missedText()} failures the commits caused " +
+                        "and ran ${a.runText()}, against the default's ${default.runText()}",
+                    details = listOfNotNull(settings["statement"] as? String),
+                    source = Doctor.Source.REPLAY,
+                ),
+            ),
+            recommended = recommended,
+            questions = questions + listOfNotNull(rowB),
+        )
+    }
+
+
+    /** Optimistic mode, never combined and never recommended outright: asked when it ran fewer tests than the default. */
+    private fun optimisticQuestion(rows: List<Row>, default: Row): List<Question> {
+        val optimistic = rows.firstOrNull { it.name == SettingsCatalog.OPTIMISTIC } ?: return emptyList()
+        val ran = optimistic.testsRun ?: return emptyList()
+        val byDefault = default.testsRun ?: return emptyList()
+        if (optimistic.atRisk == 0L || byDefault <= 0 || ran >= byDefault) return emptyList()
+        val fewer = percent(1 - ran / byDefault)
+        val entry = entry(SettingsCatalog.OPTIMISTIC) ?: return emptyList()
+        return listOf(
+            Question(
+                Doctor.Token.REPLAY_OPTIMISTIC.token,
+                "would you accept ${optimistic.missed} missed of ${optimistic.atRisk} failures for $fewer fewer tests? " +
+                    "Optimistic mode ${entry.cost}",
+                yes = listOfNotNull(line(SettingsCatalog.OPTIMISTIC)),
+                no = emptyList(),
+            ),
+        )
+    }
+
+    /** Row B: row A's settings with a recording-time one, whose cost is a longer recording. */
+    private fun rowBQuestion(a: Row, b: Row): Question? {
+        val added = b.settings.filter { it !in a.settings }
+        val lines = added.map { line(it) ?: return null }
+        val fewer = if (a.testsRun != null && b.testsRun != null) (a.testsRun - b.testsRun).roundToLong() else null
+        val costs = added.joinToString("; ") { "$it narrows: ${entry(it)?.cost}" }
+        return Question(
+            Doctor.Token.REPLAY_RECORDING.token,
+            "row B adds ${added.joinToString(" + ")}: ${fewer?.let { "a median $it fewer tests per commit" } ?: "its tests run were not judged"}, " +
+                "recording at ${b.recordingCost ?: "an unmeasured cost"}; its map was recorded once, so its misses are a lower bound. " +
+                "$costs. Does your recording job afford it?",
+            yes = lines,
+            no = emptyList(),
+        )
+    }
+
+    /** Without a table: which settings a replay would decide for this build, what it costs, and the command. */
+    private fun withoutTable(found: String, catalog: List<SettingsCatalog.ReplaySetting>?, defaultOutput: Boolean): Section {
+        if (catalog == null) {
+            return Section(
+                State.NO_TABLE,
+                listOf(
+                    Finding(Doctor.Token.REPLAY_NONE.token, Severity.INFO, found, remedy = COMMAND, source = Doctor.Source.REPLAY),
+                    Doctor.notChecked("Which settings a replay would decide", "the build's projects could not be read", Doctor.Source.REPLAY),
+                ),
+            )
+        }
+        val judged = catalog.filter { it.judged }
+        val recordings = judged.count { it.replay == SettingsCatalog.Replay.RECORDING }
+        val cost = "the last $DEFAULT_COMMITS commits: ${DEFAULT_COMMITS + 1} full runs plus re-runs, and " +
+            "$recordings recording${if (recordings == 1) "" else "s"}; it prints its own estimate after the first full run"
+        return Section(
+            State.NO_TABLE,
+            listOf(
+                Finding(
+                    Doctor.Token.REPLAY_NONE.token, Severity.INFO,
+                    "$found; a replay would decide ${judged.joinToString(", ") { it.name }.ifEmpty { "no setting" }} for this build",
+                    remedy = "$COMMAND  ($cost)",
+                    details = catalog.filter { !it.judged }.map { "${it.name}: ${it.reason}" } +
+                        listOfNotNull(if (defaultOutput) "the replay writes to build/yoriwake-replay, which clean deletes" else null),
+                    source = Doctor.Source.REPLAY,
+                ),
+            ),
+        )
+    }
+
+    /** The catalog lines `yoriwakeReplay` passes on, back as settings. */
+    fun catalog(lines: List<String>): List<SettingsCatalog.ReplaySetting> = lines.mapNotNull { line ->
+        val fields = line.split('\t')
+        if (fields.size < 4) return@mapNotNull null
+        SettingsCatalog.ReplaySetting(
+            fields[0], SettingsCatalog.Replay.valueOf(fields[1].uppercase(Locale.ROOT)), fields[2] == "true", fields[3].ifEmpty { null },
+        )
+    }
+
+    /**
+     * A `--replay` asked for in this build that did not finish leaves no table of its own: one
+     * written before [started] is not the answer to it, so the doctor names the stop and recommends
+     * nothing from an older table.
+     */
+    fun unfinished(dir: File, started: Long, why: String): Section? {
+        val file = File(dir, "replay.json")
+        if (file.isFile && file.lastModified() >= started) return null
+        return Section(
+            State.NOT_CHECKED,
+            listOf(
+                Finding(
+                    Doctor.Token.REPLAY_NONE.token, Severity.INFO, "the replay asked for did not finish: $why; nothing is recommended",
+                    remedy = "$COMMAND --resume --yes, with the same --commits, continues a replay that stopped",
+                    source = Doctor.Source.REPLAY,
+                ),
+            ),
+        )
+    }
+
+    /** Refuses a `--commits` outside 1-[MAX_COMMITS], before the replay starts; null when it is in range. */
+    fun refuseCommits(commits: String?): String? {
+        if (commits == null) return null
+        val n = commits.toIntOrNull()
+        return if (n == null || n < 1 || n > MAX_COMMITS) {
+            "--commits takes 1 to $MAX_COMMITS, not $commits; the replay did not start ($MAX_COMMITS is the doctor's limit; " +
+                "yoriwakeReplay --all replays the whole history)"
+        } else null
+    }
+
+    fun lines(section: Section, wizard: String?): List<String> = buildList {
+        add(HEADING)
+        section.findings.forEach { f ->
+            add("  ${f.sentence}")
+            f.details.forEach { add("    $it") }
+            f.remedy?.let { add("    -> $it") }
+        }
+        if (section.recommended.isNotEmpty()) {
+            add("  $OPT_INS_HEADING")
+            add("    $OPT_INS_LEAD")
+            section.recommended.forEach { o ->
+                add("    ${o.sentence}")
+                o.line?.let { add("      if you accept that: $it") }
+            }
+        }
+        if (section.questions.isNotEmpty()) {
+            add("  $QUESTIONS_HEADING")
+            section.questions.forEach { q ->
+                add("    ${q.question}")
+                add("      yes: ${q.yes.joinToString("; ").ifEmpty { "nothing to add" }}")
+                add("      no: ${q.no.joinToString("; ").ifEmpty { "nothing to add" }}")
+            }
+            wizard?.let { add("  To answer them one at a time: $it") }
+        }
+    }
+
+    /** Writes the section as the root `doctor.json`, which the wizard reads. */
+    fun write(file: File, section: Section) {
+        fun array(items: List<String>) = if (items.isEmpty()) "[]" else items.joinToString(",\n      ", "[\n      ", "\n    ]")
+        val text = buildString {
+            append("{\n")
+            append("  \"version\": ").append(Doctor.PAYLOAD_VERSION).append(",\n")
+            append("  \"replay\": {\n")
+            append("    \"state\": ").append(Json.string(section.state.token)).append(",\n")
+            append("    \"findings\": ").append(array(section.findings.map(::json))).append(",\n")
+            append("    \"recommended\": ").append(array(section.recommended.map(::json))).append(",\n")
+            append("    \"questions\": ").append(
+                array(
+                    section.questions.map { q ->
+                        "{\"token\": ${Json.string(q.token)}, \"question\": ${Json.string(q.question)}, " +
+                            "\"yes\": ${Json.strings(q.yes)}, \"no\": ${Json.strings(q.no)}}"
+                    },
+                ),
+            ).append("\n")
+            append("  }\n")
+            append("}\n")
+        }
+        file.parentFile.mkdirs()
+        writeAtomically(file, text)
+    }
+}

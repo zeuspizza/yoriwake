@@ -73,6 +73,7 @@ class PublishedTokensTest {
         add("doctor-finding", Doctor.Token.entries.map { it.token })
         add("doctor-severity", Doctor.Severity.entries.map { it.token })
         add("doctor-source", Doctor.Source.entries.map { it.token })
+        add("doctor-replay-state", io.github.zeuspizza.yoriwake.gradle.report.DoctorReplay.State.entries.map { it.token })
         add("trial-state", io.github.zeuspizza.yoriwake.gradle.report.TrialReport.State.entries.map { it.token })
         add("trial-reason", io.github.zeuspizza.yoriwake.gradle.report.TrialReport.Reason.entries.map { it.token })
         add("line-only-kept", io.github.zeuspizza.yoriwake.gradle.change.LineOnlyKept.entries.map { it.token })

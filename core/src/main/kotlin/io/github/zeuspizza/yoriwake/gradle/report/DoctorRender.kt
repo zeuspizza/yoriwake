@@ -59,7 +59,8 @@ internal fun Doctor.lines(report: Doctor.Report): List<String> = buildList {
     }
 }
 
-private fun json(f: Finding) = buildString {
+/** One finding as a `doctor.json` object. */
+internal fun json(f: Finding) = buildString {
     append("{\"token\": ").append(Json.string(f.token))
     append(", \"severity\": ").append(Json.string(f.severity.token))
     append(", \"source\": ").append(Json.string(f.source.token))
