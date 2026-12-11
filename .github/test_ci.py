@@ -5559,14 +5559,15 @@ def case_each_project_s_slices_follow_its_own_record_and_the_merge_follows_them_
 def _release_stub(root):
     """Python source for a `gh` stub's release calls in sweep.yml's merge step: `release create`
     adds a draft to `root/releases.json` and prints its URL, the listing runs its --jq through the
-    real jq over that file, and an asset POSTed to an upload URL is recorded in `root/uploads`."""
+    real jq over that file, an asset POSTed to an upload URL is recorded in `root/uploads` (or
+    refused, with `STUB_UPLOAD_FAILS` set), and a DELETE removes the release of that id."""
     return (f"import json, subprocess, sys\nargs = sys.argv[1:]\n"
             f"releases = {root!r} + '/releases.json'\n"
             f"if args[:2] == ['release', 'create']:\n"
             f"    listed = json.load(open(releases))\n"
             f"    new = 900 + len(listed)\n"
             f"    url = f'https://github.com/o/r/releases/tag/untagged-{{new}}'\n"
-            f"    listed.append({{'tag_name': args[2], 'draft': True, 'created_at': '2026-11-01T00:00:00Z',\n"
+            f"    listed.append({{'id': new, 'tag_name': args[2], 'draft': True, 'created_at': '2026-11-01T00:00:00Z',\n"
             f"                   'html_url': url, 'assets': [],\n"
             f"                   'upload_url': f'https://uploads.github.com/repos/o/r/releases/{{new}}/assets{{{{?name,label}}}}'}})\n"
             f"    json.dump(listed, open(releases, 'w'))\n"
@@ -5574,11 +5575,16 @@ def _release_stub(root):
             f"elif '--paginate' in args:\n"
             f"    subprocess.run(['jq', '-r', args[args.index('--jq') + 1], releases], check=True)\n"
             f"elif args[:3] == ['api', '-X', 'POST']:\n"
-            f"    open({root!r} + '/uploads', 'a').write(args[3] + ' ' + args[args.index('--input') + 1] + '\\n')\n")
+            f"    import os\n"
+            f"    if os.environ.get('STUB_UPLOAD_FAILS'): sys.exit(1)\n"
+            f"    open({root!r} + '/uploads', 'a').write(args[3] + ' ' + args[args.index('--input') + 1] + '\\n')\n"
+            f"elif args[:3] == ['api', '-X', 'DELETE']:\n"
+            f"    gone = int(args[3].rsplit('/', 1)[1])\n"
+            f"    json.dump([r for r in json.load(open(releases)) if r.get('id') != gone], open(releases, 'w'))\n")
 
 
 def _sweep_merge(root, plan, arm="full", split_bytes=None, isolated="off", not_measured=(),
-                 releases=()):
+                 releases=(), upload_fails=False):
     """sweep.yml's merge step over `root/downloaded`, `merge.py` stubbed to record its arguments,
     to refuse a reduced arm short of a member, as the real one does, and to report `not_measured`;
     `split_bytes` replaces the evidence parts' size, and `releases` is what the releases API lists
@@ -5607,7 +5613,7 @@ def _sweep_merge(root, plan, arm="full", split_bytes=None, isolated="off", not_m
                      "open('merged/sweep.json', 'w'))\n")
     env = {**os.environ, "PATH": bin_dir + os.pathsep + os.environ.get("PATH", ""),
            "PLAN": json.dumps([{"project": n} for n in plan]), "ARM": arm, "RUN": "7",
-           "ISOLATED": isolated, "REPO": "o/r"}
+           "ISOLATED": isolated, "REPO": "o/r", **({"STUB_UPLOAD_FAILS": "1"} if upload_fails else {})}
     return subprocess.run(["bash", "-c", merge], cwd=root, env=env, capture_output=True, text=True)
 
 
@@ -5752,7 +5758,7 @@ def case_a_re_run_merge_uploads_its_tarball_to_the_draft_it_created():
     """Each merge attempt of a run creates its own draft under one tag, so a re-run's tarball goes
     to the draft that attempt created: by the tag it went to the earlier attempt's, which already
     held one, and the upload failed (0.7.0's sweep)."""
-    earlier = {"tag_name": "sweep-7", "draft": True, "created_at": "2026-10-01T00:00:00Z",
+    earlier = {"id": 1, "tag_name": "sweep-7", "draft": True, "created_at": "2026-10-01T00:00:00Z",
                "html_url": "https://github.com/o/r/releases/tag/untagged-1",
                "upload_url": "https://uploads.github.com/repos/o/r/releases/1/assets{?name,label}",
                "assets": [{"name": "sweep-7.tar.gz", "id": 11}]}
@@ -5775,6 +5781,35 @@ def case_a_re_run_merge_uploads_its_tarball_to_the_draft_it_created():
                 or os.path.exists(os.path.join(root, "uploads")):
             return fail(f"a draft listed twice: exit {done.returncode}, {done.stdout[-300:]!r}")
     return 0
+
+
+def case_a_re_run_merge_leaves_one_draft_for_its_tag_once_its_tarball_is_up():
+    """Every reader that names a sweep's release by its tag (a download, the maintainer publishing
+    it) must find the draft holding every part and the tarball: once this attempt's tarball is up,
+    the earlier attempts' drafts of the run go, a partial one too, never a published release nor
+    another run's. An attempt whose upload fails deletes nothing, so the last good draft stays."""
+    problems = 0
+    def release(number, tag, draft=True, assets=("sweep-7.tar.gz",)):
+        return {"id": number, "tag_name": tag, "draft": draft, "created_at": "2026-10-01T00:00:00Z",
+                "html_url": f"https://github.com/o/r/releases/tag/untagged-{number}",
+                "upload_url": f"https://uploads.github.com/repos/o/r/releases/{number}/assets{{?name,label}}",
+                "assets": [{"name": name, "id": number * 10} for name in assets]}
+    earlier = [release(1, "sweep-7"), release(2, "sweep-7", assets=()), release(3, "sweep-7", draft=False),
+               release(4, "sweep-8")]
+    for fails in (False, True):
+        with tempfile.TemporaryDirectory() as root:
+            _recorded(root, "okio", 1, (1,))
+            done = _sweep_merge(root, ("okio",), releases=earlier, upload_fails=fails)
+            left = sorted(r["id"] for r in json.load(open(os.path.join(root, "releases.json"))))
+            calls = open(os.path.join(root, "gh-calls")).read().splitlines()
+        deletes = [i for i, call in enumerate(calls) if call.startswith("api -X DELETE")]
+        upload = next((i for i, call in enumerate(calls) if call.startswith("api -X POST")), None)
+        if fails:
+            if done.returncode == 0 or deletes or left != [1, 2, 3, 4, 904]:
+                problems += fail(f"a failed upload: exit {done.returncode}, deleted at {deletes}, left {left}")
+        elif done.returncode or left != [3, 4, 904] or not deletes or min(deletes) < upload:
+            problems += fail(f"a re-run: exit {done.returncode}, left {left}, calls {calls}")
+    return problems
 
 
 def case_the_merge_runs_the_optimistic_replay_over_the_shared_recordings_whatever_it_finds():
@@ -7285,6 +7320,7 @@ CASES = (
     case_each_release_asset_of_a_sweep_stays_under_github_s_limit,
     case_a_re_run_merge_uploads_its_tarball_to_the_draft_it_created,
     case_the_merge_runs_the_optimistic_replay_over_the_shared_recordings_whatever_it_finds,
+    case_a_re_run_merge_leaves_one_draft_for_its_tag_once_its_tarball_is_up,
     case_the_replay_reads_a_sweep_s_evidence_from_its_tarball_or_its_parts,
     case_a_missing_or_short_evidence_part_fails_its_reader_before_it_extracts,
     case_the_machine_sampler_logs_memory_disk_and_the_largest_processes,

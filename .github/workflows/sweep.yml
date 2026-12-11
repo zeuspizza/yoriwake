@@ -835,13 +835,24 @@ jobs:
           echo "progress: merge: uploading ${#parts[@]} evidence parts, $(du -ch "${parts[@]}" | tail -n 1 | cut -f 1)"
           CREATED=$(gh release create "sweep-$RUN" --draft --title "$title" \
             --notes "$notes" "sweep-$RUN"-evidence.tar.part-*)
-          export CREATED
-          upload=$(gh api --paginate "repos/$REPO/releases" \
-            --jq '.[] | select(.html_url == env.CREATED) | .upload_url')
+          export CREATED TAG="sweep-$RUN"
+          # This attempt's draft and every earlier attempt's draft of the run, in one listing.
+          gh api --paginate "repos/$REPO/releases" --jq '.[]
+            | select(.html_url == env.CREATED or (.draft and .tag_name == env.TAG))
+            | [if .html_url == env.CREATED then "this" else "earlier" end, .id, .upload_url]
+            | @tsv' > drafts-of-run.tsv
+          upload=$(awk -F '\t' '$1 == "this" { print $3 }' drafts-of-run.tsv)
           [ -n "$upload" ] && [[ $upload != *$'\n'* ]] \
             || { echo "::error::the draft created as '$CREATED' is not listed once"; exit 1; }
           gh api -X POST "${upload%%\{*}?name=sweep-$RUN.tar.gz" -H 'Content-Type: application/gzip' \
             --input "sweep-$RUN.tar.gz" > /dev/null
+          # Now this draft holds every part and the tarball, the earlier attempts' go, so the tag
+          # names this one alone to whoever downloads or publishes it. Not before: an attempt that
+          # fails must leave the last good draft. Drafts only, never a published release.
+          awk -F '\t' '$1 == "earlier" { print $2 }' drafts-of-run.tsv | while read -r stale; do
+            gh api -X DELETE "repos/$REPO/releases/$stale" > /dev/null \
+              || echo "::warning::an earlier attempt's draft $stale of $TAG could not be deleted"
+          done
           if [ "${#declared[@]}" -gt 0 ]; then
             echo "::error::missing from this sweep: $(printf '%s; ' "${declared[@]}")"
           fi
