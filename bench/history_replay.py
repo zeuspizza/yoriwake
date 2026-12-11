@@ -270,7 +270,9 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
     `rerun_alone(test, module)` says whether a test passed in any of its lone re-runs.
     `isolated`, when given, is `{"record", "select"}` for the isolated map beside the shared one;
     its `select(base)` runs against that map and its `record()` re-records it at the commit.
-    Once `budget_seconds` have passed, the pairs left are excluded `budget`.
+    A commit starts only when the time spent so far plus the longest commit this walk has taken
+    (before the first, the initial recording) fits `budget_seconds`; the pairs left are excluded
+    `budget`, so a commit the job's timeout would kill is never started.
     `progress(initial, rows)`, when given, is called after the initial recording and each row.
     `changed(pair)`, when given, returns the paths the commit changed (None: unknown), read before
     the commit is staged.
@@ -293,9 +295,10 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
             iso_ready = isolated["record"]().status == OK
     if progress is not None:
         progress(initial, rows)
+    longest = initial.get("seconds") or 0
     for pair in pairs:
         row = {"sha": pair["sha"], "parent": pair["parent"]}
-        if clock() - started >= budget_seconds:
+        if clock() - started + longest >= budget_seconds:
             rows.append({**row, "outcome": EXCLUDED, "reason": "budget"})
             continue
         began = clock()
@@ -344,6 +347,7 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
                 iso_ready = row["isolated"].get("recorded", False)
             base, truth, reason = _after(full, staged)
         row["seconds"] = round(clock() - began, 1)
+        longest = max(longest, row["seconds"])
         rows.append(row)
         if progress is not None:
             progress(initial, rows)

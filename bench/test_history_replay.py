@@ -231,12 +231,38 @@ def case_the_budget_ends_the_shard_and_counts_the_rest():
     failures = 0
     clock = Clock()
     stubs = Stubs(clock=clock)
-    _, rows = walk(stubs, pairs("c1", "c2", "c3", "c4"), budget=25, clock=clock)
+    _, rows = walk(stubs, pairs("c1", "c2", "c3", "c4"), budget=35, clock=clock)
     if [row.get("reason") for row in rows] != [None, None, "budget", "budget"]:
         failures += fail(f"the budget did not end the shard: {rows}")
     if hr.sums(rows)["excluded"] != {"budget": 2} or not hr.sums(rows)["sums"]:
         failures += fail(f"the budget's pairs were not counted: {hr.sums(rows)}")
     return failures
+
+
+def case_a_commit_that_would_outrun_the_budget_is_not_started():
+    """Commits of 62 minutes after a 42-minute initial recording, a 296-minute budget: the fifth
+    would start at 290 minutes and end past the budget, so it is counted `budget` instead."""
+    clock = Clock()
+
+    class Timed(Stubs):
+        def record(self):
+            arm = super().record()
+            # The initial recording takes 42 minutes; each commit's two runs 62 together.
+            minutes = 42 if self.at == "p0" else 31
+            clock.now += minutes * 60
+            return hr.Arm(arm.status, arm.report, minutes * 60.0)
+
+        def select(self, base):
+            clock.now += 31 * 60
+            return super().select(base)
+
+    names = [f"c{i}" for i in range(1, 7)]
+    _, rows = walk(Timed(), pairs(*names), budget=296 * 60, clock=clock)
+    started = [row for row in rows if row.get("reason") != "budget"]
+    if len(started) != 4 or len(rows) != 6:
+        return fail(f"{len(started)} commits started of a 296-minute budget, wanted 4: "
+                    f"{[(r['sha'], r.get('reason'), r.get('seconds')) for r in rows]}")
+    return 0
 
 
 def case_executions_count_each_invocation_and_a_forced_run_counts_the_suite():
