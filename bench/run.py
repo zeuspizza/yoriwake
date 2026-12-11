@@ -3695,6 +3695,20 @@ def distinct_targets(targets):
     return unique, len(targets) - len(unique)
 
 
+def mutation_skips(project, targets):
+    """`({label: reason}, stale)` from the project file's `mutation_skipped`, a table of mutation
+    labels (`<file>::<kind>::<member>`, as a row's `target` spells it) the draw passes over, and the
+    entries whose file and kind no target of `targets` has: a stale entry must not hide silently.
+
+    A mutation the project cannot answer within a run (its suite hangs on it) would leave its slice
+    unmeasured on every sweep; skipped by name, the draw takes the next candidate in its place.
+    """
+    skips = project.get("mutation_skipped") or {}
+    present = {(path, kind) for path, kind, _ in targets}
+    stale = sorted(label for label in skips if tuple(label.split("::")[:2]) not in present)
+    return skips, stale
+
+
 def replay_commits(checkout, project, count):
     """Real commits to replay, oldest first, newest last.
 
@@ -6197,6 +6211,7 @@ def main():
     reach = covered = None
     revert_by_sha, stratum_of = {}, {}
     dependency_by_sha = {}
+    skips = {}
     if forcing:
         # THE GENERATOR FAMILIES' TARGETS AND THE VERSION-ONLY COMMITS, families taken in turn. No
         # reach or coverage order: the change's paths decide the outcome, not which class it is.
@@ -6285,6 +6300,11 @@ def main():
             print(f"  {repeated_targets} target(s) were drawn twice through overlapping source roots "
                   f"and are measured once", flush=True)
         targets_available = len(all_targets)
+        skips, stale = mutation_skips(project, all_targets)
+        if stale:
+            print(f"REFUSING: mutation_skipped names no target of this project: {', '.join(stale)}",
+                  flush=True)
+            return 1
         # Filtered before the limit is applied: applied first, a resumed sweep spends its whole
         # budget re-skipping rows it already has and measures nothing new.
         pending = pending_targets(all_targets, findings)
@@ -6547,6 +6567,10 @@ def main():
                 # so loudly. Now the loop simply walks on, so a wave of declines is silent unless
                 # somebody counts it.
                 declined += 1
+                continue
+            # Takes no slot: the next candidate is drawn in its place, the others keep theirs.
+            if label in skips:
+                print(f"--- {label}: skipped by the project file ({skips[label]})", flush=True)
                 continue
             if keyed_in(done, label, kind, index):
                 continue

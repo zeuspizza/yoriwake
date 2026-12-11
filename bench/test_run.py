@@ -22,6 +22,7 @@ import shutil
 import tempfile
 import subprocess
 import time
+import tomllib
 import sys
 from collections import Counter
 
@@ -5997,6 +5998,29 @@ def case_narrow_dependencies_is_a_shared_arm_unsharded_forcing_run_on_gradle():
     return failures
 
 
+def case_a_skipped_mutation_is_read_by_label_and_a_stale_entry_is_named():
+    """The project file's `mutation_skipped` names mutations the draw passes over; an entry whose
+    file and kind no target of the population has is named, so a moved file cannot hide it."""
+    failures = 0
+    label = "src/A.java::constant::NAME"
+    targets = [("src/A.java", "constant", 0), ("src/B.java", "body", 2)]
+    skips, stale = run.mutation_skips({"mutation_skipped": {label: "hangs"}}, targets)
+    if skips != {label: "hangs"} or stale:
+        failures += fail(f"a present entry: {skips}, stale {stale}")
+    _, stale = run.mutation_skips({"mutation_skipped": {label: "hangs",
+                                                        "src/B.java::constant::X": "gone"}}, targets)
+    if stale != ["src/B.java::constant::X"]:
+        failures += fail(f"a file with no target of that kind is not named stale: {stale}")
+    if run.mutation_skips({}, targets) != ({}, []):
+        failures += fail("a project with no entry skips something")
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "projects", "iceberg.toml"),
+              "rb") as handle:
+        iceberg = tomllib.load(handle)
+    if not iceberg.get("mutation_skipped"):
+        failures += fail("iceberg's hanging mutation is no longer skipped")
+    return failures
+
+
 def case_narrow_dependencies_draws_the_dependency_family_alone_up_to_its_cap():
     """With the option only dependency reverts are drawn, up to their own cap counting rows
     recorded for shards; without it every family draws one row, whatever the project's flags."""
@@ -6325,6 +6349,7 @@ CASES = (case_every_case_in_this_file_is_registered,
          case_the_budget_arm_records_over_the_shared_map_or_measures_paired_rows_only,
          case_narrow_dependencies_is_on_once_for_the_run_and_writes_its_own_folder,
          case_narrow_dependencies_is_a_shared_arm_unsharded_forcing_run_on_gradle,
+         case_a_skipped_mutation_is_read_by_label_and_a_stale_entry_is_named,
          case_narrow_dependencies_draws_the_dependency_family_alone_up_to_its_cap,
          case_narrow_line_only_is_its_own_flag_folder_families_and_refusals,
          case_a_line_only_row_asks_the_tree_with_and_without_the_flag,

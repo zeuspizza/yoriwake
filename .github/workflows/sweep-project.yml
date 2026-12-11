@@ -190,20 +190,25 @@ jobs:
           trap 'kill "$sampler" 2>/dev/null || true' EXIT
           mapfile -t args < <(jq -r '.[]' <<< "$ARGS")
           # Its last line is the cause of a failed record job's arms, named below.
+          recording=$(date +%s)
           python3 bench/run.py "${args[@]}" --accepted-out "bench/logs/$NAME/accepted.json" 2>&1 \
             | tee "$RUNNER_TEMP/record.log"
+          # The recording's wall time, its build included, which the budget step's limits scale.
+          echo $(( $(date +%s) - recording )) > "$RUNNER_TEMP/shared-seconds"
           # Priced from what runners measured of this project in the last published sweep, when
           # it has rows there; else from this job's own header.
           priced=()
           last="$RUNNER_TEMP/published-rows/$NAME.json"
           [ -f "$last" ] && priced=(--priced-from "$last")
           # A slice that measures its rows against both maps holds fewer of them. A Maven project
-          # has one map only, and a project whose toml skips the isolated arm has no isolated one.
+          # has one map only, and a project whose toml skips the isolated or budget arm has no such
+          # map.
           paired=()
           build=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("build", "gradle"))' "${args[0]}")
           skipped=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("isolated_capture_skipped", ""))' "${args[0]}")
+          budget_skipped=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("budget_capture_skipped", ""))' "${args[0]}")
           [ "${ISOLATED:-off}" != paired ] || [ "$build" = maven ] || [ -n "$skipped" ] || paired=(--isolated)
-          [ "${BUDGET:-off}" != paired ] || [ "$build" = maven ] || paired+=(--budget)
+          [ "${BUDGET:-off}" != paired ] || [ "$build" = maven ] || [ -n "$budget_skipped" ] || paired+=(--budget)
           # The dispatch input's default, for a run that has none.
           shards=$(python3 bench/shard.py "bench/logs/$NAME/accepted.json" --factor "${FACTOR:-1.5}" \
             "${priced[@]+"${priced[@]}"}" "${paired[@]+"${paired[@]}"}")
@@ -295,13 +300,25 @@ jobs:
             outcome budget by-design maven "a Maven project, which has no isolated-capture budget"
             exit 0
           fi
+          budget_skipped=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("budget_capture_skipped", ""))' "$toml")
+          if [ -n "$budget_skipped" ]; then
+            echo "$NAME: budget arm skipped ($budget_skipped)"
+            outcome budget by-design skipped "$(cut -c 1-300 <<< "$budget_skipped")"
+            exit 0
+          fi
           left=$(( $(cat "$RUNNER_TEMP/record-start") + 340 * 60 - $(date +%s) ))
           # The isolated recording after it keeps the time it had before this arm existed: about
           # four shared recordings (0.6.0's isolated arm took 3.3 times the shared one), and this
           # one takes at most three (2x and the pick), and two more per recording after the first,
           # each with ten minutes to spare. Nothing is kept back for an isolated recording that will
-          # not run.
-          capture=$(jq -r '.capture_seconds // 0 | floor' "bench/results/$NAME.json")
+          # not run. A recording is its build and its capture: scaled from the capture alone, the
+          # 0.9.0 sweep gave junit5 29 minutes for a recording of 17.
+          if [ -f "$RUNNER_TEMP/shared-seconds" ]; then
+            capture=$(cat "$RUNNER_TEMP/shared-seconds")
+          else
+            capture=$(jq -r '.capture_seconds // 0 | floor' "bench/results/$NAME.json")
+            echo "$NAME: the shared recording was not timed; the limits scale its capture alone ($capture s)"
+          fi
           cap=$(( (2 * ${RECORDINGS:-1} + 1) * capture + 600 ))
           if [ "${ISOLATED:-off}" = paired ] && [ -z "$skipped" ]; then
             left=$(( left - 4 * capture - 600 ))
@@ -480,6 +497,8 @@ jobs:
             "$(jq -r '.[0]' <<< "$ARGS")" || echo gradle)
           skipped=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("isolated_capture_skipped", ""))' \
             "$(jq -r '.[0]' <<< "$ARGS")" || true)
+          budget_skipped=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("budget_capture_skipped", ""))' \
+            "$(jq -r '.[0]' <<< "$ARGS")" || true)
           last=$(sed '/^progress: /d' "$RUNNER_TEMP/record.log" 2>/dev/null | tail -n 1 | cut -c 1-300 || true)
           arms=()
           if [ "$REPLAY_ONLY" != true ]; then
@@ -498,6 +517,9 @@ jobs:
             elif [ -n "$skipped" ] && [ "$arm" = isolated ]; then
               jq -n --arg arm "$arm" --arg status by-design --arg cause skipped \
                 --arg cause_detail "$(cut -c 1-300 <<< "$skipped")" '$ARGS.named' > "$out"
+            elif [ -n "$budget_skipped" ] && [ "$arm" = budget ]; then
+              jq -n --arg arm "$arm" --arg status by-design --arg cause skipped \
+                --arg cause_detail "$(cut -c 1-300 <<< "$budget_skipped")" '$ARGS.named' > "$out"
             else
               jq -n --arg arm "$arm" --arg status not-measured --arg cause record-failed \
                 --arg cause_detail "$last" '$ARGS.named' > "$out"

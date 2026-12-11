@@ -5305,20 +5305,28 @@ if code == 0:
         open(os.path.join(logs, "shard-1-of-2.json"), "w").close()
 sys.exit(code)
 """
-# Answers a step's reads of the project file: its skip of the isolated arm, else its build tool.
-STUB_BUILD = ('import os, sys\nprint(os.environ.get("STUB_SKIP", "") if "isolated_capture_skipped" in '
-              '" ".join(sys.argv) else os.environ.get("STUB_BUILD", "gradle"))\n')
+# Answers a step's reads of the project file: its skip of the isolated or the budget arm, else its
+# build tool.
+STUB_BUILD = ('import os, sys\nasked = " ".join(sys.argv)\n'
+              'print(os.environ.get("STUB_SKIP", "") if "isolated_capture_skipped" in asked else '
+              'os.environ.get("STUB_BUDGET_SKIP", "") if "budget_capture_skipped" in asked else '
+              'os.environ.get("STUB_BUILD", "gradle"))\n')
 
 
-def _isolated_step(text, opener, started_minutes_ago, capture_seconds=None, **env):
+def _isolated_step(text, opener, started_minutes_ago, capture_seconds=None, shared_seconds=None,
+                   outcomes=None, **env):
     """One of the isolated or budget steps, run in a scratch checkout: `(exit, what timeout was
     asked or None, the step's outputs, the scratch root's files)`. `capture_seconds` is the shared
-    recording's, which the budget step reads."""
+    recording's capture and `shared_seconds` its wall time, which the budget step reads; the arms'
+    outcomes go to `outcomes`."""
     with tempfile.TemporaryDirectory() as root:
         bin_dir, temp = os.path.join(root, "bin"), os.path.join(root, "temp")
         os.makedirs(bin_dir)
         os.makedirs(os.path.join(root, "bench"))
         os.makedirs(temp)
+        if shared_seconds is not None:
+            with open(os.path.join(temp, "shared-seconds"), "w", encoding="utf-8") as handle:
+                handle.write(f"{shared_seconds}\n")
         if capture_seconds is not None:
             os.makedirs(os.path.join(root, "bench", "results"))
             with open(os.path.join(root, "bench", "results", "okio.json"), "w", encoding="utf-8") as handle:
@@ -5355,6 +5363,8 @@ def _isolated_step(text, opener, started_minutes_ago, capture_seconds=None, **en
                                    *(() if "against the isolated map" in opener
                                      else ("isolated", os.path.join("temp", "isolated"))))
                        for at, _, names in os.walk(os.path.join(root, top)) for name in names)
+        if outcomes is not None:
+            outcomes.update(_arm_outcomes(os.path.join(temp, "arms", "okio")))
     return done.returncode, asked, wrote, files
 
 
@@ -5398,6 +5408,22 @@ def _isolated_steps_keep_inside_their_job(project):
                 or not seconds - 30 <= int(asked[1]) <= seconds:
             problems += fail(f"the budget recording under {env}: exit {code}, outputs {wrote!r}, "
                              f"given {asked and asked[:2]}, not {seconds} s")
+    # Timed, the shared recording's build counts: junit5's 1050 s with four recordings is 10050 s,
+    # where its 129 s capture gave the 0.9.0 sweep 1761 s, too few for one; with the isolated arm,
+    # 340 minutes less four recordings and ten minutes, 15600 s, leave the cap whole.
+    for env in ({"ISOLATED": "off"}, {"ISOLATED": "paired"}):
+        code, asked, wrote, _ = _isolated_step(project, budget, 0, capture_seconds=129,
+                                               shared_seconds=1050, RECORDINGS="4", **env)
+        if code or not asked or not 10050 - 30 <= int(asked[1]) <= 10050:
+            problems += fail(f"the budget recording after a 1050 s shared one, {env}: exit {code}, "
+                             f"given {asked and asked[:2]}, not 10050 s")
+    outcomes = {}
+    code, asked, wrote, _ = _isolated_step(project, budget, 0, capture_seconds=3000,
+                                           outcomes=outcomes, STUB_BUDGET_SKIP="too long a build")
+    if code or asked is not None or wrote \
+            or outcomes != {"budget": ("by-design", "skipped", "too long a build")}:
+        problems += fail(f"a project that skips the budget arm: exit {code}, given {asked}, "
+                         f"outputs {wrote!r}, outcomes {outcomes}")
     return problems
 
 
@@ -6173,9 +6199,10 @@ def case_a_record_job_archives_the_checkout_the_plan_names():
     return problems
 
 
-def _record_step(root, published):
+def _record_step(root, published, budget_skipped=""):
     """sweep-project.yml's record step for demo, `run.py` and `shard.py` stubbed; with `published`,
-    the last published sweep has rows for demo. What `shard.py` was asked, and the step's outputs."""
+    the last published sweep has rows for demo, and `budget_skipped` is its file's skip of the
+    budget arm, under a paired one. What `shard.py` was asked, and the step's outputs."""
     with open(os.path.join(WORKFLOWS, "sweep-project.yml"), encoding="utf-8") as handle:
         script = _sweep_step(handle.read(), "\n      - name: record and cut into slices")
     bin_dir, bench = os.path.join(root, "bin"), os.path.join(root, "bench")
@@ -6190,6 +6217,7 @@ def _record_step(root, published):
                      "bench/checkouts/demo; echo '{}' > bench/logs/demo/accepted.json; "
                      "echo '{}' > bench/results/demo.json ;;\n"
                      f'  bench/shard.py) printf "%s\\n" "$@" > "{root}/shard-args"; echo "[1,2,3]" ;;\n'
+                     f'  -c) case $2 in *budget_capture_skipped*) echo "{budget_skipped}" ;; esac ;;\n'
                      "esac\n")
     os.chmod(os.path.join(bin_dir, "python3"), 0o755)
     temp = os.path.join(root, "temp")
@@ -6198,7 +6226,8 @@ def _record_step(root, published):
         open(os.path.join(temp, "published-rows", "demo.json"), "w").close()
     env = {**os.environ, "PATH": bin_dir + os.pathsep + os.environ.get("PATH", ""),
            "NAME": "demo", "ARGS": '["bench/projects/demo.toml"]', "CHECKOUT": "checkouts/demo",
-           "FACTOR": "", "RUNNER_TEMP": temp, "GITHUB_OUTPUT": os.path.join(root, "output")}
+           "FACTOR": "", "RUNNER_TEMP": temp, "GITHUB_OUTPUT": os.path.join(root, "output"),
+           "BUDGET": "paired"}
     done = subprocess.run(["bash", "-c", script], cwd=root, env=env, capture_output=True, text=True)
     asked = open(os.path.join(root, "shard-args")).read().split() \
         if os.path.exists(os.path.join(root, "shard-args")) else None
@@ -6223,6 +6252,15 @@ def case_a_record_job_prices_its_slices_from_the_last_published_sweep_when_it_ha
                 problems += fail(f"the record job hands its slices on as {outputs}")
             if not os.path.exists(os.path.join(root, "temp", "record", "demo", "state.tar.gz")):
                 problems += fail("the record job archived no state under the runner's temp")
+            timed = os.path.join(root, "temp", "shared-seconds")
+            if not os.path.exists(timed) or not open(timed).read().strip().isdigit():
+                problems += fail("the record job did not time its recording for the budget step")
+    # A slice cut for a budget pass holds fewer rows; a project that skips the arm has none.
+    for skipped, paired in (("", True), ("too long a build", False)):
+        with tempfile.TemporaryDirectory() as root:
+            done, asked, _, _ = _record_step(root, False, skipped)
+        if done.returncode or asked is None or ("--budget" in asked) is not paired:
+            problems += fail(f"budget skip {skipped!r}: shard.py was asked {asked}")
     return problems
 
 
@@ -6469,6 +6507,10 @@ def case_a_failed_record_names_each_arm_it_leaves_unmeasured():
         if code or got != {"shared": failed, "isolated": ("by-design", "maven", maven),
                            "budget": ("by-design", "maven", maven), "replay": failed}:
             problems += fail(f"a Maven project's failed record: {code} {got}")
+        code, got = run('name = "p"\nbudget_capture_skipped = "its recording is too long"\n', COMMITS="0")
+        if code or got != {"shared": failed, "isolated": failed,
+                           "budget": ("by-design", "skipped", "its recording is too long")}:
+            problems += fail(f"a project that skips the budget arm: {code} {got}")
         code, got = run('name = "p"\nisolated_capture_skipped = "its tests share a server"\n', COMMITS="0")
         if code or got != {"shared": failed, "isolated": ("by-design", "skipped", "its tests share a server"),
                            "budget": failed}:

@@ -105,3 +105,8 @@ unstable_suite = """three full unmutated runs gave 7, 9 and 7 failures across th
 failing sets from ten distinct tests, so a failure in its rows cannot be attributed to selection"""
 
 daemon_jvmargs = "-Xmx4g"
+
+# NO BUDGET RECORDING: its shared recording takes about three hours (0.9.0 sweep), and the record
+# job's six cannot hold it with a budget recording and the isolated one. Remove the key to try it
+# again.
+budget_capture_skipped = "its shared recording takes about three hours; the record job cannot also hold a budget and an isolated recording"
