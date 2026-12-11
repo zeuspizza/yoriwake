@@ -1,0 +1,225 @@
+"""Tests for `optimistic_replay.py`: which failures a loosened set puts at risk and misses, how a
+failure joins to the record, the bar's per-project minimums, the self-check, and which results
+files it reads.
+
+Cases return a count of failed checks; one `test_*` entry point asserts.
+
+    python3 bench/test_optimistic_replay.py
+"""
+
+import json
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import optimistic_replay as opt  # noqa: E402
+import run  # noqa: E402
+
+
+def fail(message):
+    print(f"  FAIL: {message}")
+    return 1
+
+
+def _id(klass, method):
+    return f"[engine:junit-jupiter]/[class:{klass}]/[method:{method}()]"
+
+
+A, B, C, D = (_id("p.T", m) for m in ("a", "b", "c", "d"))
+
+
+def _row(induced, rules):
+    included = [t for t, tokens in rules.items() if tokens != ("none",)]
+    return {"induced": induced, "decision_rows": len(rules), "decision_included": len(included)}
+
+
+def case_a_failure_only_a_loosened_window_selected_is_missed_and_one_with_coverage_is_not():
+    failures = 0
+    rules = {A: ("shares-jvm-changed-class",), B: ("reaches-change", "shares-jvm-changed-class"),
+             C: ("reaches-change",), D: ("none",)}
+    result = opt.evaluate_row(_row(["p.T::a", "p.T::b", "p.T::c"], rules), rules, opt.PAIR)
+    if result["at_risk"] != 2:
+        failures += fail(f"a and b carry a window, c does not: at risk {result['at_risk']}")
+    if result["missed_tests"] != ["p.T::a"]:
+        failures += fail(f"only a loses every rule: {result['missed_tests']}")
+    if result["optimistic_included"] != 2 or abs(result["gain"] - 0.25) > 1e-9:
+        failures += fail(f"b and c stay, one of four rows saved: {result}")
+    return failures
+
+
+def case_a_failure_no_decided_test_names_is_at_risk_and_missed():
+    failures = 0
+    rules = {C: ("reaches-change",)}
+    result = opt.evaluate_row(_row(["q.Other::x"], rules), rules, opt.PAIR)
+    if (result["at_risk"], result["missed"]) != (1, 1):
+        failures += fail(f"an unreadable failure must not clear a miss: {result}")
+    return failures
+
+
+def case_class_rounding_keeps_a_sibling_only_while_its_class_has_a_test_that_stays():
+    failures = 0
+    rules = {A: ("reaches-change",), B: ("class-granularity", "shares-jvm-changed-class"),
+             _id("p.U", "e"): ("class-granularity", "shares-jvm-changed-class"),
+             _id("p.U", "f"): ("shares-jvm-changed-class",)}
+    stays = opt.kept(rules, opt.PAIR)
+    if B not in stays:
+        failures += fail("b runs with a, which stays")
+    if _id("p.U", "e") in stays:
+        failures += fail("no test of p.U stays, so its rounding brings nothing back")
+    if opt.kept(rules, opt.PAIR, rounding=False) != {A}:
+        failures += fail("without rounding only a stays")
+    return failures
+
+
+def case_a_class_that_runs_whole_stays_with_no_sibling_selected_and_under_any_loosened_set():
+    failures = 0
+    whole = {_id("p.W", m): ("class-runs-whole",) for m in ("a", "b")}
+    whole[_id("p.W", "c")] = ("class-runs-whole", "shares-jvm-changed-class")
+    rules = {**whole, D: ("none",)}
+    if opt.kept(rules, frozenset()) != set(whole):
+        failures += fail(f"p.W runs whole with nothing else selected: {opt.kept(rules, frozenset())}")
+    if opt.kept(rules, opt.PAIR) != set(whole):
+        failures += fail(f"the pair loosened does not reach a class that runs whole: "
+                         f"{opt.kept(rules, opt.PAIR)}")
+    if opt.kept(rules, opt.PAIR, rounding=False) != set():
+        failures += fail("without rounding nothing of p.W stays")
+    return failures
+
+
+def case_failures_join_through_escapes_nested_classes_templates_and_display_names():
+    failures = 0
+    vintage = ("[engine:junit-vintage]/[runner:p.R]/[test:%5BV%5D]/"
+               "[test:next%5BV%5D(p.R)]")
+    nested = "[engine:junit-jupiter]/[class:p.O]/[nested-class:N]/[method:m()]"
+    template = "[engine:junit-jupiter]/[class:p.K]/[test-template:t(p.K$Args)]"
+    spock = "[engine:spock]/[spec:p.S]/[feature:$spock_feature_0_0]"
+    joiner = opt.Joiner({vintage: (), nested: (), template: (), spock: ()})
+    expected = {"p.R::next[V]": ("exact", [vintage]), "p.R::[V] > next[V]": ("method", [vintage]),
+                "p.O$N::m": ("exact", [nested]),
+                'p.K::"t(Args).args=x"': ("method", [template]),
+                "p.S::reads [a: 1, #0]": ("class", [spock]),
+                "p.Z::m": (None, [])}
+    for failure, want in expected.items():
+        got = joiner.join(failure)
+        if got != want:
+            failures += fail(f"{failure}: {got}, expected {want}")
+    return failures
+
+
+def case_a_project_under_ten_at_risk_does_not_count_toward_the_ten_project_minimum():
+    failures = 0
+    projects = {f"p{i}": (10, 0) for i in range(8)}
+    projects["small"] = (9, 0)
+    projects["big"] = (200, 1)
+    verdict = opt.judge(projects, [0.5])
+    if verdict["checks"]["projects_with_10_at_least_10"]:
+        failures += fail("nine projects of ten or more and one of nine is short of ten")
+    projects["small"] = (10, 0)
+    verdict = opt.judge(projects, [0.5])
+    if not verdict["qualifies"]:
+        failures += fail(f"ten projects of ten or more, 1 miss in 290: {verdict['checks']}")
+    if opt.judge(projects, [0.05, 0.0, 0.5])["checks"]["gain_at_least_10pp"]:
+        failures += fail("a median gain of 5 pp is below the 10 pp bar")
+    over = {**projects, "x": (10, 1), "y": (10, 1), "z": (10, 1), "w": (10, 1)}
+    if opt.judge(over, [0.5])["checks"]["at_most_3_projects_over_5pct"]:
+        failures += fail("four projects over 5%")
+    return failures
+
+
+def case_the_self_check_fails_on_an_altered_coverage_only_digest():
+    failures = 0
+    rules = {A: ("reaches-change",), B: ("shares-jvm-unobserved",), C: ("none",)}
+    decisions = {"rules": rules, "included": [A, B]}
+    row = {"coverage_only_included": 1, "coverage_only_digest": run.selected_digest([A])}
+    if opt.self_check(row, decisions) is not None:
+        failures += fail(f"a matching row: {opt.self_check(row, decisions)}")
+    row["coverage_only_digest"] = run.selected_digest([B])
+    if opt.self_check(row, decisions) is None:
+        failures += fail("an altered digest must stop the evaluation")
+    return failures
+
+
+def case_a_new_window_passes_the_self_check_and_one_held_only_by_it_stays_under_the_pair():
+    failures = 0
+    rules = {A: ("reaches-change",), B: ("shares-jvm-changed-jar",),
+             C: ("shares-jvm-moved-classpath-file", "shares-jvm-changed-class"), D: ("none",)}
+    decisions = {"rules": rules, "included": [A, B, C]}
+    row = {"coverage_only_included": 1, "coverage_only_digest": run.selected_digest([A])}
+    if opt.self_check(row, decisions) is not None:
+        failures += fail(f"windows the replay does not name: {opt.self_check(row, decisions)}")
+    if opt.kept(rules, opt.PAIR) != {A, B, C}:
+        failures += fail(f"b and c hold a window outside the pair: {opt.kept(rules, opt.PAIR)}")
+    return failures
+
+
+def case_optimistic_misses_are_the_default_misses_and_those_only_the_pair_caught():
+    failures = 0
+    rules = {A: ("shares-jvm-changed-class",), C: ("reaches-change",), D: ("none",)}
+    row = {**_row(["p.T::a", "p.T::c", "p.T::d"], rules), "missed": ["p.T::d"]}
+    pair = opt.evaluate_row(row, rules, opt.PAIR)
+    got = opt.cost(row, pair)
+    want = {"rows": 1, "suite": 3, "safe": 2, "optimistic": 1, "left_out": 1, "induced": 3,
+            "default_missed": 1, "optimistic_missed": 2}
+    if got != want:
+        failures += fail(f"d missed by both, a only by the pair: {got}")
+    return failures
+
+
+def _results(directory, files):
+    for name, commit in files.items():
+        with open(os.path.join(directory, f"{name}.json"), "w", encoding="utf-8") as handle:
+            json.dump({"plugin_commit": commit, "mutations": []}, handle)
+
+
+def case_results_at_two_plugin_commits_are_refused_naming_both():
+    failures = 0
+    with tempfile.TemporaryDirectory() as directory:
+        _results(directory, {"a": "941d581", "b": "730fc6f"})
+        try:
+            opt.corpus(directory)
+            failures += fail("two commits must be refused")
+        except SystemExit as refusal:
+            if "941d581: a.json" not in str(refusal) or "730fc6f: b.json" not in str(refusal):
+                failures += fail(f"the refusal names each file: {refusal}")
+    return failures
+
+
+def case_fixtures_are_dropped_and_the_commit_named():
+    failures = 0
+    with tempfile.TemporaryDirectory() as directory:
+        _results(directory, {"demo": "941d581", "okio": "941d581"})
+        files, commit = opt.corpus(directory)
+    if [p for p, _ in files] != ["okio"] or commit != "941d581":
+        failures += fail(f"demo is a fixture: {files}, {commit}")
+    return failures
+
+
+CASES = (case_a_failure_only_a_loosened_window_selected_is_missed_and_one_with_coverage_is_not,
+         case_a_failure_no_decided_test_names_is_at_risk_and_missed,
+         case_class_rounding_keeps_a_sibling_only_while_its_class_has_a_test_that_stays,
+         case_a_class_that_runs_whole_stays_with_no_sibling_selected_and_under_any_loosened_set,
+         case_failures_join_through_escapes_nested_classes_templates_and_display_names,
+         case_a_project_under_ten_at_risk_does_not_count_toward_the_ten_project_minimum,
+         case_the_self_check_fails_on_an_altered_coverage_only_digest,
+         case_a_new_window_passes_the_self_check_and_one_held_only_by_it_stays_under_the_pair,
+         case_optimistic_misses_are_the_default_misses_and_those_only_the_pair_caught,
+         case_results_at_two_plugin_commits_are_refused_naming_both,
+         case_fixtures_are_dropped_and_the_commit_named)
+
+
+def test_optimistic_replay():
+    assert sum(case() for case in CASES) == 0
+
+
+def main():
+    failures = 0
+    for case in CASES:
+        print(case.__name__)
+        failures += case()
+    print(f"\n{'all passed' if not failures else 'FAILED'}: {failures} failed checks")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

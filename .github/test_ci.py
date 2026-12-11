@@ -5305,20 +5305,28 @@ if code == 0:
         open(os.path.join(logs, "shard-1-of-2.json"), "w").close()
 sys.exit(code)
 """
-# Answers a step's reads of the project file: its skip of the isolated arm, else its build tool.
-STUB_BUILD = ('import os, sys\nprint(os.environ.get("STUB_SKIP", "") if "isolated_capture_skipped" in '
-              '" ".join(sys.argv) else os.environ.get("STUB_BUILD", "gradle"))\n')
+# Answers a step's reads of the project file: its skip of the isolated or the budget arm, else its
+# build tool.
+STUB_BUILD = ('import os, sys\nasked = " ".join(sys.argv)\n'
+              'print(os.environ.get("STUB_SKIP", "") if "isolated_capture_skipped" in asked else '
+              'os.environ.get("STUB_BUDGET_SKIP", "") if "budget_capture_skipped" in asked else '
+              'os.environ.get("STUB_BUILD", "gradle"))\n')
 
 
-def _isolated_step(text, opener, started_minutes_ago, capture_seconds=None, **env):
+def _isolated_step(text, opener, started_minutes_ago, capture_seconds=None, shared_seconds=None,
+                   outcomes=None, **env):
     """One of the isolated or budget steps, run in a scratch checkout: `(exit, what timeout was
     asked or None, the step's outputs, the scratch root's files)`. `capture_seconds` is the shared
-    recording's, which the budget step reads."""
+    recording's capture and `shared_seconds` its wall time, which the budget step reads; the arms'
+    outcomes go to `outcomes`."""
     with tempfile.TemporaryDirectory() as root:
         bin_dir, temp = os.path.join(root, "bin"), os.path.join(root, "temp")
         os.makedirs(bin_dir)
         os.makedirs(os.path.join(root, "bench"))
         os.makedirs(temp)
+        if shared_seconds is not None:
+            with open(os.path.join(temp, "shared-seconds"), "w", encoding="utf-8") as handle:
+                handle.write(f"{shared_seconds}\n")
         if capture_seconds is not None:
             os.makedirs(os.path.join(root, "bench", "results"))
             with open(os.path.join(root, "bench", "results", "okio.json"), "w", encoding="utf-8") as handle:
@@ -5355,6 +5363,8 @@ def _isolated_step(text, opener, started_minutes_ago, capture_seconds=None, **en
                                    *(() if "against the isolated map" in opener
                                      else ("isolated", os.path.join("temp", "isolated"))))
                        for at, _, names in os.walk(os.path.join(root, top)) for name in names)
+        if outcomes is not None:
+            outcomes.update(_arm_outcomes(os.path.join(temp, "arms", "okio")))
     return done.returncode, asked, wrote, files
 
 
@@ -5398,6 +5408,22 @@ def _isolated_steps_keep_inside_their_job(project):
                 or not seconds - 30 <= int(asked[1]) <= seconds:
             problems += fail(f"the budget recording under {env}: exit {code}, outputs {wrote!r}, "
                              f"given {asked and asked[:2]}, not {seconds} s")
+    # Timed, the shared recording's build counts: junit5's 1050 s with four recordings is 10050 s,
+    # where its 129 s capture gave the 0.9.0 sweep 1761 s, too few for one; with the isolated arm,
+    # 340 minutes less four recordings and ten minutes, 15600 s, leave the cap whole.
+    for env in ({"ISOLATED": "off"}, {"ISOLATED": "paired"}):
+        code, asked, wrote, _ = _isolated_step(project, budget, 0, capture_seconds=129,
+                                               shared_seconds=1050, RECORDINGS="4", **env)
+        if code or not asked or not 10050 - 30 <= int(asked[1]) <= 10050:
+            problems += fail(f"the budget recording after a 1050 s shared one, {env}: exit {code}, "
+                             f"given {asked and asked[:2]}, not 10050 s")
+    outcomes = {}
+    code, asked, wrote, _ = _isolated_step(project, budget, 0, capture_seconds=3000,
+                                           outcomes=outcomes, STUB_BUDGET_SKIP="too long a build")
+    if code or asked is not None or wrote \
+            or outcomes != {"budget": ("by-design", "skipped", "too long a build")}:
+        problems += fail(f"a project that skips the budget arm: exit {code}, given {asked}, "
+                         f"outputs {wrote!r}, outcomes {outcomes}")
     return problems
 
 
@@ -5533,26 +5559,35 @@ def case_each_project_s_slices_follow_its_own_record_and_the_merge_follows_them_
 def _release_stub(root):
     """Python source for a `gh` stub's release calls in sweep.yml's merge step: `release create`
     adds a draft to `root/releases.json` and prints its URL, the listing runs its --jq through the
-    real jq over that file, and an asset POSTed to an upload URL is recorded in `root/uploads`."""
+    real jq over that file, a release read by id answers whether it is a draft, an asset POSTed to an upload URL is recorded in `root/uploads` (or
+    refused, with `STUB_UPLOAD_FAILS` set), and a DELETE removes the release of that id."""
     return (f"import json, subprocess, sys\nargs = sys.argv[1:]\n"
             f"releases = {root!r} + '/releases.json'\n"
             f"if args[:2] == ['release', 'create']:\n"
             f"    listed = json.load(open(releases))\n"
             f"    new = 900 + len(listed)\n"
             f"    url = f'https://github.com/o/r/releases/tag/untagged-{{new}}'\n"
-            f"    listed.append({{'tag_name': args[2], 'draft': True, 'created_at': '2026-11-01T00:00:00Z',\n"
+            f"    listed.append({{'id': new, 'tag_name': args[2], 'draft': True, 'created_at': '2026-11-01T00:00:00Z',\n"
             f"                   'html_url': url, 'assets': [],\n"
             f"                   'upload_url': f'https://uploads.github.com/repos/o/r/releases/{{new}}/assets{{{{?name,label}}}}'}})\n"
             f"    json.dump(listed, open(releases, 'w'))\n"
             f"    print(url)\n"
             f"elif '--paginate' in args:\n"
             f"    subprocess.run(['jq', '-r', args[args.index('--jq') + 1], releases], check=True)\n"
+            f"elif args[0] == 'api' and args[1].startswith('repos/') and '--jq' in args:\n"
+            f"    one = int(args[1].rsplit('/', 1)[1])\n"
+            f"    print(next(str(r['draft']).lower() for r in json.load(open(releases)) if r.get('id') == one))\n"
             f"elif args[:3] == ['api', '-X', 'POST']:\n"
-            f"    open({root!r} + '/uploads', 'a').write(args[3] + ' ' + args[args.index('--input') + 1] + '\\n')\n")
+            f"    import os\n"
+            f"    if os.environ.get('STUB_UPLOAD_FAILS'): sys.exit(1)\n"
+            f"    open({root!r} + '/uploads', 'a').write(args[3] + ' ' + args[args.index('--input') + 1] + '\\n')\n"
+            f"elif args[:3] == ['api', '-X', 'DELETE']:\n"
+            f"    gone = int(args[3].rsplit('/', 1)[1])\n"
+            f"    json.dump([r for r in json.load(open(releases)) if r.get('id') != gone], open(releases, 'w'))\n")
 
 
 def _sweep_merge(root, plan, arm="full", split_bytes=None, isolated="off", not_measured=(),
-                 releases=()):
+                 releases=(), upload_fails=False):
     """sweep.yml's merge step over `root/downloaded`, `merge.py` stubbed to record its arguments,
     to refuse a reduced arm short of a member, as the real one does, and to report `not_measured`;
     `split_bytes` replaces the evidence parts' size, and `releases` is what the releases API lists
@@ -5581,7 +5616,7 @@ def _sweep_merge(root, plan, arm="full", split_bytes=None, isolated="off", not_m
                      "open('merged/sweep.json', 'w'))\n")
     env = {**os.environ, "PATH": bin_dir + os.pathsep + os.environ.get("PATH", ""),
            "PLAN": json.dumps([{"project": n} for n in plan]), "ARM": arm, "RUN": "7",
-           "ISOLATED": isolated, "REPO": "o/r"}
+           "ISOLATED": isolated, "REPO": "o/r", **({"STUB_UPLOAD_FAILS": "1"} if upload_fails else {})}
     return subprocess.run(["bash", "-c", merge], cwd=root, env=env, capture_output=True, text=True)
 
 
@@ -5726,7 +5761,7 @@ def case_a_re_run_merge_uploads_its_tarball_to_the_draft_it_created():
     """Each merge attempt of a run creates its own draft under one tag, so a re-run's tarball goes
     to the draft that attempt created: by the tag it went to the earlier attempt's, which already
     held one, and the upload failed (0.7.0's sweep)."""
-    earlier = {"tag_name": "sweep-7", "draft": True, "created_at": "2026-10-01T00:00:00Z",
+    earlier = {"id": 1, "tag_name": "sweep-7", "draft": True, "created_at": "2026-10-01T00:00:00Z",
                "html_url": "https://github.com/o/r/releases/tag/untagged-1",
                "upload_url": "https://uploads.github.com/repos/o/r/releases/1/assets{?name,label}",
                "assets": [{"name": "sweep-7.tar.gz", "id": 11}]}
@@ -5749,6 +5784,93 @@ def case_a_re_run_merge_uploads_its_tarball_to_the_draft_it_created():
                 or os.path.exists(os.path.join(root, "uploads")):
             return fail(f"a draft listed twice: exit {done.returncode}, {done.stdout[-300:]!r}")
     return 0
+
+
+def case_a_re_run_merge_leaves_one_draft_for_its_tag_once_its_tarball_is_up():
+    """Every reader that names a sweep's release by its tag (a download, the maintainer publishing
+    it) must find the draft holding every part and the tarball: once this attempt's tarball is up,
+    the earlier attempts' drafts of the run go, a partial one too, never a published release nor
+    another run's. An attempt whose upload fails deletes nothing, so the last good draft stays, nor
+    does one that lacks a project an earlier attempt may hold."""
+    problems = 0
+    def release(number, tag, draft=True, assets=("sweep-7.tar.gz",)):
+        return {"id": number, "tag_name": tag, "draft": draft, "created_at": "2026-10-01T00:00:00Z",
+                "html_url": f"https://github.com/o/r/releases/tag/untagged-{number}",
+                "upload_url": f"https://uploads.github.com/repos/o/r/releases/{number}/assets{{?name,label}}",
+                "assets": [{"name": name, "id": number * 10} for name in assets]}
+    earlier = [release(1, "sweep-7"), release(2, "sweep-7", assets=()), release(3, "sweep-7", draft=False),
+               release(4, "sweep-8")]
+    for fails in (False, True):
+        with tempfile.TemporaryDirectory() as root:
+            _recorded(root, "okio", 1, (1,))
+            done = _sweep_merge(root, ("okio",), releases=earlier, upload_fails=fails)
+            left = sorted(r["id"] for r in json.load(open(os.path.join(root, "releases.json"))))
+            calls = open(os.path.join(root, "gh-calls")).read().splitlines()
+        deletes = [i for i, call in enumerate(calls) if call.startswith("api -X DELETE")]
+        upload = next((i for i, call in enumerate(calls) if call.startswith("api -X POST")), None)
+        if fails:
+            if done.returncode == 0 or deletes or left != [1, 2, 3, 4, 904]:
+                problems += fail(f"a failed upload: exit {done.returncode}, deleted at {deletes}, left {left}")
+        elif done.returncode or left != [3, 4, 904] or not deletes or min(deletes) < upload:
+            problems += fail(f"a re-run: exit {done.returncode}, left {left}, calls {calls}")
+    with tempfile.TemporaryDirectory() as root:
+        _recorded(root, "okio", 1, (1,))
+        done = _sweep_merge(root, ("okio", "kafka"), releases=earlier)
+        left = sorted(r["id"] for r in json.load(open(os.path.join(root, "releases.json"))))
+    if left != [1, 2, 3, 4, 904] or "earlier drafts of sweep-7 are kept" not in done.stdout:
+        problems += fail(f"an attempt lacking a project deleted earlier drafts: left {left}")
+    return problems
+
+
+def case_the_merge_runs_the_optimistic_replay_over_the_shared_recordings_whatever_it_finds():
+    """The shared recordings' decision records are whole on the merge's disk alone, so the
+    optimistic replay runs there, over this run's and a completed run's evidence, and its report
+    rides in the tarball; a report naming problems, or none at all, leaves the sweep as it was."""
+    problems = 0
+    with open(os.path.join(WORKFLOWS, "sweep.yml"), encoding="utf-8") as handle:
+        merge = _sweep_step(handle.read(), "\n      - name: merge, and attach to a draft release")
+    marks = [merge.find(mark) for mark in ("declared=()", 'cp "previous/evidence/$kept"',
+                                           "bench/optimistic_replay.py", "tar -cf - evidence")]
+    if min(marks) < 0 or marks != sorted(marks):
+        problems += fail("the optimistic replay does not run after the completion's evidence "
+                         "joins and before the evidence is split, nor apart from replay_only")
+    for exits, writes in ((0, True), (1, True), (2, False)):
+        with tempfile.TemporaryDirectory() as root:
+            _recorded(root, "okio", 1, (1,))
+            # As a recording archives its evidence: the project's logs folder at the top.
+            shared = os.path.join(root, "shared")
+            os.makedirs(os.path.join(shared, "okio"))
+            open(os.path.join(shared, "okio", "decisions.parts"), "w").close()
+            evidence = os.path.join(root, "downloaded", "shard-okio-1-of-1", "evidence")
+            subprocess.run(["tar", "-czf", os.path.join(evidence, "okio-shared.tar.gz"),
+                            "-C", shared, "okio"], check=True)
+            with open(os.path.join(evidence, "kafka-shared.tar.gz"), "w") as handle:
+                handle.write("not a tarball")
+            os.makedirs(os.path.join(root, "bench"))
+            with open(os.path.join(root, "bench", "optimistic_replay.py"), "w") as handle:
+                handle.write("import json, os, sys\nargs = sys.argv[1:]\n"
+                             "archive = args[args.index('--archive') + 1]\n"
+                             "json.dump([args, sorted(os.path.join(d, f) for d, _, fs in "
+                             f"os.walk(archive) for f in fs)], open({root!r} + '/replayed', 'w'))\n"
+                             + ("json.dump({'problems': ['x']}, open(args[args.index('--out') + 1], 'w'))\n"
+                                if writes else "") + f"sys.exit({exits})\n")
+            done = _sweep_merge(root, ("okio",))
+            if not os.path.exists(os.path.join(root, "replayed")):
+                return problems + fail("the merge did not run the optimistic replay")
+            args, read = json.load(open(os.path.join(root, "replayed")))
+            listed, _, _ = _published(root, 7)
+            left = os.path.exists(os.path.join(root, "optimistic-archive"))
+        if done.returncode:
+            problems += fail(f"exit {exits} of the replay ended the merge red: {done.stdout[-300:]}")
+        if "::warning::evidence/shard-okio-1-of-1-kafka-shared.tar.gz did not unpack" not in done.stdout:
+            problems += fail(f"a shared recording that does not unpack is not named: {done.stdout[-300:]}")
+        # The path a row's `replay.decisions` names, from the checkout's root.
+        if args[args.index("--results") + 1] != "merged" \
+                or read != ["optimistic-archive/bench/logs/okio/decisions.parts"]:
+            problems += fail(f"the replay did not read merged/ over the unpacked shared records: {args} {read}")
+        if ("optimistic-replay.json" in listed) is not writes or left:
+            problems += fail(f"report written {writes}: the tarball holds {listed}, scratch left {left}")
+    return problems
 
 
 def _replay(root, split, damage=None):
@@ -6128,9 +6250,10 @@ def case_a_record_job_archives_the_checkout_the_plan_names():
     return problems
 
 
-def _record_step(root, published):
+def _record_step(root, published, budget_skipped=""):
     """sweep-project.yml's record step for demo, `run.py` and `shard.py` stubbed; with `published`,
-    the last published sweep has rows for demo. What `shard.py` was asked, and the step's outputs."""
+    the last published sweep has rows for demo, and `budget_skipped` is its file's skip of the
+    budget arm, under a paired one. What `shard.py` was asked, and the step's outputs."""
     with open(os.path.join(WORKFLOWS, "sweep-project.yml"), encoding="utf-8") as handle:
         script = _sweep_step(handle.read(), "\n      - name: record and cut into slices")
     bin_dir, bench = os.path.join(root, "bin"), os.path.join(root, "bench")
@@ -6145,6 +6268,7 @@ def _record_step(root, published):
                      "bench/checkouts/demo; echo '{}' > bench/logs/demo/accepted.json; "
                      "echo '{}' > bench/results/demo.json ;;\n"
                      f'  bench/shard.py) printf "%s\\n" "$@" > "{root}/shard-args"; echo "[1,2,3]" ;;\n'
+                     f'  -c) case $2 in *budget_capture_skipped*) echo "{budget_skipped}" ;; esac ;;\n'
                      "esac\n")
     os.chmod(os.path.join(bin_dir, "python3"), 0o755)
     temp = os.path.join(root, "temp")
@@ -6153,7 +6277,8 @@ def _record_step(root, published):
         open(os.path.join(temp, "published-rows", "demo.json"), "w").close()
     env = {**os.environ, "PATH": bin_dir + os.pathsep + os.environ.get("PATH", ""),
            "NAME": "demo", "ARGS": '["bench/projects/demo.toml"]', "CHECKOUT": "checkouts/demo",
-           "FACTOR": "", "RUNNER_TEMP": temp, "GITHUB_OUTPUT": os.path.join(root, "output")}
+           "FACTOR": "", "RUNNER_TEMP": temp, "GITHUB_OUTPUT": os.path.join(root, "output"),
+           "BUDGET": "paired"}
     done = subprocess.run(["bash", "-c", script], cwd=root, env=env, capture_output=True, text=True)
     asked = open(os.path.join(root, "shard-args")).read().split() \
         if os.path.exists(os.path.join(root, "shard-args")) else None
@@ -6178,6 +6303,15 @@ def case_a_record_job_prices_its_slices_from_the_last_published_sweep_when_it_ha
                 problems += fail(f"the record job hands its slices on as {outputs}")
             if not os.path.exists(os.path.join(root, "temp", "record", "demo", "state.tar.gz")):
                 problems += fail("the record job archived no state under the runner's temp")
+            timed = os.path.join(root, "temp", "shared-seconds")
+            if not os.path.exists(timed) or not open(timed).read().strip().isdigit():
+                problems += fail("the record job did not time its recording for the budget step")
+    # A slice cut for a budget pass holds fewer rows; a project that skips the arm has none.
+    for skipped, paired in (("", True), ("too long a build", False)):
+        with tempfile.TemporaryDirectory() as root:
+            done, asked, _, _ = _record_step(root, False, skipped)
+        if done.returncode or asked is None or ("--budget" in asked) is not paired:
+            problems += fail(f"budget skip {skipped!r}: shard.py was asked {asked}")
     return problems
 
 
@@ -6424,6 +6558,10 @@ def case_a_failed_record_names_each_arm_it_leaves_unmeasured():
         if code or got != {"shared": failed, "isolated": ("by-design", "maven", maven),
                            "budget": ("by-design", "maven", maven), "replay": failed}:
             problems += fail(f"a Maven project's failed record: {code} {got}")
+        code, got = run('name = "p"\nbudget_capture_skipped = "its recording is too long"\n', COMMITS="0")
+        if code or got != {"shared": failed, "isolated": failed,
+                           "budget": ("by-design", "skipped", "its recording is too long")}:
+            problems += fail(f"a project that skips the budget arm: {code} {got}")
         code, got = run('name = "p"\nisolated_capture_skipped = "its tests share a server"\n', COMMITS="0")
         if code or got != {"shared": failed, "isolated": ("by-design", "skipped", "its tests share a server"),
                            "budget": failed}:
@@ -7197,6 +7335,8 @@ CASES = (
     case_a_completion_of_a_run_with_no_draft_is_refused_and_publishes_nothing,
     case_each_release_asset_of_a_sweep_stays_under_github_s_limit,
     case_a_re_run_merge_uploads_its_tarball_to_the_draft_it_created,
+    case_the_merge_runs_the_optimistic_replay_over_the_shared_recordings_whatever_it_finds,
+    case_a_re_run_merge_leaves_one_draft_for_its_tag_once_its_tarball_is_up,
     case_the_replay_reads_a_sweep_s_evidence_from_its_tarball_or_its_parts,
     case_a_missing_or_short_evidence_part_fails_its_reader_before_it_extracts,
     case_the_machine_sampler_logs_memory_disk_and_the_largest_processes,

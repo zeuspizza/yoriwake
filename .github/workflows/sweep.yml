@@ -793,6 +793,24 @@ jobs:
             mapfile -t partial < <(jq -r '.missing | to_entries[] | "\(.key)=\(.value)"' \
               "$(find merged -name sweep.json)")
           fi
+          # What optimistic mode would have cost, from the shared recordings' decision records:
+          # they are whole on this disk alone, the release holds them in parts. After the
+          # completion's evidence joined this run's, before the split. Its outcome never decides
+          # the sweep: a row failing its self-check is a finding of the report, written either way.
+          replay_started=$(date +%s)
+          # A recording's evidence holds its logs relative to bench/logs; its rows name them from
+          # the checkout's root.
+          mkdir -p optimistic-archive/bench/logs
+          while IFS= read -r -d '' kept; do
+            tar -xzf "$kept" -C optimistic-archive/bench/logs \
+              || echo "::warning::$kept did not unpack; its rows read as unrecorded"
+          done < <(find evidence -name '*-shared.tar.gz' -print0)
+          python3 bench/optimistic_replay.py --results "$(dirname "$(find merged -name sweep.json)")" \
+            --archive optimistic-archive --out optimistic-replay.json \
+            || echo "::warning::the optimistic replay names problems or failed; see its report"
+          rm -r optimistic-archive
+          [ ! -f optimistic-replay.json ] || extra+=(optimistic-replay.json)
+          echo "progress: merge: optimistic replay took $(( $(date +%s) - replay_started )) s"
           # The merged results, then each job's evidence (its maps and decision records, not the
           # guests' checkouts) in parts: a release asset must stay under 2 GiB, and the evidence
           # outgrew one in November 2026. The parts in name order are one tar.
@@ -821,13 +839,31 @@ jobs:
           echo "progress: merge: uploading ${#parts[@]} evidence parts, $(du -ch "${parts[@]}" | tail -n 1 | cut -f 1)"
           CREATED=$(gh release create "sweep-$RUN" --draft --title "$title" \
             --notes "$notes" "sweep-$RUN"-evidence.tar.part-*)
-          export CREATED
-          upload=$(gh api --paginate "repos/$REPO/releases" \
-            --jq '.[] | select(.html_url == env.CREATED) | .upload_url')
+          export CREATED TAG="sweep-$RUN"
+          # This attempt's draft and every earlier attempt's draft of the run, in one listing.
+          gh api --paginate "repos/$REPO/releases" --jq '.[]
+            | select(.html_url == env.CREATED or (.draft and .tag_name == env.TAG))
+            | [if .html_url == env.CREATED then "this" else "earlier" end, .id, .upload_url]
+            | @tsv' > drafts-of-run.tsv
+          upload=$(awk -F '\t' '$1 == "this" { print $3 }' drafts-of-run.tsv)
           [ -n "$upload" ] && [[ $upload != *$'\n'* ]] \
             || { echo "::error::the draft created as '$CREATED' is not listed once"; exit 1; }
           gh api -X POST "${upload%%\{*}?name=sweep-$RUN.tar.gz" -H 'Content-Type: application/gzip' \
             --input "sweep-$RUN.tar.gz" > /dev/null
+          # Now this draft holds every part and the tarball, the earlier attempts' go, so the tag
+          # names this one alone to whoever downloads or publishes it. Not before: an attempt that
+          # fails must leave the last good draft. Nor when this attempt lacks a project, which an
+          # earlier one may hold (its artifacts expired since). Drafts only, checked again at
+          # deletion: one published since the listing stays.
+          if [ "${#declared[@]}" -gt 0 ]; then
+            echo "::warning::this attempt lacks a project; earlier drafts of $TAG are kept"
+          else
+            awk -F '\t' '$1 == "earlier" { print $2 }' drafts-of-run.tsv | while read -r stale; do
+              [ "$(gh api "repos/$REPO/releases/$stale" --jq .draft)" = true ] || continue
+              gh api -X DELETE "repos/$REPO/releases/$stale" > /dev/null \
+                || echo "::warning::an earlier attempt's draft $stale of $TAG could not be deleted"
+            done
+          fi
           if [ "${#declared[@]}" -gt 0 ]; then
             echo "::error::missing from this sweep: $(printf '%s; ' "${declared[@]}")"
           fi

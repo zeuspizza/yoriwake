@@ -191,3 +191,9 @@ daemon_jvmargs = "-Xmx4g"
 # Its full run is over three times the corpus mean (0.8.0 sweep), so the latest-commits history
 # walks 10 commits, not 20.
 history_latest = 10
+
+# A MUTATION THE SUITE CANNOT ANSWER IN A RUN. A changed `Authorization` header name makes the REST
+# catalog's server reject every request, and each REST catalog test's client retries it with pauses
+# (Apache HttpClient's retry strategy), so the suite did not end within the slice's hour (0.9.0
+# sweep). Skipped by name; the draw takes the next candidate. Remove the entry to try it again.
+mutation_skipped = { "core/src/main/java/org/apache/iceberg/rest/auth/OAuth2Util.java::constant::AUTHORIZATION_HEADER" = "every REST catalog test retries the rejected request with pauses and the suite does not end" }

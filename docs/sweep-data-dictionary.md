@@ -73,7 +73,8 @@ or "does not apply", never zero. Figures derived from these fields carry the cav
   per slice where the rest of the arm did: `project`, `arm`, `slice` (`k/n`, null for the whole
   arm), `status` (`not-measured`, or `by-design` for a skip that is no failure: a Maven project's
   isolated and budget arms, the isolated arm of a project whose file sets
-  `isolated_capture_skipped`, the budget arm of a project whose last budget pick named no class,
+  `isolated_capture_skipped`, the budget arm of a project whose file sets `budget_capture_skipped`
+  or whose last budget pick named no class,
   once for the project, a replay of a project with no upstream history, a fixture or a Maven
   project), `cause` and `cause_detail` (at most 300 characters, or null). The cause is what the
   arm's job wrote where it wrote one (`record-failed`, `recording-failed` with the exit and the
