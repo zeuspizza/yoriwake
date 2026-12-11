@@ -47,6 +47,18 @@ final class Runner {
         String isolatedCaptureForks;
         /** {@code --build-timeout}: minutes a build may run, 0 for no limit; null derives it from step 0. */
         Integer buildTimeoutMinutes;
+        /** How each Maven build is started; null for a Gradle build. */
+        MavenBuild.Launch maven;
+
+        /** A replay option as the user gives it: {@code --name} to Gradle, {@code -Dyoriwake.replay.name} to Maven. */
+        String option(String name) {
+            return maven != null ? "-Dyoriwake.replay." + name : "--" + name;
+        }
+
+        /** {@link #option} with a value. */
+        String option(String name, String value) {
+            return maven != null ? option(name) + "=" + value : option(name) + " " + value;
+        }
     }
 
     /** A replay that cannot start or go on, with why; the walk's state is kept for a resume. */
@@ -73,7 +85,7 @@ final class Runner {
 
     private final Options options;
     private final PrintStream out;
-    private volatile GradleBuild build;
+    private volatile Build build;
     private volatile Checkpoint checkpoint;
     private volatile int current = -1;
     /** Set once the replay is stopping; guarded by this runner, so no row is written after the stop's own. */
@@ -99,7 +111,7 @@ final class Runner {
             try {
                 settings = Settings.read(options.catalog, options.settings);
             } catch (IllegalArgumentException e) {
-                throw new Stop("--settings: " + e.getMessage(), 2);
+                throw new Stop(options.option("settings") + ": " + e.getMessage(), 2);
             }
         }
         int recordings = settings == null ? 0 : settings.measured(Settings.Kind.RECORDING).size();
@@ -108,7 +120,7 @@ final class Runner {
                 + chain.get(n).substring(0, 10) + ": " + runs + ", plus re-runs of each failing test.");
         if (options.all || n > LARGE_REPLAY) {
             out.println("[yoriwake] replay: warning: " + n + " commits is about " + runs
-                    + " of the suite; replay fewer with --commits N.");
+                    + " of the suite; replay fewer with " + options.option("commits", "N") + ".");
         }
         Map<String, Object> key = key(top, n);
         File output = options.output;
@@ -126,7 +138,7 @@ final class Runner {
                 }
             }
         } catch (Checkpoint.Refused e) {
-            throw new Stop(e.getMessage(), 2);
+            throw new Stop(e.getMessage().replace("--resume", options.option("resume")), 2);
         }
     }
 
@@ -138,11 +150,11 @@ final class Runner {
             try (InputStream in = new FileInputStream(state)) {
                 saved.load(in);
             } catch (IOException e) {
-                throw new Stop("the replay's worktree is not recorded in " + state + "; start it again without --resume", 2);
+                throw new Stop("the replay's worktree is not recorded in " + state + "; start it again without " + options.option("resume"), 2);
             }
             base = new File(saved.getProperty("dir", ""));
             if (!new File(base, "worktree").isDirectory()) {
-                throw new Stop("the replay's worktree " + base + " is gone; start it again without --resume", 2);
+                throw new Stop("the replay's worktree " + base + " is gone; start it again without " + options.option("resume"), 2);
             }
         } else {
             removeKept(top, state);
@@ -181,11 +193,11 @@ final class Runner {
                         + (recorded == 0 ? "" : ", and the settings' recordings " + minutes(recorded))
                         + "; the remaining " + n + " steps, about " + minutes(estimate) + ".");
                 if (options.all || n > LARGE_REPLAY) {
-                    out.println("[yoriwake] replay: warning: " + n + " commits, about " + hours(estimate) + "; replay fewer with --commits N.");
+                    out.println("[yoriwake] replay: warning: " + n + " commits, about " + hours(estimate) + "; replay fewer with " + options.option("commits", "N") + ".");
                 }
                 if (estimate > confirmAbove() && !options.yes) {
                     out.println("[yoriwake] replay: stopped after step 0: the estimate, " + hours(estimate)
-                            + ", is over two hours. To go on, run the same command with --resume --yes.");
+                            + ", is over two hours. To go on, run the same command with " + options.option("resume") + " " + options.option("yes") + ".");
                     failed = false;
                     options.keep = true;
                     return EXIT_STOPPED_FOR_CONFIRMATION;
@@ -221,7 +233,7 @@ final class Runner {
     /** The full recording run at the oldest commit: its failures are the baseline, its map the first. */
     private Map<String, Object> stepZero(File worktree) throws Stop, IOException {
         checkout(worktree, chain.get(0));
-        GradleBuild.Result result = build.trial();
+        Build.Result result = build.trial(List.of());
         Map<String, Object> trial = build.trialJson();
         if (trial == null) {
             throw new Stop("the first commit of the replay did not build: " + result.firstError()
@@ -244,8 +256,8 @@ final class Runner {
             entry.put("task", path);
             entry.put("trialState", task.get("state"));
             entry.put("pluginVersion", ranVersion(own, path));
-            entry.put("captureAfter", MapFiles.captureCommit(MapFiles.forTask(build.cacheDir, path)));
-            entry.put("failures", new ArrayList<>(MapFiles.failures(MapFiles.forTask(build.cacheDir, path))));
+            entry.put("captureAfter", MapFiles.captureCommit(build.mapDir(path)));
+            entry.put("failures", new ArrayList<>(MapFiles.failures(build.mapDir(path))));
             tasks.add(entry);
         }
         row.put("tasks", tasks);
@@ -271,7 +283,7 @@ final class Runner {
      */
     private List<Object> recordSettings(File worktree) throws IOException {
         File base = worktree.getParentFile();
-        File maps = new File(build.cacheDir, MapFiles.MAP_ROOT_DIR);
+        File maps = build.mapRoot();
         File c0 = cacheFor(base, SettingsTable.C0);
         GradleBuild.deleteTree(c0);
         GradleBuild.copyTree(maps, new File(c0, MapFiles.MAP_ROOT_DIR));
@@ -290,8 +302,8 @@ final class Runner {
                 flags.add("-Pyoriwake.isolatedCaptureForks=" + options.isolatedCaptureForks);
             }
             out.println("[yoriwake] replay: recording " + setting.name + " at the first commit");
-            GradleBuild recording = newBuild(worktree, cache);
-            GradleBuild.Result result = recording.trial(flags);
+            Build recording = newBuild(worktree, cache);
+            Build.Result result = recording.trial(flags);
             Map<String, Object> trial = recording.trialJson();
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("setting", setting.name);
@@ -328,7 +340,7 @@ final class Runner {
         Map<String, String> captureBefore = new LinkedHashMap<>();
         for (Map<String, Object> task : rowTasks(rows.get(lastBuilt))) {
             String path = (String) task.get("task");
-            captureBefore.put(path, MapFiles.captureCommit(MapFiles.forTask(build.cacheDir, path)));
+            captureBefore.put(path, MapFiles.captureCommit(build.mapDir(path)));
         }
         Map<String, Map<String, Object>> answers;
         String queryError = null;
@@ -343,7 +355,7 @@ final class Runner {
         Map<String, Map<String, Map<String, Object>>> onceAnswers = new LinkedHashMap<>();
         if (settings != null) {
             for (String map : onceMaps(rows.get(0))) {
-                GradleBuild once = newBuild(worktree, cacheFor(worktree.getParentFile(), map));
+                Build once = newBuild(worktree, cacheFor(worktree.getParentFile(), map));
                 try {
                     onceAnswers.put(map, once.query(chain.get(0), new File(worktree.getParentFile(), "query-once"), settings.mapVariants()));
                 } catch (IOException e) {
@@ -353,7 +365,7 @@ final class Runner {
                 }
             }
         }
-        GradleBuild.Result result = build.trial();
+        Build.Result result = build.trial(List.of());
         Map<String, Object> trial = result.timedOut() ? null : build.trialJson();
         Map<String, String> own = build.ownCopies();
         boolean otherRelease = trial != null && trialTasks(trial).stream().anyMatch(t -> otherRelease(own, (String) t.get("task")));
@@ -381,10 +393,9 @@ final class Runner {
             return row;
         }
         if (trial == null || (recordedOrRan(trial) == 0 && !otherRelease)) {
-            if (result.timedOut()) {
-                // A build stopped mid-run may have left half a map; the commit did not build, so the map is as it was.
-                holdMaps(worktree.getParentFile(), k);
-            }
+            // A build stopped mid-run, or a reactor whose earlier modules ran their tests before a later
+            // one failed, may have recorded part of the maps; the commit did not build, so they are as they were.
+            holdMaps(worktree.getParentFile(), k);
             Map<String, Object> row = row(k, commit, chain.get(lastBuilt), "unbuildable");
             versions(row, own);
             row.put("error", result.failed() ? result.firstError() : queryError);
@@ -396,7 +407,7 @@ final class Runner {
         List<Object> tasks = new ArrayList<>();
         for (Map<String, Object> t : trialTasks(trial)) {
             String path = (String) t.get("task");
-            File mapDir = MapFiles.forTask(build.cacheDir, path);
+            File mapDir = build.mapDir(path);
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("task", path);
             entry.put("trialState", t.get("state"));
@@ -440,14 +451,14 @@ final class Runner {
         if (failures.isEmpty()) {
             return classified;
         }
+        // The failures a re-run can name, by their class.
         Set<String> filters = new LinkedHashSet<>();
         failures.forEach(id -> {
-            String filter = Step.filter(id);
-            if (filter != null) {
-                filters.add(filter);
+            if (Step.filter(id) != null) {
+                filters.add(id);
             }
         });
-        File mapDir = MapFiles.forTask(build.cacheDir, task);
+        File mapDir = build.mapDir(task);
         List<String> stopped = new ArrayList<>();
         List<List<String>> atCommit;
         List<List<String>> atBase;
@@ -461,10 +472,10 @@ final class Runner {
             GradleBuild.deleteTree(held);
             GradleBuild.copyTree(mapDir, held);
             try {
-                atCommit = reruns(task, filters, mapDir, Classify.RERUNS_AT_COMMIT, stopped);
+                atCommit = reruns(task, filters, Classify.RERUNS_AT_COMMIT, stopped);
                 checkout(worktree, chain.get(base));
                 try {
-                    atBase = reruns(task, filters, mapDir, Classify.RERUNS_AT_BASE, stopped);
+                    atBase = reruns(task, filters, Classify.RERUNS_AT_BASE, stopped);
                 } finally {
                     checkout(worktree, chain.get(k));
                 }
@@ -570,7 +581,7 @@ final class Runner {
      * stopped at its deadline adds its reason to {@code stopped}, and those after it on the same
      * side are not started: each would hang the same way.
      */
-    private List<List<String>> reruns(String task, Set<String> filters, File mapDir, int times, List<String> stopped) throws IOException {
+    private List<List<String>> reruns(String task, Set<String> filters, int times, List<String> stopped) throws IOException {
         List<List<String>> runs = new ArrayList<>();
         boolean timedOut = false;
         for (int i = 0; i < times; i++) {
@@ -578,17 +589,13 @@ final class Runner {
                 runs.add(null);
                 continue;
             }
-            new File(mapDir, MapFiles.TRIAL_TESTS_FILE).delete();
-            GradleBuild.Result result = build.rerun(task, new ArrayList<>(filters));
-            List<String> lines = MapFiles.trialTests(mapDir);
-            // No test matched any filter: the test is not there, which is an answer, not a failed run.
-            boolean ran = !lines.isEmpty() || result.printed("No tests found for given includes");
+            Build.Rerun rerun = build.rerun(task, new ArrayList<>(filters));
             // A re-run stopped at its deadline has no result, whatever it wrote before.
-            if (result.timedOut()) {
+            if (rerun.result.timedOut()) {
                 timedOut = true;
-                stopped.add(result.firstError());
+                stopped.add(rerun.result.firstError());
             }
-            runs.add(ran && !result.timedOut() ? lines : null);
+            runs.add(rerun.result.timedOut() ? null : rerun.lines);
         }
         return runs;
     }
@@ -610,8 +617,10 @@ final class Runner {
     }
 
     /** A build of the replay's builds, stopped at the replay's current deadline. */
-    private GradleBuild newBuild(File worktree, File cache) {
-        GradleBuild built = new GradleBuild(worktree, cache, options.initScripts, options.pluginVersion, System.getProperty("java.home"), out);
+    private Build newBuild(File worktree, File cache) {
+        Build built = options.maven != null
+                ? new MavenBuild(worktree, cache, options.maven, options.pluginVersion, System.getProperty("java.home"), out)
+                : new GradleBuild(worktree, cache, options.initScripts, options.pluginVersion, System.getProperty("java.home"), out);
         built.deadline(deadline);
         return built;
     }
@@ -698,7 +707,7 @@ final class Runner {
             stopping = true;
             step = current;
         }
-        GradleBuild running = build;
+        Build running = build;
         if (running != null) {
             running.stop();
         }
@@ -728,7 +737,7 @@ final class Runner {
      * from the maps it would have judged from, not from those its own interrupted run left.
      */
     private void holdMaps(File base, int k) throws IOException {
-        File maps = new File(build.cacheDir, MapFiles.MAP_ROOT_DIR);
+        File maps = build.mapRoot();
         File held = new File(base, "maps-before-step");
         File marker = new File(base, "maps-before-step.step");
         if (marker.isFile() && String.valueOf(k).equals(new String(Files.readAllBytes(marker.toPath()), StandardCharsets.UTF_8).trim())) {
@@ -771,10 +780,10 @@ final class Runner {
 
     private void refuseUpFront(File top) throws Stop, IOException {
         if (options.all && options.commits != null) {
-            throw new Stop("--all and --commits ask for two different chains; give one of them", 2);
+            throw new Stop(options.option("all") + " and " + options.option("commits") + " ask for two different chains; give one of them", 2);
         }
         if (options.commits != null && options.commits < 1) {
-            throw new Stop("--commits must be at least 1", 2);
+            throw new Stop(options.option("commits") + " must be at least 1", 2);
         }
         boolean shallow = "true".equals(git(top, "rev-parse", "--is-shallow-repository").trim());
         if (shallow && options.all) {
@@ -819,7 +828,7 @@ final class Runner {
         key.put("commits", (long) n);
         key.put("pluginVersion", options.pluginVersion);
         key.put("jdk", System.getProperty("java.vendor") + " " + System.getProperty("java.version"));
-        key.put("gradleWrapper", wrapperVersion(top));
+        newBuild(null, null).key(key, top);
         key.put("settings", settingsKey());
         return key;
     }
@@ -839,26 +848,13 @@ final class Runner {
         return list;
     }
 
-    private static String wrapperVersion(File top) {
-        File file = new File(top, "gradle/wrapper/gradle-wrapper.properties");
-        Properties properties = new Properties();
-        try (InputStream in = new FileInputStream(file)) {
-            properties.load(in);
-            String url = properties.getProperty("distributionUrl", "");
-            java.util.regex.Matcher m = java.util.regex.Pattern.compile("gradle-([^/]+?)-(bin|all)\\.zip").matcher(url);
-            return m.find() ? m.group(1) : url;
-        } catch (IOException e) {
-            return "unknown";
-        }
-    }
-
     private Map<String, Object> conditions(Map<String, Object> key) {
         Map<String, Object> conditions = new LinkedHashMap<>();
         conditions.put("Repository", options.project.getName());
         conditions.put("Chain", key.get("chainFirst") + ".." + key.get("chainLast") + ", " + key.get("commits") + " first-parent commits");
         conditions.put("Plugin", key.get("pluginVersion"));
         conditions.put("JDK", key.get("jdk"));
-        conditions.put("Gradle", key.get("gradleWrapper"));
+        newBuild(null, null).conditions(conditions, key);
         conditions.put("Machine", System.getProperty("os.name") + " " + System.getProperty("os.arch") + ", "
                 + Runtime.getRuntime().availableProcessors() + " processors");
         conditions.put("Date", Instant.now().toString().substring(0, 10));
@@ -867,10 +863,12 @@ final class Runner {
     }
 
     private void checkout(File worktree, String commit) throws IOException {
+        build.beforeCheckout();
         git(worktree, "checkout", "--quiet", "--detach", "--force", commit);
         if (new File(worktree, ".gitmodules").isFile()) {
             git(worktree, "submodule", "update", "--init", "--recursive");
         }
+        build.checkedOut();
     }
 
     private static Map<String, Object> row(int step, String commit, String base, String state) {

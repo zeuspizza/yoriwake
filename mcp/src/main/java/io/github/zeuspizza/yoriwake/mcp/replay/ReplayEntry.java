@@ -8,7 +8,8 @@ import java.io.PrintStream;
 /**
  * `replay`: what selection would have done on the repository's own last commits, each judged
  * against a full run of the suite at that commit. Started by the Gradle plugin's `yoriwakeReplay`,
- * which passes the build's directory, its init scripts and the plugin version.
+ * which passes the build's directory, its init scripts and the plugin version, or by the Maven
+ * plugin's `replay` goal, which passes how it runs Maven and HEAD's plugin configuration.
  */
 public final class ReplayEntry implements Entry {
 
@@ -42,11 +43,18 @@ public final class ReplayEntry implements Entry {
                     case "--catalog": options.catalog = new File(value(args, ++i)); break;
                     case "--settings": options.settings = value(args, ++i); break;
                     case "--isolated-capture-forks": options.isolatedCaptureForks = value(args, ++i); break;
+                    case "--maven": maven(options).mvn = value(args, ++i); break;
+                    case "--maven-version": maven(options).mavenVersion = value(args, ++i); break;
+                    case "--maven-settings": maven(options).settings = new File(value(args, ++i)); break;
+                    case "--maven-arg": maven(options).args.add(value(args, ++i)); break;
                     default: throw new IllegalArgumentException("unknown argument " + args[i]);
                 }
             }
             if (options.project == null || options.output == null) {
                 throw new IllegalArgumentException("--project and --output are required");
+            }
+            if (options.maven != null && (options.maven.mvn == null || options.maven.settings == null)) {
+                throw new IllegalArgumentException("a Maven replay needs --maven and --maven-settings");
             }
             if (options.buildTimeoutMinutes != null && options.buildTimeoutMinutes < 0) {
                 throw new IllegalArgumentException("--build-timeout takes minutes, 0 for no limit");
@@ -61,7 +69,8 @@ public final class ReplayEntry implements Entry {
             err.println("[yoriwake] replay: " + e.getMessage());
             err.println("Usage: replay --project <dir> --output <dir> [--commits N | --all] [--resume] [--keep] [--yes] [--build-timeout <minutes>]"
                     + " [--init-script <file>]... [--plugin-version <version>]"
-                    + " [--per-setting --catalog <file> [--settings <a,b,...>] [--isolated-capture-forks <n>]]");
+                    + " [--per-setting --catalog <file> [--settings <a,b,...>] [--isolated-capture-forks <n>]]"
+                    + " [--maven <mvn> --maven-settings <file> [--maven-version <version>] [--maven-arg <arg>]...]");
             return 2;
         }
         try {
@@ -73,6 +82,13 @@ public final class ReplayEntry implements Entry {
             err.println("[yoriwake] replay: could not go on: " + e.getMessage());
             return 1;
         }
+    }
+
+    private static MavenBuild.Launch maven(Runner.Options options) {
+        if (options.maven == null) {
+            options.maven = new MavenBuild.Launch();
+        }
+        return options.maven;
     }
 
     private static String value(String[] args, int at) {

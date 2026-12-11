@@ -23,6 +23,14 @@ internal object DoctorReplay {
 
     /** The command that runs the replay the doctor reads. */
     const val COMMAND = "./gradlew yoriwakeDoctor --replay"
+    const val MAVEN_COMMAND = "mvn yoriwake:doctor -D${SettingNames.REPLAY}"
+
+    private fun command(host: Doctor.Host) = if (host == Doctor.Host.MAVEN) MAVEN_COMMAND else COMMAND
+
+    /** The doctor's replay option [name] (`commits`, `resume`, `yes`) as [host] spells it. */
+    private fun option(host: Doctor.Host, name: String, value: String? = null) =
+        if (host == Doctor.Host.MAVEN) "-D${SettingNames.REPLAY}.$name" + (value?.let { "=$it" } ?: "")
+        else "--$name" + (value?.let { " $it" } ?: "")
 
     const val HEADING = "From a replay of this build's history"
     const val QUESTIONS_HEADING = "Questions the replay cannot decide"
@@ -50,13 +58,14 @@ internal object DoctorReplay {
         NOT_CHECKED("not-checked"),
     }
 
-    /** The `-P` flag a replayed setting is turned on with, by its name in the table (`isolatedCaptureBudget=2x`). */
-    private fun flag(name: String, entry: SettingsCatalog.Entry): String {
+    /** The `-P` (Maven: `-D`) flag a replayed setting is turned on with, by its name in the table (`isolatedCaptureBudget=2x`). */
+    private fun flag(name: String, entry: SettingsCatalog.Entry, host: Doctor.Host): String {
         val value = name.substringAfter('=', "")
+        val prefix = if (host == Doctor.Host.MAVEN) "-D" else "-P"
         return when {
-            entry.property == SettingNames.MODE -> "-P${SettingNames.MODE}=optimistic"
-            value.isNotEmpty() -> "-P${entry.property}=$value"
-            else -> "-P${entry.property}"
+            entry.property == SettingNames.MODE -> "$prefix${SettingNames.MODE}=optimistic"
+            value.isNotEmpty() -> "$prefix${entry.property}=$value"
+            else -> "$prefix${entry.property}"
         }
     }
 
@@ -65,22 +74,28 @@ internal object DoctorReplay {
             it.replay != null && it.replay != SettingsCatalog.Replay.LISTED && it.replayName == name.substringBefore('=')
         }
 
-    /** The line to add for a replayed setting, in the form the catalog gives it. */
-    fun line(name: String): String? {
+    /**
+     * The line to add for a replayed setting, in the form the catalog gives it: on Maven, an element
+     * of the plugin's `<configuration>` where the plugin reads one, else the `-D` property.
+     */
+    fun line(name: String, host: Doctor.Host = Doctor.Host.GRADLE): String? {
         val entry = entry(name) ?: return null
+        val prefix = if (host == Doctor.Host.MAVEN) "-D" else "-P"
         return when {
+            entry.extension != null && host == Doctor.Host.MAVEN ->
+                "<${entry.extension}>true</${entry.extension}>  (in the yoriwake plugin's <configuration>)"
             entry.extension != null -> "yoriwake { ${entry.extension} = true }"
-            entry.property == SettingNames.MODE -> "${flag(name, entry)}  (beside -P${SettingNames.SELECT}, on the selecting job)"
-            entry.read == SettingsCatalog.Read.RECORDING -> "${flag(name, entry)}  (on the recording job)"
-            else -> "${flag(name, entry)}  (on the selecting job)"
+            entry.property == SettingNames.MODE -> "${flag(name, entry, host)}  (beside $prefix${SettingNames.SELECT}, on the selecting job)"
+            entry.read == SettingsCatalog.Read.RECORDING -> "${flag(name, entry, host)}  (on the recording job)"
+            else -> "${flag(name, entry, host)}  (on the selecting job)"
         }
     }
 
-    private fun optIn(name: String): Finding? {
+    private fun optIn(name: String, host: Doctor.Host): Finding? {
         val entry = entry(name) ?: return null
         return Finding(
             Doctor.Token.OPT_IN.token, Severity.NARROWS, "$name narrows: ${entry.cost}",
-            source = Doctor.Source.REPLAY, line = line(name),
+            source = Doctor.Source.REPLAY, line = line(name, host),
         )
     }
 
@@ -118,10 +133,11 @@ internal object DoctorReplay {
         inHistory: (String) -> Boolean,
         catalog: List<SettingsCatalog.ReplaySetting>?,
         defaultOutput: Boolean,
+        host: Doctor.Host = Doctor.Host.GRADLE,
     ): Section {
         val file = File(dir, "replay.json")
-        if (!file.isFile) return withoutTable("no replay of this build's history was found in $dir", catalog, defaultOutput)
-        return runCatching { fromTable(file, pluginVersion, inHistory, catalog, defaultOutput) }.getOrElse {
+        if (!file.isFile) return withoutTable("no replay of this build's history was found in $dir", catalog, defaultOutput, host)
+        return runCatching { fromTable(file, pluginVersion, inHistory, catalog, defaultOutput, host) }.getOrElse {
             Section(State.NOT_CHECKED, listOf(Doctor.notChecked("The replay in $dir", it.message ?: it.toString(), Doctor.Source.REPLAY)))
         }
     }
@@ -132,12 +148,15 @@ internal object DoctorReplay {
         inHistory: (String) -> Boolean,
         catalog: List<SettingsCatalog.ReplaySetting>?,
         defaultOutput: Boolean,
+        host: Doctor.Host,
     ): Section {
         val json = Json.parse(file.readText()) as? Map<*, *> ?: throw IllegalArgumentException("replay.json is not an object")
         val key = json["key"] as? Map<*, *> ?: throw IllegalArgumentException("replay.json has no key")
         val settings = json["settings"] as? Map<*, *>
             ?: return withoutTable(
-                "the replay in ${file.parentFile} did not decide each setting (it ran without --per-setting)", catalog, defaultOutput,
+                "the replay in ${file.parentFile} did not decide each setting (it ran without " +
+                    "${if (host == Doctor.Host.MAVEN) "-D${SettingNames.REPLAY}.perSetting" else "--per-setting"})",
+                catalog, defaultOutput, host,
             )
         val ranVersion = key["pluginVersion"] as? String
         val last = key["chainLast"] as? String ?: throw IllegalArgumentException("replay.json names no last commit")
@@ -153,7 +172,7 @@ internal object DoctorReplay {
                 listOf(
                     Finding(
                         Doctor.Token.REPLAY_STALE.token, Severity.INFO, "the replay in ${file.parentFile} is stale: $stale",
-                        remedy = "replay again: $COMMAND", source = Doctor.Source.REPLAY,
+                        remedy = "replay again: ${command(host)}", source = Doctor.Source.REPLAY,
                     ),
                 ),
             )
@@ -173,12 +192,13 @@ internal object DoctorReplay {
                     Finding(
                         Doctor.Token.REPLAY_CANNOT_TELL.token, Severity.INFO,
                         "$heading: no replayed commit broke a test, so the replay cannot tell whether a setting misses",
-                        remedy = "replay more commits: $COMMAND --commits <N>, up to $MAX_COMMITS", source = Doctor.Source.REPLAY,
+                        remedy = "replay more commits: ${command(host)} ${option(host, "commits", "<N>")}, up to $MAX_COMMITS",
+                        source = Doctor.Source.REPLAY,
                     ),
                 ),
             )
         }
-        val questions = optimisticQuestion(rows, default)
+        val questions = optimisticQuestion(rows, default, host)
         if (a == null || a.absent != null || a.missed > 0) {
             val why = when {
                 a == null -> "the table has no combined row"
@@ -200,9 +220,9 @@ internal object DoctorReplay {
                 questions = questions,
             )
         }
-        val recommended = a.settings.map { optIn(it) ?: throw IllegalArgumentException("$it is not a setting of this plugin version") }
+        val recommended = a.settings.map { optIn(it, host) ?: throw IllegalArgumentException("$it is not a setting of this plugin version") }
         // Row B is asked only when it, measured together, missed none of the failures at risk too.
-        val rowB = if (b != null && b.absent == null && b.missed == 0L && b.atRisk > 0) rowBQuestion(a, b) else null
+        val rowB = if (b != null && b.absent == null && b.missed == 0L && b.atRisk > 0) rowBQuestion(a, b, host) else null
         return Section(
             State.RECOMMENDED,
             listOf(
@@ -221,7 +241,7 @@ internal object DoctorReplay {
 
 
     /** Optimistic mode, never combined and never recommended outright: asked when it ran fewer tests than the default. */
-    private fun optimisticQuestion(rows: List<Row>, default: Row): List<Question> {
+    private fun optimisticQuestion(rows: List<Row>, default: Row, host: Doctor.Host): List<Question> {
         val optimistic = rows.firstOrNull { it.name == SettingsCatalog.OPTIMISTIC } ?: return emptyList()
         val ran = optimistic.testsRun ?: return emptyList()
         val byDefault = default.testsRun ?: return emptyList()
@@ -233,16 +253,16 @@ internal object DoctorReplay {
                 Doctor.Token.REPLAY_OPTIMISTIC.token,
                 "would you accept ${optimistic.missed} missed of ${optimistic.atRisk} failures for $fewer fewer tests? " +
                     "Optimistic mode ${entry.cost}",
-                yes = listOfNotNull(line(SettingsCatalog.OPTIMISTIC)),
+                yes = listOfNotNull(line(SettingsCatalog.OPTIMISTIC, host)),
                 no = emptyList(),
             ),
         )
     }
 
     /** Row B: row A's settings with a recording-time one, whose cost is a longer recording. */
-    private fun rowBQuestion(a: Row, b: Row): Question? {
+    private fun rowBQuestion(a: Row, b: Row, host: Doctor.Host): Question? {
         val added = b.settings.filter { it !in a.settings }
-        val lines = added.map { line(it) ?: return null }
+        val lines = added.map { line(it, host) ?: return null }
         val fewer = if (a.testsRun != null && b.testsRun != null) (a.testsRun - b.testsRun).roundToLong() else null
         val costs = added.joinToString("; ") { "$it narrows: ${entry(it)?.cost}" }
         return Question(
@@ -256,12 +276,12 @@ internal object DoctorReplay {
     }
 
     /** Without a table: which settings a replay would decide for this build, what it costs, and the command. */
-    private fun withoutTable(found: String, catalog: List<SettingsCatalog.ReplaySetting>?, defaultOutput: Boolean): Section {
+    private fun withoutTable(found: String, catalog: List<SettingsCatalog.ReplaySetting>?, defaultOutput: Boolean, host: Doctor.Host): Section {
         if (catalog == null) {
             return Section(
                 State.NO_TABLE,
                 listOf(
-                    Finding(Doctor.Token.REPLAY_NONE.token, Severity.INFO, found, remedy = COMMAND, source = Doctor.Source.REPLAY),
+                    Finding(Doctor.Token.REPLAY_NONE.token, Severity.INFO, found, remedy = command(host), source = Doctor.Source.REPLAY),
                     Doctor.notChecked("Which settings a replay would decide", "the build's projects could not be read", Doctor.Source.REPLAY),
                 ),
             )
@@ -276,9 +296,13 @@ internal object DoctorReplay {
                 Finding(
                     Doctor.Token.REPLAY_NONE.token, Severity.INFO,
                     "$found; a replay would decide ${judged.joinToString(", ") { it.name }.ifEmpty { "no setting" }} for this build",
-                    remedy = "$COMMAND  ($cost)",
+                    remedy = "${command(host)}  ($cost)",
                     details = catalog.filter { !it.judged }.map { "${it.name}: ${it.reason}" } +
-                        listOfNotNull(if (defaultOutput) "the replay writes to build/yoriwake-replay, which clean deletes" else null),
+                        listOfNotNull(
+                            if (!defaultOutput) null
+                            else if (host == Doctor.Host.MAVEN) "the replay writes to target/yoriwake-replay, which mvn clean deletes"
+                            else "the replay writes to build/yoriwake-replay, which clean deletes",
+                        ),
                     source = Doctor.Source.REPLAY,
                 ),
             ),
@@ -299,7 +323,7 @@ internal object DoctorReplay {
      * written before [started] is not the answer to it, so the doctor names the stop and recommends
      * nothing from an older table.
      */
-    fun unfinished(dir: File, started: Long, why: String): Section? {
+    fun unfinished(dir: File, started: Long, why: String, host: Doctor.Host = Doctor.Host.GRADLE): Section? {
         val file = File(dir, "replay.json")
         if (file.isFile && file.lastModified() >= started) return null
         return Section(
@@ -307,7 +331,8 @@ internal object DoctorReplay {
             listOf(
                 Finding(
                     Doctor.Token.REPLAY_NONE.token, Severity.INFO, "the replay asked for did not finish: $why; nothing is recommended",
-                    remedy = "$COMMAND --resume --yes, with the same --commits, continues a replay that stopped",
+                    remedy = "${command(host)} ${option(host, "resume")} ${option(host, "yes")}, with the same " +
+                        "${option(host, "commits")}, continues a replay that stopped",
                     source = Doctor.Source.REPLAY,
                 ),
             ),
@@ -315,12 +340,13 @@ internal object DoctorReplay {
     }
 
     /** Refuses a `--commits` outside 1-[MAX_COMMITS], before the replay starts; null when it is in range. */
-    fun refuseCommits(commits: String?): String? {
+    fun refuseCommits(commits: String?, host: Doctor.Host = Doctor.Host.GRADLE): String? {
         if (commits == null) return null
         val n = commits.toIntOrNull()
+        val all = if (host == Doctor.Host.MAVEN) "mvn yoriwake:replay -D${SettingNames.REPLAY}.all" else "yoriwakeReplay --all"
         return if (n == null || n < 1 || n > MAX_COMMITS) {
-            "--commits takes 1 to $MAX_COMMITS, not $commits; the replay did not start ($MAX_COMMITS is the doctor's limit; " +
-                "yoriwakeReplay --all replays the whole history)"
+            "${option(host, "commits")} takes 1 to $MAX_COMMITS, not $commits; the replay did not start ($MAX_COMMITS is the doctor's limit; " +
+                "$all replays the whole history)"
         } else null
     }
 

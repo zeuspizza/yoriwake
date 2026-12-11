@@ -275,6 +275,27 @@ class DoctorReplayTest {
     }
 
     @Test
+    fun `on Maven the remedies name the Maven goal, its properties and its output directory`(@TempDir dir: File) {
+        val catalog = DoctorReplay.catalog(listOf("optimistic\tselection\ttrue\t"))
+        val none = DoctorReplay.read(dir, version, { true }, catalog, defaultOutput = true, host = Doctor.Host.MAVEN).text()
+        assertContains(none, DoctorReplay.MAVEN_COMMAND)
+        assertContains(none, "target/yoriwake-replay, which mvn clean deletes")
+        assertFalse("yoriwakeDoctor" in none, none)
+
+        File(dir, "replay.json").writeText("""{"version":1,"key":{"chainLast":"$last","commits":3,"pluginVersion":"$version"}}""")
+        val plain = DoctorReplay.read(dir, version, { true }, catalog, defaultOutput = true, host = Doctor.Host.MAVEN).text()
+        assertContains(plain, "-Dyoriwake.replay.perSetting")
+        assertFalse("--per-setting" in plain, plain)
+
+        File(dir, "replay.json").setLastModified(1_000)
+        val stopped = assertNotNull(DoctorReplay.unfinished(dir, started = 2_000, why = "it stopped with exit 3", host = Doctor.Host.MAVEN))
+        assertContains(
+            stopped.findings.single().remedy.orEmpty(),
+            "${DoctorReplay.MAVEN_COMMAND} -Dyoriwake.replay.resume -Dyoriwake.replay.yes, with the same -Dyoriwake.replay.commits",
+        )
+    }
+
+    @Test
     fun `a replay without per-setting is not an error, and a malformed one could not be checked`(@TempDir dir: File) {
         File(dir, "replay.json").writeText("""{"version":1,"key":{"chainLast":"$last","commits":3,"pluginVersion":"$version"}}""")
         val plain = read(dir)
@@ -294,6 +315,19 @@ class DoctorReplayTest {
         assertEquals("-Pyoriwake.isolatedCaptureBudget=3x  (on the recording job)", DoctorReplay.line("isolatedCaptureBudget=3x"))
         assertNull(DoctorReplay.line("recordSequentially"), "a setting the replay only lists has no replay line")
         assertNull(DoctorReplay.line("noSuchSetting"))
+    }
+
+    @Test
+    fun `on Maven a setting's line is a configuration element where the plugin reads one, else a -D property`() {
+        val maven = Doctor.Host.MAVEN
+        assertEquals("<narrowLineOnlyChanges>true</narrowLineOnlyChanges>  (in the yoriwake plugin's <configuration>)", DoctorReplay.line("narrowLineOnlyChanges", maven))
+        assertEquals("-Dyoriwake.isolatedCapture  (on the recording job)", DoctorReplay.line("isolatedCapture", maven))
+        assertEquals("-Dyoriwake.mode=optimistic  (beside -Dyoriwake.select, on the selecting job)", DoctorReplay.line("optimistic", maven))
+        assertEquals(
+            "-Dyoriwake.replay.commits takes 1 to 200, not 0; the replay did not start (200 is the doctor's limit; " +
+                "mvn yoriwake:replay -Dyoriwake.replay.all replays the whole history)",
+            DoctorReplay.refuseCommits("0", maven),
+        )
     }
 
     @Test

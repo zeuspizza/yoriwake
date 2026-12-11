@@ -60,10 +60,12 @@ internal class Settings(
         const val ALWAYS_RUN = "yoriwake.alwaysRun"
 
         fun of(session: MavenSession): Settings {
-            val configuration = session.projects.firstNotNullOfOrNull { it.getPlugin(PLUGIN_KEY) }?.configuration as? Xpp3Dom
-            val enabled = session.userProperties.getProperty(ENABLED)?.let { parseFlag(ENABLED, it) }
-                ?: configuration?.getChild("enabled")?.value?.let { parseFlag("<enabled>", it.trim()) }
-                ?: true
+            val configuration = session.projects.firstNotNullOfOrNull { entry(it, session) }
+            // A replayed build passes yoriwake.enabled=false for the commit's own copy of the plugin, never for the replay's.
+            val enabled = ReplayWiring.active(session) ||
+                (session.userProperties.getProperty(ENABLED)?.let { parseFlag(ENABLED, it) }
+                    ?: configuration?.getChild("enabled")?.value?.let { parseFlag("<enabled>", it.trim()) }
+                    ?: true)
             val owner = "the yoriwake plugin's <configuration>"
             val fullRunBranches = try {
                 RunPlan.fullRunBranches(
@@ -97,7 +99,7 @@ internal class Settings(
          * pattern that would pin every test fails the build, as on Gradle.
          */
         fun alwaysRunOf(project: MavenProject, session: MavenSession): List<String> {
-            val configuration = project.getPlugin(PLUGIN_KEY)?.configuration as? Xpp3Dom
+            val configuration = entry(project, session)
             return checked(session.userProperties.getProperty(ALWAYS_RUN)?.split(',').orEmpty(), "-D$ALWAYS_RUN") +
                 checked(
                     configuration?.getChild("alwaysRun")?.children?.map { it.value.orEmpty() }.orEmpty(),
@@ -270,8 +272,17 @@ internal class Settings(
         private fun moduleConfiguration(project: MavenProject, session: MavenSession): Xpp3Dom? {
             val root = session.request.multiModuleProjectDirectory?.absoluteFile
             val top = session.allProjects.firstOrNull { it.basedir?.absoluteFile == root } ?: session.topLevelProject
-            return (project.getPlugin(PLUGIN_KEY) ?: top?.getPlugin(PLUGIN_KEY))?.configuration as? Xpp3Dom
+            return entry(project, session) ?: top?.let { entry(it, session) }
         }
+
+        /**
+         * [project]'s own plugin `<configuration>`, empty when it declares the plugin without one,
+         * null when it does not declare it; HEAD's while a replay builds an older commit, which is
+         * judged under today's configuration.
+         */
+        private fun entry(project: MavenProject, session: MavenSession): Xpp3Dom? =
+            if (ReplayWiring.active(session)) ReplayWiring.configuration(session, project)
+            else project.getPlugin(PLUGIN_KEY)?.let { it.configuration as? Xpp3Dom ?: Xpp3Dom("configuration") }
 
         private fun checked(patterns: List<String>, source: String): List<String> {
             val kept = patterns.map(String::trim).filter(String::isNotEmpty)
@@ -331,7 +342,7 @@ internal class Settings(
                 ?.let { return it.path }
             for (project in session.allProjects) {
                 if (project.originalModel?.properties?.containsKey(name) == true) return "${project.artifactId}'s <properties>"
-                val configuration = project.getPlugin(PLUGIN_KEY)?.configuration as? Xpp3Dom
+                val configuration = entry(project, session)
                 if (configuration?.getChild("mode") != null) return "${project.artifactId}'s yoriwake <configuration>"
             }
             return null

@@ -56,7 +56,7 @@ class GradleBuildTest {
         build.deadline(1500);
 
         long started = System.currentTimeMillis();
-        GradleBuild.Result result = build.run(List.of("test"));
+        Build.Result result = build.run(List.of("test"));
 
         assertTrue(System.currentTimeMillis() - started < 60_000, "the build was not stopped at its deadline");
         assertTrue(result.timedOut());
@@ -73,7 +73,7 @@ class GradleBuildTest {
         GradleBuild build = new GradleBuild(dir, new File(dir, "cache"), List.of(), null, null, new PrintStream(OutputStream.nullOutputStream()));
         build.deadline(60_000);
 
-        GradleBuild.Result result = build.run(List.of("test"));
+        Build.Result result = build.run(List.of("test"));
 
         assertFalse(result.timedOut());
         assertEquals(0, result.exit);

@@ -24,52 +24,17 @@ import java.util.Map;
  * anew, without the configuration cache, so the init script sees which projects apply their own
  * copy of the plugin. A build that runs past its deadline is stopped with everything it started.
  */
-final class GradleBuild {
+final class GradleBuild implements Build {
 
-    /** What one build did: its exit code, the last lines it printed and how long it took. */
-    static final class Result {
-        final int exit;
-        final List<String> lines;
-        final long millis;
-        /** The deadline it ran past, when the replay stopped it for that; 0 otherwise. */
-        final long timedOutAfter;
-
-        Result(int exit, List<String> lines) {
-            this(exit, lines, 0, 0);
-        }
-
-        Result(int exit, List<String> lines, long millis, long timedOutAfter) {
-            this.exit = exit;
-            this.lines = lines;
-            this.millis = millis;
-            this.timedOutAfter = timedOutAfter;
-        }
-
-        boolean failed() {
-            return exit != 0 || timedOut();
-        }
-
-        boolean timedOut() {
-            return timedOutAfter > 0;
-        }
-
-        /** Gradle's own first line under "What went wrong", or the last line printed; a stopped build says why. */
-        String firstError() {
-            if (timedOut()) {
-                return timedOutMessage(timedOutAfter);
+    /** Gradle's own first line under "What went wrong". */
+    static final Build.ErrorLine WHAT_WENT_WRONG = lines -> {
+        for (int i = 0; i < lines.size() - 1; i++) {
+            if (lines.get(i).startsWith("* What went wrong:")) {
+                return lines.get(i + 1).trim();
             }
-            for (int i = 0; i < lines.size() - 1; i++) {
-                if (lines.get(i).startsWith("* What went wrong:")) {
-                    return lines.get(i + 1).trim();
-                }
-            }
-            return lines.isEmpty() ? "the build printed nothing" : lines.get(lines.size() - 1).trim();
         }
-
-        boolean printed(String text) {
-            return lines.stream().anyMatch(l -> l.contains(text));
-        }
-    }
+        return null;
+    };
 
     private static final int TAIL = 400;
 
@@ -93,21 +58,27 @@ final class GradleBuild {
         this.log = log;
     }
 
-    /** Stops each later build that runs longer than {@code millis}; 0 lets it run. */
-    void deadline(long millis) {
-        deadlineMillis = millis;
+    @Override
+    public File mapRoot() {
+        return new File(cacheDir, MapFiles.MAP_ROOT_DIR);
     }
 
-    static String timedOutMessage(long millis) {
-        return "the build ran past the replay's deadline of " + Math.max(1, Math.round(millis / 60000.0))
-                + " min and was stopped (--build-timeout sets it)";
+    @Override
+    public File mapDir(String task) {
+        return MapFiles.forTask(cacheDir, task);
+    }
+
+    @Override
+    public void deadline(long millis) {
+        deadlineMillis = millis;
     }
 
     /**
      * The projects of the last build that applied their own copy of the plugin, each with that
      * copy's release, as the init script wrote them; empty when none did.
      */
-    Map<String, String> ownCopies() throws IOException {
+    @Override
+    public Map<String, String> ownCopies() throws IOException {
         Map<String, String> copies = new LinkedHashMap<>();
         if (!pluginVersions().isFile()) {
             return copies;
@@ -131,8 +102,9 @@ final class GradleBuild {
     }
 
     /** As {@link #query(String, File)}, each answer also deciding {@code variants} (its {@code variants} field). */
+    @Override
     @SuppressWarnings("unchecked")
-    Map<String, Map<String, Object>> query(String base, File out, List<String> variants) throws IOException {
+    public Map<String, Map<String, Object>> query(String base, File out, List<String> variants) throws IOException {
         deleteTree(out);
         Files.createDirectories(out.toPath());
         List<String> args = new ArrayList<>(List.of("yoriwakeQuery", "--output-dir=" + out.getAbsolutePath(), "-Pyoriwake.base=" + base));
@@ -160,13 +132,9 @@ final class GradleBuild {
         return answers;
     }
 
-    /** A full, recording run of every test task in trial mode, whatever its tests do. */
-    Result trial() throws IOException {
-        return trial(List.of());
-    }
-
-    /** As {@link #trial()}, with a setting's {@code flags} on. */
-    Result trial(List<String> flags) throws IOException {
+    /** A full, recording run of every test task in trial mode, whatever its tests do, with a setting's {@code flags} on. */
+    @Override
+    public Result trial(List<String> flags) throws IOException {
         deleteTree(trialDir());
         List<String> args = new ArrayList<>(List.of("-Pyoriwake.trial", "--continue"));
         args.addAll(flags);
@@ -175,20 +143,62 @@ final class GradleBuild {
     }
 
     /** The trial's verdict the last {@link #trial} wrote, or null when it wrote none. */
+    @Override
     @SuppressWarnings("unchecked")
-    Map<String, Object> trialJson() throws IOException {
+    public Map<String, Object> trialJson() throws IOException {
         File file = new File(trialDir(), "trial.json");
         return file.isFile() ? (Map<String, Object>) Json.parse(read(file)) : null;
     }
 
     /** The test task alone, filtered to {@code filters}, in trial mode so it runs and reports each test. */
-    Result rerun(String taskPath, List<String> filters) throws IOException {
+    @Override
+    public Rerun rerun(String taskPath, List<String> ids) throws IOException {
+        java.util.Set<String> filters = new java.util.LinkedHashSet<>();
+        ids.forEach(id -> filters.add(Step.filter(id)));
+        File tests = new File(mapDir(taskPath), MapFiles.TRIAL_TESTS_FILE);
+        tests.delete();
         List<String> args = new ArrayList<>(List.of("-Pyoriwake.trial", "--continue", taskPath));
         for (String filter : filters) {
             args.add("--tests");
             args.add(filter);
         }
-        return run(args);
+        Result result = run(args);
+        List<String> lines = MapFiles.trialTests(mapDir(taskPath));
+        // No test matched any filter: the test is not there, which is an answer, not a failed run.
+        boolean ran = !lines.isEmpty() || result.printed("No tests found for given includes");
+        return new Rerun(result, ran ? lines : null);
+    }
+
+    @Override
+    public void checkedOut() {
+        // The init script applies the plugin; nothing is written into the worktree.
+    }
+
+    @Override
+    public void beforeCheckout() {
+    }
+
+    @Override
+    public void key(Map<String, Object> key, File top) {
+        key.put("gradleWrapper", wrapperVersion(top));
+    }
+
+    @Override
+    public void conditions(Map<String, Object> conditions, Map<String, Object> key) {
+        conditions.put("Gradle", key.get("gradleWrapper"));
+    }
+
+    private static String wrapperVersion(File top) {
+        File file = new File(top, "gradle/wrapper/gradle-wrapper.properties");
+        java.util.Properties properties = new java.util.Properties();
+        try (java.io.InputStream in = new java.io.FileInputStream(file)) {
+            properties.load(in);
+            String url = properties.getProperty("distributionUrl", "");
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("gradle-([^/]+?)-(bin|all)\\.zip").matcher(url);
+            return m.find() ? m.group(1) : url;
+        } catch (IOException e) {
+            return "unknown";
+        }
     }
 
     private File trialDir() {
@@ -238,7 +248,7 @@ final class GradleBuild {
                 try {
                     if (!process.waitFor(deadline, java.util.concurrent.TimeUnit.MILLISECONDS)) {
                         timedOut.set(true);
-                        log.println("[yoriwake] replay: " + timedOutMessage(deadline));
+                        log.println("[yoriwake] replay: " + Build.timedOutMessage(deadline));
                         destroyTree(process);
                     }
                 } catch (InterruptedException ignored) {
@@ -262,7 +272,7 @@ final class GradleBuild {
                 // A build the replay killed has no result to keep.
                 throw new IOException("the replay stopped");
             }
-            return new Result(exit, new ArrayList<>(tail), System.currentTimeMillis() - started, timedOut.get() ? deadline : 0);
+            return new Result(exit, new ArrayList<>(tail), System.currentTimeMillis() - started, timedOut.get() ? deadline : 0, WHAT_WENT_WRONG);
         } catch (InterruptedException e) {
             stop();
             Thread.currentThread().interrupt();
@@ -275,8 +285,8 @@ final class GradleBuild {
         }
     }
 
-    /** Stops the running build and everything it started; no build starts after it. */
-    void stop() {
+    @Override
+    public void stop() {
         Process process;
         synchronized (this) {
             stopped = true;
@@ -288,7 +298,7 @@ final class GradleBuild {
     }
 
     /** The process and everything it started, listed before any is killed so none is orphaned first. */
-    private static void destroyTree(Process process) {
+    static void destroyTree(Process process) {
         List<ProcessHandle> descendants = process.descendants().collect(java.util.stream.Collectors.toList());
         descendants.forEach(ProcessHandle::destroyForcibly);
         process.destroyForcibly();

@@ -1,0 +1,128 @@
+package io.github.zeuspizza.yoriwake.mcp.replay;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.File;
+import java.io.OutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class MavenBuildTest {
+
+    @Test
+    void aCommitWithoutExtensionsGetsTheReplaysPluginAlone() {
+        String written = MavenBuild.extensions(null, "1.2.3");
+        assertTrue(written.contains("<artifactId>yoriwake-maven-plugin</artifactId>\n    <version>1.2.3</version>"), written);
+        assertEquals(1, written.split("<extension>", -1).length - 1, written);
+    }
+
+    @Test
+    void aCommitsOwnExtensionsAreKeptAndItsCopyOfThePluginReplaced() {
+        String own = "<extensions>\n  <extension>\n    <groupId>io.github.zeuspizza</groupId>\n"
+                + "    <artifactId>yoriwake-maven-plugin</artifactId>\n    <version>0.1.0</version>\n  </extension>\n"
+                + "  <extension>\n    <groupId>org.apache.maven.extensions</groupId>\n"
+                + "    <artifactId>maven-build-cache-extension</artifactId>\n    <version>1.2.0</version>\n  </extension>\n</extensions>\n";
+        String written = MavenBuild.extensions(own, "1.2.3");
+        assertTrue(written.contains("maven-build-cache-extension"), written);
+        assertFalse(written.contains("0.1.0"), written);
+        assertTrue(written.contains("<version>1.2.3</version>"), written);
+        assertEquals(2, written.split("<extension>", -1).length - 1, written);
+    }
+
+    @Test
+    void theFirstErrorIsMavensFirstErrorLineThatSaysSomething() {
+        Build.Result result = new Build.Result(1, List.of("[INFO] Building lib", "[ERROR] ", "[ERROR] COMPILATION ERROR :", "[ERROR] x"),
+                10, 0, MavenBuild.FIRST_ERROR);
+        assertEquals("COMPILATION ERROR :", result.firstError());
+    }
+
+    @Test
+    void eachExecutionTheBuildListedIsATaskInTheTrialsVerdict(@TempDir File dir) throws Exception {
+        File cache = new File(dir, "cache");
+        MavenBuild build = new MavenBuild(dir, cache, new MavenBuild.Launch(), "1.2.3", null, new PrintStream(OutputStream.nullOutputStream()));
+        File trial = new File(dir, "cache.trial");
+        Files.createDirectories(trial.toPath());
+        String recorded = "g:lib:maven-surefire-plugin:default-test";
+        String declined = "g:app:maven-surefire-plugin:default-test";
+        String empty = "g:api:maven-surefire-plugin:default-test";
+        String stale = "g:web:maven-surefire-plugin:default-test";
+        Runner.git(dir, "init", "-q");
+        Runner.git(dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "c");
+        String head = Runner.git(dir, "rev-parse", "HEAD").trim();
+        Files.write(new File(trial, "executions.tsv").toPath(), List.of(
+                recorded + "\t\t", declined + "\tno-jacoco-plugin\tapp has no jacoco-maven-plugin prepare-agent execution", empty + "\t\t",
+                stale + "\t\t"));
+        Files.write(new File(trial, MapFiles.sanitize(recorded) + ".tests").toPath(), List.of("SUCCESS\tg.ATest\tadds"));
+        Files.write(new File(trial, MapFiles.sanitize(empty) + ".tests").toPath(), new byte[0]);
+        Files.write(new File(trial, MapFiles.sanitize(stale) + ".tests").toPath(), List.of("FAILURE\tg.WTest\tserves"));
+        Files.createDirectories(build.mapDir(recorded).toPath());
+        Files.write(new File(build.mapDir(recorded), "capture-commit").toPath(), (head + "\n").getBytes(StandardCharsets.UTF_8));
+        Files.createDirectories(build.mapDir(stale).toPath());
+        Files.write(new File(build.mapDir(stale), "capture-commit").toPath(), "0123abc\n".getBytes(StandardCharsets.UTF_8));
+
+        // A reactor that did not build leaves no verdict, whatever an earlier build reported.
+        assertNull(build.trialJson());
+
+        build.lastExit = 0;
+        Map<String, Object> verdict = build.trialJson();
+        assertEquals(false, verdict.get("pass"));
+        assertEquals(List.of(
+                Map.of("task", recorded, "state", "recorded", "tests", 1L),
+                Map.of("task", empty, "state", "no-tests", "tests", 0L),
+                // A map an earlier commit dated is not this build's recording.
+                Map.of("task", stale, "state", "not-recorded", "tests", 1L)), only(verdict.get("tasks"), recorded, empty, stale));
+        assertTrue(((String) verdict.get("failure")).startsWith(declined + ": no-jacoco-plugin"), (String) verdict.get("failure"));
+    }
+
+    @Test
+    void anInterruptedBuildsMapsGoBackUnlessAResumeAlreadyRestoredThem(@TempDir File dir) throws Exception {
+        File cache = new File(dir, "cache");
+        File worktree = new File(dir, "worktree");
+        File home = new File(worktree, ".yoriwake");
+        MavenBuild build = new MavenBuild(worktree, cache, new MavenBuild.Launch(), "1.2.3", null, new PrintStream(OutputStream.nullOutputStream()));
+
+        Files.createDirectories(home.toPath());
+        Files.write(new File(home, ".replay-owner").toPath(), cache.getAbsolutePath().getBytes(StandardCharsets.UTF_8));
+        Files.write(new File(home, "partial").toPath(), new byte[0]);
+        Files.createDirectories(cache.toPath());
+        Files.write(new File(cache, "held").toPath(), new byte[0]);
+        build.moveIn(home);
+        assertTrue(new File(home, "held").isFile());
+        assertFalse(new File(home, "partial").exists());
+
+        GradleBuild.deleteTree(home);
+        Files.createDirectories(home.toPath());
+        Files.write(new File(home, ".replay-owner").toPath(), cache.getAbsolutePath().getBytes(StandardCharsets.UTF_8));
+        Files.write(new File(home, "partial").toPath(), new byte[0]);
+        build.moveIn(home);
+        assertTrue(new File(home, "partial").isFile());
+    }
+
+    @Test
+    void aRerunRunsOnlyTheFailedMethodsInTheirOwnModuleUnderTheirOwnPlugin() throws Exception {
+        List<String> ids = List.of("[engine:junit-jupiter]/[class:g.ATest]/[method:adds()]",
+                "[engine:junit-jupiter]/[class:g.BTest]", "[engine:junit-jupiter]/[method:orphan()]");
+        List<String> surefire = MavenBuild.rerunArgs("g:lib:maven-surefire-plugin:default-test", ids);
+        assertEquals(List.of("-pl", "g:lib", "-am"), surefire.subList(0, 3));
+        assertTrue(surefire.containsAll(List.of("test", "-Dtest=g.ATest#adds,g.BTest")), surefire.toString());
+
+        // Failsafe's tests run in verify; Surefire is pointed at a test no module has so it runs none.
+        List<String> failsafe = MavenBuild.rerunArgs("g:lib:maven-failsafe-plugin:integration-test", ids);
+        assertTrue(failsafe.containsAll(List.of("verify", "-Dit.test=g.ATest#adds,g.BTest", "-Dtest=YoriwakeReplayNoSuchTest",
+                "-Dsurefire.failIfNoSpecifiedTests=false", "-Dfailsafe.failIfNoSpecifiedTests=false")), failsafe.toString());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Object> only(Object tasks, String... keys) {
+        return ((List<Map<String, Object>>) tasks).stream().filter(t -> List.of(keys).contains(t.get("task")))
+                .map(t -> (Object) Map.copyOf(t)).collect(java.util.stream.Collectors.toList());
+    }
+}
