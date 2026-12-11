@@ -65,15 +65,15 @@ class ReplayMojo : AbstractMojo() {
     }
 
     internal companion object {
-        const val COMMITS = "${SettingNames.REPLAY}.commits"
-        const val ALL = "${SettingNames.REPLAY}.all"
-        const val RESUME = "${SettingNames.REPLAY}.resume"
-        const val KEEP = "${SettingNames.REPLAY}.keep"
-        const val YES = "${SettingNames.REPLAY}.yes"
-        const val OUTPUT = "${SettingNames.REPLAY}.output"
-        const val PER_SETTING = "${SettingNames.REPLAY}.perSetting"
-        const val SETTINGS = "${SettingNames.REPLAY}.settings"
-        const val BUILD_TIMEOUT = "${SettingNames.REPLAY}.buildTimeout"
+        const val COMMITS = "yoriwake.replay.commits"
+        const val ALL = "yoriwake.replay.all"
+        const val RESUME = "yoriwake.replay.resume"
+        const val KEEP = "yoriwake.replay.keep"
+        const val YES = "yoriwake.replay.yes"
+        const val OUTPUT = "yoriwake.replay.output"
+        const val PER_SETTING = "yoriwake.replay.perSetting"
+        const val SETTINGS = "yoriwake.replay.settings"
+        const val BUILD_TIMEOUT = "yoriwake.replay.buildTimeout"
 
         /** The replay's default output, under the reactor root's `target`, which `mvn clean` deletes. */
         fun defaultOutput(root: File) = File(root, "target/yoriwake-replay")
