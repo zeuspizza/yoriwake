@@ -6301,7 +6301,8 @@ def main():
                   f"and are measured once", flush=True)
         targets_available = len(all_targets)
         skips, stale = mutation_skips(project, all_targets)
-        if stale:
+        # Labels are the default grammar's; another set draws other targets and only skips by them.
+        if stale and args.shapes == DEFAULT_SHAPES:
             print(f"REFUSING: mutation_skipped names no target of this project: {', '.join(stale)}",
                   flush=True)
             return 1

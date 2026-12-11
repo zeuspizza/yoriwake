@@ -5559,7 +5559,7 @@ def case_each_project_s_slices_follow_its_own_record_and_the_merge_follows_them_
 def _release_stub(root):
     """Python source for a `gh` stub's release calls in sweep.yml's merge step: `release create`
     adds a draft to `root/releases.json` and prints its URL, the listing runs its --jq through the
-    real jq over that file, an asset POSTed to an upload URL is recorded in `root/uploads` (or
+    real jq over that file, a release read by id answers whether it is a draft, an asset POSTed to an upload URL is recorded in `root/uploads` (or
     refused, with `STUB_UPLOAD_FAILS` set), and a DELETE removes the release of that id."""
     return (f"import json, subprocess, sys\nargs = sys.argv[1:]\n"
             f"releases = {root!r} + '/releases.json'\n"
@@ -5574,6 +5574,9 @@ def _release_stub(root):
             f"    print(url)\n"
             f"elif '--paginate' in args:\n"
             f"    subprocess.run(['jq', '-r', args[args.index('--jq') + 1], releases], check=True)\n"
+            f"elif args[0] == 'api' and args[1].startswith('repos/') and '--jq' in args:\n"
+            f"    one = int(args[1].rsplit('/', 1)[1])\n"
+            f"    print(next(str(r['draft']).lower() for r in json.load(open(releases)) if r.get('id') == one))\n"
             f"elif args[:3] == ['api', '-X', 'POST']:\n"
             f"    import os\n"
             f"    if os.environ.get('STUB_UPLOAD_FAILS'): sys.exit(1)\n"
@@ -5787,7 +5790,8 @@ def case_a_re_run_merge_leaves_one_draft_for_its_tag_once_its_tarball_is_up():
     """Every reader that names a sweep's release by its tag (a download, the maintainer publishing
     it) must find the draft holding every part and the tarball: once this attempt's tarball is up,
     the earlier attempts' drafts of the run go, a partial one too, never a published release nor
-    another run's. An attempt whose upload fails deletes nothing, so the last good draft stays."""
+    another run's. An attempt whose upload fails deletes nothing, so the last good draft stays, nor
+    does one that lacks a project an earlier attempt may hold."""
     problems = 0
     def release(number, tag, draft=True, assets=("sweep-7.tar.gz",)):
         return {"id": number, "tag_name": tag, "draft": draft, "created_at": "2026-10-01T00:00:00Z",
@@ -5809,6 +5813,12 @@ def case_a_re_run_merge_leaves_one_draft_for_its_tag_once_its_tarball_is_up():
                 problems += fail(f"a failed upload: exit {done.returncode}, deleted at {deletes}, left {left}")
         elif done.returncode or left != [3, 4, 904] or not deletes or min(deletes) < upload:
             problems += fail(f"a re-run: exit {done.returncode}, left {left}, calls {calls}")
+    with tempfile.TemporaryDirectory() as root:
+        _recorded(root, "okio", 1, (1,))
+        done = _sweep_merge(root, ("okio", "kafka"), releases=earlier)
+        left = sorted(r["id"] for r in json.load(open(os.path.join(root, "releases.json"))))
+    if left != [1, 2, 3, 4, 904] or "earlier drafts of sweep-7 are kept" not in done.stdout:
+        problems += fail(f"an attempt lacking a project deleted earlier drafts: left {left}")
     return problems
 
 
@@ -5819,20 +5829,23 @@ def case_the_merge_runs_the_optimistic_replay_over_the_shared_recordings_whateve
     problems = 0
     with open(os.path.join(WORKFLOWS, "sweep.yml"), encoding="utf-8") as handle:
         merge = _sweep_step(handle.read(), "\n      - name: merge, and attach to a draft release")
-    at = merge.find("bench/optimistic_replay.py")
-    if not merge.find("declared=()") < merge.find('cp "previous/evidence/$kept"') < at \
-            < merge.find("tar -cf - evidence"):
+    marks = [merge.find(mark) for mark in ("declared=()", 'cp "previous/evidence/$kept"',
+                                           "bench/optimistic_replay.py", "tar -cf - evidence")]
+    if min(marks) < 0 or marks != sorted(marks):
         problems += fail("the optimistic replay does not run after the completion's evidence "
                          "joins and before the evidence is split, nor apart from replay_only")
-    for exits, writes in ((1, True), (2, False)):
+    for exits, writes in ((0, True), (1, True), (2, False)):
         with tempfile.TemporaryDirectory() as root:
             _recorded(root, "okio", 1, (1,))
+            # As a recording archives its evidence: the project's logs folder at the top.
             shared = os.path.join(root, "shared")
-            os.makedirs(os.path.join(shared, "bench", "logs", "okio"))
-            open(os.path.join(shared, "bench", "logs", "okio", "decisions.parts"), "w").close()
-            subprocess.run(["tar", "-czf", os.path.join(root, "downloaded", "shard-okio-1-of-1",
-                                                        "evidence", "okio-shared.tar.gz"),
-                            "-C", shared, "bench"], check=True)
+            os.makedirs(os.path.join(shared, "okio"))
+            open(os.path.join(shared, "okio", "decisions.parts"), "w").close()
+            evidence = os.path.join(root, "downloaded", "shard-okio-1-of-1", "evidence")
+            subprocess.run(["tar", "-czf", os.path.join(evidence, "okio-shared.tar.gz"),
+                            "-C", shared, "okio"], check=True)
+            with open(os.path.join(evidence, "kafka-shared.tar.gz"), "w") as handle:
+                handle.write("not a tarball")
             os.makedirs(os.path.join(root, "bench"))
             with open(os.path.join(root, "bench", "optimistic_replay.py"), "w") as handle:
                 handle.write("import json, os, sys\nargs = sys.argv[1:]\n"
@@ -5849,6 +5862,9 @@ def case_the_merge_runs_the_optimistic_replay_over_the_shared_recordings_whateve
             left = os.path.exists(os.path.join(root, "optimistic-archive"))
         if done.returncode:
             problems += fail(f"exit {exits} of the replay ended the merge red: {done.stdout[-300:]}")
+        if "::warning::evidence/shard-okio-1-of-1-kafka-shared.tar.gz did not unpack" not in done.stdout:
+            problems += fail(f"a shared recording that does not unpack is not named: {done.stdout[-300:]}")
+        # The path a row's `replay.decisions` names, from the checkout's root.
         if args[args.index("--results") + 1] != "merged" \
                 or read != ["optimistic-archive/bench/logs/okio/decisions.parts"]:
             problems += fail(f"the replay did not read merged/ over the unpacked shared records: {args} {read}")

@@ -798,11 +798,15 @@ jobs:
           # completion's evidence joined this run's, before the split. Its outcome never decides
           # the sweep: a row failing its self-check is a finding of the report, written either way.
           replay_started=$(date +%s)
-          mkdir -p optimistic-archive
-          find evidence -name '*-shared.tar.gz' -exec tar -xzf {} -C optimistic-archive \; \
-            || echo "::warning::a shared recording did not unpack; its rows read as unrecorded"
-          python3 bench/optimistic_replay.py --results merged --archive optimistic-archive \
-            --out optimistic-replay.json \
+          # A recording's evidence holds its logs relative to bench/logs; its rows name them from
+          # the checkout's root.
+          mkdir -p optimistic-archive/bench/logs
+          while IFS= read -r -d '' kept; do
+            tar -xzf "$kept" -C optimistic-archive/bench/logs \
+              || echo "::warning::$kept did not unpack; its rows read as unrecorded"
+          done < <(find evidence -name '*-shared.tar.gz' -print0)
+          python3 bench/optimistic_replay.py --results "$(dirname "$(find merged -name sweep.json)")" \
+            --archive optimistic-archive --out optimistic-replay.json \
             || echo "::warning::the optimistic replay names problems or failed; see its report"
           rm -r optimistic-archive
           [ ! -f optimistic-replay.json ] || extra+=(optimistic-replay.json)
@@ -848,11 +852,18 @@ jobs:
             --input "sweep-$RUN.tar.gz" > /dev/null
           # Now this draft holds every part and the tarball, the earlier attempts' go, so the tag
           # names this one alone to whoever downloads or publishes it. Not before: an attempt that
-          # fails must leave the last good draft. Drafts only, never a published release.
-          awk -F '\t' '$1 == "earlier" { print $2 }' drafts-of-run.tsv | while read -r stale; do
-            gh api -X DELETE "repos/$REPO/releases/$stale" > /dev/null \
-              || echo "::warning::an earlier attempt's draft $stale of $TAG could not be deleted"
-          done
+          # fails must leave the last good draft. Nor when this attempt lacks a project, which an
+          # earlier one may hold (its artifacts expired since). Drafts only, checked again at
+          # deletion: one published since the listing stays.
+          if [ "${#declared[@]}" -gt 0 ]; then
+            echo "::warning::this attempt lacks a project; earlier drafts of $TAG are kept"
+          else
+            awk -F '\t' '$1 == "earlier" { print $2 }' drafts-of-run.tsv | while read -r stale; do
+              [ "$(gh api "repos/$REPO/releases/$stale" --jq .draft)" = true ] || continue
+              gh api -X DELETE "repos/$REPO/releases/$stale" > /dev/null \
+                || echo "::warning::an earlier attempt's draft $stale of $TAG could not be deleted"
+            done
+          fi
           if [ "${#declared[@]}" -gt 0 ]; then
             echo "::error::missing from this sweep: $(printf '%s; ' "${declared[@]}")"
           fi

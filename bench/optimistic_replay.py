@@ -130,10 +130,10 @@ class Joiner:
         features); `(None, [])` when none."""
         klass, _, name = failure.partition("::")
         name = name.strip('"')
-        method = name.split(run_key_separator(), 1)[0].removesuffix("()")
+        method = name.split(run.KEY_SEPARATOR, 1)[0].removesuffix("()")
         # A JUnit 4 parameterised class names its tests `[params] > method[params]`: the last
         # segment is the method the record decided.
-        last = name.rsplit(run_key_separator(), 1)[-1]
+        last = name.rsplit(run.KEY_SEPARATOR, 1)[-1]
         for how, key in (("exact", name), ("method", method.split("(", 1)[0]),
                          ("method", method.split("(", 1)[0].split("[", 1)[0]), ("method", last)):
             if (klass, key) in self.by_name:
@@ -145,10 +145,6 @@ class Joiner:
             return "class", [t for k, tests in self.by_class.items()
                              if k == outer or k.startswith(outer + "$") for t in tests]
         return None, []
-
-
-def run_key_separator():
-    return getattr(run, "KEY_SEPARATOR", " > ")
 
 
 def evaluate_row(row, rules, loosened):
