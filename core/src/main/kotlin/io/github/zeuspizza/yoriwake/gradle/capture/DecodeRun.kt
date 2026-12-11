@@ -86,6 +86,11 @@ internal class DecodeRun(
     private val stampedConstants: List<String> = emptyList(),
     /** What the host captures, and so the likely cause, when a capture run recorded no coverage. */
     private val noCoverageCause: String = NO_COVERAGE_CAUSE,
+    /**
+     * The test task's project directory relative to [rootDir]: resolves a tag noted by a run that
+     * refused before handing its test JVM the directory. Null leaves such a tag unchecked.
+     */
+    private val projectDir: String? = null,
 ) {
 
     /** The host's console, at its three levels. */
@@ -98,7 +103,7 @@ internal class DecodeRun(
     /** One warning per `yoriwake-depends-on:` tag this run's tests carry that matches no file. */
     private fun reportUnmatchedTags() {
         runCatching {
-            val tags = UnmatchedDeclarations.tags(mapDir, null).orEmpty()
+            val tags = UnmatchedDeclarations.tags(mapDir, projectDir).orEmpty()
             if (tags.isEmpty()) return
             val unmatched = UnmatchedDeclarations.unmatched(tags.map { it.resolved }) { ChangeDetection.rawGit(rootDir, it) }
             tags.filter { it.resolved in unmatched }.forEach { logger.warn(UnmatchedDeclarations.tagLine(taskPath, it)) }
@@ -185,7 +190,6 @@ internal class DecodeRun(
                     ?: OptimisticWarning.line(taskPath, OptimisticWarning.loosened(mapDir), fullRunPolicy)
             )
         }
-        // A selecting run was handed its project's directory, so its notes carry each tag resolved.
         if (selecting && marker.isFile) reportUnmatchedTags()
         // Before every return below, so each of them leaves a report of this run.
         if (observing) {

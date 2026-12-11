@@ -771,17 +771,9 @@ internal abstract class ExplainTask : DefaultTask() {
                 return
             }
             // Tags only a test JVM sees, so the last test run's; entries as the build declares them now.
-            val tags = UnmatchedDeclarations.tags(mapDir, projectDir)
-            val unmatched = UnmatchedDeclarations.unmatched(declared.map { it.first } + tags.orEmpty().map { it.resolved }) {
-                ChangeDetection.rawGit(rootDir, it)
-            }
-            val unmatchedEntries = declared.filter { it.first in unmatched }.map { it.second }
-            val unmatchedTags = tags.orEmpty().filter { it.resolved in unmatched }
-            unmatchedEntries.forEach { logger.warn(UnmatchedDeclarations.entryLine(taskPath, it)) }
-            unmatchedTags.forEach { logger.warn(UnmatchedDeclarations.tagLine(taskPath, it, lastRun = true)) }
-            if (tags == null) {
-                logger.lifecycle("[yoriwake] $taskPath: yoriwake-depends-on tags are checked when the tests run; no run has recorded them yet.")
-            }
+            val unmatched = UnmatchedDeclarations.explain(
+                taskPath, declared, mapDir, projectDir, { ChangeDetection.rawGit(rootDir, it) }, logger::warn, logger::lifecycle,
+            )
             writeExplanation(
                 mapDir, taskPath, base, scoped, established, decision, widening, capture, step.forcing, branch,
                 PathIgnoreReport.evidence(scoped.ignore, mapDir),
@@ -789,8 +781,8 @@ internal abstract class ExplainTask : DefaultTask() {
                 mode = strictness.token(),
                 loosened = loosened,
                 reachedBy = reachedByTests(map, decision),
-                unmatchedEntries = unmatchedEntries,
-                unmatchedTags = unmatchedTags,
+                unmatchedEntries = unmatched.entries,
+                unmatchedTags = unmatched.tags,
             )
             if (decision.isFullRun) {
                 logger.lifecycle(

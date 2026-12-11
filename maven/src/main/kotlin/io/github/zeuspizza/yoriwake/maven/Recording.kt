@@ -416,6 +416,7 @@ internal class Recording(
             scheduleSet = selection.schedules,
             rootDir = root,
             mapDir = run.mapDir,
+            projectDir = project.basedir.relativeTo(root).invariantSeparatorsPath,
             facts = view(project, execution, classpath, execution.configuration),
             taskArtifacts = { TaskArtifacts(classpath, buildDirs, listOf(File(project.build.testOutputDirectory))) },
             junitXml = run.reports,

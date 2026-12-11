@@ -205,8 +205,8 @@ internal class Selection(
         plan.notes.forEach { host.lifecycle("[yoriwake] $name: $it") }
         // Explaining reports them itself, beside the tags.
         if (plan.selecting && !plan.observing && !explaining && dependsOn.isNotEmpty()) {
-            val unmatched = UnmatchedDeclarations.unmatched(dependsOn.map { it.resolved }) { ChangeDetection.rawGit(root, it) }
-            dependsOn.filter { it.resolved in unmatched }.forEach { host.warn(UnmatchedDeclarations.entryLine(name, it.glob)) }
+            UnmatchedDeclarations.entries(dependsOn.map { it.resolved to it.glob }) { ChangeDetection.rawGit(root, it) }
+                .forEach { host.warn(UnmatchedDeclarations.entryLine(name, it)) }
         }
         // In the run file only when this execution selects: absent, the fork applies the safe rule.
         if (optimistic) {

@@ -223,25 +223,18 @@ internal class Explaining(private val session: MavenSession, private val project
             val map = MapReader.read(copy, unionFilter)
             val loosened = if (safe == null) emptyList() else loosenedTests(map, safe, decision, decision.rules())
             // Tags only a test JVM sees, so the last test run's; entries as the build declares them now.
-            val tags = UnmatchedDeclarations.tags(mapDir, project.basedir.relativeTo(root).invariantSeparatorsPath)
-            val unmatched = UnmatchedDeclarations.unmatched(dependsOn.map { it.resolved } + tags.orEmpty().map { it.resolved }) {
-                ChangeDetection.rawGit(root, it)
-            }
-            val unmatchedEntries = dependsOn.filter { it.resolved in unmatched }.map { it.glob }
-            val unmatchedTags = tags.orEmpty().filter { it.resolved in unmatched }
-            unmatchedEntries.forEach { consoleLog.warn(UnmatchedDeclarations.entryLine(name, it)) }
-            unmatchedTags.forEach { consoleLog.warn(UnmatchedDeclarations.tagLine(name, it, lastRun = true)) }
-            if (tags == null) {
-                consoleLog.info("[yoriwake] $name: yoriwake-depends-on tags are checked when the tests run; no run has recorded them yet.")
-            }
+            val unmatched = UnmatchedDeclarations.explain(
+                name, dependsOn.map { it.resolved to it.glob }, mapDir, project.basedir.relativeTo(root).invariantSeparatorsPath,
+                { ChangeDetection.rawGit(root, it) }, { consoleLog.warn(it) }, { consoleLog.info(it) },
+            )
             writeExplanation(
                 mapDir, name, base, step.scoped, step.established, decision, step.widening, step.capture, step.forcing,
                 ignoredEvidence = PathIgnoreReport.evidence(step.scoped.ignore, mapDir),
                 mode = strictness.token(),
                 loosened = loosened,
                 reachedBy = reachedByTests(map, decision),
-                unmatchedEntries = unmatchedEntries,
-                unmatchedTags = unmatchedTags,
+                unmatchedEntries = unmatched.entries,
+                unmatchedTags = unmatched.tags,
             )
             if (decision.isFullRun) {
                 consoleLog.info("[yoriwake] $name would run everything: ${decision.fullRunReason()}")

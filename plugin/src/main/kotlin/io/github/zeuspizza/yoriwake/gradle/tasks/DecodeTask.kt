@@ -98,6 +98,10 @@ internal abstract class DecodeTask : DefaultTask() {
     @get:Internal("where git runs, not a set of files this task reads")
     lateinit var rootDir: File
 
+    /** The test task's project directory relative to [rootDir], `""` for the root project. */
+    @get:Internal("resolves the run's depends-on tags; not a set of files this task reads")
+    var projectDir: String? = null
+
     @get:Internal("the map directory, read, merged and rewritten in place")
     lateinit var mapDir: File
 
@@ -131,6 +135,7 @@ internal abstract class DecodeTask : DefaultTask() {
             isolated = isolated.getOrElse(false),
             scheduleSet = scheduleSet.getOrElse(false),
             rootDir = rootDir,
+            projectDir = projectDir,
             mapDir = mapDir,
             facts = facts,
             taskArtifacts = { TaskArtifacts(facts.classpath.files, facts.buildDirs.values, facts.testOutputs.files) },
@@ -235,6 +240,7 @@ internal abstract class DecodeTask : DefaultTask() {
                 task.junitXml = test.reports.junitXml.outputLocation.asFile.orNull
                     ?.takeIf { test.reports.junitXml.required.getOrElse(true) }
                 task.rootDir = project.rootDir
+                task.projectDir = project.rootDir.toPath().relativize(project.projectDir.toPath()).joinToString("/")
                 // Empty, stated rather than defaulted: these facts never reach
                 // `modulesOnClasspath`, so resolving `declared` would buy nothing.
                 task.facts = classpathFacts(project, test, changedPaths = emptyList())

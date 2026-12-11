@@ -175,12 +175,7 @@ internal fun loosenedTests(
     rules: io.github.zeuspizza.yoriwake.agent.select.Rules,
 ): List<Pair<String, String>> {
     if (decision.isFullRun) return emptyList()
-    return map.entries().map { it.testId() }
-        .filter {
-            it != io.github.zeuspizza.yoriwake.agent.contract.AgentContract.UNATTRIBUTED_RECORD_ID &&
-                !it.startsWith(io.github.zeuspizza.yoriwake.agent.contract.AgentContract.CLASS_SCOPED_RECORD_PREFIX)
-        }
-        .distinct().sorted()
+    return testIdsOf(map)
         .filter { safe.includes(it) && !decision.includes(it) }
         .map { it to rules.tokensFor(it, io.github.zeuspizza.yoriwake.agent.select.Verdict.LOOSENED) }
 }
@@ -196,16 +191,19 @@ internal fun reachedByTests(
 ): List<Pair<String, List<String>>> {
     if (decision.isFullRun) return emptyList()
     val rules = decision.rules() ?: return emptyList()
-    val selected = map.entries().map { it.testId() }
+    val selected = testIdsOf(map).filter { decision.includes(it) }
+    return runCatching { rules.widestFirst(selected, selected).map { (test, classes) -> test to classes } }
+        .getOrDefault(emptyList())
+}
+
+/** The map's test ids, sorted: its records of whole-JVM and class-scoped coverage left out. */
+private fun testIdsOf(map: io.github.zeuspizza.yoriwake.agent.select.MapReader.Result): List<String> =
+    map.entries().map { it.testId() }
         .filter {
             it != io.github.zeuspizza.yoriwake.agent.contract.AgentContract.UNATTRIBUTED_RECORD_ID &&
                 !it.startsWith(io.github.zeuspizza.yoriwake.agent.contract.AgentContract.CLASS_SCOPED_RECORD_PREFIX)
         }
         .distinct().sorted()
-        .filter { decision.includes(it) }
-    return runCatching { rules.widestFirst(selected, selected).map { (test, classes) -> test to classes } }
-        .getOrDefault(emptyList())
-}
 
 /** Where `yoriwakeExplain` writes the decision for a machine to read. */
 internal const val EXPLANATION_FILE = "explain.json"

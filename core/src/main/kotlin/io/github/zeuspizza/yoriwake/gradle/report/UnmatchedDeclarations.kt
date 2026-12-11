@@ -65,6 +65,41 @@ internal object UnmatchedDeclarations {
         return classes.map { (key, carriers) -> Tag(key.first, key.second, carriers) }
     }
 
+    /** The globs, as written, of [declared] (`resolved to glob`) that match no file. */
+    fun entries(declared: List<Pair<String, String>>, git: (List<String>) -> String?): List<String> {
+        val unmatched = unmatched(declared.map { it.first }, git)
+        return declared.filter { it.first in unmatched }.map { it.second }
+    }
+
+    /** What explain reports: the unmatched `dependsOn` globs as written, and the last test run's unmatched tags. */
+    data class Explained(val entries: List<String>, val tags: List<Tag>)
+
+    /**
+     * Checks [declared] (`resolved to glob`) and the tags the last test run noted in [mapDir] with one
+     * listing, and prints each that matches no file through [warn]. With no record of a test run, says
+     * through [info] that tags are checked when the tests run.
+     */
+    fun explain(
+        taskPath: String,
+        declared: List<Pair<String, String>>,
+        mapDir: File,
+        projectDir: String,
+        git: (List<String>) -> String?,
+        warn: (String) -> Unit,
+        info: (String) -> Unit,
+    ): Explained {
+        val tags = tags(mapDir, projectDir)
+        val unmatched = unmatched(declared.map { it.first } + tags.orEmpty().map { it.resolved }, git)
+        val explained = Explained(
+            declared.filter { it.first in unmatched }.map { it.second },
+            tags.orEmpty().filter { it.resolved in unmatched },
+        )
+        explained.entries.forEach { warn(entryLine(taskPath, it)) }
+        explained.tags.forEach { warn(tagLine(taskPath, it, lastRun = true)) }
+        if (tags == null) info("[yoriwake] $taskPath: yoriwake-depends-on tags are checked when the tests run; no run has recorded them yet.")
+        return explained
+    }
+
     fun entryLine(taskPath: String, glob: String): String =
         "[yoriwake] $taskPath: dependsOn entry '$glob' matches no file in the repository, so it protects nothing; " +
             "check its spelling."

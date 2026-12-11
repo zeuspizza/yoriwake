@@ -160,8 +160,8 @@ internal fun TestTaskWiring.configureSelection(
         val gitRoot = project.rootDir
         val entries = declarations.map { it.resolved to it.glob }
         test.doFirst(YORIWAKE_ACTION) {
-            val unmatched = UnmatchedDeclarations.unmatched(entries.map { it.first }) { ChangeDetection.rawGit(gitRoot, it) }
-            entries.filter { it.first in unmatched }.forEach { test.logger.warn(UnmatchedDeclarations.entryLine(test.path, it.second)) }
+            UnmatchedDeclarations.entries(entries) { ChangeDetection.rawGit(gitRoot, it) }
+                .forEach { test.logger.warn(UnmatchedDeclarations.entryLine(test.path, it)) }
         }
     }
     // Read before any refusal below, so a list that cannot be read fails every selecting run alike.
