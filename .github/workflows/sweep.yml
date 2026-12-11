@@ -793,6 +793,20 @@ jobs:
             mapfile -t partial < <(jq -r '.missing | to_entries[] | "\(.key)=\(.value)"' \
               "$(find merged -name sweep.json)")
           fi
+          # What optimistic mode would have cost, from the shared recordings' decision records:
+          # they are whole on this disk alone, the release holds them in parts. After the
+          # completion's evidence joined this run's, before the split. Its outcome never decides
+          # the sweep: a row failing its self-check is a finding of the report, written either way.
+          replay_started=$(date +%s)
+          mkdir -p optimistic-archive
+          find evidence -name '*-shared.tar.gz' -exec tar -xzf {} -C optimistic-archive \; \
+            || echo "::warning::a shared recording did not unpack; its rows read as unrecorded"
+          python3 bench/optimistic_replay.py --results merged --archive optimistic-archive \
+            --out optimistic-replay.json \
+            || echo "::warning::the optimistic replay names problems or failed; see its report"
+          rm -r optimistic-archive
+          [ ! -f optimistic-replay.json ] || extra+=(optimistic-replay.json)
+          echo "progress: merge: optimistic replay took $(( $(date +%s) - replay_started )) s"
           # The merged results, then each job's evidence (its maps and decision records, not the
           # guests' checkouts) in parts: a release asset must stay under 2 GiB, and the evidence
           # outgrew one in November 2026. The parts in name order are one tar.

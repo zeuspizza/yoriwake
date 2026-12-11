@@ -5751,6 +5751,51 @@ def case_a_re_run_merge_uploads_its_tarball_to_the_draft_it_created():
     return 0
 
 
+def case_the_merge_runs_the_optimistic_replay_over_the_shared_recordings_whatever_it_finds():
+    """The shared recordings' decision records are whole on the merge's disk alone, so the
+    optimistic replay runs there, over this run's and a completed run's evidence, and its report
+    rides in the tarball; a report naming problems, or none at all, leaves the sweep as it was."""
+    problems = 0
+    with open(os.path.join(WORKFLOWS, "sweep.yml"), encoding="utf-8") as handle:
+        merge = _sweep_step(handle.read(), "\n      - name: merge, and attach to a draft release")
+    at = merge.find("bench/optimistic_replay.py")
+    if not merge.find("declared=()") < merge.find('cp "previous/evidence/$kept"') < at \
+            < merge.find("tar -cf - evidence"):
+        problems += fail("the optimistic replay does not run after the completion's evidence "
+                         "joins and before the evidence is split, nor apart from replay_only")
+    for exits, writes in ((1, True), (2, False)):
+        with tempfile.TemporaryDirectory() as root:
+            _recorded(root, "okio", 1, (1,))
+            shared = os.path.join(root, "shared")
+            os.makedirs(os.path.join(shared, "bench", "logs", "okio"))
+            open(os.path.join(shared, "bench", "logs", "okio", "decisions.parts"), "w").close()
+            subprocess.run(["tar", "-czf", os.path.join(root, "downloaded", "shard-okio-1-of-1",
+                                                        "evidence", "okio-shared.tar.gz"),
+                            "-C", shared, "bench"], check=True)
+            os.makedirs(os.path.join(root, "bench"))
+            with open(os.path.join(root, "bench", "optimistic_replay.py"), "w") as handle:
+                handle.write("import json, os, sys\nargs = sys.argv[1:]\n"
+                             "archive = args[args.index('--archive') + 1]\n"
+                             "json.dump([args, sorted(os.path.join(d, f) for d, _, fs in "
+                             f"os.walk(archive) for f in fs)], open({root!r} + '/replayed', 'w'))\n"
+                             + ("json.dump({'problems': ['x']}, open(args[args.index('--out') + 1], 'w'))\n"
+                                if writes else "") + f"sys.exit({exits})\n")
+            done = _sweep_merge(root, ("okio",))
+            if not os.path.exists(os.path.join(root, "replayed")):
+                return problems + fail("the merge did not run the optimistic replay")
+            args, read = json.load(open(os.path.join(root, "replayed")))
+            listed, _, _ = _published(root, 7)
+            left = os.path.exists(os.path.join(root, "optimistic-archive"))
+        if done.returncode:
+            problems += fail(f"exit {exits} of the replay ended the merge red: {done.stdout[-300:]}")
+        if args[args.index("--results") + 1] != "merged" \
+                or read != ["optimistic-archive/bench/logs/okio/decisions.parts"]:
+            problems += fail(f"the replay did not read merged/ over the unpacked shared records: {args} {read}")
+        if ("optimistic-replay.json" in listed) is not writes or left:
+            problems += fail(f"report written {writes}: the tarball holds {listed}, scratch left {left}")
+    return problems
+
+
 def _replay(root, split, damage=None):
     """sweep.yml's replay step over a published sweep 5 holding demo's rows and evidence, in one
     tarball or with its evidence split; what `replay_decisions.py` found in bench/."""
@@ -7197,6 +7242,7 @@ CASES = (
     case_a_completion_of_a_run_with_no_draft_is_refused_and_publishes_nothing,
     case_each_release_asset_of_a_sweep_stays_under_github_s_limit,
     case_a_re_run_merge_uploads_its_tarball_to_the_draft_it_created,
+    case_the_merge_runs_the_optimistic_replay_over_the_shared_recordings_whatever_it_finds,
     case_the_replay_reads_a_sweep_s_evidence_from_its_tarball_or_its_parts,
     case_a_missing_or_short_evidence_part_fails_its_reader_before_it_extracts,
     case_the_machine_sampler_logs_memory_disk_and_the_largest_processes,
