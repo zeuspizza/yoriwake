@@ -1,0 +1,113 @@
+package io.github.zeuspizza.yoriwake.gradle
+
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
+import io.github.zeuspizza.yoriwake.gradle.report.UnmatchedDeclarations
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+/**
+ * A declared dependency that matches no file protects nothing, so it is reported; one that matches
+ * a file the repository tracks, or holds untracked and not ignored, is not.
+ */
+class UnmatchedDeclarationsTest {
+
+    /** A git that lists [files] whatever it is asked, and records what it was asked. */
+    private class Listing(private vararg val files: String) : (List<String>) -> String? {
+        val asked = mutableListOf<List<String>>()
+        override fun invoke(arguments: List<String>): String? {
+            asked += arguments
+            return files.joinToString("\u0000", postfix = "\u0000")
+        }
+    }
+
+    @Test
+    fun `a glob a listed file matches is not reported, a misspelt one is`() {
+        val git = Listing("docker/compose.yaml", "src/main/resources/db/migration/V1.sql")
+
+        val unmatched = UnmatchedDeclarations.unmatched(
+            listOf("docker/compose.yaml", "docker/compose.yml", "src/main/resources/db/migrations/**"), git,
+        )
+
+        assertEquals(setOf("docker/compose.yml", "src/main/resources/db/migrations/**"), unmatched)
+    }
+
+    @Test
+    fun `the listing is narrowed to each glob's literal directory`() {
+        val git = Listing()
+
+        UnmatchedDeclarations.unmatched(listOf("docker/compose.yml", "docker/*.sql", "a/b/**/c.txt"), git)
+
+        assertEquals(
+            listOf("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ":(literal)docker", ":(literal)a/b"),
+            git.asked.single(),
+        )
+    }
+
+    @Test
+    fun `a glob starting with a wildcard is answered from the whole root`() {
+        val git = Listing("deploy/compose.yml")
+
+        assertEquals(emptySet(), UnmatchedDeclarations.unmatched(listOf("**/compose.yml"), git))
+        assertEquals(".", git.asked.single().last())
+    }
+
+    @Test
+    fun `a double star over no file at all is reported`() {
+        assertEquals(setOf("empty/**"), UnmatchedDeclarations.unmatched(listOf("empty/**"), Listing()))
+    }
+
+    @Test
+    fun `git that cannot answer reports nothing`() {
+        assertEquals(emptySet(), UnmatchedDeclarations.unmatched(listOf("docker/compose.yml")) { null })
+    }
+
+    @Test
+    fun `an untracked file counts, an ignored one does not`(@TempDir dir: File) {
+        fun git(vararg arguments: String) = ProcessBuilder(listOf("git") + arguments).directory(dir)
+            .redirectErrorStream(true).start().waitFor()
+        git("init", "-q")
+        File(dir, ".gitignore").writeText("build/\n")
+        File(dir, "docker").mkdirs()
+        File(dir, "docker/compose.yml").writeText("services: {}\n")
+        File(dir, "build/fixtures").mkdirs()
+        File(dir, "build/fixtures/data.json").writeText("{}\n")
+
+        val unmatched = UnmatchedDeclarations.unmatched(listOf("docker/compose.yml", "build/fixtures/*.json")) {
+            ChangeDetection.rawGit(dir, it)
+        }
+
+        assertEquals(setOf("build/fixtures/*.json"), unmatched)
+    }
+
+    @Test
+    fun `tags are merged across record parts, counted by class`(@TempDir dir: File) {
+        fun part(name: String, vararg notes: String) = File(dir, "${AgentContract.DECISIONS_FILE}.$name${AgentContract.DECISIONS_PART_SUFFIX}")
+            .writeText(notes.joinToString("") { "${AgentContract.NOTE_PREFIX}${AgentContract.DEPENDS_ON_TAG_NOTE}\t$it\n" })
+        part("1-1", "db/**\tdev.OneTest\tapp/db/**", "/docker/compose.yml\tdev.OneTest")
+        part("2-1", "db/**\tdev.TwoTest\tapp/db/**", "db/**\tdev.OneTest\tapp/db/**")
+
+        val tags = UnmatchedDeclarations.tags(dir, "app")
+
+        assertEquals(
+            listOf(
+                UnmatchedDeclarations.Tag("/docker/compose.yml", "docker/compose.yml", setOf("dev.OneTest")),
+                UnmatchedDeclarations.Tag("db/**", "app/db/**", setOf("dev.OneTest", "dev.TwoTest")),
+            ),
+            tags,
+        )
+        assertEquals(
+            "[yoriwake] :app:test: tag 'yoriwake-depends-on:db/**' on dev.OneTest (2 test classes) matches no file " +
+                "in the repository, so it protects nothing; check its spelling.",
+            UnmatchedDeclarations.tagLine(":app:test", tags!![1]),
+        )
+    }
+
+    @Test
+    fun `no record parts means no run has seen the tags`(@TempDir dir: File) {
+        assertNull(UnmatchedDeclarations.tags(dir, ""))
+    }
+}

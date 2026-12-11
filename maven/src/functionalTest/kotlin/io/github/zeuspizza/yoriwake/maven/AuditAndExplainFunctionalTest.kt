@@ -197,6 +197,28 @@ class AuditAndExplainFunctionalTest {
     }
 
     @Test
+    fun `a selecting run reports a depends-on tag that matches no file`(@TempDir dir: File) {
+        val project = committed(dir)
+        for (test in listOf("GreeterTest", "CounterTest")) {
+            File(project, "lib/src/test/java/dev/demo/lib/$test.java").edit {
+                it.replace("\nclass $test", "\n@org.junit.jupiter.api.Tag(\"yoriwake-depends-on:src/main/resources/missing/**\")\nclass $test")
+            }
+        }
+        git(project, "commit", "-q", "-am", "tagged")
+        FunctionalMaven.run(maven, project, "verify").succeeded()
+        File(project, "lib/src/main/java/dev/demo/lib/Greeter.java").edit { it.replace("\"Hello, \"", "\"Hello,\" + \" \"") }
+        git(project, "commit", "-q", "-am", "an edit")
+
+        val output = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1")
+            .succeeded().output
+
+        assertContains(
+            output,
+            "tag 'yoriwake-depends-on:src/main/resources/missing/**' on dev.demo.lib.CounterTest (2 test classes) matches no file",
+        )
+    }
+
+    @Test
     fun `explain on an empty change set names Maven's base flag`(@TempDir dir: File) {
         val project = committed(dir)
         FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()

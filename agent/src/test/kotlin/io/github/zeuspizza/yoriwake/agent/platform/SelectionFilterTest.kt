@@ -239,6 +239,59 @@ class SelectionFilterTest {
         return SelectionFilter(false).apply(Tagged(testId("Beta"), setOf(tag))).included()
     }
 
+    /** A tagged test whose engine names its class and method. */
+    private class TaggedMethod(cls: String, method: String, private val tags: Set<String>) :
+        AbstractTestDescriptor(UniqueId.parse("[engine:junit-jupiter]/[class:$cls]/[method:$method]"), method) {
+        private val source = MethodSource.from(cls, method)
+        override fun getType() = TestDescriptor.Type.TEST
+        override fun getSource(): Optional<TestSource> = Optional.of(source)
+        override fun getTags(): Set<org.junit.platform.engine.TestTag> =
+            tags.map { org.junit.platform.engine.TestTag.create(it) }.toSet()
+    }
+
+    /** The depends-on-tag notes [filter] would write, each as its fields. */
+    private fun tagNotes(filter: SelectionFilter, dir: File): List<List<String>> {
+        val run = SelectionFilter::class.java.getDeclaredField("run").apply { isAccessible = true }
+            .get(filter) as io.github.zeuspizza.yoriwake.agent.select.SelectionRun
+        val out = File(dir, "record").apply { mkdirs() }
+        run.decisions().writeTo(out)
+        return File(out, AgentContract.DECISIONS_FILE).readLines()
+            .filter { it.startsWith(AgentContract.NOTE_PREFIX + AgentContract.DEPENDS_ON_TAG_NOTE + "\t") }
+            .map { io.github.zeuspizza.yoriwake.agent.contract.Tsv.split(it.removePrefix(AgentContract.NOTE_PREFIX)).drop(1) }
+    }
+
+    @Test
+    fun `a depends-on tag is noted once per test class, resolved when the run knows its project`(@TempDir dir: File) {
+        writeMap(dir, record("Alpha", "com.acme.A"), record("Beta", "com.acme.B"))
+        selectingAgainst(dir, "com.acme.A")
+        System.setProperty(AgentContract.CHANGED_PATHS_PROPERTY, "src/main/java/com/acme/A.java")
+        System.setProperty(AgentContract.PROJECT_DIR_PROPERTY, "app")
+        val tag = setOf("yoriwake-depends-on:db/migrations/**")
+        val filter = SelectionFilter(false)
+
+        listOf("a()", "b()", "c()").forEach { filter.apply(TaggedMethod("dev.OneTest", it, tag)) }
+        listOf("a()", "b()", "c()").forEach { filter.apply(TaggedMethod("dev.TwoTest", it, tag)) }
+
+        assertEquals(
+            listOf(
+                listOf("db/migrations/**", "dev.OneTest", "app/db/migrations/**"),
+                listOf("db/migrations/**", "dev.TwoTest", "app/db/migrations/**"),
+            ),
+            tagNotes(filter, dir).sortedBy { it[1] },
+        )
+    }
+
+    @Test
+    fun `a recording run notes its tags too, unresolved`(@TempDir dir: File) {
+        writeMap(dir, record("Alpha", "com.acme.A"))
+        System.setProperty(AgentContract.MAP_DIR_PROPERTY, dir.absolutePath)
+        val filter = SelectionFilter(false)
+
+        filter.apply(TaggedMethod("dev.OneTest", "a()", setOf("yoriwake-depends-on:/docker/compose.yml")))
+
+        assertEquals(listOf(listOf("/docker/compose.yml", "dev.OneTest")), tagNotes(filter, dir))
+    }
+
     @Test
     fun `a test whose declared dependency matches a changed path is selected`(@TempDir dir: File) {
         assertTrue(declares(dir, "yoriwake-depends-on:/docker/**", "src/main/java/com/acme/A.java,docker/db/init.sql"))

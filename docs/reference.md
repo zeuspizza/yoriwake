@@ -137,7 +137,9 @@ Files in the map directory that are meant to be read:
   `parallelismUnconfirmed` says why the last run's test JVM recorded nothing, when it found its
   tests may run concurrently. `reachedBy` lists each test selected by its coverage, with the
   changed classes behind it (`classes`), the class reaching the most selected tests first; empty
-  for a full run.
+  for a full run. `unmatchedDeclarations` lists each `dependsOn` entry (`"kind": "dependsOn"`) and
+  each tag of the last test run (`"kind": "tag"`, with `testClass` and `testClasses`) whose `glob`
+  matches no file.
 - `audit.json`: written by `yoriwakeAudit<Task>`. The suite's shape and every blocker as tokens,
   and [what widens selection](#what-widens-selection) as `widening`.
 - `doctor.json`: written by `yoriwakeDoctor<Task>`:
@@ -3237,7 +3239,11 @@ or class declares the same with `@Tag("yoriwake-depends-on:<glob>")`, which sele
 path changes; such a test is left out of the console's `of N tests discovered` count, and
 `decisions.tsv` gives it the reason `DECLARES_CHANGED_PATH`. A declaration can only cause more
 tests to run. An entry that matches every path, or names no `Test` task of its project, fails the
-build.
+build. One or a tag whose glob matches no file the repository tracks or holds untracked (and not
+ignored) protects nothing, so a selecting run and `yoriwakeExplain<Task>` (`yoriwake:explain` on
+Maven) warn about it, naming the
+entry and its task, or the tag, a test class carrying it and how many do; they never fail the
+build. Tags are seen only by the test JVM, so explain reports them as the last test run saw them.
 
 `environmentInclude` and `systemPropertyIgnore` take names, `*` matching any characters; an empty
 entry or one of only `*` fails the build. See [The environment

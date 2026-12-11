@@ -46,6 +46,9 @@ public class SelectionFilter implements PostDiscoveryFilter {
     // The run's inputs, decision, tally and record; null for a nested launcher, which records nothing.
     private final SelectionRun run;
 
+    /** Each {@code glob \t class} already noted, so a class tag reaching every method notes once. */
+    private final java.util.Set<String> notedTags = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     /** Memo for {@link #anySiblingSelects}: outermost class id -> does anything in it select. */
     private final Map<String, Boolean> classSelects = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -75,6 +78,7 @@ public class SelectionFilter implements PostDiscoveryFilter {
             }
             // The constructor already installed it, but the Platform swallows exceptions there.
             run.installRecordHook();
+            noteDependsOnTags(descriptor);
             return decideFor(descriptor);
         } catch (Throwable failure) {
             if (run != null) {
@@ -112,6 +116,36 @@ public class SelectionFilter implements PostDiscoveryFilter {
             }
         }
         return false;
+    }
+
+    /**
+     * Notes each {@code yoriwake-depends-on:} tag with the class carrying it, whatever selection
+     * decides and in every run kind, so the build can say which tags match no file. Never throws: a
+     * tag that cannot be noted costs its warning, not the run.
+     */
+    private void noteDependsOnTags(TestDescriptor descriptor) {
+        try {
+            for (TestTag tag : descriptor.getTags()) {
+                String glob = DependsOn.globOf(tag.getName());
+                if (glob == null) {
+                    continue;
+                }
+                // A class tag reaches each method, so classes are counted, not descriptors.
+                TestSource source = descriptor.getSource().orElse(null);
+                String owner = source instanceof MethodSource ? ((MethodSource) source).getClassName()
+                        : source instanceof ClassSource ? ((ClassSource) source).getClassName()
+                        : descriptor.getUniqueId().toString();
+                if (!notedTags.add(glob + "\t" + owner)) {
+                    continue;
+                }
+                String projectDir = run.inputs().apply(AgentContract.PROJECT_DIR_PROPERTY);
+                String resolved = projectDir == null || PathGlob.problem(glob) != null ? null
+                        : PathGlob.resolve(glob, projectDir);
+                run.decisions().noteFields(AgentContract.DEPENDS_ON_TAG_NOTE, glob, owner, resolved);
+            }
+        } catch (Throwable ignored) {
+            // Only a report: selection goes on as if the tag had not been noted.
+        }
     }
 
     // By @Tag or by pattern, so pinning needs nothing on the host's compile classpath.

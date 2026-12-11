@@ -291,6 +291,7 @@ Lines in `decisions.tsv` that start with `#!`. Values are escaped: `\\`, `\t`, `
 | `PLAIN_FILTER_UNHOOKED` | `unhooked` | Plain filter: the executor's shape is not one the hook knows, so every class ran |
 | `PLAIN_FILTER_UNSUPPORTED` | `unsupported` | Plain filter: a judgement threw, so at least the class it was judging ran; the other classes were still judged. A hook that could not load the judgement at all runs every class, and the note stays `hooked` |
 | `CLASS_RUNS_WHOLE_NOTE` | `class-runs-whole` | `<token>=<count>`, comma-separated: how many classes ran whole because of a runner or shape selection does not judge, by the tokens below |
+| `DEPENDS_ON_TAG_NOTE` | `depends-on-tag` | `glob \t class [\t resolved]`: a `yoriwake-depends-on:` tag's glob as written, one test class carrying it, and the glob over root-relative paths when the run was handed its project's directory. One per distinct glob and class, on every run that discovers tests; the build reports a tag that matches no file |
 | `CLASS_RUNS_WHOLE_JUNIT4_RUNNER` | `junit4-runner` | Ran whole: a JUnit 4 class whose runner is not on the allow-list |
 | `CLASS_RUNS_WHOLE_JUNIT4_SHAPE` | `junit4-shape` | Ran whole: a JUnit 4 class whose tests' descriptions name another class, no method, or none at all |
 | `CLASS_RUNS_WHOLE_JUNIT4_NOT_FILTERABLE` | `junit4-not-filterable` | Ran whole: a JUnit 4 class whose runner cannot be filtered |

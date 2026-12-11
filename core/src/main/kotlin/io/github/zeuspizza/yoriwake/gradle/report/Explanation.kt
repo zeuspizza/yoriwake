@@ -37,6 +37,10 @@ internal fun writeExplanation(
     loosened: List<Pair<String, String>> = emptyList(),
     /** Each selected test with the changed classes behind its coverage rules, from [reachedByTests]. */
     reachedBy: List<Pair<String, List<String>>> = emptyList(),
+    /** The task's `dependsOn` globs, as written, that match no file. */
+    unmatchedEntries: List<String> = emptyList(),
+    /** The last test run's depends-on tags that match no file. */
+    unmatchedTags: List<UnmatchedDeclarations.Tag> = emptyList(),
 ) {
     val known = decision.knownTests()
     val selected = if (decision.isFullRun) known else decision.selectedCount()
@@ -140,6 +144,14 @@ internal fun writeExplanation(
         append("],").append('\n')
         append("""  "reachedBy": [""")
         append(reachedBy.joinToString(", ") { (test, classes) -> """{ "test": ${Json.string(test)}, "classes": ${Json.strings(classes)} }""" })
+        append("],").append('\n')
+        append("""  "unmatchedDeclarations": [""")
+        append(
+            (unmatchedEntries.map { """{ "kind": "dependsOn", "glob": ${Json.string(it)} }""" } +
+                unmatchedTags.map {
+                    """{ "kind": "tag", "glob": ${Json.string(it.glob)}, "testClass": ${Json.string(it.classes.first())}, "testClasses": ${it.classes.size} }"""
+                }).joinToString(", ")
+        )
         append("],").append('\n')
         append("""  "refusals": [""").append('\n')
         append(
@@ -254,6 +266,7 @@ internal fun writeUnanswered(
         append("""  "digestBytesStale": false,""").append('\n')
         append("""  "digestAddedSample": [],""").append('\n')
         append("""  "reachedBy": [],""").append('\n')
+        append("""  "unmatchedDeclarations": [],""").append('\n')
         append("""  "refusals": [""").append('\n')
         append("  ]\n").append("}\n")
     }

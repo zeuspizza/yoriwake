@@ -12,11 +12,13 @@ import io.github.zeuspizza.yoriwake.gradle.capture.Schedule
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
 import io.github.zeuspizza.yoriwake.gradle.change.CaptureStart
+import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.change.classFileCeiling
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.Observation
+import io.github.zeuspizza.yoriwake.gradle.report.UnmatchedDeclarations
 import io.github.zeuspizza.yoriwake.gradle.wiring.declinedLeftAloneMarker
 import io.github.zeuspizza.yoriwake.gradle.wiring.develocityRefusalMarker
 import io.github.zeuspizza.yoriwake.gradle.wiring.fullRunMarker
@@ -91,6 +93,16 @@ internal class DecodeRun(
         fun lifecycle(message: String)
         fun warn(message: String)
         fun info(message: String)
+    }
+
+    /** One warning per `yoriwake-depends-on:` tag this run's tests carry that matches no file. */
+    private fun reportUnmatchedTags() {
+        runCatching {
+            val tags = UnmatchedDeclarations.tags(mapDir, null).orEmpty()
+            if (tags.isEmpty()) return
+            val unmatched = UnmatchedDeclarations.unmatched(tags.map { it.resolved }) { ChangeDetection.rawGit(rootDir, it) }
+            tags.filter { it.resolved in unmatched }.forEach { logger.warn(UnmatchedDeclarations.tagLine(taskPath, it)) }
+        }
     }
 
     /** The schedule's count, kept only when a limit is set; a failed write never fails the decode. */
@@ -173,6 +185,8 @@ internal class DecodeRun(
                     ?: OptimisticWarning.line(taskPath, OptimisticWarning.loosened(mapDir), fullRunPolicy)
             )
         }
+        // A selecting run was handed its project's directory, so its notes carry each tag resolved.
+        if (selecting && marker.isFile) reportUnmatchedTags()
         // Before every return below, so each of them leaves a report of this run.
         if (observing) {
             observe(taskPath, pending, when {

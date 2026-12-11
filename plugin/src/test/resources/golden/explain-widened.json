@@ -37,6 +37,7 @@
   "digestAddedSample": [],
   "loosened": [],
   "reachedBy": [],
+  "unmatchedDeclarations": [],
   "refusals": [
 
   ]

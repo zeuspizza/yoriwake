@@ -136,9 +136,9 @@ public final class Rules {
         if (own != null) {
             found.addAll(own);
         }
-        Set<String> children = classesBeneath.get(id);
-        if (children != null) {
-            found.addAll(children);
+        Set<String> recordedBeneath = classesBeneath.get(id);
+        if (recordedBeneath != null) {
+            found.addAll(recordedBeneath);
         }
         return found;
     }

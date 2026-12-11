@@ -176,12 +176,15 @@ class JsonTest {
             InlineWidening.widened(emptyList(), setOf(hostile), digest(setOf(hostile), hostile)),
             CaptureDecision(capture = false, fullRun = true, mapCurrent = false, reason = hostile),
             reachedBy = listOf(hostile to listOf(hostile)),
+            unmatchedEntries = listOf(hostile),
+            unmatchedTags = listOf(io.github.zeuspizza.yoriwake.gradle.report.UnmatchedDeclarations.Tag(hostile, "resolved", setOf(hostile))),
         )
 
         val values = strings(File(dir, YoriwakePlugin.EXPLANATION_FILE).readText())
         // task, base, the path sample, the forcing path, captureReason, inliners, digestSilence,
-        // the digest sample, the refusal's class and reason, and the reached-by test and class.
-        assertEquals(12, values.count { it == hostile }, values.toString())
+        // the digest sample, the refusal's class and reason, the reached-by test and class, and the
+        // unmatched entry, tag and class.
+        assertEquals(15, values.count { it == hostile }, values.toString())
     }
 
     @Test

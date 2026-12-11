@@ -115,6 +115,52 @@ class DeclaredDependenciesFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a declaration that matches no file is reported by the run and by explain, and selects nothing`(@TempDir dir: File) {
+        val declaring = minimalBuild + System.lineSeparator() + """
+            yoriwake {
+                dependsOn("test", "/docker/compose.yml")
+                dependsOn("test", "/docker/fixture.json")
+                dependsOn("test", "/docker/untracked.txt")
+            }
+        """.trimIndent()
+        // Both test classes carry a tag naming `migrations`, where the directory is `migration`.
+        fun tagged(source: Pair<String, String>) =
+            source.first to source.second.replace("\nclass ", "\n@org.junit.jupiter.api.Tag(\"yoriwake-depends-on:/db/migrations/**\")\nclass ")
+        build(
+            dir, "build.gradle.kts" to "", "docker/fixture.json" to "{}\n", "docker/compose.yaml" to "services: {}\n",
+            "db/migration/V1.sql" to "select 1;\n",
+            "app/build.gradle.kts" to declaring,
+            *arrayOf(oneClass, tagged(oneTest), secondClass, tagged(secondTest)).map { (path, content) -> "app/$path" to content }
+                .toTypedArray(),
+        )
+        File(dir, "settings.gradle.kts").writeText("rootProject.name = \"sample\"\ninclude(\"app\")\n")
+        committed(dir)
+        // Untracked and not ignored: a file not yet added still counts.
+        File(dir, "docker/untracked.txt").writeText("x\n")
+        runner(dir, ":app:test").build()
+        File(app(dir), "build/test-results").deleteRecursively()
+        File(app(dir), "src/main/java/dev/sample/Alpha.java").writeText(
+            "package dev.sample;\npublic class Alpha { public int twice(int n) { return n + n; } }\n"
+        )
+
+        val output = runner(dir, ":app:test", "-Pyoriwake.select").build().output
+
+        assertEquals(setOf("dev.sample.AlphaTest"), ranTests(app(dir)), output)
+        assertContains(output, "[yoriwake] :app:test: dependsOn entry '/docker/compose.yml' matches no file")
+        assertContains(output, "tag 'yoriwake-depends-on:/db/migrations/**' on dev.sample.AlphaTest (2 test classes) matches no file")
+        assertEquals(2, Regex("matches no file").findAll(output).count(), output)
+
+        val explained = runner(dir, ":app:yoriwakeExplainTest").build().output
+        val mapDir = File(dir, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory)
+
+        assertContains(explained, "dependsOn entry '/docker/compose.yml' matches no file")
+        assertContains(explained, "(2 test classes), as of the last test run, matches no file")
+        val json = File(mapDir, "explain.json").readText()
+        assertContains(json, """{ "kind": "dependsOn", "glob": "/docker/compose.yml" }""")
+        assertContains(json, """{ "kind": "tag", "glob": "/db/migrations/**", "testClass": "dev.sample.AlphaTest", "testClasses": 2 }""")
+    }
+
+    @Test
     fun `a declaration that matches every path fails the build naming it`(@TempDir dir: File) {
         val everything = minimalBuild + System.lineSeparator() + """yoriwake { dependsOn("test", "**") }"""
         build(dir, "build.gradle.kts" to everything, oneClass, oneTest)
