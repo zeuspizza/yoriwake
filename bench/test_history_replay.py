@@ -1147,6 +1147,23 @@ def case_a_project_the_preflight_cannot_walk_is_refused_and_the_rest_still_check
         failures += fail(f"the merge of a refused project: {merged['not_measured']}")
     return failures
 
+def case_a_commit_stages_whatever_its_empty_sources_named_for_the_sweep():
+    """The sweep's `drop_empty_sources` is not applied: a path the commit deleted refuses nothing,
+    and one present is left in the tree."""
+    failures = 0
+    root = os.path.join(tempfile.mkdtemp(prefix="history-empty-sources-"), "repo")
+    TMP.append(os.path.dirname(root))
+    repo = Repo(root)
+    repo.commit("base", {"a/Empty.kt": "", "a/Main.kt": "package a"})
+    repo.commit("gone", {"a/Empty.kt": None})
+    project = {"name": "demo", "drop_empty_sources": ["a/Empty.kt"]}
+    if hr.stage_commit(project, root, repo.shas["gone"]) != repo.shas["gone"]:
+        failures += fail("a commit that deleted a dropped path was not staged as itself")
+    if hr.stage_commit(project, root, repo.shas["base"]) != repo.shas["base"] \
+            or repo.read("a/Empty.kt") != "":
+        failures += fail("a dropped path present at the commit was staged out of its tree")
+    return failures
+
 
 def test_history_replay():
     failures = 0

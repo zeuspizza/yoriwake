@@ -879,11 +879,14 @@ class MapSwap:
 
 def stage_commit(project, checkout, sha):
     """Checks `sha` out and stages it as every run of the walk is staged; the staged commit, or
-    None when it could not be staged."""
+    None when it could not be staged.
+
+    A project's `drop_empty_sources` is the sweep's and is not applied here: the plugin's scope scan
+    files a source that declares nothing as declaring nothing, so those files cannot widen the
+    walk's scope, and a path a later commit removed or renamed would refuse every commit."""
     import run  # noqa: PLC0415
     try:
         run.checkout_commit(checkout, sha)
-        run.stage_checkout(checkout, project)
         if maven_build.is_maven(project):
             if project.get("prepend_argline"):
                 prepend_argline(checkout)
