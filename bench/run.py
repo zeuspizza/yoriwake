@@ -4613,6 +4613,16 @@ def paired_selected_seconds(paired_row):
     return seconds
 
 
+def remove_explanation(path):
+    """Removes an earlier answer before an explain, so only the one it writes is read. Not told
+    apart by its time: a filesystem stamps a file from a clock that can lag `time.time()`, so a
+    fresh answer could read as older; and a map restored from a backup may hold an old one."""
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+
+
 def line_only_answers(checkout, project, task_path, map_dir, map_backup, select_flags, scratch,
                       stem):
     """What the explain task selects for this tree with `NARROW_LINE_ONLY_FLAG` and without it,
@@ -4621,14 +4631,14 @@ def line_only_answers(checkout, project, task_path, map_dir, map_backup, select_
     answers = {}
     # Off as a value, not by absence: a guest's own properties may turn the flag on.
     off_flags = without_flag(project.get("flags"), NARROW_LINE_ONLY_FLAG) + [f"{NARROW_LINE_ONLY_FLAG}=false"]
+    answer = os.path.join(map_dir, "explain.json")
     for arm, flags in (("on", project.get("flags")), ("off", off_flags)):
-        asked = time.time()
+        remove_explanation(answer)
         gradle(checkout, {**project, "flags": flags},
                [*INIT_SCRIPT_ARGS, commit_replay.explain_task(task_path),
                 "-Pyoriwake.base=HEAD"] + select_flags + TIMING_ARM_FLAGS,
                os.path.join(scratch, f"explain-line-only-{arm}-{stem}.log"))
-        answers[arm] = commit_replay.read_explanation(os.path.join(map_dir, "explain.json"),
-                                                      asked) or {}
+        answers[arm] = commit_replay.read_explanation(answer) or {}
         restore_map(map_backup, map_dir)
     on, off = answers["on"], answers["off"]
     kept = Counter(entry.get("reason") or "unstated" for entry in on.get("keptChanged") or []
@@ -6717,13 +6727,13 @@ def main():
             paired_decision = None
             pair = keyed_lookup(paired_rows, label, kind, index) if paired_rows else None
             if shard and pair is not None and map_dir:
-                asked = time.time()
+                answer = os.path.join(map_dir, "explain.json")
+                remove_explanation(answer)
                 gradle(checkout, project,
                        [*INIT_SCRIPT_ARGS, commit_replay.explain_task(task_path),
                         "-Pyoriwake.base=HEAD"] + select_flags + TIMING_ARM_FLAGS,
                        os.path.join(scratch, f"explain-{stem}.log"))
-                explanation = commit_replay.read_explanation(
-                    os.path.join(map_dir, "explain.json"), asked)
+                explanation = commit_replay.read_explanation(answer)
                 forced = forced_before_running(explanation)
                 # The task wrote its answer into the map every row starts from.
                 restore_map(map_backup, map_dir)
