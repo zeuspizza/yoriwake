@@ -60,7 +60,7 @@ gate commit touches, so the week of fixes between the two is not paid for twice:
 ```bash
 git diff --no-renames --name-only <gate commit> <candidate>   # any change
 git diff --no-renames --name-only <gate commit> <candidate> -- \
-  plugin/src/main core/src/main agent/src/main maven/src/main \
+  plugin/src/main core/src/main agent/src/main maven/src/main mcp/src/main \
   '*build.gradle.kts' settings.gradle.kts gradle.properties gradle/ '*libs.versions.toml' \
   LICENSE NOTICE                                              # product code
 git diff --no-renames --name-only <gate commit> <candidate> -- \

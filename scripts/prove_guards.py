@@ -7192,7 +7192,8 @@ SUITE_TESTS = {
 }
 # A change to how the Gradle suites are BUILT can break any of them, so it selects all of them.
 GRADLE_SUITES = {"decoder", "maven unit", "line only", "agent", "jdk identity", "unit", "configuration guards", "functional",
-                 "replay", "break", "sbom", "mcp", "portal", "reference", "maven", "maven break"}
+                 "replay", "break", "sbom", "mcp", "mcp unit", "dependency", "portal", "reference", "maven",
+                 "maven break"}
 # Run with NOTHING beside them. The functional suite has failed unmutated in a worker while only
 # Python suites ran next to it, and passed alone in the same tree: its TestKit builds compare
 # file timestamps, and load moves them. Its guards run after the parallel phase, one at a time. The
