@@ -15,6 +15,8 @@ JVMs at once, each with a TestKit home of its own; without it a suite runs in on
 functional suite in shards by test class;
 `-Pyoriwake.functional.shard=2/5 -Pyoriwake.functional.shardTable=linux` runs the same classes
 as a CI job's shard 2 of 5, to reproduce one; without the table property every class hashes.
+`functionalTest --tests X` runs X on Gradle 8.14 only; add `:plugin:functionalTestGradle9 --tests X`
+to run it on 9.x too.
 `-Pyoriwake.functional.gradleVersion=<v>` runs `functionalTestGradle9` on another Gradle, and
 `-Pyoriwake.functional.junitVersion=<v>` runs the newest-JUnit cases of `EngineSupportTest` on
 another JUnit, either a pre-release, to try it before it is out.
