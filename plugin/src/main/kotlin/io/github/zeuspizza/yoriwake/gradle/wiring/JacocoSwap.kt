@@ -153,6 +153,21 @@ internal object JacocoSwap {
         return this is FileCollectionDependency && files.files == setOf(location(project, version))
     }
 
+    /**
+     * [test]'s own JVM arguments and those of its argument providers, without JaCoCo's agent: for
+     * what is read before the test task's dependencies run (configuration, or storing the
+     * configuration cache), where the bundled agent is not extracted yet and Gradle's provider
+     * would read it. A provider that cannot answer yet adds nothing. No system properties, no heap
+     * or debug options: [Test.getSystemProperties] answers for the former.
+     */
+    fun jvmArgsWithoutAgent(test: Test): List<String> =
+        test.jvmArgs.orEmpty() + test.jvmArgumentProviders
+            .filterNot { (it as? org.gradle.api.Named)?.name == GRADLE_AGENT_PROVIDER }
+            .flatMap { provider -> runCatching { provider.asArguments().toList() }.getOrDefault(emptyList()) }
+
+    /** The name Gradle's `jacoco` plugin gives the argument provider that attaches its agent. */
+    private const val GRADLE_AGENT_PROVIDER = "jacocoAgent"
+
     /** The test JVM's feature version as its launcher reports it, null when it cannot be told. */
     private fun testJvm(test: Test): Int? =
         runCatching { test.javaLauncher.get().metadata.languageVersion.asInt() }.getOrNull()

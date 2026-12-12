@@ -160,6 +160,26 @@ class ClassFileCeilingFunctionalTest : FunctionalTestSupport() {
         assertFalse(bundledLine in disabled, disabled)
     }
 
+    @Test
+    fun `the doctor runs where the bundled JaCoCo agent is not extracted yet`(@TempDir dir: File) {
+        // The bundled agent is a task's output the doctor does not run; an argument provider of
+        // the build's own, beside JaCoCo's, still reaches the parallelism check.
+        val parallelArg = """
+            class Parallel : CommandLineArgumentProvider {
+                override fun asArguments() = listOf("-Djunit.jupiter.execution.parallel.enabled=true")
+            }
+            tasks.test { jvmArgumentProviders.add(Parallel()) }
+        """.trimIndent()
+        build(dir, "build.gradle.kts" to "$jacocoBehindTheClasses\n$parallelArg", oneClass, oneTest)
+        toolchains(dir)
+        committed(dir)
+
+        val output = runner(dir, "yoriwakeDoctorTest", defaultBehindTheClasses).build().output
+
+        assertContains(output, "in-JVM parallel execution is enabled via")
+        assertFalse(File(dir, "build/yoriwake/org.jacoco.agent-0.8.15.jar").exists(), "the doctor extracted the agent")
+    }
+
     /** A test JVM on this JDK judged against an agent ceiling below it, set the way [how] says. */
     private fun belowTheAgentCeiling(how: String) = minimalBuild.replace(
         "tasks.test { useJUnitPlatform() }",
