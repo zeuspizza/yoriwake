@@ -86,6 +86,8 @@ final class Runner {
     private final Options options;
     private final PrintStream out;
     private volatile Build build;
+    /** Every build this replay made, so a stop reaches a recording or a query as well as the step's run; guarded by this runner. */
+    private final List<Build> builds = new ArrayList<>();
     private volatile Checkpoint checkpoint;
     private volatile int current = -1;
     /** Set once the replay is stopping; guarded by this runner, so no row is written after the stop's own. */
@@ -617,11 +619,19 @@ final class Runner {
     }
 
     /** A build of the replay's builds, stopped at the replay's current deadline. */
-    private Build newBuild(File worktree, File cache) {
+    Build newBuild(File worktree, File cache) {
         Build built = options.maven != null
                 ? new MavenBuild(worktree, cache, options.maven, options.pluginVersion, System.getProperty("java.home"), out)
                 : new GradleBuild(worktree, cache, options.initScripts, options.pluginVersion, System.getProperty("java.home"), out);
         built.deadline(deadline);
+        boolean late;
+        synchronized (this) {
+            builds.add(built);
+            late = stopping;
+        }
+        if (late) {
+            built.stop();
+        }
         return built;
     }
 
@@ -701,16 +711,15 @@ final class Runner {
     }
 
     /** Ctrl-C or a killed task: the running build stops and the step in progress is written as unresolved. */
-    private void interrupted() {
+    void interrupted() {
         int step;
+        List<Build> made;
         synchronized (this) {
             stopping = true;
             step = current;
+            made = new ArrayList<>(builds);
         }
-        Build running = build;
-        if (running != null) {
-            running.stop();
-        }
+        made.forEach(Build::stop);
         Checkpoint open = checkpoint;
         if (open != null && step > 0) {
             try {

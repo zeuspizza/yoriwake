@@ -107,6 +107,24 @@ class QueryAnswerTest {
     }
 
     @Test
+    fun `a pin names a vintage test by its class and method, in a suite too`() {
+        val vintage = "[engine:junit-vintage]/[runner:com.acme.OldTest]/[test:works(com.acme.OldTest)]"
+        val inSuite = "[engine:junit-vintage]/[runner:com.acme.AllTests]/[test:com.acme.MemberTest]/[test:runs(com.acme.MemberTest)]"
+        val parameterized = "[engine:junit-vintage]/[runner:com.acme.CasesTest]/[test:%5B0%5D]/[test:checks%5B0%5D(com.acme.CasesTest)]"
+        val answer = answer(
+            AgentContract.CHANGED_CLASSES_PROPERTY to "com.acme.Alpha",
+            AgentContract.ALWAYS_RUN_PROPERTY to "com.acme.OldTest.works,com.acme.MemberTest.runs,com.acme.CasesTest.checks",
+            ids = listOf(alpha, vintage, inSuite, parameterized),
+            lines = records + "SUCCESSFUL\t1000000\tcom.acme.Old\t$vintage" + "SUCCESSFUL\t1000000\tcom.acme.Member\t$inSuite" +
+                "SUCCESSFUL\t1000000\tcom.acme.Cases\t$parameterized",
+        )
+
+        assertEquals(Verdict.ALWAYS_RUN, answer.tests.single { it.id == vintage }.verdict)
+        assertEquals(Verdict.ALWAYS_RUN, answer.tests.single { it.id == inSuite }.verdict)
+        assertEquals(Verdict.ALWAYS_RUN, answer.tests.single { it.id == parameterized }.verdict)
+    }
+
+    @Test
     fun `a Kotest test always runs`() {
         val answer = answer(
             AgentContract.CHANGED_CLASSES_PROPERTY to "com.acme.Alpha",

@@ -250,6 +250,8 @@ class DoctorReplayTest {
         assertContains(older.findings.single().sentence, "did not finish: it stopped with exit 3")
         assertContains(older.findings.single().remedy.orEmpty(), "--resume --yes")
         assertNull(fresh, "a table the stopped replay wrote is read as usual")
+        val refused = assertNotNull(DoctorReplay.unfinished(dir, started = 2_000, why = "--commits takes 1 to 200, not 201", refused = true))
+        assertNull(refused.findings.single().remedy, "a refused replay has nothing to resume")
     }
 
     @Test

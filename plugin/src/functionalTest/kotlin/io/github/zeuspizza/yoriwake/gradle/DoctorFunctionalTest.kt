@@ -5,6 +5,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -179,6 +180,10 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
         val root = File(dir, ".gradle/yoriwake/doctor.json").readText()
         assertContains(root, """"state": "recommended"""")
         assertContains(root, "-Pyoriwake.mode=optimistic")
+        // A replay asked for and refused is not answered by the table an earlier one left.
+        val refused = runner(dir, "yoriwakeDoctor", "--replay", "--commits", "201").build().output
+        assertContains(refused, "the replay asked for did not finish")
+        assertFalse("missed 0 of 3 failures" in refused, refused)
     }
 
     @Test

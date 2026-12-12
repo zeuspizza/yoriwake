@@ -95,7 +95,11 @@ class ReplayMojo : AbstractMojo() {
             val alreadyOn = buildSet {
                 if (everywhere { Settings.narrowDependenciesOf(it, session) }) add(SettingNames.NARROW_DEPENDENCIES)
                 if (everywhere { Settings.narrowLineOnlyChangesOf(it, session) }) add(SettingNames.NARROW_LINE_ONLY_CHANGES)
-                if (session.userProperties.getProperty(SettingNames.ISOLATED_CAPTURE) != null) add(SettingNames.ISOLATED_CAPTURE)
+                // Read as the recording reads it: from the POM too, and `=false` is off.
+                if (everywhere { project ->
+                        Declines.property(project, session, SettingNames.ISOLATED_CAPTURE)
+                            ?.let { it.isEmpty() || it.equals("true", ignoreCase = true) } == true
+                    }) add(SettingNames.ISOLATED_CAPTURE)
             }
             val facts = SettingsCatalog.BuildFacts(plainJUnit4 = false, isolated = SettingNames.ISOLATED_CAPTURE in alreadyOn, alreadyOn = alreadyOn)
             return SettingsCatalog.replaySettings(facts).map { setting ->

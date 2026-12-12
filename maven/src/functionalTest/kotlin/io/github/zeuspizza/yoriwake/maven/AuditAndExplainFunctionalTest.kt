@@ -278,6 +278,36 @@ class AuditAndExplainFunctionalTest {
     }
 
     @Test
+    fun `query off the JUnit Platform runs everything, as the run does`(@TempDir dir: File) {
+        val project = committed(dir)
+        File(project, "pom.xml").edit {
+            it.replace(
+                Regex("""<groupId>org\.junit\.jupiter</groupId>\s*<artifactId>junit-jupiter</artifactId>"""),
+                "<groupId>org.testng</groupId><artifactId>testng</artifactId><version>7.10.2</version>",
+            )
+        }
+        File(project, "lib/src/test/java/dev/demo/lib").listFiles().orEmpty().forEach { test ->
+            test.edit {
+                it.replace("org.junit.jupiter.api.Assertions.assertEquals", "org.testng.Assert.assertEquals")
+                    .replace("org.junit.jupiter.api.Test", "org.testng.annotations.Test")
+                    .replace("\nclass ", "\npublic class ")
+                    .replace("    void ", "    public void ")
+            }
+        }
+        git(project, "commit", "-q", "-am", "TestNG alone")
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
+        File(project, "lib/src/main/java/dev/demo/lib/Greeter.java").appendText("\n")
+
+        FunctionalMaven.run(maven, project, "test-compile", "yoriwake:query", "-pl", "lib").succeeded()
+
+        val map = File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }
+        val answer = File(map, "query.json").readText()
+        assertContains(answer, "\"run\": \"everything\"")
+        assertContains(answer, "does not run on the JUnit Platform")
+        assertFalse("\"tests\"" in answer, answer)
+    }
+
+    @Test
     fun `query declines where the run declines in-JVM parallelism`(@TempDir dir: File) {
         val project = committed(dir)
         FunctionalMaven.run(maven, project, "verify").succeeded()

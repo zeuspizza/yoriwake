@@ -95,12 +95,17 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
         val dir = parameters.replayDir.get().asFile
         val catalog = parameters.catalog.orNull
         var stopped: String? = null
+        var refused = false
         val started = System.currentTimeMillis()
         if (!replay && commits != null) logger.lifecycle("[yoriwake] --commits is for --replay; no replay was started")
         if (replay) {
             val refusal = DoctorReplay.refuseCommits(commits)
             when {
-                refusal != null -> logger.lifecycle("[yoriwake] $refusal")
+                refusal != null -> {
+                    logger.lifecycle("[yoriwake] $refusal")
+                    stopped = refusal
+                    refused = true
+                }
                 catalog == null -> stopped = "the build's projects could not be read"
                 else -> {
                     val launch = ReplayTask.Launch(
@@ -114,7 +119,7 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
                 }
             }
         }
-        val section = stopped?.let { DoctorReplay.unfinished(dir, started, it) } ?: DoctorReplay.read(
+        val section = stopped?.let { DoctorReplay.unfinished(dir, started, it, refused = refused) } ?: DoctorReplay.read(
             dir, McpJar.bundledVersion(),
             inHistory = { git.run(listOf("merge-base", "--is-ancestor", it, "HEAD")) != null },
             catalog = catalog?.let(DoctorReplay::catalog),

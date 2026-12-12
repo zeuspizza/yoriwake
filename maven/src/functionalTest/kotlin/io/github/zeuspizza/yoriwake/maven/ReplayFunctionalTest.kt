@@ -97,6 +97,11 @@ class ReplayFunctionalTest {
         assertFalse("-Pyoriwake." in result.output.substringAfter("From a replay of this build's history"), result.output)
         assertEquals(status, git(project, "status", "--porcelain", "--untracked-files=all"), "the replay changed the checkout")
         assertEquals(1, git(project, "worktree", "list").lines().count { it.isNotBlank() }, "the replay left its worktree")
+        // A replay asked for and refused is not answered by the table the one above left.
+        val refused = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-Dyoriwake.replay", "-Dyoriwake.replay.commits=201")
+            .succeeded().output
+        assertContains(refused, "the replay asked for did not finish")
+        assertFalse("measured on" in refused, refused)
     }
 
     @Test

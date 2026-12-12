@@ -321,9 +321,9 @@ internal object DoctorReplay {
     /**
      * A `--replay` asked for in this build that did not finish leaves no table of its own: one
      * written before [started] is not the answer to it, so the doctor names the stop and recommends
-     * nothing from an older table.
+     * nothing from an older table. A replay [refused] before it started has nothing to resume.
      */
-    fun unfinished(dir: File, started: Long, why: String, host: Doctor.Host = Doctor.Host.GRADLE): Section? {
+    fun unfinished(dir: File, started: Long, why: String, host: Doctor.Host = Doctor.Host.GRADLE, refused: Boolean = false): Section? {
         val file = File(dir, "replay.json")
         if (file.isFile && file.lastModified() >= started) return null
         return Section(
@@ -331,7 +331,7 @@ internal object DoctorReplay {
             listOf(
                 Finding(
                     Doctor.Token.REPLAY_NONE.token, Severity.INFO, "the replay asked for did not finish: $why; nothing is recommended",
-                    remedy = "${command(host)} ${option(host, "resume")} ${option(host, "yes")}, with the same " +
+                    remedy = if (refused) null else "${command(host)} ${option(host, "resume")} ${option(host, "yes")}, with the same " +
                         "${option(host, "commits")}, continues a replay that stopped",
                     source = Doctor.Source.REPLAY,
                 ),

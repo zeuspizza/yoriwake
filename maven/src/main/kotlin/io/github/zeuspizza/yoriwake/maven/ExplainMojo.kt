@@ -214,6 +214,11 @@ internal class Explaining(private val session: MavenSession, private val project
             val decision = FilterRule.decisionFrom(FilterRule.resolveInputs { properties.getProperty(it) }, copy)
             val strictness = Strictness.of(properties.getProperty(AgentContract.MODE_PROPERTY))
             query?.let { asked ->
+                if (facts.framework != Audit.TaskFacts.PLATFORM) {
+                    // Only the Platform's filter deselects: off it, the selecting run runs every test.
+                    answer(mapDir, everything(name, base, null, "$name does not run on the JUnit Platform, so a selecting run runs every test", null))
+                    return
+                }
                 val answer = QueryAnswer.of(FilterRule.resolveInputs { properties.getProperty(it) }, decision,
                     MapReader.read(copy, unionFilter).entries().map { it.testId() })
                 answer(mapDir, decided(name, base, asked, strictness, step.scoped, answer, classpath, properties, unedited, facts.framework == Audit.TaskFacts.PLATFORM))
