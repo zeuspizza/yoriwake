@@ -36,11 +36,12 @@ internal abstract class TrialPreconditions : ValueSource<String, TrialPreconditi
         val started = System.currentTimeMillis()
         val root = File(parameters.rootDir.get())
         val nested = parameters.nested.getOrElse(false)
-        val git = ChangeDetection.directRunner(root)
-        val top = git.run(listOf("rev-parse", "--show-toplevel"))?.firstOrNull()?.let(::File)?.canonicalFile
+        val top = ChangeDetection.directRunner(root).run(listOf("rev-parse", "--show-toplevel"))?.firstOrNull()?.let(::File)?.canonicalFile
             // A nested build outside any work tree leaves no file the trial would report.
             ?: return if (nested) checked(started, root) else
                 refused("$root is not in a git work tree, so the trial could not tell what it changed.")
+        // From the top, since the paths below are relative to it and a nested build's root is not.
+        val git = ChangeDetection.directRunner(top)
         val cacheDir = parameters.projectCacheDir.orNull?.let { File(it).canonicalFile }
         if (!nested && (cacheDir == null || cacheDir.startsWith(top))) {
             return refused(
