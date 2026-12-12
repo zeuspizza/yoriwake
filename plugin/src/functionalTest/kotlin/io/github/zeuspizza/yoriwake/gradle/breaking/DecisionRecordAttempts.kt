@@ -181,9 +181,10 @@ class DecisionRecordAttempts : BreakAttempt() {
     // Track: fixtures. Row: DR6.
     @Test
     fun `a test whose descriptor throws while selection reads it runs as selection failed`(@TempDir dir: File) {
-        // An engine on the test classpath whose test reads its tags lazily and fails on the second
-        // read: the Platform reads them once to build its plan, and selection reads them twice, for
-        // pins and for declared dependencies. Its test reads a copy of Codec's source, so its own
+        // An engine on the test classpath whose test cannot hand its tags to yoriwake's filter: every
+        // read the filter makes throws, while the Platform's and Gradle's reads succeed. The filter
+        // reads them in every run kind, the capture's included, so the throw cannot be keyed to a
+        // count of reads. Its test reads a copy of Codec's source, so its own
         // record does not reach the change and nothing but the failed selection keeps it.
         val engine = source(
             "src/test/java/dev/sample/SampleEngine.java",
@@ -193,7 +194,6 @@ class DecisionRecordAttempts : BreakAttempt() {
             import java.nio.file.Paths;
             import java.util.Collections;
             import java.util.Set;
-            import java.util.concurrent.atomic.AtomicInteger;
             import org.junit.platform.engine.EngineDiscoveryRequest;
             import org.junit.platform.engine.EngineExecutionListener;
             import org.junit.platform.engine.ExecutionRequest;
@@ -248,11 +248,12 @@ class DecisionRecordAttempts : BreakAttempt() {
                     @Override public Type getType() { return Type.CONTAINER; }
                 }
                 static final class Check extends AbstractTestDescriptor {
-                    private final AtomicInteger reads = new AtomicInteger();
                     Check(UniqueId id) { super(id, "readsTheCopy()", MethodSource.from("dev.sample.A1EngineTest", "readsTheCopy")); }
                     @Override public Type getType() { return Type.TEST; }
                     @Override public Set<TestTag> getTags() {
-                        if (reads.incrementAndGet() == 2) throw new IllegalStateException("tags not ready");
+                        boolean byYoriwake = StackWalker.getInstance().walk(frames ->
+                            frames.anyMatch(frame -> frame.getClassName().startsWith("io.github.zeuspizza.yoriwake.")));
+                        if (byYoriwake) throw new IllegalStateException("tags not ready");
                         return Collections.emptySet();
                     }
                 }
