@@ -23,40 +23,50 @@ internal abstract class TrialPreconditions : ValueSource<String, TrialPreconditi
         /** Unset when no `--project-cache-dir` was passed. */
         val projectCacheDir: Property<String>
         val buildDirs: ListProperty<String>
-        /** The command the user ran, to print back with the missing argument added. */
+        /** The command the user ran, to print back with the missing argument added. Unread when [nested]. */
         val command: Property<String>
+        /**
+         * An included build or buildSrc: [projectCacheDir] is the one Gradle uses there and is only
+         * checked like a build directory. Outside a git work tree it answers an empty baseline.
+         */
+        val nested: Property<Boolean>
     }
 
     override fun obtain(): String {
         val started = System.currentTimeMillis()
         val root = File(parameters.rootDir.get())
+        val nested = parameters.nested.getOrElse(false)
         val git = ChangeDetection.directRunner(root)
         val top = git.run(listOf("rev-parse", "--show-toplevel"))?.firstOrNull()?.let(::File)?.canonicalFile
-            ?: return refused("$root is not in a git work tree, so the trial could not tell what it changed.")
+            // A nested build outside any work tree leaves no file the trial would report.
+            ?: return if (nested) checked(started, root) else
+                refused("$root is not in a git work tree, so the trial could not tell what it changed.")
         val cacheDir = parameters.projectCacheDir.orNull?.let { File(it).canonicalFile }
-        if (cacheDir == null || cacheDir.startsWith(top)) {
+        if (!nested && (cacheDir == null || cacheDir.startsWith(top))) {
             return refused(
                 "Gradle keeps its project cache inside the work tree unless told otherwise, and the trial " +
                     "must not leave files there. Run it with the project cache outside the tree:\n" +
                     "  ${parameters.command.get()} --project-cache-dir <a directory outside $top>"
             )
         }
-        val inside = parameters.buildDirs.get().map { File(it).canonicalFile }.filter { it.startsWith(top) }.distinct()
+        val written = parameters.buildDirs.get().map { File(it).canonicalFile } + listOfNotNull(cacheDir.takeIf { nested })
+        val inside = written.filter { it.startsWith(top) }.distinct()
         if (inside.isNotEmpty()) {
             val relative = inside.map { it.relativeTo(top).invariantSeparatorsPath + "/" }
             // Prints each path git ignores; it exits non-zero when none is, which the runner answers as null.
             val ignored = git.run(listOf("check-ignore", "--") + relative).orEmpty().map { it.trimEnd('/') }.toSet()
             val notIgnored = relative.map { it.trimEnd('/') }.filter { it !in ignored }
             if (notIgnored.isNotEmpty()) {
+                val what = if (nested) "these directories of the included build or buildSrc at $root" else "these build directories"
                 return refused(
-                    "these build directories are neither ignored by git nor outside the work tree, so the " +
+                    "$what are neither ignored by git nor outside the work tree, so the " +
                         "trial would leave files there: ${notIgnored.joinToString(", ")}. Ignore them in " +
                         ".gitignore (the trial edits no file of yours) and run it again."
                 )
             }
         }
         val snapshot = TrialReport.snapshot(git, top)
-            ?: return refused("git could not list the working tree's status, so the trial could not tell what it changed.")
+            ?: return if (nested) checked(started, top) else refused("git could not list the working tree's status, so the trial could not tell what it changed.")
         return buildString {
             append(OK).append('\t').append(started).append('\t').append(top.path).append('\n')
             snapshot.forEach { (line, hash) -> append(hash).append('\t').append(line).append('\n') }
@@ -64,6 +74,9 @@ internal abstract class TrialPreconditions : ValueSource<String, TrialPreconditi
     }
 
     private fun refused(reason: String) = "$REFUSED\t$reason"
+
+    /** A nested build's answer when it took no snapshot: the root build's own baseline stands. */
+    private fun checked(started: Long, top: File) = "$OK\t$started\t${top.path}\n"
 
     /** What [obtain] answered, read back. */
     sealed class Answer {

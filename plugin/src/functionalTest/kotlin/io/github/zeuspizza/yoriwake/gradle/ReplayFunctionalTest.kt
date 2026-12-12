@@ -133,7 +133,15 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
 
     @Test
     fun `a replay names what a commit broke, judges past a commit that does not build, and leaves the checkout alone`(@TempDir dir: File) {
-        val repo = repository(dir)
+        // A convention plugin in an included build: each step's trial runs on a build with a nested build.
+        val repo = repository(
+            dir, oneClass, oneTest, secondClass, secondTest,
+            "settings.gradle.kts" to "pluginManagement { includeBuild(\"build-logic\") }\nrootProject.name = \"sample\"\n",
+            "build-logic/settings.gradle.kts" to "rootProject.name = \"build-logic\"\n",
+            "build-logic/build.gradle" to "plugins { id 'groovy-gradle-plugin' }\n",
+            "build-logic/src/main/groovy/local.convention.gradle" to "tasks.withType(Test).configureEach { systemProperty 'convention', 'on' }\n",
+            "build.gradle.kts" to plainBuild.replace("    java\n", "    java\n    id(\"local.convention\")\n"),
+        )
         val c0 = head(repo)
         edit(repo, beta, "package dev.sample;\npublic class Beta { public int thrice(int n) { return 3 * n; } }\n", "beta reordered")
         edit(repo, alpha, "package dev.sample;\npublic class Alpha { public int twice(int n) { return n - 1; } }\n", "alpha broken")

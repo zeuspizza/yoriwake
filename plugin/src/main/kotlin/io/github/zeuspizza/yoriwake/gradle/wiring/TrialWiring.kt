@@ -30,6 +30,12 @@ internal object TrialWiring {
     /** Set on the build by the init script, so a trial asked for without it fails with why. */
     const val REGISTERED = "yoriwake.trialRegistered"
 
+    /**
+     * The first nested build's baseline, set on the root build's Gradle: a nested build is built
+     * before the root build's own baseline, so what it writes there is only seen against this one.
+     */
+    private const val EARLIEST_BASELINE = "yoriwake.trialEarliestBaseline"
+
     /** Wires one test task of a project the plugin is applied to. */
     fun wire(project: Project, testName: String, settings: Settings) {
         if (!project.gradle.extensions.extraProperties.has(REGISTERED)) {
@@ -96,10 +102,31 @@ internal object TrialWiring {
      * Registers `yoriwakeTrial` and its report on the root project. [seen] answers every test task
      * path the init script saw, with whether the plugin was applied to its project, once every
      * project is configured; [buildDirs] each project's build directory.
+     *
+     * In a nested build (an included build, buildSrc) it only checks that the directories Gradle
+     * writes there are outside the tree or ignored: the trial is the root build's, and Gradle gives
+     * a nested build its own project cache whatever `--project-cache-dir` says.
      */
     fun registerRoot(root: Project, seen: () -> Map<String, Boolean>, buildDirs: () -> List<String>) {
         root.gradle.extensions.extraProperties.set(REGISTERED, true)
         val start = root.gradle.startParameter
+        if (root.gradle.parent != null) {
+            val nested = root.providers.of(TrialPreconditions::class.java) { spec ->
+                spec.parameters.rootDir.set(root.rootDir.absolutePath)
+                spec.parameters.projectCacheDir.set((start.projectCacheDir ?: File(root.rootDir, ".gradle")).absolutePath)
+                spec.parameters.buildDirs.set(root.provider { buildDirs() })
+                spec.parameters.nested.set(true)
+            }
+            root.gradle.projectsEvaluated {
+                val answer = nested.get()
+                (TrialPreconditions.parse(answer) as? TrialPreconditions.Answer.Refused)?.let {
+                    throw GradleException("[yoriwake] The trial cannot run here: ${it.reason}")
+                }
+                val extras = generateSequence(root.gradle) { it.parent }.last().extensions.extraProperties
+                if (!extras.has(EARLIEST_BASELINE)) extras.set(EARLIEST_BASELINE, answer)
+            }
+            return
+        }
         val preconditions = root.providers.of(TrialPreconditions::class.java) { spec ->
             spec.parameters.rootDir.set(root.rootDir.absolutePath)
             start.projectCacheDir?.let { spec.parameters.projectCacheDir.set(it.absolutePath) }
@@ -115,7 +142,11 @@ internal object TrialWiring {
             (TrialPreconditions.parse(answer) as? TrialPreconditions.Answer.Refused)?.let {
                 throw GradleException("[yoriwake] The trial cannot run here: ${it.reason}")
             }
-            baseline = answer
+            val own = TrialPreconditions.parse(answer) as TrialPreconditions.Answer.Baseline
+            val extras = root.gradle.extensions.extraProperties
+            val earliest = (if (extras.has(EARLIEST_BASELINE)) extras.get(EARLIEST_BASELINE) as String else null)
+                ?.takeIf { (TrialPreconditions.parse(it) as TrialPreconditions.Answer.Baseline).top == own.top }
+            baseline = earliest ?: answer
         }
         val report = root.tasks.register(TrialReportTask.NAME, TrialReportTask::class.java) { task ->
             task.group = "verification"
