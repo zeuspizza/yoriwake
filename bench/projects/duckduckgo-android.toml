@@ -214,9 +214,6 @@ sources = ["app/src/main/java"]
 # MOVE THE RESULTS FILE ASIDE AND PASS `--recapture` anyway, for the map rather than the rows. The
 # existing `coverage.tsv` here was captured under the `*` scope, so selecting against it would be
 # selecting against a map of the whole classpath.
-#
-# AND `--replay` IS REFUSED for this project: history replay checks out other commits, which would
-# leave the staging commit behind and un-stage the tree with nothing saying so.
 # PROBABLY OBSOLETE NOW, AND DELIBERATELY STILL HERE. The selector now treats a file
 # that declares NOTHING -- empty, or commented out line by line -- as contributing nothing rather
 # than as the default package, which is exactly these five files. So this staging may no longer be

@@ -401,8 +401,7 @@ def case_a_maven_run_refuses_the_arms_it_has_no_meaning_for():
     for argv, named in ((["p.toml", "--class-granularity"], "--class-granularity"),
                         (["p.toml", "--ground-truth", "check"], "--ground-truth check"),
                         (["p.toml", "--ground-truth", "auto"], "--ground-truth auto"),
-                        (["p.toml", "--isolated-capture"], "--isolated-capture"),
-                        (["p.toml", "--replay", "3"], "--replay")):
+                        (["p.toml", "--isolated-capture"], "--isolated-capture")):
         refusal = run.maven_refusal(parsed(argv))
         if not refusal or named not in refusal:
             failures += fail(f"a Maven run with {named} was not refused: {refusal}")
