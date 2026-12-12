@@ -125,14 +125,14 @@ class StepTest {
     }
 
     @Test
-    void theMapReadsFailedAndAbortedTestsAndSkipsRecordsThatAreNotTests(@TempDir File dir) throws Exception {
+    void theMapReadsFailedTestsAndSkipsAbortedOnesAndRecordsThatAreNotTests(@TempDir File dir) throws Exception {
         Files.write(new File(dir, "coverage.tsv").toPath(), List.of(
                 "SUCCESSFUL\t1\tcom.acme.Alpha\t" + ALPHA.replace("adds", "ok"),
                 "FAILED\t1\tcom.acme.Alpha\t" + ALPHA,
                 "ABORTED\t1\tcom.acme.Alpha\t" + ALPHA.replace("adds", "aborts"),
                 "NONE\t1\tcom.acme.Alpha\t[yoriwake:unattributed]",
                 "FAILED\t1\tcom.acme.Alpha\t" + "[engine:junit-jupiter]/[class:a.B]/[method:tab\\tin()]"));
-        assertEquals(Set.of(ALPHA, ALPHA.replace("adds", "aborts"), "[engine:junit-jupiter]/[class:a.B]/[method:tab\tin()]"),
+        assertEquals(Set.of(ALPHA, "[engine:junit-jupiter]/[class:a.B]/[method:tab\tin()]"),
                 MapFiles.failures(dir));
     }
 
