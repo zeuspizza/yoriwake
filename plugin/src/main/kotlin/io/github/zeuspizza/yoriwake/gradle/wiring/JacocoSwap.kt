@@ -165,6 +165,31 @@ internal object JacocoSwap {
             .filterNot { (it as? org.gradle.api.Named)?.name == GRADLE_AGENT_PROVIDER }
             .flatMap { provider -> runCatching { provider.asArguments().toList() }.getOrDefault(emptyList()) }
 
+    /**
+     * [test]'s `allJvmArgs` as Gradle lists them, for what is read before the test task's
+     * dependencies run: JaCoCo's agent argument is left out when it cannot answer yet, its jar the
+     * output of a task that has not run. Every other argument is Gradle's own, so what is drawn from
+     * this list (the environment fingerprint, the test inputs, the arguments a bump is looked for
+     * in) is what is drawn at the test's start, where yoriwake reads past JaCoCo's argument.
+     */
+    fun allJvmArgsWithoutAgent(test: Test, forkOptions: () -> org.gradle.process.internal.JavaForkOptionsFactory): List<String> {
+        val providers = test.jvmArgumentProviders.toList()
+        val agent = providers.firstOrNull { (it as? org.gradle.api.Named)?.name == GRADLE_AGENT_PROVIDER }
+        if (agent == null || runCatching { agent.asArguments().toList() }.isSuccess) return test.allJvmArgs
+        // Gradle's own copy of the task's options, then each argument provider but JaCoCo's, in order.
+        // Gradle's own options type, from an internal service: a Gradle without it reads as before.
+        val copy = runCatching { forkOptions().newJavaForkOptions() }.getOrElse { return test.allJvmArgs }
+        val options = OptionsOnly(copy)
+        try {
+            test.copyTo(options.proxy)
+        } catch (stop: Throwable) {
+            // A Gradle that copies in another order: read as Gradle reads it, failure included.
+            if (!options.copied) return test.allJvmArgs
+        }
+        providers.filter { it !== agent }.forEach { copy.jvmArgs(it.asArguments()) }
+        return copy.allJvmArgs
+    }
+
     /** The name Gradle's `jacoco` plugin gives the argument provider that attaches its agent. */
     private const val GRADLE_AGENT_PROVIDER = "jacocoAgent"
 
@@ -189,4 +214,34 @@ internal abstract class BundledJacocoAgent : org.gradle.api.DefaultTask() {
 
     @org.gradle.api.tasks.TaskAction
     fun put() = JacocoSwap.extract(agent.get().asFile)
+}
+
+/**
+ * Hands what Gradle's `copyTo` copies of a task's fork options to [target], and stops it at the
+ * first argument provider's arguments: [JacocoSwap.allJvmArgsWithoutAgent] hands them over itself.
+ */
+private class OptionsOnly(private val target: org.gradle.process.JavaForkOptions) : java.lang.reflect.InvocationHandler {
+
+    /** Whether the task's own options were all copied: Gradle copies its managed system properties last. */
+    var copied = false
+        private set
+
+    val proxy = java.lang.reflect.Proxy.newProxyInstance(
+        org.gradle.process.JavaForkOptions::class.java.classLoader,
+        arrayOf(org.gradle.process.JavaForkOptions::class.java),
+        this,
+    ) as org.gradle.process.JavaForkOptions
+
+    override fun invoke(self: Any, method: java.lang.reflect.Method, args: Array<out Any?>?): Any? {
+        if (method.name == "jvmArgs" && args?.singleOrNull() is Iterable<*>) throw ProvidersReached()
+        val result = try {
+            method.invoke(target, *args.orEmpty())
+        } catch (failure: java.lang.reflect.InvocationTargetException) {
+            throw failure.targetException
+        }
+        if (method.name == "systemProperties" && args?.singleOrNull() is Map<*, *>) copied = true
+        return if (result === target) self else result
+    }
+
+    private class ProvidersReached : RuntimeException(null, null, false, false)
 }
