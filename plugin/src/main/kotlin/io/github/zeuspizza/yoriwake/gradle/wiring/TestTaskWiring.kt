@@ -1578,7 +1578,9 @@ internal fun untrustedDependency(dependencyOutputs: Set<File>): String? =
  * yoriwake agent arguments, and the relaxed empty-run checks of a selecting run. The fork settings
  * are read before an isolated capture's own action raises them.
  */
-internal fun testInputsView(test: Test, rootDir: File, dependencyOutputs: Set<File>?): TestInputs.View {
+internal fun testInputsView(
+    test: Test, rootDir: File, dependencyOutputs: Set<File>?, allJvmArgs: List<String> = test.allJvmArgs,
+): TestInputs.View {
     val root = rootDir.absoluteFile.normalize()
     val components = sortedMapOf<String, String>()
     // A task path a nested input's description names: an isolated capture runs a companion task.
@@ -1608,8 +1610,7 @@ internal fun testInputsView(test: Test, rootDir: File, dependencyOutputs: Set<Fi
         }
     }
     components["files-outside-root"] = outside.toString()
-    val all = test.allJvmArgs
-    val arguments = JvmArgFiles.expand(all, test.workingDir).filterNot(::ownAgent)
+    val arguments = JvmArgFiles.expand(allJvmArgs, test.workingDir).filterNot(::ownAgent)
     components["jvm-args"] = arguments.filterNot { it.startsWith("-D") }.joinToString("\u0000")
     // Every system property but yoriwake's, those systemPropertyIgnore leaves out of the environment
     // fingerprint included: a build edit that changes one reaches the tests all the same.
@@ -1660,12 +1661,12 @@ private fun yoriwakeAgentJar(jar: File) = jar.name == AgentJar.RESOURCE && jar.p
  * What [test] says of its test JVM before starting it; see [EnvironmentFingerprint.View]. The OS is
  * the daemon's: the test JVM runs on the same machine.
  */
-internal fun environmentView(test: Test): EnvironmentFingerprint.View {
+internal fun environmentView(test: Test, allJvmArgs: List<String> = test.allJvmArgs): EnvironmentFingerprint.View {
     val metadata = runCatching { test.javaLauncher.get().metadata }.getOrNull()
     return EnvironmentFingerprint.View(
         metadata?.javaRuntimeVersion, metadata?.vendor, test.executable,
         System.getProperty("os.name"), System.getProperty("os.arch"),
-        JvmArgFiles.expand(test.allJvmArgs, test.workingDir), test.environment.mapValues { it.value?.toString().orEmpty() },
+        JvmArgFiles.expand(allJvmArgs, test.workingDir), test.environment.mapValues { it.value?.toString().orEmpty() },
     )
 }
 

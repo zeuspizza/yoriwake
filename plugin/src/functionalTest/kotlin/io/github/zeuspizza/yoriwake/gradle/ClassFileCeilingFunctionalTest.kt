@@ -180,6 +180,33 @@ class ClassFileCeilingFunctionalTest : FunctionalTestSupport() {
         assertFalse(File(dir, "build/yoriwake/org.jacoco.agent-0.8.15.jar").exists(), "the doctor extracted the agent")
     }
 
+    @Test
+    fun `explain compares the test JVM's environment where the bundled JaCoCo agent is not extracted`(@TempDir dir: File) {
+        // System properties from argument providers before and after JaCoCo's, and one Gradle
+        // manages itself: all are in the fingerprint explain compares with the recorded one.
+        val properties = """
+            class Property(private val name: String, private val value: String) : CommandLineArgumentProvider {
+                override fun asArguments() = listOf("-Dsample." + name + "=" + value)
+            }
+            tasks.test {
+                jvmArgumentProviders.add(0, Property("first", "1"))
+                jvmArgumentProviders.add(Property("mode", providers.gradleProperty("mode").getOrElse("a")))
+                jvmArgs("-Xss1m")
+                maxHeapSize = "256m"
+                systemProperty("user.variant", "sample")
+            }
+        """.trimIndent()
+        captured(dir, "$jacocoBehindTheClasses\n$properties", defaultBehindTheClasses)
+        assertTrue(File(dir, "build/yoriwake/org.jacoco.agent-0.8.15.jar").delete(), "the capture extracted no agent")
+        changeBeta(dir)
+
+        val same = runner(dir, "yoriwakeExplainTest", "-Pyoriwake.base=HEAD", defaultBehindTheClasses).build().output
+        val changed = runner(dir, "yoriwakeExplainTest", "-Pyoriwake.base=HEAD", "-Pmode=b", defaultBehindTheClasses).build().output
+
+        assertFalse("environment differs" in same, same)
+        assertContains(changed, "the test JVM's environment differs")
+    }
+
     /** A test JVM on this JDK judged against an agent ceiling below it, set the way [how] says. */
     private fun belowTheAgentCeiling(how: String) = minimalBuild.replace(
         "tasks.test { useJUnitPlatform() }",

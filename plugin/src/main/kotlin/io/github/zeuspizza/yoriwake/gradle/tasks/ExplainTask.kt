@@ -53,6 +53,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.AgentJar
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import io.github.zeuspizza.yoriwake.agent.select.QueryAnswer
 import io.github.zeuspizza.yoriwake.gradle.wiring.DevelocityDetection
+import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoSwap
 import io.github.zeuspizza.yoriwake.gradle.wiring.RuntimeNormalization
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import io.github.zeuspizza.yoriwake.gradle.wiring.TestPatterns
@@ -948,6 +949,11 @@ internal abstract class ExplainTask : DefaultTask() {
         ) {
             fun configure(task: ExplainTask) {
                 val test = project.tasks.named(testName, Test::class.java).get()
+                // Looked up only where JaCoCo's agent argument cannot be read yet.
+                val forkOptions = {
+                    (project as org.gradle.api.internal.project.ProjectInternal).services
+                        .get(org.gradle.process.internal.JavaForkOptionsFactory::class.java)
+                }
                 val (mapDir, scope, fromBuildScript) = outcome(test)
                 task.taskPath.set(test.path)
                 task.rootDir = project.rootDir
@@ -969,7 +975,7 @@ internal abstract class ExplainTask : DefaultTask() {
                 task.parallelProperties.set(project.provider {
                     test.systemProperties.mapNotNull { (key, value) -> value?.let { key to it.toString() } }.toMap()
                 })
-                task.parallelJvmArgs.set(project.provider { test.allJvmArgs })
+                task.parallelJvmArgs.set(project.provider { JacocoSwap.jvmArgsWithoutAgent(test) })
                 task.testngParallel.set(project.provider { (test.options as? org.gradle.api.tasks.testing.testng.TestNGOptions)?.parallel })
                 task.testngThreadCount.set(project.provider { (test.options as? org.gradle.api.tasks.testing.testng.TestNGOptions)?.threadCount })
                 task.keepsParallelism.set(project.provider {
@@ -1002,7 +1008,9 @@ internal abstract class ExplainTask : DefaultTask() {
                 schedule.builds?.let(task.fullRunEveryBuilds::set)
                 schedule.days?.let(task.fullRunEveryDays::set)
                 task.environment = environment
-                task.environmentView.set(project.provider { environmentView(test) })
+                task.environmentView.set(project.provider {
+                    environmentView(test, JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions))
+                })
                 task.develocity.set(DevelocityDetection.provider(project, test))
                 // Through a provider: Gradle applies `--tests`, and an init script's `whenReady` adds
                 // patterns, after this runs. Both are seen when the configuration cache stores its
@@ -1028,13 +1036,16 @@ internal abstract class ExplainTask : DefaultTask() {
                 task.dependencies = DependencyFacts(
                     moduleIdentities(project),
                     classpathConfigurations(project),
-                    project.provider { test.allJvmArgs + test.systemProperties.values.map { it.toString() } },
+                    project.provider {
+                        JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions) +
+                            test.systemProperties.values.map { it.toString() }
+                    },
                     narrowDependencies,
                     project.provider {
                         val jacoco = test.extensions.findByName("jacoco") as? org.gradle.testing.jacoco.plugins.JacocoTaskExtension
                         val written = outputs.orNull
                         if (written == null) null
-                        else testInputsView(test, rootDir, written) to
+                        else testInputsView(test, rootDir, written, JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions)) to
                             (untrustedAction(test, jacoco?.isEnabled == true) ?: untrustedDependency(written)).orEmpty()
                     },
                 )

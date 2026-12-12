@@ -5676,7 +5676,7 @@ MUTATIONS = [
      functional_suite, "a map recorded on another JDK runs everything, names both, and records this one"),
     # The java launcher expands an `@file` argument into the arguments the file holds.
     ("a JVM argument file is not read for the fingerprint", TEST_TASK_WIRING,
-     "JvmArgFiles.expand(test.allJvmArgs, test.workingDir)", "test.allJvmArgs",
+     "JvmArgFiles.expand(allJvmArgs, test.workingDir), test.environment", "allJvmArgs, test.environment",
      functional_suite, "another value of a system property from a JVM argument file runs everything"),
     ("an argument file that cannot be read sets nothing", JVM_ARG_FILES,
      '            ?: return listOf("-D$unreadable$path=${UUID.randomUUID()}")', "            ?: return emptyList()",
