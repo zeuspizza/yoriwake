@@ -1461,9 +1461,10 @@ private const val UNNAMED_DO_FIRST = "Execute doFirst {} action"
 
 /**
  * The first action of [test] whose code no record shows, or null when there is none: anything but
- * Gradle's own test execution, yoriwake's actions, and the one unnamed action JaCoCo adds when it is
- * on for the task ([jacocoOn]). A build's or a plugin's action can change what the tests run with
- * in ways no input names, and only names and counts tell actions apart.
+ * Gradle's own test execution, yoriwake's actions, the two actions of the `org.gradle.test-retry`
+ * plugin, and the one unnamed action JaCoCo adds when it is on for the task ([jacocoOn]). A build's
+ * or a plugin's action can change what the tests run with in ways no input names; most are told
+ * apart only by names and counts.
  */
 internal fun untrustedAction(test: Test, jacocoOn: Boolean): String? {
     var jacoco = if (jacocoOn) 1 else 0
@@ -1471,12 +1472,38 @@ internal fun untrustedAction(test: Test, jacocoOn: Boolean): String? {
         val name = (action as? org.gradle.api.Describable)?.displayName ?: return "an action Gradle names no way"
         when {
             name == "Execute executeTests" || name == "Execute $YORIWAKE_ACTION" || name == "Execute ${LastLook.NAME}" -> Unit
+            isTestRetryAction(action) -> Unit
             name == UNNAMED_DO_FIRST && jacoco > 0 -> jacoco--
             else -> return name
         }
     }
     return null
 }
+
+/**
+ * test-retry's two actions, by class: the first swaps in its executer, which runs the task's tests
+ * as configured and then again those that failed; the second reports the rounds. Neither changes
+ * which tests a first round runs or what they run with.
+ */
+private val TEST_RETRY_ACTIONS = setOf("InitTaskAction", "FinalizeTaskAction")
+    .mapTo(HashSet()) { TEST_RETRY_CONFIGURER + it }
+
+private const val TEST_RETRY_CONFIGURER = "org.gradle.testretry.internal.config.TestTaskConfigurer\$"
+
+/**
+ * Whether [action] is one of [TEST_RETRY_ACTIONS], read through Gradle's internal action wrapper
+ * and test-retry's own conditional one; false, so the action is untrusted, when either cannot be
+ * read.
+ */
+private fun isTestRetryAction(action: Any): Boolean = runCatching {
+    fun Any.field(name: String): Any =
+        javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)
+    var inner = action.field("action")
+    if (inner.javaClass.name == TEST_RETRY_CONFIGURER + "ConditionalTaskAction") {
+        inner = inner.field("delegate")
+    }
+    inner.javaClass.name in TEST_RETRY_ACTIONS
+}.getOrDefault(false)
 
 /**
  * The files the tasks [test] depends on write, those of a task any of whose outputs is on its

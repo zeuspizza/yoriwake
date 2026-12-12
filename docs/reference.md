@@ -2249,9 +2249,10 @@ Otherwise every test runs, naming why:
 
 - A component differs (`build-edit-inputs-changed`); the console names it, never its value.
 - The test task runs an action of the build's or a plugin's, whose code no record shows
-  (`build-edit-task-actions`): anything but Gradle's own test execution, yoriwake's actions and the
-  one action JaCoCo adds. So does a task the test task depends on that runs actions but declares no
-  outputs: nothing shows what it writes.
+  (`build-edit-task-actions`): anything but Gradle's own test execution, yoriwake's actions, the
+  two actions of the `org.gradle.test-retry` plugin and the one action JaCoCo adds. So does a
+  task the test task depends on that runs actions but declares no outputs: nothing shows what it
+  writes.
 - What a task the test task depends on wrote off its classpath differs
   (`build-edit-dependency-outputs`).
 - The map records no such record, or some test JVM's file reads were not recorded
