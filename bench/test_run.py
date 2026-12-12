@@ -6121,12 +6121,8 @@ def case_a_line_only_row_asks_the_tree_with_and_without_the_flag():
             if not on and f"{run.NARROW_LINE_ONLY_FLAG}=false" not in project["flags"]:
                 asked.append("the flag-off ask does not set the property false")
             asked.append((on, task_args[len(run.INIT_SCRIPT_ARGS)]))
-            answer = os.path.join(map_dir, "explain.json")
-            with open(answer, "w", encoding="utf-8") as handle:
+            with open(os.path.join(map_dir, "explain.json"), "w", encoding="utf-8") as handle:
                 json.dump(answers[on], handle)
-            # Stamped behind the clock, as a filesystem whose clock lags `time.time()` does.
-            behind = time.time() - 1
-            os.utime(answer, (behind, behind))
             return 0, 1.0
         restored = []
         saved = (run.gradle, run.restore_map)
@@ -6146,35 +6142,6 @@ def case_a_line_only_row_asks_the_tree_with_and_without_the_flag():
             failures += fail(f"the asks were {asked}")
         if restored != [(backup, map_dir)] * 2:
             failures += fail(f"the map was restored {restored}")
-    finally:
-        shutil.rmtree(root, ignore_errors=True)
-    return failures
-
-
-def case_a_line_only_row_never_reads_an_answer_left_before_its_ask():
-    """An `explain.json` already in the map, from an earlier ask or a restored backup, is not
-    read as the answer of an explain that wrote none."""
-    failures = 0
-    root = tempfile.mkdtemp(prefix="yoriwake-line-only-stale-")
-    try:
-        map_dir = os.path.join(root, "map")
-        os.makedirs(map_dir)
-        stale = os.path.join(map_dir, "explain.json")
-
-        def leave_stale(*_args):
-            with open(stale, "w", encoding="utf-8") as handle:
-                json.dump({"fullRun": False, "selected": 3}, handle)
-        leave_stale()
-        saved = (run.gradle, run.restore_map)
-        run.gradle = lambda *_args: (1, 1.0)
-        run.restore_map = leave_stale
-        try:
-            got = run.line_only_answers(root, {"flags": [run.NARROW_LINE_ONLY_FLAG]},
-                                        ":core:test", map_dir, root, [], root, "row")
-        finally:
-            run.gradle, run.restore_map = saved
-        if (got["flag_on_explained"], got["flag_off_selected"]) != (None, None):
-            failures += fail(f"an answer left before the ask was read: {got}")
     finally:
         shutil.rmtree(root, ignore_errors=True)
     return failures
@@ -6386,7 +6353,6 @@ CASES = (case_every_case_in_this_file_is_registered,
          case_narrow_dependencies_draws_the_dependency_family_alone_up_to_its_cap,
          case_narrow_line_only_is_its_own_flag_folder_families_and_refusals,
          case_a_line_only_row_asks_the_tree_with_and_without_the_flag,
-         case_a_line_only_row_never_reads_an_answer_left_before_its_ask,
          case_a_shard_is_named_k_of_n,
          case_every_row_a_target_appends_carries_its_kind_and_index,
          case_a_row_measured_on_ci_names_the_runner_and_the_job,

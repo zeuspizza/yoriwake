@@ -63,15 +63,10 @@ class UnloadableChangeFunctionalTest : FunctionalTestSupport() {
     private fun write(dir: File, path: String, text: String) =
         File(dir, path).apply { parentFile.mkdirs() }.writeText(text)
 
-    /**
-     * Selects `:b:test` after `a`'s test output is built, so the changed class is compiled. `a`'s test
-     * classes are built in a build of their own: in one build Gradle may start `:b:test`, which does
-     * not depend on them, while `:a:compileTestJava` is still rewriting its output.
-     */
+    /** Selects `:b:test` after `a`'s test output is built, so the changed class is compiled. */
     private fun selectB(dir: File): String {
-        runner(dir, ":a:testClasses").build()
         File(dir, "b/build/test-results").deleteRecursively()
-        return runner(dir, ":b:test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+        return runner(dir, ":a:testClasses", ":b:test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
     }
 
     private fun ranInB(dir: File): Set<String> =
