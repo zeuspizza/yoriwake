@@ -58,6 +58,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import io.github.zeuspizza.yoriwake.gradle.wiring.TestPatterns
 import io.github.zeuspizza.yoriwake.gradle.wiring.buildLogicDirs
 import io.github.zeuspizza.yoriwake.gradle.wiring.includedBuildDirs
+import io.github.zeuspizza.yoriwake.gradle.wiring.pathIgnoreNodeStrict
 import io.github.zeuspizza.yoriwake.gradle.wiring.dependencyOutputs
 import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedDependency
 import io.github.zeuspizza.yoriwake.gradle.wiring.testInputsView
@@ -187,6 +188,10 @@ internal abstract class ExplainTask : DefaultTask() {
 
     @get:Internal("only names where other builds lie; the task is untracked")
     var includedBuildDirs: List<String>? = null
+
+    /** The build's `pathIgnoreNodeStrict`. */
+    @get:Internal("only decides what a Node project keeps; the task is untracked")
+    var pathIgnoreNodeStrict: Boolean = false
 
     @get:Internal("only names where source trees lie; the task is untracked")
     var moduleDirs: List<String> = emptyList()
@@ -904,6 +909,7 @@ internal abstract class ExplainTask : DefaultTask() {
             moduleDirs = moduleDirs,
             includedBuildDirs = includedBuildDirs.takeIf { defaults },
             sourceSetNames = sourceSetNames,
+            nodeStrict = pathIgnoreNodeStrict,
         )
         if (paths.none(probe::matches)) return null
         return probe.withOutsideRoot(outsideRoot())
@@ -988,6 +994,7 @@ internal abstract class ExplainTask : DefaultTask() {
                 task.testOwned = test.classpath + test.testClassesDirs
                 task.buildLogicDirs = buildLogicDirs(project)
                 if (pathIgnoreDefaults) task.includedBuildDirs = includedBuildDirs(project)
+                task.pathIgnoreNodeStrict = pathIgnoreNodeStrict(project)
                 projectFacts(project, BuildMemo.of(project)).let { facts ->
                     task.moduleDirs = facts.moduleDirs.keys.toList()
                     task.sourceSetNames = facts.sourceSetNames

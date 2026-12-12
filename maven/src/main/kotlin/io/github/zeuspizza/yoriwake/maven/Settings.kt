@@ -46,6 +46,8 @@ internal class Settings(
         val defaults: Boolean,
         val stampedFiles: List<String> = emptyList(),
         val notReadByTests: List<String> = emptyList(),
+        /** `<pathIgnoreNodeStrict>`: a compiled class naming `node` keeps a Node project's files. */
+        val nodeStrict: Boolean = false,
     ) {
         /** The default entries this module matches, none when `<pathIgnoreDefaults>` is false. */
         val defaultEntries: List<String> get() = if (defaults) PathIgnore.DEFAULTS else emptyList()
@@ -166,7 +168,7 @@ internal class Settings(
 
         /**
          * [project]'s `<pathIgnore>` and `<stampedFiles>`, one entry per child element, and
-         * `<pathIgnoreDefaults>`, read where `<narrowLineOnlyChanges>` is. No `-D` form, as Gradle
+         * `<pathIgnoreDefaults>` and `<pathIgnoreNodeStrict>`, read where `<narrowLineOnlyChanges>` is. No `-D` form, as Gradle
          * has no `-P` one: a declaration that stops a change from running tests belongs in the
          * reviewed POM. An entry outside the grammar fails the build.
          */
@@ -187,7 +189,9 @@ internal class Settings(
                 ?.let { parseFlag("${project.artifactId}'s <pathIgnoreDefaults>", it.trim()) } ?: true
             val notReadByTests = configuration?.getChild("notReadByTests")?.children
                 ?.map { it.value.orEmpty().trim() }?.filter(String::isNotEmpty).orEmpty()
-            return Ignore(entries("pathIgnore"), defaults, entries("stampedFiles"), notReadByTests)
+            val nodeStrict = configuration?.getChild("pathIgnoreNodeStrict")?.value
+                ?.let { parseFlag("${project.artifactId}'s <pathIgnoreNodeStrict>", it.trim()) } ?: false
+            return Ignore(entries("pathIgnore"), defaults, entries("stampedFiles"), notReadByTests, nodeStrict)
         }
 
         /** The warning every build that sets `<notReadByTests>` gets, as on Gradle. */

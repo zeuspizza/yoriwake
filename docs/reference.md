@@ -2453,10 +2453,12 @@ compiles or what the build reads. The run names each, with the protection that k
   lives in a subdirectory;
 - `named-in-classes`: a path whose full path or file name a compiled class of the task holds as a
   string, such as a `ReadmeTest` naming `README.md`; for a file `default:nested-build` matches, the
-  other build's directory, by its path or its name;
-- `handed-to-tests`: a file `default:nested-build` matches, when the test task hands its test JVM
-  the other build's directory, or a directory above it below the root (a JVM argument, a system
-  property, an environment value), or when what it hands over cannot be read;
+  other build's directory, by its path or its name; for a file `default:node-project` matches,
+  `npm`, `npx`, `yarn` or `pnpm`, which a test that starts a Node tool names;
+- `handed-to-tests`: a file `default:nested-build` or `default:node-project` matches, when the test
+  task hands its test JVM the other build's or the Node project's directory, or a directory above
+  it below the root (a JVM argument, a system property, an environment value), or when what it
+  hands over cannot be read;
 - `git-quoted`: a path git printed in quotes, as it does a name with bytes it escapes, which no
   rule above can be judged on.
 
@@ -2492,8 +2494,11 @@ each failing test selection would have left out.
 
 A build that sets nothing ignores these entries, matched after its own: `.github/`, `docs/`
 (the root project's `docs` directory only), `**/README*`, `**/*.md`, `**/*.adoc`,
-`**/RELEASE-NOTES*` and `**/RELEASE_NOTES*`. So a commit that touches only documentation or CI
-configuration runs nothing extra.
+`**/RELEASE-NOTES*`, `**/RELEASE_NOTES*`, the docs-site sources `**/*.mdx`, `**/mkdocs.yml` and
+`**/antora-playbook.yml`, and the binary-compatibility dumps `**/api/**/*.api`, which a check task
+reads, not a test. So a commit that touches only documentation, a docs site, an API dump or CI
+configuration runs nothing extra. Under a `src` directory, an `.api` file stays in the change set,
+and the docs-site sources narrow as Markdown does.
 
 One more default, `default:nested-build`, leaves out every file inside another build below the
 root: a directory with its own settings file (on Maven, its own `pom.xml`) that this build neither
@@ -2503,6 +2508,15 @@ it includes (`pluginManagement` blocks too), that holds or lies inside a project
 directory or an included build, or that lies under `src` or `buildSrc`; on Maven, to a module of
 the reactor or a directory under `src`, such as an invoker test's project. A settings file that
 names an included build by anything but a plain string leaves every such directory a build file.
+
+`default:node-project` leaves out every file inside a Node project kept beside the build, such as a
+web UI or an end-to-end suite: the shallowest directory below the root above the file that holds a
+`package.json`, when it is no project of the build, holds or lies inside none, nor a reported
+source directory or an included build, and lies under no `src` or `buildSrc`. A `package.json` at
+the root makes no such directory, and a settings file that names an included build by anything but
+a plain string turns this default off. Its build files stay, and on Maven anything under a `src`
+directory stays. Its files also stay when the test task hands its test JVM the directory, or when
+a compiled class of the task names `npm`, `npx`, `yarn` or `pnpm` (see the protections above).
 
 A default entry has every protection above and the same read check, and two rules a declared entry
 does not, since nobody vouched for it:
@@ -2517,7 +2531,11 @@ does not, since nobody vouched for it:
 The console and `decisions.tsv` name a default entry `default:docs/`. The defaults
 leave the same tests exposed as a declaration does: one that only asks whether a README exists,
 or that receives a `docs/` file through a container, a server or the build without the test task
-declaring it, is skipped when only that file changed. To turn them off, the declared entries
+declaring it, is skipped when only that file changed, as is one that runs `node` on an unchanged
+script in a Node project that then reads the changed file. `pathIgnoreNodeStrict = true` (on Maven,
+`<pathIgnoreNodeStrict>`) closes that gap: a Node project's files then also stay whenever a
+compiled class of the task names `node`, which, being part of names such as `nodes` and `nodeId`,
+keeps most such projects. Off by default. To turn them off, the declared entries
 still applying:
 
 ```kotlin
@@ -2529,7 +2547,7 @@ yoriwake {
 ### On Maven
 
 A module's plugin `<configuration>` takes the same list, one child element per entry, relative to
-the reactor root, and `<pathIgnoreDefaults>`; a module with no plugin entry of its own takes the
+the reactor root, `<pathIgnoreDefaults>` and `<pathIgnoreNodeStrict>`; a module with no plugin entry of its own takes the
 root's. The defaults and every rule above apply alike. A directory the POM puts on the test
 classpath as a resource or test resource is kept as `source-set`; one that is a module's own
 directory, as commons-parent copies `NOTICE.txt`, keeps the files its `<includes>` name (all of
@@ -2796,7 +2814,7 @@ the Gradle plugin.
   per child element, `<variable>DB_MODE</variable>`, `<property>build.*</property>`) and
   `<recordSequentially>`, `<narrowDependencies>` and `<narrowLineOnlyChanges>` are read per module
   too, a module with no plugin entry of its own taking the root's; the `-D` of the same name
-  overrides each of the last three. `<pathIgnore>`, `<pathIgnoreDefaults>`, `<stampedFiles>`,
+  overrides each of the last three. `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
   `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
   (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for
   Gradle's `Test` task) are read the same way, with no `-D` form ([on Maven](#on-maven)). An
@@ -3185,7 +3203,8 @@ The extension, `yoriwake { }` in the build script of each project that applies t
 | `fullRunEveryDays` | `Int` | unset | Run every test once this many days have passed since a task's last full run; with both set, whichever comes first. |
 | `notReadByTests` | `List<String>` | empty | Deprecated: use `pathIgnore`. Globs of files no test or build reads: a changed one is no change. |
 | `pathIgnore` | `List<String>` | empty | Ant-style globs of paths no test reads: a changed one leaves the change set, unless protected. Matched before the defaults. See [Paths no test reads](#paths-no-test-reads). |
-| `pathIgnoreDefaults` | `Boolean` | `true` | Ignore README, Markdown, AsciiDoc and release-notes files, `docs/`, `.github/` and builds this one does not include without listing them. See [The defaults](#the-defaults). |
+| `pathIgnoreDefaults` | `Boolean` | `true` | Ignore README, Markdown, AsciiDoc and release-notes files, docs-site sources, API dumps, `docs/`, `.github/`, builds this one does not include and Node projects beside the build without listing them. See [The defaults](#the-defaults). |
+| `pathIgnoreNodeStrict` | `Boolean` | `false` | Keep a Node project's files, which the defaults leave out, whenever a compiled test class names `node`. See [The defaults](#the-defaults). |
 | `stampedFiles` | `List<String>` | empty | Globs of build output on the test classpath stamped on every build that no test depends on: a changed one is no change. See [Generated files on the test classpath](#generated-files-on-the-test-classpath). |
 | `stampedConstants` | `List<String>` | empty | `<class>#<field>` compile-time constants stamped on every build that no test depends on: a class whose only change is their values is no change. See [Constants stamped on every build](#constants-stamped-on-every-build). |
 | `environmentInclude` | `List<String>` | empty | Environment variables compared besides `TZ`, `LANG` and `LC_ALL`. See [The environment fingerprint](#the-environment-fingerprint). |

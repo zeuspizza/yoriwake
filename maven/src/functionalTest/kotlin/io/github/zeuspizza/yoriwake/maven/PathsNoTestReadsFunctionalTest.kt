@@ -130,6 +130,32 @@ class PathsNoTestReadsFunctionalTest {
     }
 
     @Test
+    fun `a test class naming node keeps a Node project's change only with pathIgnoreNodeStrict`(@TempDir dir: File) {
+        val runsNode = "lib/src/test/java/dev/demo/lib/UiScriptTest.java" to """
+            package dev.demo.lib;
+            import org.junit.jupiter.api.Test;
+            class UiScriptTest { @Test void builds() { new ProcessBuilder("node", "check.js"); } }
+        """.trimIndent()
+        listOf(false, true).forEach { strict ->
+            val project = captured(
+                File(dir, "strict-$strict"), "<pathIgnoreNodeStrict>$strict</pathIgnoreNodeStrict>",
+                "ui/package.json" to "{}\n", "ui/lint.js" to "1\n", runsNode,
+            )
+            write(project, "ui/lint.js", "2\n")
+
+            val output = selecting(project)
+
+            if (strict) {
+                assertContains(output, "pathIgnore entry 'default:node-project' matches ui/lint.js, which stays in the change set (named-in-classes)")
+                assertEquals("unmappable-paths", notes(project)["full-run-kind"], output)
+            } else {
+                assertEquals(emptySet(), ran(output), output)
+                assertContains(output, "pathIgnore left out 1 changed paths (1 by 'default:node-project'): ui/lint.js")
+            }
+        }
+    }
+
+    @Test
     fun `with the defaults turned off a change to documentation forces as before`(@TempDir dir: File) {
         val project = captured(dir, "<pathIgnoreDefaults>false</pathIgnoreDefaults>")
         write(project, "docs/guide.md", "# Guide, again\n")

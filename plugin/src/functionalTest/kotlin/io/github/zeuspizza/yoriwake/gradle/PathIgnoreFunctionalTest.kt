@@ -459,6 +459,110 @@ class PathIgnoreFunctionalTest : FunctionalTestSupport() {
         }
     }
 
+    /** A web UI beside the JVM build, with its own `package.json`, as kestra keeps `ui/`. */
+    private val ui = arrayOf(
+        "ui/package.json" to "{ \"name\": \"ui\" }\n",
+        "ui/package-lock.json" to "{}\n",
+        "ui/src/App.vue" to "<template/>\n",
+        "ui/dist/index.html" to "<html/>\n",
+    )
+
+    private fun editUi(dir: File) {
+        File(dir, "ui/src/App.vue").writeText("<template><main/></template>\n")
+        File(dir, "ui/package-lock.json").writeText("{ \"lockfileVersion\": 3 }\n")
+    }
+
+    @Test
+    fun `a change to a Node project beside the build, a docs site or an API dump runs nothing extra`(@TempDir dir: File) {
+        captured(
+            dir, minimalBuild, *ui,
+            "site/intro.mdx" to "# Intro\n", "mkdocs.yml" to "site_name: sample\n", "api/jvm/sample.api" to "public final class A\n",
+        )
+        editUi(dir)
+        File(dir, "site/intro.mdx").writeText("# Intro, again\n")
+        File(dir, "mkdocs.yml").writeText("site_name: sample two\n")
+        File(dir, "api/jvm/sample.api").writeText("public final class B\n")
+
+        val output = selecting(dir)
+
+        assertEquals(emptySet(), ranTests(dir), output)
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+        assertContains(output, "pathIgnore left out 5 changed paths")
+        assertContains(output, "2 by 'default:node-project'")
+        assertContains(output, "1 by 'default:**/*.mdx'")
+        assertContains(output, "1 by 'default:**/mkdocs.yml'")
+        assertContains(output, "1 by 'default:**/api/**/*.api'")
+        assertFalse("a build of its own" in output, output)
+        assertContains(explained(dir), """"entry": "node-project"""")
+    }
+
+    @Test
+    fun `a test that read a Node project's file at capture runs when it changes`(@TempDir dir: File) {
+        captured(dir, minimalBuild, *ui, reader("UiTest", "ui/dist/index.html"), laterTest)
+        File(dir, "ui/dist/index.html").writeText("<html><body/></html>\n")
+
+        val output = selecting(dir)
+
+        assertEquals(setOf("dev.sample.UiTest", "dev.sample.ZuluTest"), ranTests(dir), output)
+        assertContains(output, "ui/dist/index.html was read at capture")
+    }
+
+    @Test
+    fun `a change to a Node project forces when a test may run a Node tool there, it is handed over or a task input, or the defaults are off`(
+        @TempDir dir: File,
+    ) {
+        val npm = "src/test/java/dev/sample/UiBuildTest.java" to """
+            package dev.sample;
+            import java.io.File;
+            import org.junit.jupiter.api.Test;
+            class UiBuildTest { @Test void builds() { new ProcessBuilder("npm", "test").directory(new File("ui")); } }
+        """.trimIndent()
+        val cases = listOf(
+            "named-in-classes" to Triple(minimalBuild, arrayOf(npm), true),
+            "handed-to-tests" to Triple(minimalBuild + "\ntasks.test { systemProperty(\"ui.dir\", file(\"ui\").absolutePath) }\n", emptyArray<Pair<String, String>>(), true),
+            // An input inside the project is handed over as well; one elsewhere leaves only the gate.
+            "task-input" to Triple(minimalBuild + "\ntasks.test { inputs.dir(\"assets\") }\n", arrayOf("assets/a.txt" to "a\n"), true),
+            "defaults off" to Triple(minimalBuild + "\nyoriwake { pathIgnoreDefaults.set(false) }\n", emptyArray(), false),
+        )
+        cases.forEach { (case, setup) ->
+            val (script, extra, matched) = setup
+            val root = File(dir, case.replace(' ', '-')).also { it.mkdirs() }
+            captured(root, script, *ui, *extra)
+            editUi(root)
+
+            val output = selecting(root)
+
+            assertEquals("unmappable-paths", decisionNotes(root)["full-run-kind"], "$case: $output")
+            assertContains(ranTests(root), "dev.sample.AlphaTest", "$case: $output")
+            if (matched) assertContains(output, "pathIgnore entry 'default:node-project' matches ui/src/App.vue, which stays in the change set ($case)", message = case)
+        }
+    }
+
+    @Test
+    fun `a test class naming node keeps a Node project's change only when the build is strict about Node`(@TempDir dir: File) {
+        val runsNode = "src/test/java/dev/sample/UiScriptTest.java" to """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            class UiScriptTest { @Test void builds() { new ProcessBuilder("node", "check.js"); } }
+        """.trimIndent()
+        listOf(false, true).forEach { strict ->
+            val root = File(dir, "strict-$strict").also { it.mkdirs() }
+            captured(root, minimalBuild + "\nyoriwake { pathIgnoreNodeStrict.set($strict) }\n", *ui, runsNode)
+            editUi(root)
+
+            val output = selecting(root)
+
+            if (strict) {
+                assertEquals("unmappable-paths", decisionNotes(root)["full-run-kind"], output)
+                assertContains(output, "pathIgnore entry 'default:node-project' matches ui/src/App.vue, which stays in the change set (named-in-classes)")
+                assertContains(explained(root), """"entry": "node-project", "protection": "named-in-classes"""")
+            } else {
+                assertEquals(emptySet(), ranTests(root), output)
+                assertContains(output, "2 by 'default:node-project'")
+            }
+        }
+    }
+
     @Test
     fun `asciidoc under a src directory no source set names, and release notes, run nothing extra`(@TempDir dir: File) {
         captured(
