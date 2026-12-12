@@ -97,10 +97,11 @@ internal object EnvironmentFingerprint {
             .distinct()
             .sortedByDescending { it.first.length }
 
-        // A whole token only, so a longer version that starts with it is not cut in two.
+        // A whole token only, so a longer version that starts with it is not cut in two; a period
+        // that ends a sentence still ends the token.
         private val osVersionToken: Regex? = osVersion
             ?.takeIf { version -> version.any { !it.isDigit() && it != '.' } || version.count { it == '.' } >= 2 }
-            ?.let { Regex("(?<![\\p{Alnum}._-])" + Regex.escape(it) + "(?![\\p{Alnum}._-])") }
+            ?.let { Regex("(?<![\\p{Alnum}._-])" + Regex.escape(it) + "(?![\\p{Alnum}_-]|\\.[\\p{Alnum}_-])") }
 
         fun normalize(value: String): String {
             val paths = placeholders.fold(value) { text, (path, name) -> text.replace(path, name) }

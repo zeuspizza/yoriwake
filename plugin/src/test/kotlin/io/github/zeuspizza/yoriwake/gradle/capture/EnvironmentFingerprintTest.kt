@@ -327,9 +327,29 @@ class EnvironmentFingerprintTest {
     }
 
     @Test
+    fun `an OS version of three numbers is replaced`() {
+        recordedUnder(view(jvmArgs = listOf("-Dagent=Tool (Mac OS X 14.5.0)")), onKernel("14.5.0"))
+        assertEquals(Verdict.Matches, checkOnKernel(listOf("-Dagent=Tool (Mac OS X 14.6.0)"), "14.6.0"))
+    }
+
+    @Test
     fun `an OS version is replaced only as a whole token`() {
         recordedUnder(view(jvmArgs = listOf("-Dkernel=6.8.0-1015-azure-extra")), onKernel("6.8.0-1015-azure"))
         assertIs<Verdict.Changed>(checkOnKernel(listOf("-Dkernel=6.8.0-1016-azure-extra"), "6.8.0-1016-azure"))
+        recordedUnder(view(jvmArgs = listOf("-Dkernel=6.8.0.7")), onKernel("6.8.0"))
+        assertIs<Verdict.Changed>(checkOnKernel(listOf("-Dkernel=6.9.0.7"), "6.9.0"))
+    }
+
+    @Test
+    fun `an OS version that ends a sentence is replaced`() {
+        recordedUnder(view(jvmArgs = listOf("-Dbanner=Built on 6.8.0-1015-azure.")), onKernel("6.8.0-1015-azure"))
+        assertEquals(Verdict.Matches, checkOnKernel(listOf("-Dbanner=Built on 6.8.0-1016-azure."), "6.8.0-1016-azure"))
+    }
+
+    @Test
+    fun `without an OS version every value is compared as it is`() {
+        val rules = EnvironmentFingerprint.Rules(emptyList(), emptyList(), "/work/checkout", "/home/ci/.gradle", "/home/ci", null)
+        assertEquals("Tool (Linux 6.8.0-1015-azure)", rules.normalize("Tool (Linux 6.8.0-1015-azure)"))
     }
 
     @Test
