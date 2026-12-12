@@ -176,13 +176,13 @@ internal abstract class ReplayTask : DefaultTask() {
             // unresolved; whatever is still running after that is killed, so nothing keeps writing.
             val stop = Thread {
                 val descendants = process.descendants().toList()
-                process.destroy()
+                // Asked on its input, not by destroy(): on Windows that kills it before it writes the step it was in.
+                runCatching { process.outputStream.apply { write("stop\n".toByteArray()); flush() } }
                 if (!process.waitFor(30, TimeUnit.SECONDS)) process.destroyForcibly()
                 descendants.forEach { it.destroyForcibly() }
             }
             Runtime.getRuntime().addShutdownHook(stop)
             try {
-                process.outputStream.close()
                 process.inputStream.bufferedReader().useLines { lines -> lines.forEach(print) }
                 return process.waitFor()
             } catch (e: InterruptedException) {

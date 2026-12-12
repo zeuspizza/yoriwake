@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.io.File;
 import java.io.OutputStream;
@@ -80,6 +81,29 @@ class MavenBuildTest {
                 // A map an earlier commit dated is not this build's recording.
                 Map.of("task", stale, "state", "not-recorded", "tests", 1L)), only(verdict.get("tasks"), recorded, empty, stale));
         assertTrue(((String) verdict.get("failure")).startsWith(declined + ": no-jacoco-plugin"), (String) verdict.get("failure"));
+    }
+
+    @Test
+    void aBuildStoppedWhilePrintingEndsInItsTimedOutResult(@TempDir File dir) throws Exception {
+        assumeFalse(System.getProperty("os.name", "").toLowerCase().contains("win"), "the stand-in mvn is a shell script");
+        // Killing a build closes its output, so a read under way can fail rather than end.
+        File mvn = new File(dir, "mvn");
+        Files.write(mvn.toPath(), List.of("#!/bin/sh", "while :; do echo working; done"));
+        assertTrue(mvn.setExecutable(true));
+        File worktree = new File(dir, "worktree");
+        Files.createDirectories(worktree.toPath());
+        MavenBuild.Launch launch = new MavenBuild.Launch();
+        launch.mvn = mvn.getAbsolutePath();
+        launch.settings = new File(dir, "settings.xml");
+        MavenBuild build = new MavenBuild(worktree, new File(dir, "cache"), launch, "1.2.3", null, new PrintStream(OutputStream.nullOutputStream()));
+        build.deadline(300);
+
+        // A race, so several tries.
+        for (int i = 0; i < 10; i++) {
+            Build.Result result = build.run(List.of("test"), false);
+            assertTrue(result.timedOut());
+            assertTrue(result.failed());
+        }
     }
 
     @Test
