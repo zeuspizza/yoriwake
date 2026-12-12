@@ -1061,6 +1061,11 @@ Three things differ:
   - A file of another module that only a resource of the tested module names, when that resource is
     written in an encoding that does not keep ASCII bytes as they are and is not UTF-16, or is
     compressed: the name is not found, and an edit to the file is dropped when nothing else keeps it.
+- **Known in 0.10.0, not fixed yet: the doctor's measured set does not count possible misses.** A
+  setting joins the set the doctor recommends from a replay when it missed none of the failures the
+  replayed commits caused ("0 of m"). A possible miss, a test the setting left out that failed only
+  inside the suite and passes alone (an [order-dependent](#what-is-not-supported) failure), does not
+  keep it out. Before taking the set, read the possible misses in the replay's `settings.md`.
 - **Large multi-project builds with many untracked or ignored files, at execution.** While
   configuring, a selecting run lists the working tree once per build. Every `Test` task that a
   selecting or recording run then executes lists it again with git, ignored files included, so it
@@ -2127,7 +2132,8 @@ under "From a replay of this build's history":
 
 - **A measured set.** The selection-time settings that, decided together, missed none of the
   failures the replayed commits caused ("0 of m"), with the tests they ran against the default's,
-  listed as opt-ins that run fewer tests, each with what it can skip before its line.
+  listed as opt-ins that run fewer tests, each with what it can skip before its line. Possible
+  misses do not keep a setting out of the set ([not supported](#what-is-not-supported)).
 - **Nothing to add** when the table cannot back a set: no commit broke a test (m is 0: replay more
   commits); the settings together missed a failure, or none missed nothing (the single settings
   that missed none are listed, without lines); or the table is stale, from another plugin version

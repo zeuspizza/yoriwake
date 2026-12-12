@@ -775,6 +775,9 @@ def case_a_gradle_suite_not_named_safe_runs_under_the_lock():
         failures += fail("a suite that starts no Gradle build is locked")
     if not pg.UNLOCKED_SUITES <= pg.GRADLE_SUITES:
         failures += fail("UNLOCKED_SUITES names something that is not a Gradle suite")
+    for name in ("mcp unit", "dependency"):
+        if name not in pg.GRADLE_SUITES:
+            failures += fail(f"{name} runs Gradle but is not a Gradle suite")
     return failures
 
 

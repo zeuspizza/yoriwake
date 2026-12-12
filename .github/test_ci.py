@@ -2618,6 +2618,7 @@ def case_a_change_to_product_sources_is_known_as_one():
         ("README.md", "agent/src/main/java/A.java"): True,
         ("core/src/main/kotlin/A.kt",): True,
         ("maven/src/main/kotlin/A.kt",): True,
+        ("mcp/src/main/java/A.java",): True,
         ("agent/src/test/kotlin/ATest.kt", "bench/run.py"): False,
         ("plugin/build.gradle.kts",): False,
         (): True,
