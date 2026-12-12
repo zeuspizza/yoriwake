@@ -149,7 +149,8 @@ release waits for every one.
    both. While the Portal reviews the new version, merge only documentation changes.
 4. The last job, once both uploads are green, creates the GitHub release from the tag, with the
    `CHANGELOG.md` section as the notes and the Gradle plugin jar and the Maven plugin jar, each with
-   its signature, the agent jar, the SBOM, `SHA256SUMS` and `tested-by.json` attached. It is marked latest unless a
+   its signature, the agent jar, the init script `yoriwake.init.gradle.kts`, the SBOM,
+   `SHA256SUMS` and `tested-by.json` attached. It is marked latest unless a
    newer version exists. Check it lists those files.
 
 ## After the release

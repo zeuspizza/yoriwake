@@ -22,9 +22,10 @@ import java.util.concurrent.Executors;
  * nothing but protocol messages on stdout, the build's output and diagnostics on stderr. Ends at the
  * end of its input.
  *
- * <p>Serves both protocol eras: a request carrying a protocol version in its {@code _meta} is served
- * on its own under that revision, and an {@code initialize} request moves the process to the
- * handshake era.
+ * <p>Serves both protocol eras, per request: a request carrying a protocol version in its
+ * {@code _meta} is served on its own under that revision, and one without it in the handshake era
+ * ({@code server/discover} always in the current one); {@code initialize} answers the handshake
+ * era's version and changes nothing for later requests.
  */
 final class ServeEntry implements Entry {
 
@@ -81,7 +82,7 @@ final class ServeEntry implements Entry {
         return 0;
     }
 
-    /** One connection: the era it settled on, and the call running now. */
+    /** One connection: the call running now and the calls cancelled. */
     static final class Session {
         private final BuildQuery build;
         private final PrintStream out;

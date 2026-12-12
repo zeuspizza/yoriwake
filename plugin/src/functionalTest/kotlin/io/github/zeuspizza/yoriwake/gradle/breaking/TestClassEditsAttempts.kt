@@ -253,7 +253,7 @@ class TestClassEditsAttempts : BreakAttempt() {
             import org.junit.jupiter.api.Test;
             import static org.junit.jupiter.api.Assertions.assertEquals;
             class A1ReaderTest {
-                @Test void levelIsThree() throws Exception {
+                @Test void sinceIsOne() throws Exception {
                     String suffix = "EditedTest";
                     Class<?> edited = MethodHandles.lookup().findClass("dev.sample.A2" + suffix);
                     assertEquals("1", edited.getAnnotation(Deprecated.class).since());

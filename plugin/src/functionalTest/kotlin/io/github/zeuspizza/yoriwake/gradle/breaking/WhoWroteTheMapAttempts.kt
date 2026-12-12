@@ -100,7 +100,7 @@ class WhoWroteTheMapAttempts : BreakAttempt() {
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
 
-    // Track: code reading. Boundary: MapProvenance.DIGESTED again, for the files this release added
+    // Track: code reading. Boundary: MapProvenance.DIGESTED again, for the files later releases added
     // beside the map: which classpath files each test JVM read, and the environment it ran in. Each
     // decides what runs, so a restored map that drops one must not pass for the map the list
     // vouches for. Here the record of classpath-file reads is removed, or emptied where it held any.
@@ -158,9 +158,9 @@ class WhoWroteTheMapAttempts : BreakAttempt() {
     // Track: code reading. Boundary: MapProvenance.verify recognises a list an earlier release wrote,
     // whose digest covers fewer files, and must still refuse it, since that list vouches for none of
     // the files added since. Here the list names the map by the 0.3.0 to 0.5.0 digest, and the
-    // record of which jars each test JVM reached, a file this release added, is removed or emptied.
+    // record of which jars each test JVM reached, a file added since that list, is removed or emptied.
     @Test
-    fun `a list an earlier release wrote does not vouch for the files this release added to the map`(@TempDir dir: File) {
+    fun `a list an earlier release wrote does not vouch for the files added to the map since`(@TempDir dir: File) {
         val result = attempt(dir, "dev.sample.A9CodecTest", Aim.Forced("map-untrusted"), suite) {
             val map = mapDir(it)
             val jars = File(map, AgentContract.JAR_TOUCH_FILE)

@@ -192,7 +192,8 @@ internal fun reactorModulesNamed(
         forked.filter { it.fromPom }.map { it.value } + provider +
         configuration?.getChild("environmentVariables")?.children.orEmpty().mapNotNull { it.value } +
         // Surefire hands the invocation's user properties to the fork as system properties. Maven 4
-        // hands every fork the reactor root as two of them, whatever the build says: at the root or
+        // hands every fork two directories among them, the reactor root and the directory Maven was
+        // started from, whatever the build says: at the root or
         // above it they reach no module, as the root reaches nothing on Gradle; run from inside a
         // module, they still name it.
         session.userProperties.stringPropertyNames()

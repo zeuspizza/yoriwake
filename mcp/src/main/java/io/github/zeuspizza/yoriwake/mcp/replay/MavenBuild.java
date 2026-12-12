@@ -24,9 +24,11 @@ import java.util.Set;
  * Every Maven build the replay starts, and nothing else. Each is HEAD's Maven with the plugin at the
  * replay's version loaded through {@code .mvn/extensions.xml}, so a commit from before the POM
  * declared it is recorded too, under HEAD's configuration; a copy the commit's POM declares is
- * switched off. Each build runs the reactor to {@code verify} with test failures ignored, the build
- * cache off, and the maps of this build's directory moved in as the reactor's {@code .yoriwake}
- * for the build and out again after, so the worktree holds only what git checked out between builds.
+ * switched off. A recording build runs the reactor to {@code verify} with test failures ignored, a
+ * query stops at {@code test-compile}, and a re-run builds only the execution's module and those it
+ * needs; each with the build cache off, and the maps of this build's directory moved in as the
+ * reactor's {@code .yoriwake} for the build and out again after, so the worktree holds only what git
+ * checked out between builds.
  */
 final class MavenBuild implements Build {
 

@@ -51,8 +51,7 @@ commit = "e3fad04bc635340ffc00b328449e88a0c6bdaa4b"
 module = "caffeine"
 flags = []
 # Its own module's main sources, verified against `module` above and present in the checkout. An
-# empty list here made `replay_commits` match every commit in history and `mutation_targets`
-# yield nothing, neither of which said so.
+# empty list here made `mutation_targets` yield nothing, and say nothing about it.
 sources = ["caffeine/src/main/java"]
 
 # Set BEFORE the first OOM rather than after it. rxjava's capture died decoding 14,221 tests on the

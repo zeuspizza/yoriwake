@@ -945,7 +945,8 @@ SUITES = [
     # Pure Python over one fixture repository, with javac for the gate's stand-in.
     ("revert", revert_suite, 10.5),
     ("decoder", decoder_suite, 5),
-    # An estimate until a guard run measures it: two classes, one of them forking a JVM.
+    # Three classes, one of them forking a JVM; guard_costs.json's figure is the one-class suite's
+    # until a guard run measures this one.
     ("maven unit", maven_unit_suite, 6),
     # Two classes, one of them a few dozen `git init`s.
     ("dependency", dependency_suite, 8),
@@ -1309,9 +1310,8 @@ MUTATIONS = [
      "            .getOrDefault(PackageScan.DefaultPackage)",
      "            .getOrDefault(PackageScan.DeclaresNothing)",
      unit_suite, "a source file that cannot be read still collapses"),
-    # The other half of the empty-pathspec defect. `replay_commits` refuses an empty `sources`; this
-    # is the same question asked of the mutation grammar, which used to answer it with an empty list
-    # and no sentence anywhere.
+    # The empty-pathspec defect, asked of the mutation grammar, which used to answer an empty
+    # `sources` with an empty list and no sentence anywhere.
     # The staging name, back to per-process. Several records live in one test JVM -- the Platform
     # makes a discovery request each -- and a shared staging path means one publishes a blend while
     # the other finds its own file already moved.

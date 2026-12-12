@@ -174,8 +174,10 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   Five kinds of file are no change: an IDE's state (anything under an `.idea`, `.vscode` or
   `.fleet` directory at any depth, and `*.iml` files); a file the build's `notReadByTests` lists
   (see [Properties and tasks](#properties-and-tasks)); a path the build's `pathIgnore` declares, or
-  one of its [defaults](#the-defaults) matches (README, Markdown, AsciiDoc and release-notes files, `docs/`,
-  `.github/` and another build this one does not include), unless kept (see [Paths no test reads](#paths-no-test-reads)); and a Java or Kotlin source of a module that is not
+  one of its [defaults](#the-defaults) matches (README, Markdown, AsciiDoc and release-notes files,
+  docs-site sources, API dumps, `docs/`, `.github/`, another build this one does not include and a
+  Node project beside the build), unless kept (see [Paths no test reads](#paths-no-test-reads));
+  and a Java or Kotlin source of a module that is not
   on the task's runtime classpath, which no compiled class of the task names, or that module's build
   script or other file under `src/` when nothing carries it to a test (see [How it
   works](#how-it-works)); and a Java or Kotlin source of another module on the task's runtime
@@ -1054,7 +1056,7 @@ Three things differ:
 
 ## What is not supported
 
-- **Known in 0.6.0 to 0.9.0, not fixed yet.** It can leave out a test that should run. Until it is,
+- **Known in 0.6.0 to 0.10.0, not fixed yet.** It can leave out a test that should run. Until it is,
   pin the tests concerned with `alwaysRun`.
   - A file of another module that only a resource of the tested module names, when that resource is
     written in an encoding that does not keep ASCII bytes as they are and is not UTF-16, or is
@@ -2082,8 +2084,8 @@ the next line what to do about it. The tokens are in the [contract](contract.md#
 
 ```
 [yoriwake] :test
-[yoriwake]   BLOCKS  in-JVM parallel execution is enabled via src/test/resources/junit-platform.properties
-[yoriwake]           -> an opt-in lifts this at a cost; see "Opt-ins that run fewer tests" below
+[yoriwake]   BLOCKS  in-JVM parallel execution is enabled via src/test/resources/junit-platform.properties, and the plugin refuses to capture under it
+[yoriwake]           -> Parallel FORKS (maxParallelForks) are unaffected and remain safe. Or an opt-in lifts this at a cost; see "Opt-ins that run fewer tests" below
 ```
 
 The settings it suggests come in two blocks, never mixed:

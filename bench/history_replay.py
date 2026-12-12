@@ -38,7 +38,8 @@ walk, runs no shard and the merge names it as not measured.
 
 Every commit of the window ends in one outcome: `measured`, or `excluded` with its reason:
 `does-not-build` (C's full run failed for a reason other than tests, or a module walk's ran tests
-other than the measured execution's), `not-staged` (the harness
+other than the measured execution's or not that execution, or its POM names no coordinates),
+`not-staged` (the harness
 could not stage C), `parent-not-staged`, `parent-did-not-build` or `parent-timed-out` (no map and no truth at the
 parent), `timed-out` (C's full run), `select-failed` (the selecting run failed for a non-test
 reason), `up-to-date` (Gradle found the selecting run's test task UP-TO-DATE, so it ran no test) or
@@ -274,8 +275,8 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
     `rerun_alone(test, module)` says whether a test passed in any of its lone re-runs.
     `isolated`, when given, is `{"record", "select"}` for the isolated map beside the shared one;
     its `select(base)` runs against that map and its `record()` re-records it at the commit.
-    A commit starts only when the time spent so far plus the longest commit this walk has taken
-    (before the first, the initial recording) fits `budget_seconds`; the pairs left are excluded
+    A commit starts only when the time spent so far plus the longest of the initial recording and
+    every commit this walk has taken fits `budget_seconds`; the pairs left are excluded
     `budget`, so a commit the job's timeout would kill is never started.
     `progress(initial, rows)`, when given, is called after the initial recording and each row.
     `changed(pair)`, when given, returns the paths the commit changed (None: unknown), read before
