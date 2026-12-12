@@ -808,10 +808,33 @@ testing {
 }
 
 // Outside a matrix cell, `functionalTest` alone runs both versions. A `--tests` filter reaches only
-// the task it follows, so a filtered run names one version's task and excludes the other.
+// the task it follows, so a filtered run of either task runs that version only, rather than the
+// other version's whole suite after it; name the 9.x task with its own `--tests` to run both.
 if (functionalCellTask == null) {
-    tasks.named("functionalTest") { finalizedBy("functionalTestGradle9") }
-    tasks.named("breakAttempts") { finalizedBy("breakAttemptsGradle9") }
+    // Task paths and their options, in command-line order; an option belongs to the path before it.
+    val requested = gradle.startParameter.taskNames
+    fun filtered(task: String): Boolean {
+        var current: String? = null
+        var i = 0
+        while (i < requested.size) {
+            val arg = requested[i]
+            when {
+                arg == "--tests" || arg.startsWith("--tests=") -> {
+                    if (current?.removePrefix(":") in setOf(task, "plugin:$task")) return true
+                    if (arg == "--tests") i++ // its value, never a task path
+                }
+                !arg.startsWith("-") -> current = arg
+            }
+            i++
+        }
+        return false
+    }
+    if (!filtered("functionalTest")) {
+        tasks.named("functionalTest") { finalizedBy("functionalTestGradle9") }
+    }
+    if (!filtered("breakAttempts")) {
+        tasks.named("breakAttempts") { finalizedBy("breakAttemptsGradle9") }
+    }
     tasks.check { dependsOn("functionalTest", "functionalTestGradle9") }
 } else {
     tasks.check { dependsOn(functionalCellTask) }
