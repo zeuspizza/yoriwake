@@ -4966,6 +4966,15 @@ MUTATIONS = [
      "        if (owned.isEmpty() || loadability.unobservedJvm() != false) return emptyList()",
      "        if (owned.isEmpty()) return emptyList()",
      unit_suite, "a class source a gate names or cannot answer for stays"),
+    # A class source never compiled is judged by the names its source gives, which hold only while
+    # nothing built from it can reach the test JVM: its source set's output on the classpath, or a
+    # class compiled from it in any module's output, would load under another name.
+    ("a never-compiled class drops though its source set's output is on the classpath", CLASSPATH_SCOPE,
+     "        if (held.any { entry -> outputs.any { it.startsWith(entry) || entry.startsWith(it) } }) return null\n", "",
+     unit_suite, "a never-compiled source keeps forcing unless its source set alone is known and unreachable"),
+    ("a never-compiled class drops though a class compiled from it is on the classpath", CLASSPATH_SCOPE,
+     "            if (found.isNotEmpty()) return null\n", "",
+     unit_suite, "a never-compiled source keeps forcing unless its source set alone is known and unreachable"),
     ("a class a jar on the classpath carries reads as unloadable", TASK_ARTIFACTS,
      "        for (jar in jars) {\n            ZipFile(jar).use { zip ->\n                for (entry in zip.entries()) {\n                    val path",
      "        for (jar in emptyList<File>()) {\n            ZipFile(jar).use { zip ->\n                for (entry in zip.entries()) {\n                    val path",

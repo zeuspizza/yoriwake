@@ -55,8 +55,12 @@ internal data class ClasspathFacts(
     val closure: org.gradle.api.provider.Provider<Set<String>>? = null,
     /** The runtime classpaths' artifacts, read when a task runs; none in tests of other rules. */
     val runtimeArtifacts: org.gradle.api.provider.Provider<List<org.gradle.api.artifacts.ArtifactCollection>>? = null,
+    /** Module directory to its source sets ([ProjectFacts.sourceSets]); absent when it cannot be told. */
+    val sourceSetLayouts: org.gradle.api.provider.Provider<Map<String, List<SourceSetLayout>>>? = null,
 ) : ClasspathView {
     override fun classpathFiles(): Set<File> = classpath.files
+
+    override fun sourceSets(): Map<String, List<SourceSetLayout>> = sourceSetLayouts.readOrNull() ?: emptyMap()
 
     override fun projectArtifacts(): Set<File> {
         val artifacts = runtimeArtifacts ?: return emptySet()
@@ -190,6 +194,13 @@ internal fun classpathFacts(
     handed = project.provider { if (reaches) runCatching { handedPaths(test) }.getOrNull() else emptySet() },
     closure = if (reaches) dependencyClosure(project, test, facts.moduleDirs) else project.provider { emptySet<String>() },
     runtimeArtifacts = runtimeArtifacts(project),
+    // Read when the change set reaches outside this module, as `declared` is: resolving every
+    // source set's output may configure the tasks that compile it.
+    sourceSetLayouts = project.provider {
+        if (!reaches) emptyMap() else runCatching {
+            facts.sourceSets.mapValues { (_, sets) -> sets.map { SourceSetLayout(it.name, it.sourceDirs, it.output.files.toList()) } }
+        }.getOrNull()
+    },
     )
 }
 

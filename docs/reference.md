@@ -104,6 +104,7 @@ Every line carries the `[yoriwake]` prefix.
 | `:test: <paths> changed during :test's last capture build …` | on a forced run: untracked files that force it, by where they came from, and how to list them in `pathIgnore`; see [Files written into the source tree](#files-written-into-the-source-tree) |
 | `:test: N changed file(s) of modules this task neither loads nor reaches, … are no change: <paths>` | another module's build script or files under `src/` left out of the change set, as nothing carries them to a test; see [How it works](#how-it-works) |
 | `:test N changed class source(s) compiled to classes no entry of this task's classpath carries, … are no change: <paths>` | another module's class sources, such as its tests, whose compiled classes the test JVM cannot load by any name, left out of the change set as nothing else carries them to a test; see [How it works](#how-it-works) |
+| `:test N changed class source(s) of which no compiled class was found, … are no change: <paths>` | the same for another module's class sources not compiled yet, whose source set's output the test JVM cannot load: a test source set of a module the task needs only the main output of |
 | `pathIgnore left out N changed paths (…): <paths>` | the changed paths `pathIgnore` took out of the change set, counted by entry; see [Paths no test reads](#paths-no-test-reads) |
 | `pathIgnore entry '<entry>' matches <path>, which stays in the change set (<protection>)` | a declared path that is protected, and why |
 | `<path> was read at capture, … despite pathIgnore entry '<entry>' …` | a test JVM read a declared path when the map was recorded, so the tests from that read on run |
@@ -178,7 +179,8 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   on the task's runtime classpath, which no compiled class of the task names, or that module's build
   script or other file under `src/` when nothing carries it to a test (see [How it
   works](#how-it-works)); and a Java or Kotlin source of another module on the task's runtime
-  classpath compiled to classes no entry of that classpath carries, such as the module's test
+  classpath compiled to classes no entry of that classpath carries, or of one of its source sets
+  other than `main` whose output is neither built nor on that classpath, such as the module's test
   classes, which no class, resource or path the task hands its tests names. The console counts the first two and names each
   of the third, each build script or other file of the fourth, and each source of the fifth;
 - a changed path a `dependsOn` entry matches, for that entry's task (`declared-path-changed`); see

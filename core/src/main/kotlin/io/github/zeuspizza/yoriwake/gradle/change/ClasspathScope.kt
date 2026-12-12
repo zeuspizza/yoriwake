@@ -19,7 +19,8 @@ package io.github.zeuspizza.yoriwake.gradle.change
  * across ([BuildFileReach]). Every other file of the module keeps forcing.
  *
  * A class source of a module that is on the classpath drops when no entry of it carries any class
- * the file compiled to ([unloadable]).
+ * the file compiled to, or, when it was never compiled, when its source set's output is neither
+ * built nor reachable ([unloadable]).
  */
 internal object ClasspathScope {
 
@@ -118,6 +119,11 @@ internal object ClasspathScope {
         val handsOver: (moduleDir: String) -> Boolean?,
         /** Whether the task runs code in JVMs the agent cannot see, whose classpath is another one. */
         val unobservedJvm: () -> Boolean?,
+        /**
+         * The class names [path] would compile to, asked only when [compiled] finds none: see
+         * [uncompiledNames]. Null keeps the path.
+         */
+        val uncompiled: (path: String) -> List<String>? = { null },
     )
 
     /**
@@ -127,9 +133,10 @@ internal object ClasspathScope {
      * [loadability]: no class or resource of the task names it, no capturing JVM read it as a
      * source or loaded one of its classes, no path handed to the test JVM reaches its module, and
      * the task runs no JVM of another classpath. A class whose compiled output cannot be found
-     * keeps forcing. [present] holds only other modules with an entry on the test runtime
-     * classpath: the task's own module, and one it reaches only at compile time or through a task,
-     * are judged as before.
+     * keeps forcing, unless its source set's output is neither built nor reachable
+     * ([Loadability.uncompiled]): it is then judged by the names its source gives. [present] holds
+     * only other modules with an entry on the test runtime classpath: the task's own module, and one
+     * it reaches only at compile time or through a task, are judged as before.
      */
     fun unloadable(
         paths: Collection<String>,
@@ -143,7 +150,10 @@ internal object ClasspathScope {
             if (module !in present || !isClassSource(path, dir)) null else path to dir
         }
         if (owned.isEmpty() || loadability.unobservedJvm() != false) return emptyList()
-        val classes = owned.mapNotNull { (path, dir) -> loadability.compiled(path)?.let { Triple(path, dir, it) } }
+        val classes = owned.mapNotNull { (path, dir) ->
+            (loadability.compiled(path)?.takeIf { it.isNotEmpty() } ?: runCatching { loadability.uncompiled(path) }.getOrNull())
+                ?.let { Triple(path, dir, it) }
+        }
             .filter { (_, _, names) -> names.isNotEmpty() }
         if (classes.isEmpty()) return emptyList()
         val carried = loadability.carried(classes.flatMap { it.third }.distinct()) ?: return emptyList()
@@ -162,6 +172,48 @@ internal object ClasspathScope {
         }
         candidates.map { it.first }
     }.getOrDefault(emptyList())
+
+    /**
+     * The class names a class source of a module's non-`main` source set would compile to, taken
+     * from its [packageName] and file name (a Kotlin file's facade `<Stem>Kt` too), when nothing
+     * built from it can reach the test JVM; null keeps it forcing. It must lie under the source
+     * directories of exactly one source set of the whole build, one of its own module's; no entry
+     * in [entries] (the classpath and the task's test output) may be, hold or lie under one of
+     * that set's output directories; and under no build directory in [buildDirs] holding an entry
+     * may [compiledFrom] find a class compiled from it, or fail to answer.
+     *
+     * The names are a floor: a class they miss loads only from an entry under a build directory,
+     * which [compiledFrom] searches, or from a library, whose copy the change does not alter.
+     */
+    fun uncompiledNames(
+        path: String,
+        packageName: String?,
+        moduleDirs: Map<String, String>,
+        sourceSets: Map<String, List<io.github.zeuspizza.yoriwake.gradle.facts.SourceSetLayout>>,
+        entries: Collection<java.io.File>,
+        buildDirs: Collection<String>,
+        compiledFrom: (buildDir: String, packageName: String, fileName: String) -> List<String>?,
+    ): List<String>? {
+        if (packageName == null) return null
+        val (ownDir, _) = ownerOf(path, moduleDirs) ?: return null
+        val holding = sourceSets.flatMap { (dir, sets) ->
+            sets.filter { set -> set.sourceDirs.any { it.isNotEmpty() && path.startsWith("${it.trimEnd('/')}/") } }.map { dir to it }
+        }
+        val (dir, set) = holding.singleOrNull() ?: return null
+        if (dir != ownDir || set.name == "main" || set.outputDirs.isEmpty()) return null
+        val held = entries.map { it.absoluteFile.toPath().normalize() }
+        val outputs = set.outputDirs.map { it.absoluteFile.toPath().normalize() }
+        if (held.any { entry -> outputs.any { it.startsWith(entry) || entry.startsWith(it) } }) return null
+        val fileName = path.substringAfterLast('/')
+        for (buildDir in buildDirs) {
+            val base = java.io.File(buildDir).absoluteFile.toPath().normalize()
+            if (held.none { it.startsWith(base) }) continue
+            val found = compiledFrom(buildDir, packageName, fileName) ?: return null
+            if (found.isNotEmpty()) return null
+        }
+        val name = (if (packageName.isEmpty()) "" else "$packageName.") + fileName.substringBeforeLast('.')
+        return if (fileName.endsWith(".kt")) listOf(name, "${name}Kt") else listOf(name)
+    }
 
     /** The build files and other `src` files of absent modules that clear [others]. */
     private fun droppedOthers(

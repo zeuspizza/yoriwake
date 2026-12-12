@@ -88,6 +88,13 @@ internal interface ClasspathView {
     fun compileRoots(): List<String> = emptyList()
 
     /**
+     * Repository-relative module directory to the source sets the build reports for it. A module
+     * it leaves out (Android, Kotlin Multiplatform, a Maven module) has none known. Empty when these
+     * facts do not say.
+     */
+    fun sourceSets(): Map<String, List<SourceSetLayout>> = emptyMap()
+
+    /**
      * The modules other than its own this task reaches outside its classpath: those owning a task
      * it depends on, and those a path it hands its test JVM lies in, or lies above strictly below
      * the repository root. The root, and anything above it, reaches nothing: every task hands one,
@@ -102,6 +109,9 @@ internal interface ClasspathView {
         return reached - ownPath
     }
 }
+
+/** A source set: its source directories, repository-relative, and the directories it compiles to. */
+internal data class SourceSetLayout(val name: String, val sourceDirs: List<String>, val outputDirs: List<File>)
 
 /**
  * The modules [paths] lie in, or lie above strictly below [rootDir]: a directory above a module
