@@ -1332,6 +1332,8 @@ internal fun scopedChange(
     val restriction = ClasspathScope.restrict(read, facts.moduleDirs, present, { candidates ->
         artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.CLASS_SOURCE)
     }, others)
+    val sourceSets by lazy { runCatching { facts.sourceSets() }.getOrNull() }
+    val uncompiled = mutableSetOf<String>()
     val unloadable = ClasspathScope.unloadable(
         restriction.kept, facts.moduleDirs, runtimeModules(facts) - facts.ownPath,
         ClasspathScope.Loadability(
@@ -1363,13 +1365,29 @@ internal fun scopedChange(
                 }
             },
             unobservedJvm = { artifacts.runsCodeInUnobservedJvms() },
+            uncompiled = { path ->
+                sourceSets?.let { sets ->
+                    ClasspathScope.uncompiledNames(
+                        path, ChangeDetection.packageOf(rootDir, path), facts.moduleDirs, sets,
+                        facts.classpathFiles() + facts.testOutputFiles(), facts.buildDirs.values, artifacts::classesCompiledFrom,
+                    )
+                }?.also { uncompiled += path }
+            },
         ),
     )
-    if (unloadable.isNotEmpty()) {
+    val (neverBuilt, compiledUnloadable) = unloadable.partition { it in uncompiled }
+    if (compiledUnloadable.isNotEmpty()) {
         report(
-            "${unloadable.size} changed class source(s) compiled to classes no entry of this task's classpath carries, " +
+            "${compiledUnloadable.size} changed class source(s) compiled to classes no entry of this task's classpath carries, " +
                 "which no class, resource or handed path of it names, are no change: " +
-                unloadable.take(5).joinToString() + if (unloadable.size > 5) ", ..." else ""
+                compiledUnloadable.take(5).joinToString() + if (compiledUnloadable.size > 5) ", ..." else ""
+        )
+    }
+    if (neverBuilt.isNotEmpty()) {
+        report(
+            "${neverBuilt.size} changed class source(s) of which no compiled class was found, whose source set's output no " +
+                "entry of this task's classpath holds, which no class, resource or handed path of it names, are no change: " +
+                neverBuilt.take(5).joinToString() + if (neverBuilt.size > 5) ", ..." else ""
         )
     }
     val compileRoots = facts.compileRoots()

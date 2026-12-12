@@ -14,7 +14,13 @@ import kotlin.test.assertFalse
 class UnloadableChangeFunctionalTest : FunctionalTestSupport() {
 
     /** `:b` tests against `:a`'s main output, with [extra] in its build script. */
-    private fun twoModules(dir: File, extra: String = "", fixtures: Boolean = false) {
+    private fun twoModules(
+        dir: File,
+        extra: String = "",
+        fixtures: Boolean = false,
+        userTest: String = "assertEquals(1, new User().n());",
+        separately: Boolean = false,
+    ) {
         File(dir, "settings.gradle.kts").writeText("rootProject.name = \"two\"\ninclude(\"a\", \"b\")\n")
         val junit = """
             repositories { mavenCentral() }
@@ -45,12 +51,14 @@ class UnloadableChangeFunctionalTest : FunctionalTestSupport() {
         write(dir, "a/src/main/java/dev/a/Thing.java", "package dev.a;\npublic class Thing { public int n() { return 1; } }\n")
         write(dir, "a/src/test/java/dev/a/ThingTest.java", test("dev.a", "ThingTest", "assertEquals(1, new Thing().n());"))
         write(dir, "b/src/main/java/dev/b/User.java", "package dev.b;\npublic class User { public int n() { return new dev.a.Thing().n(); } }\n")
-        write(dir, "b/src/test/java/dev/b/UserTest.java", test("dev.b", "UserTest", "assertEquals(1, new User().n());"))
+        write(dir, "b/src/test/java/dev/b/UserTest.java", test("dev.b", "UserTest", userTest))
         if (fixtures) write(dir, "a/src/testFixtures/java/dev/a/Fixture.java", "package dev.a;\npublic class Fixture { public static int one() { return 1; } }\n")
         ignoreBuildOutputs(dir)
         git(dir, "init", "-q")
         commit(dir, "base")
-        runner(dir, "test").build()
+        // Separately when `:b:test` reads `:a`'s test output with no task dependency, which Gradle
+        // refuses within one build that also compiles it.
+        if (separately) listOf(":a:test", ":b:test").forEach { runner(dir, it).build() } else runner(dir, "test").build()
     }
 
     private fun test(pkg: String, name: String, body: String) = """
@@ -70,6 +78,13 @@ class UnloadableChangeFunctionalTest : FunctionalTestSupport() {
      */
     private fun selectB(dir: File): String {
         runner(dir, ":a:testClasses").build()
+        File(dir, "b/build/test-results").deleteRecursively()
+        return runner(dir, ":b:test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+    }
+
+    /** Selects `:b:test` with `a`'s test classes never built, as a run of `:b:test` alone leaves them. */
+    private fun selectBUnbuilt(dir: File): String {
+        File(dir, "a/build/classes/java/test").deleteRecursively()
         File(dir, "b/build/test-results").deleteRecursively()
         return runner(dir, ":b:test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
     }
@@ -108,6 +123,56 @@ class UnloadableChangeFunctionalTest : FunctionalTestSupport() {
         val output = selectB(dir)
 
         // Judged by coverage and absence as before, whatever that decides.
+        assertFalse("no entry of this task's classpath carries" in output, output)
+    }
+
+    @Test
+    fun `another module's changed test class never compiled is no change for a task that cannot load it`(@TempDir dir: File) {
+        twoModules(dir)
+        write(dir, "a/src/test/java/dev/a/ThingTest.java", test("dev.a", "ThingTest", "assertEquals(2, new Thing().n() + 1);"))
+
+        val output = selectBUnbuilt(dir)
+
+        assertEquals(emptySet(), ranInB(dir), output)
+        assertContains(output, "1 changed class source(s) of which no compiled class was found")
+        assertContains(output, "are no change: a/src/test/java/dev/a/ThingTest.java")
+    }
+
+    @Test
+    fun `another module's never-compiled test class forces a task whose classpath names its output`(@TempDir dir: File) {
+        twoModules(
+            dir,
+            extra = "dependencies { testRuntimeOnly(files(rootDir.resolve(\"a/build/classes/java/test\"))) }",
+            separately = true,
+        )
+        write(dir, "a/src/test/java/dev/a/ThingTest.java", test("dev.a", "ThingTest", "assertEquals(2, new Thing().n() + 1);"))
+
+        val output = selectBUnbuilt(dir)
+
+        assertEquals(setOf("dev.b.UserTest"), ranInB(dir), output)
+        assertFalse("no compiled class was found" in output, output)
+    }
+
+    @Test
+    fun `another module's never-compiled test class a test of the task reads forces`(@TempDir dir: File) {
+        twoModules(dir, userTest = "assertEquals(true, new java.io.File(\"../a/src/test/java/dev/a/ThingTest.java\").isFile());")
+        write(dir, "a/src/test/java/dev/a/ThingTest.java", test("dev.a", "ThingTest", "assertEquals(2, new Thing().n() + 1);"))
+
+        val output = selectBUnbuilt(dir)
+
+        assertEquals(setOf("dev.b.UserTest"), ranInB(dir), output)
+        assertFalse("no compiled class was found" in output, output)
+    }
+
+    @Test
+    fun `another module's changed main class is judged as before when its tests were never built`(@TempDir dir: File) {
+        twoModules(dir)
+        write(dir, "a/src/main/java/dev/a/Thing.java", "package dev.a;\npublic class Thing { public int n() { return 2 - 1; } }\n")
+
+        val output = selectBUnbuilt(dir)
+
+        assertEquals(setOf("dev.b.UserTest"), ranInB(dir), output)
+        assertFalse("no compiled class was found" in output, output)
         assertFalse("no entry of this task's classpath carries" in output, output)
     }
 }

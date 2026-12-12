@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle.facts
 
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin
 import org.gradle.api.Project
+import org.gradle.api.file.FileCollection
 import org.gradle.api.tasks.SourceSet
 import org.gradle.api.tasks.SourceSetContainer
 import java.io.File
@@ -25,11 +26,20 @@ internal class ProjectFacts(
     /** Gradle path to the project's build file, repository-relative, whether or not it exists. */
     val buildFiles: Map<String, String> = emptyMap(),
     /**
-     * Module directory to its source sets' names, for each project whose source sets Gradle reports
-     * in full: one with a source set container and no Android or Kotlin Multiplatform plugin.
+     * Module directory to its source sets, for each project whose source sets Gradle reports in
+     * full: one with a source set container and no Android or Kotlin Multiplatform plugin.
      */
-    val sourceSetNames: Map<String, Set<String>> = emptyMap(),
-)
+    val sourceSets: Map<String, List<SourceSetFacts>> = emptyMap(),
+) {
+    /** Module directory to its source sets' names, for the projects of [sourceSets]. */
+    val sourceSetNames: Map<String, Set<String>> get() = sourceSets.mapValues { (_, sets) -> sets.mapTo(mutableSetOf()) { it.name } }
+}
+
+/**
+ * A source set's source directories (repository-relative) and its output, read only when asked:
+ * resolving the output may configure the compile tasks that produce it.
+ */
+internal class SourceSetFacts(val name: String, val sourceDirs: List<String>, val output: FileCollection)
 
 /** [ProjectFacts] for this build, computed once and keyed by the root it was read from. */
 internal fun projectFacts(project: Project, memo: BuildMemo?): ProjectFacts {
@@ -39,7 +49,7 @@ internal fun projectFacts(project: Project, memo: BuildMemo?): ProjectFacts {
         val sourceDirs = mutableListOf<File>()
         val allSourceDirs = mutableListOf<File>()
         val buildFiles = mutableMapOf<String, String>()
-        val sourceSetNames = mutableMapOf<String, Set<String>>()
+        val sourceSetFacts = mutableMapOf<String, List<SourceSetFacts>>()
         project.rootProject.allprojects.forEach { candidate ->
             buildFiles[candidate.path] = candidate.buildFile.relativeTo(project.rootDir).invariantSeparatorsPath
             moduleDirs[
@@ -68,11 +78,18 @@ internal fun projectFacts(project: Project, memo: BuildMemo?): ProjectFacts {
             if (sourceSets != null && candidate.extensions.findByName("android") == null &&
                 !candidate.pluginManager.hasPlugin("org.jetbrains.kotlin.multiplatform")
             ) {
-                sourceSetNames[candidate.projectDir.relativeTo(project.rootDir).invariantSeparatorsPath.trim('/')] =
-                    sourceSets.names.toSet()
+                val moduleDir = candidate.projectDir.relativeTo(project.rootDir).invariantSeparatorsPath.trim('/')
+                sourceSetFacts[moduleDir] = sourceSets.map { set ->
+                    SourceSetFacts(
+                        set.name,
+                        // A directory off the root (another drive) holds no repository path.
+                        set.allSource.srcDirs.mapNotNull { it.relativeToOrNull(project.rootDir)?.invariantSeparatorsPath?.trimEnd('/') },
+                        set.output,
+                    )
+                }
             }
         }
-        ProjectFacts(moduleDirs, buildDirs, sourceDirs, allSourceDirs, buildFiles, sourceSetNames)
+        ProjectFacts(moduleDirs, buildDirs, sourceDirs, allSourceDirs, buildFiles, sourceSetFacts)
     }
     val compute = { memo?.time(YoriwakePlugin.WALK_COUNTER, walk) ?: walk() }
     return if (memo == null) compute() else memo.value(YoriwakePlugin.FACTS_KEY + project.rootDir.path, compute)

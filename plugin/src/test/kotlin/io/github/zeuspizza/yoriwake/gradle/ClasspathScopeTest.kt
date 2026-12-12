@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.gradle
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathScope
 import io.github.zeuspizza.yoriwake.gradle.change.establish
+import io.github.zeuspizza.yoriwake.gradle.facts.SourceSetLayout
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -317,8 +318,10 @@ class ClasspathScopeTest {
         loaded: Set<String>? = emptySet(),
         handsOver: Boolean? = false,
         unobservedJvm: Boolean? = false,
+        uncompiled: (String) -> List<String>? = { null },
     ) = ClasspathScope.Loadability(
         compiled, { carried }, { namedInClasses }, { namedInResources }, { readAsSource }, { loaded }, { handsOver }, { unobservedJvm },
+        uncompiled,
     )
 
     private fun unloadable(loadability: ClasspathScope.Loadability, paths: List<String> = listOf(upstreamTest)) =
@@ -366,5 +369,129 @@ class ClasspathScopeTest {
         val paths = listOf("ui/src/main/java/io/kestra/ui/Page.java", "core/src/test/resources/a.txt", "build.gradle.kts")
 
         assertEquals(emptyList(), unloadable(loadability(), paths))
+    }
+
+    /** [upstreamTest] never compiled: only the names its source gives. */
+    private fun neverCompiled(
+        carried: Set<String>? = emptySet(),
+        namedInClasses: Set<String>? = emptySet(),
+        namedInResources: Set<String>? = emptySet(),
+        readAsSource: Set<String>? = emptySet(),
+        loaded: Set<String>? = emptySet(),
+        handsOver: Boolean? = false,
+        unobservedJvm: Boolean? = false,
+        uncompiled: (String) -> List<String>? = { listOf("io.kestra.core.ATest") },
+    ) = loadability({ null }, carried, namedInClasses, namedInResources, readAsSource, loaded, handsOver, unobservedJvm, uncompiled)
+
+    @Test
+    fun `a class source never compiled drops by the names its source gives`() {
+        assertEquals(listOf(upstreamTest), unloadable(neverCompiled()))
+        assertEquals(listOf(upstreamTest), unloadable(loadability(compiled = { emptyList() }, uncompiled = { listOf("io.kestra.core.ATest") })))
+    }
+
+    @Test
+    fun `a class source never compiled stays when a gate names it, cannot answer, or its names cannot be had`() {
+        val kept = mapOf(
+            "carried" to neverCompiled(carried = setOf("io.kestra.core.ATest")),
+            "named by a class" to neverCompiled(namedInClasses = setOf(upstreamTest)),
+            "named by a resource" to neverCompiled(namedInResources = setOf("io.kestra.core.ATest")),
+            "read as a source" to neverCompiled(readAsSource = setOf(upstreamTest)),
+            "loaded" to neverCompiled(loaded = setOf("io.kestra.core.ATest")),
+            "its module handed over" to neverCompiled(handsOver = true),
+            "an unobserved JVM" to neverCompiled(unobservedJvm = true),
+            "carried unknown" to neverCompiled(carried = null),
+            "loads unknown" to neverCompiled(loaded = null),
+            "no names" to neverCompiled(uncompiled = { null }),
+            "names throw" to neverCompiled(uncompiled = { error("unreadable") }),
+        )
+        kept.forEach { (why, loadability) -> assertEquals(emptyList(), unloadable(loadability), why) }
+    }
+
+    /** `core` with a `main` and a `test` source set, `webserver` with its `main` one; `webserver`'s task. */
+    private class Build(val dir: File) {
+        val coreBuild = File(dir, "core/build")
+        val webBuild = File(dir, "webserver/build")
+        val testOutput = File(coreBuild, "classes/java/test")
+        var sourceSets = mapOf(
+            "core" to listOf(
+                SourceSetLayout("main", listOf("core/src/main/java", "core/src/main/resources"), listOf(File(coreBuild, "classes/java/main"))),
+                SourceSetLayout("test", listOf("core/src/test/java", "core/src/test/kotlin", "core/src/test/resources"), listOf(testOutput, File(coreBuild, "resources/test"))),
+            ),
+            "webserver" to listOf(SourceSetLayout("main", listOf("webserver/src/main/java"), listOf(File(webBuild, "classes/java/main")))),
+        )
+        var entries = listOf(File(coreBuild, "classes/java/main"), File(webBuild, "classes/java/test"))
+        var compiledFrom: (String, String, String) -> List<String>? = { _, _, _ -> emptyList() }
+
+        fun names(path: String = "core/src/test/java/io/kestra/core/ATest.java", packageName: String? = "io.kestra.core") =
+            ClasspathScope.uncompiledNames(
+                path, packageName, mapOf("core" to ":core", "webserver" to ":webserver", "jdbc" to ":jdbc"), sourceSets, entries,
+                listOf(coreBuild.path, webBuild.path, File(dir, "jdbc/build").path), compiledFrom,
+            )
+    }
+
+    @Test
+    fun `a never-compiled test source of another module is named from its package and file name`(@TempDir dir: File) {
+        val build = Build(dir)
+        val asked = mutableListOf<String>()
+        build.compiledFrom = { buildDir, packageName, fileName -> asked += "$buildDir $packageName $fileName"; emptyList() }
+
+        assertEquals(listOf("io.kestra.core.ATest"), build.names())
+        // Only the build directories holding an entry are searched: `jdbc` has none.
+        assertEquals(listOf("${build.coreBuild.path} io.kestra.core ATest.java", "${build.webBuild.path} io.kestra.core ATest.java"), asked)
+        assertEquals(listOf("ATest"), build.names("core/src/test/java/ATest.java", ""))
+    }
+
+    @Test
+    fun `a never-compiled Kotlin source is named by its file facade too`(@TempDir dir: File) {
+        val build = Build(dir)
+
+        assertEquals(listOf("io.kestra.core.Util", "io.kestra.core.UtilKt"), build.names("core/src/test/kotlin/io/kestra/core/Util.kt"))
+    }
+
+    @Test
+    fun `a never-compiled source keeps forcing unless its source set alone is known and unreachable`(@TempDir dir: File) {
+        val kept = mapOf<String, (Build) -> List<String>?>(
+            "main source set" to { it.names("core/src/main/java/io/kestra/core/A.java") },
+            "unknown package" to { it.names(packageName = null) },
+            "no source set holds it" to { it.names("core/src/it/java/io/kestra/core/ATest.java") },
+            "module without reported source sets" to { b -> b.sourceSets = b.sourceSets - "core"; b.names() },
+            "a source set of another module compiles it too" to { b ->
+                b.sourceSets = b.sourceSets + ("webserver" to listOf(SourceSetLayout("shared", listOf("core/src/test/java"), listOf(File(b.webBuild, "classes/java/shared")))))
+                b.names()
+            },
+            "only another module's source set compiles it" to { b ->
+                b.sourceSets = b.sourceSets - "core" + ("webserver" to listOf(SourceSetLayout("shared", listOf("core/src/test/java"), listOf(File(b.webBuild, "classes/java/shared")))))
+                b.names()
+            },
+            "a source set with no output reported" to { b ->
+                b.sourceSets = b.sourceSets + ("core" to listOf(SourceSetLayout("test", listOf("core/src/test/java"), emptyList())))
+                b.names()
+            },
+            "its output is an entry" to { b -> b.entries = b.entries + b.testOutput; b.names() },
+            "an entry holds its output" to { b -> b.entries = b.entries + File(b.coreBuild, "classes"); b.names() },
+            "an entry lies under its output" to { b -> b.entries = b.entries + File(b.testOutput, "io/kestra"); b.names() },
+            "its output is an entry, by another spelling" to { b -> b.entries = b.entries + File(b.coreBuild, "classes/java/../java/test/"); b.names() },
+            "a class compiled from it under another module's build" to { b ->
+                b.compiledFrom = { buildDir, _, _ -> if (buildDir == b.webBuild.path) listOf("io.kestra.core.Renamed") else emptyList() }
+                b.names()
+            },
+            "a build directory with an entry that cannot be searched" to { b ->
+                b.compiledFrom = { buildDir, _, _ -> if (buildDir == b.coreBuild.path) null else emptyList() }
+                b.names()
+            },
+        )
+        kept.forEach { (why, names) -> assertEquals(null, names(Build(dir)), why) }
+    }
+
+    @Test
+    fun `a resource naming a never-compiled Kotlin file's facade keeps it`(@TempDir dir: File) {
+        val path = "core/src/test/kotlin/io/kestra/core/Util.kt"
+        val names = Build(dir).names(path)
+        val judge = { inResources: Set<String> ->
+            ClasspathScope.unloadable(listOf(path), modules, setOf(":core", ":webserver"), neverCompiled(namedInResources = inResources, uncompiled = { names }))
+        }
+
+        assertEquals(listOf(path), judge(emptySet()))
+        assertEquals(emptyList(), judge(setOf("io.kestra.core.UtilKt")))
     }
 }
