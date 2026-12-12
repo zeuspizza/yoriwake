@@ -237,11 +237,11 @@ failure would save more hours and keep fewer of those rows.
 | `evidence` | `logs/evidence/<project>-<arm>.tar.gz`, path and bytes | raw evidence kept |
 | `project_outcome` | `measured`, or `setup-forced` when the preflight or three forced rows stopped the project; None in older files | every reader: a setup-forced project is failed and in no figure |
 | `setup_forced` | `{reason, at: preflight\|rows, rows}`: the decision's untruncated reason and the rows that showed it; None otherwise | the finding to file and fix |
-| `preflight` | the preflight's `target`, `line`, `untracked_reset`, `decision_outcome`, `full_run_kind`, `decision_reason`, `seconds`, `setup_forced`, or `skipped` with why; absent on `--only-target`, `--pair-with` and `--replay` | whether the setup forces before any row is drawn |
+| `preflight` | the preflight's `target`, `line`, `untracked_reset`, `decision_outcome`, `full_run_kind`, `decision_reason`, `seconds`, `setup_forced`, or `skipped` with why; absent on `--only-target` and `--pair-with` | whether the setup forces before any row is drawn |
 | `untracked_reset` | false under `--no-untracked-reset`; None in older files | population boundary |
 | existing: `plugin_commit`, `selector_digest`, `commit`, seeds, grammar, `flags`, `staged_sources`, `baseline_repeats*`, `targets_available`, `mutations_rejected`, `map_*`, `daemon_uptime_at_start` | unchanged | freshness, sample definition |
 
-## Row (one per mutation or replayed commit)
+## Row (one per mutation; per replayed commit in files the retired `--replay` wrote)
 
 | field | source | serves |
 |---|---|---|
@@ -285,7 +285,7 @@ read (`invalid`, `stalled`, a failed build) is not in its cause table.
 | `collapsed_induced` | induced failures whose per-method key two tests with different own names produced in these builds; empty on `xml` rows; absent before 2026-10-08 | `--pair-with`: a paired per-method row passes its collapses to the isolated arm, which cannot see them from its own selected run; a per-method row without it is paired on XML keys |
 | `decision_included_leaves` | `decision_included` without containers: included ids that prefix no other recorded id; absent before 2026-10-08 | `decision_vs_arm_gap` |
 | `container_failed` | misses on a narrowed row named `initializationError` or `executionError` (a class that could not start, or whose `@AfterAll` or extension failed), with an optional `[target]` suffix; `executionError` from 2026-10-08 | neither missed nor clean: no test method ran under the name, and a re-run of the class cannot decide it |
-| `change_files`, `change_modules`, `change_classes` | mutation: 1/1 and the agent's `input.yoriwake.change.classes` note; replay: `git diff --name-only`, modules as the first path segment (a heuristic) | change shape |
+| `change_files`, `change_modules`, `change_classes` | mutation: 1/1 and the agent's `input.yoriwake.change.classes` note; replay (the retired `--replay`): `git diff --name-only`, modules as the first path segment (a heuristic) | change shape |
 | `widest_windows` | top 5 changed classes by tests at or after their first touch (`first-touch.tsv`, `positions.tsv`; `*` counts for every class) in the map the arm read | "what widens your selection" report decision |
 | `map_schema_version`, `map_capture_mode`, `map_jvm_modes`, `map_bytes`, `map_task_facts` | the map snapshot the selecting arm read (a forced arm re-records it, in shared JVMs) | per-arm label; map size |
 | `raw_bytes_kept` | raw records of the selecting arm, without `.exec` unless `--keep-exec`; None when the arm recorded nothing (a narrowed arm does not) | raw evidence |
@@ -402,7 +402,7 @@ disk.
 every build of the run and to the `flags` it stamps, so the file reads `flag-on`, and writes
 `results/forcing-v1-narrow-dependencies/<project>.json` with its own scratch: a flag-off forcing
 file is neither restarted nor overwritten. It draws `dependency-revert` alone, up to four rows a
-project. Refused with another set, `--pair-with`, `--replay`, a shard, and on Maven (and by
+project. Refused with another set, `--pair-with`, a shard, and on Maven (and by
 `sweep_corpus.py --print-commands`, whose plan shards every project); the sweep writes `isolated arm: not asked (--narrow-dependencies runs the shared arm only)` for each project.
 `corpus_state.py --set forcing/v1 --narrow-dependencies` surveys that folder.
 

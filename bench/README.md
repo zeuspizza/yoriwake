@@ -159,7 +159,8 @@ The harness wires the plugin under test, and JaCoCo where no POM declares its ag
 in a committed staging change, and every arm runs `mvn -pl <module> -am` with the upstream modules'
 tests skipped. The guest's `mvnw` is used when it has one, otherwise a pinned Maven. A Maven row
 reads XML keys only, and has no task times or plugin timers; the isolated, class-granularity and
-class-selection arms, complement ground truth, history replay and the revert set are refused.
+class-selection arms, complement ground truth and the revert set are refused. Real commits are
+replayed by `history_replay.py`.
 
 Then qualify it. Choose projects for shape rather than fame: a green suite and a red one, Java and
 Kotlin, parameterised-heavy and plain. Anything needing network services is out: the sweep must run

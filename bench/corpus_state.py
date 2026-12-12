@@ -72,8 +72,8 @@ STALE_STAMP = "stale-stamp"
 UNSTABLE_SUITE = "unstable-suite"
 # "We could not state the depth" is NOT "nothing could have missed anything". Sharing a token with
 # `no-question-asked` put a file with real answerable rows under a verdict whose published meaning
-# is that it had none -- and every `--replay` results file lands here, because the history path
-# stamps no `sweep_limit`. One token meaning two things is a token nobody can act on, which is why
+# is that it had none -- and every file the retired `--replay` wrote lands here, because the history
+# path stamped no `sweep_limit`. One token meaning two things is a token nobody can act on, which is why
 # `undetermined` and `nondeterministic` are already separate.
 UNSTATED_DEPTH = "unstated-depth"
 # STOPPED BEFORE ITS ROWS COULD COUNT: the preflight or three forced rows forced for a

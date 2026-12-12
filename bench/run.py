@@ -2053,8 +2053,8 @@ def results_of(checkout, module, since, task, build="build", *, log_path, task_p
 
 def mutation_change_counts(checkout):
     """`(files, modules)` the applied mutation changed: tracked edits, deletions and new files
-    against HEAD, git-ignored output left out. Modules as the first path segment, as the history
-    replay counts them."""
+    against HEAD, git-ignored output left out. Modules as the first path segment, as the retired
+    history replay counted them."""
     # `--no-renames`: the `renamed` shape stages its move, which git otherwise reports as one entry.
     done = subprocess.run(["git", "-C", checkout, "-c", "core.quotePath=false", "status",
                            "--porcelain", "--no-renames", "--untracked-files=all"],
@@ -2695,8 +2695,8 @@ def executed_or_excluded(log_path, module, label, findings, phase, task):
     ran". That is how a replay of three real detekt commits reported 2256/2256, 2259/2259 and
     46/2259 without executing a single test.
 
-    It matters most for history replay, where the commits are the project's own and its cache has
-    already built every one of them. And the exclusion is itself the finding: where the build cache
+    It mattered most for the retired history replay, where the commits were the project's own and
+    its cache had already built every one of them. And the exclusion is itself the finding: where the build cache
     hits, no test selection of any kind is relevant, because nothing was going to run anyway.
     """
     if test_task_ran(log_path, module, task):
@@ -3634,8 +3634,8 @@ def row_key(row):
     and every place the harness matched rows by label -- paired ground truth, the resume, the
     rejections, the target filter -- read one mutation's row for another's. mockk's isolated arm was
     judged against the other `equals`' 586 failures and reported 2 misses on a row that excluded
-    nothing. A row with no index (written before `index` was recorded, or a history replay, which
-    has none) keys on its label alone and so stands for every declaration of it, as
+    nothing. A row with no index (written before `index` was recorded, or one from the retired history
+    replay, which had none) keys on its label alone and so stands for every declaration of it, as
     `pending_targets` already treats such rows.
     """
     if "index" in row and row.get("kind") is not None:
@@ -3906,273 +3906,6 @@ def restore_map(backup, map_dir, attempts=4):
         "The checkout is left holding a map from the middle of a measurement; delete it and "
         "re-capture before trusting any later run against this project."
     )
-
-
-def sweep_history(checkout, project, module, scratch, map_dir, findings, done, limit, out_path,
-                  capture_seconds, baseline_seconds, already_failing, select_flags=(),
-                  results_dir=None):
-    # `results_dir` is the DIRECTORY the JUnit XML lands in; `module` stays the Gradle name that
-    # names tasks. They differ only where a settings plugin renames a subproject -- see
-    # `module_dir`. It defaults to None rather than to `module` so that a caller which has not been
-    # taught the difference keeps its old behaviour instead of silently reading a directory that
-    # does not exist.
-    """Recall against real commits instead of synthetic mutations.
-
-    The mutation corpus asks "would selection have caught THIS shape of edit", and the four shapes
-    are our guesses about what defeats a selector. Real commits are the actual distribution: several
-    files at once, refactors, renames, a resource and a class together. This walks history forward
-    with a map that ages exactly as it would in CI.
-
-    Ground truth still comes from a full run we perform ourselves. Borrowing it from the project's
-    own CI was the cheaper idea and does not work: GitHub exposes job-level conclusions, and the
-    per-test detail lives in artifacts that expire. Probed on detekt, whose failed runs retain no
-    artifacts and whose annotations say only "Process completed with exit code 1".
-
-    The map is restored after each ground-truth run. Letting the full run's superior coverage carry
-    forward would model a CI nobody operates -- one that runs everything and selects anyway -- and
-    would flatter the next commit's selection with data a selecting run would never have had.
-    """
-    task_path = test_task_path(project)
-    task_name = test_task_name(project)
-    classes_task = test_classes_task(project)
-    select_flags = list(select_flags)
-    for commit in replay_commits(checkout, project, limit):
-        label = f"commit::{commit[:12]}"
-        if label in done:
-            continue
-        parent = subprocess.run(["git", "-C", checkout, "rev-parse", f"{commit}^"],
-                                capture_output=True, text=True, check=False).stdout.strip()
-        if not parent:
-            continue
-        print(f"--- {label}", flush=True)
-        checkout_commit(checkout, commit)
-
-        # Named after the commit, not overwritten per target. A shared selected.log meant the
-        # reason a given commit forced a full run was gone by the time anyone read the summary --
-        # and the reason is the whole finding. Costs a few files.
-        # Compile before either arm is timed. Whichever runs first otherwise pays for compiling the
-        # new commit while the second finds it UP-TO-DATE -- measured at 272s against 150s on a
-        # commit where selection narrowed nothing, which reads as a penalty for selecting and is
-        # really a penalty for going first.
-        code, _ = gradle(checkout, project,
-                         [f":{module}:{classes_task}" if module else classes_task],
-                         os.path.join(scratch, f"compile-{commit[:12]}.log"))
-        if stalled(code, label, findings, "compile"):
-            continue
-        # RECORDED, not discarded, and this is the opposite decision to the mutation path's gate
-        # for the opposite reason. A replay tree carries the project's own commit and no generated
-        # source, so a compile failure here is a property of that commit -- it IS the finding, and
-        # discarding it would throw away the answer. It increments no rejection count: nothing was
-        # generated, so there is nothing to hold a grammar to account for.
-        if code != 0:
-            findings.append({"target": label, "status": "build-failed", "phase": "compile"})
-            print("    BUILD FAILED before either arm: this commit does not compile; recorded "
-                  "rather than discarded, because that is a fact about the commit", flush=True)
-            continue
-
-        selected_log = os.path.join(scratch, f"selected-{commit[:12]}.log")
-        # The map this commit selects against, for the widest-window report: the selecting arm
-        # updates it, so it is read from a copy taken now.
-        window_map = snapshot_for_replay(map_dir, scratch)
-        changed_paths = subprocess.run(
-            ["git", "-C", checkout, "diff", "--name-only", parent, commit],
-            capture_output=True, text=True, check=False).stdout.split()
-        selected_conditions = machine_conditions()
-        started = time.time()
-        selected_code, selected_seconds = gradle(
-            checkout, project,
-            [*INIT_SCRIPT_ARGS, task_path,
-             "-Pyoriwake.select", f"-Pyoriwake.base={parent}"] + select_flags + TIMING_ARM_FLAGS,
-            selected_log)
-        if stalled(selected_code, label, findings, "selected"):
-            continue
-        if not executed_or_excluded(selected_log, module, label, findings, "selected", task_name):
-            continue
-        selected = results_of(
-            checkout, results_dir if results_dir is not None else module, started, task_name,
-            build_dir(project), log_path=selected_log, task_path=task_path)
-        if selected[0] is None:
-            selected = Outcomes(set(), set(), cause=selected.cause)
-        selected_ran, selected_failed = selected
-
-        # Same reading, same place in the order, as the mutation path. A replay row that recorded
-        # none of this would make an absent field mean "the sweep was a replay" as well as "the
-        # selector wrote nothing", which is the ambiguity the decision record exists to remove.
-        decisions = read_decision_record(map_dir, started)
-        invalid = undecided_row(label, "selected", decisions, selected_ran, selected_code,
-                                selected_log)
-        if invalid:
-            findings.append(invalid)
-            continue
-        if decisions is not None and map_dir:
-            keep_decisions(map_dir, os.path.join(scratch, f"decisions-{commit[:12]}"))
-        decisions, write_failures = trusted_decisions(decisions, selected_log)
-        raw_kept = sweep_data.keep_raw(map_dir, os.path.join(scratch, "raw", commit[:12]), started,
-                                       with_exec=False)
-
-        # The selecting run has just updated the map. Keep that; it is what the next commit would
-        # legitimately inherit. The FULL run below must not.
-        backup = backup_map(map_dir, scratch, "map-after-selected")
-
-        full_log = os.path.join(scratch, f"full-{commit[:12]}.log")
-        full_conditions = machine_conditions()
-        started = time.time()
-        # Init script on both arms, for the reason given on the mutation path's ground-truth run.
-        full_code, full_seconds = gradle(
-            checkout, project,
-            [*INIT_SCRIPT_ARGS, task_path] + TIMING_ARM_FLAGS,
-            full_log)
-        restore_map(backup, map_dir)
-        if stalled(full_code, label, findings, "ground-truth"):
-            continue
-        if not executed_or_excluded(full_log, module, label, findings, "ground-truth", task_name):
-            continue
-        full = results_of(
-            checkout, results_dir if results_dir is not None else module, started, task_name,
-            build_dir(project), log_path=full_log, task_path=task_path)
-        if full[0] is None:
-            findings.append({"target": label, "status": "did-not-build"})
-            print("    excluded: ground truth never reached the tests", flush=True)
-            continue
-        full_ran = full[0]
-        # The row's key scheme and its shared-key rule, as on the mutation path.
-        keys = row_keys(selected, full, decisions, "full arm")
-        selected_keyed_ran, selected_keyed_failed = keyed(selected, keys.scheme)
-        full_failed = keyed(full, keys.scheme)[1]
-
-        # A test that fails on the unmutated tree fails for its own reasons -- kestra's
-        # WorkerTest::killed times out after a minute on a loaded laptop -- and it is not evidence
-        # about selection. Counting it made two mutations report a missed failure, one of them from
-        # a mutation that only ADDED AN UNUSED METHOD and could not change behaviour at all.
-        #
-        # Subtracted rather than tolerated, because the failure mode is asymmetric: such a test is
-        # recorded FAILED in the map and always run, so it is invisible -- until the run that built
-        # the map happened to catch it passing, and then it reads as a silent skip that never was.
-        induced = subtract_baseline(full_failed, already_failing, keys)
-        missed, undetermined, shared_key = unmatched(induced, selected_keyed_ran, keys.shared)
-        # THE SAME RULE AT BOTH CALL SITES, which is the standing requirement in this file and was
-        # not met here. `container_failures` below is scoped to rows that narrowed on the grounds
-        # that a forced row is "already disqualified" -- and that was only true on the mutation
-        # path, because this one never applied the disqualification. The premise now holds here too.
-        missed = misses_a_row_that_skipped_nothing_cannot_have(missed, selected_ran, full_ran,
-                                                               decisions)
-        if undetermined:
-            print(f"    {len(undetermined)} induced failures could not be matched across the two "
-                  f"runs (their ids carry an identity hash); UNDETERMINED, not missed and not "
-                  f"clean", flush=True)
-        if shared_key:
-            print(f"    {len(shared_key)} induced failures ran in the selected arm only under a key "
-                  f"another test may have answered for; SHARED KEY, not missed and not clean",
-                  flush=True)
-        # The same verification the mutation path does, on both paths deliberately. Every defect
-        # this project has found twice was a rule applied at one call site and not the other.
-        if missed:
-            dependent, unrepeatable = _order_dependent(
-                checkout, project, module, missed, scratch, commit[:12], map_dir,
-                gradle=gradle, results_of=results_reader(project), backup_map=backup_map,
-                restore_map=restore_map, flags=TIMING_ARM_FLAGS, task=task_name, keys=keys)
-            if dependent:
-                print(f"    {len(dependent)} of {len(missed)} missed tests also pass when run alone "
-                      f"against the same tree; they are reported as order-dependent AND counted",
-                      flush=True)
-            if unrepeatable:
-                print(f"    {len(unrepeatable)} of {len(missed)} missed tests gave DIFFERENT answers "
-                      f"to identical isolated re-runs; nondeterministic, neither missed nor clean",
-                      flush=True)
-            order_dependent_tests = sorted(dependent)
-            # Subtracted from the headline, never silently: a test whose own answers contradict each
-            # other is not evidence that selection skipped anything, and it is not evidence that
-            # selection is clean either. It gets its own row field and its own line above.
-            nondeterministic_tests = sorted(unrepeatable)
-            missed = [test for test in missed if test not in unrepeatable]
-            # AFTER both arms have run, so the split is made on what they could not settle rather
-            # than before they were asked. A container is then dropped from the order-dependent list
-            # too: it passed alone because it started alone, and leaving it in both lists would
-            # count one undecidable thing twice.
-            missed, container_failed = container_failures(missed, selected_ran, full_ran)
-            if container_failed:
-                order_dependent_tests = [t for t in order_dependent_tests
-                                         if t not in container_failed]
-                print(f"    {len(container_failed)} of the failures are CONTAINERS that never "
-                      f"started, not tests; neither missed nor clean, because both verification "
-                      f"arms run the class alone and cannot reproduce a full-suite load",
-                      flush=True)
-        else:
-            container_failed = []
-            order_dependent_tests = []
-            nondeterministic_tests = []
-        # Undetermined subtracted too: a test whose id could not be matched across the runs cannot
-        # be said to have run and passed either. And `selected_failed` is matched the same way the
-        # miss check is -- on the stable name -- because a raw comparison here published a test that
-        # failed in BOTH arms as one that ran and passed.
-        passed_anyway = ran_but_passed(induced, selected_keyed_failed, missed, undetermined,
-                                       nondeterministic_tests, container_failed, shared_key)
-        status = "checked" if induced else "no-effect"
-        findings.append({
-            "target": label,
-            "kind": "history",
-            "status": status,
-            "commit": commit,
-            "base": parent,
-            "full_distinct": len(full_ran),
-            "full_failures": len(induced),
-            "already_failing": len(full_failed - induced),
-            "selected_distinct": len(selected_ran),
-            "missed": [f"{c}::{n}" for c, n in missed],
-            "order_dependent": [f"{c}::{n}" for c, n in order_dependent_tests],
-            # NEVER CLEAN AND NEVER MISSED. A test whose display name carries an identity hash has a
-            # different name in every run, so the two runs cannot be compared about it at all.
-            "undetermined": [f"{c}::{n}" for c, n in undetermined],
-            # ALSO NEVER CLEAN AND NEVER MISSED, and a SEPARATE field from the one above because the
-            # two mean different things: `undetermined` is "the two runs named this test
-            # differently", this is "the test answered its own isolated re-run two different ways".
-            # One token meaning two things is a token nobody can act on.
-            "nondeterministic": [f"{c}::{n}" for c, n in nondeterministic_tests],
-            # A THIRD KIND OF NEITHER, and its cause is not the other two's. `undetermined` is "the
-            # two runs named this test differently" and `nondeterministic` is "it answered its own
-            # re-run two ways"; this is "it is not a test at all -- the class never started". Both
-            # verification arms run a class alone, which is a lighter load than the full suite, so
-            # they cannot reproduce a container that fails only under one. Named, counted, and
-            # subtracted from the headline.
-            "container_failed": [f"{c}::{n}" for c, n in container_failed],
-            "shared_key": [f"{c}::{n}" for c, n in shared_key],
-            "ran_but_passed": [f"{c}::{n}" for c, n in passed_anyway],
-            "result_keys": keys.stamp,
-            "result_keys_fallback": keys.fallback,
-            # The induced failures whose keys two tests produced in these builds, which a paired arm
-            # cannot see from its own selected run (see `paired_outcomes`).
-            "collapsed_induced": sorted(f"{c}::{n}" for c, n in induced
-                                        if (c, n) in keys.collapsed),
-            "ci": ci_stamp(),
-            "selected_seconds": selected_seconds,
-            "full_seconds": full_seconds,
-            "full_run_reason": full_run_reason(selected_log, test_task_path(project)),
-            **decision_fields(decisions, len(selected_ran)),
-            **cause_fields(narrowing_cause(decisions, len(selected_ran), len(full_ran))),
-            **map_fields(map_dir),
-            **map_facts(window_map),
-            "raw_bytes_kept": raw_kept,
-            "selected_arm": arm_stats(selected_log),
-            "full_arm": arm_stats(full_log),
-            # Modules as the first path segment: a heuristic, stated as one in the data dictionary.
-            **sweep_row_fields(decisions, selected_ran, induced, write_failures, window_map,
-                               change_files=len(changed_paths),
-                               change_modules=len({p.split("/", 1)[0] for p in changed_paths
-                                                   if "/" in p})),
-            "selected_conditions": selected_conditions,
-            "full_conditions": full_conditions,
-        })
-        print(f"    {len(induced)} fail, selected {len(selected_ran)}/{len(full_ran)} -> "
-              f"{'MISSED ' + str(len(missed)) if missed else 'ok'}"
-              f"{', ' + str(len(order_dependent_tests)) + ' of them order-dependent'
-                 if order_dependent_tests else ''}"
-              f"{', ' + str(len(nondeterministic_tests)) + ' nondeterministic'
-                 if nondeterministic_tests else ''}"
-              f"{', ' + str(len(passed_anyway)) + ' ran but passed' if passed_anyway else ''}",
-              flush=True)
-        write_results(out_path, project, module, capture_seconds, baseline_seconds, findings,
-                      map_dir=map_dir)
-    return findings
 
 
 
@@ -4593,8 +4326,8 @@ def sharded_arm_refusal(args):
     """
     if not (args.accepted_out or args.shard):
         return None
-    if args.only_target or args.replay or args.control:
-        return "a sharded sweep is a mutation sweep, with no --only-target, --replay or --control"
+    if args.only_target or args.control:
+        return "a sharded sweep is a mutation sweep, with no --only-target or --control"
     second = args.isolated_capture or args.isolated_budget
     if args.accepted_out and (second or args.pair_with):
         return "the recording job of a sharded sweep records the shared arm"
@@ -4792,31 +4525,32 @@ def write_results(out_path, project, module, capture_seconds, baseline_seconds, 
             # preferred hub classes, and a file that recorded a seed alone could not be told from
             # one of those. Do not compare rows across a change in this field.
             #
-            # NULL on a history replay, which draws no targets at all -- it runs the project's own
-            # commits. Recording an ordering there would describe a sampling decision nobody made.
+            # NULL with no target seed (the retired history replay drew no targets: it ran the
+            # project's own commits). Recording an ordering there would describe a sampling decision
+            # nobody made.
             "target_ordering": ((RUN_STAMPS.get("family_order") or {}).get("ordering") or ORDERING
                                 if target_seed is not None else None),
             "target_seed": target_seed,
             # WHICH GRAMMAR DREW THESE TARGETS. `default` is the population every published corpus
             # figure came from; anything else is a named arm and its rows may not be compared with
-            # them. Null on a history replay, which draws no targets at all.
+            # them. Null with no target seed, which draws no targets at all.
             "target_shapes": shapes if target_seed is not None else None,
-            # AND WHICH RULES INSIDE THAT GRAMMAR -- see `grammar_digest`. Null on a history
-            # replay, and null on a file resumed from rows written before this field existed,
+            # AND WHICH RULES INSIDE THAT GRAMMAR -- see `grammar_digest`. Null with no target
+            # seed, and null on a file resumed from rows written before this field existed,
             # because stamping those rows now would claim rules nobody recorded.
             "grammar_digest": grammar if target_seed is not None else None,
             # HOW MANY TARGETS THERE WERE TO CHOOSE FROM, before any limit was applied. "16 of
             # 1,059" and "16 of 18" are different claims about how hard a project was asked, and a
             # file recording only the 16 reads the same either way. Counted over the whole target
             # population rather than over what a resume had left, so it is stable across resumes.
-            # Null on a history replay, which draws no targets at all.
+            # Null with no target seed, which draws no targets at all.
             "targets_available": targets_available,
             # WHAT THE GENERATOR OFFERED AND THIS GUEST WOULD NOT COMPILE. A rejected mutation is
             # discarded rather than written as a row, so without these two the sample would shrink
             # with nothing to show for it -- and that is precisely how a seventh grammar defect
             # would hide, since all six of the last campaign's were found by the rows they cost.
             # Counted AND named: a count says how bad, the ids say which shape, and the shape is
-            # what gets fixed. Null on a history replay, which generates no mutations at all.
+            # what gets fixed. Null when nothing generated mutations.
             "mutations_rejected": len(rejected_targets) if rejected_targets is not None else None,
             "rejected_targets": rejected_targets or None,
             # The same rejections as `[target, kind, index]`, which is what a resume skips by: a
@@ -5148,8 +4882,8 @@ def narrow_dependencies_refusal(args):
     line, or None.
 
     The isolated arm pairs through `--pair-with`, which would read and write the flag-off folder;
-    a replay asks no forcing row; a shard measures a list recorded without the option. Both
-    switches at once would give one figure two flags.
+    a shard measures a list recorded without the option. Both switches at once would give one
+    figure two flags.
     """
     switches = [name for name, on in (("--narrow-dependencies", args.narrow_dependencies),
                                       ("--narrow-line-only", getattr(args, "narrow_line_only", False)))
@@ -5161,8 +4895,8 @@ def narrow_dependencies_refusal(args):
     switch = switches[0]
     if args.shapes != FORCING_SET:
         return f"{switch} draws {FORCING_SET}'s rows of its flag; pass --shapes {FORCING_SET}"
-    asked = [flag for flag, on in (("--pair-with", args.pair_with), ("--replay", args.replay),
-                                   ("--shard", args.shard), ("--accepted-out", args.accepted_out))
+    asked = [flag for flag, on in (("--pair-with", args.pair_with), ("--shard", args.shard),
+                                   ("--accepted-out", args.accepted_out))
              if on]
     if asked:
         return f"{switch} is a shared-arm, unsharded forcing run; not with {', '.join(asked)}"
@@ -5173,8 +4907,8 @@ def maven_refusal(args):
     """Why this run cannot measure a Maven project, or None.
 
     Refused rather than emulated: the class-granularity and class-selection arms are internal
-    Gradle properties; the isolated arm and history replay (and the revert set, which replays
-    commits) are not proven on Maven; and complement ground truth filters with Gradle's `--tests`,
+    Gradle properties; the isolated arm and the revert set (which replays commits) are not
+    proven on Maven; and complement ground truth filters with Gradle's `--tests`,
     where Surefire's `-Dtest` overrides the execution's includes and matches nested classes by its
     own rules, so a complement could run fewer than the dropped tests and hide a miss.
     """
@@ -5182,7 +4916,6 @@ def maven_refusal(args):
                                    ("--class-selection", args.class_selection),
                                    ("--isolated-capture", args.isolated_capture),
                                    ("--isolated-budget", args.isolated_budget),
-                                   ("--replay", args.replay),
                                    (f"--ground-truth {args.ground_truth}",
                                     args.ground_truth != "full"),
                                    (f"--shapes {REVERT_SET}", args.shapes == REVERT_SET),
@@ -5199,8 +4932,6 @@ def argument_parser():
     parser = argparse.ArgumentParser()
     parser.add_argument("project", help="a TOML file under bench/projects/")
     parser.add_argument("--limit", type=int, default=1000)
-    parser.add_argument("--replay", type=int, metavar="N",
-                        help="replay the last N real commits instead of applying mutations")
     parser.add_argument("--recapture", action="store_true",
                         help="rebuild the map even if this harness captured it, for this arm, "
                              "plugin commit and project commit (any other map is rebuilt anyway)")
@@ -5385,15 +5116,14 @@ def main():
     if args.pair_with and not (args.isolated_capture or args.isolated_budget):
         parser.error("--pair-with pairs an isolated or budget arm with a shared one; pass "
                      "--isolated-capture or --isolated-budget")
-    if args.pair_with and (args.replay or args.only_target):
-        parser.error("--pair-with measures a mutation sweep's rows; not with --replay or "
-                     "--only-target")
+    if args.pair_with and args.only_target:
+        parser.error("--pair-with measures a mutation sweep's rows; not with --only-target")
     if args.narrowed_target is not None:
         if args.narrowed_target < 1:
             parser.error("--narrowed-target must be at least 1")
-        if args.pair_with or args.replay or args.only_target:
+        if args.pair_with or args.only_target:
             parser.error("--narrowed-target stops drawing mutation targets; --pair-with and "
-                         "--only-target name their rows, and --replay draws none")
+                         "--only-target name their rows")
     if args.timing_cap is not None and (args.timing_cap < 1 or args.recall_only):
         parser.error("--timing-cap needs N of at least 1 and a timing sweep, not --recall-only")
     if bool(args.accepted) != bool(args.shard):
@@ -5407,7 +5137,7 @@ def main():
         parser.error(refusal)
     if args.capture_only and (not (args.isolated_capture or args.isolated_budget)
                               or args.pair_with or sharding
-                              or args.replay or args.only_target or args.control):
+                              or args.only_target or args.control):
         parser.error("--capture-only records the isolated or budget map alone: pass "
                      "--isolated-capture or --isolated-budget, and no rows to measure")
     # A SHARDED `pool/v1` RUN CANNOT TIME THE ROWS A SINGLE JOB WOULD. The timing cap times the first
@@ -5444,7 +5174,7 @@ def main():
     if refusal:
         parser.error(refusal)
     if args.control:
-        if args.isolated_capture or args.isolated_budget or args.replay or args.only_target:
+        if args.isolated_capture or args.isolated_budget or args.only_target:
             parser.error("--control is a shared-arm mutation sweep")
         args.recapture = True
     maven = maven_build.build_tool(project) == maven_build.MAVEN
@@ -5843,7 +5573,7 @@ def main():
         # 237.3s and 201.3s, 18% apart, turning the same project's overhead into +81% and +114%.
         # The instrumented arm was stable; the arm that went second was not.
         #
-        # This is the defect the replay path already fixed with a compile warm-up, left in place
+        # This is the defect the retired history replay fixed with a compile warm-up, left in place
         # here because the capture/baseline pair was never looked at again. A compile warm-up is not
         # enough for this pair: --rerun-tasks recompiles in both arms anyway, so what the second arm
         # actually inherits is a warm daemon, which only running the task can produce.
@@ -6149,8 +5879,8 @@ def main():
     # Measured: every demo-kotlin Constants row stayed at 9/9 through a whole sweep while the same
     # change narrowed to 1/9 when run by hand a minute later. The harness was measuring itself.
     #
-    # The replay path deliberately does NOT do this: there the map carrying forward is the point,
-    # because it models a real sequence of commits.
+    # A real sequence of commits, where the map carrying forward is the point, is
+    # `bench/history_replay.py`'s question, not this one.
     map_backup = os.path.join(scratch, "map-before-row")
     if map_dir:
         backup_map(map_dir, scratch, "map-before-row")
@@ -6179,44 +5909,6 @@ def main():
                   f"decode finalizer is left out of the task graph.", flush=True)
         else:
             print("  no map for this module; selection will force every run", flush=True)
-
-    if args.replay:
-        if map_dir is None:
-            print("history replay needs a map to select against; aborting", flush=True)
-            return 1
-        # REFUSED RATHER THAN MEASURED WRONG. Replay walks real history through `checkout_commit`,
-        # which does its own `git checkout --force <commit>` and so leaves the staging commit behind
-        # -- every replayed commit would be measured on the UNSTAGED tree, deriving the `*` scope
-        # this staging exists to prevent, with nothing in the output saying so. Staging each
-        # historical commit is a different feature.
-        if sources_to_drop(project):
-            print(f"{project['name']} stages {len(sources_to_drop(project))} source(s) out of its "
-                  f"tree, and history replay checks out other commits, which would silently "
-                  f"un-stage them. Refusing: replay and `drop_empty_sources` cannot both be "
-                  f"honoured here.", flush=True)
-            return 1
-        findings = sweep_history(checkout, project, module, scratch, map_dir, findings, done,
-                                 args.replay, out_path, capture_seconds, baseline_seconds,
-                                 already_failing,
-                                 select_flags, results_dir)
-        # Back to the pinned commit. A harness that leaves a checkout on some historical revision
-        # makes the NEXT run measure a tree nobody asked for.
-        checkout_commit(checkout, project["commit"])
-        checked = [f for f in findings if f.get("status") == "checked"]
-        print(f"\n{len(checked)} commits asked a recall question, "
-              f"{sum(len(f['missed']) for f in checked)} MISSED "
-              f"({sum(len(f.get('order_dependent', [])) for f in checked)} of them "
-              f"order-dependent), "
-              f"{sum(len(f.get('nondeterministic', [])) for f in checked)} nondeterministic, "
-              f"{sum(len(f.get('ran_but_passed') or []) for f in checked)} ran but passed, "
-              f"{sum(f['full_failures'] for f in checked)} genuine failures "
-              f"({sum(1 for f in findings if f.get('status') == 'cache-hit')} excluded as cache "
-              f"hits, {len(findings) - len(checked)} in total asked nothing)",
-              flush=True)
-        write_results(out_path, project, module, capture_seconds, baseline_seconds, findings,
-                      map_dir=map_dir, daemon_uptime_at_start=daemon_uptime_at_start)
-        archive_run_evidence(project, arm_label, scratch, out_path, map_dir, args.shapes)
-        return 0
 
     reach = covered = None
     revert_by_sha, stratum_of = {}, {}
@@ -6601,7 +6293,6 @@ def main():
             if map_dir:
                 restore_map(map_backup, map_dir)
 
-            # The same two fixes the replay path already has, for the same two reasons.
             # Per-target log names: a shared selected.log is overwritten by the next mutation, which is
             # why `selected 0/2356` on mockito cannot be explained today -- the log that would say why
             # was gone before the summary was read.
@@ -6609,8 +6300,8 @@ def main():
             # mutated sources while the second finds them UP-TO-DATE, and the difference reads as a
             # penalty for selecting.
             stem = log_slug(label, index)
-            # Compile the mutated tree before either arm is timed. The replay path has done this since
-            # a 272s-vs-150s row turned out to be a penalty for going first, not for selecting; the
+            # Compile the mutated tree before either arm is timed. The retired history replay did this
+            # since a 272s-vs-150s row turned out to be a penalty for going first, not for selecting; the
             # mutation path never did, and the selected arm always goes first. On okhttp that alone read
             # as +163% for a row where the two arms are within a second of each other by hand.
             #
@@ -7000,8 +6691,8 @@ def main():
                           f"to identical isolated re-runs; nondeterministic, neither missed nor clean",
                           flush=True)
                 order_dependent_tests = sorted(dependent)
-                # Subtracted from the headline, never silently: see the replay path above, which applies
-                # the same rule. Every defect this project has found twice was a rule applied at one
+                # Subtracted from the headline, never silently, as the retired history replay did.
+                # Every defect this project has found twice was a rule applied at one
                 # call site and not the other.
                 nondeterministic_tests = sorted(unrepeatable)
                 missed = [test for test in missed if test not in unrepeatable]

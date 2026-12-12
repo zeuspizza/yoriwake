@@ -15,6 +15,8 @@ The single test_* entry point below asserts.
 """
 
 import argparse
+import contextlib
+import io
 import json
 import os
 import re
@@ -985,8 +987,8 @@ def case_a_changed_grammar_starts_a_fresh_results_file():
 
     Null is a file written before the field existed and is tolerated, as `flags` tolerates it --
     every results file on disk predates this stamp. The writer then leaves such a file unstamped
-    rather than claiming rules nobody recorded, and a history replay, which draws no targets, is
-    never stamped at all.
+    rather than claiming rules nobody recorded, and a file with no target seed (the retired history
+    replay's), which draws no targets, is never stamped at all.
     """
     import json
     failures = 0
@@ -3742,8 +3744,8 @@ def case_the_header_records_how_many_targets_there_were_to_choose_from():
             failures += 1
             print(f"  FAIL: targets_available {header.get('targets_available')!r}, expected 1059")
 
-        # ABSENT, NEVER ZERO. A replay draws no targets at all, and a zero there would read as "there
-        # was nothing to ask", which is a claim about the project rather than about the run.
+        # ABSENT, NEVER ZERO. A run that drew no targets records none: a zero there would read as
+        # "there was nothing to ask", which is a claim about the project rather than about the run.
         run.write_results(out, project, "m", None, None, [], map_dir=None)
         with open(out, encoding="utf-8") as handle:
             header = json.load(handle)
@@ -4112,7 +4114,7 @@ def case_a_projects_fork_cap_reaches_every_build_of_both_arms():
 
 
 def _slice_flags(**given):
-    flags = dict(accepted_out=None, shard=None, only_target=None, replay=None, control=False,
+    flags = dict(accepted_out=None, shard=None, only_target=None, control=False,
                  isolated_capture=False, isolated_budget=None, pair_with=None)
     flags.update(given)
     return argparse.Namespace(**flags)
@@ -4131,7 +4133,7 @@ def case_a_slice_takes_an_isolated_arm_only_paired_with_its_own_rows():
                _slice_flags(shard="1/2", pair_with="shard-1-of-2.json"),
                _slice_flags(accepted_out="a.json", isolated_capture=True),
                _slice_flags(accepted_out="a.json", isolated_capture=True, pair_with="x.json"),
-               _slice_flags(shard="1/2", control=True), _slice_flags(shard="1/2", replay=3),
+               _slice_flags(shard="1/2", control=True),
                _slice_flags(shard="1/2", only_target=["T"]),
                _slice_flags(shard="1/2", isolated_budget="2x"),
                _slice_flags(accepted_out="a.json", isolated_budget="2x"))
@@ -4139,6 +4141,17 @@ def case_a_slice_takes_an_isolated_arm_only_paired_with_its_own_rows():
         if not run.sharded_arm_refusal(flags):
             failures += fail(f"{flags} was accepted")
     return failures
+
+
+def case_history_replay_is_no_longer_an_option():
+    """Real commits are replayed by `bench/history_replay.py`; `run.py` refuses the old option
+    before any build, as it refuses any unknown one."""
+    with contextlib.redirect_stderr(io.StringIO()):
+        try:
+            run.argument_parser().parse_args(["p.toml", "--replay", "3"])
+        except SystemExit as stopped:
+            return 0 if stopped.code == 2 else fail(f"--replay exited {stopped.code}")
+    return fail("--replay was accepted")
 
 
 def case_a_change_known_to_force_takes_the_paired_full_arm_as_its_selected_arm():
@@ -5976,7 +5989,7 @@ def case_narrow_dependencies_is_on_once_for_the_run_and_writes_its_own_folder():
 
 
 def case_narrow_dependencies_is_a_shared_arm_unsharded_forcing_run_on_gradle():
-    """Refused with another set, with the isolated arm's pairing, a replay or a shard, and on
+    """Refused with another set, with the isolated arm's pairing or a shard, and on
     Maven; accepted on a plain forcing run."""
     failures = 0
     parser = run.argument_parser()
@@ -5984,7 +5997,7 @@ def case_narrow_dependencies_is_a_shared_arm_unsharded_forcing_run_on_gradle():
     forcing = ["--shapes", run.FORCING_SET, "--narrow-dependencies"]
     for refused in (["--narrow-dependencies"], ["--shapes", run.POOL_SHAPES, "--narrow-dependencies"],
                     forcing + ["--isolated-capture", "--pair-with", "x.json"],
-                    forcing + ["--replay", "3"], forcing + ["--accepted", "a", "--shard", "1/2"],
+                    forcing + ["--accepted", "a", "--shard", "1/2"],
                     forcing + ["--accepted-out", "a"]):
         if run.narrow_dependencies_refusal(parser.parse_args([project] + refused)) is None:
             failures += fail(f"{refused} was accepted")
@@ -6086,7 +6099,7 @@ def case_narrow_line_only_is_its_own_flag_folder_families_and_refusals():
     forcing = ["--shapes", run.FORCING_SET, "--narrow-line-only"]
     for refused in (["--narrow-line-only"], forcing + ["--narrow-dependencies"],
                     forcing + ["--isolated-capture", "--pair-with", "x.json"],
-                    forcing + ["--replay", "3"], forcing + ["--accepted", "a", "--shard", "1/2"],
+                    forcing + ["--accepted", "a", "--shard", "1/2"],
                     forcing + ["--accepted-out", "a"]):
         if run.narrow_dependencies_refusal(parser.parse_args([project] + refused)) is None:
             failures += fail(f"{refused} was accepted")
@@ -6368,6 +6381,7 @@ CASES = (case_every_case_in_this_file_is_registered,
          case_the_isolated_recording_lifts_the_guests_own_test_timeout,
          case_rows_under_another_fork_cap_are_not_resumed_or_paired,
          case_a_slice_takes_an_isolated_arm_only_paired_with_its_own_rows,
+         case_history_replay_is_no_longer_an_option,
          case_a_change_known_to_force_takes_the_paired_full_arm_as_its_selected_arm,
          case_the_neutral_set_is_a_null_change_and_a_neutral_edit,
          case_the_pool_set_digests_its_own_generators_and_leaves_the_default_digest_alone,
