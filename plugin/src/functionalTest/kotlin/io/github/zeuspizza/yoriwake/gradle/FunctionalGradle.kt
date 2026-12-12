@@ -52,10 +52,11 @@ object FunctionalGradle {
      * coverage port the other's daemons report to.
      *
      * Every runner takes its home from here, so this is also where the daemons learn whether to
-     * report coverage.
+     * report coverage. A [name] sets a home apart for tests whose daemons must not have run another
+     * test's builds.
      */
-    fun testKitDir(gradleVersion: String = version): File =
-        File(workDir, ".gradle-test-kit-$gradleVersion$slot").also(FunctionalCoverage::configure)
+    fun testKitDir(gradleVersion: String = version, name: String = ""): File =
+        File(workDir, ".gradle-test-kit-$gradleVersion$name$slot").also(FunctionalCoverage::configure)
 
     /**
      * The Gradle home for Tooling API clients, beside [testKitDir] and never the same: a Tooling API

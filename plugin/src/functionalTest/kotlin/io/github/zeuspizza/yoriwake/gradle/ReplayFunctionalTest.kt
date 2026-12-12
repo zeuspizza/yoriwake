@@ -25,7 +25,7 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
     private val alpha = "src/main/java/dev/sample/Alpha.java"
     private val beta = "src/main/java/dev/sample/Beta.java"
 
-    /** A repository with this checkout's Gradle wrapper, so every replayed commit runs its own wrapper. */
+    /** A repository with a Gradle wrapper, so every replayed commit runs its own wrapper. */
     private fun repository(dir: File, vararg files: Pair<String, String> = arrayOf(oneClass, oneTest, secondClass, secondTest)): File {
         val repo = File(dir, "repo").apply { mkdirs() }
         build(repo, "build.gradle.kts" to plainBuild, *files)
@@ -34,6 +34,12 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
             File(root, it).copyTo(File(repo, it))
         }
         File(repo, "gradlew").setExecutable(true)
+        // The Gradle this suite tests, not the checkout's: an older one may not run on this JDK.
+        File(repo, "gradle/wrapper/gradle-wrapper.properties").apply {
+            val pinned = readText().replace(Regex("gradle-[^/]+?-bin\\.zip"), "gradle-${FunctionalGradle.version}-bin.zip")
+            assertTrue("gradle-${FunctionalGradle.version}-bin.zip" in pinned, "the wrapper's distributionUrl moved")
+            writeText(pinned)
+        }
         committed(repo)
         return repo
     }
@@ -62,7 +68,8 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
      * classes are instrumented for the TestKit daemons' coverage.
      */
     private fun publishedInitScript(dir: File): File {
-        val text = File("../scripts/yoriwake.init.gradle.kts").absoluteFile.readText()
+        // A Windows checkout may hold it with CRLF line endings.
+        val text = File("../scripts/yoriwake.init.gradle.kts").absoluteFile.readText().replace("\r\n", "\n")
         val repositories = "initscript {\n    repositories {\n"
         assertTrue(repositories in text, "the init script's repositories block moved")
         val local = "        maven { url = uri(\"" + File(localRepository).toURI() + "\") }\n"
@@ -74,12 +81,23 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
 
     private fun rows(repo: File) = File(repo, "build/yoriwake-replay/replay.jsonl").readLines()
 
+    /**
+     * Homes of the replay's own. Each replayed build inherits the environment of the daemon that
+     * ran the replay, and a TestKit daemon on macOS keeps a variable an earlier test's build set,
+     * emptied (`ORG_GRADLE_PROJECT_yoriwake.mode` made every replayed build refuse to start). The
+     * test that sets a variable for the replay has a home of its own too.
+     */
+    private val home = FunctionalGradle.testKitDir(name = "-replay")
+    private val envHome = FunctionalGradle.testKitDir(name = "-replay-env")
+
+    private fun replayRunner(dir: File, vararg args: String): GradleRunner = runner(dir, *args).withTestKitDir(home)
+
     /** A build without TestKit's plugin classpath, which would refuse a build that asks for the plugin by version. */
     private fun publishedRunner(repo: File, vararg args: String) =
         GradleRunner.create()
             .withProjectDir(repo)
             .withGradleVersion(FunctionalGradle.version)
-            .withTestKitDir(FunctionalGradle.testKitDir())
+            .withTestKitDir(envHome)
             .withArguments(*args, "--configuration-cache", "--stacktrace", "--no-watch-fs")
             .forwardOutput()
 
@@ -152,7 +170,7 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
         val last = head(repo)
         val statusBefore = output(repo, "status", "--porcelain", "--untracked-files=all")
 
-        val result = runner(repo, *replayArgs(dir, "--commits", "4")).build()
+        val result = replayRunner(repo, *replayArgs(dir, "--commits", "4")).build()
 
         val json = File(repo, "build/yoriwake-replay/replay.json").readText()
         val markdown = File(repo, "build/yoriwake-replay/replay.md").readText()
@@ -231,7 +249,7 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
         edit(repo, config, File(repo, config).readText().replace("\"hello\"", "\"hi\""), "greeting changed")
         edit(repo, "src/main/java/dev/sample/Other.java", "package dev.sample;\n// one\npublic class Other { public int one() { return 1; } }\n", "other commented")
 
-        val result = runner(repo, *replayArgs(dir, "--commits", "2", "--per-setting")).build()
+        val result = replayRunner(repo, *replayArgs(dir, "--commits", "2", "--per-setting")).build()
 
         val out = File(repo, "build/yoriwake-replay")
         val table = File(out, "settings.md").readText()
@@ -252,9 +270,9 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
         assertFalse("\"state\":\"failed\"" in rows[1], rows[1])
         assertContains(result.output, "3 full runs plus 2 recordings for the settings that record")
 
-        val other = runner(repo, *replayArgs(dir, "--commits", "2", "--per-setting", "--settings", "narrowDependencies", "--resume")).buildAndFail()
+        val other = replayRunner(repo, *replayArgs(dir, "--commits", "2", "--per-setting", "--settings", "narrowDependencies", "--resume")).buildAndFail()
         assertContains(other.output, "settings was [")
-        val older = runner(repo, *replayArgs(dir, "--commits", "2", "--per-setting", "--settings", "isolatedCaptureBudget=1x")).buildAndFail()
+        val older = replayRunner(repo, *replayArgs(dir, "--commits", "2", "--per-setting", "--settings", "isolatedCaptureBudget=1x")).buildAndFail()
         assertContains(older.output, "is not a budget above 1x")
     }
 
@@ -266,8 +284,8 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
         edit(repo, "src/main/java/dev/sample/Other.java", "package dev.sample;\n// one\npublic class Other { public int one() { return 1; } }\n", "other commented")
         val init = arrayOf("-I", publishedInitScript(dir).absolutePath, "-Dyoriwake.initScriptVersion=$version")
 
-        val replayed = runner(repo, *init, "yoriwakeDoctor", "--replay", "--commits", "2", "--yes").build().output
-        val later = runner(repo, *init, "yoriwakeDoctor").build().output
+        val replayed = replayRunner(repo, *init, "yoriwakeDoctor", "--replay", "--commits", "2", "--yes").build().output
+        val later = replayRunner(repo, *init, "yoriwakeDoctor").build().output
 
         assertContains(File(repo, "build/yoriwake-replay/replay.json").readText(), "\"settings\":{\"rows\":[")
         fun section(output: String) = output.lines().filter { it.startsWith("[yoriwake]") }
@@ -284,10 +302,10 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
     fun `a replay asked for two chains at once, or for more history than the clone holds, is refused before any build`(@TempDir dir: File) {
         val repo = repository(dir)
 
-        val both = runner(repo, *replayArgs(dir, "--all", "--commits", "2")).buildAndFail()
+        val both = replayRunner(repo, *replayArgs(dir, "--all", "--commits", "2")).buildAndFail()
         assertContains(both.output, "--all and --commits ask for two different chains")
 
-        val tooMany = runner(repo, *replayArgs(dir, "--commits", "5")).buildAndFail()
+        val tooMany = replayRunner(repo, *replayArgs(dir, "--commits", "5")).buildAndFail()
         assertContains(tooMany.output, "the history has 1 first-parent commits, fewer than the 6 a replay of 5 needs")
         assertEquals(1, output(repo, "worktree", "list").lines().count { it.isNotBlank() })
     }
@@ -316,7 +334,7 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
         assertContains(stopped[3], "\"state\":\"unresolved\"")
         assertEquals(emptyList(), processesUnder(base), "a build of the replay outlived it")
 
-        runner(repo, *replayArgs(dir, "--commits", "3", "--resume")).build()
+        replayRunner(repo, *replayArgs(dir, "--commits", "3", "--resume")).build()
 
         val finished = rows(repo)
         assertContains(finished.single { "\"commit\":\"$broke\"" in it && "unresolved" !in it }, "\"class\":\"induced\",\"selected\":true")

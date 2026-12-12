@@ -44,7 +44,7 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
         )
         // Nothing but doctor.json beside the map and the build's own at the root: no map was started.
         val root = File(dir, ".gradle/yoriwake")
-        val written = root.walkTopDown().filter(File::isFile).map { it.relativeTo(root).path.substringAfter('/', "") }.toList()
+        val written = root.walkTopDown().filter(File::isFile).map { it.relativeTo(root).invariantSeparatorsPath.substringAfter('/', "") }.toList()
         assertEquals(listOf("", "doctor.json"), written.sorted())
         val json = doctorJson(dir)
         assertContains(json, """"token": "in-jvm-parallelism", "severity": "blocks"""")

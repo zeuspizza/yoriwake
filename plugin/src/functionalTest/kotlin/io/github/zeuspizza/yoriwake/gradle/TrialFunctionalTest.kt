@@ -42,9 +42,11 @@ class TrialFunctionalTest : FunctionalTestSupport() {
     private fun module(vararg sources: Pair<String, String>, script: String = plainBuild) =
         listOf("build.gradle.kts" to script) + sources
 
+    // The cache directory canonical: Gradle locks it by its canonical path but clears it by the path
+    // given, so a Windows temp path in 8.3 form has Gradle delete its own open lock file and fail.
     private fun trialArgs(dir: File, vararg extra: String) = arrayOf(
         "-I", initScriptUnderTest(dir).absolutePath, "--continue",
-        "--project-cache-dir", File(dir, "cache").absolutePath, "-Pyoriwake.trial", "yoriwakeTrial", *extra,
+        "--project-cache-dir", File(dir.canonicalFile, "cache").path, "-Pyoriwake.trial", "yoriwakeTrial", *extra,
     )
 
     private fun status(repo: File): String =
@@ -186,7 +188,7 @@ class TrialFunctionalTest : FunctionalTestSupport() {
         File(repo, "alpha/build.gradle.kts").writeText(applied)
         commit(repo, "apply the plugin")
         val noScript = runner(
-            repo, "--project-cache-dir", File(dir, "cache").absolutePath, "-Pyoriwake.trial", "test",
+            repo, "--project-cache-dir", File(dir.canonicalFile, "cache").path, "-Pyoriwake.trial", "test",
         ).buildAndFail().output
         assertContains(noScript, "runs through the init script")
     }
