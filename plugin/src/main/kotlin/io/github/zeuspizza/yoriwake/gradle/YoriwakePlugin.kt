@@ -498,12 +498,22 @@ public abstract class YoriwakeExtension {
     public abstract val stampedConstants: org.gradle.api.provider.ListProperty<String>
 
     /**
-     * Whether README files, Markdown files and whatever lies under the root project's `docs` and
-     * `.github` directories are ignored as [pathIgnore] entries without being listed. A path one matches is also kept unless the map recorded every
+     * Whether README files, Markdown files, docs-site sources (`.mdx`, `mkdocs.yml`,
+     * `antora-playbook.yml`), API dumps (`.api` files under an `api` directory), whatever lies under the root project's `docs`
+     * and `.github` directories, and the files of a Node project beside the build (a directory with
+     * its own `package.json` that is no project) are ignored as [pathIgnore] entries without being listed. A path one matches is also kept unless the map recorded every
      * test JVM's reads, and whenever the test task declares an input file of its own under the root.
      * On by default: `pathIgnoreDefaults = false` turns them off.
      */
     public abstract val pathIgnoreDefaults: org.gradle.api.provider.Property<Boolean>
+
+    /**
+     * Whether the files of a Node project beside the build, which the defaults leave out, also stay
+     * whenever a compiled test class names `node`: for a test that runs `node` on a script in the
+     * project, which then reads a changed file. Off by default, since `node` is part of many names
+     * (`nodes`, `nodeId`) and would keep most such projects.
+     */
+    public abstract val pathIgnoreNodeStrict: org.gradle.api.provider.Property<Boolean>
 
     /**
      * Environment variables compared between the run that recorded the map and a selecting run, as
@@ -593,5 +603,7 @@ public abstract class YoriwakeExtension {
         narrowLineOnlyChanges.convention(false)
         @Suppress("LeakingThis")
         pathIgnoreDefaults.convention(true)
+        @Suppress("LeakingThis")
+        pathIgnoreNodeStrict.convention(false)
     }
 }

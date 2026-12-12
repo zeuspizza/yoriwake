@@ -1039,4 +1039,93 @@ class IgnoredPathsAttempts : BreakAttempt() {
         assertOutcome(Outcome.HELD_BY_FORCE, result)
         assertKept(dir, "nested-build", "handed-to-tests")
     }
+
+    // Track: code reading. Boundary: a Node project beside the build (a directory with its own
+    // package.json that is no project) is left out by default unless a test may run it in a process
+    // of its own: the test task hands over its directory, or a class names a Node tool. The test
+    // task hands over the project's directory in a system property, and the test finds the file by
+    // walking it, naming neither the directory nor the file.
+    @Test
+    fun `a Node project the test task hands over in a system property stays a change`(@TempDir dir: File) {
+        val walker = source(
+            "src/test/java/dev/sample/A1UiTest.java",
+            """
+            package dev.sample;
+            import java.nio.file.Files;
+            import java.nio.file.Path;
+            import java.nio.file.Paths;
+            import java.util.stream.Stream;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A1UiTest {
+                @Test void version() throws Exception {
+                    try (Stream<Path> files = Files.walk(Paths.get(System.getProperty("ui.dir")))) {
+                        Path version = files.filter(p -> p.getFileName().toString().equals("version.txt")).findFirst().orElseThrow();
+                        assertEquals("1", Files.readString(version).trim());
+                    }
+                }
+            }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A1UiTest", Aim.Forced("unmappable-paths"),
+            listOf(other, first, walker, classOrderByName, "ui/package.json" to "{}", "ui/version.txt" to "1"),
+            buildScript = minimalBuild + "\ntasks.test { systemProperty(\"ui.dir\", file(\"ui\").absolutePath) }\n",
+        ) { File(it, "ui/version.txt").writeText("2") }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+        assertKept(dir, "node-project", "handed-to-tests")
+    }
+
+    // Track: code reading. Boundary: a test that starts a Node tool in a Node project names the
+    // tool, and the tool's reads are not the test JVM's. This test names `npm` and reads the file
+    // under a name built at run time, standing in for the tool's read.
+    @Test
+    fun `a Node project a test runs a Node tool in stays a change`(@TempDir dir: File) {
+        val tool = source(
+            "src/test/java/dev/sample/A1UiTest.java",
+            """
+            package dev.sample;
+            import java.io.File;
+            import java.nio.file.Files;
+            import java.nio.file.Paths;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A1UiTest {
+                @Test void builds() throws Exception {
+                    new ProcessBuilder("npm", "test").directory(new File(${builtAtRunTime("ui")}));
+                    assertEquals("1", Files.readString(Paths.get(${builtAtRunTime("ui/version.txt")})).trim());
+                }
+            }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A1UiTest", Aim.Forced("unmappable-paths"),
+            listOf(other, first, tool, classOrderByName, "ui/package.json" to "{}", "ui/version.txt" to "1"),
+        ) { File(it, "ui/version.txt").writeText("2") }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+        assertKept(dir, "node-project", "named-in-classes")
+    }
+
+    // Track: code reading. Boundary: a Node project's build output a task the tests depend on
+    // writes into the project, ignored by git, and read by a test. The change to the project's
+    // source is left out, but the output counts by content: written after the capture's snapshot,
+    // it is a changed path whose reader runs. (Had the snapshot seen it, its rewrite after the build
+    // was configured would leave the change set stale, and the whole suite would run.)
+    @Test
+    fun `a Node project's ignored build output a test reads, rebuilt before the tests, runs its reader`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1ReaderTest", Aim.Row("shares-jvm-ignored-path"),
+            listOf(
+                other, first, reader("ui/dist/App.vue", "v1"), classOrderByName,
+                ".gitignore" to "ui/dist/\n", "ui/package.json" to "{}", "ui/src/App.vue" to "v1",
+            ),
+            buildScript = minimalBuild +
+                "\nval uiBuild = tasks.register<Copy>(\"uiBuild\") { from(\"ui/src\"); into(\"ui/dist\") }\n" +
+                "tasks.test { dependsOn(uiBuild) }\n",
+        ) { File(it, "ui/src/App.vue").writeText("v2") }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
 }

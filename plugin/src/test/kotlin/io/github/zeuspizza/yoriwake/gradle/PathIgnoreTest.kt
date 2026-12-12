@@ -508,6 +508,143 @@ class PathIgnoreTest {
         assertEquals(emptyList(), on!!.includedBuildDirs)
     }
 
+    private fun node(
+        root: File,
+        moduleDirs: List<String> = listOf("", "lib"),
+        maven: Boolean = false,
+        sourceSetNames: Map<String, Set<String>> = emptyMap(),
+    ) = PathIgnore.Declaration(
+        emptyList(), root, emptyList(), emptyList(), emptySet(), PathIgnore.DEFAULTS,
+        maven = maven, moduleDirs = moduleDirs, includedBuildDirs = emptyList(), sourceSetNames = sourceSetNames,
+    )
+
+    @Test
+    fun `the files of a Node project beside the build are left out by default, its src too`(@TempDir root: File) {
+        file(root, "ui/package.json")
+        file(root, "ui/packages/ds/package.json")
+        val paths = listOf("ui/src/App.vue", "ui/package-lock.json", "ui/packages/ds/src/x.ts", "lib/src/main/java/A.java")
+        val applied = PathIgnore.apply(paths, node(root), handsNothing, namesNothing)
+        assertEquals(listOf("lib/src/main/java/A.java"), applied.kept)
+        assertEquals(setOf("default:node-project"), applied.ignored.map { it.label }.toSet())
+        assertEquals("ui", PathIgnore.nodeProjectRoot("ui/packages/ds/src/x.ts", node(root)))
+        // The console says nothing of another build for a Node project.
+        assertTrue(PathIgnoreReport.lines(applied, File(root, "map")).none { "a build of its own" in it })
+        assertTrue(applied.ignored.all { it.nestedRoot == null })
+    }
+
+    @Test
+    fun `a package json at the root, under src, at a module or holding one makes no Node project`(@TempDir root: File) {
+        listOf("", "src/main/frontend/", "docs-client/", "web/").forEach { file(root, "${it}package.json") }
+        val declaration = node(root, moduleDirs = listOf("", "docs-client", "web/server"))
+        val paths = listOf("tools/x.js", "src/x.ts", "src/main/frontend/x.ts", "docs-client/x.ts", "web/x.ts")
+        assertTrue(paths.all { PathIgnore.nodeProjectRoot(it, declaration) == null }, "no Node project")
+        assertEquals(paths, PathIgnore.apply(paths, declaration, handsNothing, namesNothing).kept)
+    }
+
+    @Test
+    fun `a Node project inside a nested build is the nested build's`(@TempDir root: File) {
+        file(root, "forge/settings.gradle")
+        file(root, "forge/ui/package.json")
+        val applied = PathIgnore.apply(listOf("forge/ui/x.ts"), node(root), handsNothing, namesNothing)
+        assertEquals(listOf("default:nested-build"), applied.ignored.map { it.label })
+    }
+
+    @Test
+    fun `a build file in a Node project stays, its siblings go`(@TempDir root: File) {
+        file(root, "ui/package.json")
+        val applied = PathIgnore.apply(listOf("ui/build.gradle", "ui/x.ts"), node(root), handsNothing, namesNothing)
+        assertEquals(listOf("ui/build.gradle"), applied.kept)
+        assertEquals(Protection.BUILD_FILE, applied.notIgnored.single().protection)
+    }
+
+    @Test
+    fun `a Node project handed to tests or run by a Node tool a test class names keeps every file`(@TempDir root: File) {
+        file(root, "ui/package.json")
+        val paths = listOf("ui/src/App.vue", "ui/package.json")
+        val handed = PathIgnore.apply(paths, node(root), { listOf(File(root, "ui/dist")) }, namesNothing)
+        assertEquals(setOf(Protection.HANDED_TO_TESTS), handed.notIgnored.map { it.protection }.toSet())
+        assertEquals(paths, handed.kept)
+        assertEquals(paths, PathIgnore.apply(paths, node(root), { error("unreadable") }, namesNothing).kept)
+        assertEquals(paths, PathIgnore.apply(paths, node(root), { null }, namesNothing).kept)
+        assertEquals(emptyList(), PathIgnore.apply(paths, node(root), { listOf(root, File(root, "lib")) }, namesNothing).kept)
+        listOf("npm", "npx", "yarn", "pnpm").forEach { tool ->
+            val named = PathIgnore.apply(paths, node(root), handsNothing) { candidates -> candidates.filter { it == tool }.toSet() }
+            assertEquals(setOf(Protection.NAMED_IN_CLASSES), named.notIgnored.map { it.protection }.toSet(), tool)
+            assertEquals(paths, named.kept, tool)
+        }
+        assertEquals(paths, PathIgnore.apply(paths, node(root), handsNothing) { error("unsearchable") }.kept)
+        assertEquals(paths, PathIgnore.apply(paths, node(root), handsNothing) { null }.kept)
+        val byName = PathIgnore.apply(paths, node(root), handsNothing) { candidates -> candidates.filter { it == "ui/package.json" }.toSet() }
+        assertEquals(listOf("ui/package.json"), byName.kept)
+        assertEquals(Protection.NAMED_IN_CLASSES, byName.notIgnored.single().protection)
+    }
+
+    @Test
+    fun `a class naming node keeps a Node project's files only when the build is strict about Node`(@TempDir root: File) {
+        file(root, "ui/package.json")
+        val paths = listOf("ui/check.js", "ui/x.ts")
+        val namesNode: (Collection<String>) -> Set<String> = { candidates -> candidates.filter { it == "node" }.toSet() }
+        assertEquals(paths, PathIgnore.apply(paths, node(root), handsNothing, namesNode).ignored.map { it.path })
+        val strict = PathIgnore.Declaration(
+            emptyList(), root, emptyList(), emptyList(), emptySet(), PathIgnore.DEFAULTS,
+            moduleDirs = listOf(""), includedBuildDirs = emptyList(), nodeStrict = true,
+        )
+        val kept = PathIgnore.apply(paths, strict, handsNothing, namesNode)
+        assertEquals(paths, kept.kept)
+        assertEquals(setOf(Protection.NAMED_IN_CLASSES), kept.notIgnored.map { it.protection }.toSet())
+        assertTrue(strict.withOutsideRoot(emptySet()).nodeStrict)
+        assertEquals(paths, PathIgnore.apply(paths, strict, handsNothing, namesNothing).ignored.map { it.path })
+    }
+
+    @Test
+    fun `defaults off or an included build of unknown name turn the Node project off`(@TempDir root: File) {
+        file(root, "ui/package.json")
+        val off = PathIgnore.Declaration(emptyList(), root, emptyList(), emptyList(), emptySet(), includedBuildDirs = null)
+        assertFalse(off.matches("ui/x.ts"))
+        assertEquals(listOf("ui/x.ts"), PathIgnore.apply(listOf("ui/x.ts"), off, handsNothing, namesNothing).kept)
+        // An includeBuild by a computed name may name the directory: no Node project then.
+        val unknown = PathIgnore.Declaration(emptyList(), root, emptyList(), emptyList(), emptySet(), PathIgnore.DEFAULTS, includedBuildDirs = null)
+        assertNull(PathIgnore.nodeProjectRoot("ui/x.ts", unknown))
+    }
+
+    @Test
+    fun `on Maven a Node project's files go, its src stays`(@TempDir root: File) {
+        file(root, "ui/package.json")
+        val applied = PathIgnore.apply(listOf("ui/package.json", "ui/src/App.vue"), node(root, maven = true), handsNothing, namesNothing)
+        assertEquals(listOf("ui/package.json"), applied.ignored.map { it.path })
+        assertEquals(Protection.SOURCE_SET, applied.notIgnored.single().protection)
+    }
+
+    @Test
+    fun `docs-site sources and API dumps are defaults, docs-site sources narrow under src as documentation`(@TempDir root: File) {
+        val left = listOf(
+            "website/docs/x.mdx", "mkdocs.yml", "framework-docs/antora-playbook.yml",
+            "kotest-property/api/kotest-property.api", "engine/api/jvm/engine.api", "engine/api/engine.klib.api",
+            "module/src/docs/x.mdx",
+        )
+        val kept = listOf("core/src/test/resources/api/sample.api", "other/src/docs/x.mdx", "api.txt", "mkdocs.yaml")
+        val declaration = node(root, moduleDirs = listOf("", "module", "core", "other"), sourceSetNames = mapOf("module" to setOf("main", "test")))
+        val applied = PathIgnore.apply(left + kept, declaration, handsNothing, namesNothing)
+        assertEquals(left.sorted(), applied.ignored.map { it.path })
+        assertEquals(kept, applied.kept)
+        assertEquals(setOf(Protection.SOURCE_SET), applied.notIgnored.map { it.protection }.toSet())
+        assertTrue(PathIgnore.DEFAULTS.all { PathIgnore.problem(it) == null })
+    }
+
+    @Test
+    fun `the gate puts back a Node project's files and the new globs as any default`(@TempDir root: File) {
+        file(root, "ui/package.json")
+        val paths = listOf("ui/x.ts", "site/x.mdx", "a/api/a.api")
+        val applied = PathIgnore.apply(paths, node(root), handsNothing, namesNothing)
+        assertEquals(paths.sorted(), applied.ignored.map { it.path })
+        val inputs = PathIgnore.gated(applied, { true }, { listOf("ui/dist/x.js") })
+        assertEquals(setOf(Protection.TASK_INPUT), inputs.notIgnored.map { it.protection }.toSet())
+        assertEquals(paths.toSet(), inputs.kept.toSet())
+        val unrecorded = PathIgnore.gated(applied, { false }, { emptyList() })
+        assertEquals(setOf(Protection.NO_READ_EVIDENCE), unrecorded.notIgnored.map { it.protection }.toSet())
+        assertEquals(paths.toSet(), unrecorded.kept.toSet())
+    }
+
     @Test
     fun `a default entry is written with its prefix in the change set`() {
         assertEquals("docs/x.md\tdefault:docs/", PathIgnore.encode(PathIgnore.Ignored("docs/x.md", "docs/", default = true)))

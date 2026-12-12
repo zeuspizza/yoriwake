@@ -823,6 +823,7 @@ internal fun pathIgnoreDeclaration(
         moduleDirs = facts.moduleDirs.keys.toList(),
         includedBuildDirs = if (defaults) includedBuildDirs(project) else null,
         sourceSetNames = facts.sourceSetNames,
+        nodeStrict = pathIgnoreNodeStrict(project),
     )
     if (paths.none(probe::matches)) return null
     val outside = against.map { ChangeDetection.outsideRoot(project.providers, project.rootDir, it, buildMemo) }
@@ -874,6 +875,11 @@ internal fun includedBuildDirs(project: Project): List<String>? {
     return found.sorted()
 }
 
+/** The project's `pathIgnoreNodeStrict`, false where the plugin's extension is absent. */
+internal fun pathIgnoreNodeStrict(project: Project): Boolean =
+    project.extensions.findByType(io.github.zeuspizza.yoriwake.gradle.YoriwakeExtension::class.java)
+        ?.pathIgnoreNodeStrict?.getOrElse(false) ?: false
+
 /** The root-relative directories of the builds this one includes, which hold build logic. */
 internal fun buildLogicDirs(project: Project): List<String> =
     runCatching { project.gradle.includedBuilds.map { it.projectDir } }.getOrDefault(emptyList())
@@ -885,7 +891,9 @@ internal fun buildLogicDirs(project: Project): List<String> =
  */
 private fun ignoredContentDigest(project: Project, declaration: PathIgnore.Declaration, paths: List<String>): String {
     val digest = java.security.MessageDigest.getInstance("SHA-256")
-    (declaration.entries + "\u0000" + declaration.defaults + "\u0000").forEach { digest.update(it.toByteArray(Charsets.UTF_8)); digest.update(0) }
+    // The strict switch only when on, so a build without it keeps the key it had.
+    (declaration.entries + "\u0000" + declaration.defaults + "\u0000" + listOfNotNull("node-strict".takeIf { declaration.nodeStrict }))
+        .forEach { digest.update(it.toByteArray(Charsets.UTF_8)); digest.update(0) }
     paths.filter(declaration::matches).sorted().forEach { path ->
         val file = File(project.rootDir, path)
         val content = if (file.isFile) {

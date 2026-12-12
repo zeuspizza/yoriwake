@@ -408,6 +408,7 @@ internal class Selection(
             moduleDirs = moduleDirs,
             sourceFiles = resourceFiles(paths),
             includedBuildDirs = if (ignore.defaults) emptyList() else null,
+            nodeStrict = ignore.nodeStrict,
         )
     }
 

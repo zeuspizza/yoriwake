@@ -12,15 +12,22 @@ import java.io.File
  * taken out, whatever an entry matches, and each match is reported either way, so a wrong
  * declaration can be found.
  *
- * A build also gets [DEFAULTS], unless it turns them off: documentation and CI
- * configuration, which no build reads as a rule, and the directory of another build this one
- * neither includes nor builds ([NESTED_BUILD]). A default entry is held to more than a user's,
- * since nobody vouched for it: see [gated].
+ * A build also gets [DEFAULTS], unless it turns them off: documentation, docs-site sources, API
+ * dumps and CI configuration, which no test build reads as a rule, the directory of another build
+ * this one neither includes nor builds ([NESTED_BUILD]), and a Node project kept beside the build
+ * ([NODE_PROJECT]). A default entry is held to more than a user's, since nobody vouched for it:
+ * see [gated].
  */
 internal object PathIgnore {
 
-    /** Matched after the build's own entries. `docs/` is the top-level directory only. */
-    val DEFAULTS = listOf(".github/", "docs/", "**/README*", "**/*.md", "**/*.adoc", "**/RELEASE-NOTES*", "**/RELEASE_NOTES*")
+    /**
+     * Matched after the build's own entries. `docs/` is the top-level directory only. An `.api` file
+     * under an `api` directory is a binary-compatibility dump, which a check task reads, not a test.
+     */
+    val DEFAULTS = listOf(
+        ".github/", "docs/", "**/README*", "**/*.md", "**/*.adoc", "**/RELEASE-NOTES*", "**/RELEASE_NOTES*",
+        "**/*.mdx", "**/mkdocs.yml", "**/antora-playbook.yml", "**/api/**/*.api",
+    )
 
     /**
      * The default entry for a path inside another build: a directory below the root with its own
@@ -30,11 +37,25 @@ internal object PathIgnore {
     const val NESTED_BUILD = "nested-build"
 
     /**
+     * The default entry for a path inside a Node project kept beside the build: a directory below
+     * the root with its own `package.json` that is no project or module of this build
+     * ([nodeProjectRoot]). Matched by directory after [NESTED_BUILD], on when [DEFAULTS] are.
+     */
+    const val NODE_PROJECT = "node-project"
+
+    /**
+     * What a test that starts a Node tool names: the tool's process reads files the map does not
+     * see. `node` itself is searched only under [Declaration.nodeStrict], being part of too many
+     * names (`nodes`, `nodeId`).
+     */
+    private val NODE_LAUNCHERS = listOf("npm", "npx", "yarn", "pnpm")
+
+    /**
      * The default entries for documentation, which a module's `src` directory keeps only where
      * the directory below it is a source set of that module or the module's source sets are not
      * all known ([Declaration.sourceSetNames]).
      */
-    private val DOCUMENTATION = setOf("**/*.md", "**/*.adoc")
+    private val DOCUMENTATION = setOf("**/*.md", "**/*.adoc", "**/*.mdx", "**/mkdocs.yml", "**/antora-playbook.yml")
 
     /** How a default entry is spelled where an entry is written as text: the console and the change set. */
     private const val DEFAULT_PREFIX = "default:"
@@ -58,14 +79,16 @@ internal object PathIgnore {
 
         /**
          * A compiled class of the task holds the path or its file name; for a path inside another
-         * build, the nested build's directory, its name, or a directory above it below the root.
+         * build, the nested build's directory, its name, or a directory above it below the root; for
+         * a path inside a Node project, the name of a Node tool that may run there.
          */
         NAMED_IN_CLASSES("named-in-classes"),
 
         /**
-         * Inside another build whose directory the test task hands its test JVM (a JVM argument, a
-         * system property, an environment value, its working directory), or the task's handed
-         * paths could not be read: a test may run that build in a process of its own.
+         * Inside another build or a Node project whose directory the test task hands its test JVM (a
+         * JVM argument, a system property, an environment value, its working directory), or the
+         * task's handed paths could not be read: a test may run that build or project in a process
+         * of its own.
          */
         HANDED_TO_TESTS("handed-to-tests"),
 
@@ -145,15 +168,18 @@ internal object PathIgnore {
          * directory protected from a documentation default.
          */
         val sourceSetNames: Map<String, Set<String>> = emptyMap(),
+        /** Whether a compiled class naming `node` keeps every [NODE_PROJECT] path too. */
+        val nodeStrict: Boolean = false,
     ) : java.io.Serializable {
         /** Whether [path] matches an entry or a default. */
         fun matches(path: String): Boolean =
-            (entries + defaults).any { PathIgnore.matches(it, path) } || nestedBuildRoot(path, this) != null
+            (entries + defaults).any { PathIgnore.matches(it, path) } || nestedBuildRoot(path, this) != null ||
+                nodeProjectRoot(path, this) != null
 
         /** This declaration with [outside] as [outsideRoot]. */
         fun withOutsideRoot(outside: Set<String>) = Declaration(
             entries, rootDir, sourceDirs, buildLogicDirs, outside, defaults, maven, moduleDirs, sourceFiles,
-            includedBuildDirs, sourceSetNames,
+            includedBuildDirs, sourceSetNames, nodeStrict,
         )
     }
 
@@ -215,7 +241,8 @@ internal object PathIgnore {
      * Takes every path an entry matches out of [paths], unless it is protected. [namedInClasses]
      * answers which candidates a compiled class of the task names; null or a throw keeps them all.
      * [handed] answers the paths the test task hands its test JVM, which keep another build's
-     * directory they lie in or above; null or a throw keeps every path inside another build.
+     * directory they lie in or above; null or a throw keeps every path inside another build or a
+     * Node project.
      */
     fun apply(
         paths: List<String>,
@@ -229,9 +256,11 @@ internal object PathIgnore {
             return Applied.none(paths)
         }
         val nestedRoots = mutableMapOf<String, String>()
+        val nodeRoots = mutableMapOf<String, String>()
         val matched = paths.distinct().mapNotNull { path ->
             declaration.entries.firstOrNull { matches(it, path) }?.let { path to (it to false) }
                 ?: nestedBuildRoot(path, declaration)?.let { root -> nestedRoots[path] = root; path to (NESTED_BUILD to true) }
+                ?: nodeProjectRoot(path, declaration)?.let { root -> nodeRoots[path] = root; path to (NODE_PROJECT to true) }
                 ?: declaration.defaults.firstOrNull { matches(it, path) }?.let { path to (it to true) }
         }.toMap()
         if (matched.isEmpty()) return Applied.none(paths)
@@ -240,6 +269,7 @@ internal object PathIgnore {
             val why = if (path in nestedRoots) null else protection(path, declaration, entry.second, entry.first)
             why?.let { protectedBy[path] = it }
         }
+        val handedPaths by lazy { runCatching { handed() }.getOrNull() }
         if (nestedRoots.isNotEmpty()) {
             // A test that runs the other build (TestKit, an invoker) does it in a process whose reads
             // the map does not hold; it finds the build by naming its directory.
@@ -251,12 +281,28 @@ internal object PathIgnore {
             val candidates = ancestors.values.flatten().toSet()
             val namedNames = runCatching { namedInClasses(candidates) }.getOrNull() ?: candidates
             val named = roots.filter { root -> ancestors.getValue(root).any { it in namedNames } }.toSet()
-            val handedPaths = runCatching { handed() }.getOrNull()
-            val handedRoots = if (handedPaths == null) roots else roots.filter { handsOver(handedPaths, declaration.rootDir, it) }.toSet()
+            val handedFiles = handedPaths
+            val handedRoots = if (handedFiles == null) roots else roots.filter { handsOver(handedFiles, declaration.rootDir, it) }.toSet()
             nestedRoots.forEach { (path, root) ->
                 when (root) {
                     in named -> protectedBy[path] = Protection.NAMED_IN_CLASSES
                     in handedRoots -> protectedBy[path] = Protection.HANDED_TO_TESTS
+                }
+            }
+        }
+        val nodePaths = nodeRoots.filterKeys { it !in protectedBy }
+        if (nodePaths.isNotEmpty()) {
+            // A test that starts a Node tool, or is handed the project's directory, may have a
+            // process of its own read the project's files, and the map does not hold those reads.
+            // The directory's name is not searched: `ui` or `e2e` is inside almost every class.
+            val launchers = if (declaration.nodeStrict) NODE_LAUNCHERS + "node" else NODE_LAUNCHERS
+            val launcherNamed = runCatching { namedInClasses(launchers) }.getOrNull()?.isNotEmpty() ?: true
+            val handedFiles = handedPaths
+            val handedRoots = nodePaths.values.filterTo(mutableSetOf()) { handedFiles == null || handsOver(handedFiles, declaration.rootDir, it) }
+            nodePaths.forEach { (path, root) ->
+                when {
+                    launcherNamed -> protectedBy[path] = Protection.NAMED_IN_CLASSES
+                    root in handedRoots -> protectedBy[path] = Protection.HANDED_TO_TESTS
                 }
             }
         }
@@ -367,7 +413,8 @@ internal object PathIgnore {
     }
 
     /**
-     * Whether any of [handed] lies at or below [nestedRoot], or above it strictly below [rootDir],
+     * Whether any of [handed] lies at or below [nestedRoot] (another build's or a Node project's
+     * directory), or above it strictly below [rootDir],
      * as [io.github.zeuspizza.yoriwake.gradle.facts.modulesHolding] reads a handed path.
      */
     private fun handsOver(handed: Collection<File>, rootDir: File, nestedRoot: String): Boolean {
@@ -404,6 +451,32 @@ internal object PathIgnore {
             if (declaration.moduleDirs.any { it.isNotEmpty() && related(it) }) return null
             if ((included + declaration.buildLogicDirs + declaration.sourceDirs).any(::related)) return null
             return dir
+        }
+        return null
+    }
+
+    /**
+     * The Node project directory [path] lies in, or null when it lies in none or the project may be
+     * part of this build: the shallowest directory below the root above [path] that holds a
+     * `package.json`, when it lies under no `src` and no `buildSrc`, and no project or module
+     * directory but the root's, no included build, build-logic or reported source directory lies
+     * at, above or below it. Null for every path when [Declaration.defaults] are off or
+     * [Declaration.includedBuildDirs] is null, since an included build may then lie in the directory.
+     */
+    fun nodeProjectRoot(path: String, declaration: Declaration): String? {
+        val included = declaration.includedBuildDirs ?: return null
+        if (declaration.defaults.isEmpty()) return null
+        if (path in declaration.outsideRoot || path.startsWith("\"")) return null
+        val directories = path.split('/').dropLast(1)
+        for (depth in directories.indices) {
+            val segments = directories.subList(0, depth + 1)
+            val dir = segments.joinToString("/")
+            if (!File(File(declaration.rootDir, dir), "package.json").isFile) continue
+            if (segments.any { it == "src" || it == "buildSrc" }) return null
+            fun related(other: String) = other == dir || other.startsWith("$dir/") || dir.startsWith("$other/")
+            val projects = declaration.moduleDirs.filter { it.isNotEmpty() }
+            val builds = included + declaration.buildLogicDirs + declaration.sourceDirs
+            return dir.takeIf { projects.none(::related) && builds.none(::related) }
         }
         return null
     }
@@ -452,7 +525,11 @@ internal object PathIgnore {
 
     private fun srcProtects(directories: List<String>, declaration: Declaration, entry: String?): Boolean {
         if ("src" !in directories) return false
-        if (declaration.maven || entry !in DOCUMENTATION) return true
+        if (declaration.maven) return true
+        // A Node project lies under no `src` and in no module, so a `src` in it is the project's
+        // own, which a module that reports no source sets (a root with no JVM plugin) would keep.
+        if (entry == NODE_PROJECT) return false
+        if (entry !in DOCUMENTATION) return true
         return directories.indices.filter { directories[it] == "src" }.any { src ->
             val above = directories.subList(0, src).joinToString("/")
             val owner = declaration.moduleDirs.filter { it.isEmpty() || above == it || above.startsWith("$it/") }.maxByOrNull { it.length }
