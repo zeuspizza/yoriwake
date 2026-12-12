@@ -66,7 +66,7 @@ final class MapFiles {
         }
     }
 
-    /** Every test id the map records as failed or aborted, in file order. */
+    /** Every test id the map records as failed, in file order; an aborted test (a skipped assumption) is no failure. */
     static Set<String> failures(File mapDir) throws IOException {
         Set<String> failed = new LinkedHashSet<>();
         File file = new File(mapDir, COVERAGE_FILE);
@@ -80,7 +80,7 @@ final class MapFiles {
             }
             String outcome = fields[0];
             String id = unescape(fields[fields.length - 1]);
-            if ((outcome.equals("FAILED") || outcome.equals("ABORTED")) && id.startsWith("[engine:")) {
+            if (outcome.equals("FAILED") && id.startsWith("[engine:")) {
                 failed.add(id);
             }
         }
