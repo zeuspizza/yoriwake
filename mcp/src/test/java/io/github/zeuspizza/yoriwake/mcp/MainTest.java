@@ -30,6 +30,13 @@ class MainTest {
     }
 
     @Test
+    void theProcessStreamsWriteUtf8WhateverThePlatformEncoding() {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        Main.utf8(bytes).print("Gr\u00fc\u00dfe");
+        assertEquals("Gr\u00fc\u00dfe", bytes.toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
     void noArgumentListsEveryEntryOnStdoutAndSucceeds() {
         assertEquals(0, run(Main.ENTRIES));
         assertTrue(out().contains("version") && out().contains(new VersionEntry().summary()), out());

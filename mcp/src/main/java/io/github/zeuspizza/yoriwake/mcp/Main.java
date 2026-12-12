@@ -2,7 +2,11 @@ package io.github.zeuspizza.yoriwake.mcp;
 
 import io.github.zeuspizza.yoriwake.mcp.doctor.Wizard;
 import io.github.zeuspizza.yoriwake.mcp.replay.ReplayEntry;
+import java.io.FileDescriptor;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
 import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 
@@ -19,7 +23,15 @@ public final class Main {
     }
 
     public static void main(String[] args) {
-        System.exit(run(ENTRIES, args, System.out, System.err));
+        System.exit(run(ENTRIES, args, utf8(new FileOutputStream(FileDescriptor.out)), utf8(new FileOutputStream(FileDescriptor.err))));
+    }
+
+    /**
+     * UTF-8 whatever the platform's encoding: an MCP client reads the server's stdout as UTF-8, and
+     * the plugins read a forked entry's output as UTF-8.
+     */
+    static PrintStream utf8(OutputStream stream) {
+        return new PrintStream(stream, true, StandardCharsets.UTF_8);
     }
 
     /**

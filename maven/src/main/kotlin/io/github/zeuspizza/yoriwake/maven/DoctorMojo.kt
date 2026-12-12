@@ -140,12 +140,15 @@ class DoctorMojo : AbstractMojo() {
         val dir = ReplayMojo.output(root, asked)
         val catalog = runCatching { ReplayMojo.catalogLines(session) }.getOrNull()
         var stopped: String? = null
+        var refused = false
         val started = System.currentTimeMillis()
         if (!replay && asked.commits != null) log.info("[yoriwake] -D${ReplayMojo.COMMITS} is for -D${SettingNames.REPLAY}; no replay was started")
         if (replay) {
             val refusal = (if (asked.all) null else DoctorReplay.refuseCommits(asked.commits, Doctor.Host.MAVEN)) ?: asked.refusal()
             if (refusal != null) {
                 log.info("[yoriwake] $refusal")
+                stopped = refusal
+                refused = true
             } else {
                 val launch = ReplayMojo.Asked(
                     commits = asked.commits ?: if (asked.all) null else DoctorReplay.DEFAULT_COMMITS.toString(), all = asked.all,
@@ -157,7 +160,7 @@ class DoctorMojo : AbstractMojo() {
                     ?: exit.getOrNull()?.takeIf { it != 0 }?.let { "it stopped with exit $it, for the reason printed above" }
             }
         }
-        val section = stopped?.let { DoctorReplay.unfinished(dir, started, it, Doctor.Host.MAVEN) } ?: DoctorReplay.read(
+        val section = stopped?.let { DoctorReplay.unfinished(dir, started, it, Doctor.Host.MAVEN, refused) } ?: DoctorReplay.read(
             dir, McpJar.bundledVersion(),
             inHistory = { git.run(listOf("merge-base", "--is-ancestor", it, "HEAD")) != null },
             catalog = catalog?.let(DoctorReplay::catalog),

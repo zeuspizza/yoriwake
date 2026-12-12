@@ -126,7 +126,10 @@ public final class QueryAnswer {
         String className = classOf(id);
         if (className != null) {
             String method = methodOf(id);
-            String sourced = method == null ? className : className + "." + method;
+            String sourced = vintageSourced(id);
+            if (sourced == null) {
+                sourced = method == null ? className : className + "." + method;
+            }
             pinned |= alwaysRun.matches(sourced);
             pinned |= alwaysRun.matches(sourced.replace('$', '.'));
         }
@@ -162,6 +165,30 @@ public final class QueryAnswer {
                 found = segment[1];
             } else if ("nested-class".equals(kind) && found != null) {
                 found = found + "$" + segment[1];
+            }
+        }
+        return found;
+    }
+
+    /**
+     * {@code Class.name} for a vintage test, {@code [test:name(Class)]}, as its engine's method source
+     * names it: the class in the parentheses, not the runner's, which under a suite is the suite's.
+     */
+    private static String vintageSourced(String id) {
+        if (!id.startsWith("[engine:junit-vintage]")) {
+            return null;
+        }
+        String found = null;
+        for (String[] segment : FilterRule.segments(id)) {
+            int open = segment[1].lastIndexOf('(');
+            if ("test".equals(segment[0]) && open > 0 && segment[1].endsWith(")")) {
+                String method = segment[1].substring(0, open);
+                // A Parameterized test's name carries its parameters, [0]; its method source does not.
+                int bracket = method.indexOf('[');
+                if (bracket > 0 && method.endsWith("]")) {
+                    method = method.substring(0, bracket);
+                }
+                found = segment[1].substring(open + 1, segment[1].length() - 1) + "." + method;
             }
         }
         return found;
