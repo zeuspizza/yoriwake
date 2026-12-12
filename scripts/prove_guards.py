@@ -1310,9 +1310,8 @@ MUTATIONS = [
      "            .getOrDefault(PackageScan.DefaultPackage)",
      "            .getOrDefault(PackageScan.DeclaresNothing)",
      unit_suite, "a source file that cannot be read still collapses"),
-    # The other half of the empty-pathspec defect. `replay_commits` refuses an empty `sources`; this
-    # is the same question asked of the mutation grammar, which used to answer it with an empty list
-    # and no sentence anywhere.
+    # The empty-pathspec defect, asked of the mutation grammar, which used to answer an empty
+    # `sources` with an empty list and no sentence anywhere.
     # The staging name, back to per-process. Several records live in one test JVM -- the Platform
     # makes a discovery request each -- and a shared staging path means one publishes a blend while
     # the other finds its own file already moved.

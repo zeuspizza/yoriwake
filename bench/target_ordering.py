@@ -58,12 +58,11 @@ def mutation_targets(checkout, project, shapes=DEFAULT_SHAPES):
     """
     if shapes not in SHAPE_SETS:
         raise ValueError(f"unknown shape set {shapes!r}; expected one of {SHAPE_SETS}")
-    # REFUSED, not silently empty, and for the same reason `replay_commits` refuses one layer up: a
-    # project that has not said which paths are its own has asked nothing, and a harness that
-    # answers a question nobody asked reports 0 missed of 0 as though it were evidence. Six project
-    # files carried an empty list and none of them said so anywhere. A print-and-return-empty rather
-    # than a raise, because the only caller consumes this directly as a list -- the same shape, and
-    # the same precedent, as the refusal in `replay_commits`.
+    # REFUSED, not silently empty: a project that has not said which paths are its own has asked
+    # nothing, and a harness that answers a question nobody asked reports 0 missed of 0 as though it
+    # were evidence. Six project files carried an empty list and none of them said so anywhere. A
+    # print-and-return-empty rather than a raise, because the only caller consumes this directly as
+    # a list.
     if not project.get("sources"):
         print(f"    {project.get('name', '?')}: `sources` is empty, so this project names no "
               f"mutation targets and is not swept. Set it to the module's source roots, or record "

@@ -3709,43 +3709,6 @@ def mutation_skips(project, targets):
     return skips, stale
 
 
-def replay_commits(checkout, project, count):
-    """Real commits to replay, oldest first, newest last.
-
-    Only commits that touch the project's own source roots: a commit that changes documentation or
-    another module cannot break this module's tests, so replaying it asks the recall question of
-    nothing -- the same waste as a mutation that breaks nothing, and the reason ten of detekt's
-    eighteen mutations measured air.
-
-    Merge commits are skipped. `git diff` against a merge's first parent reports the whole side
-    branch, which is a change set no developer ever produced and no map was ever meant to cover.
-    """
-    sources = project.get("sources", [])
-    if not sources:
-        # AN EMPTY PATHSPEC MATCHES EVERYTHING, which is the opposite of what this key is for.
-        # `git log -- ` with nothing after it filters nothing, so every commit in the project's
-        # history qualified as one that touched its sources -- documentation-only and other-module
-        # commits included, which ask the recall question of nothing. Six project files carry
-        # `sources = []` and none of them said so anywhere, so six projects were replaying
-        # arbitrary commits while the docstring above promised the opposite.
-        #
-        # REFUSED, not warned about. Printing it and then replaying everything anyway is the shape
-        # this repository keeps finding: a message nobody reads beside a number that is wrong. A
-        # project that has not said which paths are its own has asked nothing, and answering a
-        # question nobody asked is worse than answering none.
-        print(f"    {project['name']}: `sources` is empty, so this project asks nothing and is "
-              f"not replayed. An empty pathspec matches every commit, which is the opposite of "
-              f"what that key is for. Set it to the module's source roots.")
-        return []
-    revisions = subprocess.run(
-        ["git", "-C", checkout, "log", "--no-merges", "--format=%H",
-         f"-n{count * 6}", project["commit"], "--"] + sources,
-        capture_output=True, text=True, check=False,
-    ).stdout.split()
-    # Oldest first, so the map moves forward through history the way it would in real use.
-    return list(reversed(revisions[:count]))
-
-
 DEFAULT_BASELINE_REPEATS = 2
 
 

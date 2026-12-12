@@ -3458,7 +3458,7 @@ def case_machine_conditions_are_absent_rather_than_zero():
 def case_a_project_that_names_no_sources_is_refused_rather_than_yielding_nothing():
     """An empty `sources` asks nothing, and a harness that answers it reports 0 missed of 0.
 
-    `replay_commits` already refuses this one layer up. `mutation_targets` returned an empty list
+    `mutation_targets` returned an empty list
     and printed nothing, so three project files swept with no targets at all and the summary read
     like a project with nothing to find.
     """
