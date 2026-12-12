@@ -180,7 +180,7 @@ internal abstract class DoctorTask : DefaultTask() {
                 task.parallelProperties.set(project.provider {
                     test.systemProperties.mapNotNull { (key, value) -> value?.let { key to it.toString() } }.toMap()
                 })
-                task.parallelJvmArgs.set(project.provider { test.allJvmArgs })
+                task.parallelJvmArgs.set(project.provider { io.github.zeuspizza.yoriwake.gradle.wiring.JacocoSwap.jvmArgsWithoutAgent(test) })
                 task.testngParallel.set(project.provider { (test.options as? org.gradle.api.tasks.testing.testng.TestNGOptions)?.parallel })
                 task.testngThreadCount.set(project.provider { (test.options as? org.gradle.api.tasks.testing.testng.TestNGOptions)?.threadCount })
                 task.recordSequentially.set(recordSequentially)
