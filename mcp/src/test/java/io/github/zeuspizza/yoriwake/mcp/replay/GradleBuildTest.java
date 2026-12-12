@@ -68,6 +68,40 @@ class GradleBuildTest {
     }
 
     @Test
+    void aBuildStoppedWhilePrintingEndsInItsTimedOutResult(@TempDir File dir) throws Exception {
+        // Killing a build closes its output, so a read under way can fail rather than end.
+        wrapper(dir, "while :; do echo working; done");
+        GradleBuild build = new GradleBuild(dir, new File(dir, "cache"), List.of(), null, null, new PrintStream(OutputStream.nullOutputStream()));
+        build.deadline(300);
+
+        // A race, so several tries.
+        for (int i = 0; i < 10; i++) {
+            Build.Result result = build.run(List.of("test"));
+            assertTrue(result.timedOut());
+            assertTrue(result.failed());
+        }
+    }
+
+    @Test
+    void aBuildTheReplayStopsWhilePrintingSaysSo(@TempDir File dir) throws Exception {
+        wrapper(dir, "while :; do echo working; done");
+        GradleBuild build = new GradleBuild(dir, new File(dir, "cache"), List.of(), null, null, new PrintStream(OutputStream.nullOutputStream()));
+        Thread stopper = new Thread(() -> {
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException ignored) {
+                return;
+            }
+            build.stop();
+        });
+        stopper.start();
+
+        IOException stopped = assertThrows(IOException.class, () -> build.run(List.of("test")));
+        stopper.join();
+        assertEquals("the replay stopped", stopped.getMessage());
+    }
+
+    @Test
     void aBuildWithinItsDeadlineRunsToItsEnd(@TempDir File dir) throws Exception {
         wrapper(dir, "echo done");
         GradleBuild build = new GradleBuild(dir, new File(dir, "cache"), List.of(), null, null, new PrintStream(OutputStream.nullOutputStream()));

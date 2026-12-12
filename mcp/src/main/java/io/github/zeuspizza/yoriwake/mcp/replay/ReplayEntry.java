@@ -73,6 +73,8 @@ public final class ReplayEntry implements Entry {
                     + " [--maven <mvn> --maven-settings <file> [--maven-version <version>] [--maven-arg <arg>]...]");
             return 2;
         }
+        // Exiting runs the shutdown hook a signal would, which writes the step in progress as unresolved.
+        StopRequest.listen(System.in, () -> System.exit(130));
         try {
             return new Runner(options, out).run();
         } catch (Runner.Stop e) {

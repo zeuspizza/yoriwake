@@ -407,10 +407,18 @@ final class MavenBuild implements Build {
             Deque<String> tail = new ArrayDeque<>();
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
                 process.getOutputStream().close();
-                for (String line = reader.readLine(); line != null; line = reader.readLine()) {
-                    tail.addLast(line);
-                    if (tail.size() > TAIL) {
-                        tail.removeFirst();
+                try {
+                    for (String line = reader.readLine(); line != null; line = reader.readLine()) {
+                        tail.addLast(line);
+                        if (tail.size() > TAIL) {
+                            tail.removeFirst();
+                        }
+                    }
+                } catch (IOException e) {
+                    // Killing a process closes its output, which a read under way can see as an error
+                    // rather than its end; the lines read until then are what it printed.
+                    if (!timedOut.get() && !stopped) {
+                        throw e;
                     }
                 }
                 int exit = process.waitFor();
