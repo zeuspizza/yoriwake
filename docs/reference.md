@@ -560,6 +560,10 @@ Property and variable values are never stored, printed or logged: each is kept a
 salted with 32 random bytes the map's first recording created (`fingerprint-salt`). Before a value
 is digested, the root project's directory, the Gradle user home and the user's home directory are
 replaced by placeholders, so a checkout in another directory or on another runner is no change.
+So is the build JVM's OS version (`os.version`), as a User-Agent string or a banner can carry it:
+the OS is compared by name and architecture, not by version, so a runner with another kernel is no
+change either. An OS version of only two numbers, such as Windows' `10.0`, stays compared, as it
+could as well be a version of the build's own.
 
 What it does not compare:
 

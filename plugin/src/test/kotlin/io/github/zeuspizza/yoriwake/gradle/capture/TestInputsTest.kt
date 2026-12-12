@@ -95,4 +95,13 @@ class TestInputsTest {
         recordedUnder(view(root = "/work/checkout"), rules("/work/checkout"))
         assertEquals(Verdict.Matches, TestInputs.check(mapDir, view(root = "/tmp/other"), rules("/tmp/other")))
     }
+
+    @Test
+    fun `system properties carrying the build JVM's OS version match on another kernel`() {
+        fun onKernel(osVersion: String) =
+            EnvironmentFingerprint.Rules(emptyList(), emptyList(), "/work/checkout", "/home/ci/.gradle", "/home/ci", osVersion)
+        recordedUnder(view("system-properties" to "agent=Tool (Linux 7.0.0-1018-aws)"), onKernel("7.0.0-1018-aws"))
+        val now = view("system-properties" to "agent=Tool (Linux 7.0.0-1020-azure)")
+        assertEquals(Verdict.Matches, TestInputs.check(mapDir, now, onKernel("7.0.0-1020-azure")))
+    }
 }

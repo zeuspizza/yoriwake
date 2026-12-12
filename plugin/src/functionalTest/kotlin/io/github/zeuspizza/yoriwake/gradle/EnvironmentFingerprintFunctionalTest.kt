@@ -31,6 +31,7 @@ class EnvironmentFingerprintFunctionalTest : FunctionalTestSupport() {
             systemProperty("fixtures", layout.projectDirectory.dir("src/test/resources").asFile.absolutePath)
             providers.gradleProperty("jvm").orNull?.let { executable = it }
             providers.gradleProperty("build").orNull?.let { systemProperty("build.number", it) }
+            providers.gradleProperty("agent").orNull?.let { systemProperty("agent", "${'$'}it (${'$'}{System.getProperty("os.version")})") }
             providers.gradleProperty("args").orNull?.let { jvmArgs("@" + it) }
             providers.gradleProperty("options").orNull?.let { jvmArgs("-XX:VMOptionsFile=" + it) }
         }
@@ -319,6 +320,22 @@ class EnvironmentFingerprintFunctionalTest : FunctionalTestSupport() {
 
         assertEquals(narrowed, ranTests(dir), output)
         assertEquals("build.number", decisionNotes(dir)["fingerprint-ignored"], output)
+    }
+
+    @Test
+    fun `a property carrying the build's OS version narrows on another kernel, and still differs by the rest`(@TempDir dir: File) {
+        // A -D on the command line sets the daemon's own property for that build, as another runner's kernel would.
+        recorded(dir, "-Pagent=Tool", "-Dos.version=7.0.0-1018-aws")
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pagent=Tool", "-Dos.version=7.0.0-1020-azure").build().output
+
+        assertEquals(narrowed, ranTests(dir), output)
+        assertEquals(null, decisionNotes(dir)["refusal-kind"], output)
+
+        changeBetaAgain(dir)
+        val changed = runner(dir, "test", "-Pyoriwake.select", "-Pagent=Tool/2", "-Dos.version=7.0.0-1021-aws").build().output
+        assertEquals(both, ranTests(dir), changed)
+        assertContains(refusalLine(changed), "sys:agent")
     }
 
     @Test
