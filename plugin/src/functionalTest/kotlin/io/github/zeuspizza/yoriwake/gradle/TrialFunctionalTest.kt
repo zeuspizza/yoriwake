@@ -279,6 +279,62 @@ class TrialFunctionalTest : FunctionalTestSupport() {
         assertFalse(File(repo, "alpha/build").exists(), "the trial built before refusing")
     }
 
+    /** A convention plugin in a `build-logic` included build, as ktlint keeps its own, and a buildSrc. */
+    private fun nestedBuilds(repo: File, ignore: String): File {
+        mapOf(
+            "settings.gradle.kts" to "pluginManagement { includeBuild(\"build-logic\") }\nrootProject.name = \"trial\"\ninclude(\"alpha\")\n",
+            "alpha/build.gradle.kts" to plainBuild.replace("    java\n", "    java\n    id(\"local.convention\")\n"),
+            "build-logic/settings.gradle.kts" to "rootProject.name = \"build-logic\"\n",
+            "build-logic/build.gradle" to "plugins { id 'groovy-gradle-plugin' }\n",
+            "build-logic/src/main/groovy/local.convention.gradle" to "tasks.withType(Test).configureEach { systemProperty 'convention', 'on' }\n",
+            "buildSrc/build.gradle.kts" to "plugins { java }\n",
+            ".gitignore" to ignore,
+        ).forEach { (path, content) -> File(repo, path).apply { parentFile.mkdirs() }.writeText(content) }
+        commit(repo, "nested builds")
+        return repo
+    }
+
+    @Test
+    fun `a trial of a build with an included build and a buildSrc passes and leaves the tree as it was`(@TempDir dir: File) {
+        val repo = nestedBuilds(project(dir, "alpha" to module(oneClass, oneTest)), "build/\n.gradle/\n")
+
+        val output = runner(repo, *trialArgs(dir)).build().output
+
+        assertContains(output, ":alpha:test: recorded (1 tests)")
+        assertTrue(output.trimEnd().lines().any { it.endsWith("TRIAL: PASS") }, output)
+        assertEquals("", status(repo), "the trial left the working tree changed")
+    }
+
+    @Test
+    fun `a file a buildSrc writes into the tree before the root build configures still fails the trial`(@TempDir dir: File) {
+        val repo = nestedBuilds(project(dir, "alpha" to module(oneClass, oneTest)), "build/\n.gradle/\n")
+        File(repo, "buildSrc/build.gradle.kts").writeText(
+            """
+            plugins { java }
+            val stray = layout.projectDirectory.file("../stray.txt").asFile
+            tasks.named("jar") { doLast { stray.writeText("x") } }
+            """.trimIndent()
+        )
+        commit(repo, "buildSrc writes into the tree")
+
+        val output = runner(repo, *trialArgs(dir)).buildAndFail().output
+
+        assertContains(output, "the trial changed the working tree: stray.txt")
+    }
+
+    @Test
+    fun `a trial refuses when an included build would leave files git sees, naming them`(@TempDir dir: File) {
+        // buildSrc stays ignored, so only build-logic can refuse, whichever nested build Gradle configures first.
+        val ignore = "/build/\n/.gradle/\n/alpha/build/\n/buildSrc/build/\n/buildSrc/.gradle/\n"
+        val repo = nestedBuilds(project(dir, "alpha" to module(oneClass, oneTest)), ignore)
+
+        val output = runner(repo, *trialArgs(dir)).buildAndFail().output
+
+        assertContains(output, "neither ignored by git nor outside the work tree")
+        assertContains(output, "build-logic/.gradle")
+        assertFalse("--project-cache-dir <a directory outside" in output, output)
+    }
+
     @Test
     fun `under Isolated Projects the trial fails with the reason instead of a missing task`(@TempDir dir: File) {
         val repo = project(dir, "alpha" to module(oneClass, oneTest), "beta" to module(secondClass, secondTest))

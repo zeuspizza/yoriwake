@@ -1891,7 +1891,9 @@ share, a time or a saving.
 Your working tree stays as it was. Before anything is built the trial refuses, with the reason,
 outside a git work tree, without `--project-cache-dir` outside the tree (Gradle would otherwise keep
 its project cache, and the map, in `.gradle/`), or when a project's build directory is neither
-ignored by git nor outside the tree. At the end it fails when `git status` or the content of a path
+ignored by git nor outside the tree. An included build or `buildSrc` keeps its own project cache in
+its `.gradle/` whatever `--project-cache-dir` says, so the trial refuses when that directory or one of
+its build directories is neither ignored nor outside the tree. At the end it fails when `git status` or the content of a path
 that was already modified differs, naming the paths: a test that writes into the source tree shows up
 here. `--continue` lets the verdict print after a module fails to compile; without it Gradle stops
 first.
