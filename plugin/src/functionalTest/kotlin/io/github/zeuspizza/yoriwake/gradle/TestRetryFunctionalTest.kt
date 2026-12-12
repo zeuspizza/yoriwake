@@ -365,6 +365,30 @@ class TestRetryFunctionalTest : FunctionalTestSupport() {
         assertEquals(listOf(flaky, flaky), outcomes(dir, "FlipTest", "flips"))
     }
 
+    @Test
+    fun `a build edit that leaves the retried test task as recorded runs nothing extra`(@TempDir dir: File) {
+        sample(dir)
+        run(dir)
+        File(dir, "build.gradle.kts").appendText("\n// a comment the build ignores\n")
+
+        val output = run(dir, "-Pyoriwake.select").output
+
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+        assertEquals(0, executions(dir, "AlphaTest", "passes"), output)
+    }
+
+    @Test
+    fun `a build edit that adds its own action beside the retry plugin's runs every test`(@TempDir dir: File) {
+        sample(dir)
+        run(dir)
+        File(dir, "build.gradle.kts").appendText("\ntasks.test { doLast { println(\"after the tests\") } }\n")
+
+        val output = run(dir, "-Pyoriwake.select").output
+
+        assertEquals("build-edit-task-actions", decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE], output)
+        assertEquals(1, executions(dir, "AlphaTest", "passes"), output)
+    }
+
     private companion object {
         const val TEST_RETRY = "test-retry"
         const val DEVELOCITY = "develocity"
