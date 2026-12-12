@@ -471,12 +471,15 @@ different things in two categories. A test checks this table against the code, b
 
 ## The replay's files
 
-`yoriwakeReplay` writes to `build/yoriwake-replay/` in the root project, or `--output`. See
+`yoriwakeReplay` writes to `build/yoriwake-replay/` in the root project, or `--output`;
+`mvn yoriwake:replay` to `target/yoriwake-replay/` of the reactor root, or
+`-Dyoriwake.replay.output`. See
 [Replay your own history](reference.md#replay-your-own-history).
 
 `replay.jsonl`: one JSON object per line. The first is `{"key": {...}}`, the conditions a resume
 must match: `rootCommit`, `chainFirst`, `chainLast`, `commits`, `pluginVersion`, `jdk`,
-`gradleWrapper`, `settings` (with `--per-setting`, each setting's `name`, `kind`: `selection`,
+`gradleWrapper` (on Maven, `maven` and `mavenSettings` in its place), `settings` (with
+`--per-setting`, each setting's `name`, `kind`: `selection`,
 `recording` or `listed`, and `reason` when it is not measured; else empty). Every later line is one step, written when it finishes; a later line for the same
 `step` replaces an earlier one:
 

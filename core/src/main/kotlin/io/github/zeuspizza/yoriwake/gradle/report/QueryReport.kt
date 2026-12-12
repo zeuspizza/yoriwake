@@ -246,11 +246,6 @@ internal object QueryReport {
     }
 
     /**
-     * The project file the MCP server reads to name what produced no answer: this project, every
-     * project of the build, and each test task it answers for with its answer's file name, even none.
-     * A project that does not apply the plugin writes none, and so is named unanswered.
-     */
-    /**
      * The answer for a decision, from [common] (task, command, base, inputs): a full run as it is,
      * else the listed tests and what only the run can add, read from the task's [testOutputs] and
      * test runtime [classpath] ([isAgent] names the agent's own jar, whose constants would match).
@@ -307,6 +302,11 @@ internal object QueryReport {
         else "would run ${answer.tests.size} of ${answer.known} known tests" +
             (if (answer.incompleteReasons.isEmpty()) "" else ", and more when the tests run")
 
+    /**
+     * The project file the MCP server reads to name what produced no answer: this project, every
+     * project of the build, and each test task it answers for with its answer's file name, even none.
+     * A project that does not apply the plugin writes none, and so is named unanswered.
+     */
     fun writeProject(outputDir: File, sanitizedProject: String, project: String, projects: List<String>, answers: List<Pair<String, String>>) {
         outputDir.mkdirs()
         val json = "{\n  \"version\": 1,\n  \"project\": ${Json.string(project)},\n" +

@@ -17,8 +17,9 @@ Optimistic mode drops the pair `shares-jvm-changed-class` + `shares-jvm-changed-
 row it reports what the mode leaves out (the safe count minus the optimistic count) and the induced
 failures the optimistic selection would not have run: the default's own misses plus the failures
 only the pair caught. A bar (enough at-risk failures over enough projects, at most 1% missed
-pooled and per median project, a gain of at least 10 points) is printed as information, not as a
-verdict. The other sets are reported as information only.
+pooled and per median project, at most three projects over 5%, a median gain over single-JVM rows
+of at least 10 points) is printed as information, not as a verdict. The other sets are reported as
+information only.
 
 Self-check: with every shared-JVM window on the row's rule lines loosened and rounding off, every
 row's optimistic selection must be its `coverage_only_included` / `coverage_only_digest` (which
@@ -348,7 +349,8 @@ def main(argv=None):
     with open(args.out, "w", encoding="utf-8") as handle:
         json.dump(report, handle, indent=1, sort_keys=True)
     if report["problems"]:
-        print("no decision (a self-check or the sample failed):", *report["problems"], sep="\n  ")
+        print("no decision (a row was selected in optimistic mode, could not be read or failed its "
+              "self-check):", *report["problems"], sep="\n  ")
         return 1
     print(f"plugin {report['plugin_commit']}, runs {report['runs'] or 'not recorded'}; "
           f"rows {len(report['rows'])}, joins {report['joins']}")

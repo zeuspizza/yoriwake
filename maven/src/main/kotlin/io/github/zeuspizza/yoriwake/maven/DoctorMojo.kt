@@ -28,8 +28,9 @@ import java.util.WeakHashMap
 /**
  * `mvn yoriwake:doctor` (`mvn test-compile yoriwake:doctor` to see compiled resources): what yoriwake
  * will make of each Surefire and Failsafe execution of a module and what to change, as Gradle's
- * `yoriwakeDoctor` says it, without running a test. Writes nothing but `doctor.json` beside each
- * execution's map. `-Dyoriwake.execution=<id>` checks one execution id.
+ * `yoriwakeDoctor` says it, without running a test unless `-Dyoriwake.replay` first runs the
+ * replay. Writes `doctor.json` beside each execution's map and the replay section's `doctor.json`
+ * under `.yoriwake`. `-Dyoriwake.execution=<id>` checks one execution id.
  */
 @Mojo(name = "doctor", defaultPhase = LifecyclePhase.NONE, requiresDependencyResolution = ResolutionScope.TEST, threadSafe = true)
 class DoctorMojo : AbstractMojo() {

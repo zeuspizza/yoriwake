@@ -122,12 +122,12 @@ final class BuildQuery {
         return "./gradlew " + String.join(" ", tasks) + " -Pyoriwake.select" + (base == null ? "" : " -Pyoriwake.base=" + base);
     }
 
-    /** Stops the running build, its child processes first; the daemon it talked to finishes on its own. */
     /** Forgets an earlier call's cancel, before the next call starts. */
     void clearCancel() {
         cancelRequested = false;
     }
 
+    /** Stops the running build, its child processes first; the daemon it talked to finishes on its own. */
     void cancel() {
         // Kept, so a build the cancel arrived just before is stopped as it starts.
         cancelRequested = true;

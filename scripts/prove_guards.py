@@ -945,7 +945,8 @@ SUITES = [
     # Pure Python over one fixture repository, with javac for the gate's stand-in.
     ("revert", revert_suite, 10.5),
     ("decoder", decoder_suite, 5),
-    # An estimate until a guard run measures it: two classes, one of them forking a JVM.
+    # Three classes, one of them forking a JVM; guard_costs.json's figure is the one-class suite's
+    # until a guard run measures this one.
     ("maven unit", maven_unit_suite, 6),
     # Two classes, one of them a few dozen `git init`s.
     ("dependency", dependency_suite, 8),

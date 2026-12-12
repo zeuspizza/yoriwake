@@ -168,8 +168,9 @@ jobs:
           :plugin:checkSbom :agent:verifyNoRuntimeDependencies :mcp:verifyNoRuntimeDependencies :maven:checkShadedStrings
           -PreleaseVersion="$VERSION" --console=plain
       # The local repository the published-plugin test resolved the plugin from, the SBOM, the agent
-      # jar as it sits inside the plugin jar, and `tested-by.json`, naming the run whose tests passed on
-      # these bytes, each listed with its SHA-256.
+      # jar as it sits inside the plugin jar, the init script a trial downloads, pinned to this
+      # version, and `tested-by.json`, naming the run whose tests passed on these bytes, each listed
+      # with its SHA-256.
       - name: collect the release files
         env:
           DECISION: ${{ steps.decision.outputs.decision }}

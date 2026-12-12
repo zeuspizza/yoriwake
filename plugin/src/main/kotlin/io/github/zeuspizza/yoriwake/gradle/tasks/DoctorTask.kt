@@ -25,7 +25,8 @@ import java.io.File
 /**
  * `yoriwakeDoctor<Task>`: whether yoriwake can help this test task and how to set it up, without
  * running a test. It compiles what the test task compiles, so its classpath is the run's, and
- * writes nothing but `doctor.json` beside the map: it never decodes, dates or prunes the map.
+ * writes nothing but `doctor.json` beside the map (and, in a trial, the count of test class files):
+ * it never decodes, dates or prunes the map.
  */
 @UntrackedTask(because = "it reads git, the map and the test classpath, which change between runs")
 internal abstract class DoctorTask : DefaultTask() {
