@@ -160,7 +160,9 @@ final class Runner {
             }
         } else {
             removeKept(top, state);
-            base = Files.createTempDirectory("yoriwake-replay-").toFile();
+            // Canonical: each build's project cache directory lies under it, which Gradle locks by its
+            // canonical path but clears by the path given; on Windows a temp path in 8.3 form fails it.
+            base = Files.createTempDirectory("yoriwake-replay-").toFile().getCanonicalFile();
             git(top, "worktree", "add", "--detach", new File(base, "worktree").getAbsolutePath(), chain.get(0));
             Properties saved = new Properties();
             saved.setProperty("dir", base.getAbsolutePath());
