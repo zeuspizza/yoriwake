@@ -5,7 +5,15 @@ name = "fineract"
 url = "https://github.com/apache/fineract.git"
 commit = "020f1e637e5d8e87386c35fa02fd7dc89e26012e"
 module = "fineract-provider"
-flags = []
+# fineract's own 2 GB test heap no longer holds its suite: at 379b2a977e11 (1,298 commits past the
+# pin) the plain run keeps 2,432 MB live after a full collection, recording 2,505 MB, still rising
+# at the last sample; 19 of 20 recordings at its latest commits died of `Java heap space`. 3 GB would
+# leave about 0.5 GB on a suite that keeps growing, so every build of both arms gets 4 GB. The
+# shared arm runs one test fork (8 GB of heap with the 4 GB daemon); the isolated recording, one
+# fork per core otherwise, is capped at 2: the same 8 GB of test heap as its 4 forks at 2 GB, 12 GB
+# with the daemon on the 16 GB runner.
+flags = ["-I", "{yoriwake}/bench/test-heap.init.gradle", "-Dyoriwake.harness.testHeap=4g"]
+max_parallel_forks = 2
 sources = ["fineract-provider/src/main/java"]
 daemon_jvmargs = "-Xmx4g"
 # Its OpenAPI step loads the module's own classes, compiled for Java 25, in the daemon.
