@@ -21,7 +21,9 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.UNMAPPABLE_PATH
 import io.github.zeuspizza.yoriwake.agent.select.PathGlob
 import io.github.zeuspizza.yoriwake.agent.select.Strictness
 import io.github.zeuspizza.yoriwake.gradle.RunPlan
+import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.Settings
+import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.YoriwakeExtension
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin.Companion.noBaseFound
 import io.github.zeuspizza.yoriwake.gradle.capture.CaptureDecision
@@ -140,17 +142,18 @@ internal fun TestTaskWiring.configureSelection(
     buildMemo: BuildMemo?,
     runPlan: RunPlan,
     fromBuildScript: TestPatterns,
-    notReadByTests: List<String>,
-    pathIgnore: List<String>,
-    pathIgnoreDefaults: Boolean,
-    stampedFiles: List<String>,
+    values: SettingValues,
     environment: EnvironmentFingerprint.Rules,
     projectDir: String,
     declarations: List<Declarations.Declaration>,
-    largeChange: Int,
-    narrowDependencies: Boolean,
-    narrowLineOnlyChanges: Boolean,
 ) {
+    val notReadByTests = values[SettingsCatalog.notReadByTests]
+    val pathIgnore = values[SettingsCatalog.pathIgnore]
+    val pathIgnoreDefaults = values[SettingsCatalog.pathIgnoreDefaults]
+    val stampedFiles = values[SettingsCatalog.stampedFiles]
+    val largeChange = values[SettingsCatalog.largeChangeThreshold]
+    val narrowDependencies = values[SettingsCatalog.narrowDependencies]
+    val narrowLineOnlyChanges = values[SettingsCatalog.narrowLineOnlyChanges]
     if (!runPlan.selecting && !runPlan.observing) {
         return
     }
@@ -212,7 +215,7 @@ internal fun TestTaskWiring.configureSelection(
     // Held from configuration time: a task action may not reach Task.extensions under the
     // configuration cache.
     val jacoco = test.extensions.findByName("jacoco") as? JacocoTaskExtension
-    val stampedConstants = project.extensions.findByType(YoriwakeExtension::class.java)?.stampedConstants?.getOrElse(emptyList()).orEmpty()
+    val stampedConstants = values[SettingsCatalog.stampedConstants]
     // As far as it is declared by now: a later declaration is missed, which leaves its change moving.
     val normalization = when (val read = RuntimeNormalization.read(project)) {
         is RuntimeNormalization.Read.Declared -> read.normalization

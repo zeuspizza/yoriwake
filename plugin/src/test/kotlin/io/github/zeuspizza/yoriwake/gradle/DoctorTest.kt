@@ -22,6 +22,7 @@ import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -35,6 +36,7 @@ class DoctorTest {
         scan: DoctorScan.Result? = DoctorScan.Result(emptyList(), emptyList(), emptyList()),
         recordSequentially: Boolean = false,
         narrowPlainRunners: Boolean = false,
+        narrowLineOnlyChanges: Boolean = false,
         forcing: ForcingPaths.Classified? = null,
         trackedEdits: Int? = null,
         forcingFailure: String? = null,
@@ -43,8 +45,14 @@ class DoctorTest {
         parallelismUnread: String? = null,
     ) = Doctor.TaskFacts(
         taskPath = ":app:test", captureTask = "test", scopeRefusal = refusal, testJava = 21,
-        framework = framework, parallelism = parallelism, recordSequentially = recordSequentially,
-        narrowPlainRunners = narrowPlainRunners, narrowDependencies = false, narrowLineOnlyChanges = false,
+        framework = framework, parallelism = parallelism,
+        settings = SettingSnapshot(
+            mapOf(
+                SettingsCatalog.recordSequentially.name to recordSequentially,
+                SettingsCatalog.narrowPlainRunners.name to narrowPlainRunners,
+                SettingsCatalog.narrowLineOnlyChanges.name to narrowLineOnlyChanges,
+            ),
+        ),
         scan = scan, scanFailure = null, forcing = forcing, trackedEdits = trackedEdits, forcingFailure = forcingFailure,
         host = host, runDecline = runDecline, parallelismUnread = parallelismUnread,
     )
@@ -68,6 +76,13 @@ class DoctorTest {
         // Its cost is printed before its line, under the opt-ins heading.
         assertTrue(text.indexOf(OPT_INS_HEADING) < text.indexOf("recordSequentially narrows"))
         assertTrue(text.indexOf("recordSequentially narrows") < text.indexOf("if you accept that: yoriwake { recordSequentially"))
+    }
+
+    @Test
+    fun `narrowLineOnlyChanges is offered as an opt-in only while it is off`(@TempDir dir: File) {
+        fun offered(on: Boolean) = report(facts(narrowLineOnlyChanges = on), dir).optIns.any { "narrowLineOnlyChanges" in "${it.line}" }
+        assertTrue(offered(on = false))
+        assertFalse(offered(on = true))
     }
 
     @Test

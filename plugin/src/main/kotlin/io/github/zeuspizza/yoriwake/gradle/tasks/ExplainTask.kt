@@ -4,9 +4,11 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.select.FilterRule
 import io.github.zeuspizza.yoriwake.agent.select.Strictness
 import io.github.zeuspizza.yoriwake.gradle.RunPlan
+import io.github.zeuspizza.yoriwake.gradle.SettingSnapshot
+import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.Settings
+import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
-import io.github.zeuspizza.yoriwake.gradle.YoriwakeExtension
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin.Companion.noBaseFound
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
@@ -59,7 +61,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import io.github.zeuspizza.yoriwake.gradle.wiring.TestPatterns
 import io.github.zeuspizza.yoriwake.gradle.wiring.buildLogicDirs
 import io.github.zeuspizza.yoriwake.gradle.wiring.includedBuildDirs
-import io.github.zeuspizza.yoriwake.gradle.wiring.pathIgnoreNodeStrict
+import io.github.zeuspizza.yoriwake.gradle.wiring.ProjectSettings
 import io.github.zeuspizza.yoriwake.gradle.wiring.dependencyOutputs
 import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedDependency
 import io.github.zeuspizza.yoriwake.gradle.wiring.testInputsView
@@ -100,14 +102,11 @@ internal abstract class ExplainTask : DefaultTask() {
     @get:Input
     abstract val taskPath: Property<String>
 
+    /** The project's settings as the run reads them, taken when this task is configured. */
     @get:Input
-    @get:Optional
-    abstract val explicitBase: Property<String>
+    abstract val settingValues: Property<SettingSnapshot>
 
-    /** The `-Pyoriwake.mode` this explanation decides under; unset is the safe rule. */
-    @get:Input
-    @get:Optional
-    abstract val mode: Property<String>
+    private val values: SettingSnapshot get() = settingValues.get()
 
     /** What the run would decline under Develocity, encoded; empty when it would not. */
     @get:Input
@@ -128,41 +127,6 @@ internal abstract class ExplainTask : DefaultTask() {
     @get:Input
     @get:Optional
     abstract val unionFilter: Property<String>
-
-    /** Whether `-Pyoriwake.fullRun` was passed, which declines selection. */
-    @get:Input
-    @get:Optional
-    abstract val fullRunRequested: Property<Boolean>
-
-    /** The build's `fullRunBranches`; a listed branch checked out declines selection. */
-    @get:Input
-    @get:Optional
-    abstract val fullRunBranches: ListProperty<String>
-
-    /** The build's `notReadByTests`: changed files that match one are no change. */
-    @get:Input
-    @get:Optional
-    abstract val notReadByTests: ListProperty<String>
-
-    /** The build's `pathIgnore`: changed paths that match one leave the change set, unless protected. */
-    @get:Input
-    @get:Optional
-    abstract val pathIgnore: ListProperty<String>
-
-    /** The build's `pathIgnoreDefaults`: whether the default entries are matched after [pathIgnore]. */
-    @get:Input
-    @get:Optional
-    abstract val pathIgnoreDefaults: Property<Boolean>
-
-    /** The build's `stampedFiles`: build output whose change alone is no move. */
-    @get:Input
-    @get:Optional
-    abstract val stampedFiles: ListProperty<String>
-
-    /** The build's `stampedConstants`: constants stamped on every build, which no test outcome depends on. */
-    @get:Input
-    @get:Optional
-    abstract val stampedConstants: ListProperty<String>
 
     /** The paths the build's runtime classpath normalization ignores within a classpath entry. */
     @get:Input
@@ -190,34 +154,16 @@ internal abstract class ExplainTask : DefaultTask() {
     @get:Internal("only names where other builds lie; the task is untracked")
     var includedBuildDirs: List<String>? = null
 
-    /** The build's `pathIgnoreNodeStrict`. */
-    @get:Internal("only decides what a Node project keeps; the task is untracked")
-    var pathIgnoreNodeStrict: Boolean = false
-
     @get:Internal("only names where source trees lie; the task is untracked")
     var moduleDirs: List<String> = emptyList()
 
     @get:Internal("only names where source trees lie; the task is untracked")
     var sourceSetNames: Map<String, Set<String>> = emptyMap()
 
-    /** The build's `fullRunEveryBuilds`; unset when it has none. */
-    @get:Input
-    @get:Optional
-    abstract val fullRunEveryBuilds: Property<Int>
-
-    /** The build's `fullRunEveryDays`; unset when it has none. */
-    @get:Input
-    @get:Optional
-    abstract val fullRunEveryDays: Property<Int>
-
     /** Whether `-Pyoriwake.trustedMaps` was passed, which makes the run check the map's provenance. */
     @get:Input
     @get:Optional
     abstract val checksProvenance: Property<Boolean>
-
-    /** The build's `largeChangeThreshold`. */
-    @get:Input
-    abstract val largeChangeThreshold: Property<Int>
 
     /** The digest that list names for this map; unset when it names none. */
     @get:Input
@@ -236,10 +182,6 @@ internal abstract class ExplainTask : DefaultTask() {
     /** Whether the test task runs plain JUnit 4, read when the entry is stored. */
     @get:Internal("a fact of the test task; the task is untracked")
     abstract val plainJUnit4: Property<Boolean>
-
-    /** The build's `narrowLineOnlyChanges`, as the run resolves it. */
-    @get:Input
-    abstract val narrowLineOnlyChanges: Property<Boolean>
 
     @get:Internal("where git runs, not a set of files this task reads")
     lateinit var rootDir: File
@@ -343,8 +285,8 @@ internal abstract class ExplainTask : DefaultTask() {
 
     /** Why the scheduled full run is due, as the run decides it; null with no limit set. */
     private fun scheduled(): String? {
-        val builds = fullRunEveryBuilds.orNull
-        val days = fullRunEveryDays.orNull
+        val builds = values[SettingsCatalog.fullRunEveryBuilds]
+        val days = values[SettingsCatalog.fullRunEveryDays]
         if (builds == null && days == null) return null
         return Schedule.dueIn(mapDir, builds, days)
     }
@@ -368,7 +310,7 @@ internal abstract class ExplainTask : DefaultTask() {
             answer()
         } catch (failure: Exception) {
             variants = null
-            answerEverything(explicitBase.orNull, null, "the query failed, so every test is assumed to run: $failure", null)
+            answerEverything(values[SettingsCatalog.base], null, "the query failed, so every test is assumed to run: $failure", null)
         }
     }
 
@@ -411,7 +353,7 @@ internal abstract class ExplainTask : DefaultTask() {
         DevelocityDetection.decode(develocity.orNull)?.let { (kind, reason) ->
             logger.lifecycle("[yoriwake] $taskPath would run everything: $reason")
             unanswered(
-                explicitBase.orNull ?: "",
+                values[SettingsCatalog.base] ?: "",
                 io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED,
                 reason,
                 refusalKind = kind.token,
@@ -423,7 +365,7 @@ internal abstract class ExplainTask : DefaultTask() {
             val reason = namedTestsReason.get()
             logger.lifecycle("[yoriwake] $taskPath would run every test the filter matches: $reason")
             unanswered(
-                explicitBase.orNull ?: "",
+                values[SettingsCatalog.base] ?: "",
                 io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED,
                 reason,
                 refusalKind = kind,
@@ -436,7 +378,7 @@ internal abstract class ExplainTask : DefaultTask() {
         if (testRuntimeFiles.none(::isAgentJar)) {
             val reason = "the agent is not on the test runtime classpath, so nothing is selected or captured"
             logger.lifecycle("[yoriwake] $taskPath would run everything: $reason")
-            unanswered(explicitBase.orNull ?: "", io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED, reason, selectable = false)
+            unanswered(values[SettingsCatalog.base] ?: "", io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED, reason, selectable = false)
             return
         }
         ParallelismDetector.detect(
@@ -448,11 +390,11 @@ internal abstract class ExplainTask : DefaultTask() {
         )?.takeUnless { keepsParallelism.getOrElse(false) }?.let { source ->
             val reason = "in-JVM parallel execution is enabled via $source, so nothing is captured or selected here"
             logger.lifecycle("[yoriwake] $taskPath would run everything: $reason")
-            unanswered(explicitBase.orNull ?: "", io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED, reason, RefusalKind.IN_JVM_PARALLELISM.token, selectable = false)
+            unanswered(values[SettingsCatalog.base] ?: "", io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED, reason, RefusalKind.IN_JVM_PARALLELISM.token, selectable = false)
             return
         }
         val facts = facts!!
-        val explicitBase = explicitBase.orNull
+        val explicitBase = values[SettingsCatalog.base]
         val excluded = excluded.get()
         // Asked in the action, so builds that never run this task pay no git calls.
         val git = ChangeDetection.directRunner(rootDir)
@@ -476,8 +418,8 @@ internal abstract class ExplainTask : DefaultTask() {
         // As the run checks them, before the map's age refuses: a full run asked for, a listed
         // branch, then a commit asking for one, read over the range the run would select over.
         val (declines, notes, branch) = RunPlan.declines(
-            fullRunRequested.getOrElse(false),
-            fullRunBranches.getOrElse(emptyList()),
+            values[SettingsCatalog.fullRun],
+            values[SettingsCatalog.fullRunBranches],
             { ChangeDetection.checkedOut { ChangeDetection.rawGit(rootDir, it) } },
             unknown ?: age,
             { since -> ChangeDetection.scanCommitMessages({ ChangeDetection.rawGit(rootDir, it) }, since) },
@@ -485,10 +427,10 @@ internal abstract class ExplainTask : DefaultTask() {
             fullRunFlag = "-P${Settings.FULL_RUN}",
         )
         notes.forEach { logger.lifecycle("[yoriwake] $taskPath: $it") }
-        if (declines.isEmpty() && (fullRunEveryBuilds.isPresent || fullRunEveryDays.isPresent)) {
+        if (declines.isEmpty() && (values[SettingsCatalog.fullRunEveryBuilds] != null || values[SettingsCatalog.fullRunEveryDays] != null)) {
             Schedule.untilDue(
                 Schedule.read(File(mapDir, Schedule.COUNT_FILE)), Schedule.read(File(mapDir, Schedule.TIME_FILE)),
-                fullRunEveryBuilds.orNull, fullRunEveryDays.orNull,
+                values[SettingsCatalog.fullRunEveryBuilds], values[SettingsCatalog.fullRunEveryDays],
             )?.let { logger.lifecycle("[yoriwake] $taskPath: $it") }
         }
         declines.firstOrNull()?.let { decline ->
@@ -506,12 +448,12 @@ internal abstract class ExplainTask : DefaultTask() {
         val settled = SelectionSetup.settle(
             RunPlan.Widening(unknown ?: age, drift, resolvedBase),
             { ChangeDetection.changedPaths(git, rootDir, it) },
-            largeChangeThreshold.get(),
+            values[SettingsCatalog.largeChangeThreshold],
         ) { against, changed ->
             val ignore = ignoreDeclaration(changed) {
                 ChangeDetection.outsideRoot(git, rootDir, against)?.toSet() ?: changed.toSet()
             }
-            LargeChange.counted(changed, ignore, notReadByTests.getOrElse(emptyList()))
+            LargeChange.counted(changed, ignore, values[SettingsCatalog.notReadByTests])
         }
         val known = (age as? MapAge.Known)?.base
         // Printed first, because when it fires it explains every line below it.
@@ -614,7 +556,7 @@ internal abstract class ExplainTask : DefaultTask() {
             val outside = listOfNotNull(base, stamp).map { ChangeDetection.outsideRoot(git, rootDir, it) }
             if (null in outside) paths.toSet() else outside.flatMap { it.orEmpty() }.toSet()
         }
-        val strictness = Strictness.of(this.mode.orNull)
+        val strictness = Strictness.of(values[SettingsCatalog.mode])
         // The selecting run's own step, on a copy: it writes the change set and the capture markers
         // beside the map it reads, and this task must leave the map as it was. A query's variants
         // each take the step again on a copy of their own, with their flags.
@@ -651,7 +593,7 @@ internal abstract class ExplainTask : DefaultTask() {
             return SelectingStep.run(
                 SelectingStep.Inputs(
                     copy, rootDir, paths, base, baseOrigin, sourceDirs, facts,
-                    notReadByTests.getOrElse(emptyList()), ignore, declared, observing = false,
+                    values[SettingsCatalog.notReadByTests], ignore, declared, observing = false,
                     dependencies = dependencyContext,
                     narrowLineOnlyChanges = narrowLineOnly,
                     taskInputs = { extraTaskInputs(rootDir, testInputs?.files.orEmpty(), testOwned?.files.orEmpty()) },
@@ -659,11 +601,11 @@ internal abstract class ExplainTask : DefaultTask() {
                     stamp = stamp,
                     moved = driftOnly,
                     unionFilter = unionFilter.orNull,
-                    stampedFiles = stampedFiles.getOrElse(emptyList()),
+                    stampedFiles = values[SettingsCatalog.stampedFiles],
                     normalization = RuntimeNormalization(
                         normalizedResources.getOrElse(emptyList()), normalizedAttributes.getOrElse(emptyList()),
                     ).takeUnless { it.resources.isEmpty() && it.attributes.isEmpty() }?.filters(),
-                    stampedConstants = stampedConstants.getOrElse(emptyList()),
+                    stampedConstants = values[SettingsCatalog.stampedConstants],
                     asked = unedited,
                 ),
                 host,
@@ -673,7 +615,7 @@ internal abstract class ExplainTask : DefaultTask() {
         try {
             val properties = Properties()
             val step = selectingStep(
-                copy, properties, strictness, dependencies?.narrowDependencies ?: false, narrowLineOnlyChanges.get(),
+                copy, properties, strictness, dependencies?.narrowDependencies ?: false, values[SettingsCatalog.narrowLineOnlyChanges],
                 ExplainingHost(taskPath, properties) { logger.lifecycle(it) },
             )
             // A query's variants: each the build's own settings with its flags on, decided as a run
@@ -690,7 +632,7 @@ internal abstract class ExplainTask : DefaultTask() {
                         variantCopy, variantProperties,
                         if (variant.optimistic) Strictness.OPTIMISTIC else strictness,
                         variant.narrowDependencies || dependencies?.narrowDependencies == true,
-                        variant.narrowLineOnlyChanges || narrowLineOnlyChanges.get(),
+                        variant.narrowLineOnlyChanges || values[SettingsCatalog.narrowLineOnlyChanges],
                         ExplainingHost(taskPath, variantProperties) {},
                     )
                     val variantRefused = variantProperties.getProperty(AgentContract.REFUSED_PROPERTY)
@@ -846,7 +788,7 @@ internal abstract class ExplainTask : DefaultTask() {
     }
 
     private fun runCommand(): String =
-        "./gradlew ${taskPath.get()} -P${Settings.SELECT}" + (explicitBase.orNull?.let { " -P${Settings.BASE}=$it" } ?: "")
+        "./gradlew ${taskPath.get()} -P${Settings.SELECT}" + (values[SettingsCatalog.base]?.let { " -P${Settings.BASE}=$it" } ?: "")
 
     private fun answerEverything(
         base: String?,
@@ -903,8 +845,9 @@ internal abstract class ExplainTask : DefaultTask() {
      * matches an entry or a default; [outsideRoot] only asked otherwise.
      */
     private fun ignoreDeclaration(paths: List<String>, outsideRoot: () -> Set<String>): PathIgnore.Declaration? {
-        val entries = pathIgnore.getOrElse(emptyList())
-        val defaults = pathIgnoreDefaults.getOrElse(true)
+        val entries = values[SettingsCatalog.pathIgnore]
+        val defaults = values[SettingsCatalog.pathIgnoreDefaults]
+        val pathIgnoreNodeStrict = values[SettingsCatalog.pathIgnoreNodeStrict]
         val probe = PathIgnore.Declaration(
             entries, rootDir, sourceDirs, buildLogicDirs, emptySet(), if (defaults) PathIgnore.DEFAULTS else emptyList(),
             moduleDirs = moduleDirs,
@@ -930,20 +873,9 @@ internal abstract class ExplainTask : DefaultTask() {
             project: Project,
             testName: String,
             settings: Settings,
-            fullRunBranches: List<String>,
-            schedule: Schedule.Limits,
-            notReadByTests: List<String>,
-            pathIgnore: List<String>,
-            pathIgnoreDefaults: Boolean,
-            stampedFiles: List<String>,
+            values: SettingValues,
             environment: EnvironmentFingerprint.Rules,
-            largeChange: Int,
-            narrowPlainRunners: Boolean,
-            narrowDependencies: Boolean,
-            narrowLineOnlyChanges: Boolean,
             declarations: List<Declarations.Declaration>,
-            alwaysRun: List<String>,
-            recordSequentially: Boolean,
             query: TaskProvider<QueryTask>,
             outcome: (Test) -> Triple<File, ScopeOutcome, TestPatterns?>,
         ) {
@@ -958,9 +890,10 @@ internal abstract class ExplainTask : DefaultTask() {
                 task.taskPath.set(test.path)
                 task.rootDir = project.rootDir
                 task.mapDir = mapDir
-                // Before the declined return: a required input left unset fails the task's validation.
-                task.largeChangeThreshold.set(largeChange)
-                task.narrowLineOnlyChanges.set(narrowLineOnlyChanges)
+                // Before the declined return: a required input left unset fails the task's validation. A
+                // declined task reads no setting, so it reads none it would not have read otherwise.
+                task.settingValues.set(SettingSnapshot.DEFAULTS)
+                val narrowPlainRunners = values[SettingsCatalog.narrowPlainRunners]
                 // Read when the entry is stored, after the build script chose the framework.
                 task.narrowsPlainJUnit4.set(project.provider {
                     narrowPlainRunners && test.options is org.gradle.api.tasks.testing.junit.JUnitOptions
@@ -971,6 +904,7 @@ internal abstract class ExplainTask : DefaultTask() {
                     task.declinedKind = scope.kind.token
                     return
                 }
+                task.settingValues.set(SettingSnapshot.of(values, ProjectSettings.ENTRIES))
                 // Read when the entry is stored; the classpath's half is read in the action.
                 task.parallelProperties.set(project.provider {
                     test.systemProperties.mapNotNull { (key, value) -> value?.let { key to it.toString() } }.toMap()
@@ -978,18 +912,10 @@ internal abstract class ExplainTask : DefaultTask() {
                 task.parallelJvmArgs.set(project.provider { JacocoSwap.jvmArgsWithoutAgent(test) })
                 task.testngParallel.set(project.provider { (test.options as? org.gradle.api.tasks.testing.testng.TestNGOptions)?.parallel })
                 task.testngThreadCount.set(project.provider { (test.options as? org.gradle.api.tasks.testing.testng.TestNGOptions)?.threadCount })
+                val recordSequentially = values[SettingsCatalog.recordSequentially]
                 task.keepsParallelism.set(project.provider {
                     recordSequentially && test.options is org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions
                 })
-                task.explicitBase.set(settings.base)
-                task.mode.set(settings.mode.token())
-                task.fullRunRequested.set(settings.fullRun)
-                task.fullRunBranches.set(fullRunBranches)
-                task.notReadByTests.set(notReadByTests)
-                task.pathIgnore.set(pathIgnore)
-                task.pathIgnoreDefaults.set(pathIgnoreDefaults)
-                task.stampedFiles.set(stampedFiles)
-                project.extensions.findByType(YoriwakeExtension::class.java)?.let { task.stampedConstants.set(it.stampedConstants) }
                 (RuntimeNormalization.read(project) as? RuntimeNormalization.Read.Declared)?.normalization?.let {
                     task.normalizedResources.set(it.resources)
                     task.normalizedAttributes.set(it.attributes)
@@ -999,14 +925,11 @@ internal abstract class ExplainTask : DefaultTask() {
                 task.testInputs = test.inputs.files
                 task.testOwned = test.classpath + test.testClassesDirs
                 task.buildLogicDirs = buildLogicDirs(project)
-                if (pathIgnoreDefaults) task.includedBuildDirs = includedBuildDirs(project)
-                task.pathIgnoreNodeStrict = pathIgnoreNodeStrict(project)
+                if (values[SettingsCatalog.pathIgnoreDefaults]) task.includedBuildDirs = includedBuildDirs(project)
                 projectFacts(project, BuildMemo.of(project)).let { facts ->
                     task.moduleDirs = facts.moduleDirs.keys.toList()
                     task.sourceSetNames = facts.sourceSetNames
                 }
-                schedule.builds?.let(task.fullRunEveryBuilds::set)
-                schedule.days?.let(task.fullRunEveryDays::set)
                 task.environment = environment
                 task.environmentView.set(project.provider {
                     environmentView(test, JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions))
@@ -1040,7 +963,7 @@ internal abstract class ExplainTask : DefaultTask() {
                         JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions) +
                             test.systemProperties.values.map { it.toString() }
                     },
-                    narrowDependencies,
+                    values[SettingsCatalog.narrowDependencies],
                     project.provider {
                         val jacoco = test.extensions.findByName("jacoco") as? org.gradle.testing.jacoco.plugins.JacocoTaskExtension
                         val written = outputs.orNull
@@ -1073,7 +996,7 @@ internal abstract class ExplainTask : DefaultTask() {
                     outputDir = query.flatMap { it.askedOutputDir },
                     limit = query.flatMap { it.limit }.map { it.toInt() },
                     variants = query.flatMap { it.variants },
-                    alwaysRun = alwaysRun,
+                    alwaysRun = values[SettingsCatalog.alwaysRun],
                     classGranularity = settings.classGranularity,
                     platform = test.map { it.options is org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions },
                 )

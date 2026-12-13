@@ -4,6 +4,9 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.select.Strictness
 import io.github.zeuspizza.yoriwake.gradle.RunPlan
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
+import io.github.zeuspizza.yoriwake.gradle.SettingSnapshot
+import io.github.zeuspizza.yoriwake.gradle.SettingValues
+import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.CaptureDecision
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
@@ -170,19 +173,22 @@ internal class Selection(
         text: TrackedText = TrackedText(root),
         /** What a dependency bump is judged against, with `narrowDependencies`; null leaves POMs forcing. */
         dependencies: DependencyRule.Context? = null,
-        /** Whether `narrowLineOnlyChanges` is on for this module. */
-        narrowLineOnlyChanges: Boolean = false,
+        /** The module's settings, from [ModuleSettings]. */
+        module: SettingValues = SettingSnapshot(mapOf(SettingsCatalog.pathIgnoreDefaults.name to false)),
+        /** Whether `narrowLineOnlyChanges` is on: the module's, or a query variant's. */
+        narrowLineOnlyChanges: Boolean = module[SettingsCatalog.narrowLineOnlyChanges],
         /** The digest of the execution's own test filter, or null; see [Recording.unionFilterOf]. */
         unionFilter: String? = null,
-        /** The module's `pathIgnore`, from [Settings.pathIgnoreOf]. */
-        ignore: Settings.Ignore = Settings.Ignore(emptyList(), defaults = false),
-        /** The module's `stampedConstants`, from [Settings.stampedConstantsOf]. */
-        stampedConstants: List<String> = emptyList(),
         /** The module's `dependsOn` entries naming this execution, from [Settings.dependsOnOf]. */
         dependsOn: List<Settings.DependsOn> = emptyList(),
         /** Root-relative paths a query adds to the change; they join it, never replace it. */
         extraPaths: List<String> = emptyList(),
     ): RunPlan.Kind {
+        val ignore = Settings.Ignore(
+            module[SettingsCatalog.pathIgnore], module[SettingsCatalog.pathIgnoreDefaults], module[SettingsCatalog.stampedFiles],
+            module[SettingsCatalog.notReadByTests], module[SettingsCatalog.pathIgnoreNodeStrict],
+        )
+        val stampedConstants = module[SettingsCatalog.stampedConstants]
         val host = Host(name, properties)
         // Whatever the run kind, as on Gradle: an observing or complement run reports the pin too.
         if (alwaysRun.isNotEmpty()) host.property(AgentContract.ALWAYS_RUN_PROPERTY, alwaysRun.joinToString(","))

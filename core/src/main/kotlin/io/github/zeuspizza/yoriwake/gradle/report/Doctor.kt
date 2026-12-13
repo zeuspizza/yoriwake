@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.gradle.report
 import io.github.zeuspizza.yoriwake.agent.capture.ReviewedLibraries
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
+import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
@@ -365,6 +366,12 @@ internal object Doctor {
         return true
     }
 
+    /** The settings [task] reads, which a host that reads its settings per module reads before asking. */
+    val SETTINGS: List<SettingsCatalog.Entry<*>> = listOf(
+        SettingsCatalog.recordSequentially, SettingsCatalog.narrowPlainRunners, SettingsCatalog.narrowDependencies,
+        SettingsCatalog.narrowLineOnlyChanges,
+    )
+
     /** What the task's configuration settled, read once configuration is finished. */
     data class TaskFacts(
         val taskPath: String,
@@ -376,10 +383,8 @@ internal object Doctor {
         val framework: String?,
         /** Where in-JVM parallelism is enabled, from the run's own detector; null when it is not. */
         val parallelism: String?,
-        val recordSequentially: Boolean,
-        val narrowPlainRunners: Boolean,
-        val narrowDependencies: Boolean,
-        val narrowLineOnlyChanges: Boolean,
+        /** The task's settings as its runs read them. */
+        val settings: SettingValues,
         val scan: DoctorScan.Result?,
         val scanFailure: String?,
         /** The forcing-path origins of the change set's untracked paths, and how many tracked paths changed. */
@@ -428,8 +433,8 @@ internal object Doctor {
         val asRun = Audit.TaskFacts(
             framework = facts.framework,
             parallelism = facts.parallelism,
-            plainNarrowed = if (junit4 && facts.narrowPlainRunners) true else null,
-            parallelismOverride = if (platform && facts.recordSequentially && facts.parallelism != null) "recordSequentially" else null,
+            plainNarrowed = if (junit4 && facts.settings[SettingsCatalog.narrowPlainRunners]) true else null,
+            parallelismOverride = if (platform && facts.settings[SettingsCatalog.recordSequentially] && facts.parallelism != null) "recordSequentially" else null,
         )
         val blockers = Audit.blockers(asRun, facts.scopeRefusal, maven = facts.host == Host.MAVEN).filter {
             it.token in STATIC_BLOCKERS || facts.scopeRefusal != null && it.token == Audit.BlockerKind.SCOPE_NOT_APPLIED.token
@@ -454,7 +459,7 @@ internal object Doctor {
                 ),
             )
         }
-        if (junit4 && facts.narrowPlainRunners) {
+        if (junit4 && facts.settings[SettingsCatalog.narrowPlainRunners]) {
             add(Finding(Token.FRAMEWORK.token, Severity.INFO, "narrowPlainRunners is on: selection leaves out whole plain JUnit 4 classes"))
         }
     }
@@ -678,9 +683,9 @@ internal object Doctor {
                 Audit.BlockerKind.IN_JVM_PARALLELISM.token in blocked),
             // Maven runs only on the JUnit Platform: plain JUnit 4 is declined there, not narrowed.
             SettingsCatalog.NARROW_PLAIN_RUNNERS to (selects && facts.host.narrowsPlainRunners &&
-                facts.framework == Audit.TaskFacts.JUNIT4 && !facts.narrowPlainRunners),
-            SettingNames.NARROW_DEPENDENCIES to (selects && !facts.narrowDependencies),
-            SettingNames.NARROW_LINE_ONLY_CHANGES to (selects && !facts.narrowLineOnlyChanges),
+                facts.framework == Audit.TaskFacts.JUNIT4 && !facts.settings[SettingsCatalog.narrowPlainRunners]),
+            SettingNames.NARROW_DEPENDENCIES to (selects && !facts.settings[SettingsCatalog.narrowDependencies]),
+            SettingNames.NARROW_LINE_ONLY_CHANGES to (selects && !facts.settings[SettingsCatalog.narrowLineOnlyChanges]),
         )
         return SettingsCatalog.ENTRIES
             .filter { it.narrowing && !it.bypass && it.property?.let { p -> applies[p] } == true }

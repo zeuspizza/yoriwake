@@ -2,14 +2,10 @@ package io.github.zeuspizza.yoriwake.maven
 
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 
-/**
- * Which judged settings the replay on Maven can find a reactor already turns on, apart from
- * [ReplayMojo]'s readers so a unit test reaches it without Maven's classes.
- */
+/** Which judged settings the replay on Maven can find a reactor already turns on. */
 internal object ReplayAlreadyOn {
-    /** The settings [ReplayMojo.catalogLines] has a reader for. */
-    val READ: Set<SettingsCatalog.Entry<*>> =
-        setOf(SettingsCatalog.isolatedCapture, SettingsCatalog.narrowDependencies, SettingsCatalog.narrowLineOnlyChanges)
+    /** The settings [ReplayMojo.catalogLines] reads, through each module's [ModuleSettings]. */
+    val READ: Set<SettingsCatalog.Entry<*>> get() = ModuleSettings.READERS.keys.filterTo(mutableSetOf()) { it.judged }
 
     /**
      * The judged settings Maven reads that are never reported already on: the mode is a choice of

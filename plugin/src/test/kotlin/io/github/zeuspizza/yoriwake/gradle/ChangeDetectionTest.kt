@@ -219,6 +219,15 @@ class ChangeDetectionTest {
     }
 
     @Test
+    fun `an untracked Kotlin session file leaves the tree clean, a tracked file under kotlin state does not`() {
+        val status = { lines: List<String> -> ChangeDetection.Runner { if (it.first() == "status") lines else null } }
+
+        assertEquals(emptyList(), ChangeDetection.status(status(listOf("?? .kotlin/sessions/kotlin-compiler-1.salive"))))
+        assertEquals(emptyList(), ChangeDetection.status(status(listOf("?? app/.kotlin/sessions/kotlin-compiler-2.salive"))))
+        assertEquals(listOf(" M .kotlin/tracked.txt"), ChangeDetection.status(status(listOf(" M .kotlin/tracked.txt"))))
+    }
+
+    @Test
     fun `an untracked file of Kotlin's own state is no change, a tracked one is`() {
         // Kotlin's compiler daemon writes `.kotlin/sessions/*.salive` while any build runs; where
         // `.gitignore` does not cover `.kotlin/`, counting it would force every selecting run.

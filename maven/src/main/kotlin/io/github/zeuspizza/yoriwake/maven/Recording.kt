@@ -14,6 +14,8 @@ import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import io.github.zeuspizza.yoriwake.gradle.RunPlan
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
+import io.github.zeuspizza.yoriwake.gradle.SettingValues
+import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
@@ -88,12 +90,17 @@ internal class Recording(
 
     private val selection = Selection(session, root, log).also { it.validate() }
 
-    /** Each module's pinned tests, read before anything runs so that a pattern it cannot use fails the build. */
-    private val pins = session.projects.associate { it.id to Settings.alwaysRunOf(it, session) }
+    /** Each module's settings for this invocation, each read on first ask. */
+    private val modules = session.projects.associate { it.id to ModuleSettings.of(it, session) }
 
-    /** Each module's `pathIgnore` and `notReadByTests`, read now for the same reason. */
-    private val ignores = session.projects.associate { it.id to Settings.pathIgnoreOf(it, session) }.also { read ->
-        session.projects.filter { read[it.id]?.notReadByTests?.isNotEmpty() == true }
+    private fun settingsOf(project: MavenProject): SettingValues = modules[project.id] ?: ModuleSettings.of(project, session)
+
+    init {
+        // Each module's pinned tests, read before anything runs so that a pattern it cannot use fails the build.
+        session.projects.forEach { settingsOf(it)[SettingsCatalog.alwaysRun] }
+        // Each module's `pathIgnore` and `notReadByTests`, read now for the same reason.
+        session.projects.forEach { settingsOf(it)[SettingsCatalog.pathIgnore] }
+        session.projects.filter { settingsOf(it)[SettingsCatalog.notReadByTests].isNotEmpty() }
             .forEach { log.warn(Settings.notReadByTestsDeprecation(it)) }
     }
 
@@ -102,13 +109,18 @@ internal class Recording(
         session.projects.associate { it.id to Settings.dependsOnOf(it, session, root, ids) { line -> log.warn(line) } }
     }
 
-    /** Each module's environment lists and whether it records one test at a time, read now for the same reason. */
-    private val environments = session.projects.associate { it.id to Settings.environmentOf(it, session) }
+    init {
+        // Each module's environment lists, read now for the same reason.
+        session.projects.forEach { settingsOf(it)[SettingsCatalog.systemPropertyIgnore] }
+    }
     private val fork = ForkEnvironment(session, root)
     private val declines = RunDeclines(session, fork)
 
     private val earlier = EarlierExecutions(session)
-    private val sequential = session.projects.associate { it.id to Settings.recordSequentiallyOf(it, session) }
+    init {
+        // Whether each module records one test at a time, read now for the same reason.
+        session.projects.forEach { settingsOf(it)[SettingsCatalog.recordSequentially] }
+    }
     private val captureForks = session.projects.associate { it.id to Settings.isolatedCaptureForksOf(it, session) }
     private val budgets = session.projects.associate { it.id to Settings.isolatedCaptureBudgetOf(it, session) }
 
@@ -215,10 +227,11 @@ internal class Recording(
         Audit.TaskFacts.write(mapDir, framework, parallelism = inJvm, agentNotOnArgLine = agentMissing.takeIf { it })
         // Under recordSequentially on the JUnit Platform, a run asked only to record turns the engines'
         // parallel switches off, found or not, and any other run keeps them and captures nothing.
-        val covered = sequential[project.id] == true && framework == Audit.TaskFacts.PLATFORM
+        val sequential = modules[project.id]?.get(SettingsCatalog.recordSequentially) == true
+        val covered = sequential && framework == Audit.TaskFacts.PLATFORM
         val recordsSequentially = covered && selection.asksRecording
         val keepsParallelism = inJvm.takeIf { covered && !selection.asksRecording }
-        declines.decline(project, facts, sequential[project.id] == true)?.let { (_, sentence) ->
+        declines.decline(project, facts, sequential)?.let { (_, sentence) ->
             log.warn("[yoriwake] $name declined, $sentence")
             return
         }
@@ -279,7 +292,7 @@ internal class Recording(
         }
         val identities = moduleIdentities(project)
         recordClasspath(project, mapDir, classpath, identities, properties)
-        val narrowDependencies = Settings.narrowDependenciesOf(project, session)
+        val narrowDependencies = settingsOf(project)[SettingsCatalog.narrowDependencies]
         val dependencies = DependencyRule.Context(
             git = selection.git,
             raw = { ChangeDetection.rawGit(root, it) },
@@ -315,15 +328,14 @@ internal class Recording(
             )
                 ?.toIntOrNull()?.let { it > 0 } == true,
             properties = properties,
-            alwaysRun = pins[project.id].orEmpty(),
+            alwaysRun = modules[project.id]?.get(SettingsCatalog.alwaysRun).orEmpty(),
             unionFilter = failsafeDoubt(execution)?.let { UnionTrust.UNVETTED } ?: unionFilter,
             namedTests = parameter(project, configuration, "test", if (execution.artifactId == FAILSAFE) "it.test" else "test")
                 ?.let { "tests were named with -D${if (execution.artifactId == FAILSAFE) "it.test" else "test"}=$it" },
             text = text,
             dependencies = dependencies,
-            narrowLineOnlyChanges = Settings.narrowLineOnlyChangesOf(project, session),
-            ignore = ignores[project.id] ?: Settings.pathIgnoreOf(project, session),
-            stampedConstants = Settings.stampedConstantsOf(project, session),
+            module = settingsOf(project),
+            narrowLineOnlyChanges = settingsOf(project)[SettingsCatalog.narrowLineOnlyChanges],
             dependsOn = dependsOn[project.id].orEmpty().filter { it.execution == execution.executionId },
         )
         // A selecting or complement execution may leave out every test, which Surefire would otherwise fail on.
@@ -434,7 +446,7 @@ internal class Recording(
             // user nothing they can act on. The union is still discarded (wholeTask is false).
             notWholeTask = run.notWholeTask.takeIf { it != failsafeDoubt(execution) }.orEmpty(),
             unionFilter = run.unionFilter,
-            stampedConstants = Settings.stampedConstantsOf(project, session),
+            stampedConstants = settingsOf(project)[SettingsCatalog.stampedConstants],
             // The Maven host does not switch on the agent's JUnit 4 hook, so plain JUnit 4 records nothing.
             noCoverageCause = if (declines.frameworkOf(project) == Audit.TaskFacts.JUNIT4) {
                 "Plain JUnit 4, run by the JUnit 4 provider, is not captured on Maven: add " +
@@ -621,7 +633,9 @@ internal class Recording(
         }
         File(mapDir, EnvironmentFingerprint.PENDING_FILE).delete()
         return runCatching {
-            val lists = environments[project.id] ?: Settings.Environment(emptyList(), emptyList())
+            val lists = modules[project.id]?.let {
+                Settings.Environment(it[SettingsCatalog.systemPropertyIgnore], it[SettingsCatalog.environmentInclude])
+            } ?: Settings.Environment(emptyList(), emptyList())
             fork.of(project, ForkEnvironment.Execution(execution.artifactId == FAILSAFE, execution.version), configuration, hostArguments, lists)
                 .also { (view, rules) -> EnvironmentFingerprint.writePending(mapDir, view, rules) }
         }.onFailure { log.debug("[yoriwake] ${project.artifactId}: no environment fingerprint recorded ($it)") }.getOrNull()
