@@ -82,8 +82,8 @@ duckduckgo-android (the replay could not prepare any of its 20 commits: a file i
 each run no longer exists there); fineract (19 of 20 parents' recording runs ran out of test heap,
 the cause not known then; 1 timed out); okhttp (its latest commits enable Gradle Isolated Projects,
 which yoriwake does not support); spring-boot (a full run took over an hour, the replay's limit per
-run, on every parent tried). camel, dubbo, duckduckgo-android and fineract are in 0.10.0's table
-above.
+run, on every parent tried). camel, dubbo, duckduckgo-android and fineract are in 0.10.0's table in
+[the reference](reference.md#real-commits-per-project).
 
 At 0.7.0 (`02e5ef6`), over longer windows of eight projects:
 
