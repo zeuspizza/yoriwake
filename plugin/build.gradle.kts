@@ -527,7 +527,11 @@ tasks.test {
     }
     // ReferenceTest and PublishedTokensTest check these docs against the sources' text, so an edit
     // to a doc alone, or a comment-only edit, must rerun the tests.
-    inputs.files(rootProject.file("docs/reference.md"), rootProject.file("docs/contract.md"))
+    inputs.files(
+        rootProject.file("docs/reference.md"),
+        rootProject.file("docs/contract.md"),
+        rootProject.file("docs/getting-started.md"),
+    )
         .withPropertyName("checkedDocs")
         .withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.files(layout.projectDirectory.dir("src/main"), rootProject.file("core/src/main"), rootProject.file("agent/src/main"))

@@ -68,8 +68,9 @@ Android and Kotlin Multiplatform builds have their own limits:
 [supported hosts](reference.md#supported-hosts). Every version supported:
 [supported matrix](reference.md#supported-matrix).
 
-**Commit the build edit before going on.** An uncommitted build-script or POM edit is part of every
-change, and a build-file change runs every test, so every run until it is committed runs everything.
+**Commit the build edit before going on.** Until it is committed, the build-script or POM edit is
+part of every change, and a changed build file can run every test
+([Build file edits](reference.md#build-file-edits)).
 
 ## 2. Check the build
 
@@ -107,12 +108,18 @@ mvn verify
 ```
 
 The first run with the plugin runs every test, as before, and records which code each one
-executed. Two lines per test task tell you it worked: the configuring line, which a bug report
-should include, and the map line:
+executed. The map line tells you it worked; on Gradle a configuring line comes first, which a bug
+report should include:
 
 ```
 [yoriwake] :test map=… scope=… includes=… agent=… forks=…
 [yoriwake] :test map updated: 36 records captured, 28 known, 52.2 KiB on disk
+```
+
+On Maven the line names the module and execution:
+
+```
+[INFO] [yoriwake] lib surefire:test (default-test) map updated: 6 records captured, 6 known, 33.3 KiB on disk
 ```
 
 `records captured` counts what this run recorded, `known` what the map holds after it. A run with
@@ -194,16 +201,17 @@ the map as it was; a run that runs everything records again.
 its id, `included` or `excluded`, and the rule that decided. To list what was skipped:
 
 ```bash
-awk -F'\t' '$2 == "excluded"' .gradle/yoriwake/test-*/decisions.tsv
+awk -F'\t' '$1 !~ /^#/ && $2 == "excluded"' .gradle/yoriwake/*/decisions.tsv
 ```
 
 ```bash
-awk -F'\t' '$2 == "excluded"' .yoriwake/yoriwake/*/decisions.tsv
+awk -F'\t' '$1 !~ /^#/ && $2 == "excluded"' .yoriwake/yoriwake/*/decisions.tsv
 ```
 
 On Maven, which prints no `of N tests discovered` line, this file is the record of what each
-execution ran. A Gradle task that restarts its test JVM (`forkEvery`) prints that line once per test
-JVM, and its `decisions.tsv` keeps one test JVM's rows. Each rule is explained in
+execution ran. A task that runs more than one test JVM (`forkEvery` or `maxParallelForks` on Gradle,
+`forkCount` on Maven) keeps one test JVM's rows in `decisions.tsv`, and on Gradle prints that line
+once per test JVM. Each rule is explained in
 [What it prints](reference.md#what-it-prints).
 
 To ask before running anything what a selecting run would do with the change in front of you:
