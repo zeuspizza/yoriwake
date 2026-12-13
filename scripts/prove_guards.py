@@ -7194,7 +7194,7 @@ SUITE_TESTS = {
     "maven unit": ("maven/src/test/", "maven/build.gradle.kts"),
     "dependency": ("plugin/src/test/",),
     "line only": ("plugin/src/test/",),
-    "reference": ("plugin/src/test/", REFERENCE_DOC, COMMANDS_DOC, CONTRACT_DOC),
+    "reference": ("plugin/src/test/", REFERENCE_DOC, COMMANDS_DOC, CONTRACT_DOC, "llms.txt"),
     # The agent `test` task puts the boot fixture on the boot class path, so it proves agent guards.
     "agent": ("agent/src/test/", "agent/src/bootFixture/"),
     "jdk identity": ("agent/src/jdkIdentity/", "agent/src/bootFixture/"),

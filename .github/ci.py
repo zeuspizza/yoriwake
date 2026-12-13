@@ -178,7 +178,7 @@ def discard_results(project_dir, drop_map=False):
 # with the code, test_ci.py
 # compares the reference's supported matrix with matrix.yml and SECURITY.md's key fingerprint with
 # RELEASE-KEY.asc. All of those run in the unit build; no functional suite reads them.
-CHECKED_DOCS = {"docs/contract.md", "docs/commands.md", "docs/getting-started.md", "docs/reference.md", "SECURITY.md"}
+CHECKED_DOCS = {"docs/contract.md", "docs/commands.md", "docs/getting-started.md", "docs/reference.md", "llms.txt", "SECURITY.md"}
 
 
 def needs_checks(paths):

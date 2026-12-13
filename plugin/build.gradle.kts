@@ -532,6 +532,7 @@ tasks.test {
         rootProject.file("docs/commands.md"),
         rootProject.file("docs/contract.md"),
         rootProject.file("docs/getting-started.md"),
+        rootProject.file("llms.txt"),
     )
         .withPropertyName("checkedDocs")
         .withPathSensitivity(PathSensitivity.RELATIVE)

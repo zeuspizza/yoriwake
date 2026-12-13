@@ -90,8 +90,8 @@ Details: [supported matrix](docs/reference.md#supported-matrix),
 
 ### More
 
-- **Unsure it pays on your suite?** [Evaluate first](docs/getting-started.md): the audit, the
-  replay of your history.
+- **Unsure it pays on your suite?** [Evaluate first](docs/getting-started.md): the audit, then
+  [the replay of your history](docs/commands.md#replay).
 - **Not ready to edit your build?** [Try it without editing](docs/reference.md#try-it-without-editing-your-build).
 - **On GitHub Actions:** [yoriwake-action](https://github.com/zeuspizza/yoriwake-action) records on
   the default branch and selects on pull requests ([CI](docs/reference.md#ci)).

@@ -1466,7 +1466,7 @@ Entry sizes measured at 0.3.0, and the budget arithmetic from them, are in
 
 Each recording run prints its task's map size on its `map updated` line (`S on disk`): what the
 cache keeps of that task, before compression. The cache stores it compressed, so the entry is
-smaller, as the table above shows.
+smaller, as [the sizes measured at 0.3.0](history.md#cache-entry-sizes-at-030) show.
 
 ### When to refresh
 

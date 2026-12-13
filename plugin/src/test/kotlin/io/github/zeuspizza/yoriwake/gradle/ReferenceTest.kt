@@ -31,7 +31,7 @@ class ReferenceTest {
     private val gettingStarted = File(root, "docs/getting-started.md").readText()
     private val docs = mapOf(
         "reference.md" to referenceOnly, "commands.md" to commands, "contract.md" to contract,
-        "getting-started.md" to gettingStarted,
+        "getting-started.md" to gettingStarted, "llms.txt" to File(root, "llms.txt").readText(),
     )
 
     /** Each `.kt` and `.java` file under [dirs], by its path from the repository root. */

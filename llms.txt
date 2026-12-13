@@ -45,7 +45,7 @@ Commit the build edit before the first run: until then it is part of every chang
 
 | Step | Gradle | Maven |
 |---|---|---|
-| 1. Doctor: what it will make of the build, before any test runs | `./gradlew yoriwakeDoctor` | `mvn yoriwake:doctor` |
+| 1. Doctor: what it will make of the build, before any test runs | `./gradlew yoriwakeDoctor` | `mvn test-compile yoriwake:doctor` |
 | 2. Record: one plain run, which also records the map | `./gradlew test` | `mvn verify` |
 | 3. Observe: every test runs; reports what selection would have skipped and any would-be miss | `./gradlew test -Pyoriwake.observe` | `mvn verify -Dyoriwake.observe` |
 | 4. Select, once observing shows no miss | `./gradlew test -Pyoriwake.select` | `mvn verify -Dyoriwake.select` |
