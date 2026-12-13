@@ -14,7 +14,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Keeps docs/reference.md and docs/contract.md true about the names a build script, a command line
+ * Keeps docs/reference.md, docs/contract.md and docs/getting-started.md true about the names a build script, a command line
  * or a script reading the map uses: properties, flags, the extension, quoted tokens, files, tasks
  * and printed lines. Meanings are not checked, only that each name the docs quote is the code's.
  *
@@ -26,7 +26,8 @@ class ReferenceTest {
     private val root = listOf(File(".."), File(".")).first { File(it, "docs/reference.md").isFile }
     private val reference = File(root, "docs/reference.md").readText()
     private val contract = File(root, "docs/contract.md").readText()
-    private val docs = mapOf("reference.md" to reference, "contract.md" to contract)
+    private val gettingStarted = File(root, "docs/getting-started.md").readText()
+    private val docs = mapOf("reference.md" to reference, "contract.md" to contract, "getting-started.md" to gettingStarted)
 
     /** Each `.kt` and `.java` file under [dirs], by its path from the repository root. */
     private fun sources(vararg dirs: String): Map<String, String> =
@@ -302,6 +303,52 @@ class ReferenceTest {
                 .map { "$line: \"$it\"" }
         }
         assertTrue(missing.isEmpty(), "reference.md's What it prints table quotes text the code does not print: $missing")
+    }
+
+    /** -D properties getting-started.md names that are Maven's own, each with why it is named. */
+    private val mavenProperties = mapOf(
+        "skipTests" to "Maven's switch that builds a reactor's jars without running tests, for the doctor",
+    )
+
+    @Test
+    fun `every command and line getting-started shows is the code's`() {
+        // Its commands and console excerpts are fenced, which the checks above read only for -P.
+        val blocks = fenced.findAll(gettingStarted).joinToString("\n") { it.value }
+        assertTrue(blocks.isNotEmpty(), "getting-started.md has no fenced block to check")
+        val tasks = Regex("yoriwake([A-Z][a-z]+)[A-Za-z]*").findAll(blocks).map { it.groupValues[1] }
+            .filter { it !in registered && it !in perProject }.map { "task yoriwake$it" }
+        val goalNames = Regex("""@Mojo\(name = "([a-z-]+)"""").findAll(mavenText).map { it.groupValues[1] }.toSet()
+        assertTrue("doctor" in goalNames, "the @Mojo scan found no doctor goal: $goalNames")
+        val goals = Regex("""(?<![\w.])yoriwake:([a-z-]+)""").findAll(blocks).map { it.groupValues[1] }
+            .filter { it !in goalNames }.map { "goal yoriwake:$it" }
+        val pluginText = pluginSources.values.joinToString("\n") + "\n" + mavenText
+        val properties = Regex("(?<![A-Za-z0-9])-D([A-Za-z][A-Za-z0-9._]*)").findAll(gettingStarted)
+            .map { it.groupValues[1].trimEnd('.') }
+            .filter { it !in mavenProperties }
+            .filterNot { Regex("(\"|-D)" + Regex.escape(it) + "(?![A-Za-z0-9._-])").containsMatchIn(pluginText) }
+            .map { "-D$it" }
+        // As the What it prints check reads its table, with this run's values as placeholders:
+        // counts, SHAs, sizes, file names, task paths, branches and Maven executions.
+        val text = mainText.replace(Regex("\"\\s*\\+\\s*\n\\s*\""), "")
+        val tally = golden.filter { it.first == "console-tally" }.map { it.second }.toSet()
+        val placeholder = Regex(
+            """…|<[^>]*>|\b[0-9a-f]{7,40}\b|\d+(\.\d+)?|(?<![A-Za-z])[KMG]iB(?![A-Za-z])|[\w./-]+\.(json|tsv|properties)|""" +
+                """(\S+ )?(surefire|failsafe):\S+ \([^)]*\)|(?<!\S):[\w:-]+|(?<=merge base with )[^)]+|[;,()\[\]]|:\s"""
+        )
+        val tallyKey = Regex("""(?<![A-Za-z0-9-])([a-z][a-z0-9-]*)=""")
+        val lines = blocks.lines().map { it.removePrefix("[INFO] ") }.filter { it.startsWith("[yoriwake] ") }
+        assertTrue(lines.isNotEmpty(), "getting-started.md shows no [yoriwake] line")
+        val printed = lines.flatMap { line ->
+            placeholder.split(line.removePrefix("[yoriwake] "))
+                .flatMap { fragment ->
+                    fragment.replace(tallyKey) { if (it.groupValues[1] in tally) "\u0000" else it.value }.split('\u0000')
+                }
+                .map { it.trim(' ', '.', ';', ',', '(', ')', '[', ']', '/') }
+                .filter { it.length >= 4 && it !in text }
+                .map { "line \"$line\": \"$it\"" }
+        }
+        val unknown = (tasks + goals + properties).distinct().toList() + printed
+        assertTrue(unknown.isEmpty(), "getting-started.md shows what the code does not have: $unknown")
     }
 
     @Test

@@ -34,7 +34,8 @@ tells you why. It runs locally, inside your build: no service, no account.
 
 Check the build with the doctor, record once with a full run, check with the audit whether
 selection pays on your suite, watch what it would skip, then select. Nothing is skipped without the
-select flag.
+select flag. [Getting started](docs/getting-started.md) walks through each step on Gradle and
+Maven, what each prints, and where to read what was skipped and why.
 
 To try it on a Gradle build before editing it, one downloaded init script records every test
 task once and says per task whether it worked, leaving your tree as it was:
@@ -253,6 +254,8 @@ for one test task were 0.07 to 2.76 MB:
 
 ## Documentation
 
+- [Getting started](docs/getting-started.md): from adding the plugin to reading what a selecting
+  run skipped
 - [Reference](docs/reference.md): how it works, every property and task, what is not supported,
   upgrading, prior art
 - [Contract](docs/contract.md): the properties and files the plugin and the agent share

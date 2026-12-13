@@ -1974,6 +1974,7 @@ def case_only_a_docs_change_skips_the_checks():
         ("docs/ci.md", "CHANGELOG.md"): False,
         ("docs/contract.md",): True,
         ("docs/reference.md", "README.md"): True,
+        ("docs/getting-started.md",): True,
         ("SECURITY.md",): True,
         ("README.md", "plugin/build.gradle.kts"): True,
         ("docs/images/chart.svg",): False,
