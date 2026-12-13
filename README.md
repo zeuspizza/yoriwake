@@ -131,17 +131,10 @@ Each commit selected against its parent's map and checked against its own full r
 | Measured | Projects | Commits | Tests skipped | Failures missed |
 |---|--:|--:|--:|--:|
 | 0.10.0 (`aaad2f9`), latest commits | 12 | 224 | 26.9% pooled, 20.7% median | 0 of 6 |
-| 0.9.0 (`f924ecf`), latest commits | 34 | 634 | 15.7% pooled, 7.2% median | 0 of 21 |
-| 0.7.0, consecutive commits | 8 | — | 23.2% pooled | 0 of 370 |
 
-- **0.10.0 measured 12 projects**, five of them for the first time (camel, dubbo,
-  duckduckgo-android, fineract and jsoup's Failsafe tests), so its shares do not compare with
-  0.9.0's 34. Most skipped: commons-io 83.4%, moshi 80.0%, grpc-java 65.3%, resilience4j 65.0%,
-  jsoup 50.1%. Three of the 12 skipped none.
-- **Most skipped at 0.9.0:** commons-io 82.0%, moshi 80.0%, grpc-java 60.0%, jsoup 50.1%,
-  resilience4j 50.0%. Nine of the 34 skipped none.
-- Real commits rarely break a test, so 0 of 6 or of 21 says little alone; most of 0.7.0's 370 are
-  in commons-io and in shenyu, which ran everything.
+- **0.10.0 measured 12 projects.** Most skipped: commons-io 83.4%, moshi 80.0%, grpc-java 65.3%,
+  resilience4j 65.0%, jsoup 50.1%. Three of the 12 skipped none.
+- Real commits rarely break a test, so 0 of 6 says little alone.
 
 ### Generated edits that break tests
 
@@ -157,12 +150,12 @@ measured:
 
 - The default missed none. Every miss of isolated recording and the budget is an order-dependent
   test, which no setting protects.
-- Optimistic mode's misses are the cost it is chosen for. 0.9.0's figure left out most of glide's
-  edits, which this run covers, so the two do not compare; without glide, 17 missed then, 16 now.
+- Optimistic mode's misses are the cost it is chosen for.
 
 [Per project](docs/reference.md#real-commits-per-project),
 [each setting](docs/reference.md#what-each-setting-buys-measured), and
-[the method and what the sample cannot show](docs/benchmarks.md).
+[the method and what the sample cannot show](docs/benchmarks.md). Earlier releases' figures:
+[history](docs/history.md).
 
 ## Why
 

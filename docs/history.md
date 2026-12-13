@@ -1,0 +1,121 @@
+# History
+
+Figures and notes of releases before 0.10.0, moved out of the [README](../README.md) and the
+[reference](reference.md), which describe the current release only. Nothing here is current: each
+figure names the release that produced it, and rows of different releases do not compare.
+
+## Real commits: headline rows
+
+The README shows the release it ships with; the headline figures of the earlier ones are kept here.
+
+| Measured | Projects | Commits | Tests skipped | Failures missed |
+|---|--:|--:|--:|--:|
+| 0.9.0 (`f924ecf`), latest commits | 34 | 634 | 15.7% pooled, 7.2% median | 0 of 21 |
+| 0.7.0, consecutive commits | 8 | — | 23.2% pooled | 0 of 370 |
+
+- **Most skipped at 0.9.0:** commons-io 82.0%, moshi 80.0%, grpc-java 60.0%, jsoup 50.1%,
+  resilience4j 50.0%. Nine of the 34 skipped none. 0.10.0 measured 12 projects, five of them for the
+  first time (camel, dubbo, duckduckgo-android, fineract and jsoup's Failsafe tests), so its shares
+  do not compare with 0.9.0's 34.
+- Real commits rarely break a test, so 0 of 21 says little alone; most of 0.7.0's 370 are in
+  commons-io and in shenyu, which ran everything.
+- Optimistic mode at 0.9.0 missed 54 of the failures it put at risk in its offline replay (55 in
+  the generated-edit table), which left out 21 of glide's 31 edits; 0.10.0's covers them, so the two
+  do not compare. Without glide, 17 were missed at 0.9.0 and 16 at 0.10.0.
+
+## Real commits, per project
+
+At 0.9.0 (`f924ecf`), the 20 latest first-parent commits of 34 projects (10 of bitwarden-android
+and iceberg), measured the same way:
+
+| Project | Commits measured | Narrowed | Test executions selected / full | Fewer executions | Missed of at risk |
+|---|--:|--:|--:|--:|--:|
+| anki-android | 14 of 20 | 0 | 64,328 / 64,328 | 0.0% | 0 of 0 |
+| apache-groovy | 10 of 20 | 2 | 9,216 / 11,020 | 16.4% | 0 of 0 |
+| armeria | 20 | 0 | 16,900 / 16,900 | 0.0% | 0 of 0 |
+| bitwarden-android | 10 | 0 | 75,379 / 75,379 | 0.0% | 0 of 0 |
+| commons-io | 19 of 20 | 17 | 26,119 / 145,476 | 82.0% | 0 of 3 |
+| conductor | 20 | 7 | 23,765 / 23,961 | 0.8% | 0 of 0 |
+| detekt | 20 | 7 | 48,179 / 74,078 | 35.0% | 0 of 0 |
+| glide | 19 of 20 | 9 | 27,590 / 29,669 | 7.0% | 0 of 0 |
+| grails-core | 20 | 4 | 18,708 / 23,340 | 19.8% | 0 of 0 |
+| grpc-java | 20 | 12 | 12,118 / 30,281 | 60.0% | 0 of 0 |
+| httpcomponents-client | 20 | 12 | 53,374 / 60,640 | 12.0% | 0 of 0 |
+| iceberg | 10 | 5 | 82,455 / 82,470 | 0.0% | 0 of 0 |
+| jsoup | 20 | 10 | 26,073 / 52,271 | 50.1% | 0 of 0 |
+| junit5 | 18 of 20 | 0 | 58,986 / 58,986 | 0.0% | 0 of 0 |
+| kafka | 20 | 14 | 278,918 / 280,549 | 0.6% | 0 of 1 |
+| kestra | 20 | 1 | 92,652 / 94,249 | 1.7% | 0 of 2 |
+| kotest | 20 | 0 | 72,331 / 72,331 | 0.0% | 0 of 0 |
+| kotlinx-serialization | 20 | 0 | 1,580 / 1,580 | 0.0% | 0 of 0 |
+| ktlint | 20 | 5 | 44,117 / 56,477 | 21.9% | 0 of 0 |
+| micrometer | 20 | 13 | 15,499 / 22,122 | 29.9% | 0 of 10 |
+| micronaut-core | 20 | 2 | 162,258 / 162,568 | 0.2% | 0 of 0 |
+| mockito | 20 | 6 | 32,460 / 46,356 | 30.0% | 0 of 0 |
+| mockk | 20 | 0 | 21,928 / 21,928 | 0.0% | 0 of 1 |
+| moshi | 20 | 16 | 5,057 / 25,284 | 80.0% | 0 of 0 |
+| okio | 20 | 14 | 61,177 / 99,479 | 38.5% | 0 of 0 |
+| opentelemetry-java | 20 | 2 | 5,840 / 6,476 | 9.8% | 0 of 0 |
+| resilience4j | 20 | 10 | 2,483 / 4,965 | 50.0% | 0 of 1 |
+| rxjava | 20 | 2 | 255,885 / 276,173 | 7.3% | 0 of 0 |
+| shenyu | 17 of 20 | 0 | 179,517 / 179,516 | 0.0% | 0 of 0 |
+| spring-boot-webmvc-test | 20 | 8 | 828 / 1,280 | 35.3% | 0 of 0 |
+| spring-framework | 20 | 1 | 46,006 / 48,380 | 4.9% | 0 of 3 |
+| spring-petclinic | 17 of 20 | 1 | 1,293 / 1,299 | 0.5% | 0 of 0 |
+| spring-security | 20 | 10 | 43,618 / 73,612 | 40.7% | 0 of 0 |
+| spring-test | 20 | 1 | 75,188 / 79,065 | 4.9% | 0 of 0 |
+| All 34 | 634 of 660 | 191 | 1,941,825 / 2,302,488 | 15.7% | 0 of 21 |
+
+The median project ran 7.2% fewer test executions; eight ran every test on every commit. Of the 21
+failures at risk, 20 were in a test class the commit left alone, the only kind a selection can
+leave out; 12 of them on a commit that narrowed. A commit is left out when it or its parent did not
+build (apache-groovy 10, spring-petclinic 3, anki-android 3, junit5 2, glide 1), when the project's
+time ran out (anki-android 3, commons-io 1, shenyu 2), or when its selection failed (shenyu 1).
+A test that fails at both a commit and its parent, or only beside other classes and passes alone,
+is not at risk. shenyu's selecting runs counted one test execution more than its full runs.
+resilience4j with isolated recording:
+20 commits, 2,172 / 4,965 (56.3% fewer), 0 of 1 at risk.
+
+Not measured in 0.9.0's run: camel and dubbo (Maven projects measured on one module, which the
+commit replay did not walk then); arrow and gradle (their runners failed before any result was kept);
+duckduckgo-android (the replay could not prepare any of its 20 commits: a file it removes before
+each run no longer exists there); fineract (19 of 20 parents' recording runs ran out of test heap,
+the cause not known then; 1 timed out); okhttp (its latest commits enable Gradle Isolated Projects,
+which yoriwake does not support); spring-boot (a full run took over an hour, the replay's limit per
+run, on every parent tried). camel, dubbo, duckduckgo-android and fineract are in 0.10.0's table
+above.
+
+At 0.7.0 (`02e5ef6`), over longer windows of eight projects:
+
+| Project | Commits measured | Narrowed | Test executions selected / full | Fewer executions | Missed of at risk |
+|---|--:|--:|--:|--:|--:|
+| commons-io | 174 of 197 | 79 | 647,116 / 1,087,201 | 40.5% | 0 of 181 |
+| grails-core | 50 | 4 | 29,073 / 31,603 | 8.0% | 0 of 0 |
+| grpc-java | 50 | 29 | 31,773 / 75,619 | 58.0% | 0 of 0 |
+| httpcomponents-client | 166 of 200 | 73 | 343,870 / 399,904 | 14.0% | 0 of 0 |
+| jsoup | 200 | 32 | 319,604 / 377,142 | 15.3% | 0 of 6 |
+| moshi | 50 | 7 | 54,354 / 63,203 | 14.0% | 0 of 0 |
+| resilience4j | 50 | 27 | 5,626 / 12,201 | 53.9% | 0 of 1 |
+| shenyu | 190 of 200 | 0 | 605,684 / 605,684 | 0.0% | 0 of 182 |
+| All eight | 930 | 251 | 2,037,100 / 2,652,557 | 23.2% | 0 of 370 |
+
+commons-io's commits follow its first-parent history. A commit whose parent did not build is left
+out (httpcomponents-client 34, shenyu 10), as are 23 of commons-io's. grpc-java with isolated
+recording: 33 of 50 narrowed, 27,500 / 75,619 (63.6% fewer), 0 of 0 at risk.
+
+## Jar manifests before reads were recorded
+
+How often this cost a narrowed run before reads were recorded, measured at the 0.2.0 release on 31
+open-source test tasks: in
+three, JUnit 5, Resilience4j and OpenTelemetry Java, a jar manifest on the test classpath takes a
+new `Build-Time` or new OSGi bundle headers on every build, so no selecting run narrowed even at
+the commit the map was recorded at. A day of commits later, Kafka, Gradle, Iceberg, Micrometer and
+Grails builds had also moved a commit id, a build date or an SBOM.
+
+Measured again at 0.3.0 (`0326e9d`, 2026-10-20, one run each) on the same tasks, 29 with a result
+at the commit the map was recorded at and 28 a day later, this rule ran everything on none of them.
+At the recorded commit, Resilience4j narrowed, running 176 of its 234 tests. OpenTelemetry Java
+narrowed but still ran all 262: 147 reached by the edit and 115 sharing a test JVM with it, and the
+run cannot tell how many of those 115 the moved manifest added. JUnit 5 ran everything because its
+map had no coverage for the edited file. A day later no task narrowed, and none ran everything for
+this rule.
