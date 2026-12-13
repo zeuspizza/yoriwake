@@ -144,7 +144,7 @@ The audit reads the map and says how far a change to one class reaches on this s
 stops it from narrowing. Most of its answers are refusals rather than low numbers: it is built to
 tell you not to bother when selection would not pay on your suite. It counts tests, not seconds:
 whether recording repays its cost it answers only from two timings you measure
-(`-Pyoriwake.audit.measureToll`, [Properties and tasks](reference.md#properties-and-tasks)). What
+(`-Pyoriwake.audit.measureToll`, [Properties and tasks](commands.md#properties-and-tasks)). What
 makes a change reach further: [what widens selection](reference.md#what-widens-selection).
 
 ## 5. Watch what it would skip
@@ -244,7 +244,7 @@ Every reason, and what to do about it:
   seen ([what coverage does not record](reference.md#what-coverage-does-not-record)).
 - **Pinning a test** whose dependencies the map cannot see, such as a database or a file another
   build step writes: `@Tag("yoriwake-always-run")` or `alwaysRun`
-  ([Properties and tasks](reference.md#properties-and-tasks)).
+  ([Properties and tasks](commands.md#properties-and-tasks)).
 - **Turning it off** for one run: `-Pyoriwake.disabled`, on Maven `-Dyoriwake.enabled=false`.
 - **A test that should have run and did not:**
   [report a missed test](https://github.com/zeuspizza/yoriwake/issues/new?template=missed-test.yml).
