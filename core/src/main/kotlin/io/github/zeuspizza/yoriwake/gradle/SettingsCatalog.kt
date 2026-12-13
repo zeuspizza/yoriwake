@@ -262,9 +262,6 @@ internal object SettingsCatalog {
     /** The entry whose `-P` key is [property]. */
     fun of(property: String): Entry<*>? = ENTRIES.firstOrNull { it.property == property }
 
-    /** The entry named [name]. */
-    fun named(name: String): Entry<*>? = ENTRIES.firstOrNull { it.name == name }
-
     private fun <T> extensionOnly(name: String, type: Type<T>, default: T, read: Read, keysDigest: Boolean = false) =
         Entry(name, type, default, property = null, narrowing = false, read, extension = name, mavenElement = name, keysDigest = keysDigest)
 

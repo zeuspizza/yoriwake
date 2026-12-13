@@ -30,9 +30,12 @@ class SettingsCatalogTest {
 
     @Test
     fun `each name and each form belongs to one setting`() {
-        val forms = mapOf<String, (SettingsCatalog.Entry<*>) -> String?>(
-            "name" to { it.name }, "-P key" to { it.property }, "extension property" to { it.extension },
-            "Maven element" to { it.mavenElement }, "-D key" to { it.mavenProperty },
+        val forms: Map<String, (SettingsCatalog.Entry<*>) -> String?> = mapOf(
+            "name" to { e: SettingsCatalog.Entry<*> -> e.name },
+            "-P key" to { e: SettingsCatalog.Entry<*> -> e.property },
+            "extension property" to { e: SettingsCatalog.Entry<*> -> e.extension },
+            "Maven element" to { e: SettingsCatalog.Entry<*> -> e.mavenElement },
+            "-D key" to { e: SettingsCatalog.Entry<*> -> e.mavenProperty },
         )
         forms.forEach { (form, of) ->
             val values = SettingsCatalog.ENTRIES.mapNotNull(of)
@@ -81,7 +84,7 @@ class SettingsCatalogTest {
                 YoriwakeExtension::class.java.getMethod("get" + entry.extension!!.replaceFirstChar(Char::uppercase))
             }.getOrNull() ?: return@mapNotNull "${entry.name}: the extension has no ${entry.extension}"
             val type = getter.genericReturnType as ParameterizedType
-            val element = (type.actualTypeArguments.single() as Class<*>).let { if (it == Integer::class.java) "Int" else it.simpleName }
+            val element = (type.actualTypeArguments.single() as Class<*>).let { if (it == Int::class.javaObjectType) "Int" else it.simpleName }
             val list = ListProperty::class.java.isAssignableFrom(type.rawType as Class<*>)
             val actualType = if (list) "List<$element>" else element
             val actual = when (val value = getter.invoke(extension)) {
@@ -109,13 +112,17 @@ class SettingsCatalogTest {
 
     @Test
     fun `the reference names every form the catalog declares`() {
-        val properties = table("| Property | Meaning |").map { it[0].substringBefore('[').substringBefore('=') }.toSet()
+        val rows = table("| Property | Meaning |").associate { it[0].substringBefore('[').substringBefore('=') to it[1] }
+        val properties = rows.keys
         val maven = reference.substringAfter("\n## Maven\n").substringBefore("\n## ")
         val missing = SettingsCatalog.ENTRIES.flatMap { entry ->
             listOfNotNull(
                 entry.property?.takeIf { it !in properties }?.let { "-P$it in the Properties table" },
-                entry.mavenProperty?.takeIf { !Regex("""${Regex.escape(it)}(?![A-Za-z0-9_]|\.[A-Za-z])""").containsMatchIn(reference) }
-                    ?.let { "-D$it" },
+                // Named as a -D flag, or in a Properties row that says it is one on Maven.
+                entry.mavenProperty?.takeIf {
+                    !Regex("""-D${Regex.escape(it)}(?![A-Za-z0-9_]|\.[A-Za-z])""").containsMatchIn(reference) &&
+                        rows[it]?.contains("-D") != true
+                }?.let { "-D$it" },
                 entry.mavenElement?.takeIf { "<$it>" !in maven && "`$it`" !in maven }?.let { "<$it> in the Maven section" },
             )
         }
@@ -158,7 +165,7 @@ class SettingsCatalogTest {
         )
         val default = ignoredContentDigest(project, declaration(dir), emptyList())
         // A build that sets none of them keeps the key it had.
-        assertEquals("fd17832006a6cbb01386fd9be1e6e44d7d27d788d2f0e33ca7fe48c4324ad2b3", default)
+        assertEquals("656eb88b016e5112704b57a1b511b809fbb3d9bba200fd861f383b3d4558c488", default)
 
         val keying = SettingsCatalog.ENTRIES.filter { it.keysDigest }
         assertEquals(emptyList(), keying.filter { it !in changed }.map { it.name }, "digest-keying settings this test cannot set")

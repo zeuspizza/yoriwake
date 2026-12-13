@@ -91,4 +91,16 @@ class ReplaySettingsTest {
             assertTrue(off.getValue(entry.replayName)[3] != on[3], entry.name)
         }
     }
+
+    @Test
+    fun `a setting every project with tests turns on in its extension is reported already on`(@TempDir dir: File) {
+        val root = ProjectBuilder.builder().withProjectDir(dir).build()
+        root.tasks.register("test", org.gradle.api.tasks.testing.Test::class.java)
+        root.extensions.create("yoriwake", YoriwakeExtension::class.java).narrowDependencies.set(true)
+
+        val lines = ReplayTask.catalogLines(root).map { it.split("\t") }.associateBy { it[0] }
+
+        assertEquals("already on: the build turns it on, so the default row is this setting", lines.getValue("narrowDependencies")[3])
+        assertEquals("true", lines.getValue("narrowLineOnlyChanges")[2])
+    }
 }
