@@ -19,7 +19,8 @@ guess.
   commit the map was captured at. Uncommitted, untracked and gitignored files count too, by content,
   so an edited ignored fixture selects the tests that read it. A changed git submodule counts as its
   path whatever its `ignore` setting, or that of a submodule nested in it, untracked files in it
-  included, its own build output too. Build state does not: `.gradle/`, `.kotlin/`,
+  included, its own build output too. Build state does not: `.gradle/`, `.kotlin/` (an untracked file
+  in it still counts unless `.gitignore` covers it; see [What is not supported](#what-is-not-supported)),
   `.intellijPlatform/`, the build directories of this build's projects, and a `build/` directory
   beside any other Gradle build script (`buildSrc`, an included build, a project a TestKit test
   wrote). A change reaches a test
@@ -2748,9 +2749,10 @@ selects through the same windows.
 What it misses, measured at 0.10.0 (`aaad2f9`): replayed offline from the per-test rules recorded
 on 354 narrowed generated edits in 37 open-source projects, it would have missed 18 of the 3,910
 failures the two windows put at risk (0.46%), with dubbo, kafka, micrometer and opentelemetry-java
-the suites over 5%: suites not to use it on. How far it narrows: it ran 251,696 of the 650,157
+the suites over 5%: suites not to use it on. Not comparable with 0.9.0's 54 missed: its replay left
+out 21 of glide's 31 edits, which this one covers; without glide, 17 were missed then and 16 now. How far it narrows: it ran 251,696 of the 650,157
 tests the safe rule ran on those edits (61.3% fewer); on the 213 of them in single-JVM suites the
-median ran 44.3 percentage points less of the suite, but the answer is per suite: 66 to 94 points
+median ran 44.3 percentage points less of the suite, but the answer is per suite: 67 to 94 points
 on grpc-java, camel, spring-test, spring-boot, dubbo, mockk, spring-security, moshi and
 spring-framework; at most 6 on armeria, iceberg, junit5, kotlinx-serialization,
 spring-boot-webmvc-test, spring-petclinic, conductor, micronaut-core and kestra. Shares of tests,
@@ -2976,7 +2978,8 @@ with its figures. Rows of one sample, not rates.
   mockito's two builds have none at all: every selecting run there ran all tests on Kotlin's live
   daemon session file (see [What is not supported](#what-is-not-supported)). The budget row is the
   first budgeted recording after a shared one. Optimistic mode is replayed offline from each
-  narrowed change's decision record.
+  narrowed change's decision record; unlike 0.9.0's, it covers all of glide's edits, so its misses do
+  not compare with 0.9.0's 55.
 - **Tests and shares count tests, not time.** The default's median share is 100% because most
   changes still ran the whole suite; a narrowed run also keeps its fixed costs (configuration,
   compilation, JVM start).

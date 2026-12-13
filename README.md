@@ -156,7 +156,8 @@ measured:
 
 - The default missed none. Every miss of isolated recording and the budget is an order-dependent
   test, which no setting protects.
-- Optimistic mode's misses are the cost it is chosen for.
+- Optimistic mode's misses are the cost it is chosen for. 0.9.0's figure left out most of glide's
+  edits, which this run covers, so the two do not compare; without glide, 17 missed then, 16 now.
 
 [Per project](docs/reference.md#real-commits-per-project),
 [each setting](docs/reference.md#what-each-setting-buys-measured), and
