@@ -23,7 +23,8 @@ class SettingsCatalogTest {
 
     private val root = listOf(File(".."), File(".")).first { File(it, "docs/reference.md").isFile }
     // Line endings as checked out, which on Windows are CRLF.
-    private val reference = File(root, "docs/reference.md").readText().replace("\r\n", "\n")
+    private val reference =
+        (File(root, "docs/reference.md").readText() + "\n" + File(root, "docs/commands.md").readText()).replace("\r\n", "\n")
     private val mavenSettings = File(root, "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Settings.kt").readText()
 
     private fun sourceText(dir: String): String =

@@ -173,7 +173,7 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   each such file; see [Files written into the source tree](#files-written-into-the-source-tree).
   Five kinds of file are no change: an IDE's state (anything under an `.idea`, `.vscode` or
   `.fleet` directory at any depth, and `*.iml` files); a file the build's `notReadByTests` lists
-  (see [Properties and tasks](#properties-and-tasks)); a path the build's `pathIgnore` declares, or
+  (see [Properties and tasks](commands.md#properties-and-tasks)); a path the build's `pathIgnore` declares, or
   one of its [defaults](#the-defaults) matches (README, Markdown, AsciiDoc and release-notes files,
   docs-site sources, API dumps, `docs/`, `.github/`, another build this one does not include and a
   Node project beside the build), unless kept (see [Paths no test reads](#paths-no-test-reads));
@@ -186,7 +186,7 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   classes, which no class, resource or path the task hands its tests names. The console counts the first two and names each
   of the third, each build script or other file of the fourth, and each source of the fifth;
 - a changed path a `dependsOn` entry matches, for that entry's task (`declared-path-changed`); see
-  [Properties and tasks](#properties-and-tasks);
+  [Properties and tasks](commands.md#properties-and-tasks);
 - a changed class the map has never recorded (`no-coverage-for-changed`), because uncovered and
   unrecordable look the same. A test class this task runs is one exception: discovery runs it
   whatever the map knows. A class a capturing test JVM loaded or read but never executed (an
@@ -456,21 +456,6 @@ map captured before 0.7.0 records no attributes, so such a manifest still counts
 capture). `properties { ignoreProperty(...) }` is not honoured: declare such a file in
 `stampedFiles`. Gradle does not publish its normalization; yoriwake reads Gradle's internal state,
 and where a Gradle version keeps it elsewhere the run says so and the change counts.
-
-How often this cost a narrowed run before reads were recorded, measured at the 0.2.0 release on 31
-open-source test tasks: in
-three, JUnit 5, Resilience4j and OpenTelemetry Java, a jar manifest on the test classpath takes a
-new `Build-Time` or new OSGi bundle headers on every build, so no selecting run narrowed even at
-the commit the map was recorded at. A day of commits later, Kafka, Gradle, Iceberg, Micrometer and
-Grails builds had also moved a commit id, a build date or an SBOM.
-
-Measured again at 0.3.0 (`0326e9d`, 2026-10-20, one run each) on the same tasks, 29 with a result
-at the commit the map was recorded at and 28 a day later, this rule ran everything on none of them.
-At the recorded commit, Resilience4j narrowed, running 176 of its 234 tests. OpenTelemetry Java
-narrowed but still ran all 262: 147 reached by the edit and 115 sharing a test JVM with it, and the
-run cannot tell how many of those 115 the moved manifest added. JUnit 5 ran everything because its
-map had no coverage for the edited file. A day later no task narrowed, and none ran everything for
-this rule.
 
 ### Constants stamped on every build
 
@@ -1476,28 +1461,12 @@ evicts the entries accessed longest ago, and it removes any entry not accessed i
 runs every test in that job; it never skips one. Pull requests do not save, so once a job's entries
 are gone each of its pull-request builds runs in full until the default branch saves again.
 
-Entries measured at 0.3.0, one recording build of one test task each, compressed as the cache
-stores them (more in [the benchmarks](benchmarks.md#cache-entry-size)):
-
-| project | test task | tests run | entry |
-|---|---|---:|---:|
-| okhttp | `:okhttp-tls:test` | 112 | 0.07 MB |
-| grpc-java | `:grpc-core:test`, 2 tests failing | 1,536 | 0.23 MB |
-| iceberg | `:iceberg-core:test` | 8,785 | 0.91 MB |
-| rxjava | `test` | 14,221 | 1.29 MB |
-| rxjava, `-Pyoriwake.isolatedCapture` | `test` | 14,221 | 2.76 MB |
-
-The size follows more than the test count: before compression, iceberg's map is nearly four times
-rxjava's on fewer tests. A job that runs several test tasks, as `./gradlew test` does in a
-multi-module build, saves one map per task in its entry, so its entry is larger by theirs; that was
-not measured. For a job running one test task, budget with the largest, 2.76 MB: 10 GB divided by
-it is about 3,600 entries, arithmetic rather than a measurement, before the other caches the
-repository keeps. yoriwake-action v0.2.1 and earlier also saved `raw/`, which made the same entries
-0.14 to 8.25 MB.
+Entry sizes measured at 0.3.0, and the budget arithmetic from them, are in
+[the history](history.md#cache-entry-sizes-at-030).
 
 Each recording run prints its task's map size on its `map updated` line (`S on disk`): what the
 cache keeps of that task, before compression. The cache stores it compressed, so the entry is
-smaller, as the table above shows.
+smaller, as [the sizes measured at 0.3.0](history.md#cache-entry-sizes-at-030) show.
 
 ### When to refresh
 
@@ -1617,24 +1586,9 @@ selecting builds run your tests exactly as they did.
   Failsafe execution, that the invocation records in isolation, so record tests that cannot run
   concurrently in an invocation without it. Gradle also caps test JVMs at `--max-workers`, which
   defaults to the machine's processors; Maven has no such cap, so under `-T` each module building
-  at the same time starts its own. Measured on GitHub's 4-core `ubuntu-24.04`
-  runners at `6d15f47` (the plugin of 0.4.0), three recordings per arm, four forks took 20 to 31%
-  off the isolated recording of opentelemetry-java, micronaut-core and moshi, which stayed 3.5 to
-  34 times the shared one. The cost follows the number of test classes, each paying a JVM start.
-- **What it buys, measured at 0.6.0** (`941d581`) on 42 open-source Gradle projects, 460 generated
-  single-file changes each selected against both maps, on GitHub's shared runners. On the 38
-  whose isolated arm finished, the isolated map ran fewer tests on 28 (809,275 against 987,979 over
-  all rows) but narrowed fewer changes (242 against 260), and its recording took a median of 8.7
-  times the shared one (1.1 to 83 times). Weighing the extra recording against the selecting time
-  it saves, the median project needs about 88 selecting runs per recording to pay it back; 13 of the
-  42 never do, the four that did not finish among them. That is why it stays a choice and not the
-  default. These are rows of one sample, not rates.
-- **Where it paid back within ten selecting runs:** okhttp, okio, resilience4j, opentelemetry-java,
-  and Kafka's `clients` and `core` modules. On their changes the isolated map ran 46 to 84% of the
-  tests the shared one ran. Other suites held as much by `shares-jvm-with-change` did not pay it
-  back, so compare both maps on a few of your own changes, with the recording time, before
-  switching. The plugin does not choose this per project: you set it on the job that records the
-  map.
+  at the same time starts its own.
+- **Earlier measurements:** what isolated recording bought at 0.6.0, and where it paid back, are in
+  [the history](history.md#isolated-recording-measured-at-060).
 - **Only a recording run updates it.** A selecting run that falls back to a full run still runs
   every test, with your fork settings, but leaves a map holding any JVM recorded in isolation
   exactly as it is, and says so. Recording that run would replace the isolated records with
@@ -1715,15 +1669,7 @@ records shared, with one line saying the budget is Gradle-only for now.
   and reports, and your task's extensions (test retry, a JaCoCo report reading your task's data) do
   not see them. If that task does not run, their tests are missing from the map and run on every
   selecting build until the next recording.
-- **Measured on one machine**, with the plugin's development line before 0.7.0, on generated
-  single-file changes; rows of one sample, not rates. Recording time is against a shared recording
-  of the same task on the same machine; tests selected are against the same changes selected from
-  a map recorded shared. grpc-java recorded in 1.72 times the shared recording, both tasks in one
-  invocation, with 17 of 81 classes alone, and its 9 changes selected 7,506 tests instead of
-  14,263. mockito recorded in 1.91 times and okio, where every class fits the budget, in 1.07
-  times, each as two separate invocations without the companion task; their changes selected
-  11,850 tests instead of 23,046 (12 changes) and 5,091 instead of 15,921 (4 changes). No failing
-  test was missed because of it.
+- **Earlier measurements** on one machine, before 0.7.0, are in [the history](history.md#isolated-recording-measured-before-070).
 - **Not used:** a class-data-sharing archive to start the isolated JVMs faster. Gradle puts class
   directories first on the test classpath, and a dynamic archive refuses them.
 - It does not catch order dependence, as above.
@@ -2746,8 +2692,7 @@ selects through the same windows.
 What it misses, measured at 0.10.0 (`aaad2f9`): replayed offline from the per-test rules recorded
 on 354 narrowed generated edits in 37 open-source projects, it would have missed 18 of the 3,910
 failures the two windows put at risk (0.46%), with dubbo, kafka, micrometer and opentelemetry-java
-the suites over 5%: suites not to use it on. Not comparable with 0.9.0's 54 missed: its replay left
-out 21 of glide's 31 edits, which this one covers; without glide, 17 were missed then and 16 now. How far it narrows: it ran 251,696 of the 650,157
+the suites over 5%: suites not to use it on. How far it narrows: it ran 251,696 of the 650,157
 tests the safe rule ran on those edits (61.3% fewer); on the 213 of them in single-JVM suites the
 median ran 44.3 percentage points less of the suite, but the answer is per suite: 67 to 94 points
 on grpc-java, camel, spring-test, spring-boot, dubbo, mockk, spring-security, moshi and
@@ -2917,7 +2862,7 @@ the Gradle plugin.
   and `yoriwakeExplain`, `mvn test-compile yoriwake:doctor` is
   [`yoriwakeDoctor`](#checking-a-build-before-its-first-run) (without `test-compile`, what needs
   compiled resources is not checked), `mvn test-compile yoriwake:query` and `mvn yoriwake:mcp-setup` are
-  `yoriwakeQuery` and `yoriwakeMcpSetup` ([For coding agents](#for-coding-agents)), and
+  `yoriwakeQuery` and `yoriwakeMcpSetup` ([For coding agents](../llms.txt)), and
   `mvn yoriwake:replay` is `yoriwakeReplay` ([Replaying on Maven](#replaying-on-maven));
   `-Dyoriwake.execution=<id>` picks one execution. `explain` compares the
   environment as the selecting run would, so pass it the same `-D` values, and names the variables
@@ -2948,8 +2893,8 @@ Measured at 0.10.0 (`aaad2f9`) on two samples, on GitHub's shared runners. Gener
 single-file changes that break tests, in 39 open-source Gradle and Maven projects, each selected
 against a map recorded with each setting. Real commits: the 20 latest first-parent commits of 12
 projects ([per project](#real-commits-per-project)), each selected against its parent's map and
-checked against its own full run; 0.9.0 measured 34, so the real-commit columns do not compare
-with its figures. Rows of one sample, not rates.
+checked against its own full run; the real-commit columns do not compare with earlier releases'
+([history](history.md)). Rows of one sample, not rates.
 
 | Setting | Projects | Changes | Failures missed | Tests selected per change (median) | Share of suite (median) | Recording time vs default | Real commits: test executions of full | Real commits: missed of at risk |
 |---|--:|--:|--:|--:|--:|---|--:|--:|
@@ -2975,8 +2920,7 @@ with its figures. Rows of one sample, not rates.
   mockito's two builds have none at all: every selecting run there ran all tests on Kotlin's live
   daemon session file (see [What is not supported](#what-is-not-supported)). The budget row is the
   first budgeted recording after a shared one. Optimistic mode is replayed offline from each
-  narrowed change's decision record; unlike 0.9.0's, it covers all of glide's edits, so its misses do
-  not compare with 0.9.0's 55.
+  narrowed change's decision record.
 - **Tests and shares count tests, not time.** The default's median share is 100% because most
   changes still ran the whole suite; a narrowed run also keeps its fixed costs (configuration,
   compilation, JVM start).
@@ -2996,8 +2940,8 @@ The default setting's real-commit figures above, per project, at 0.10.0 (`aaad2f
 first-parent commits of each project's default branch, each selected against its parent's map and
 checked against its own full run. Fewer executions is the share of test executions the selection
 did not run, pooled over the project's commits; at risk is the tests that fail at a commit and
-passed at its parent. One run each. This run measured 12 projects; the 34 of 0.9.0's run follow
-below it, unchanged.
+passed at its parent. One run each. This run measured 12 projects; earlier releases' tables are in
+[the history](history.md).
 
 | Project | Commits measured | Narrowed | Test executions selected / full | Fewer executions | Missed of at risk |
 |---|--:|--:|--:|--:|--:|
@@ -3025,321 +2969,15 @@ and passes alone, is not at risk. shenyu's selecting runs counted one test execu
 full runs. resilience4j with isolated recording: 20 commits, 1,429 / 4,965 (71.2% fewer), 0 of 1 at
 risk.
 
-At 0.9.0 (`f924ecf`), the 20 latest first-parent commits of 34 projects (10 of bitwarden-android
-and iceberg), measured the same way:
-
-| Project | Commits measured | Narrowed | Test executions selected / full | Fewer executions | Missed of at risk |
-|---|--:|--:|--:|--:|--:|
-| anki-android | 14 of 20 | 0 | 64,328 / 64,328 | 0.0% | 0 of 0 |
-| apache-groovy | 10 of 20 | 2 | 9,216 / 11,020 | 16.4% | 0 of 0 |
-| armeria | 20 | 0 | 16,900 / 16,900 | 0.0% | 0 of 0 |
-| bitwarden-android | 10 | 0 | 75,379 / 75,379 | 0.0% | 0 of 0 |
-| commons-io | 19 of 20 | 17 | 26,119 / 145,476 | 82.0% | 0 of 3 |
-| conductor | 20 | 7 | 23,765 / 23,961 | 0.8% | 0 of 0 |
-| detekt | 20 | 7 | 48,179 / 74,078 | 35.0% | 0 of 0 |
-| glide | 19 of 20 | 9 | 27,590 / 29,669 | 7.0% | 0 of 0 |
-| grails-core | 20 | 4 | 18,708 / 23,340 | 19.8% | 0 of 0 |
-| grpc-java | 20 | 12 | 12,118 / 30,281 | 60.0% | 0 of 0 |
-| httpcomponents-client | 20 | 12 | 53,374 / 60,640 | 12.0% | 0 of 0 |
-| iceberg | 10 | 5 | 82,455 / 82,470 | 0.0% | 0 of 0 |
-| jsoup | 20 | 10 | 26,073 / 52,271 | 50.1% | 0 of 0 |
-| junit5 | 18 of 20 | 0 | 58,986 / 58,986 | 0.0% | 0 of 0 |
-| kafka | 20 | 14 | 278,918 / 280,549 | 0.6% | 0 of 1 |
-| kestra | 20 | 1 | 92,652 / 94,249 | 1.7% | 0 of 2 |
-| kotest | 20 | 0 | 72,331 / 72,331 | 0.0% | 0 of 0 |
-| kotlinx-serialization | 20 | 0 | 1,580 / 1,580 | 0.0% | 0 of 0 |
-| ktlint | 20 | 5 | 44,117 / 56,477 | 21.9% | 0 of 0 |
-| micrometer | 20 | 13 | 15,499 / 22,122 | 29.9% | 0 of 10 |
-| micronaut-core | 20 | 2 | 162,258 / 162,568 | 0.2% | 0 of 0 |
-| mockito | 20 | 6 | 32,460 / 46,356 | 30.0% | 0 of 0 |
-| mockk | 20 | 0 | 21,928 / 21,928 | 0.0% | 0 of 1 |
-| moshi | 20 | 16 | 5,057 / 25,284 | 80.0% | 0 of 0 |
-| okio | 20 | 14 | 61,177 / 99,479 | 38.5% | 0 of 0 |
-| opentelemetry-java | 20 | 2 | 5,840 / 6,476 | 9.8% | 0 of 0 |
-| resilience4j | 20 | 10 | 2,483 / 4,965 | 50.0% | 0 of 1 |
-| rxjava | 20 | 2 | 255,885 / 276,173 | 7.3% | 0 of 0 |
-| shenyu | 17 of 20 | 0 | 179,517 / 179,516 | 0.0% | 0 of 0 |
-| spring-boot-webmvc-test | 20 | 8 | 828 / 1,280 | 35.3% | 0 of 0 |
-| spring-framework | 20 | 1 | 46,006 / 48,380 | 4.9% | 0 of 3 |
-| spring-petclinic | 17 of 20 | 1 | 1,293 / 1,299 | 0.5% | 0 of 0 |
-| spring-security | 20 | 10 | 43,618 / 73,612 | 40.7% | 0 of 0 |
-| spring-test | 20 | 1 | 75,188 / 79,065 | 4.9% | 0 of 0 |
-| All 34 | 634 of 660 | 191 | 1,941,825 / 2,302,488 | 15.7% | 0 of 21 |
-
-The median project ran 7.2% fewer test executions; eight ran every test on every commit. Of the 21
-failures at risk, 20 were in a test class the commit left alone, the only kind a selection can
-leave out; 12 of them on a commit that narrowed. A commit is left out when it or its parent did not
-build (apache-groovy 10, spring-petclinic 3, anki-android 3, junit5 2, glide 1), when the project's
-time ran out (anki-android 3, commons-io 1, shenyu 2), or when its selection failed (shenyu 1).
-A test that fails at both a commit and its parent, or only beside other classes and passes alone,
-is not at risk. shenyu's selecting runs counted one test execution more than its full runs.
-resilience4j with isolated recording:
-20 commits, 2,172 / 4,965 (56.3% fewer), 0 of 1 at risk.
-
-Not measured in 0.9.0's run: camel and dubbo (Maven projects measured on one module, which the
-commit replay did not walk then); arrow and gradle (their runners failed before any result was kept);
-duckduckgo-android (the replay could not prepare any of its 20 commits: a file it removes before
-each run no longer exists there); fineract (19 of 20 parents' recording runs ran out of test heap,
-the cause not known then; 1 timed out); okhttp (its latest commits enable Gradle Isolated Projects,
-which yoriwake does not support); spring-boot (a full run took over an hour, the replay's limit per
-run, on every parent tried). camel, dubbo, duckduckgo-android and fineract are in 0.10.0's table
-above.
-
-At 0.7.0 (`02e5ef6`), over longer windows of eight projects:
-
-| Project | Commits measured | Narrowed | Test executions selected / full | Fewer executions | Missed of at risk |
-|---|--:|--:|--:|--:|--:|
-| commons-io | 174 of 197 | 79 | 647,116 / 1,087,201 | 40.5% | 0 of 181 |
-| grails-core | 50 | 4 | 29,073 / 31,603 | 8.0% | 0 of 0 |
-| grpc-java | 50 | 29 | 31,773 / 75,619 | 58.0% | 0 of 0 |
-| httpcomponents-client | 166 of 200 | 73 | 343,870 / 399,904 | 14.0% | 0 of 0 |
-| jsoup | 200 | 32 | 319,604 / 377,142 | 15.3% | 0 of 6 |
-| moshi | 50 | 7 | 54,354 / 63,203 | 14.0% | 0 of 0 |
-| resilience4j | 50 | 27 | 5,626 / 12,201 | 53.9% | 0 of 1 |
-| shenyu | 190 of 200 | 0 | 605,684 / 605,684 | 0.0% | 0 of 182 |
-| All eight | 930 | 251 | 2,037,100 / 2,652,557 | 23.2% | 0 of 370 |
-
-commons-io's commits follow its first-parent history. A commit whose parent did not build is left
-out (httpcomponents-client 34, shenyu 10), as are 23 of commons-io's. grpc-java with isolated
-recording: 33 of 50 narrowed, 27,500 / 75,619 (63.6% fewer), 0 of 0 at risk.
-
 ## For coding agents
 
-A coding agent, or any script, can ask which tests a change needs, and why, without running them:
-
-```bash
-./gradlew yoriwakeQuery                                   # the pending change
-./gradlew yoriwakeQuery --file=src/main/java/a/Foo.java   # as if Foo.java changed too
-mvn -o -q test-compile yoriwake:query -Dyoriwake.query.files=lib/src/main/java/a/Foo.java
-```
-
-Each test task (on Maven, each Surefire and Failsafe execution) writes `query.json` beside its map,
-or into `--output-dir` (`-Dyoriwake.query.outputDir`), which belongs outside the working tree or in
-an ignored directory: a file the query leaves untracked there is a change the next run forces on. It takes the selecting run's own steps on a
-copy of the map and decides each test through the test JVM's own rule, as `yoriwakeExplain` does,
-so it runs no test and leaves the map, the change set and `explain.json` as they were. It runs the
-build's own configuration and compilation, which can do anything the build can; yoriwake's own code
-opens no connection.
-
-Options, each repeatable where it names a list: `--file` (a path, relative to the build's root, to
-the repository, or absolute), `--class` (a class; its source file in any project of the build),
-`--patch` (a unified diff file; both sides of each file it touches), `--test-task`, `--output-dir`,
-`--limit`, `--variants` (see `variants` below), or `--request`, a file holding them,
-which is how the MCP server passes them. On Maven:
-`-Dyoriwake.query.files`, `classes` (comma-separated), `patch`, `outputDir`, `limit`, `variants`, or
-`request`; there a `narrowDependencies` variant decides as the build's own settings do, since a query
-on Maven judges no dependency bump. What they name only joins the pending change, every edit since the map's capture: the run
-executes the whole working tree, so an answer for one file alone would name fewer tests than it
-runs. A class no project's sources hold is listed in `inputs.unresolved`. Ask after editing where
-you can: a file asked about before its edit is judged on the bytes it has now, and an edit to a
-constant, an inline function or an annotation can make the run wider than the answer.
-
-`query.json`, version 1:
-
-| Field | Meaning |
-|---|---|
-| `task`, `pluginVersion`, `base`, `mapCommit`, `mode` | Which task, which plugin, against which commit, the map's capture commit, the mode |
-| `selectable` | False when yoriwake neither captures nor selects for the task (declined, no agent on the classpath): every test runs |
-| `fullRun`, `fullRunKind`, `refusalKind`, `reason` | Whether, and why, every test runs; the tokens `explain.json` uses |
-| `run` | `selected`, or `everything`. With `everything` there is no `tests` field at all, so a reader that iterates it fails rather than running nothing |
-| `tests` | Each test the run includes: `id`, `className`, `verdict` and `rules`, the reason and rule tokens `decisions.tsv` writes for it. A template's or factory's invocations are listed once, as the template |
-| `known`, `selected`, `truncated` | How many tests the map knows, how many the run includes, whether `--limit` cut `tests` |
-| `inputs` | What was asked: `files`, `classes`, `patchPaths`, `unresolved`, and `unedited`: the paths asked for that git does not report changed. They count as changed, but their classes are still the capture's, so the answer is not `complete` |
-| `changedClasses`, `unmappablePathsSample` | How many classes changed; the paths no class maps to, which force |
-| `alsoRuns` | What the run decides only when its tests start, which no list can name: `notInMapClasses` (test output classes no map id names: new test classes, and helpers), `changedTestClasses` (known test classes whose source changed, which may hold a new test), `alwaysRunPatterns`, `tags` (the pin and declared-dependency tags found on the test runtime classpath), `tagScanIncomplete` |
-| `complete`, `incompleteReasons` | Whether the run runs only the listed tests, and if not, why |
-| `runCommand` | The command that executes the selecting run of this task |
-| `variants` | Only with `--variants`: each setting asked for, by name, decided from the same map and change set as the build's own settings with that setting's flags on, as a run with those flags decides it. A name is `default` or flags joined by `+` (`optimistic`, `narrowDependencies`, `narrowLineOnlyChanges`, `narrowPlainRunners`), such as `--variants=default,optimistic,narrowDependencies+narrowLineOnlyChanges`. Each holds `fullRun`, `fullRunKind`, `reason`, `known`, and when not a full run `selected`, `tests` (ids only) and `alsoRuns` (`notInMapClasses`, `changedTestClasses`) |
-
-`complete: false` is the normal state of a real build, since helper classes land in
-`notInMapClasses`. A task off the JUnit Platform (plain JUnit 4 without `narrowPlainRunners`,
-TestNG) answers that every test runs, as its selecting run does. `complete: false` means the list is not the whole run, and `complete: true` is no licence to run
-the list some other way either: **execute with `runCommand`**, never by turning `tests` into
-`--tests` patterns, which miss the tests only the run can name. The answer covers what the build
-settles at configuration; a task action that switches on parallelism later is seen only by the run.
-
-### The MCP server
-
-The plugin carries a small Model Context Protocol server, with no dependencies, that makes the
-query a tool call in any MCP client:
-
-```bash
-./gradlew yoriwakeMcpSetup      # or: mvn yoriwake:mcp-setup
-```
-
-extracts it to `.gradle/yoriwake-mcp/yoriwake-mcp.jar` (`.yoriwake/yoriwake-mcp/` on Maven) and
-prints the configuration to add to the project's .mcp.json:
-
-```json
-{"mcpServers": {"yoriwake": {"command": "java", "args": ["-jar", ".gradle/yoriwake-mcp/yoriwake-mcp.jar", "serve"]}}}
-```
-
-The server speaks MCP over stdio, revisions 2026-07-28 and 2025-11-25, and offers one tool,
-`yoriwake_select_tests` (`files`, `classes`, `patch`, `base`, `testTask`, `limit`). A call runs
-`yoriwakeQuery` (on Maven, `test-compile yoriwake:query`) offline in the build it was started in,
-fixed when it starts (`--project <dir>`, else its working directory): no call can point it at
-another checkout, and a value starting with `-` is refused, so none can become a build switch. It
-returns every task's answer, the projects that wrote none (`unanswered`: every test of them runs),
-whether the whole answer is `complete`, and one `runCommand` for every task with tests to run. A
-failed or timed-out build (300 seconds) is a tool error, never an empty answer; so is a class no
-project holds. A list cut at `limit` (500 by default) is saved whole to `last-query.json` beside the
-jar. The tool is not marked read-only: a call runs the build's own code, so a client asks before
-each call unless you allow it. Run `yoriwakeMcpSetup` again after upgrading the plugin; the server
-refuses to answer for a plugin of another version.
-
-An agent's loop: ask before editing, with the files about to change; edit; ask again with no input;
-run the answer's `runCommand`; on `run: "everything"`, read `reason` before running the whole
-suite. For the project's instructions to coding agents:
-
-```text
-Before and after editing, call yoriwake_select_tests (or ./gradlew yoriwakeQuery).
-Run the tests with the answer's runCommand, never with --tests built from its list.
-complete: false is normal: the run also runs tests the list cannot name.
-run: "everything" means the whole suite; read reason first.
-```
+The query, its `query.json` and the MCP server are documented in [`llms.txt`](../llms.txt), the
+one self-contained page for coding agents.
 
 ## Properties and tasks
 
-Every property is a Gradle project property: `-P<name>` on the command line or in
-`gradle.properties`, except `yoriwake.mode`, which only the command line may set. A switch is on when bare (`-Pyoriwake.select`) or `true`, off when absent or
-`false`; any other value fails the build.
-
-| Property | Meaning |
-|---|---|
-| `yoriwake.select` | Select. Without it nothing is ever skipped; a run only captures. |
-| `yoriwake.fullRun` | On a selecting run, run every test and record the map instead. See [Forcing a full run](#forcing-a-full-run). |
-| `yoriwake.observe` | Run every test, record the map, and report what selection would have left out. Not with `yoriwake.select`. See [Observing before you select](#observing-before-you-select). |
-| `yoriwake.complement[=<dir>]` | Run every test but those the selecting run at this commit ran, from this build's record or from a saved `.gradle/yoriwake` in `<dir>`. Not a switch: bare or `true` reads this build's own record, `false` is off, any other value is a directory. Not with `yoriwake.select` or `yoriwake.observe`. See [Running what a selection skipped](#running-what-a-selection-skipped). |
-| `yoriwake.mode=safe\|optimistic` | On a selecting run, `optimistic` drops the shared-JVM windows the change opens and runs fewer tests than the safe rule. Command line only. See [Optimistic mode](#optimistic-mode). |
-| `yoriwake.base=<ref>` | What to diff against. Defaults to the merge base with the branch upstream, widened to the map's age. Must be a single commit, not a range. |
-| `yoriwake.alwaysRun=<glob>[,<glob>…]` | Tests that may never be skipped, for this run. |
-| `yoriwake.trustedMaps=<file>` | Narrow only from a map whose digest the file lists. See [Who can write the map you restore](#who-can-write-the-map-you-restore). |
-| `yoriwake.disabled` | Leave the build entirely alone: nothing scoped, injected, captured or selected. |
-| `yoriwake.trial` | Through the init script: run every test task in full, recording, and report whether each recorded. See [Try it without editing your build](#try-it-without-editing-your-build). Refuses `yoriwake.select` and `yoriwake.observe`. |
-| `yoriwake.narrowPlainRunners` | Let a selecting run of a plain JUnit 4 task leave out whole test classes. Overrides the build's `narrowPlainRunners`; `=false` turns it off. See [Narrowing plain JUnit 4 by class](#narrowing-plain-junit-4-by-class). |
-| `yoriwake.narrowDependencies` | Judge a changed build file by its text when the map records no test inputs. Overrides the build's `narrowDependencies`; `=false` turns it off. See [Dependency bumps](#dependency-bumps). |
-| `yoriwake.narrowLineOnlyChanges` | Let a selecting run narrow an edit that changes only comments, blank lines or line breaks. Overrides the build's `narrowLineOnlyChanges`; `=false` turns it off. See [Line-only changes](#line-only-changes). |
-| `yoriwake.isolatedCapture` | Record the map with a fresh test JVM per test class. Slower to record, narrower to select; a selecting run is unchanged. See [Recording each test class in its own JVM](#recording-each-test-class-in-its-own-jvm). |
-| `yoriwake.isolatedCaptureForks=<N>` | With `yoriwake.isolatedCapture`: run up to `<N>` test JVMs at a time, or the machine's processors for `cores`, while recording in isolation; never fewer than the build's own. Off by default, and does nothing without `isolatedCapture`. See [Recording each test class in its own JVM](#recording-each-test-class-in-its-own-jvm). |
-| `yoriwake.isolatedCaptureBudget=<n>x` | Let a recording run take up to n times a shared recording, wall clock, and record the test classes the previous map ranks widest each in its own JVM. `1x` (the default) is off; `isolatedCapture` wins. See [Isolating only the widest classes, within a budget](#isolating-only-the-widest-classes-within-a-budget). |
-| `yoriwake.recordSequentially` | Record a suite that runs tests in parallel inside one JVM by running them one at a time; selecting runs keep its parallel scheduling. Overrides the extension's `recordSequentially`. |
-| `yoriwake.audit.measureToll` | With the audit: answer the payback question from two supplied timings. `-D` on Maven. |
-| `yoriwake.audit.instrumentedSeconds=<s>` | With `measureToll`: a full instrumented run's duration. `-D` on Maven. |
-| `yoriwake.audit.uninstrumentedSeconds=<s>` | With `measureToll`: the same run with `yoriwake.disabled` (`-Dyoriwake.enabled=false` on Maven). |
-| `yoriwake.replay=<dir>` | Where `yoriwakeDoctor` reads a replay's table; default `build/yoriwake-replay`. See [Settings measured on your history](#settings-measured-on-your-history). |
-
-`yoriwake.internal.*` properties exist for this project's own measurements and are unsupported:
-they may change or disappear in any release.
-
-[`scripts/measure-toll.sh`](../scripts/measure-toll.sh) `<dir> <task>` runs both timed builds and
-then the audit with them. It runs your suite twice. On a Maven build (a `pom.xml` and no Gradle
-wrapper) it takes a goal, `<dir> verify -pl <module>`, runs `./mvnw` or `mvn`, and calls
-`mvn yoriwake:audit`; the timings are the whole invocation's, so the audit answers only when it
-audits one execution (`-pl`, `-Dyoriwake.execution=<id>`). Both runs keep the build's JaCoCo
-agent, so the toll leaves JaCoCo's own cost out.
-
-The extension, `yoriwake { }` in the build script of each project that applies the plugin:
-
-| Property | Type | Default | Meaning |
-|---|---|---|---|
-| `enabled` | `Boolean` | `true` | `false` leaves the build entirely alone, as `-Pyoriwake.disabled` does. |
-| `alwaysRun` | `List<String>` | empty | Tests that may never be skipped: a class, a method (`Class.method`), or a glob. |
-| `fullRunBranches` | `List<String>` | empty | Branches on which a selecting run runs every test and records the map instead. See [When to refresh](#when-to-refresh). |
-| `fullRunEveryBuilds` | `Int` | unset | Run every test on a task's Nth build since its last full run, N being this value. |
-| `fullRunEveryDays` | `Int` | unset | Run every test once this many days have passed since a task's last full run; with both set, whichever comes first. |
-| `notReadByTests` | `List<String>` | empty | Deprecated: use `pathIgnore`. Globs of files no test or build reads: a changed one is no change. |
-| `pathIgnore` | `List<String>` | empty | Ant-style globs of paths no test reads: a changed one leaves the change set, unless protected. Matched before the defaults. See [Paths no test reads](#paths-no-test-reads). |
-| `pathIgnoreDefaults` | `Boolean` | `true` | Ignore README, Markdown, AsciiDoc and release-notes files, docs-site sources, API dumps, `docs/`, `.github/`, builds this one does not include and Node projects beside the build without listing them. See [The defaults](#the-defaults). |
-| `pathIgnoreNodeStrict` | `Boolean` | `false` | Keep a Node project's files, which the defaults leave out, whenever a compiled test class names `node`. See [The defaults](#the-defaults). |
-| `stampedFiles` | `List<String>` | empty | Globs of build output on the test classpath stamped on every build that no test depends on: a changed one is no change. See [Generated files on the test classpath](#generated-files-on-the-test-classpath). |
-| `stampedConstants` | `List<String>` | empty | `<class>#<field>` compile-time constants stamped on every build that no test depends on: a class whose only change is their values is no change. See [Constants stamped on every build](#constants-stamped-on-every-build). |
-| `environmentInclude` | `List<String>` | empty | Environment variables compared besides `TZ`, `LANG` and `LC_ALL`. See [The environment fingerprint](#the-environment-fingerprint). |
-| `systemPropertyIgnore` | `List<String>` | empty | System properties left out of that comparison. |
-| `dependsOn` | `List<String>` | empty | `task=glob` entries: paths a `Test` task's tests depend on where coverage cannot see; a changed one runs that task in full. |
-| `largeChangeThreshold` | `Int` | `5000` | Above this many changed paths, run every test without analysing the change. |
-| `narrowPlainRunners` | `Boolean` | `false` | Let a selecting run of a plain JUnit 4 task (`useJUnit()`) leave out whole test classes. |
-| `recordSequentially` | `Boolean` | `false` | Record in-JVM parallel suites one test at a time, so they can be selected on. |
-| `narrowDependencies` | `Boolean` | `false` | Judge a changed build file by its text when the map records no test inputs. See [Dependency bumps](#dependency-bumps). |
-| `narrowLineOnlyChanges` | `Boolean` | `false` | Let a selecting run narrow an edit that changes only line information. See [Line-only changes](#line-only-changes). |
-
-For example:
-
-```kotlin
-yoriwake {
-    enabled = false                        // same as -Pyoriwake.disabled
-    alwaysRun.add("com.acme.FlakyTest")    // a class, a method (Class.method), or a glob
-    fullRunBranches.add("main")            // a selecting run here runs everything; see CI
-    fullRunEveryBuilds = 20                // every 20th build of a task runs everything; off by default
-    fullRunEveryDays = 7                   // or a week after the last full run, whichever first
-    notReadByTests.addAll("docs/*", "*.md") // changed files no test or build reads: no change
-    pathIgnore.addAll("docs/**", "**/*.md") // paths no test reads, protected and logged
-    environmentInclude.add("DB_MODE")      // a variable compared besides TZ, LANG and LC_ALL
-    systemPropertyIgnore.add("build.number") // a property left out of that comparison
-    dependsOn("integrationTest", "/docker/**") // a changed compose file runs integrationTest in full
-    largeChangeThreshold = 20000           // more changed paths than this run everything
-}
-```
-
-A pattern naming a class pins every test in it, its nested classes' included (`Outer.Inner` or
-`Outer$Inner` names one nested class). A pattern naming a method pins every invocation of a
-parameterised test and every dynamic test of a test factory. Vintage tests are named by their JUnit 4
-class and method, and Spock features by their specification and feature name
-(`com.acme.HandlerSpec.handles a request`).
-
-`notReadByTests` takes globs over paths relative to the root project, each matched whole, with `*`
-matching any characters, slashes included: `docs/*` is everything under `docs/`, `*.md` every
-Markdown file at any depth. A changed file one matches is no change, where it would otherwise force
-a full run. It is empty by default and per project, like `fullRunBranches`. Only list files that
-no test and no build step reads, except to compile or copy them onto the test classpath: a selecting
-run compares what lands there by content, a changed class running the tests that executed it and a
-changed resource the tests that read it, but a test that reads a listed file itself is skipped when
-only that file changed. Two shapes that fit: a resource directory a build task regenerates on every
-run, such as `gen-src/*` holding a versions file stamped with the commit, and a package manager's
-tree such as `docs-client/node_modules/*` that no test reads. A run forced by such files names the
-globs; see [Files written into the source tree](#files-written-into-the-source-tree). A listed glob
-also covers files added under it later, and a listed directory of generated sources no longer
-forces a run when they change, nor gets the checks a changed source gets (annotations, constants):
-list one only if no test depends on what is generated in it.
-
-`pathIgnore` does the same job with guards; see [Paths no test reads](#paths-no-test-reads).
-
-`dependsOn` declares what coverage cannot see a test depend on: a compose file handed to a
-container, migrations a database runs, fixtures another process reads. Each entry is a `Test` task
-of the project and an Ant-style glob, relative to the project or, with a leading `/`, to the root
-project: `*` and `?` within a directory, `**` as a whole segment for any number of directories. A
-changed path an entry matches runs that task in full, whatever else the change holds; a single test
-or class declares the same with `@Tag("yoriwake-depends-on:<glob>")`, which selects it when such a
-path changes; such a test is left out of the console's `of N tests discovered` count, and
-`decisions.tsv` gives it the reason `DECLARES_CHANGED_PATH`. A declaration can only cause more
-tests to run. An entry that matches every path, or names no `Test` task of its project, fails the
-build. One or a tag whose glob matches no file the repository tracks or holds untracked (and not
-ignored) protects nothing, so a selecting run and `yoriwakeExplain<Task>` (`yoriwake:explain` on
-Maven) warn about it, naming the
-entry and its task, or the tag, a test class carrying it and how many do; they never fail the
-build. Tags are seen only by the test JVM, so explain reports them as the last test run saw them.
-
-`environmentInclude` and `systemPropertyIgnore` take names, `*` matching any characters; an empty
-entry or one of only `*` fails the build. See [The environment
-fingerprint](#the-environment-fingerprint).
-
-A test's own source can pin it with `@Tag("yoriwake-always-run")`, with nothing on the compile
-classpath.
-
-Tasks, registered per `Test` task (`<Task>` is its capitalised name, e.g. `yoriwakeAuditTest`):
-
-| Task | Meaning |
-|---|---|
-| `yoriwakeDoctor<Task>` | What yoriwake will make of this task, and what to change, [before its first run](#checking-a-build-before-its-first-run) and after. Runs no tests. Registered even on a task the plugin declined; `yoriwakeDoctor` runs it for every test task of the project. |
-| `yoriwakeAudit<Task>` | The suite's shape from its map, and every blocker with its remedy. Runs no tests. Registered even on a task the plugin declined. |
-| `yoriwakeExplain<Task>` | What selection would do about the current change, and which class forces a full run if one does. Compiles what the test task compiles, and runs no tests. |
-| `yoriwakeDecode<Task>` | Decodes a run's records into the map. A finalizer of the test task; you do not call it. |
-| `<task>YoriwakeIsolated` | With `-Pyoriwake.isolatedCaptureBudget`: runs the test classes the budget picked, each in its own JVM. A finalizer of the test task; you do not call it. |
-
-Per project: `yoriwakeQuery`, which answers for every test task of the project through each one's
-`yoriwakeQuery<Task>` (see [For coding agents](#for-coding-agents)); on the root project,
-`yoriwakeMcpSetup`; through the init script, `yoriwakeReplay` (see [Replay your own history](#replay-your-own-history)),
-and with `-Pyoriwake.trial` also `yoriwakeTrial` and `yoriwakeTrialReport` on the root project. One task per project rather than per test task, so `./gradlew yoriwakeQuery
---file x` reaches every project without naming its test tasks.
+Every property, the `yoriwake { }` extension and the registered tasks are listed in
+[Commands and properties](commands.md#properties-and-tasks).
 
 ## Upgrading and your map
 

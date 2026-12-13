@@ -336,6 +336,8 @@ DOCTOR_WIZARD = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/doctor/Wizar
 # code.
 REFERENCE_DOC = "docs/reference.md"
 CONTRACT_DOC = "docs/contract.md"
+# The property, extension and task tables moved out of the reference into the commands page.
+COMMANDS_DOC = "docs/commands.md"
 # The two halves of the audit's split between resolving a classpath and scanning it.
 CLASSPATH_REFUSAL = (
     "            InlineScan.Kind.CLASSPATH_UNRESOLVED,\n"
@@ -6057,7 +6059,7 @@ MUTATIONS = [
      "a change to family_order.py left the pool's grammar digest alone"),
     # The docs' claims about names. Each starts where the claim does: a doc that names something
     # the code lacks, or code that gains something the doc does not name.
-    ("the reference's Properties table lists a flag Settings does not read", REFERENCE_DOC,
+    ("the reference's Properties table lists a flag Settings does not read", COMMANDS_DOC,
      "| `yoriwake.base=<ref>` |", "| `yoriwake.baseRef=<ref>` |", reference_suite,
      "every property the table lists is read"),
     ("Settings reads a flag the reference's Properties table does not list", SETTINGS,
@@ -6082,13 +6084,13 @@ MUTATIONS = [
     ("the extension's enabled defaults to false", YORIWAKE_PLUGIN,
      "enabled.convention(true)", "enabled.convention(false)", reference_suite,
      "each extension default is the table's"),
-    ("the reference's extension table gives a property another type", REFERENCE_DOC,
+    ("the reference's extension table gives a property another type", COMMANDS_DOC,
      "| `fullRunEveryDays` | `Int` |", "| `fullRunEveryDays` | `Long` |", reference_suite,
      "each extension property has the table's type"),
-    ("the reference's extension table leaves a property out", REFERENCE_DOC,
+    ("the reference's extension table leaves a property out", COMMANDS_DOC,
      "| `notReadByTests` | `List<String>` |", "| `notReadByTest` | `List<String>` |",
      reference_suite, "every extension property is listed"),
-    ("an extension example sets a property the table does not list", REFERENCE_DOC,
+    ("an extension example sets a property the table does not list", COMMANDS_DOC,
      "    fullRunEveryDays = 7   ", "    fullRunEveryWeeks = 1  ", reference_suite,
      "every extension example names only listed properties"),
     ("the contract leaves a published token out", CONTRACT_DOC,
@@ -6102,10 +6104,10 @@ MUTATIONS = [
     ("the reference lists a map file the code does not write", REFERENCE_DOC,
      "- `selection.tsv`:", "- `selections.tsv`:",
      reference_suite, "every quoted file exists in the code"),
-    ("the reference's Tasks table leaves a registered task out", REFERENCE_DOC,
+    ("the reference's Tasks table leaves a registered task out", COMMANDS_DOC,
      "| `yoriwakeDecode<Task>` |", "| `yoriwakeDecoder<Task>` |",
      reference_suite, "every registered task is listed"),
-    ("the reference's Tasks table names a task the plugin does not register", REFERENCE_DOC,
+    ("the reference's Tasks table names a task the plugin does not register", COMMANDS_DOC,
      "| `yoriwakeAudit<Task>` |", "| `yoriwakeAudits<Task>` |", reference_suite,
      "every task the docs name is registered"),
     ("the reference quotes a printed line the code does not print", REFERENCE_DOC,
@@ -7192,7 +7194,7 @@ SUITE_TESTS = {
     "maven unit": ("maven/src/test/", "maven/build.gradle.kts"),
     "dependency": ("plugin/src/test/",),
     "line only": ("plugin/src/test/",),
-    "reference": ("plugin/src/test/", REFERENCE_DOC, CONTRACT_DOC),
+    "reference": ("plugin/src/test/", REFERENCE_DOC, COMMANDS_DOC, CONTRACT_DOC, "llms.txt"),
     # The agent `test` task puts the boot fixture on the boot class path, so it proves agent guards.
     "agent": ("agent/src/test/", "agent/src/bootFixture/"),
     "jdk identity": ("agent/src/jdkIdentity/", "agent/src/bootFixture/"),

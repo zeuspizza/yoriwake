@@ -529,8 +529,10 @@ tasks.test {
     // to a doc alone, or a comment-only edit, must rerun the tests.
     inputs.files(
         rootProject.file("docs/reference.md"),
+        rootProject.file("docs/commands.md"),
         rootProject.file("docs/contract.md"),
         rootProject.file("docs/getting-started.md"),
+        rootProject.file("llms.txt"),
     )
         .withPropertyName("checkedDocs")
         .withPathSensitivity(PathSensitivity.RELATIVE)
