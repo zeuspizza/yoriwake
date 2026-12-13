@@ -93,7 +93,7 @@ class ReplayMojo : AbstractMojo() {
         fun catalogLines(session: MavenSession): List<String> {
             val projects = TestExecutions.of(session, session.allProjects).map { it.project }.distinct()
             // On only when every module with test executions turns it on: otherwise a run with it changes some.
-            val alreadyOn = SettingsCatalog.ENTRIES.filter { it.judged && it.onMaven && it !in NOT_READ_ALREADY_ON }
+            val alreadyOn = SettingsCatalog.ENTRIES.filter { it.judged && it.onMaven && it !in ReplayAlreadyOn.NOT_READ }
                 .filter { entry ->
                     val read = ALREADY_ON[entry] ?: error("[yoriwake] no already-on reader for ${entry.name} on Maven")
                     projects.isNotEmpty() && projects.all { read(it, session) }
@@ -111,8 +111,8 @@ class ReplayMojo : AbstractMojo() {
             }
         }
 
-        /** How a module turns on each judged setting the replay can find already on, read as its runs read it. */
-        internal val ALREADY_ON: Map<SettingsCatalog.Entry<*>, (MavenProject, MavenSession) -> Boolean> = mapOf(
+        /** How a module turns on each setting of [ReplayAlreadyOn.READ], read as its runs read it. */
+        private val ALREADY_ON: Map<SettingsCatalog.Entry<*>, (MavenProject, MavenSession) -> Boolean> = mapOf(
             SettingsCatalog.narrowDependencies to { project: MavenProject, session: MavenSession -> Settings.narrowDependenciesOf(project, session) },
             SettingsCatalog.narrowLineOnlyChanges to { project: MavenProject, session: MavenSession -> Settings.narrowLineOnlyChangesOf(project, session) },
             // Read as the recording reads it: from the POM too, and `=false` is off.
@@ -121,15 +121,6 @@ class ReplayMojo : AbstractMojo() {
                     ?.let { it.isEmpty() || it.equals("true", ignoreCase = true) } == true
             },
         )
-
-        /** The settings [ALREADY_ON] reads, for a test whose classpath has no Maven types. */
-        internal val READ_ALREADY_ON: Set<SettingsCatalog.Entry<*>> get() = ALREADY_ON.keys
-
-        /**
-         * The judged settings Maven reads that are never reported already on: the mode is a choice
-         * of each invocation, and a budget records shared on Maven.
-         */
-        internal val NOT_READ_ALREADY_ON: Set<SettingsCatalog.Entry<*>> = setOf(SettingsCatalog.mode, SettingsCatalog.isolatedCaptureBudget)
 
         /**
          * Runs the replay as the bundled jar's own process, each line it prints passed to [print],

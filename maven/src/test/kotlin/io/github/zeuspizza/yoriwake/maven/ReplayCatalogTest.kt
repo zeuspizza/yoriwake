@@ -10,9 +10,9 @@ class ReplayCatalogTest {
     @Test
     fun `every setting Maven has that the replay judges has an already-on reader or is named as having none`() {
         val judged = SettingsCatalog.ENTRIES.filter { it.judged && it.onMaven }
-        val unread = judged.filter { it !in ReplayMojo.READ_ALREADY_ON && it !in ReplayMojo.NOT_READ_ALREADY_ON }.map { it.name }
+        val unread = judged.filter { it !in ReplayAlreadyOn.READ && it !in ReplayAlreadyOn.NOT_READ }.map { it.name }
         assertEquals(emptyList(), unread)
-        assertEquals(emptyList(), (ReplayMojo.READ_ALREADY_ON + ReplayMojo.NOT_READ_ALREADY_ON).filterNot { it in judged }.map { it.name })
+        assertEquals(emptyList(), (ReplayAlreadyOn.READ + ReplayAlreadyOn.NOT_READ).filterNot { it in judged }.map { it.name })
     }
 
     @Test
