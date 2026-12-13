@@ -9,7 +9,7 @@ import java.io.File
  * with a flag, by a listed branch or in a commit message, and a decline whose condition git cannot
  * read. Each makes the run run everything, so each attempt is held only by that decline's kind.
  */
-class RunModesAttempts : BreakAttempt() {
+class RunModesAttempts : DeclinedAttempt() {
 
     private fun source(path: String, body: String) = path to body.trimIndent()
 
@@ -362,5 +362,20 @@ class RunModesAttempts : BreakAttempt() {
             ),
             aim,
         )
+    }
+
+    // Track: code reading. Boundary: whether the jacoco plugin is applied is judged from the build
+    // the selecting run configures, not from the capture's. Here the build applies it only when no
+    // selection is asked for, so the map is recorded with JaCoCo and the run asked to select has none.
+    @Test
+    fun `a build that applies jacoco only outside a selecting run runs every test`(@TempDir dir: File) {
+        val build = minimalBuild.replace("    jacoco\n", "") + "\n" +
+            "if (!providers.gradleProperty(\"yoriwake.select\").isPresent) apply(plugin = \"jacoco\")\n"
+        val result = declinedAttempt(
+            dir, "dev.sample.A9CodecTest", Aim.Forced("no-jacoco-plugin"), sample,
+            buildScript = build,
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
 }

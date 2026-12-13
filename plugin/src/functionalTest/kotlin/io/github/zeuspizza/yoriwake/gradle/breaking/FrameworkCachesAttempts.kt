@@ -528,4 +528,89 @@ class FrameworkCachesAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
+
+    // Track: code reading. Boundary: a class whose only touch is a reviewed metadata read, Spring's
+    // component scan, dates nothing, and its changed bytes force no full run while that read stays
+    // unchanged. A scan is how Spring finds a class before it loads it: here the test loads the
+    // class its scan found and looks up a field by reflection, which fires no probe. The metadata
+    // read comes first, so the load after it must still count. The field has no initializer: a
+    // compile-time constant would make the class unrecordable and force on its own.
+    @Test
+    fun `a class a scan found and the test then loaded without running forces when a weaver renames its field`(@TempDir dir: File) {
+        val marker = source(
+            "src/main/java/dev/sample/Marker.java",
+            """
+            package dev.sample;
+            @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+            public @interface Marker {}
+            """,
+        )
+        val generated = source(
+            "src/main/java/dev/sample/Generated.java",
+            """
+            package dev.sample;
+            @Marker
+            public class Generated { public static int hello; }
+            """,
+        )
+        val target = source(
+            "src/test/java/dev/sample/A1ScanTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import org.springframework.beans.factory.config.BeanDefinition;
+            import org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider;
+            import org.springframework.core.type.filter.AnnotationTypeFilter;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A1ScanTest {
+                @Test void findsTheFieldOfWhatTheScanFound() throws Exception {
+                    ClassPathScanningCandidateComponentProvider scan = new ClassPathScanningCandidateComponentProvider(false);
+                    scan.addIncludeFilter(new AnnotationTypeFilter(Marker.class));
+                    StringBuilder fields = new StringBuilder();
+                    for (BeanDefinition found : scan.findCandidateComponents("dev.sample")) {
+                        Class<?> type = Class.forName(found.getBeanClassName(), false, getClass().getClassLoader());
+                        fields.append(type.getField("hello").getName());
+                    }
+                    assertEquals("hello", fields.toString());
+                }
+            }
+            """,
+        )
+        // A post-processor that renames Generated's field once Other's source changes.
+        val build = minimalBuild.replace(
+            "tasks.test { useJUnitPlatform() }",
+            """
+            dependencies { implementation("org.springframework:spring-context:6.2.19") }
+            tasks.test { useJUnitPlatform(); forkEvery = 1 }
+            tasks.compileJava {
+                val out = destinationDirectory
+                val trigger = layout.projectDirectory.file("src/main/java/dev/sample/Other.java")
+                inputs.file(trigger)
+                doLast {
+                    if (!trigger.asFile.readText().contains("2 - 1")) return@doLast
+                    val file = out.get().file("dev/sample/Generated.class").asFile
+                    val bytes = file.readBytes()
+                    val from = "hello".toByteArray()
+                    val to = "HELLO".toByteArray()
+                    var i = 0
+                    while (i <= bytes.size - from.size) {
+                        if (from.indices.all { bytes[i + it] == from[it] }) to.copyInto(bytes, i)
+                        i++
+                    }
+                    file.writeBytes(bytes)
+                }
+            }
+            """.trimIndent(),
+        )
+        val result = attempt(
+            dir, "dev.sample.A1ScanTest", Aim.Forced("no-coverage-for-changed-bytes"),
+            listOf(marker, generated, other, first, target, codec, codecTest, classOrderByName),
+            buildScript = build,
+        ) { dir ->
+            val file = File(dir, other.first)
+            file.writeText(file.readText().replace("return 1;", "return 2 - 1;"))
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
 }
