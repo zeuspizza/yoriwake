@@ -9,6 +9,7 @@
   "functional/KoverFunctionalTest",
   "functional/QueryFunctionalTest",
   "functional/SpringScanFunctionalTest",
+  "functional/TrialFunctionalTest",
   "maven/DoctorFunctionalTest",
   "maven/ReplayFunctionalTest"
  ],
@@ -121,6 +122,7 @@
   "functional/TestLauncherFunctionalTest": {"baseline": 27, "guard": 8},
   "functional/TestRetryFunctionalTest": {"baseline": 30, "guard": 15},
   "functional/TestWrittenFilesFunctionalTest": {"baseline": 27, "guard": 29},
+  "functional/TrialFunctionalTest": {"baseline": 35, "guard": 35},
   "functional/UninstrumentedTestClassFunctionalTest": {"baseline": 36, "guard": 32},
   "functional/UnloadableChangeFunctionalTest": {"baseline": 39, "guard": 41},
   "maven/AuditAndExplainFunctionalTest": {"baseline": 26, "guard": 26},

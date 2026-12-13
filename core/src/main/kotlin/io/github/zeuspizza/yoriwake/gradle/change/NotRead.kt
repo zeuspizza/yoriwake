@@ -18,6 +18,13 @@ internal object NotRead {
             path.split('/').dropLast(1).any { it in IDE_STATE_DIRECTORIES }
 
     /**
+     * Whether [path] is under a `.kotlin` directory: the Kotlin Gradle plugin's own state, such as
+     * the marker its compiler daemon keeps in `.kotlin/sessions/` while any build runs. Untracked,
+     * it is no change; a tracked file there is one like any other.
+     */
+    fun isKotlinState(path: String): Boolean = ".kotlin" in path.split('/').dropLast(1)
+
+    /**
      * Whether a root-relative path matches one of [globs] whole, `*` matching any characters,
      * slashes included.
      */

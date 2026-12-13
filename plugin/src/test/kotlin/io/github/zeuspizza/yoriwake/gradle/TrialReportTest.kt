@@ -125,6 +125,17 @@ class TrialReportTest {
     }
 
     @Test
+    fun `an untracked file of Kotlin's own state is not compared, a tracked one and any other are`(@TempDir dir: File) {
+        val git = io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection.Runner {
+            listOf("?? .kotlin/sessions/kotlin-compiler-1.salive", "?? buildSrc/.kotlin/errors/e.log", " M lib/.kotlin/kept.txt", "?? out.kotlin")
+        }
+
+        val snapshot = TrialReport.snapshot(git, dir)
+
+        assertEquals(setOf(" M lib/.kotlin/kept.txt", "?? out.kotlin"), snapshot?.keys)
+    }
+
+    @Test
     fun `the verdict prints no share and no time`() {
         val verdict = TrialReport.Verdict(listOf(TrialReport.classify(recorded)), emptyList())
         val text = TrialReport.markdown(verdict) + TrialReport.lines(verdict).joinToString("\n") + TrialReport.json(verdict)

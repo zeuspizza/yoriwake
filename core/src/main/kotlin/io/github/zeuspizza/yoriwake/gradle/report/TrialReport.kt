@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.gradle.report
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
+import io.github.zeuspizza.yoriwake.gradle.change.NotRead
 import java.io.File
 import java.security.MessageDigest
 
@@ -143,11 +144,12 @@ internal object TrialReport {
     /**
      * The working tree as git sees it: each `git status --porcelain` line, and a content hash of the
      * path it names, so a file already dirty that changes again is noticed too. Null when git cannot
-     * answer.
+     * answer. An untracked file of Kotlin's own state is left out: its compiler daemon writes one
+     * while any build runs, so it is no change the trial made.
      */
     fun snapshot(git: ChangeDetection.Runner, root: File): Map<String, String>? {
         val lines = git.run(listOf("status", "--porcelain", "--untracked-files=all")) ?: return null
-        return lines.associate { line ->
+        return lines.filterNot { it.startsWith("?? ") && NotRead.isKotlinState(it.drop(3).trim('"')) }.associate { line ->
             val path = line.drop(3).substringAfter(" -> ").trim('"')
             line to hash(File(root, path))
         }

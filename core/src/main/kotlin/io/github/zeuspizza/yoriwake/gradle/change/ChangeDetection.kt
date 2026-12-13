@@ -378,7 +378,7 @@ internal object ChangeDetection {
         requireSingleCommit(against)
         val tracked = trackedPaths(git, projectDir, against) ?: return null
         // A tracked path is never build state: only the untracked list is filtered.
-        val untracked = untrackedPaths(git)?.filterNot(buildState) ?: return null
+        val untracked = untrackedPaths(git)?.filterNot { buildState(it) || NotRead.isKotlinState(it) } ?: return null
         return (tracked + untracked).distinct()
     }
 

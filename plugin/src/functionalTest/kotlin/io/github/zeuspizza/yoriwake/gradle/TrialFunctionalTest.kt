@@ -265,6 +265,28 @@ class TrialFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a Kotlin build whose gitignore leaves out the compiler's session directory passes the trial`(@TempDir dir: File) {
+        val script = kotlinBuild
+            .replace("    jacoco\n", "")
+            .replace("    id(\"io.github.zeuspizza.yoriwake\")\n", "")
+        val source = "src/main/kotlin/dev/sample/Alpha.kt" to "package dev.sample\n\nclass Alpha { fun twice(n: Int) = n * 2 }\n"
+        val test = "src/test/kotlin/dev/sample/AlphaTest.kt" to """
+            package dev.sample
+            import kotlin.test.Test
+            import kotlin.test.assertEquals
+            class AlphaTest { @Test fun passes() = assertEquals(2, Alpha().twice(1)) }
+        """.trimIndent()
+        // Kotlin's project templates ignore `.kotlin/`; this build, like the ones the trial met, does not.
+        val repo = project(dir, "alpha" to module(source, test, script = script))
+
+        val output = runner(repo, *trialArgs(dir)).build().output
+
+        assertContains(output, ":alpha:test: recorded (1 tests)")
+        assertTrue(output.trimEnd().lines().any { it.endsWith("TRIAL: PASS") }, output)
+        assertFalse(".kotlin" in trialJson(repo), trialJson(repo))
+    }
+
+    @Test
     fun `a trial refuses up front when it could not leave the tree clean`(@TempDir dir: File) {
         val repo = project(dir, "alpha" to module(oneClass, oneTest))
         val script = initScriptUnderTest(dir).absolutePath
@@ -335,6 +357,70 @@ class TrialFunctionalTest : FunctionalTestSupport() {
         assertContains(output, "neither ignored by git nor outside the work tree")
         assertContains(output, "build-logic/.gradle")
         assertFalse("--project-cache-dir <a directory outside" in output, output)
+    }
+
+    @Test
+    fun `a trial refuses when buildSrc would leave files git sees, naming them`(@TempDir dir: File) {
+        // build-logic stays ignored, so only buildSrc can refuse, whichever nested build Gradle configures first.
+        val ignore = "/build/\n/.gradle/\n/alpha/build/\n/build-logic/build/\n/build-logic/.gradle/\n"
+        val repo = nestedBuilds(project(dir, "alpha" to module(oneClass, oneTest)), ignore)
+
+        val output = runner(repo, *trialArgs(dir)).buildAndFail().output
+
+        assertContains(output, "neither ignored by git nor outside the work tree")
+        assertContains(output, "buildSrc/.gradle")
+        assertContains(output, "buildSrc/build")
+        assertFalse("--project-cache-dir <a directory outside" in output, output)
+        assertFalse(File(repo, "alpha/build").exists(), "the trial built the root before refusing")
+    }
+
+    @Test
+    fun `a trial of a build whose included build lies outside any git work tree passes`(@TempDir dir: File) {
+        val repo = project(dir, "alpha" to module(oneClass, oneTest))
+        val outside = File(dir, "outside-logic")
+        mapOf(
+            "settings.gradle.kts" to "rootProject.name = \"outside-logic\"\n",
+            "build.gradle" to "plugins { id 'groovy-gradle-plugin' }\n",
+            "src/main/groovy/local.convention.gradle" to "tasks.withType(Test).configureEach { systemProperty 'convention', 'on' }\n",
+        ).forEach { (path, content) -> File(outside, path).apply { parentFile.mkdirs() }.writeText(content) }
+        val topLevel = ProcessBuilder("git", "rev-parse", "--show-toplevel").directory(outside)
+            .redirectErrorStream(true).start().let { p -> p.inputStream.bufferedReader().readText().also { p.waitFor() } to p.exitValue() }
+        assertTrue(topLevel.second != 0, "the fixture's included build sits in a git work tree: ${topLevel.first}")
+        File(repo, "settings.gradle.kts").writeText(
+            "pluginManagement { includeBuild(\"../outside-logic\") }\nrootProject.name = \"trial\"\ninclude(\"alpha\")\n"
+        )
+        File(repo, "alpha/build.gradle.kts").writeText(plainBuild.replace("    java\n", "    java\n    id(\"local.convention\")\n"))
+        commit(repo, "included build outside the work tree")
+
+        val output = runner(repo, *trialArgs(dir)).build().output
+
+        assertContains(output, ":alpha:test: recorded (1 tests)")
+        assertTrue(output.trimEnd().lines().any { it.endsWith("TRIAL: PASS") }, output)
+        assertEquals("", status(repo), "the trial left the working tree changed")
+    }
+
+    @Test
+    fun `an included build's own test task is neither wired for the trial nor judged in its verdict`(@TempDir dir: File) {
+        val repo = project(dir, "alpha" to module(oneClass, oneTest))
+        mapOf(
+            "nested-lib/settings.gradle.kts" to "rootProject.name = \"nested-lib\"\n",
+            "nested-lib/build.gradle.kts" to plainBuild,
+            "nested-lib/${secondClass.first}" to secondClass.second,
+            "nested-lib/${secondTest.first}" to secondTest.second,
+            ".gitignore" to "build/\n.gradle/\n",
+        ).forEach { (path, content) -> File(repo, path).apply { parentFile.mkdirs() }.writeText(content) }
+        File(repo, "settings.gradle.kts").appendText("includeBuild(\"nested-lib\")\n")
+        commit(repo, "included library build")
+
+        // Asked for by name, so the nested task runs: a nested build has no report to finalize it with.
+        val output = runner(repo, *trialArgs(dir, ":nested-lib:test")).build().output
+
+        assertContains(output, "> Task :nested-lib:test")
+        assertContains(output, ":alpha:test: recorded (1 tests)")
+        assertTrue(output.trimEnd().lines().any { it.endsWith("TRIAL: PASS") }, output)
+        val row = Regex("""\[yoriwake] :nested-lib:test: (recorded|declined|not-recorded|no-tests)""")
+        assertFalse(row.containsMatchIn(output), output)
+        assertFalse("nested-lib" in trialJson(repo), trialJson(repo))
     }
 
     @Test
