@@ -19,9 +19,8 @@ guess.
   commit the map was captured at. Uncommitted, untracked and gitignored files count too, by content,
   so an edited ignored fixture selects the tests that read it. A changed git submodule counts as its
   path whatever its `ignore` setting, or that of a submodule nested in it, untracked files in it
-  included, its own build output too. Build state does not: `.gradle/`, `.kotlin/` (an untracked file
-  in it still counts unless `.gitignore` covers it; see [What is not supported](#what-is-not-supported)),
-  `.intellijPlatform/`, the build directories of this build's projects, and a `build/` directory
+  included, its own build output too. Build state does not: `.gradle/`, `.kotlin/` (a file tracked
+  there still counts), `.intellijPlatform/`, the build directories of this build's projects, and a `build/` directory
   beside any other Gradle build script (`buildSrc`, an included build, a project a TestKit test
   wrote). A change reaches a test
   that reads such a file through the tracked sources that produce it. A non-class file the build
@@ -1067,11 +1066,6 @@ Three things differ:
   replayed commits caused ("0 of m"). A possible miss, a test the setting left out that failed only
   inside the suite and passes alone (an [order-dependent](#what-is-not-supported) failure), does not
   keep it out. Before taking the set, read the possible misses in the replay's `settings.md`.
-- **Known in 0.10.0, not fixed yet: Kotlin's live daemon session file.** Kotlin's compiler daemon
-  writes `.kotlin/sessions/*.salive` while a build runs. Where `.gitignore` does not cover
-  `.kotlin/`, that file is untracked, and a selecting run counts it as a changed path no map covers
-  and runs every test (`unmappable-paths`); the trial reads it as a change it made and fails. Add
-  `.kotlin/` to `.gitignore`, as Kotlin's project templates do.
 - **Large multi-project builds with many untracked or ignored files, at execution.** While
   configuring, a selecting run lists the working tree once per build. Every `Test` task that a
   selecting or recording run then executes lists it again with git, ignored files included, so it
@@ -1912,7 +1906,8 @@ ignored by git nor outside the tree. An included build or `buildSrc` keeps its o
 its `.gradle/` whatever `--project-cache-dir` says, so the trial refuses when that directory or one of
 its build directories is neither ignored nor outside the tree. At the end it fails when `git status` or the content of a path
 that was already modified differs, naming the paths: a test that writes into the source tree shows up
-here. `--continue` lets the verdict print after a module fails to compile; without it Gradle stops
+here. An untracked file under `.kotlin/` is not compared: Kotlin's compiler daemon writes one there
+while any build runs. `--continue` lets the verdict print after a module fails to compile; without it Gradle stops
 first.
 
 A second trial runs every test again and records again. A failing test does not stop it.

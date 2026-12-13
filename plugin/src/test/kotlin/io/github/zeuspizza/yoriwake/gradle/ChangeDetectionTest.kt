@@ -219,6 +219,35 @@ class ChangeDetectionTest {
     }
 
     @Test
+    fun `an untracked file of Kotlin's own state is no change, a tracked one is`() {
+        // Kotlin's compiler daemon writes `.kotlin/sessions/*.salive` while any build runs; where
+        // `.gitignore` does not cover `.kotlin/`, counting it would force every selecting run.
+        val repo = java.nio.file.Files.createTempDirectory("yoriwake-kotlin-state").toFile()
+        try {
+            fun git(vararg args: String) = ProcessBuilder("git", *args)
+                .directory(repo).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor()
+            git("init")
+            File(repo, "lib/.kotlin").mkdirs()
+            File(repo, "lib/.kotlin/tracked.txt").writeText("a")
+            git("add", ".")
+            git("-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-m", "base")
+            File(repo, "lib/.kotlin/tracked.txt").writeText("b")
+            File(repo, ".kotlin/sessions").mkdirs()
+            File(repo, ".kotlin/sessions/kotlin-compiler-1.salive").writeText("")
+            File(repo, "buildSrc/.kotlin/errors").mkdirs()
+            File(repo, "buildSrc/.kotlin/errors/errors-1.log").writeText("x")
+            File(repo, "notes.kotlin").writeText("n")
+
+            assertEquals(
+                listOf("lib/.kotlin/tracked.txt", "notes.kotlin"),
+                ChangeDetection.changedPaths(providers, repo, "HEAD")?.sorted(),
+            )
+        } finally {
+            repo.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `a file git has never seen is part of the change set`() {
         // `git diff` cannot see an untracked file, and an empty change set would run almost nothing.
         val repo = java.nio.file.Files.createTempDirectory("yoriwake-untracked").toFile()

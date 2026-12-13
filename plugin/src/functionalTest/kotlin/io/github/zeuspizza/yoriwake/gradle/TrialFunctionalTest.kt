@@ -265,6 +265,28 @@ class TrialFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a Kotlin build whose gitignore leaves out the compiler's session directory passes the trial`(@TempDir dir: File) {
+        val script = kotlinBuild
+            .replace("    jacoco\n", "")
+            .replace("    id(\"io.github.zeuspizza.yoriwake\")\n", "")
+        val source = "src/main/kotlin/dev/sample/Alpha.kt" to "package dev.sample\n\nclass Alpha { fun twice(n: Int) = n * 2 }\n"
+        val test = "src/test/kotlin/dev/sample/AlphaTest.kt" to """
+            package dev.sample
+            import kotlin.test.Test
+            import kotlin.test.assertEquals
+            class AlphaTest { @Test fun passes() = assertEquals(2, Alpha().twice(1)) }
+        """.trimIndent()
+        // Kotlin's project templates ignore `.kotlin/`; this build, like the ones the trial met, does not.
+        val repo = project(dir, "alpha" to module(source, test, script = script))
+
+        val output = runner(repo, *trialArgs(dir)).build().output
+
+        assertContains(output, ":alpha:test: recorded (1 tests)")
+        assertTrue(output.trimEnd().lines().any { it.endsWith("TRIAL: PASS") }, output)
+        assertFalse(".kotlin" in trialJson(repo), trialJson(repo))
+    }
+
+    @Test
     fun `a trial refuses up front when it could not leave the tree clean`(@TempDir dir: File) {
         val repo = project(dir, "alpha" to module(oneClass, oneTest))
         val script = initScriptUnderTest(dir).absolutePath
