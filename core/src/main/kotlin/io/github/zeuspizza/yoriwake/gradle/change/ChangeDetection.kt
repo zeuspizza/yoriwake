@@ -588,12 +588,15 @@ internal object ChangeDetection {
 
     /**
      * Every path `git status` reports, untracked files included and ignored ones not: empty for a
-     * clean tree, null when git could not answer. An untracked path [buildState] holds is left out.
+     * clean tree, null when git could not answer. An untracked path [buildState] holds is left out,
+     * and so is an untracked file of Kotlin's own state, as the change set leaves it out.
      */
     fun status(git: Runner, buildState: (String) -> Boolean = { false }): List<String>? =
         // A changed submodule is not clean, whatever its `ignore` setting says.
         git.run(listOf("status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"))
-            ?.filterNot { it.startsWith("?? ") && buildState(it.removePrefix("?? ")) }
+            ?.filterNot { line ->
+                line.startsWith("?? ") && line.removePrefix("?? ").let { buildState(it) || NotRead.isKotlinState(it) }
+            }
 
     fun head(git: Runner): String? =
         git.run(listOf("rev-parse", "HEAD"))?.firstOrNull()?.takeIf(String::isNotBlank)
