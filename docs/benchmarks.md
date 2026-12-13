@@ -246,7 +246,7 @@ The recording run against an uninstrumented run of the same suite: from nothing 
 (moshi, a 5-second suite) across 32 projects, median +16%. One recording each; read it as an order
 of magnitude. Below zero is one recording's noise: detekt's 2,259-test suite read +16% in its own
 recording and below zero in detekt-junk's. kestra and kotlinx-serialization recorded nothing. To
-measure your own build, see [the audit's payback question](reference.md#properties-and-tasks).
+measure your own build, see [the audit's payback question](commands.md#properties-and-tasks).
 
 | project | uninstrumented suite | recording run | overhead |
 |---|---:|---:|---:|

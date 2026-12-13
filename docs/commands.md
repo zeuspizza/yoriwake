@@ -1,0 +1,269 @@
+# Commands and properties
+
+One entry per thing you run, in the order a build meets them: what it answers, when to use it, the
+Gradle and Maven forms, and what it prints. Every rule behind an entry is in the
+[reference](reference.md); [getting started](getting-started.md) walks them in order. The full
+property, extension and task tables are [at the end](#properties-and-tasks).
+
+Nothing is skipped unless a run carries the select flag.
+
+## Doctor
+
+- **Answers:** what yoriwake will make of this build, before any test runs.
+- **Use it:** after adding the plugin, and again after the first recording, when it adds what the
+  map shows.
+- **Gradle:** `./gradlew yoriwakeDoctor` (one task: `yoriwakeDoctor<Task>`);
+  `./gradlew yoriwakeDoctor --replay` adds the settings measured on your last commits.
+- **Maven:** `mvn test-compile yoriwake:doctor`.
+
+One block per test task, each finding `ok`, `widens`, `narrows` or `BLOCKS`, with what to do next:
+
+```
+[yoriwake] :test
+[yoriwake]   BLOCKS  in-JVM parallel execution is enabled via src/test/resources/junit-platform.properties, and the plugin refuses to capture under it
+[yoriwake]           -> Parallel FORKS (maxParallelForks) are unaffected and remain safe. Or an opt-in lifts this at a cost; see "Opt-ins that run fewer tests" below
+```
+
+It runs no test and writes `doctor.json` beside the map.
+[Checking a build before its first run](reference.md#checking-a-build-before-its-first-run).
+
+## Audit
+
+- **Answers:** how far a change to one class reaches on this suite, and what stops selection from
+  narrowing it. Most answers are refusals, not low numbers.
+- **Use it:** after the first recording, before trusting selection.
+- **Gradle:** `./gradlew yoriwakeAuditTest`. **Maven:** `mvn yoriwake:audit`.
+
+It reads the map, runs no test and counts tests, not seconds: whether recording repays its cost it
+answers only from two timings you supply (`yoriwake.audit.measureToll`, see the
+[properties](#properties-and-tasks)). It writes `audit.json` beside the map.
+[What widens selection](reference.md#what-widens-selection).
+
+## Observe
+
+- **Answers:** what selection would have skipped on this change, and any failure it would have
+  missed, while every test still runs.
+- **Use it:** for the next few changes after recording, until it shows no would-be miss.
+- **Gradle:** `./gradlew test -Pyoriwake.observe`. **Maven:** `mvn verify -Dyoriwake.observe`.
+
+One console line per run, and `observation.json` beside the map:
+
+```
+[yoriwake] :test observed: selection would have narrowed; 2 tests failed, 1 of them kept; 1 would-be miss; 41 tests would have been skipped, ...
+```
+
+[Observing before you select](reference.md#observing-before-you-select).
+
+## Select
+
+- **Answers:** runs only the tests the change reaches; anything it cannot prove safe to skip runs.
+- **Use it:** once observing shows no would-be miss.
+- **Gradle:** `./gradlew test -Pyoriwake.select`. **Maven:** `mvn verify -Dyoriwake.select`.
+
+It prints what it decided; `decisions.tsv` beside the map holds one row per test with its verdict
+and rule. `yoriwakeExplainTest` (`mvn test-compile yoriwake:explain`) says what would run for the
+change in front of you, and which class forces a full run if one does.
+
+```
+[yoriwake] :test selecting against 6aa07c0 (merge base with the branch upstream): 1 changed classes, 0 paths coverage cannot see
+[yoriwake] of 593 tests discovered: reaches-change=47 not-known-to-pass=5 skipped=541
+```
+
+[What it prints](reference.md#what-it-prints),
+[when it refuses to select](reference.md#when-it-refuses-to-select).
+
+## Replay
+
+- **Answers:** for each of your last commits, which tests a selecting run would have run, and
+  whether any test the commit broke would have been skipped.
+- **Use it:** to judge selection on your own history before adopting it.
+- **Gradle:** `./gradlew -I yoriwake.init.gradle.kts yoriwakeReplay --commits 10` (the init script
+  is the release's, fetched as in the trial below). **Maven:** `mvn yoriwake:replay
+  -Dyoriwake.replay.commits=10`.
+
+It works in a temporary git worktree, so your checkout, map and daemons are left alone, and costs
+one full run per commit. Misses are counted only when the commit caused the failure; what the
+re-runs cannot settle is listed as undetermined, never as caught.
+[Replay your own history](reference.md#replay-your-own-history).
+
+## Trial
+
+- **Answers:** does yoriwake apply to this Gradle build and record every test task, without editing
+  the build.
+- **Use it:** before adding the plugin.
+- **Gradle:** the release's `yoriwake.init.gradle.kts`, its checksum verified, with
+  `-Pyoriwake.trial yoriwakeTrial`, as
+  [Try it without editing your build](reference.md#try-it-without-editing-your-build) gives it.
+  **Maven:** none; apply the plugin and run the doctor.
+
+It runs every test task once in full, leaves your working tree as it was, writes
+`build/yoriwake-trial/trial.json` and `trial.md`, prints one line per task and ends with
+`TRIAL: PASS` or `TRIAL: FAIL (<reason>)`. Each task is `recorded`, `declined`, `not-recorded` or
+`no-tests`. It never prints a share, a time or a saving.
+
+## Running what a selection skipped
+
+- **Answers:** runs exactly the tests the selecting run at this commit left out, so the two
+  together run every test once, for less than running everything a second time.
+- **Use it:** later in the same pipeline as a pull request's selecting run, such as after merge.
+- **Gradle:** `./gradlew test -Pyoriwake.select`, then `./gradlew test -Pyoriwake.complement`
+  (`-Pyoriwake.complement=<dir>` reads the record from another job's saved map).
+  **Maven:** `mvn verify -Dyoriwake.select`, then `mvn verify -Dyoriwake.complement`.
+
+A complement run uses the record only when it ran on the same code, classpath and configuration;
+otherwise it runs everything and names why (`complement-no-record`,
+`complement-record-mismatch`). [Running what a selection skipped](reference.md#running-what-a-selection-skipped).
+
+## The off switch
+
+- **Answers:** nothing; it leaves the build entirely alone: nothing scoped, injected, captured or
+  selected.
+- **Use it:** to rule yoriwake out when a build misbehaves, or to time the uninstrumented build.
+- **Gradle:** `-Pyoriwake.disabled`, or `enabled = false` in the `yoriwake { }` block.
+  **Maven:** `-Dyoriwake.enabled=false`.
+
+To run the whole suite once while keeping the map, use `-Pyoriwake.fullRun` instead
+([Forcing a full run](reference.md#forcing-a-full-run)).
+
+## Properties and tasks
+
+Every property is a Gradle project property: `-P<name>` on the command line or in
+`gradle.properties`, except `yoriwake.mode`, which only the command line may set. A switch is on when bare (`-Pyoriwake.select`) or `true`, off when absent or
+`false`; any other value fails the build.
+
+| Property | Meaning |
+|---|---|
+| `yoriwake.select` | Select. Without it nothing is ever skipped; a run only captures. |
+| `yoriwake.fullRun` | On a selecting run, run every test and record the map instead. See [Forcing a full run](reference.md#forcing-a-full-run). |
+| `yoriwake.observe` | Run every test, record the map, and report what selection would have left out. Not with `yoriwake.select`. See [Observing before you select](reference.md#observing-before-you-select). |
+| `yoriwake.complement[=<dir>]` | Run every test but those the selecting run at this commit ran, from this build's record or from a saved `.gradle/yoriwake` in `<dir>`. Not a switch: bare or `true` reads this build's own record, `false` is off, any other value is a directory. Not with `yoriwake.select` or `yoriwake.observe`. See [Running what a selection skipped](reference.md#running-what-a-selection-skipped). |
+| `yoriwake.mode=safe\|optimistic` | On a selecting run, `optimistic` drops the shared-JVM windows the change opens and runs fewer tests than the safe rule. Command line only. See [Optimistic mode](reference.md#optimistic-mode). |
+| `yoriwake.base=<ref>` | What to diff against. Defaults to the merge base with the branch upstream, widened to the map's age. Must be a single commit, not a range. |
+| `yoriwake.alwaysRun=<glob>[,<glob>…]` | Tests that may never be skipped, for this run. |
+| `yoriwake.trustedMaps=<file>` | Narrow only from a map whose digest the file lists. See [Who can write the map you restore](reference.md#who-can-write-the-map-you-restore). |
+| `yoriwake.disabled` | Leave the build entirely alone: nothing scoped, injected, captured or selected. |
+| `yoriwake.trial` | Through the init script: run every test task in full, recording, and report whether each recorded. See [Try it without editing your build](reference.md#try-it-without-editing-your-build). Refuses `yoriwake.select` and `yoriwake.observe`. |
+| `yoriwake.narrowPlainRunners` | Let a selecting run of a plain JUnit 4 task leave out whole test classes. Overrides the build's `narrowPlainRunners`; `=false` turns it off. See [Narrowing plain JUnit 4 by class](reference.md#narrowing-plain-junit-4-by-class). |
+| `yoriwake.narrowDependencies` | Judge a changed build file by its text when the map records no test inputs. Overrides the build's `narrowDependencies`; `=false` turns it off. See [Dependency bumps](reference.md#dependency-bumps). |
+| `yoriwake.narrowLineOnlyChanges` | Let a selecting run narrow an edit that changes only comments, blank lines or line breaks. Overrides the build's `narrowLineOnlyChanges`; `=false` turns it off. See [Line-only changes](reference.md#line-only-changes). |
+| `yoriwake.isolatedCapture` | Record the map with a fresh test JVM per test class. Slower to record, narrower to select; a selecting run is unchanged. See [Recording each test class in its own JVM](reference.md#recording-each-test-class-in-its-own-jvm). |
+| `yoriwake.isolatedCaptureForks=<N>` | With `yoriwake.isolatedCapture`: run up to `<N>` test JVMs at a time, or the machine's processors for `cores`, while recording in isolation; never fewer than the build's own. Off by default, and does nothing without `isolatedCapture`. See [Recording each test class in its own JVM](reference.md#recording-each-test-class-in-its-own-jvm). |
+| `yoriwake.isolatedCaptureBudget=<n>x` | Let a recording run take up to n times a shared recording, wall clock, and record the test classes the previous map ranks widest each in its own JVM. `1x` (the default) is off; `isolatedCapture` wins. See [Isolating only the widest classes, within a budget](reference.md#isolating-only-the-widest-classes-within-a-budget). |
+| `yoriwake.recordSequentially` | Record a suite that runs tests in parallel inside one JVM by running them one at a time; selecting runs keep its parallel scheduling. Overrides the extension's `recordSequentially`. |
+| `yoriwake.audit.measureToll` | With the audit: answer the payback question from two supplied timings. `-D` on Maven. |
+| `yoriwake.audit.instrumentedSeconds=<s>` | With `measureToll`: a full instrumented run's duration. `-D` on Maven. |
+| `yoriwake.audit.uninstrumentedSeconds=<s>` | With `measureToll`: the same run with `yoriwake.disabled` (`-Dyoriwake.enabled=false` on Maven). |
+| `yoriwake.replay=<dir>` | Where `yoriwakeDoctor` reads a replay's table; default `build/yoriwake-replay`. See [Settings measured on your history](reference.md#settings-measured-on-your-history). |
+
+`yoriwake.internal.*` properties exist for this project's own measurements and are unsupported:
+they may change or disappear in any release.
+
+[`scripts/measure-toll.sh`](../scripts/measure-toll.sh) `<dir> <task>` runs both timed builds and
+then the audit with them. It runs your suite twice. On a Maven build (a `pom.xml` and no Gradle
+wrapper) it takes a goal, `<dir> verify -pl <module>`, runs `./mvnw` or `mvn`, and calls
+`mvn yoriwake:audit`; the timings are the whole invocation's, so the audit answers only when it
+audits one execution (`-pl`, `-Dyoriwake.execution=<id>`). Both runs keep the build's JaCoCo
+agent, so the toll leaves JaCoCo's own cost out.
+
+The extension, `yoriwake { }` in the build script of each project that applies the plugin:
+
+| Property | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | `Boolean` | `true` | `false` leaves the build entirely alone, as `-Pyoriwake.disabled` does. |
+| `alwaysRun` | `List<String>` | empty | Tests that may never be skipped: a class, a method (`Class.method`), or a glob. |
+| `fullRunBranches` | `List<String>` | empty | Branches on which a selecting run runs every test and records the map instead. See [When to refresh](reference.md#when-to-refresh). |
+| `fullRunEveryBuilds` | `Int` | unset | Run every test on a task's Nth build since its last full run, N being this value. |
+| `fullRunEveryDays` | `Int` | unset | Run every test once this many days have passed since a task's last full run; with both set, whichever comes first. |
+| `notReadByTests` | `List<String>` | empty | Deprecated: use `pathIgnore`. Globs of files no test or build reads: a changed one is no change. |
+| `pathIgnore` | `List<String>` | empty | Ant-style globs of paths no test reads: a changed one leaves the change set, unless protected. Matched before the defaults. See [Paths no test reads](reference.md#paths-no-test-reads). |
+| `pathIgnoreDefaults` | `Boolean` | `true` | Ignore README, Markdown, AsciiDoc and release-notes files, docs-site sources, API dumps, `docs/`, `.github/`, builds this one does not include and Node projects beside the build without listing them. See [The defaults](reference.md#the-defaults). |
+| `pathIgnoreNodeStrict` | `Boolean` | `false` | Keep a Node project's files, which the defaults leave out, whenever a compiled test class names `node`. See [The defaults](reference.md#the-defaults). |
+| `stampedFiles` | `List<String>` | empty | Globs of build output on the test classpath stamped on every build that no test depends on: a changed one is no change. See [Generated files on the test classpath](reference.md#generated-files-on-the-test-classpath). |
+| `stampedConstants` | `List<String>` | empty | `<class>#<field>` compile-time constants stamped on every build that no test depends on: a class whose only change is their values is no change. See [Constants stamped on every build](reference.md#constants-stamped-on-every-build). |
+| `environmentInclude` | `List<String>` | empty | Environment variables compared besides `TZ`, `LANG` and `LC_ALL`. See [The environment fingerprint](reference.md#the-environment-fingerprint). |
+| `systemPropertyIgnore` | `List<String>` | empty | System properties left out of that comparison. |
+| `dependsOn` | `List<String>` | empty | `task=glob` entries: paths a `Test` task's tests depend on where coverage cannot see; a changed one runs that task in full. |
+| `largeChangeThreshold` | `Int` | `5000` | Above this many changed paths, run every test without analysing the change. |
+| `narrowPlainRunners` | `Boolean` | `false` | Let a selecting run of a plain JUnit 4 task (`useJUnit()`) leave out whole test classes. |
+| `recordSequentially` | `Boolean` | `false` | Record in-JVM parallel suites one test at a time, so they can be selected on. |
+| `narrowDependencies` | `Boolean` | `false` | Judge a changed build file by its text when the map records no test inputs. See [Dependency bumps](reference.md#dependency-bumps). |
+| `narrowLineOnlyChanges` | `Boolean` | `false` | Let a selecting run narrow an edit that changes only line information. See [Line-only changes](reference.md#line-only-changes). |
+
+For example:
+
+```kotlin
+yoriwake {
+    enabled = false                        // same as -Pyoriwake.disabled
+    alwaysRun.add("com.acme.FlakyTest")    // a class, a method (Class.method), or a glob
+    fullRunBranches.add("main")            // a selecting run here runs everything; see CI
+    fullRunEveryBuilds = 20                // every 20th build of a task runs everything; off by default
+    fullRunEveryDays = 7                   // or a week after the last full run, whichever first
+    notReadByTests.addAll("docs/*", "*.md") // changed files no test or build reads: no change
+    pathIgnore.addAll("docs/**", "**/*.md") // paths no test reads, protected and logged
+    environmentInclude.add("DB_MODE")      // a variable compared besides TZ, LANG and LC_ALL
+    systemPropertyIgnore.add("build.number") // a property left out of that comparison
+    dependsOn("integrationTest", "/docker/**") // a changed compose file runs integrationTest in full
+    largeChangeThreshold = 20000           // more changed paths than this run everything
+}
+```
+
+A pattern naming a class pins every test in it, its nested classes' included (`Outer.Inner` or
+`Outer$Inner` names one nested class). A pattern naming a method pins every invocation of a
+parameterised test and every dynamic test of a test factory. Vintage tests are named by their JUnit 4
+class and method, and Spock features by their specification and feature name
+(`com.acme.HandlerSpec.handles a request`).
+
+`notReadByTests` takes globs over paths relative to the root project, each matched whole, with `*`
+matching any characters, slashes included: `docs/*` is everything under `docs/`, `*.md` every
+Markdown file at any depth. A changed file one matches is no change, where it would otherwise force
+a full run. It is empty by default and per project, like `fullRunBranches`. Only list files that
+no test and no build step reads, except to compile or copy them onto the test classpath: a selecting
+run compares what lands there by content, a changed class running the tests that executed it and a
+changed resource the tests that read it, but a test that reads a listed file itself is skipped when
+only that file changed. Two shapes that fit: a resource directory a build task regenerates on every
+run, such as `gen-src/*` holding a versions file stamped with the commit, and a package manager's
+tree such as `docs-client/node_modules/*` that no test reads. A run forced by such files names the
+globs; see [Files written into the source tree](reference.md#files-written-into-the-source-tree). A listed glob
+also covers files added under it later, and a listed directory of generated sources no longer
+forces a run when they change, nor gets the checks a changed source gets (annotations, constants):
+list one only if no test depends on what is generated in it.
+
+`pathIgnore` does the same job with guards; see [Paths no test reads](reference.md#paths-no-test-reads).
+
+`dependsOn` declares what coverage cannot see a test depend on: a compose file handed to a
+container, migrations a database runs, fixtures another process reads. Each entry is a `Test` task
+of the project and an Ant-style glob, relative to the project or, with a leading `/`, to the root
+project: `*` and `?` within a directory, `**` as a whole segment for any number of directories. A
+changed path an entry matches runs that task in full, whatever else the change holds; a single test
+or class declares the same with `@Tag("yoriwake-depends-on:<glob>")`, which selects it when such a
+path changes; such a test is left out of the console's `of N tests discovered` count, and
+`decisions.tsv` gives it the reason `DECLARES_CHANGED_PATH`. A declaration can only cause more
+tests to run. An entry that matches every path, or names no `Test` task of its project, fails the
+build. One or a tag whose glob matches no file the repository tracks or holds untracked (and not
+ignored) protects nothing, so a selecting run and `yoriwakeExplain<Task>` (`yoriwake:explain` on
+Maven) warn about it, naming the
+entry and its task, or the tag, a test class carrying it and how many do; they never fail the
+build. Tags are seen only by the test JVM, so explain reports them as the last test run saw them.
+
+`environmentInclude` and `systemPropertyIgnore` take names, `*` matching any characters; an empty
+entry or one of only `*` fails the build. See [The environment
+fingerprint](reference.md#the-environment-fingerprint).
+
+A test's own source can pin it with `@Tag("yoriwake-always-run")`, with nothing on the compile
+classpath.
+
+Tasks, registered per `Test` task (`<Task>` is its capitalised name, e.g. `yoriwakeAuditTest`):
+
+| Task | Meaning |
+|---|---|
+| `yoriwakeDoctor<Task>` | What yoriwake will make of this task, and what to change, [before its first run](reference.md#checking-a-build-before-its-first-run) and after. Runs no tests. Registered even on a task the plugin declined; `yoriwakeDoctor` runs it for every test task of the project. |
+| `yoriwakeAudit<Task>` | The suite's shape from its map, and every blocker with its remedy. Runs no tests. Registered even on a task the plugin declined. |
+| `yoriwakeExplain<Task>` | What selection would do about the current change, and which class forces a full run if one does. Compiles what the test task compiles, and runs no tests. |
+| `yoriwakeDecode<Task>` | Decodes a run's records into the map. A finalizer of the test task; you do not call it. |
+| `<task>YoriwakeIsolated` | With `-Pyoriwake.isolatedCaptureBudget`: runs the test classes the budget picked, each in its own JVM. A finalizer of the test task; you do not call it. |
+
+Per project: `yoriwakeQuery`, which answers for every test task of the project through each one's
+`yoriwakeQuery<Task>` (see [For coding agents](../llms.txt)); on the root project,
+`yoriwakeMcpSetup`; through the init script, `yoriwakeReplay` (see [Replay your own history](reference.md#replay-your-own-history)),
+and with `-Pyoriwake.trial` also `yoriwakeTrial` and `yoriwakeTrialReport` on the root project. One task per project rather than per test task, so `./gradlew yoriwakeQuery
+--file x` reaches every project without naming its test tasks.

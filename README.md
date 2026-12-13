@@ -32,28 +32,16 @@ tells you why. It runs locally, inside your build: no service, no account.
 
 ## Quick start
 
-Check the build with the doctor, record once with a full run, check with the audit whether
-selection pays on your suite, watch what it would skip, then select. Nothing is skipped without the
-select flag. [Getting started](docs/getting-started.md) walks through each step on Gradle and
-Maven, what each prints, and where to read what was skipped and why.
+Four steps; nothing is skipped until the last. [Getting started](docs/getting-started.md) walks
+through each on Gradle and Maven, with what each prints.
 
-To try it on a Gradle build before editing it, one downloaded init script records every test
-task once and says per task whether it worked, leaving your tree as it was:
-[Try it without editing your build](docs/reference.md#try-it-without-editing-your-build).
-The same script replays your last commits, each against a full run of its suite, and names any
-test a commit broke that selection would have skipped:
-[Replay your own history](docs/reference.md#replay-your-own-history).
-
-On GitHub Actions with Gradle, [yoriwake-action](https://github.com/zeuspizza/yoriwake-action) does
-this for you: it records on the default branch and selects on pull requests ([CI](#ci)).
+1. **Doctor:** what yoriwake will make of this build, before any test runs.
+2. **Record:** one plain test run, which records which code each test executes.
+3. **Observe:** run the next few changes with `observe`: every test still runs, and it reports what
+   selection would have skipped and any failure it would have missed.
+4. **Select:** once observing shows no miss.
 
 ### Gradle
-
-Needs Gradle 8.14+, JDK 21+ for the build (11+ for tests), `git` on `PATH`, and `java`, an
-Android plugin or Kotlin Multiplatform with a JVM target
-([supported matrix](docs/reference.md#supported-matrix),
-[hosts](docs/reference.md#supported-hosts)). Apply the plugin next to `jacoco`, which
-it requires and scopes:
 
 ```kotlin
 plugins {
@@ -64,19 +52,13 @@ plugins {
 ```
 
 ```bash
-./gradlew yoriwakeDoctor            # what yoriwake will make of this build, before any test runs
-./gradlew yoriwakeDoctor --replay   # optional: the settings measured on your last 10 commits
-./gradlew test                      # runs everything and records a coverage map
-./gradlew yoriwakeAuditTest         # what selection could do on this suite, before trusting it
-./gradlew test -Pyoriwake.observe   # runs everything, reports what selection would have skipped
-./gradlew test -Pyoriwake.select    # runs only the tests the change reaches
+./gradlew yoriwakeDoctor            # 1. doctor
+./gradlew test                      # 2. record
+./gradlew test -Pyoriwake.observe   # 3. observe
+./gradlew test -Pyoriwake.select    # 4. select
 ```
 
 ### Maven
-
-Needs Maven 3.9.0+, Surefire or Failsafe 3.0.0+ on the JUnit Platform, and `git` on `PATH`. Add
-the build extension to the root POM, beside JaCoCo's `prepare-agent` (`prepare-agent-integration`
-for Failsafe):
 
 ```xml
 <plugin>
@@ -87,37 +69,46 @@ for Failsafe):
 </plugin>
 ```
 
+Beside JaCoCo's `prepare-agent` (`prepare-agent-integration` for Failsafe). The flags are `-D`
+properties with the Gradle names ([Maven](docs/reference.md#maven)).
+
 ```bash
-mvn yoriwake:doctor                 # what yoriwake will make of this build, before any test runs
-mvn verify                          # runs everything and records a coverage map
-mvn yoriwake:audit                  # what selection could do on this suite, before trusting it
-mvn verify -Dyoriwake.observe       # runs everything, reports what selection would have skipped
-mvn verify -Dyoriwake.select        # runs only the tests the change reaches
+mvn yoriwake:doctor                 # 1. doctor
+mvn verify                          # 2. record
+mvn verify -Dyoriwake.observe       # 3. observe
+mvn verify -Dyoriwake.select        # 4. select
 ```
 
-The flags are `-D` properties with the Gradle names, the off switch is `-Dyoriwake.enabled=false`,
-and some Gradle settings do not exist there: [Maven](docs/reference.md#maven).
+### Requirements
+
+- **Gradle:** 8.14+, JDK 21+ for the build (11+ for tests), `git` on `PATH`, and `java`, an Android
+  plugin or Kotlin Multiplatform with a JVM target.
+- **Maven:** 3.9.0+, Surefire or Failsafe 3.0.0+ on the JUnit Platform, `git` on `PATH`.
+
+Details: [supported matrix](docs/reference.md#supported-matrix),
+[hosts](docs/reference.md#supported-hosts).
+
+### More
+
+- **Unsure it pays on your suite?** [Evaluate first](docs/getting-started.md): the audit, the
+  replay of your history.
+- **Not ready to edit your build?** [Try it without editing](docs/reference.md#try-it-without-editing-your-build).
+- **On GitHub Actions:** [yoriwake-action](https://github.com/zeuspizza/yoriwake-action) records on
+  the default branch and selects on pull requests ([CI](docs/reference.md#ci)).
+- **Every command, with its Gradle and Maven form:** [docs/commands.md](docs/commands.md). **Every
+  rule:** [docs/reference.md](docs/reference.md).
 
 ### Reading what it decided
 
-Most of the audit's answers are refusals rather than low numbers: it is built to tell you not to
-bother when selection would not pay on your suite. An observing run writes what selection would
-have skipped, and any failure it would have missed, to `observation.json` beside the map
-([observing before you select](docs/reference.md#observing-before-you-select)). A selecting run
-prints what it decided:
+A selecting run prints what it decided:
 
 ```
 [yoriwake] :test selecting against 6aa07c0 (merge base with the branch upstream): 1 changed classes, 0 paths coverage cannot see
 [yoriwake] of 593 tests discovered: reaches-change=47 not-known-to-pass=5 skipped=541
 ```
 
-`.gradle/yoriwake/<task>-<hash>/decisions.tsv` (on Maven, under `.yoriwake/yoriwake/`) holds one
-row per test with its verdict and rule. `yoriwakeExplainTest` (`mvn test-compile yoriwake:explain`)
-tells you, for the change in front of you, what would run and which class forces a full run if one
-does.
-
-The map is local state, not source: keep `.gradle/yoriwake/` out of git (most projects already
-ignore `.gradle/`); Maven's `.yoriwake/` carries its own `.gitignore`. In CI, cache it.
+Per test and rule: [what it prints](docs/reference.md#what-it-prints). The map is local state, not
+source: keep `.gradle/yoriwake/` (Maven: `.yoriwake/`) out of git, and cache it in CI.
 
 ## Results
 
