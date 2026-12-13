@@ -1904,7 +1904,9 @@ outside a git work tree, without `--project-cache-dir` outside the tree (Gradle 
 its project cache, and the map, in `.gradle/`), or when a project's build directory is neither
 ignored by git nor outside the tree. An included build or `buildSrc` keeps its own project cache in
 its `.gradle/` whatever `--project-cache-dir` says, so the trial refuses when that directory or one of
-its build directories is neither ignored nor outside the tree. At the end it fails when `git status` or the content of a path
+its build directories is neither ignored nor outside the tree. The test tasks of an included build or
+`buildSrc` are not run by `yoriwakeTrial` nor judged in its verdict, or in a replay's: only the root
+build's are. At the end it fails when `git status` or the content of a path
 that was already modified differs, naming the paths: a test that writes into the source tree shows up
 here. An untracked file under `.kotlin/` is not compared: Kotlin's compiler daemon writes one there
 while any build runs. `--continue` lets the verdict print after a module fails to compile; without it Gradle stops
