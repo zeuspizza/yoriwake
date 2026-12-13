@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import org.apache.maven.execution.MavenSession
+import org.apache.maven.project.MavenProject
 import org.apache.maven.plugin.AbstractMojo
 import org.apache.maven.plugin.MojoExecutionException
 import org.apache.maven.plugin.MojoFailureException
@@ -91,31 +92,35 @@ class ReplayMojo : AbstractMojo() {
          */
         fun catalogLines(session: MavenSession): List<String> {
             val projects = TestExecutions.of(session, session.allProjects).map { it.project }.distinct()
-            fun everywhere(read: (org.apache.maven.project.MavenProject) -> Boolean) = projects.isNotEmpty() && projects.all(read)
-            val alreadyOn = buildSet {
-                if (everywhere { Settings.narrowDependenciesOf(it, session) }) add(SettingNames.NARROW_DEPENDENCIES)
-                if (everywhere { Settings.narrowLineOnlyChangesOf(it, session) }) add(SettingNames.NARROW_LINE_ONLY_CHANGES)
-                // Read as the recording reads it: from the POM too, and `=false` is off.
-                if (everywhere { project ->
-                        Declines.property(project, session, SettingNames.ISOLATED_CAPTURE)
-                            ?.let { it.isEmpty() || it.equals("true", ignoreCase = true) } == true
-                    }) add(SettingNames.ISOLATED_CAPTURE)
-            }
-            val facts = SettingsCatalog.BuildFacts(plainJUnit4 = false, isolated = SettingNames.ISOLATED_CAPTURE in alreadyOn, alreadyOn = alreadyOn)
-            return SettingsCatalog.replaySettings(facts).map { setting ->
-                val notOnMaven = when (setting.name) {
-                    "narrowPlainRunners" -> "not on Maven: plain JUnit 4 is not selected on Maven"
-                    SettingsCatalog.of(SettingNames.ISOLATED_CAPTURE_BUDGET)?.replayName ->
-                        "records shared on Maven: recording within a budget is Gradle's alone so far"
-                    "narrowDependencies" -> "not judged on Maven: the replay's query judges no dependency bump, so a POM's change runs every test either way"
-                    else -> null
+            // On only when every module with test executions turns it on: otherwise a run with it changes some.
+            val alreadyOn = SettingsCatalog.ENTRIES.filter { it.judged && it.onMaven && it !in ReplayAlreadyOn.NOT_READ }
+                .filter { entry ->
+                    val read = ALREADY_ON[entry] ?: error("[yoriwake] no already-on reader for ${entry.name} on Maven")
+                    projects.isNotEmpty() && projects.all { read(it, session) }
                 }
+                .mapNotNull { it.property }.toSet()
+            val facts = SettingsCatalog.BuildFacts(
+                plainJUnit4 = false, isolated = SettingNames.ISOLATED_CAPTURE in alreadyOn, alreadyOn = alreadyOn,
+            )
+            return SettingsCatalog.replaySettings(facts).map { setting ->
+                val notOnMaven = SettingsCatalog.ENTRIES.first { it.replay != null && it.replayName == setting.name }.mavenReplayNote
                 listOf(
                     setting.name, setting.replay.name.lowercase(), (setting.judged && notOnMaven == null).toString(),
                     (notOnMaven ?: setting.reason.orEmpty()).replace('\t', ' ').replace('\n', ' '),
                 ).joinToString("\t")
             }
         }
+
+        /** How a module turns on each setting of [ReplayAlreadyOn.READ], read as its runs read it. */
+        private val ALREADY_ON: Map<SettingsCatalog.Entry<*>, (MavenProject, MavenSession) -> Boolean> = mapOf(
+            SettingsCatalog.narrowDependencies to { project: MavenProject, session: MavenSession -> Settings.narrowDependenciesOf(project, session) },
+            SettingsCatalog.narrowLineOnlyChanges to { project: MavenProject, session: MavenSession -> Settings.narrowLineOnlyChangesOf(project, session) },
+            // Read as the recording reads it: from the POM too, and `=false` is off.
+            SettingsCatalog.isolatedCapture to { project: MavenProject, session: MavenSession ->
+                Declines.property(project, session, SettingNames.ISOLATED_CAPTURE)
+                    ?.let { it.isEmpty() || it.equals("true", ignoreCase = true) } == true
+            },
+        )
 
         /**
          * Runs the replay as the bundled jar's own process, each line it prints passed to [print],

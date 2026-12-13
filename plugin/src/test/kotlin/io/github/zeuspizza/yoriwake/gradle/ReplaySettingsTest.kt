@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * Which catalog settings the replay measures on a build: every one it names is either judged or
@@ -57,5 +58,49 @@ class ReplaySettingsTest {
         assertEquals("true", lines.getValue("isolatedCapture")[2])
         assertEquals("true", lines.getValue("narrowDependencies")[2])
         assertEquals("false", lines.getValue("narrowLineOnlyChanges")[2])
+    }
+
+    @Test
+    fun `every setting the replay judges has an already-on reader or is named as having none`() {
+        val judged = SettingsCatalog.ENTRIES.filter { it.judged }
+        val unread = judged.filter { it !in ReplayTask.ALREADY_ON && it !in ReplayTask.NOT_READ_ALREADY_ON }.map { it.name }
+        assertEquals(emptyList(), unread)
+        assertEquals(emptyList(), (ReplayTask.ALREADY_ON.keys + ReplayTask.NOT_READ_ALREADY_ON).filterNot { it in judged }.map { it.name })
+    }
+
+    @Test
+    fun `a judged setting the build turns on is reported already on`(@TempDir dir: File) {
+        fun lines(properties: Map<String, String>, dir: File): Map<String, List<String>> {
+            File(dir, "gradle.properties").writeText(properties.entries.joinToString("") { "${it.key}=${it.value}\n" })
+            val root = ProjectBuilder.builder().withProjectDir(dir).build()
+            // Passed on the command line, so the replayed builds read the file's value.
+            root.gradle.startParameter.projectProperties = properties
+            return ReplayTask.catalogLines(root).map { it.split("\t") }.associateBy { it[0] }
+        }
+        val off = lines(emptyMap(), File(dir, "off").apply { mkdirs() })
+        // A value that turns each non-boolean setting on.
+        val samples = mapOf(SettingNames.ISOLATED_CAPTURE_BUDGET to "2x")
+        ReplayTask.ALREADY_ON.keys.forEach { entry ->
+            val property = checkNotNull(entry.property)
+            val value = if (entry.type == SettingsCatalog.Type.Flag) "true" else samples[property] ?: error("no sample value for ${entry.name}")
+
+            val on = lines(mapOf(property to value), File(dir, entry.name).apply { mkdirs() }).getValue(entry.replayName)
+
+            assertEquals("false", on[2], entry.name)
+            assertEquals("already on: the build turns it on, so the default row is this setting", on[3], entry.name)
+            assertTrue(off.getValue(entry.replayName)[3] != on[3], entry.name)
+        }
+    }
+
+    @Test
+    fun `a setting every project with tests turns on in its extension is reported already on`(@TempDir dir: File) {
+        val root = ProjectBuilder.builder().withProjectDir(dir).build()
+        root.tasks.register("test", org.gradle.api.tasks.testing.Test::class.java)
+        root.extensions.create("yoriwake", YoriwakeExtension::class.java).narrowDependencies.set(true)
+
+        val lines = ReplayTask.catalogLines(root).map { it.split("\t") }.associateBy { it[0] }
+
+        assertEquals("already on: the build turns it on, so the default row is this setting", lines.getValue("narrowDependencies")[3])
+        assertEquals("true", lines.getValue("narrowLineOnlyChanges")[2])
     }
 }

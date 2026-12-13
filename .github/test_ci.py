@@ -4164,7 +4164,7 @@ RELEASE_ONLY = REHEARSAL_FILES + [":plugin:checkSbom", ":agent:verifyNoRuntimeDe
 # The unit tests that compare a doc with the code, which a reused rehearsal does not vouch for when the
 # doc changed since: no doc reaches a shipped file.
 DOC_TESTS = [":plugin:test", ":agent:test"]
-DOC_TEST_CLASSES = ("ReferenceTest", "PublishedTokensTest", "AgentContractTest")
+DOC_TEST_CLASSES = ("ReferenceTest", "SettingsCatalogTest", "PublishedTokensTest", "AgentContractTest")
 DOC_TEST_CASES = ("case_security_names_the_release_key", "case_the_reference_table_and_the_matrix_cells_agree")
 DOC_TESTS_IF = ("github.event_name == 'push' && steps.decision.outputs.decision == 'rehearsed' && "
                 "steps.decision.outputs.checked_docs != 'false'")

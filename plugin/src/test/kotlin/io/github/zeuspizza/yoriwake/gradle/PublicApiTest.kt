@@ -75,11 +75,9 @@ class PublicApiTest {
             .map { it.name.removePrefix("get").replaceFirstChar(Char::lowercase) }
             .toSet()
 
+        // Every setting the catalog declares with an extension property, and nothing else.
         assertEquals(
-            setOf(
-                "enabled", "alwaysRun", "fullRunBranches", "fullRunEveryBuilds", "fullRunEveryDays", "notReadByTests", "pathIgnore", "pathIgnoreDefaults", "pathIgnoreNodeStrict", "stampedFiles", "stampedConstants",
-                "environmentInclude", "systemPropertyIgnore", "dependsOn", "largeChangeThreshold", "narrowPlainRunners", "recordSequentially", "narrowDependencies", "narrowLineOnlyChanges",
-            ),
+            SettingsCatalog.ENTRIES.mapNotNull { it.extension }.toSet(),
             properties,
         )
     }

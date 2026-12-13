@@ -216,19 +216,10 @@ internal abstract class ReplayTask : DefaultTask() {
         fun catalogLines(root: Project): List<String> {
             val settings = Settings.replayed(root)
             val projects = root.allprojects.filter { it.tasks.withType(Test::class.java).isNotEmpty() }
-            val extensions = projects.map { it.extensions.findByType(YoriwakeExtension::class.java) }
-            // On only when every project with tests turns it on: otherwise a run with it changes some.
-            fun everywhere(flag: Boolean?, extension: (YoriwakeExtension) -> Boolean): Boolean =
-                flag ?: (extensions.isNotEmpty() && extensions.all { it != null && extension(it) })
-            val alreadyOn = buildSet {
-                if (everywhere(settings.narrowPlainRunners) { it.narrowPlainRunners.getOrElse(false) }) add(SettingsCatalog.NARROW_PLAIN_RUNNERS)
-                if (everywhere(settings.narrowDependencies) { it.narrowDependencies.getOrElse(false) }) add(SettingNames.NARROW_DEPENDENCIES)
-                if (everywhere(settings.narrowLineOnlyChanges) { it.narrowLineOnlyChanges.getOrElse(false) }) {
-                    add(SettingNames.NARROW_LINE_ONLY_CHANGES)
-                }
-                if (settings.isolatedCapture) add(SettingNames.ISOLATED_CAPTURE)
-                if (settings.isolatedCaptureBudget != null) add(SettingNames.ISOLATED_CAPTURE_BUDGET)
-            }
+            val build = Build(settings, projects.map { it.extensions.findByType(YoriwakeExtension::class.java) })
+            val alreadyOn = SettingsCatalog.ENTRIES.filter { it.judged && it.property != null && it !in NOT_READ_ALREADY_ON }
+                .filter { entry -> (ALREADY_ON[entry] ?: error("[yoriwake] no already-on reader for ${entry.name}"))(build) }
+                .mapNotNull { it.property }.toSet()
             val facts = SettingsCatalog.BuildFacts(
                 plainJUnit4 = projects.any { project ->
                     project.tasks.withType(Test::class.java).any { it.options is org.gradle.api.tasks.testing.junit.JUnitOptions }
@@ -243,5 +234,30 @@ internal abstract class ReplayTask : DefaultTask() {
                 ).joinToString("\t")
             }
         }
+
+        /** The flags of the builds the replay runs, and the extension of each project with tests. */
+        internal class Build(val settings: Settings, val extensions: List<YoriwakeExtension?>) {
+            // On only when every project with tests turns it on: otherwise a run with it changes some.
+            fun everywhere(flag: Boolean?, extension: (YoriwakeExtension) -> Boolean): Boolean =
+                flag ?: (extensions.isNotEmpty() && extensions.all { it != null && extension(it) })
+        }
+
+        /** How a build turns on each judged setting the replay can find already on, read as its runs read it. */
+        internal val ALREADY_ON: Map<SettingsCatalog.Entry<*>, (Build) -> Boolean> = mapOf(
+            SettingsCatalog.isolatedCapture to { build: Build -> build.settings.isolatedCapture },
+            SettingsCatalog.isolatedCaptureBudget to { build: Build -> build.settings.isolatedCaptureBudget != null },
+            SettingsCatalog.narrowPlainRunners to { build: Build ->
+                build.everywhere(build.settings.narrowPlainRunners) { it.narrowPlainRunners.getOrElse(false) }
+            },
+            SettingsCatalog.narrowDependencies to { build: Build ->
+                build.everywhere(build.settings.narrowDependencies) { it.narrowDependencies.getOrElse(false) }
+            },
+            SettingsCatalog.narrowLineOnlyChanges to { build: Build ->
+                build.everywhere(build.settings.narrowLineOnlyChanges) { it.narrowLineOnlyChanges.getOrElse(false) }
+            },
+        )
+
+        /** The judged settings never reported already on: the mode is a choice of each invocation. */
+        internal val NOT_READ_ALREADY_ON: Set<SettingsCatalog.Entry<*>> = setOf(SettingsCatalog.mode)
     }
 }

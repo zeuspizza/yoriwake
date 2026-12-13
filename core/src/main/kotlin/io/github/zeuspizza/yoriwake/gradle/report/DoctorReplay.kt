@@ -59,7 +59,7 @@ internal object DoctorReplay {
     }
 
     /** The `-P` (Maven: `-D`) flag a replayed setting is turned on with, by its name in the table (`isolatedCaptureBudget=2x`). */
-    private fun flag(name: String, entry: SettingsCatalog.Entry, host: Doctor.Host): String {
+    private fun flag(name: String, entry: SettingsCatalog.Entry<*>, host: Doctor.Host): String {
         val value = name.substringAfter('=', "")
         val prefix = if (host == Doctor.Host.MAVEN) "-D" else "-P"
         return when {
@@ -69,7 +69,7 @@ internal object DoctorReplay {
         }
     }
 
-    private fun entry(name: String): SettingsCatalog.Entry? =
+    private fun entry(name: String): SettingsCatalog.Entry<*>? =
         SettingsCatalog.ENTRIES.firstOrNull {
             it.replay != null && it.replay != SettingsCatalog.Replay.LISTED && it.replayName == name.substringBefore('=')
         }
