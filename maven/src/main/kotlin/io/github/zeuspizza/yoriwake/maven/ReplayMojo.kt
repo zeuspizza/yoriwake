@@ -122,6 +122,9 @@ class ReplayMojo : AbstractMojo() {
             },
         )
 
+        /** The settings [ALREADY_ON] reads, for a test whose classpath has no Maven types. */
+        internal val READ_ALREADY_ON: Set<SettingsCatalog.Entry<*>> get() = ALREADY_ON.keys
+
         /**
          * The judged settings Maven reads that are never reported already on: the mode is a choice
          * of each invocation, and a budget records shared on Maven.
