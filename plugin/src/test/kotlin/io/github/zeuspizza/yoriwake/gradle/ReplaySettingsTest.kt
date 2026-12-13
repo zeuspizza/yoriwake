@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.gradle.tasks.ReplayTask
+import io.github.zeuspizza.yoriwake.gradle.wiring.ProjectSettings
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -63,9 +64,9 @@ class ReplaySettingsTest {
     @Test
     fun `every setting the replay judges has an already-on reader or is named as having none`() {
         val judged = SettingsCatalog.ENTRIES.filter { it.judged }
-        val unread = judged.filter { it !in ReplayTask.ALREADY_ON && it !in ReplayTask.NOT_READ_ALREADY_ON }.map { it.name }
+        val unread = judged.filter { it !in ProjectSettings.READERS && it !in ReplayTask.NOT_READ_ALREADY_ON }.map { it.name }
         assertEquals(emptyList(), unread)
-        assertEquals(emptyList(), (ReplayTask.ALREADY_ON.keys + ReplayTask.NOT_READ_ALREADY_ON).filterNot { it in judged }.map { it.name })
+        assertEquals(emptyList(), ReplayTask.NOT_READ_ALREADY_ON.filterNot { it in judged }.map { it.name })
     }
 
     @Test
@@ -80,7 +81,7 @@ class ReplaySettingsTest {
         val off = lines(emptyMap(), File(dir, "off").apply { mkdirs() })
         // A value that turns each non-boolean setting on.
         val samples = mapOf(SettingNames.ISOLATED_CAPTURE_BUDGET to "2x")
-        ReplayTask.ALREADY_ON.keys.forEach { entry ->
+        ProjectSettings.READERS.keys.filter { it.judged && it !in ReplayTask.NOT_READ_ALREADY_ON }.forEach { entry ->
             val property = checkNotNull(entry.property)
             val value = if (entry.type == SettingsCatalog.Type.Flag) "true" else samples[property] ?: error("no sample value for ${entry.name}")
 
@@ -102,5 +103,19 @@ class ReplaySettingsTest {
 
         assertEquals("already on: the build turns it on, so the default row is this setting", lines.getValue("narrowDependencies")[3])
         assertEquals("true", lines.getValue("narrowLineOnlyChanges")[2])
+    }
+
+    @Test
+    fun `a project whose settings the wiring would refuse still yields the replay's lines`(@TempDir dir: File) {
+        val root = ProjectBuilder.builder().withProjectDir(dir).build()
+        root.tasks.register("test", org.gradle.api.tasks.testing.Test::class.java)
+        root.extensions.create("yoriwake", YoriwakeExtension::class.java).apply {
+            enabled.set(false)
+            largeChangeThreshold.set(0)
+        }
+
+        val lines = ReplayTask.catalogLines(root).map { it.split("\t") }.associateBy { it[0] }
+
+        assertEquals("true", lines.getValue("narrowDependencies")[2])
     }
 }

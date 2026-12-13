@@ -18,6 +18,8 @@ import io.github.zeuspizza.yoriwake.gradle.report.writeExplanation
 import io.github.zeuspizza.yoriwake.gradle.report.writeUnanswered
 import io.github.zeuspizza.yoriwake.agent.select.QueryAnswer
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
+import io.github.zeuspizza.yoriwake.gradle.SettingValues
+import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.change.QueryInputs
 import io.github.zeuspizza.yoriwake.gradle.report.QueryReport
@@ -91,13 +93,15 @@ internal class Explaining(private val session: MavenSession, private val project
         val home = File(root, Recording.MAPS_HOME)
         val classpath = runCatching { project.testClasspathElements.map(::File) }.getOrDefault(emptyList())
         val selection = Selection(session, root, consoleLog)
-        val ignore = Settings.pathIgnoreOf(project, session)
-        if (ignore.notReadByTests.isNotEmpty()) consoleLog.warn(Settings.notReadByTestsDeprecation(project))
+        val module = ModuleSettings.of(project, session)
+        // Read first, so a malformed entry fails before the deprecation below is warned about.
+        module[SettingsCatalog.pathIgnore]
+        if (module[SettingsCatalog.notReadByTests].isNotEmpty()) consoleLog.warn(Settings.notReadByTestsDeprecation(project))
         val dependsOn = Settings.dependsOnOf(project, session, root, TestExecutions.of(session, session.allProjects).map { it.id }.toSet()) { consoleLog.warn(it) }
         query = resolve?.invoke(selection)
         for (each in TestExecutions.of(session, listOf(project)).filter { execution == null || it.id == execution }) {
             val mapDir = MapLocation.forTask(home, each.key)
-            explain(each, mapDir, root, classpath, selection, ignore, dependsOn.filter { it.execution == each.id })
+            explain(each, mapDir, root, classpath, selection, module, dependsOn.filter { it.execution == each.id })
             // Named as the map is, by group, artifact and execution: two modules may share an artifactId.
             answered += each.name to QueryReport.fileFor(mapDir, query?.outputDir, mapDir.name)
         }
@@ -110,7 +114,7 @@ internal class Explaining(private val session: MavenSession, private val project
         root: File,
         classpath: List<File>,
         selection: Selection,
-        ignore: Settings.Ignore,
+        module: SettingValues,
         dependsOn: List<Settings.DependsOn>,
     ) {
         val name = each.name
@@ -136,7 +140,7 @@ internal class Explaining(private val session: MavenSession, private val project
         val phased = session.goals.any { ':' !in it }
         val facts = runDeclines.facts(project, each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version, configuration, classpath)
             .let { if (phased) it else RunDeclines.Facts(it.framework, it.parallelism, agentMissing = false, it.fromRepository) }
-        runDeclines.decline(project, facts, Settings.recordSequentiallyOf(project, session))?.let { (token, sentence) ->
+        runDeclines.decline(project, facts, module[SettingsCatalog.recordSequentially])?.let { (token, sentence) ->
             val reason = "declined, $sentence"
             consoleLog.info("[yoriwake] $name would run everything: $reason")
             unanswered(mapDir, name, null, reason, token, selectable = false)
@@ -151,7 +155,7 @@ internal class Explaining(private val session: MavenSession, private val project
             fork.of(
                 project, Recording.ForkEnvironment.Execution(each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version),
                 configuration, Recording.arguments(fork.resolved(project, fork.argLine(project, configuration)).orEmpty()),
-                Settings.environmentOf(project, session),
+                Settings.Environment(module[SettingsCatalog.systemPropertyIgnore], module[SettingsCatalog.environmentInclude]),
             )
         }.getOrNull()
         val fork = Recording.ForkEnvironment(session, root)
@@ -182,14 +186,13 @@ internal class Explaining(private val session: MavenSession, private val project
                 worked = { done, base, unedited -> worked = Triple(done, base, unedited) },
                 narrowLineOnlyChanges = narrowLineOnlyChanges,
                 unionFilter = unionFilter,
-                ignore = ignore,
-                stampedConstants = Settings.stampedConstantsOf(project, session),
+                module = module,
                 dependsOn = dependsOn,
                 extraPaths = query?.asked?.paths.orEmpty(),
             )
             return properties to worked
         }
-        val narrowLineOnly = Settings.narrowLineOnlyChangesOf(project, session)
+        val narrowLineOnly = module[SettingsCatalog.narrowLineOnlyChanges]
         // The selecting steps write the change set and the capture markers beside the map they read.
         val copy = Files.createTempDirectory("yoriwake-explain").toFile()
         try {

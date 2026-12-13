@@ -1,0 +1,132 @@
+package io.github.zeuspizza.yoriwake.gradle.wiring
+
+import io.github.zeuspizza.yoriwake.gradle.ReadOnFirstAsk
+import io.github.zeuspizza.yoriwake.gradle.SettingValues
+import io.github.zeuspizza.yoriwake.gradle.Settings
+import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
+import io.github.zeuspizza.yoriwake.gradle.YoriwakeExtension
+import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
+import io.github.zeuspizza.yoriwake.gradle.change.validated
+import io.github.zeuspizza.yoriwake.gradle.fullRunBranches
+import org.gradle.api.InvalidUserDataException
+import org.gradle.api.Project
+
+/**
+ * How a Gradle project's settings are read, one reader per catalog entry: the `-P` flag where it
+ * has one, as [Settings] parsed it when the plugin was applied, over the project's `yoriwake { }`
+ * extension.
+ */
+internal object ProjectSettings {
+
+    /** What a reader reads from: [validate] false reads without failing the build or warning. */
+    class Source(val project: Project, val extension: YoriwakeExtension?, val settings: Settings, val validate: Boolean)
+
+    /**
+     * [project]'s settings, each read on first ask. Validated as the wiring validates them, with
+     * the same messages, unless [validate] is false.
+     */
+    fun of(project: Project, extension: YoriwakeExtension?, settings: Settings, validate: Boolean = true): SettingValues {
+        val source = Source(project, extension, settings, validate)
+        return ReadOnFirstAsk(READERS.mapValues { (_, read) -> { read(source) } })
+    }
+
+    /** Every entry the wiring reads, which a task's snapshot holds. */
+    val ENTRIES: List<SettingsCatalog.Entry<*>> get() = SettingsCatalog.ENTRIES.filter { it in READERS }
+
+    private fun <T> Source.extension(read: (YoriwakeExtension) -> T?): T? = extension?.let(read)
+
+    internal val READERS: Map<SettingsCatalog.Entry<*>, (Source) -> Any?> = mapOf(
+        SettingsCatalog.fullRun to { s: Source -> s.settings.fullRun },
+        SettingsCatalog.base to { s: Source -> s.settings.base },
+        SettingsCatalog.mode to { s: Source -> s.settings.mode.token() },
+        // Off when either the flag or the extension turns it off.
+        SettingsCatalog.enabled to { s: Source -> !s.settings.disabled && s.extension { it.enabled.getOrElse(true) } != false },
+        SettingsCatalog.trial to { s: Source -> s.settings.trial },
+        // The extension's list: the -P list is joined to it, and checked, with the task's path.
+        SettingsCatalog.alwaysRun to { s: Source -> s.extension { it.alwaysRun.getOrElse(emptyList()) }.orEmpty() },
+        SettingsCatalog.trustedMaps to { s: Source -> s.settings.trustedMaps },
+        SettingsCatalog.isolatedCapture to { s: Source -> s.settings.isolatedCapture },
+        SettingsCatalog.isolatedCaptureBudget to { s: Source -> s.settings.isolatedCaptureBudget?.let { "${it}x" } },
+        SettingsCatalog.recordSequentially to { s: Source ->
+            s.settings.recordSequentially ?: s.extension { it.recordSequentially.getOrElse(false) } ?: false
+        },
+        SettingsCatalog.narrowPlainRunners to { s: Source ->
+            s.settings.narrowPlainRunners ?: s.extension { it.narrowPlainRunners.getOrElse(false) } ?: false
+        },
+        SettingsCatalog.narrowDependencies to { s: Source ->
+            s.settings.narrowDependencies ?: s.extension { it.narrowDependencies.getOrElse(false) } ?: false
+        },
+        SettingsCatalog.narrowLineOnlyChanges to { s: Source ->
+            s.settings.narrowLineOnlyChanges ?: s.extension { it.narrowLineOnlyChanges.getOrElse(false) } ?: false
+        },
+        SettingsCatalog.measureToll to { s: Source -> s.settings.measureToll },
+        SettingsCatalog.instrumentedSeconds to { s: Source -> s.settings.instrumentedSeconds },
+        SettingsCatalog.uninstrumentedSeconds to { s: Source -> s.settings.uninstrumentedSeconds },
+        SettingsCatalog.fullRunBranches to { s: Source ->
+            val declared = s.extension { it.fullRunBranches.getOrElse(emptyList()) }.orEmpty()
+            if (s.validate) fullRunBranches(declared, s.project.path) else declared
+        },
+        SettingsCatalog.fullRunEveryBuilds to { s: Source ->
+            s.extension { it.fullRunEveryBuilds.orNull }.let { if (s.validate) atLeastOne(it, "fullRunEveryBuilds", s.project.path) else it }
+        },
+        SettingsCatalog.fullRunEveryDays to { s: Source ->
+            s.extension { it.fullRunEveryDays.orNull }.let { if (s.validate) atLeastOne(it, "fullRunEveryDays", s.project.path) else it }
+        },
+        SettingsCatalog.largeChangeThreshold to { s: Source ->
+            (s.extension { it.largeChangeThreshold.getOrElse(SettingsCatalog.largeChangeThreshold.default) }
+                ?: SettingsCatalog.largeChangeThreshold.default).also {
+                if (s.validate && it < 1) {
+                    throw InvalidUserDataException(
+                        "[yoriwake] ${s.project.path}: largeChangeThreshold is $it; it counts changed paths, so it must " +
+                            "be 1 or more. Set it above the repository's file count to never skip the analysis."
+                    )
+                }
+            }
+        },
+        SettingsCatalog.pathIgnore to { s: Source ->
+            val entries = s.extension { it.pathIgnore.getOrElse(emptyList()) }.orEmpty()
+            if (s.validate) PathIgnore.validated(entries, s.project.path) else entries
+        },
+        SettingsCatalog.pathIgnoreDefaults to { s: Source -> s.extension { it.pathIgnoreDefaults.getOrElse(true) } ?: true },
+        SettingsCatalog.pathIgnoreNodeStrict to { s: Source -> pathIgnoreNodeStrict(s.project) },
+        SettingsCatalog.stampedFiles to { s: Source ->
+            val entries = s.extension { it.stampedFiles.getOrElse(emptyList()) }.orEmpty()
+            if (s.validate) PathIgnore.validated(entries, s.project.path, "stampedFiles") else entries
+        },
+        SettingsCatalog.stampedConstants to { s: Source -> s.extension { it.stampedConstants.getOrElse(emptyList()) }.orEmpty() },
+        SettingsCatalog.notReadByTests to { s: Source ->
+            // Still honoured while deprecated; the warning below is the user's.
+            @Suppress("DEPRECATION")
+            val notReadByTests = s.extension { it.notReadByTests.getOrElse(emptyList()) }.orEmpty()
+            if (s.validate && notReadByTests.isNotEmpty()) {
+                s.project.logger.warn(
+                    "[yoriwake] ${s.project.path}: notReadByTests is deprecated and will be removed in a later release. " +
+                        "Use pathIgnore, whose globs are Ant-style (`docs/**` for everything under docs) and which keeps " +
+                        "a path forcing when it is a build file, a source, named in compiled classes or read by a test."
+                )
+            }
+            notReadByTests
+        },
+        // As written: the wiring parses it against the project's test task names.
+        SettingsCatalog.dependsOn to { s: Source -> s.extension { it.dependsOn.getOrElse(emptyList()) }.orEmpty() },
+        SettingsCatalog.environmentInclude to { s: Source ->
+            val names = s.extension { it.environmentInclude.getOrElse(emptyList()) }.orEmpty()
+            if (s.validate) validNames(names, "environmentInclude", s.project.path) else names
+        },
+        SettingsCatalog.systemPropertyIgnore to { s: Source ->
+            val names = s.extension { it.systemPropertyIgnore.getOrElse(emptyList()) }.orEmpty()
+            if (s.validate) validNames(names, "systemPropertyIgnore", s.project.path) else names
+        },
+    )
+
+    private const val RUN_PLAN = "read only by the run plan, which decides from it and the other run flags together what a run is"
+
+    /** The entries with a Gradle form that have no reader here, each with where it is read instead. */
+    internal val NOT_READ: Map<SettingsCatalog.Entry<*>, String> = mapOf(
+        SettingsCatalog.select to RUN_PLAN,
+        SettingsCatalog.observe to RUN_PLAN,
+        SettingsCatalog.complement to RUN_PLAN,
+        SettingsCatalog.isolatedCaptureForks to "parsed by Settings into a count, and passed on raw to the replay and the isolated companion",
+        SettingsCatalog.replay to "read raw by the doctor's build service only when the doctor runs, so no other build keys on it",
+    )
+}

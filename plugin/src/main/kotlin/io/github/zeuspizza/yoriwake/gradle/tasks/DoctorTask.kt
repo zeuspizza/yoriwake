@@ -1,5 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.tasks
 
+import io.github.zeuspizza.yoriwake.gradle.SettingSnapshot
+import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.facts.DoctorBuildService
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
@@ -66,17 +68,9 @@ internal abstract class DoctorTask : DefaultTask() {
     @get:Internal
     abstract val testngThreadCount: Property<Int>
 
+    /** The project's settings as the run reads them, taken when this task is configured. */
     @get:Internal
-    abstract val recordSequentially: Property<Boolean>
-
-    @get:Internal
-    abstract val narrowPlainRunners: Property<Boolean>
-
-    @get:Internal
-    abstract val narrowDependencies: Property<Boolean>
-
-    @get:Internal
-    abstract val narrowLineOnlyChanges: Property<Boolean>
+    abstract val settingValues: Property<SettingSnapshot>
 
     @get:Internal("root-relative source directories, for where an untracked path sits")
     var sourceDirs: List<String> = emptyList()
@@ -113,10 +107,7 @@ internal abstract class DoctorTask : DefaultTask() {
                 testJava = testJava.orNull,
                 framework = framework.orNull,
                 parallelism = parallelism,
-                recordSequentially = recordSequentially.getOrElse(false),
-                narrowPlainRunners = narrowPlainRunners.getOrElse(false),
-                narrowDependencies = narrowDependencies.getOrElse(false),
-                narrowLineOnlyChanges = narrowLineOnlyChanges.getOrElse(false),
+                settings = settingValues.getOrElse(SettingSnapshot.DEFAULTS),
                 scan = scan.getOrNull(),
                 scanFailure = scan.exceptionOrNull()?.toString(),
                 forcing = forcing?.getOrNull()?.first,
@@ -147,10 +138,7 @@ internal abstract class DoctorTask : DefaultTask() {
             testName: String,
             mapRoot: File,
             outcome: (Test) -> Pair<File, ScopeOutcome.NotApplied?>,
-            recordSequentially: Boolean = false,
-            narrowPlainRunners: Boolean = false,
-            narrowDependencies: Boolean = false,
-            narrowLineOnlyChanges: Boolean = false,
+            settings: SettingValues = SettingSnapshot.DEFAULTS,
             crossProject: Boolean = true,
         ) {
             val service = DoctorBuildService.register(project, mapRoot, crossProject)
@@ -184,10 +172,8 @@ internal abstract class DoctorTask : DefaultTask() {
                 task.parallelJvmArgs.set(project.provider { io.github.zeuspizza.yoriwake.gradle.wiring.JacocoSwap.jvmArgsWithoutAgent(test) })
                 task.testngParallel.set(project.provider { (test.options as? org.gradle.api.tasks.testing.testng.TestNGOptions)?.parallel })
                 task.testngThreadCount.set(project.provider { (test.options as? org.gradle.api.tasks.testing.testng.TestNGOptions)?.threadCount })
-                task.recordSequentially.set(recordSequentially)
-                task.narrowPlainRunners.set(narrowPlainRunners)
-                task.narrowDependencies.set(narrowDependencies)
-                task.narrowLineOnlyChanges.set(narrowLineOnlyChanges)
+                // Only what the doctor reads, so it reads no setting a build without it would not.
+                task.settingValues.set(SettingSnapshot.of(settings, Doctor.SETTINGS))
                 if (refusal == null) {
                     task.sourceDirs = ForcingPaths.sourceDirs(
                         project.rootDir, io.github.zeuspizza.yoriwake.gradle.facts.projectFacts(

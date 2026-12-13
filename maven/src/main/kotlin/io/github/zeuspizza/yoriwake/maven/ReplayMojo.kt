@@ -95,8 +95,8 @@ class ReplayMojo : AbstractMojo() {
             // On only when every module with test executions turns it on: otherwise a run with it changes some.
             val alreadyOn = SettingsCatalog.ENTRIES.filter { it.judged && it.onMaven && it !in ReplayAlreadyOn.NOT_READ }
                 .filter { entry ->
-                    val read = ALREADY_ON[entry] ?: error("[yoriwake] no already-on reader for ${entry.name} on Maven")
-                    projects.isNotEmpty() && projects.all { read(it, session) }
+                    if (entry !in ReplayAlreadyOn.READ) error("[yoriwake] no already-on reader for ${entry.name} on Maven")
+                    projects.isNotEmpty() && projects.all { ModuleSettings.of(it, session)[entry] != entry.default }
                 }
                 .mapNotNull { it.property }.toSet()
             val facts = SettingsCatalog.BuildFacts(
@@ -110,17 +110,6 @@ class ReplayMojo : AbstractMojo() {
                 ).joinToString("\t")
             }
         }
-
-        /** How a module turns on each setting of [ReplayAlreadyOn.READ], read as its runs read it. */
-        private val ALREADY_ON: Map<SettingsCatalog.Entry<*>, (MavenProject, MavenSession) -> Boolean> = mapOf(
-            SettingsCatalog.narrowDependencies to { project: MavenProject, session: MavenSession -> Settings.narrowDependenciesOf(project, session) },
-            SettingsCatalog.narrowLineOnlyChanges to { project: MavenProject, session: MavenSession -> Settings.narrowLineOnlyChangesOf(project, session) },
-            // Read as the recording reads it: from the POM too, and `=false` is off.
-            SettingsCatalog.isolatedCapture to { project: MavenProject, session: MavenSession ->
-                Declines.property(project, session, SettingNames.ISOLATED_CAPTURE)
-                    ?.let { it.isEmpty() || it.equals("true", ignoreCase = true) } == true
-            },
-        )
 
         /**
          * Runs the replay as the bundled jar's own process, each line it prints passed to [print],

@@ -1,0 +1,66 @@
+package io.github.zeuspizza.yoriwake.maven
+
+import io.github.zeuspizza.yoriwake.gradle.ReadOnFirstAsk
+import io.github.zeuspizza.yoriwake.gradle.SettingNames
+import io.github.zeuspizza.yoriwake.gradle.SettingValues
+import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
+import org.apache.maven.execution.MavenSession
+import org.apache.maven.project.MavenProject
+
+/**
+ * How a Maven module's settings are read, one reader per catalog entry, each through the
+ * [Settings] reader its runs use, so parsing and messages stay there. A goal holds one value per
+ * module for the invocation, so a setting is read once however many executions ask.
+ */
+internal class ModuleSettings private constructor(val project: MavenProject, val session: MavenSession) {
+
+    // One reading of each element group per module: its entries' readers share it.
+    private val ignore by lazy { Settings.pathIgnoreOf(project, session) }
+    private val environment by lazy { Settings.environmentOf(project, session) }
+
+    companion object {
+        /** [project]'s settings, each read on first ask. */
+        fun of(project: MavenProject, session: MavenSession): SettingValues {
+            val module = ModuleSettings(project, session)
+            return ReadOnFirstAsk(READERS.mapValues { (_, read) -> { read(module) } })
+        }
+
+        internal val READERS: Map<SettingsCatalog.Entry<*>, (ModuleSettings) -> Any?> = mapOf(
+            SettingsCatalog.alwaysRun to { m: ModuleSettings -> Settings.alwaysRunOf(m.project, m.session) },
+            // Read as the recording reads it: from the POM too, and `=false` is off.
+            SettingsCatalog.isolatedCapture to { m: ModuleSettings ->
+                Declines.property(m.project, m.session, SettingNames.ISOLATED_CAPTURE)
+                    ?.let { it.isEmpty() || it.equals("true", ignoreCase = true) } == true
+            },
+            SettingsCatalog.recordSequentially to { m: ModuleSettings -> Settings.recordSequentiallyOf(m.project, m.session) },
+            SettingsCatalog.narrowDependencies to { m: ModuleSettings -> Settings.narrowDependenciesOf(m.project, m.session) },
+            SettingsCatalog.narrowLineOnlyChanges to { m: ModuleSettings -> Settings.narrowLineOnlyChangesOf(m.project, m.session) },
+            SettingsCatalog.pathIgnore to { m: ModuleSettings -> m.ignore.entries },
+            SettingsCatalog.pathIgnoreDefaults to { m: ModuleSettings -> m.ignore.defaults },
+            SettingsCatalog.pathIgnoreNodeStrict to { m: ModuleSettings -> m.ignore.nodeStrict },
+            SettingsCatalog.stampedFiles to { m: ModuleSettings -> m.ignore.stampedFiles },
+            SettingsCatalog.notReadByTests to { m: ModuleSettings -> m.ignore.notReadByTests },
+            SettingsCatalog.stampedConstants to { m: ModuleSettings -> Settings.stampedConstantsOf(m.project, m.session) },
+            SettingsCatalog.environmentInclude to { m: ModuleSettings -> m.environment.environmentInclude },
+            SettingsCatalog.systemPropertyIgnore to { m: ModuleSettings -> m.environment.systemPropertyIgnore },
+        )
+
+        /** The entries Maven reads that have no per-module reader here, each with where it is read instead. */
+        internal val NOT_READ: Map<SettingsCatalog.Entry<*>, String> = buildMap {
+            val invocation = "a switch of the invocation, read by Selection, RunPlan or the goal that takes it"
+            listOf(
+                SettingsCatalog.select, SettingsCatalog.observe, SettingsCatalog.complement, SettingsCatalog.fullRun,
+                SettingsCatalog.base, SettingsCatalog.mode, SettingsCatalog.trustedMaps, SettingsCatalog.measureToll,
+                SettingsCatalog.instrumentedSeconds, SettingsCatalog.uninstrumentedSeconds, SettingsCatalog.replay,
+            ).forEach { put(it, invocation) }
+            val reactor = "read once for the reactor by Settings.of, from its first module that declares the plugin"
+            listOf(
+                SettingsCatalog.enabled, SettingsCatalog.fullRunBranches, SettingsCatalog.fullRunEveryBuilds,
+                SettingsCatalog.fullRunEveryDays, SettingsCatalog.largeChangeThreshold,
+            ).forEach { put(it, reactor) }
+            put(SettingsCatalog.isolatedCaptureForks, "parsed per module into a count by Settings.isolatedCaptureForksOf")
+            put(SettingsCatalog.isolatedCaptureBudget, "parsed per module into a budget by Settings.isolatedCaptureBudgetOf")
+            put(SettingsCatalog.dependsOn, "parsed by Settings.dependsOnOf against the reactor's executions, which it needs")
+        }
+    }
+}

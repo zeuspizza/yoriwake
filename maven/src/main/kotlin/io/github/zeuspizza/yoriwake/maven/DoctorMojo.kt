@@ -1,6 +1,8 @@
 package io.github.zeuspizza.yoriwake.maven
 
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
+import io.github.zeuspizza.yoriwake.gradle.SettingSnapshot
+import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
@@ -77,6 +79,7 @@ class DoctorMojo : AbstractMojo() {
         // and the test resources a parallelism setting may sit in only once they are compiled.
         val phased = session.goals.any { ':' !in it }
         val uncompiled = !phased && !File(project.build.testOutputDirectory).isDirectory
+        val module = ModuleSettings.of(project, session)
         for (each in TestExecutions.of(session, listOf(project)).filter { execution == null || it.id == execution }) {
             val mapDir = MapLocation.forTask(home, each.key)
             // Declined as a run would decline it, in the same order.
@@ -93,7 +96,7 @@ class DoctorMojo : AbstractMojo() {
             }
             val facts = read?.getOrNull()
             // The run's own declines; in-JVM parallelism is left to the blocker, whose opt-in the doctor offers.
-            val runDecline = facts?.let { runDeclines.decline(project, it, Settings.recordSequentiallyOf(project, session)) }
+            val runDecline = facts?.let { runDeclines.decline(project, it, module[SettingsCatalog.recordSequentially]) }
                 ?.takeIf { (token, _) -> token != RefusalKind.IN_JVM_PARALLELISM.token }
             val scan = classpath.mapCatching { DoctorScan.scan(it) }
             val forcing = if (declined != null || runDecline != null || base == null || changed == null) null else runCatching {
@@ -107,10 +110,7 @@ class DoctorMojo : AbstractMojo() {
                     testJava = testJava(configuration),
                     framework = facts?.framework,
                     parallelism = facts?.parallelism,
-                    recordSequentially = Settings.recordSequentiallyOf(project, session),
-                    narrowPlainRunners = false,
-                    narrowDependencies = Settings.narrowDependenciesOf(project, session),
-                    narrowLineOnlyChanges = Settings.narrowLineOnlyChangesOf(project, session),
+                    settings = SettingSnapshot.of(module, Doctor.SETTINGS),
                     scan = scan.getOrNull(),
                     scanFailure = scan.exceptionOrNull()?.toString(),
                     forcing = forcing?.getOrNull()?.first,

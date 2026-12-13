@@ -20,6 +20,8 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.RUN_TOKEN_PROPE
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.SELECT_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.select.Strictness
 import io.github.zeuspizza.yoriwake.gradle.RunPlan
+import io.github.zeuspizza.yoriwake.gradle.SettingValues
+import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.Settings
 import io.github.zeuspizza.yoriwake.gradle.YoriwakeExtension
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin
@@ -42,7 +44,6 @@ import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.change.Declarations
-import io.github.zeuspizza.yoriwake.gradle.change.LargeChange
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
@@ -58,7 +59,6 @@ import io.github.zeuspizza.yoriwake.gradle.facts.moduleIdentities
 import io.github.zeuspizza.yoriwake.gradle.facts.projectArtifacts
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.runtimeArtifacts
-import io.github.zeuspizza.yoriwake.gradle.fullRunBranches
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.runPlan
 import io.github.zeuspizza.yoriwake.gradle.tasks.AuditTask
@@ -124,49 +124,23 @@ internal class TestTaskWiring(internal val settings: Settings) {
             }
             return
         }
+        val values = ProjectSettings.of(project, extension, settings)
         // Once enabled, on every project the plugin wires, whether or not a task of it is ever
-        // configured: a mode set where a release gate would inherit it fails the build.
-        settings.mode
-        // Read with `enabled`, for the same reason.
-        val alwaysRun = extension.alwaysRun.getOrElse(emptyList())
-        val narrowPlainRunners = settings.narrowPlainRunners ?: extension.narrowPlainRunners.getOrElse(false)
-        val fullRunBranches = fullRunBranches(extension.fullRunBranches.getOrElse(emptyList()), project.path)
-        val schedule = Schedule.Limits(
-            atLeastOne(extension.fullRunEveryBuilds.orNull, "fullRunEveryBuilds", project.path),
-            atLeastOne(extension.fullRunEveryDays.orNull, "fullRunEveryDays", project.path),
-        )
-        // Still honoured while deprecated; the warning below is the user's.
-        @Suppress("DEPRECATION")
-        val notReadByTests = extension.notReadByTests.getOrElse(emptyList())
-        if (notReadByTests.isNotEmpty()) {
-            project.logger.warn(
-                "[yoriwake] ${project.path}: notReadByTests is deprecated and will be removed in a later release. " +
-                    "Use pathIgnore, whose globs are Ant-style (`docs/**` for everything under docs) and which keeps " +
-                    "a path forcing when it is a build file, a source, named in compiled classes or read by a test."
-            )
-        }
-        val recordSequentially = settings.recordSequentially ?: extension.recordSequentially.getOrElse(false)
-        val narrowDependencies = settings.narrowDependencies ?: extension.narrowDependencies.getOrElse(false)
-        val narrowLineOnlyChanges = settings.narrowLineOnlyChanges ?: extension.narrowLineOnlyChanges.getOrElse(false)
-        val pathIgnore = PathIgnore.validated(extension.pathIgnore.getOrElse(emptyList()), project.path)
-        val pathIgnoreDefaults = extension.pathIgnoreDefaults.getOrElse(true)
-        val stampedFiles = PathIgnore.validated(extension.stampedFiles.getOrElse(emptyList()), project.path, "stampedFiles")
-        val largeChange = extension.largeChangeThreshold.getOrElse(LargeChange.DEFAULT_THRESHOLD).also {
-            if (it < 1) {
-                throw org.gradle.api.InvalidUserDataException(
-                    "[yoriwake] ${project.path}: largeChangeThreshold is $it; it counts changed paths, so it must " +
-                        "be 1 or more. Set it above the repository's file count to never skip the analysis."
-                )
-            }
-        }
+        // configured: a mode set where a release gate would inherit it fails the build. The rest
+        // with it, so a wrong setting fails the build, and a deprecated one warns, once per project.
+        listOf(
+            SettingsCatalog.mode, SettingsCatalog.alwaysRun, SettingsCatalog.narrowPlainRunners,
+            SettingsCatalog.fullRunBranches, SettingsCatalog.fullRunEveryBuilds, SettingsCatalog.fullRunEveryDays,
+            SettingsCatalog.notReadByTests, SettingsCatalog.recordSequentially, SettingsCatalog.narrowDependencies,
+            SettingsCatalog.narrowLineOnlyChanges, SettingsCatalog.pathIgnore, SettingsCatalog.pathIgnoreDefaults,
+            SettingsCatalog.stampedFiles, SettingsCatalog.largeChangeThreshold,
+        ).forEach { values[it] }
         // Validated now, so a wrong entry fails the build rather than declaring for nothing.
         val projectDir = project.rootDir.toPath().relativize(project.projectDir.toPath()).joinToString("/")
-        val declarations = Declarations.parse(
-            extension.dependsOn.getOrElse(emptyList()), projectDir, project.path, names.toSet(),
-        )
+        val declarations = Declarations.parse(values[SettingsCatalog.dependsOn], projectDir, project.path, names.toSet())
         val environment = EnvironmentFingerprint.Rules(
-            validNames(extension.systemPropertyIgnore.getOrElse(emptyList()), "systemPropertyIgnore", project.path),
-            validNames(extension.environmentInclude.getOrElse(emptyList()), "environmentInclude", project.path),
+            values[SettingsCatalog.systemPropertyIgnore],
+            values[SettingsCatalog.environmentInclude],
             project.rootDir.absolutePath,
             project.gradle.gradleUserHomeDir.absolutePath,
             System.getProperty("user.home").orEmpty(),
@@ -195,7 +169,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             // The denominator every per-task figure needs: `Test` tasks, not projects.
             buildMemo?.count(TEST_TASKS_COUNTER)
             val test = project.tasks.named(name, Test::class.java)
-            test.configure { timedConfigure(project) { configure(project, it, scope, alwaysRun, fullRunBranches, schedule, notReadByTests, pathIgnore, pathIgnoreDefaults, stampedFiles, environment, buildMemo, projectDir, declarations, largeChange, narrowPlainRunners, recordSequentially, narrowDependencies, narrowLineOnlyChanges) } }
+            test.configure { timedConfigure(project) { configure(project, it, scope, values, environment, buildMemo, projectDir, declarations) } }
             val wired = if (decidedByTask) configured.getValue(test.get().name).decode != null else jacoco
             wiredTasks[name] = wired
 
@@ -215,15 +189,12 @@ internal class TestTaskWiring(internal val settings: Settings) {
             DoctorTask.register(
                 project, name, File(project.cacheDir(), AgentContract.MAP_ROOT_DIR),
                 outcome = { t -> configured.getValue(t.name).let { it.mapDir to it.outcome as? ScopeOutcome.NotApplied } },
-                recordSequentially = recordSequentially,
-                narrowPlainRunners = narrowPlainRunners,
-                narrowDependencies = narrowDependencies,
-                narrowLineOnlyChanges = narrowLineOnlyChanges,
+                settings = values,
             )
             // A nested build (an included build, buildSrc) is not judged by the trial, so its tests are not wired.
             if (settings.trial && project.gradle.parent == null) TrialWiring.wire(project, name, settings)
             if (wired) {
-                ExplainTask.register(project, name, settings, fullRunBranches, schedule, notReadByTests, pathIgnore, pathIgnoreDefaults, stampedFiles, environment, largeChange, narrowPlainRunners, narrowDependencies, narrowLineOnlyChanges, declarations, alwaysRun, recordSequentially, query) { t ->
+                ExplainTask.register(project, name, settings, values, environment, declarations, query) { t ->
                     configured.getValue(t.name).let { Triple(it.mapDir, it.outcome, it.fromBuildScript) }
                 }
                 DecodeTask.register(project, name) { t -> configured.getValue(t.name).decode }
@@ -261,23 +232,13 @@ internal class TestTaskWiring(internal val settings: Settings) {
         project: Project,
         test: Test,
         scope: List<String>?,
-        alwaysRunDeclared: List<String>,
-        fullRunBranches: List<String>,
-        schedule: Schedule.Limits,
-        notReadByTests: List<String>,
-        pathIgnore: List<String>,
-        pathIgnoreDefaults: Boolean,
-        stampedFiles: List<String>,
+        values: SettingValues,
         environment: EnvironmentFingerprint.Rules,
         buildMemo: BuildMemo?,
         projectDir: String,
         declarations: List<Declarations.Declaration>,
-        largeChange: Int,
-        narrowPlainRunners: Boolean,
-        recordSequentially: Boolean,
-        narrowDependencies: Boolean,
-        narrowLineOnlyChanges: Boolean,
     ) {
+        val schedule = Schedule.Limits(values[SettingsCatalog.fullRunEveryBuilds], values[SettingsCatalog.fullRunEveryDays])
         val mapDir = MapLocation.forTask(project.cacheDir(), test.path)
         val scopeOutcome = applyJacocoIncludes(project, test, scope)
         // Every build script has run: after any doFirst they added, however early.
@@ -308,7 +269,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // Validated at configuration time so a typo fails the build now rather than protecting
         // nothing. The agent re-parses the same string in the test JVM.
         val alwaysRun = (
-            alwaysRunDeclared + settings.alwaysRun
+            values[SettingsCatalog.alwaysRun] + settings.alwaysRun
             ).map(String::trim).filter(String::isNotEmpty)
         if (alwaysRun.isNotEmpty()) {
             val joined = alwaysRun.joinToString(",")
@@ -332,7 +293,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
                     since,
                 )
             },
-            fullRunBranches,
+            values[SettingsCatalog.fullRunBranches],
             {
                 // Not a build-wide git failure either: a branch git cannot read declines this run alone.
                 ChangeDetection.checkedOut {
@@ -395,7 +356,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         if (recording) {
             test.systemProperty(LOADED_DIR_PROPERTY, loadedDir.absolutePath)
         }
-        configureNonPlatformRunner(test, agent, selecting, runPlan.observing, narrowPlainRunners)
+        configureNonPlatformRunner(test, agent, selecting, runPlan.observing, values[SettingsCatalog.narrowPlainRunners])
 
         // Carried as serialized text: a plain String round-trips through the configuration cache
         // unchanged. Typed explicitly because Kotlin 2.0 infers `Provider<String?>` here.
@@ -412,7 +373,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         isolateWithinBudget(test, runPlan, mapDir, fromBuildScript)
         refuseInJvmParallelism(
             test, mapDir, runPlan.declines.firstOrNull()?.kind, runPlan.observing,
-            recordSequentially, recording = runPlan.asked == RunPlan.Kind.RECORD,
+            values[SettingsCatalog.recordSequentially], recording = runPlan.asked == RunPlan.Kind.RECORD,
         )
         // After it, so its action runs before the parallelism action turns the engines' switches
         // off: a selecting run compares the host's own values, which it keeps.
@@ -424,8 +385,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
             // One a declined run left when its decode never ran must not discard this capture.
             val leftAlone = declinedLeftAloneMarker(recordsDir)
             test.doFirst(YORIWAKE_ACTION) { leftAlone.delete() }
-            configureSelection(project, test, mapDir, buildMemo, runPlan, fromBuildScript, notReadByTests, pathIgnore, pathIgnoreDefaults, stampedFiles, environment,
-                projectDir, declarations.filter { it.task == test.name }, largeChange, narrowDependencies, narrowLineOnlyChanges)
+            configureSelection(project, test, mapDir, buildMemo, runPlan, fromBuildScript, values, environment,
+                projectDir, declarations.filter { it.task == test.name })
         } else {
             declineSelection(test, mapDir, runPlan)
         }
@@ -484,7 +445,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 afterTest = afterTest,
                 scheduleSet = schedule.set,
                 optimistic = selecting && settings.mode == Strictness.OPTIMISTIC,
-                fullRunPolicy = fullRunBranches.isNotEmpty() || schedule.set,
+                fullRunPolicy = values[SettingsCatalog.fullRunBranches].isNotEmpty() || schedule.set,
                 notWholeTask = notWholeTask,
                 unionFilter = unionFilter,
             ),
