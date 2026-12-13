@@ -283,6 +283,8 @@ AUDIT_COMPUTE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report
 AUDIT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Audit.kt"
 DOCTOR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/Doctor.kt"
 TRIAL_REPORT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/TrialReport.kt"
+TRIAL_WIRING = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/TrialWiring.kt"
+TRIAL_PRECONDITIONS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/TrialPreconditions.kt"
 DOCTOR_RENDER = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/DoctorRender.kt"
 DOCTOR_TASK = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/tasks/DoctorTask.kt"
 DOCTOR_REPLAY = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/DoctorReplay.kt"
@@ -7110,6 +7112,26 @@ MUTATIONS = [
      "            changedPaths.isNotEmpty() -> ",
      "            false -> ",
      unit_suite, "the trial fails unless a task recorded and none failed to"),
+    ("Kotlin's daemon session file fails the trial again", TRIAL_REPORT,
+     """        return lines.filterNot { it.startsWith("?? ") && NotRead.isKotlinState(it.drop(3).trim('"')) }.associate { line ->""",
+     "        return lines.associate { line ->",
+     functional_suite, "a Kotlin build whose gitignore leaves out the compiler's session directory passes the trial"),
+    ("an untracked file of Kotlin's own state joins the change set again", CHANGE_DETECTION,
+     "untrackedPaths(git)?.filterNot { buildState(it) || NotRead.isKotlinState(it) }",
+     "untrackedPaths(git)?.filterNot { buildState(it) }",
+     unit_suite, "an untracked file of Kotlin's own state is no change, a tracked one is"),
+    ("the trial no longer checks buildSrc's own directories", TRIAL_WIRING,
+     "                val answer = nested.get()",
+     "                if (root.rootDir.name == \"buildSrc\") return@projectsEvaluated\n                val answer = nested.get()",
+     functional_suite, "a trial refuses when buildSrc would leave files git sees, naming them"),
+    ("an included build outside any git work tree refuses the trial", TRIAL_PRECONDITIONS,
+     "            ?: return if (nested) checked(started, root) else",
+     "            ?: return if (false) checked(started, root) else",
+     functional_suite, "a trial of a build whose included build lies outside any git work tree passes"),
+    ("an included build's test tasks are wired for the trial", TEST_TASK_WIRING,
+     "if (settings.trial && project.gradle.parent == null) TrialWiring.wire(",
+     "if (settings.trial) TrialWiring.wire(",
+     functional_suite, "an included build's own test task is neither wired for the trial nor judged in its verdict"),
     ("a blocker's remedy names a setting that runs fewer tests", DOCTOR,
      "        val safe = parts.filterNot(::narrows)",
      "        val safe = parts",
