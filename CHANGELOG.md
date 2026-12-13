@@ -15,6 +15,68 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-13
+
+**Your map:** repaired on the next build. Where a test `-D` value carries the OS version, one full run on another kernel; an Android module with instrumented classes keeps forcing build edits until its next capture; a trusted-map list written by 0.9.0 vouches for no map until the default branch records and lists it again. Every other change leaves the map alone ([From 0.9.0 to 0.10.0](docs/reference.md#from-090-to-0100)).
+
+### Known limitations
+
+Not fixed in this release ([What is not supported](https://github.com/zeuspizza/yoriwake/blob/v0.10.0/docs/reference.md#what-is-not-supported)).
+
+- Kotlin's live daemon session file, `.kotlin/sessions/*.salive`, untracked where `.gitignore` does not cover `.kotlin/`, makes a selecting run run every test and fails the trial. Add `.kotlin/` to `.gitignore`.
+- The settings the doctor recommends from a replay do not count possible (order-dependent) misses; read them in the replay's `settings.md` first.
+- Known since 0.6.0: another module's file named only by a resource of the tested module written in an encoding that does not keep ASCII bytes as they are (other than UTF-16), or compressed, is not kept.
+
+### Added
+
+- `yoriwakeQuery` / `yoriwake:query` list the tests a change needs and why; an MCP server serves it. Map: left alone.
+- `yoriwakeDoctor --replay` replays your last commits and recommends the settings measured there; `doctor --interactive` asks its open questions. Map: left alone.
+- `yoriwakeDoctor` reports what yoriwake will make of a build before its first run, and what to change. Map: left alone.
+- Gradle and Maven plugins: carry `yoriwake-mcp.jar`, a small command-line jar later commands run in. Map: left alone.
+- `decisions.tsv` and `explain.json` name the changed classes behind each test coverage selected. Map: left alone.
+- A `dependsOn` entry or `yoriwake-depends-on:` tag that matches no file is warned about by selecting runs and explain. Map: left alone.
+- A recording run's `map updated` line ends with the map's size on disk, as a CI cache keeps it. Map: left alone.
+- `mvn test-compile yoriwake:doctor` reports what yoriwake will make of each execution. Map: left alone.
+- Maven: `mvn yoriwake:replay` and `mvn yoriwake:doctor -Dyoriwake.replay` replay your own history and recommend a configuration. Map: left alone.
+- `yoriwakeReplay`: replay your last commits and see what selection would have run and missed. Map: left alone.
+- `yoriwakeReplay --per-setting` tables each opt-in setting's runs and misses on your history. Map: left alone.
+- The reference states what Robolectric suites get: captured, and narrowed through the vintage engine. Map: left alone.
+- `yoriwakeTrial`: try yoriwake on a Gradle build without editing it, through the release's init script. Map: left alone.
+- `yoriwakeAudit` / `yoriwake:audit` list the classes that widen selection most, and why. Map: left alone; causes and discovery marks appear after its next recording.
+
+### Changed
+
+- Contributors: the break suites gain attempts on 24 more rules, among them a first one for source-file mapping. Map: left alone.
+- `stampedConstants` also leaves out a declared value folded into a longer string. Map: left alone; the next capture enables it.
+- The reference names a limit of the doctor: its measured set does not count possible misses. Map: left alone.
+- `pathIgnore`'s defaults leave out Node projects beside the build, docs-site sources and API dumps. Map: left alone.
+- `pathIgnoreNodeStrict` keeps a Node project's files whenever a test class names `node`. Map: left alone.
+- README: the Gradle and Maven quick start comes first; results are shorter, by real commits and generated edits. Map: left alone.
+- A Spring scan's read of a class dates it only when the scan's view changed. Map: left alone.
+- The map digest covers three new files, so an older trusted-map list vouches for none. Map: kept; untrusted until re-recorded and listed again.
+- A change to another module's tests no longer runs a module's whole suite when those tests' classes were never built. Map: left alone.
+- A sibling's file named only in a build resource no test read no longer forces. Map: left alone.
+
+### Fixed
+
+- A test input outside the root or a `-javaagent` jar named `yoriwake-agent.jar` is compared on a build edit, not left out by its name. Map: left alone.
+- Explain says every test runs where the run declines (in-JVM parallelism, no agent). Map: left alone.
+- A build edit on an Android module whose classes are instrumented (Hilt) is judged by its effect, not refused as unrecorded. Map: one captured before keeps forcing build edits until the next capture.
+- `yoriwakeDoctor` no longer fails where yoriwake attaches its bundled JaCoCo agent. Map: left alone.
+- `yoriwakeExplain` no longer fails where yoriwake attaches its bundled JaCoCo agent. Map: left alone.
+- Maven 4: a complement run after a selecting run that created `.mvn/target` narrows. Map: left alone.
+- Maven 4: a sibling's POM edit no longer runs tests of modules that do not reach it. Map: left alone.
+- A test `-D` value carrying the OS version (a User-Agent string) no longer runs every test on another kernel. Map: one full run where such a value exists; others left alone.
+- `yoriwake:query` off the JUnit Platform answers that every test runs; vintage method pins are listed. Map: left alone.
+- `yoriwakeDoctor --replay` with a refused `--commits` recommends nothing; the MCP server writes UTF-8. Map: left alone.
+- yoriwakeReplay no longer re-runs assumption-skipped tests as failures. Map: left alone.
+- The init script leaves a build that applies yoriwake itself to its own copy instead of failing. Map: left alone.
+- `yoriwakeReplay` stops a hung build at a deadline and judges a commit only under its own release. Map: left alone.
+- `yoriwakeQuery` off the JUnit Platform answers that every test runs, as the run does. Map: left alone.
+- The trial and the replay run on a build with an included build or `buildSrc`. Map: left alone.
+- A build edit in a build applying `org.gradle.test-retry` is judged by its effect, not refused. Map: left alone.
+- Contributors: the benchmark's line-only and paired explains no longer read a fresh answer as missing when the filesystem's clock lags. Map: left alone.
+
 ## [0.9.0] - 2026-12-07
 
 **Your map:** repaired on the next build. A class with a `META-INF/versions` variant reads as changed once; on Maven, a map recorded on Maven 4, or under an argLine with quoted values, runs every test once. Every other change leaves the map alone ([From 0.8.0 to 0.9.0](docs/reference.md#from-080-to-090)).
@@ -451,7 +513,9 @@ First release. **Your map:** none exists yet; the first full run records one.
 - Pinning with `@Tag("yoriwake-always-run")`, `yoriwake { alwaysRun }` and `-Pyoriwake.alwaysRun`.
 - `-Pyoriwake.isolatedCapture`, which records the map with a fresh test JVM per test class.
 
-[Unreleased]: https://github.com/zeuspizza/yoriwake/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/zeuspizza/yoriwake/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/zeuspizza/yoriwake/compare/v0.9.0...v0.10.0
+[0.9.0]: https://github.com/zeuspizza/yoriwake/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/zeuspizza/yoriwake/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/zeuspizza/yoriwake/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/zeuspizza/yoriwake/compare/v0.5.0...v0.6.0
