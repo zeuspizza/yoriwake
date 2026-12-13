@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.report
 
 import io.github.zeuspizza.yoriwake.agent.select.QueryAnswer
+import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import java.io.File
 
 /**
@@ -53,11 +54,13 @@ internal object QueryReport {
         companion object {
             const val DEFAULT = "default"
 
-            /** Every flag a variant may set, in the order a variant's name lists them. */
-            val FLAGS = listOf(
-                io.github.zeuspizza.yoriwake.gradle.SettingsCatalog.OPTIMISTIC,
-                "narrowDependencies", "narrowLineOnlyChanges", "narrowPlainRunners",
-            )
+            /**
+             * Every flag a variant may set, in the order a variant's name lists them: optimistic mode,
+             * then each other setting the replay judges from the walk's maps, by name.
+             */
+            val FLAGS: List<String> = listOf(SettingsCatalog.OPTIMISTIC) +
+                SettingsCatalog.ENTRIES.filter { it.replay == SettingsCatalog.Replay.SELECTION && it != SettingsCatalog.mode }
+                    .map { it.replayName }.sorted()
 
             /** `default,optimistic,narrowDependencies+narrowLineOnlyChanges`; refuses a flag it does not know. */
             fun parse(text: String): List<Variant> =
@@ -68,7 +71,10 @@ internal object QueryReport {
                     }
                     Variant(
                         FLAGS.filter(flags::contains).joinToString("+").ifEmpty { DEFAULT },
-                        FLAGS[0] in flags, FLAGS[1] in flags, FLAGS[2] in flags, FLAGS[3] in flags,
+                        optimistic = SettingsCatalog.OPTIMISTIC in flags,
+                        narrowDependencies = SettingsCatalog.narrowDependencies.replayName in flags,
+                        narrowLineOnlyChanges = SettingsCatalog.narrowLineOnlyChanges.replayName in flags,
+                        narrowPlainRunners = SettingsCatalog.narrowPlainRunners.replayName in flags,
                     )
                 }.distinctBy { it.name }
         }

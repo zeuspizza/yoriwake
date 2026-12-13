@@ -476,7 +476,7 @@ internal object Doctor {
         remedy ?: return null
         val narrowing = SettingsCatalog.ENTRIES.filter { it.narrowing }
         fun narrows(part: String) =
-            narrowing.any { e -> part.contains(e.property) || e.extension?.let { part.contains("`$it") } == true }
+            narrowing.any { e -> e.property?.let { part.contains(it) } == true || e.extension?.let { part.contains("`$it") } == true }
         // The audit joins its routes as sentences, or as "...; or ..." alternatives.
         val parts = remedy.split(Regex("""(?<=\.)\s+|;\s+or\s+"""))
         val safe = parts.filterNot(::narrows)
@@ -683,7 +683,7 @@ internal object Doctor {
             SettingNames.NARROW_LINE_ONLY_CHANGES to (selects && !facts.narrowLineOnlyChanges),
         )
         return SettingsCatalog.ENTRIES
-            .filter { it.narrowing && !it.bypass && applies[it.property] == true }
+            .filter { it.narrowing && !it.bypass && it.property?.let { p -> applies[p] } == true }
             .map { entry ->
                 Finding(
                     Token.OPT_IN.token, Severity.NARROWS,

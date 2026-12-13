@@ -889,7 +889,7 @@ internal fun buildLogicDirs(project: Project): List<String> =
  * Each changed path an entry matches, by name and content, read through a provider so a reused
  * configuration-cache entry sees the file change.
  */
-private fun ignoredContentDigest(project: Project, declaration: PathIgnore.Declaration, paths: List<String>): String {
+internal fun ignoredContentDigest(project: Project, declaration: PathIgnore.Declaration, paths: List<String>): String {
     val digest = java.security.MessageDigest.getInstance("SHA-256")
     // The strict switch only when on, so a build without it keeps the key it had.
     (declaration.entries + "\u0000" + declaration.defaults + "\u0000" + listOfNotNull("node-strict".takeIf { declaration.nodeStrict }))

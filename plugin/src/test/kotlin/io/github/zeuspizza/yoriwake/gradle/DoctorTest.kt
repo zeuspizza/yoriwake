@@ -371,7 +371,7 @@ class DoctorTest {
 
     companion object {
         @JvmStatic
-        fun narrowingEntries(): List<String> = SettingsCatalog.ENTRIES.filter { it.narrowing }.map { it.property }
+        fun narrowingEntries(): List<String> = SettingsCatalog.ENTRIES.filter { it.narrowing }.map { checkNotNull(it.property) { "${it.name} narrows with no -P key" } }
     }
 
     @ParameterizedTest
@@ -385,7 +385,7 @@ class DoctorTest {
                 facts(parallelism = "a system property"), facts(framework = Audit.TaskFacts.JUNIT4), facts(),
             ).map { report(it, dir) }
             all.flatMap { it.recommended }.forEach { r ->
-                assertTrue(entry.property !in "${r.line}" && (entry.extension == null || entry.extension !in "${r.line}"), "${r.line}")
+                assertTrue(property !in "${r.line}" && (entry.extension == null || entry.extension !in "${r.line}"), "${r.line}")
             }
             all.flatMap { it.optIns }.forEach { o ->
                 assertEquals(Doctor.Severity.NARROWS, o.severity)
@@ -394,7 +394,7 @@ class DoctorTest {
             // Bypass modes and the opt-ins of other tools are never offered anywhere.
             val lines = all.flatMap { Doctor.lines(it) }.joinToString("\n")
             listOf("yoriwake.mode", "onlyFailures", "nextFailure").forEach { assertTrue(it !in lines, it) }
-            if (entry.bypass) assertTrue(all.flatMap { it.optIns }.none { entry.property in "${it.line}" })
+            if (entry.bypass) assertTrue(all.flatMap { it.optIns }.none { property in "${it.line}" })
         } finally {
             dir.deleteRecursively()
         }
