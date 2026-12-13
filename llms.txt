@@ -106,7 +106,7 @@ Every property is a Gradle project property: `-P<name>` on the command line or i
 `yoriwake.internal.*` properties exist for this project's own measurements and are unsupported:
 they may change or disappear in any release.
 
-[`scripts/measure-toll.sh`](https://github.com/zeuspizza/yoriwake/blob/main/scripts/measure-toll.sh) `<dir> <task>` runs both timed builds and
+`scripts/measure-toll.sh` `<dir> <task>` runs both timed builds and
 then the audit with them. It runs your suite twice. On a Maven build (a `pom.xml` and no Gradle
 wrapper) it takes a goal, `<dir> verify -pl <module>`, runs `./mvnw` or `mvn`, and calls
 `mvn yoriwake:audit`; the timings are the whole invocation's, so the audit answers only when it

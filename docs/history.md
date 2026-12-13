@@ -119,3 +119,60 @@ narrowed but still ran all 262: 147 reached by the edit and 115 sharing a test J
 run cannot tell how many of those 115 the moved manifest added. JUnit 5 ran everything because its
 map had no coverage for the edited file. A day later no task narrowed, and none ran everything for
 this rule.
+
+## Cache entry sizes at 0.3.0
+
+Entries measured at 0.3.0, one recording build of one test task each, compressed as the cache
+stores them (more in [the benchmarks](benchmarks.md#cache-entry-size)):
+
+| project | test task | tests run | entry |
+|---|---|---:|---:|
+| okhttp | `:okhttp-tls:test` | 112 | 0.07 MB |
+| grpc-java | `:grpc-core:test`, 2 tests failing | 1,536 | 0.23 MB |
+| iceberg | `:iceberg-core:test` | 8,785 | 0.91 MB |
+| rxjava | `test` | 14,221 | 1.29 MB |
+| rxjava, `-Pyoriwake.isolatedCapture` | `test` | 14,221 | 2.76 MB |
+
+The size follows more than the test count: before compression, iceberg's map is nearly four times
+rxjava's on fewer tests. A job that runs several test tasks, as `./gradlew test` does in a
+multi-module build, saves one map per task in its entry, so its entry is larger by theirs; that was
+not measured. For a job running one test task, budget with the largest, 2.76 MB: 10 GB divided by
+it is about 3,600 entries, arithmetic rather than a measurement, before the other caches the
+repository keeps. yoriwake-action v0.2.1 and earlier also saved `raw/`, which made the same entries
+0.14 to 8.25 MB.
+
+## Isolated recording measured at 0.6.0
+
+Moved from the reference's isolated-recording section.
+
+Measured on GitHub's 4-core `ubuntu-24.04`
+runners at `6d15f47` (the plugin of 0.4.0), three recordings per arm, four forks took 20 to 31%
+off the isolated recording of opentelemetry-java, micronaut-core and moshi, which stayed 3.5 to
+34 times the shared one. The cost follows the number of test classes, each paying a JVM start.
+
+- **What it buys, measured at 0.6.0** (`941d581`) on 42 open-source Gradle projects, 460 generated
+  single-file changes each selected against both maps, on GitHub's shared runners. On the 38
+  whose isolated arm finished, the isolated map ran fewer tests on 28 (809,275 against 987,979 over
+  all rows) but narrowed fewer changes (242 against 260), and its recording took a median of 8.7
+  times the shared one (1.1 to 83 times). Weighing the extra recording against the selecting time
+  it saves, the median project needs about 88 selecting runs per recording to pay it back; 13 of the
+  42 never do, the four that did not finish among them. That is why it stays a choice and not the
+  default. These are rows of one sample, not rates.
+- **Where it paid back within ten selecting runs:** okhttp, okio, resilience4j, opentelemetry-java,
+  and Kafka's `clients` and `core` modules. On their changes the isolated map ran 46 to 84% of the
+  tests the shared one ran. Other suites held as much by `shares-jvm-with-change` did not pay it
+  back, so compare both maps on a few of your own changes, with the recording time, before
+  switching. The plugin does not choose this per project: you set it on the job that records the
+  map.
+
+## Isolated recording measured before 0.7.0
+
+- **Measured on one machine**, with the plugin's development line before 0.7.0, on generated
+  single-file changes; rows of one sample, not rates. Recording time is against a shared recording
+  of the same task on the same machine; tests selected are against the same changes selected from
+  a map recorded shared. grpc-java recorded in 1.72 times the shared recording, both tasks in one
+  invocation, with 17 of 81 classes alone, and its 9 changes selected 7,506 tests instead of
+  14,263. mockito recorded in 1.91 times and okio, where every class fits the budget, in 1.07
+  times, each as two separate invocations without the companion task; their changes selected
+  11,850 tests instead of 23,046 (12 changes) and 5,091 instead of 15,921 (4 changes). No failing
+  test was missed because of it.

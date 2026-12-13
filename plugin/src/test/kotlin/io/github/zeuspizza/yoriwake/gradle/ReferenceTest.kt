@@ -24,10 +24,15 @@ import kotlin.test.assertTrue
 class ReferenceTest {
 
     private val root = listOf(File(".."), File(".")).first { File(it, "docs/reference.md").isFile }
-    private val reference = File(root, "docs/reference.md").readText()
+    private val referenceOnly = File(root, "docs/reference.md").readText()
+    private val commands = File(root, "docs/commands.md").readText()
+    private val reference = referenceOnly + "\n" + commands
     private val contract = File(root, "docs/contract.md").readText()
     private val gettingStarted = File(root, "docs/getting-started.md").readText()
-    private val docs = mapOf("reference.md" to reference, "contract.md" to contract, "getting-started.md" to gettingStarted)
+    private val docs = mapOf(
+        "reference.md" to referenceOnly, "commands.md" to commands, "contract.md" to contract,
+        "getting-started.md" to gettingStarted,
+    )
 
     /** Each `.kt` and `.java` file under [dirs], by its path from the repository root. */
     private fun sources(vararg dirs: String): Map<String, String> =

@@ -1461,24 +1461,8 @@ evicts the entries accessed longest ago, and it removes any entry not accessed i
 runs every test in that job; it never skips one. Pull requests do not save, so once a job's entries
 are gone each of its pull-request builds runs in full until the default branch saves again.
 
-Entries measured at 0.3.0, one recording build of one test task each, compressed as the cache
-stores them (more in [the benchmarks](benchmarks.md#cache-entry-size)):
-
-| project | test task | tests run | entry |
-|---|---|---:|---:|
-| okhttp | `:okhttp-tls:test` | 112 | 0.07 MB |
-| grpc-java | `:grpc-core:test`, 2 tests failing | 1,536 | 0.23 MB |
-| iceberg | `:iceberg-core:test` | 8,785 | 0.91 MB |
-| rxjava | `test` | 14,221 | 1.29 MB |
-| rxjava, `-Pyoriwake.isolatedCapture` | `test` | 14,221 | 2.76 MB |
-
-The size follows more than the test count: before compression, iceberg's map is nearly four times
-rxjava's on fewer tests. A job that runs several test tasks, as `./gradlew test` does in a
-multi-module build, saves one map per task in its entry, so its entry is larger by theirs; that was
-not measured. For a job running one test task, budget with the largest, 2.76 MB: 10 GB divided by
-it is about 3,600 entries, arithmetic rather than a measurement, before the other caches the
-repository keeps. yoriwake-action v0.2.1 and earlier also saved `raw/`, which made the same entries
-0.14 to 8.25 MB.
+Entry sizes measured at 0.3.0, and the budget arithmetic from them, are in
+[the history](history.md#cache-entry-sizes-at-030).
 
 Each recording run prints its task's map size on its `map updated` line (`S on disk`): what the
 cache keeps of that task, before compression. The cache stores it compressed, so the entry is
@@ -1602,24 +1586,9 @@ selecting builds run your tests exactly as they did.
   Failsafe execution, that the invocation records in isolation, so record tests that cannot run
   concurrently in an invocation without it. Gradle also caps test JVMs at `--max-workers`, which
   defaults to the machine's processors; Maven has no such cap, so under `-T` each module building
-  at the same time starts its own. Measured on GitHub's 4-core `ubuntu-24.04`
-  runners at `6d15f47` (the plugin of 0.4.0), three recordings per arm, four forks took 20 to 31%
-  off the isolated recording of opentelemetry-java, micronaut-core and moshi, which stayed 3.5 to
-  34 times the shared one. The cost follows the number of test classes, each paying a JVM start.
-- **What it buys, measured at 0.6.0** (`941d581`) on 42 open-source Gradle projects, 460 generated
-  single-file changes each selected against both maps, on GitHub's shared runners. On the 38
-  whose isolated arm finished, the isolated map ran fewer tests on 28 (809,275 against 987,979 over
-  all rows) but narrowed fewer changes (242 against 260), and its recording took a median of 8.7
-  times the shared one (1.1 to 83 times). Weighing the extra recording against the selecting time
-  it saves, the median project needs about 88 selecting runs per recording to pay it back; 13 of the
-  42 never do, the four that did not finish among them. That is why it stays a choice and not the
-  default. These are rows of one sample, not rates.
-- **Where it paid back within ten selecting runs:** okhttp, okio, resilience4j, opentelemetry-java,
-  and Kafka's `clients` and `core` modules. On their changes the isolated map ran 46 to 84% of the
-  tests the shared one ran. Other suites held as much by `shares-jvm-with-change` did not pay it
-  back, so compare both maps on a few of your own changes, with the recording time, before
-  switching. The plugin does not choose this per project: you set it on the job that records the
-  map.
+  at the same time starts its own.
+- **Earlier measurements:** what isolated recording bought at 0.6.0, and where it paid back, are in
+  [the history](history.md#isolated-recording-measured-at-060).
 - **Only a recording run updates it.** A selecting run that falls back to a full run still runs
   every test, with your fork settings, but leaves a map holding any JVM recorded in isolation
   exactly as it is, and says so. Recording that run would replace the isolated records with
@@ -1700,15 +1669,7 @@ records shared, with one line saying the budget is Gradle-only for now.
   and reports, and your task's extensions (test retry, a JaCoCo report reading your task's data) do
   not see them. If that task does not run, their tests are missing from the map and run on every
   selecting build until the next recording.
-- **Measured on one machine**, with the plugin's development line before 0.7.0, on generated
-  single-file changes; rows of one sample, not rates. Recording time is against a shared recording
-  of the same task on the same machine; tests selected are against the same changes selected from
-  a map recorded shared. grpc-java recorded in 1.72 times the shared recording, both tasks in one
-  invocation, with 17 of 81 classes alone, and its 9 changes selected 7,506 tests instead of
-  14,263. mockito recorded in 1.91 times and okio, where every class fits the budget, in 1.07
-  times, each as two separate invocations without the companion task; their changes selected
-  11,850 tests instead of 23,046 (12 changes) and 5,091 instead of 15,921 (4 changes). No failing
-  test was missed because of it.
+- **Earlier measurements** on one machine, before 0.7.0, are in [the history](history.md#isolated-recording-measured-before-070).
 - **Not used:** a class-data-sharing archive to start the isolated JVMs faster. Gradle puts class
   directories first on the test classpath, and a dynamic archive refuses them.
 - It does not catch order dependence, as above.

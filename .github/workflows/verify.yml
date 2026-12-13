@@ -18,7 +18,7 @@ name: verify
 on:
   push:
     branches: [main]
-    paths: ['**', '!**/*.md', '!docs/**', 'docs/contract.md', 'docs/getting-started.md', 'docs/reference.md', 'SECURITY.md']
+    paths: ['**', '!**/*.md', '!docs/**', 'docs/contract.md', 'docs/commands.md', 'docs/getting-started.md', 'docs/reference.md', 'SECURITY.md']
   # Only pull requests into main: a docs-only pull request into another branch, retargeted to main,
   # must not bring its skipped checks along. Retargeted, its required checks are missing until a push.
   pull_request:
