@@ -13,7 +13,7 @@ import kotlin.test.assertNull
 /**
  * The highest class-file version each reader takes. JaCoCo's versions and the Java version each
  * officially supports were read from its change log on 2026-10-15; Gradle 8.14 defaults to JaCoCo
- * 0.8.13 and Gradle 9.8 to 0.8.15.
+ * 0.8.13, Gradle 9.8 to 0.8.15 and Gradle 9.10 to 0.8.16 (change log read on 2026-12-13).
  */
 class ClassFileSupportTest {
 
@@ -40,6 +40,7 @@ class ClassFileSupportTest {
     fun `a listed JaCoCo version answers its official ceiling`() {
         assertEquals(ClassFileSupport.JacocoCeiling(25, null), ClassFileSupport.jacocoCeiling("0.8.14"))
         assertEquals(ClassFileSupport.JacocoCeiling(26, null), ClassFileSupport.jacocoCeiling("0.8.15"))
+        assertEquals(ClassFileSupport.JacocoCeiling(27, null), ClassFileSupport.jacocoCeiling("0.8.16"))
         assertEquals(ClassFileSupport.JacocoCeiling(22, null), ClassFileSupport.jacocoCeiling("0.8.12"))
         assertNull(ClassFileSupport.jacocoCeiling("0.8.13").note)
     }
@@ -48,9 +49,9 @@ class ClassFileSupportTest {
     fun `a JaCoCo version newer than the table takes the newest row and says so`() {
         val ceiling = ClassFileSupport.jacocoCeiling("0.9.0")
 
-        assertEquals(26, ceiling.java)
+        assertEquals(27, ceiling.java)
         assertNotNull(ceiling.note)
-        assertEquals(26, ClassFileSupport.jacocoCeiling("0.8.16-SNAPSHOT").java)
+        assertEquals(27, ClassFileSupport.jacocoCeiling("0.8.17-SNAPSHOT").java)
     }
 
     @Test
