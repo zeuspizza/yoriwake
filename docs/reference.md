@@ -19,7 +19,8 @@ guess.
   commit the map was captured at. Uncommitted, untracked and gitignored files count too, by content,
   so an edited ignored fixture selects the tests that read it. A changed git submodule counts as its
   path whatever its `ignore` setting, or that of a submodule nested in it, untracked files in it
-  included, its own build output too. Build state does not: `.gradle/`, `.kotlin/`,
+  included, its own build output too. Build state does not: `.gradle/`, `.kotlin/` (an untracked file
+  in it still counts unless `.gitignore` covers it; see [What is not supported](#what-is-not-supported)),
   `.intellijPlatform/`, the build directories of this build's projects, and a `build/` directory
   beside any other Gradle build script (`buildSrc`, an included build, a project a TestKit test
   wrote). A change reaches a test
@@ -1066,6 +1067,11 @@ Three things differ:
   replayed commits caused ("0 of m"). A possible miss, a test the setting left out that failed only
   inside the suite and passes alone (an [order-dependent](#what-is-not-supported) failure), does not
   keep it out. Before taking the set, read the possible misses in the replay's `settings.md`.
+- **Known in 0.10.0, not fixed yet: Kotlin's live daemon session file.** Kotlin's compiler daemon
+  writes `.kotlin/sessions/*.salive` while a build runs. Where `.gitignore` does not cover
+  `.kotlin/`, that file is untracked, and a selecting run counts it as a changed path no map covers
+  and runs every test (`unmappable-paths`); the trial reads it as a change it made and fails. Add
+  `.kotlin/` to `.gitignore`, as Kotlin's project templates do.
 - **Large multi-project builds with many untracked or ignored files, at execution.** While
   configuring, a selecting run lists the working tree once per build. Every `Test` task that a
   selecting or recording run then executes lists it again with git, ignored files included, so it
@@ -1372,7 +1378,7 @@ release named after the plugin's (`v0.3.0` for `0.3.0`), in place of the step th
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: '21' }
-      - uses: zeuspizza/yoriwake-action@v0.9.0
+      - uses: zeuspizza/yoriwake-action@v0.10.0
 ```
 
 In one step it caches the map, fetches the history selection needs, records on the default branch,
@@ -1411,7 +1417,7 @@ allprojects {
 
 ```yaml
 env:
-  YORIWAKE_VERSION: 0.9.0       # the version your build applies
+  YORIWAKE_VERSION: 0.10.0      # the version your build applies
 
 jobs:
   test:
@@ -2740,18 +2746,18 @@ shared-JVM window alone, so optimistic mode leaves it out. So does a test that o
 changed constant or annotation (a scan, a condition, a reflective lookup), which the safe rule
 selects through the same windows.
 
-What it misses, measured at 0.9.0 (`f924ecf`): replayed offline from the per-test rules recorded
-on 324 narrowed generated edits in 36 open-source projects, it would have missed 54 of the 3,839
-failures the two windows put at risk (1.4%), 37 of them in glide (on 10 of its 31 edits; the other
-21 could not be replayed), with dubbo, duckduckgo-android, kafka, micrometer and opentelemetry-java
-the other suites over 5%: suites not to use it on. How far it narrows: it ran 217,072 of the
-641,164 tests the safe rule ran on those edits (66.1% fewer); on the 218 of them in single-JVM
-suites the median ran 52.7 percentage points less of the suite, but the answer is per suite: 66 to
-94 points on grpc-java, camel, spring-test, spring-boot, dubbo, mockk, spring-security, moshi,
-mockito and spring-framework; at most 6 on armeria, iceberg, junit5, kotlinx-serialization,
-spring-boot-webmvc-test, conductor, jsoup, micronaut-core and kestra. Shares of tests, not of time.
-On the latest real commits of 34 projects it missed none of 21 failures at risk, a weak figure on
-its own: few real commits break a test. [What each setting buys](#what-each-setting-buys-measured)
+What it misses, measured at 0.10.0 (`aaad2f9`): replayed offline from the per-test rules recorded
+on 354 narrowed generated edits in 37 open-source projects, it would have missed 18 of the 3,910
+failures the two windows put at risk (0.46%), with dubbo, kafka, micrometer and opentelemetry-java
+the suites over 5%: suites not to use it on. Not comparable with 0.9.0's 54 missed: its replay left
+out 21 of glide's 31 edits, which this one covers; without glide, 17 were missed then and 16 now. How far it narrows: it ran 251,696 of the 650,157
+tests the safe rule ran on those edits (61.3% fewer); on the 213 of them in single-JVM suites the
+median ran 44.3 percentage points less of the suite, but the answer is per suite: 67 to 94 points
+on grpc-java, camel, spring-test, spring-boot, dubbo, mockk, spring-security, moshi and
+spring-framework; at most 6 on armeria, iceberg, junit5, kotlinx-serialization,
+spring-boot-webmvc-test, spring-petclinic, conductor, micronaut-core and kestra. Shares of tests,
+not of time. On the latest real commits of 12 projects it missed none of 6 failures at risk, a weak
+figure on its own: few real commits break a test. [What each setting buys](#what-each-setting-buys-measured)
 sets it beside the other settings.
 
 What the run says and keeps:
@@ -2941,56 +2947,89 @@ the Gradle plugin.
 
 ## What each setting buys, measured
 
-Measured at 0.9.0 (`f924ecf`) on two samples, on GitHub's shared runners. Generated edits: 483
-single-file changes that break tests, in 40 open-source Gradle and Maven projects, each selected
-against a map recorded with each setting. Real commits: the 20 latest first-parent commits of 34
-projects (10 of bitwarden-android and iceberg), each selected against its parent's map and checked
-against its own full run. Rows of one sample, not rates.
+Measured at 0.10.0 (`aaad2f9`) on two samples, on GitHub's shared runners. Generated edits: 460
+single-file changes that break tests, in 39 open-source Gradle and Maven projects, each selected
+against a map recorded with each setting. Real commits: the 20 latest first-parent commits of 12
+projects ([per project](#real-commits-per-project)), each selected against its parent's map and
+checked against its own full run; 0.9.0 measured 34, so the real-commit columns do not compare
+with its figures. Rows of one sample, not rates.
 
 | Setting | Projects | Changes | Failures missed | Tests selected per change (median) | Share of suite (median) | Recording time vs default | Real commits: test executions of full | Real commits: missed of at risk |
 |---|--:|--:|--:|--:|--:|---|--:|--:|
-| Default (shared recording) | 40 | 483 (345 narrowed) | 1 of 5,152 | 1,523 | 100.0% | 1x | 84.3% | 0 of 21 |
-| Isolated recording (`isolatedCapture`), forks 2 or 4 | 35 | 430 (331 narrowed) | 6 of 4,825 | 744 | 76.0% | 4.30x (median of 35 projects) | 43.7% (resilience4j) | 0 of 1 |
-| &nbsp;&nbsp;default on the same changes |  | 430 (312 narrowed) | 1 of 4,825 | 1,523 | 100.0% |  |  |  |
-| Isolated-capture budget (`isolatedCaptureBudget`), 2x | 24 | 341 (257 narrowed) | 2 of 4,065 | 1,271 | 87.6% | 1.08x (median of 24 projects) | not measured | not measured |
-| &nbsp;&nbsp;default on the same changes |  | 341 (242 narrowed) | 1 of 4,065 | 1,523 | 100.0% |  |  |  |
-| [Optimistic mode](#optimistic-mode) (`mode=optimistic`) | 36 | 324 (324 narrowed) | 55 of 3,844 | 168 | 22.1% | same as default (records nothing of its own) | 72.9% | 0 of 21 |
-| &nbsp;&nbsp;default on the same changes |  | 324 (324 narrowed) | 1 of 3,844 | 1,284 | 100.0% |  |  |  |
+| Default (shared recording) | 39 | 460 (354 narrowed) | 0 of 5,064 | 1,523 | 100.0% | 1x | 73.1% | 0 of 6 |
+| Isolated recording (`isolatedCapture`), forks 2, 4 | 34 | 407 (334 narrowed) | 9 of 4,736 (9 order-dependent) | 676 | 65.8% | 4.06x (median of 34 projects) | 28.8% | 0 of 1 |
+| &nbsp;&nbsp;default on the same rows |  | 407 (321 narrowed) | 0 of 4,736 | 1,523 | 100.0% |  |  |  |
+| Isolated-capture budget (`isolatedCaptureBudget`), 2x | 18 | 227 (212 narrowed) | 5 of 2,570 (5 order-dependent) | 797 | 83.4% | 1.27x (median of 18 projects) | not measured | not measured |
+| &nbsp;&nbsp;default on the same rows |  | 227 (200 narrowed) | 0 of 2,570 | 1,013 | 100.0% |  |  |  |
+| Optimistic mode (`mode=optimistic`) | 37 | 354 (354 narrowed) | 18 of 3,917 | 210 | 31.8% | same as default (records nothing of its own) | 69.5% | 0 of 6 |
+| &nbsp;&nbsp;default on the same rows |  | 354 (354 narrowed) | 0 of 3,917 | 1,220 | 100.0% |  |  |  |
 
 - **Failures missed:** the induced failures a setting's selection did not run, of those induced on
-  the same changes; only a change that narrowed could miss one. Every miss of the default and the
-  budget is an [order-dependent test](#what-is-not-supported): it passes alone and fails only in
-  the order the narrowed run put it in. So are 4 of the isolated recording's 6; the other 2 are in
-  Kafka's `core` module, a suite whose failures vary from run to run. Optimistic mode's misses are
+  the same changes; only a change that narrowed could miss one. The default missed none. Every miss
+  of the isolated recording and the budget is an [order-dependent test](#what-is-not-supported): it
+  passes alone and fails only in the order the narrowed run put it in. Optimistic mode's misses are
   the cost it is chosen for.
 - **Each setting is compared on the changes both it and the default measured**, with the default's
   figures on those changes beneath it. Isolated recording and the budget are Gradle-only here:
   camel, dubbo and jsoup are Maven projects. Isolated recording has no result for
-  bitwarden-android and kotest, the budget none for detekt, gradle, grpc-java, junit5, Kafka's
-  `core` module, kotest, kotlinx-serialization, ktlint, okhttp, spring-boot,
-  spring-boot-webmvc-test, spring-framework and spring-test. The budget row is the first budgeted
-  recording after a shared one. Optimistic mode is replayed offline from each narrowed change's
-  decision record; 21 of glide's 31 edits could not be replayed and are left out.
+  bitwarden-android and kotest, the budget none for anki-android, detekt, duckduckgo-android,
+  gradle, grpc-java, iceberg, junit5, kafka, Kafka's `core` module, kotest, kotlinx-serialization,
+  ktlint, moshi, okhttp, spring-boot, spring-boot-webmvc-test, spring-framework and spring-test.
+  mockito's two builds have none at all: every selecting run there ran all tests on Kotlin's live
+  daemon session file (see [What is not supported](#what-is-not-supported)). The budget row is the
+  first budgeted recording after a shared one. Optimistic mode is replayed offline from each
+  narrowed change's decision record; unlike 0.9.0's, it covers all of glide's edits, so its misses do
+  not compare with 0.9.0's 55.
 - **Tests and shares count tests, not time.** The default's median share is 100% because most
   changes still ran the whole suite; a narrowed run also keeps its fixed costs (configuration,
   compilation, JVM start).
 - **Recording time** is each project's recording with the setting over its shared recording in the
   same job, the median of those ratios.
-- **Real commits** rarely break a test: 21 failures were at risk over the 34 projects, 10 of them in
-  micrometer. "0 missed" there is weak alone; the generated edits stay the figure for what a
+- **Real commits** rarely break a test: 6 failures were at risk over the 12 projects, 4 of them in
+  commons-io. "0 missed" there is weak alone; the generated edits stay the figure for what a
   setting misses. The isolated row there is resilience4j's 20 commits alone, and optimistic mode's
-  counts the commits it answered.
-- **Where a miss was possible:** over all 46 projects of the same run, the default's selections
-  left out tests on 88 changes that broke tests; 985 failures were induced there and 1 was missed,
-  the order-dependent test above.
+  counts the commits it answered, all 224.
+- **Where a miss was possible:** over the 44 projects of the same run, the default's selections
+  left out tests on 88 changes that broke tests; 935 failures were induced there and none was
+  missed.
 
 ### Real commits, per project
 
-The default setting's real-commit figures above, per project, at 0.9.0 (`f924ecf`): the 20 latest
-first-parent commits of each project's default branch (10 of bitwarden-android and iceberg), each
-selected against its parent's map and checked against its own full run. Fewer executions is the
-share of test executions the selection did not run, pooled over the project's commits; at risk is
-the tests that fail at a commit and passed at its parent. One run each.
+The default setting's real-commit figures above, per project, at 0.10.0 (`aaad2f9`): the 20 latest
+first-parent commits of each project's default branch, each selected against its parent's map and
+checked against its own full run. Fewer executions is the share of test executions the selection
+did not run, pooled over the project's commits; at risk is the tests that fail at a commit and
+passed at its parent. One run each. This run measured 12 projects; the 34 of 0.9.0's run follow
+below it, unchanged.
+
+| Project | Commits measured | Narrowed | Test executions selected / full | Fewer executions | Missed of at risk |
+|---|--:|--:|--:|--:|--:|
+| camel | 20 | 0 | 7,260 / 7,260 | 0.0% | 0 of 0 |
+| commons-io | 15 of 20 | 14 | 19,135 / 115,439 | 83.4% | 0 of 4 |
+| dubbo | 20 | 14 | 23,639 / 23,849 | 0.9% | 0 of 0 |
+| duckduckgo-android | 17 of 20 | 0 | 131,922 / 131,922 | 0.0% | 0 of 0 |
+| fineract | 20 | 5 | 63,628 / 65,819 | 3.3% | 0 of 0 |
+| grpc-java | 20 | 14 | 10,528 / 30,375 | 65.3% | 0 of 0 |
+| httpcomponents-client | 20 | 12 | 55,284 / 61,729 | 10.4% | 0 of 1 |
+| jsoup | 20 | 10 | 26,073 / 52,271 | 50.1% | 0 of 0 |
+| jsoup, Failsafe tests | 20 | 7 | 759 / 1,100 | 31.0% | 0 of 0 |
+| moshi | 20 | 16 | 5,057 / 25,285 | 80.0% | 0 of 0 |
+| resilience4j | 20 | 13 | 1,740 / 4,965 | 65.0% | 0 of 1 |
+| shenyu | 12 of 20 | 1 | 130,944 / 130,945 | 0.0% | 0 of 0 |
+| All 12 | 224 of 240 | 106 | 475,969 / 650,959 | 26.9% | 0 of 6 |
+
+The median project ran 20.7% fewer test executions; camel, duckduckgo-android and shenyu ran every
+test on every commit. All 6 failures at risk were in a test class the commit left alone, the only
+kind a selection can leave out; 5 of them on a commit that narrowed. camel and dubbo are measured on
+one module each (camel's core/camel-util, dubbo's dubbo-common). A commit is left out when it or its
+parent did not build (duckduckgo-android 3, commons-io 2) or when the project's time ran out (shenyu
+8, commons-io 3). A test that fails at both a commit and its parent, or only beside other classes
+and passes alone, is not at risk. shenyu's selecting runs counted one test execution fewer than its
+full runs. resilience4j with isolated recording: 20 commits, 1,429 / 4,965 (71.2% fewer), 0 of 1 at
+risk.
+
+At 0.9.0 (`f924ecf`), the 20 latest first-parent commits of 34 projects (10 of bitwarden-android
+and iceberg), measured the same way:
 
 | Project | Commits measured | Narrowed | Test executions selected / full | Fewer executions | Missed of at risk |
 |---|--:|--:|--:|--:|--:|
@@ -3040,13 +3079,14 @@ is not at risk. shenyu's selecting runs counted one test execution more than its
 resilience4j with isolated recording:
 20 commits, 2,172 / 4,965 (56.3% fewer), 0 of 1 at risk.
 
-Not measured in this run: camel and dubbo (Maven projects measured on one module, which the commit
-replay does not walk yet); arrow and gradle (their runners failed before any result was kept);
+Not measured in 0.9.0's run: camel and dubbo (Maven projects measured on one module, which the
+commit replay did not walk then); arrow and gradle (their runners failed before any result was kept);
 duckduckgo-android (the replay could not prepare any of its 20 commits: a file it removes before
 each run no longer exists there); fineract (19 of 20 parents' recording runs ran out of test heap,
-the cause not yet known; 1 timed out); okhttp (its latest commits enable Gradle Isolated Projects,
+the cause not known then; 1 timed out); okhttp (its latest commits enable Gradle Isolated Projects,
 which yoriwake does not support); spring-boot (a full run took over an hour, the replay's limit per
-run, on every parent tried).
+run, on every parent tried). camel, dubbo, duckduckgo-android and fineract are in 0.10.0's table
+above.
 
 At 0.7.0 (`02e5ef6`), over longer windows of eight projects:
 
@@ -3452,6 +3492,22 @@ format versioning.
   with quoted values, runs every test once.
 - **A map recorded under `JDK_JAVA_OPTIONS`** keeps its scope until it is recorded again.
 - **A hand-written CI recipe:** set `YORIWAKE_VERSION` to `0.9.0`, one ordinary cache miss.
+
+### From 0.9.0 to 0.10.0
+
+- **Your map is left alone otherwise.** The format stays at 7.
+- **A trusted-map list names no 0.10.0 map:** the files the digest covers changed
+  (`metadata-digests`, `metadata-first-touch.tsv` and `metadata-named-touch.tsv` were added), so
+  each pull request runs everything as `map-untrusted` until the default branch has re-recorded its
+  map on 0.10.0 and written a new list. What you do: upgrade the default branch first and let its
+  first run on 0.10.0 record and list the map before relying on pull requests to narrow; do not
+  purge the cache over it.
+- **One run that does more than usual:** where a test `-D` value carries the OS version, one full
+  run on another kernel; an Android module with instrumented classes keeps forcing build edits until
+  its next capture.
+- **What runs changes without a new flag:** `pathIgnore`'s defaults leave out Node projects beside
+  the build, docs-site sources and API dumps.
+- **A hand-written CI recipe:** set `YORIWAKE_VERSION` to `0.10.0`, one ordinary cache miss.
 
 ## Prior art
 

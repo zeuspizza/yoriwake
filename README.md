@@ -8,9 +8,9 @@
 <h1 align="center">yoriwake</h1>
 
 <p align="center">
-  <a href="https://plugins.gradle.org/plugin/io.github.zeuspizza.yoriwake"><img alt="Gradle Plugin Portal" src="https://img.shields.io/badge/gradle%20plugin-v0.9.0-orange"></a>
-  <a href="https://central.sonatype.com/artifact/io.github.zeuspizza/yoriwake-maven-plugin"><img alt="Maven Central" src="https://img.shields.io/badge/maven%20plugin-v0.9.0-orange"></a>
-  <a href="https://github.com/zeuspizza/yoriwake-action"><img alt="GitHub Action" src="https://img.shields.io/badge/action-v0.9.0-orange"></a>
+  <a href="https://plugins.gradle.org/plugin/io.github.zeuspizza.yoriwake"><img alt="Gradle Plugin Portal" src="https://img.shields.io/badge/gradle%20plugin-v0.10.0-orange"></a>
+  <a href="https://central.sonatype.com/artifact/io.github.zeuspizza/yoriwake-maven-plugin"><img alt="Maven Central" src="https://img.shields.io/badge/maven%20plugin-v0.10.0-orange"></a>
+  <a href="https://github.com/zeuspizza/yoriwake-action"><img alt="GitHub Action" src="https://img.shields.io/badge/action-v0.10.0-orange"></a>
   <a href="docs/reference.md#supported-matrix"><img alt="Gradle 8.14+, Maven 3.9+" src="https://img.shields.io/badge/builds-gradle%208.14%2B%20%C2%B7%20maven%203.9%2B-informational"></a>
   <a href="docs/reference.md#supported-matrix"><img alt="JDK 21+ for the build, 11+ for tests" src="https://img.shields.io/badge/jdk-21%2B%20build%20%C2%B7%2011%2B%20tests-informational"></a>
   <a href="LICENSE"><img alt="Licence: Apache-2.0" src="https://img.shields.io/badge/licence-Apache--2.0-blue"></a>
@@ -58,7 +58,7 @@ it requires and scopes:
 plugins {
     java
     jacoco
-    id("io.github.zeuspizza.yoriwake") version "0.9.0"
+    id("io.github.zeuspizza.yoriwake") version "0.10.0"
 }
 ```
 
@@ -81,7 +81,7 @@ for Failsafe):
 <plugin>
   <groupId>io.github.zeuspizza</groupId>
   <artifactId>yoriwake-maven-plugin</artifactId>
-  <version>0.9.0</version>
+  <version>0.10.0</version>
   <extensions>true</extensions>
 </plugin>
 ```
@@ -129,30 +129,35 @@ Each commit selected against its parent's map and checked against its own full r
 
 | Measured | Projects | Commits | Tests skipped | Failures missed |
 |---|--:|--:|--:|--:|
+| 0.10.0 (`aaad2f9`), latest commits | 12 | 224 | 26.9% pooled, 20.7% median | 0 of 6 |
 | 0.9.0 (`f924ecf`), latest commits | 34 | 634 | 15.7% pooled, 7.2% median | 0 of 21 |
 | 0.7.0, consecutive commits | 8 | — | 23.2% pooled | 0 of 370 |
 
+- **0.10.0 measured 12 projects**, five of them for the first time (camel, dubbo,
+  duckduckgo-android, fineract and jsoup's Failsafe tests), so its shares do not compare with
+  0.9.0's 34. Most skipped: commons-io 83.4%, moshi 80.0%, grpc-java 65.3%, resilience4j 65.0%,
+  jsoup 50.1%. Three of the 12 skipped none.
 - **Most skipped at 0.9.0:** commons-io 82.0%, moshi 80.0%, grpc-java 60.0%, jsoup 50.1%,
   resilience4j 50.0%. Nine of the 34 skipped none.
-- Real commits rarely break a test, so 0 of 21 says little alone; most of 0.7.0's 370 are in
-  commons-io and in shenyu, which ran everything.
+- Real commits rarely break a test, so 0 of 6 or of 21 says little alone; most of 0.7.0's 370 are
+  in commons-io and in shenyu, which ran everything.
 
 ### Generated edits that break tests
 
-At 0.9.0 (`f924ecf`), 483 edits in 40 projects, each row on the edits it and the default both
+At 0.10.0 (`aaad2f9`), 460 edits in 39 projects, each row on the edits it and the default both
 measured:
 
 | Setting | Tests run (median share) | Failures missed | Recording time |
 |---|--:|--:|--:|
-| Default | 100.0% | 1 of 5,152 | 1x |
-| `-Pyoriwake.isolatedCapture` | 76.0% | 6 of 4,825 | 4.30x |
-| `-Pyoriwake.isolatedCaptureBudget=2x` | 87.6% | 2 of 4,065 | 1.08x |
-| `-Pyoriwake.mode=optimistic` | 22.1% | 55 of 3,844 | 1x |
+| Default | 100.0% | 0 of 5,064 | 1x |
+| `-Pyoriwake.isolatedCapture` | 65.8% | 9 of 4,736 | 4.06x |
+| `-Pyoriwake.isolatedCaptureBudget=2x` | 83.4% | 5 of 2,570 | 1.27x |
+| `-Pyoriwake.mode=optimistic` | 31.8% | 18 of 3,917 | 1x |
 
-- The default's and the budget's misses are order-dependent tests, which no setting protects; so
-  are 4 of isolated recording's 6, the other 2 in one suite whose failures vary from run to run.
-- Optimistic mode's misses are the cost it is chosen for; 37 are in glide, 21 of whose 31 edits
-  could not be replayed and are left out.
+- The default missed none. Every miss of isolated recording and the budget is an order-dependent
+  test, which no setting protects.
+- Optimistic mode's misses are the cost it is chosen for. 0.9.0's figure left out most of glide's
+  edits, which this run covers, so the two do not compare; without glide, 17 missed then, 16 now.
 
 [Per project](docs/reference.md#real-commits-per-project),
 [each setting](docs/reference.md#what-each-setting-buys-measured), and
