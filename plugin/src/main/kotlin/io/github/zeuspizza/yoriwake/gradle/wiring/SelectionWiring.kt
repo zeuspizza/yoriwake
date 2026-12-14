@@ -272,6 +272,7 @@ internal fun TestTaskWiring.configureSelection(
             configurations = { configurations.get() },
             ownBuildFile = ownBuildFile(classpathFacts),
             moduleProperties = moduleProperties(classpathFacts.moduleDirs.keys),
+            buildDirs = buildDirs.map(::File),
             narrowDependencies = narrowDependencies,
             effect = {
                 val written = outputs.orNull

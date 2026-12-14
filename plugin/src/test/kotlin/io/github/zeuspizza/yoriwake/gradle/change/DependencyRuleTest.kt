@@ -103,6 +103,7 @@ class DependencyRuleTest {
         maven: DependencyRule.Maven? = null,
         effectBuildFiles: Set<String>? = null,
         moduleProperties: (String) -> Boolean = { false },
+        buildDirs: List<File> = listOf(File(root, "app/build"), File(root, "lib/build")),
     ) = DependencyRule.decide(
         DependencyRule.Inputs(
             root, paths, "HEAD", mapDir,
@@ -114,6 +115,7 @@ class DependencyRuleTest {
                 configurations = { configurations },
                 ownBuildFile = ownBuildFile,
                 moduleProperties = moduleProperties,
+                buildDirs = buildDirs,
                 maven = maven,
                 effectBuildFiles = effectBuildFiles,
                 narrowDependencies = narrowDependencies,
@@ -912,6 +914,22 @@ class DependencyRuleTest {
     }
 
     @Test
+    fun `a jar renamed outside every module's build directory is not paired`() {
+        val vendorOld = jar("libs/vendor-1.2.jar", "vendor/V.class")
+        recordInMap(record(own, vendorOld, math))
+        readsInMap()
+        inputsInMap()
+        write("gradle.properties", "version=1.3\n")
+        vendorOld.delete()
+        val vendorNew = jar("libs/vendor-1.3.jar", "vendor/V.class")
+
+        val accepted = assertIs<Verdict.Accepted>(
+            decide(listOf("gradle.properties"), record(own, vendorNew, math), narrowDependencies = false, effect = same),
+        )
+        assertEquals(emptyMap(), accepted.renamed)
+    }
+
+    @Test
     fun `a jar the text rule's bump leaves renamed is not paired`() {
         val libOld = jar("lib/build/libs/lib-1.2.jar", "lib/Lib.class")
         recordInMap(record(own, jsonOld, math, libOld))
@@ -924,7 +942,7 @@ class DependencyRuleTest {
         assertEquals(emptyMap(), accepted.renamed)
     }
 
-    private val moduleProperties = io.github.zeuspizza.yoriwake.gradle.facts.moduleProperties(setOf("", "app", "lib"))
+    private val moduleProperties = io.github.zeuspizza.yoriwake.gradle.facts.moduleProperties(setOf("", "app", "lib", "lib/nested"))
 
     @Test
     fun `a module's own gradle properties is judged by effect as its script is`() {
@@ -939,6 +957,10 @@ class DependencyRuleTest {
         )
         assertEquals(paths, accepted.paths)
         assertEquals(true, accepted.byEffect)
+        write("lib/nested/gradle.properties", "POM_NAME=two\n")
+        assertIs<Verdict.Accepted>(
+            decide(listOf("lib/nested/gradle.properties"), record(own, jsonOld, math), narrowDependencies = false, effect = same, moduleProperties = moduleProperties),
+        )
 
         val differs = assertIs<Verdict.Forced>(
             decide(

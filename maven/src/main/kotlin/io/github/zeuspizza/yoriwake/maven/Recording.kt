@@ -300,6 +300,7 @@ internal class Recording(
             jvmArguments = { forkSystemProperties(project, execution, configuration).map { valueOf(project, it) } + hostArguments },
             configurations = { null },
             ownBuildFile = { path -> path in poms() },
+            buildDirs = session.allProjects.map { File(it.build.directory) },
             maven = DependencyRule.Maven(
                 poms = { poms() },
                 outsideParent = {

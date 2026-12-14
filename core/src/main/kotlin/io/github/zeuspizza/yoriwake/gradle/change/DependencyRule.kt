@@ -56,6 +56,12 @@ internal object DependencyRule {
          * effect as the module's script is. The text rule never reads it.
          */
         val moduleProperties: (String) -> Boolean = { false },
+        /**
+         * The build directories of the build's modules: only a jar under one is a module's output, renamed
+         * by a version bump ([Verdict.Accepted.renamed]). Any other jar beneath the root, such as one a
+         * `files(...)` dependency names, has its classes compared by nothing, so it is never paired.
+         */
+        val buildDirs: Collection<File> = emptyList(),
         /** Whether `narrowDependencies` is set: only then is a bump judged by its text, see [decide]. */
         val narrowDependencies: Boolean = true,
         /**
@@ -731,10 +737,14 @@ internal object DependencyRule {
                     "which the map never saw",
             )
         }
+        val buildDirs = inputs.context.buildDirs.map(File::getAbsoluteFile)
+        val built = { entry: ClasspathRecord.Entry ->
+            entry.file?.absoluteFile?.let { file -> buildDirs.any { file.startsWith(it) } } == true
+        }
         val renamed = if (!pairRenamed) emptyMap() else ClasspathFiles.renamedJars(
             recorded.entries.filter { it.kind == ClasspathRecord.PROJECT }.map { it.identity },
             current.entries.filter { it.kind == ClasspathRecord.PROJECT }.map { it.identity },
-        )
+        ).filterKeys { path -> current.entries.any { it.identity == path && built(it) } }
         // A renamed jar keeps its place in the order under its recorded identity, so one that moved forces.
         val beforeSequence = recorded.entries.map { it.identity }
         val nowSequence = current.entries.map { if (it.kind == ClasspathRecord.PROJECT) renamed[it.identity] ?: it.identity else it.identity }

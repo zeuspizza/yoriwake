@@ -1650,6 +1650,7 @@ class ClasspathFilesTest {
             "core-api-1.0.jar" to "core-impl-1.0.jar",
             "core-1.0.jar" to "core-extra-1.1.jar",
             "core-1.2.jar" to "core-1.3-test-fixtures.jar",
+            "core-1.0-RC1.jar" to "core-1.0.jar",
             "core.jar" to "core-1.0.jar",
             "core-1.2.jar" to "core-1.2.jar",
             "core-1.2.jar" to "other-1.3.jar",

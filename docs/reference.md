@@ -2210,10 +2210,10 @@ the root (one git does not track and no classpath entry holds) whose content cha
 capture, runs too. The console names the accepted files.
 
 An accepted edit that changes the project's version renames your own jars on the test classpath
-(`core-1.2.jar` to `core-1.3.jar`). A jar whose name changed only in its version, in the same
-directory, with no other jar there renamed alike, keeps its place: each of its entries is compared
-with the recorded jar's entry of the same path inside it, as [generated
-files](#generated-files-on-the-test-classpath) are, so only the tests that read an entry whose
+(`core-1.2.jar` to `core-1.3.jar`). A jar under a module's build directory whose name changed only
+in its version, in the same directory, with no other jar there renamed alike, keeps its place:
+each of its entries is compared with the recorded jar's entry of the same path inside it, as
+[generated files](#generated-files-on-the-test-classpath) are, so only the tests that read an entry whose
 content changed run. An entry new to it or gone from it, a manifest attribute the class loader keeps
 (an `Implementation-Version` stamped from the version), or a jar that moved in the classpath order
 still runs everything. A test that reads its own jar's file name, such as a version parsed from a

@@ -583,6 +583,7 @@ internal abstract class ExplainTask : DefaultTask() {
                     configurations = { held.configurations.get() },
                     ownBuildFile = ownBuildFile(facts),
                     moduleProperties = moduleProperties(facts.moduleDirs.keys),
+                    buildDirs = facts.buildDirs.values.map(::File),
                     narrowDependencies = narrowDependencies,
                     effect = {
                         val read = held.testInputs?.orNull
