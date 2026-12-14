@@ -896,7 +896,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 return@doFirst
             }
             // Scan patterns, not the filter: a filtered run would not date the map.
-            pick.classes.keys.forEach { test.exclude(IsolatedPick.scanPatterns(it)) }
+            pick.classes.keys.forEach { test.exclude(IsolatedPick.scanPatterns(it, pick.nested)) }
             // Again once every action has run, so the arguments are those the JVMs start with.
             test.addTestListener(object : TestListener {
                 override fun beforeSuite(suite: TestDescriptor) {

@@ -39,11 +39,13 @@ internal object IsolatedPick {
     fun describe(budget: Double): String =
         (if (budget == Math.floor(budget)) budget.toLong().toString() else budget.toString()) + "x"
 
-    /** The class file pattern of [className] for a test task's scan, and of its nested classes. */
-    fun scanPatterns(className: String): List<String> {
-        val path = className.replace('.', '/')
-        return listOf("$path.class", "$path\$*.class")
-    }
+    /**
+     * The class files of [className] for a test task's scan: its own, and those of the classes
+     * nested in it that [nested] names (binary names, as test ids record them). Only those: each
+     * class file a JVM-per-class task is handed starts a JVM, whether it holds tests or not.
+     */
+    fun scanPatterns(className: String, nested: Collection<String> = emptyList()): List<String> =
+        (listOf(className) + nested.filter { it.startsWith("$className$") }.sorted()).map { it.replace('.', '/') + ".class" }
 
     /**
      * [arguments] as the hand-off file holds them, one escaped per line, without a debugger agent:
@@ -54,12 +56,11 @@ internal object IsolatedPick {
             .joinToString("") { Tsv.escape(it) + "\n" }
 
     /** The test class [testId] belongs to, outermost, or null when it names none. */
-    fun classOf(testId: String): String? {
-        val name = TestClassIds.nameOf(TestClassIds.scopeOf(testId))
-            ?: RUNNER.find(testId)?.groupValues?.get(1)
-            ?: return null
-        return name.substringBefore('$').takeIf(String::isNotEmpty)
-    }
+    fun classOf(testId: String): String? = testClassOf(testId)?.substringBefore('$')?.takeIf(String::isNotEmpty)
+
+    /** The test class [testId] names, a nested one by its binary name, or null when it names none. */
+    private fun testClassOf(testId: String): String? =
+        TestClassIds.nameOf(TestClassIds.scopeOf(testId)) ?: RUNNER.find(testId)?.groupValues?.get(1)
 
     private val RUNNER = Regex("""\[runner:([^\]]+)]""")
 
@@ -68,6 +69,8 @@ internal object IsolatedPick {
      * that ran only in JVMs of their own, and each class's recorded test seconds. Where the map
      * measured its JVMs ([CoverageDecoder.JVM_SECONDS_FILE]): what each class's own JVMs took, the
      * mean start overhead of a shared JVM (its time less its tests'), and the shared JVMs' time.
+     * Per class, the nested classes its tests were recorded under ([nested], binary names), and
+     * what each isolated JVM that ran no test took ([idleJvmSeconds]).
      */
     class Ranking(
         val scores: Map<String, Long>,
@@ -76,6 +79,8 @@ internal object IsolatedPick {
         val isolatedSeconds: Map<String, Double> = emptyMap(),
         val startOverhead: Double? = null,
         val sharedJvmSeconds: Double? = null,
+        val nested: Map<String, Set<String>> = emptyMap(),
+        val idleJvmSeconds: List<Double> = emptyList(),
     )
 
     /**
@@ -98,8 +103,15 @@ internal object IsolatedPick {
 
         val covered = HashMap<String, MutableSet<String>>()
         val seconds = HashMap<String, Double>()
+        val nested = HashMap<String, MutableSet<String>>()
+        val nestedOf = { id: String ->
+            val name = testClassOf(id)
+            val owner = classOf(id)
+            if (name != null && owner != null && name != owner) nested.getOrPut(owner) { HashSet() }.add(name)
+        }
         rows(AgentContract.COVERAGE_FILE).filter { it.size >= 4 }.forEach { row ->
             val id = row[3]
+            nestedOf(id)
             covered.getOrPut(id) { HashSet() }.addAll(row[2].split(',').filter(String::isNotEmpty))
             val owner = classOf(id) ?: return@forEach
             val nanos = row[1].toLongOrNull() ?: 0L
@@ -117,6 +129,7 @@ internal object IsolatedPick {
         val shared = HashSet<String>()
         val alone = HashSet<String>()
         val positions = rows(AgentContract.POSITIONS_FILE).filter { it.size >= 3 }
+        positions.forEach { nestedOf(it[2]) }
         // A JVM that ran one class keeps no other class's windows, whatever its label: the decoder
         // labels a JVM shared when a test id names no class, as a parameterized one's does.
         val classesByJvm = HashMap<String, MutableSet<String?>>()
@@ -151,8 +164,13 @@ internal object IsolatedPick {
         val isolatedSeconds = HashMap<String, Double>()
         val overheads = ArrayList<Double>()
         var sharedJvmSeconds = 0.0
+        val isolatedJvmIds = isolatedJvms.mapTo(HashSet(), jvmOf)
+        val idle = ArrayList<Double>()
         uptime.forEach { (jvm, took) ->
-            val classes = classesOf[jvm] ?: return@forEach
+            val classes = classesOf[jvm] ?: run {
+                if (jvm in isolatedJvmIds) idle += took
+                return@forEach
+            }
             val only = classes.singleOrNull()
             if (only != null) {
                 isolatedSeconds.merge(only, took, Double::plus)
@@ -163,7 +181,7 @@ internal object IsolatedPick {
         }
         return Ranking(
             scores, alone - shared, seconds, isolatedSeconds,
-            overheads.takeIf { it.isNotEmpty() }?.average(), sharedJvmSeconds.takeIf { overheads.isNotEmpty() },
+            overheads.takeIf { it.isNotEmpty() }?.average(), sharedJvmSeconds.takeIf { overheads.isNotEmpty() }, nested, idle,
         )
     }
 
@@ -217,8 +235,17 @@ internal object IsolatedPick {
         val warmTotalSeconds: Double? = null,
         /** What an isolated JVM took beyond its own clock, its start and hand-back, as last measured. */
         val beyondSeconds: Double? = null,
+        /** What each class's own JVMs took, for every class a recording ran alone under this budget. */
+        val measuredSeconds: Map<String, Double> = emptyMap(),
+        /** The nested test classes (binary names) the picked classes are scanned with; see [scanPatterns]. */
+        val nested: Set<String> = emptySet(),
+        /** How many isolated JVMs of the recording before ran no test. */
+        val idleJvms: Int? = null,
+        /** The stamp's format; null for one written before its picks ran one JVM per test class. */
+        val version: Int? = STAMP_VERSION,
     ) {
         fun encode(): String = buildString {
+            version?.let { append(Tsv.join("stamp-version", it.toString())).append('\n') }
             append(Tsv.join("budget", budget.toString())).append('\n')
             append(Tsv.join("start-seconds", startSeconds.toString())).append('\n')
             append(Tsv.join("picked-seconds", pickedSeconds.toString())).append('\n')
@@ -232,6 +259,7 @@ internal object IsolatedPick {
             coldSeconds?.let { append(Tsv.join("factor-cold-seconds", it.toString())).append('\n') }
             warmTotalSeconds?.let { append(Tsv.join("factor-warm-seconds", it.toString())).append('\n') }
             beyondSeconds?.let { append(Tsv.join("beyond-seconds", it.toString())).append('\n') }
+            idleJvms?.let { append(Tsv.join("idle-jvms", it.toString())).append('\n') }
             classes.forEach { (name, score) ->
                 val seconds = classSeconds[name]
                 val warm = warmSeconds[name]
@@ -242,6 +270,8 @@ internal object IsolatedPick {
                 }
                 append(row).append('\n')
             }
+            nested.sorted().forEach { append(Tsv.join("nested", it)).append('\n') }
+            measuredSeconds.toSortedMap().forEach { (name, seconds) -> append(Tsv.join("measured", name, seconds.toString())).append('\n') }
         }
 
         companion object {
@@ -268,6 +298,10 @@ internal object IsolatedPick {
                     coldSeconds = value("factor-cold-seconds"),
                     warmTotalSeconds = value("factor-warm-seconds"),
                     beyondSeconds = value("beyond-seconds"),
+                    measuredSeconds = rows.filter { it[0] == "measured" && it.size >= 3 }.associate { it[1] to it[2].toDouble() },
+                    nested = rows.filter { it[0] == "nested" && it.size >= 2 }.mapTo(HashSet()) { it[1] },
+                    idleJvms = value("idle-jvms")?.toInt(),
+                    version = value("stamp-version")?.toInt(),
                 )
             }.getOrNull()
         }
@@ -329,11 +363,11 @@ internal object IsolatedPick {
     }
 
     /**
-     * The classes to record alone. A recording keeps what [previous] picked, under the same budget,
+     * The classes to record alone. A recording keeps what [last] picked, under the same budget,
      * unless the task's test classes changed by more than [REPICK] since the pick was made from
-     * scratch, or [REPICK] of the picked ones are gone, or [previous] picked classes whose isolated
+     * scratch, or [REPICK] of the picked ones are gone, or [last] picked classes whose isolated
      * run was never measured:
-     * - when [previous]'s recording (its [wall] record) took more than the budget, it drops the
+     * - when [last]'s recording (its [wall] record) took more than the budget, it drops the
      *   classes that free the fewest changes per second of their own JVM's time first, skipping one
      *   whose drop would not shorten the recording while another's would, until what it keeps is
      *   predicted under the budget less [HEADROOM]: its test task as measured, with the dropped
@@ -349,21 +383,26 @@ internal object IsolatedPick {
      * each that fits: they are taken to run on min([isolatedForks], [processors]) JVMs, each to the
      * least loaded, and to take as long as the slowest of those.
      *
-     * A class costs what its own JVM took when the map measured it alone, else a shared JVM's
-     * measured start overhead (1 second where nothing was measured) plus its recorded test time
-     * times how much slower tests ran alone than shared, over every class recorded alone under
-     * this budget (twice until one was); plus what an isolated JVM took beyond its own clock, as
-     * the last isolated task measured it.
+     * A class costs what its own JVMs took when the map, or an earlier recording under this budget,
+     * measured it alone, else a shared JVM's measured start overhead (1 second where nothing was
+     * measured) plus its recorded test time times how much slower tests ran alone than shared, over
+     * every class recorded alone under this budget (twice until one was); plus what an isolated JVM
+     * took beyond its own clock, as the last isolated task measured it, isolated JVMs that ran no
+     * test left out.
+     *
+     * A [last] stamp from before picks ran one JVM per test class ([Stamp.version]) carries only its
+     * classes' scores: its measurements, and the map's of the classes it ran alone, counted a JVM
+     * per class file.
      *
      * The budget allows (budget - 1) times the shared recording: its test task's wall time when
      * [wall] has it, else its JVMs' measured time, else its tests' recorded time, over [hostForks].
-     * The test task's time outside its JVMs is charged once. A class [previous] picked that ran alone
+     * The test task's time outside its JVMs is charged once. A class [last] picked that ran alone
      * keeps the score it was picked with. Only classes [runnable] says the test task still has, and
      * whose score is above 0, are picked, and never all of those: the test task keeps tests to run.
      */
     fun pick(
-        ranking: Ranking,
-        previous: Stamp?,
+        map: Ranking,
+        last: Stamp?,
         budget: Double,
         hostForks: Int,
         isolatedForks: Int,
@@ -371,11 +410,16 @@ internal object IsolatedPick {
         wall: Wall = Wall(),
         runnable: (String) -> Boolean,
     ): Stamp {
+        val previous = last?.takeIf { it.version == STAMP_VERSION }
+        val ranking = if (last == null || previous != null) map else
+            Ranking(map.scores, map.isolated, map.seconds, startOverhead = map.startOverhead, sharedJvmSeconds = map.sharedJvmSeconds, nested = map.nested)
         val startSeconds = ranking.startOverhead ?: DEFAULT_START_SECONDS
         val scores = HashMap(ranking.scores)
+        last?.classes?.forEach { (name, score) -> if (name in ranking.isolated) scores[name] = score }
         val carried = previous?.classes?.keys.orEmpty().filter { it in ranking.isolated }.toSet()
-        carried.forEach { scores[it] = previous!!.classes.getValue(it) }
         val sameBudget = previous != null && previous.budget == budget
+        // What each class's own JVMs took wherever a recording under this budget ran it alone.
+        val measuredAlone = (previous?.measuredSeconds?.takeIf { sameBudget }.orEmpty() + ranking.isolatedSeconds).filterKeys(runnable)
         // How much slower tests run alone than shared, summed over every class measured alone under
         // this budget, so a later pick of a few cheap classes does not replace what a larger one measured.
         var coldSeconds = previous?.coldSeconds?.takeIf { sameBudget } ?: 0.0
@@ -394,6 +438,7 @@ internal object IsolatedPick {
         }
         val estimate = { name: String ->
             ranking.isolatedSeconds[name]
+                ?: measuredAlone[name]
                 ?: previous?.classSeconds?.get(name)?.takeIf { name in carried }
                 ?: (startSeconds + (warmOf(name)?.let { cold * it } ?: (COLD * (ranking.seconds[name] ?: 0.0))))
         }
@@ -415,7 +460,7 @@ internal object IsolatedPick {
         // its classes' own JVM times and the time a test task takes outside its JVMs, shared out over
         // them; else as last measured under this budget.
         val beyond = previous?.isolatedWallSeconds?.takeIf { carried.isNotEmpty() }?.let { took ->
-            beyondOf(previous.classes.keys.map(own), took - overhead, parallel)
+            beyondOf(previous.classes.keys.map(own), took - overhead, parallel, ranking.idleJvmSeconds)
         } ?: previous?.beyondSeconds?.takeIf { sameBudget }
         // A class's share of an isolated JVM.
         val slotOf = { name: String -> estimate(name) + (beyond ?: 0.0) }
@@ -429,7 +474,9 @@ internal object IsolatedPick {
                 candidateClasses = previous?.candidateClasses?.takeIf { sameBudget } ?: left,
                 warmSeconds = picked.keys.mapNotNull { name -> warmOf(name)?.let { name to it } }.toMap(),
                 coldSeconds = coldSeconds.takeIf { warmTotalSeconds > 0 }, warmTotalSeconds = warmTotalSeconds.takeIf { it > 0 },
-                beyondSeconds = beyond,
+                beyondSeconds = beyond, measuredSeconds = measuredAlone,
+                nested = picked.keys.flatMap { ranking.nested[it].orEmpty() }.filterTo(HashSet(), runnable),
+                idleJvms = ranking.idleJvmSeconds.size,
             )
         }
 
@@ -528,19 +575,22 @@ internal object IsolatedPick {
     }
 
     /**
-     * What each of [own] JVM times takes beyond it for them to take [wallSeconds] on [parallel] JVMs:
-     * 0 when they take that long already.
+     * What each of [own] JVM times takes beyond it for them, beside the [idle] JVMs, to take
+     * [wallSeconds] on [parallel] JVMs: 0 when they take that long already.
      */
-    private fun beyondOf(own: List<Double>, wallSeconds: Double, parallel: Int): Double {
-        if (own.isEmpty() || makespan(own, parallel) >= wallSeconds) return 0.0
+    private fun beyondOf(own: List<Double>, wallSeconds: Double, parallel: Int, idle: List<Double>): Double {
+        if (own.isEmpty() || makespan(idle + own, parallel) >= wallSeconds) return 0.0
         var low = 0.0
         var high = wallSeconds
         repeat(50) {
             val middle = (low + high) / 2
-            if (makespan(own.map { it + middle }, parallel) < wallSeconds) low = middle else high = middle
+            if (makespan(idle + own.map { it + middle }, parallel) < wallSeconds) low = middle else high = middle
         }
         return low
     }
+
+    /** The [Stamp.version] this plugin writes: its picks are scanned one JVM per test class. */
+    const val STAMP_VERSION = 2
 
     /** How much slower a class's tests are taken to run in a fresh JVM than in a warm shared one, until a recording measured it. */
     private const val COLD = 2.0
@@ -580,5 +630,6 @@ internal object IsolatedPick {
 
     /** The line `yoriwakeExplain` prints about the map's stamp. */
     fun explain(stamp: Stamp): String =
-        "${stamp.classes.size} test classes recorded in their own JVM, picked under budget ${describe(stamp.budget)}"
+        "${stamp.classes.size} test classes recorded in their own JVM, picked under budget ${describe(stamp.budget)}" +
+            (stamp.idleJvms?.takeIf { it > 0 }?.let { "; $it isolated JVMs of the recording before ran no test" } ?: "")
 }

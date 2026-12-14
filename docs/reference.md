@@ -1664,7 +1664,9 @@ records shared, with one line saying the budget is Gradle-only for now.
   the shared recording it was picked against.
 - **The picked classes run in `<task>YoriwakeIsolated`**, a test task the plugin registers beside
   yours and runs after it, one JVM per class, with your task's classpath, framework, JVM arguments,
-  system properties and environment. Your task leaves them out through its scan patterns, so the
+  system properties and environment. It runs only the picked classes, and of their nested classes
+  only those the map recorded tests for, whatever includes your build sets on every test task.
+  Your task leaves them out through its scan patterns, so the
   run still records the whole task, and one map holds both: `mixed`. They have their own results
   and reports, and your task's extensions (test retry, a JaCoCo report reading your task's data) do
   not see them. If that task does not run, their tests are missing from the map and run on every
@@ -1676,7 +1678,8 @@ records shared, with one line saying the budget is Gradle-only for now.
 
 `yoriwakeExplain<Task>` says how the map was recorded: `isolated`, `shared`, or `mixed` for a map
 that holds both, as a budgeted recording's does or a map from an earlier release can. For a map
-recorded within a budget it adds how many classes were recorded alone, and under which budget.
+recorded within a budget it adds how many classes were recorded alone, and under which budget, and
+how many isolated JVMs of the recording before ran no test, if any did.
 
 ### An old map costs speed, not safety
 

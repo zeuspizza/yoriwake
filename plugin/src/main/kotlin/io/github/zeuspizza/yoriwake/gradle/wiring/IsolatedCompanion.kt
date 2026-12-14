@@ -75,7 +75,8 @@ internal object IsolatedCompanion {
             }
             task.doFirst(YORIWAKE_ACTION) {
                 val pick = IsolatedPick.Stamp.read(pending) ?: throw IllegalStateException("$pending cannot be read")
-                pick.classes.keys.forEach { task.include(IsolatedPick.scanPatterns(it)) }
+                // Set, not added to: a build that configures every test task gave it its includes too.
+                task.setIncludes(pick.classes.keys.flatMap { IsolatedPick.scanPatterns(it, pick.nested) })
                 // The test task's arguments as its JVMs started: its system properties, the agent and
                 // JaCoCo's; a debugger agent was left out of them.
                 task.jvmArgs(handOff.readLines().filter(String::isNotEmpty).map(Tsv::unescape))
