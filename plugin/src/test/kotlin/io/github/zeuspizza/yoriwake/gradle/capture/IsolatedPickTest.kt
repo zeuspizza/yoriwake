@@ -530,6 +530,122 @@ class IsolatedPickTest {
         assertEquals(mapOf("dev.sample.A" to 3.0), older.classSeconds)
         assertEquals(emptyMap(), older.warmSeconds)
         assertNull(older.coldSeconds)
+        assertNull(older.version)
+    }
+
+    @Test
+    fun `a class's nested test classes are kept, and scanned by name only`(@TempDir dir: File) {
+        File(dir, AgentContract.MAP_SCHEMA_VERSION_FILE).writeText("${AgentContract.MAP_SCHEMA_VERSION}\n")
+        File(dir, AgentContract.COVERAGE_FILE).writeText(
+            listOf(
+                "SUCCESSFUL\t1000\t\t${id("Foo", "a")}",
+                "SUCCESSFUL\t1000\t\t${id("Foo\$Inner", "b")}",
+                // A non-static nested class runs from its outer class: its tests are the outer class's.
+                "SUCCESSFUL\t1000\t\t[engine:junit-jupiter]/[class:dev.sample.Foo]/[nested-class:Deep]/[method:c()]",
+                // JUnit 4: a static nested class run by itself, and an Enclosed member run by its outer class's runner.
+                "SUCCESSFUL\t1000\t\t[engine:junit-vintage]/[runner:dev.sample.Foo\$Static]/[test:d(dev.sample.Foo\$Static)]",
+                "SUCCESSFUL\t1000\t\t[engine:junit-vintage]/[runner:dev.sample.Bar]/[runner:dev.sample.Bar\$A]/[test:e(dev.sample.Bar\$A)]",
+            ).joinToString("\n", postfix = "\n"),
+        )
+        val ranking = IsolatedPick.rank(dir)!!
+        assertEquals(mapOf("dev.sample.Foo" to setOf("dev.sample.Foo\$Inner", "dev.sample.Foo\$Static")), ranking.nested)
+
+        assertEquals(
+            listOf("dev/sample/Foo.class", "dev/sample/Foo\$Inner.class"),
+            IsolatedPick.scanPatterns("dev.sample.Foo", setOf("dev.sample.Foo\$Inner", "dev.sample.Foobar\$Inner")),
+        )
+        val pick = IsolatedPick.pick(
+            IsolatedPick.Ranking(mapOf("dev.sample.Foo" to 5L, "dev.sample.Z" to 0L), emptySet(), mapOf("dev.sample.Foo" to 1.0), nested = ranking.nested),
+            null, 10.0, 1, 1, 8,
+        ) { true }
+        assertEquals(setOf("dev.sample.Foo\$Inner", "dev.sample.Foo\$Static"), pick.nested)
+        assertEquals(pick, IsolatedPick.Stamp.read(File(dir, "stamp").apply { writeText(pick.encode()) }))
+    }
+
+    @Test
+    fun `a class measured alone and dropped is charged what it took alone`() {
+        // Alone it took 17 s, of which the model would charge 1 + 2 x 1 s; the shared recording took
+        // 10 s, so 2x leaves room for 3 s more, not 17.
+        val empty = IsolatedPick.Stamp(
+            budget = 2.0, startSeconds = 1.0, pickedSeconds = 0.0, classes = emptyMap(), sharedSeconds = 10.0, candidateClasses = 2,
+            beyondSeconds = 0.0, measuredSeconds = mapOf("dev.sample.G" to 17.0),
+        )
+        val ranking = IsolatedPick.Ranking(
+            scores = mapOf("dev.sample.G" to 50L, "dev.sample.Z" to 0L), isolated = emptySet(),
+            seconds = mapOf("dev.sample.G" to 1.0, "dev.sample.Z" to 1.0), startOverhead = 1.0, sharedJvmSeconds = 10.0,
+        )
+        val next = IsolatedPick.pick(ranking, empty, 2.0, 1, 4, 8, IsolatedPick.Wall(sharedSeconds = 10.0)) { true }
+        assertEquals(emptyMap(), next.classes)
+        assertEquals(mapOf("dev.sample.G" to 17.0), next.measuredSeconds)
+        assertEquals(setOf("dev.sample.G"), IsolatedPick.pick(ranking, empty.copy(measuredSeconds = emptyMap()), 2.0, 1, 4, 8, IsolatedPick.Wall(sharedSeconds = 10.0)) { true }.classes.keys)
+    }
+
+    @Test
+    fun `a stamp from before one JVM per test class is picked from scratch`(@TempDir dir: File) {
+        // An empty pick whose overshoot left 8.7 s per JVM, over the 6.1 s the budget allows.
+        val file = File(dir, "stamp").apply {
+            writeText("budget\t2.0\nstart-seconds\t1.0\npicked-seconds\t0.0\nshared-seconds\t6.1\ncandidate-classes\t3\nbeyond-seconds\t8.7\n")
+        }
+        val older = IsolatedPick.Stamp.read(file)!!
+        val ranking = IsolatedPick.Ranking(
+            scores = mapOf("dev.sample.A" to 10L, "dev.sample.B" to 5L, "dev.sample.Z" to 0L), isolated = emptySet(),
+            seconds = mapOf("dev.sample.A" to 0.5, "dev.sample.B" to 0.5, "dev.sample.Z" to 0.5), startOverhead = 1.0, sharedJvmSeconds = 6.1,
+        )
+        val wall = IsolatedPick.Wall(sharedSeconds = 6.1)
+        val pick = IsolatedPick.pick(ranking, older, 2.0, 1, 4, 8, wall) { true }
+        assertEquals(setOf("dev.sample.A", "dev.sample.B"), pick.classes.keys)
+        assertNull(pick.beyondSeconds)
+        assertEquals(IsolatedPick.STAMP_VERSION, pick.version)
+        // The same stamp in today's format keeps its charge, and the pick stays empty.
+        assertEquals(emptyMap(), IsolatedPick.pick(ranking, older.copy(version = IsolatedPick.STAMP_VERSION), 2.0, 1, 4, 8, wall) { true }.classes)
+    }
+
+    @Test
+    fun `a class an older stamp picked keeps its score, not the time its class files took alone`() {
+        // A ran alone under the older scan: 17 s over its class files' JVMs, and no shared JVM left to score it.
+        val older = IsolatedPick.Stamp(
+            budget = 2.0, startSeconds = 1.0, pickedSeconds = 0.5, classes = mapOf("dev.sample.A" to 99L), sharedSeconds = 6.1,
+            isolatedWallSeconds = 17.0, candidateClasses = 3, version = null,
+        )
+        val ranking = IsolatedPick.Ranking(
+            scores = mapOf("dev.sample.B" to 5L, "dev.sample.Z" to 0L), isolated = setOf("dev.sample.A"),
+            seconds = mapOf("dev.sample.A" to 0.5, "dev.sample.B" to 0.5, "dev.sample.Z" to 0.5),
+            isolatedSeconds = mapOf("dev.sample.A" to 17.0), startOverhead = 1.0, sharedJvmSeconds = 6.1,
+        )
+        val pick = IsolatedPick.pick(ranking, older, 2.0, 1, 4, 8, IsolatedPick.Wall(sharedSeconds = 6.1)) { true }
+        assertEquals(listOf("dev.sample.A", "dev.sample.B"), pick.classes.keys.toList())
+        assertEquals(99L, pick.classes["dev.sample.A"])
+        assertEquals(2.0, pick.classSeconds["dev.sample.A"])
+        assertEquals(emptyMap(), pick.measuredSeconds)
+    }
+
+    @Test
+    fun `the explain line counts isolated JVMs that ran no test, when there were any`() {
+        val stamp = IsolatedPick.Stamp(2.0, 1.0, 1.0, mapOf("dev.sample.A" to 1L), idleJvms = 2)
+        assertEquals(
+            "1 test classes recorded in their own JVM, picked under budget 2x; 2 isolated JVMs of the recording before ran no test",
+            IsolatedPick.explain(stamp),
+        )
+        assertEquals("1 test classes recorded in their own JVM, picked under budget 2x", IsolatedPick.explain(stamp.copy(idleJvms = 0)))
+    }
+
+    @Test
+    fun `isolated JVMs that ran no test are counted, and not charged to the picked classes`(@TempDir dir: File) {
+        measuredMap(dir, sharedJvm = 20.0)
+        File(dir, AgentContract.JVM_MODE_FILE).appendText((4..6).joinToString("") { "run/worker-$it\tisolated\n" })
+        File(dir, CoverageDecoder.JVM_SECONDS_FILE).appendText((4..6).joinToString("") { "run/worker-$it\t4.0\n" })
+        val ranking = IsolatedPick.rank(dir)!!
+        assertEquals(listOf(4.0, 4.0, 4.0), ranking.idleJvmSeconds)
+
+        // DTest's JVM took 3 s, the three idle ones 12: the isolated task's 15 s on one JVM leave nothing beyond.
+        val previous = IsolatedPick.Stamp(
+            budget = 2.0, startSeconds = 1.0, pickedSeconds = 1.0, classes = mapOf("dev.sample.DTest" to 1L), sharedSeconds = 20.0,
+            overheadSeconds = 0.0, isolatedWallSeconds = 15.0, candidateClasses = 4,
+        )
+        val wall = IsolatedPick.Wall(sharedSeconds = 20.0, budgetedSeconds = 35.0, isolatedWallSeconds = 15.0)
+        val next = IsolatedPick.pick(ranking, previous, 2.0, 1, 1, 8, wall) { true }
+        assertEquals(0.0, next.beyondSeconds)
+        assertEquals(3, next.idleJvms)
     }
 
     @Test

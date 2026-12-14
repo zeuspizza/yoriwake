@@ -214,6 +214,70 @@ class IsolatedCaptureBudgetFunctionalTest : FunctionalTestSupport() {
         assertContains(output, ":testYoriwakeIsolated: the build fixed its timeout to PT5M before yoriwake could give it the test task's, none")
     }
 
+    /**
+     * [sample] with E2LaterTest holding an anonymous class, a nested class with a lambda and no
+     * tests, a non-static `@Nested` class and a static nested test class.
+     */
+    private fun nestedSample(dir: File) {
+        sample(dir)
+        File(dir, "src/test/java/dev/sample/E2LaterTest.java").writeText(
+            """
+            package dev.sample;
+            import java.util.function.IntSupplier;
+            import org.junit.jupiter.api.Nested;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.*;
+            class E2LaterTest {
+                ${(1..3).joinToString("\n") { "@Test void later$it() throws Exception { Thread.sleep(170); assertEquals(1, new Other().one()); }" }}
+                @Test void anonymous() { Runnable r = new Runnable() { public void run() {} }; r.run(); }
+                static class Helper { final IntSupplier one = () -> new Other().one(); }
+                @Nested class Inner { @Test void inner() { assertEquals(1, new Helper().one.getAsInt()); } }
+                static class Static { @Test void alone() { assertEquals(1, new Other().one()); } }
+            }
+            """.trimIndent(),
+        )
+        commit(dir, "nested classes")
+    }
+
+    private fun recordedTests(dir: File) = rows(dir, AgentContract.POSITIONS_FILE).map { it[2] }.sorted()
+
+    @Test
+    fun `a picked class's nested classes start a JVM only when they hold tests of their own`(@TempDir dir: File) {
+        nestedSample(dir)
+        runner(dir, "test").build()
+        val shared = recordedTests(dir)
+        File(dir, "build/test-results").deleteRecursively()
+
+        val output = runner(dir, "test", *budget.toTypedArray()).build().output
+
+        assertEquals(listOf("dev.sample.E2LaterTest"), picked(dir), output)
+        // One JVM for the class, its @Nested class's tests included, and one for its static nested test class.
+        assertEquals(setOf(setOf("E2LaterTest"), setOf("E2LaterTest\$Static")), classesByMode(dir)["isolated"], output)
+        assertEquals(2, rows(dir, AgentContract.JVM_MODE_FILE).count { it[1] == AgentContract.MODE_ISOLATED }, output)
+        // Every test the shared recording recorded, each once.
+        assertEquals(shared, recordedTests(dir))
+    }
+
+    @Test
+    fun `a build that includes classes on every test task runs only the picked class alone`(@TempDir dir: File) {
+        sample(dir)
+        File(dir, "build.gradle.kts").appendText("\ntasks.withType<Test>().configureEach { include(\"**/*Test.class\") }\n")
+        commit(dir, "includes on every test task")
+        runner(dir, "test").build()
+        val shared = recordedTests(dir)
+        File(dir, "build/test-results").deleteRecursively()
+
+        val output = runner(dir, "test", *budget.toTypedArray()).build().output
+
+        assertEquals(
+            setOf("TEST-dev.sample.E2LaterTest.xml"),
+            File(dir, "build/test-results/testYoriwakeIsolated").list { _, name -> name.endsWith(".xml") }.orEmpty().toSet(),
+            output,
+        )
+        assertEquals(names("E0UnrelatedTest", "E1AdderTest"), ranTests(dir))
+        assertEquals(shared, recordedTests(dir))
+    }
+
     @Test
     fun `a budgeted recording with no map records shared`(@TempDir dir: File) {
         sample(dir)
