@@ -386,8 +386,8 @@ class BuildEditByEffectFunctionalTest : FunctionalTestSupport() {
         assertEquals("build-edit-task-actions", refusal(dir), output)
     }
 
-    /** A test reading `value` from [resource] on its classpath, as `1`. */
-    private fun valueTest(resource: String) = "src/test/java/dev/sample/ValueTest.java" to """
+    /** A test reading `value` from [resource] on its classpath, as [expected]. */
+    private fun valueTest(resource: String, expected: String = "1") = "src/test/java/dev/sample/ValueTest.java" to """
         package dev.sample;
         import java.util.Properties;
         import org.junit.jupiter.api.Test;
@@ -396,7 +396,7 @@ class BuildEditByEffectFunctionalTest : FunctionalTestSupport() {
             @Test void one() throws Exception {
                 Properties properties = new Properties();
                 try (var in = getClass().getResourceAsStream("/$resource")) { properties.load(in); }
-                assertEquals("1", properties.getProperty("value"));
+                assertEquals("$expected", properties.getProperty("value"));
             }
         }
     """.trimIndent()
@@ -470,6 +470,74 @@ class BuildEditByEffectFunctionalTest : FunctionalTestSupport() {
         val output = failing(dir)
 
         assertContains(output, "ValueTest > one() FAILED")
+    }
+
+    /** The project's version, set in the root `gradle.properties`, names `beta`'s jar on the tested classpath. */
+    private val versioned = "gradle.properties" to "version=1.2\n"
+
+    @Test
+    fun `a version bump that renames a sibling's jar runs nothing extra`(@TempDir dir: File) {
+        capturedWithSibling(dir, betaLibrary, usesBeta, gammaClass, gammaTest, versioned)
+        edit(dir, "gradle.properties", "1.2", "1.3")
+
+        val output = selecting(dir)
+
+        assertEquals(emptySet(), ranTests(dir), output)
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+        assertContains(output, "gradle.properties leave what the test task runs its tests with as the map recorded it")
+    }
+
+    @Test
+    fun `a version bump that renames a sibling's jar runs the test reading a resource it moved, and it fails`(@TempDir dir: File) {
+        val betaScript = betaLibrary +
+            "val value = version.toString()\ntasks.processResources { inputs.property(\"value\", value); expand(\"value\" to value) }\n"
+        capturedWithSibling(
+            dir, betaScript, usesBeta, gammaClass, gammaTest, versioned,
+            "beta/src/main/resources/beta.properties" to "value=${'$'}{value}\n", valueTest("beta.properties", "1.2"),
+        )
+        edit(dir, "gradle.properties", "1.2", "1.3")
+
+        val output = failing(dir)
+
+        assertContains(output, "ValueTest > one() FAILED")
+        assertEquals(setOf("dev.sample.ValueTest"), ranTests(dir), output)
+    }
+
+    @Test
+    fun `a version bump that renames a sibling's jar stamping it in its manifest runs every test`(@TempDir dir: File) {
+        val betaScript = betaLibrary + "tasks.jar { manifest { attributes(\"Implementation-Version\" to version.toString()) } }\n"
+        capturedWithSibling(dir, betaScript, usesBeta, gammaClass, gammaTest, versioned)
+        edit(dir, "gradle.properties", "1.2", "1.3")
+
+        val output = selecting(dir)
+
+        assertEquals(all + "dev.sample.GammaTest", ranTests(dir), output)
+        assertEquals("classpath-files-changed", refusal(dir), output)
+    }
+
+    @Test
+    fun `a sibling's own gradle properties edit that leaves the test task as recorded runs nothing extra`(@TempDir dir: File) {
+        capturedWithSibling(dir, betaLibrary, usesBeta, gammaClass, gammaTest, "beta/gradle.properties" to "POM_NAME=one\n")
+        edit(dir, "beta/gradle.properties", "one", "two")
+
+        val output = selecting(dir)
+
+        assertEquals(emptySet(), ranTests(dir), output)
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+        assertContains(output, "beta/gradle.properties leave what the test task runs its tests with as the map recorded it")
+    }
+
+    @Test
+    fun `a sibling's own gradle properties key the test task reads runs every test`(@TempDir dir: File) {
+        val beta = "plugins { java }\nval flag = property(\"flag\").toString()\n" +
+            "rootProject.allprojects { tasks.withType<Test>().configureEach { environment(\"FLAG\", flag) } }\n"
+        capturedWithSibling(dir, beta, minimalBuild, "beta/gradle.properties" to "flag=1\n")
+        edit(dir, "beta/gradle.properties", "flag=1", "flag=2")
+
+        val output = selecting(dir)
+
+        assertEquals(all, ranTests(dir), output)
+        assertEquals("build-edit-inputs-changed", refusal(dir), output)
     }
 
     @Test

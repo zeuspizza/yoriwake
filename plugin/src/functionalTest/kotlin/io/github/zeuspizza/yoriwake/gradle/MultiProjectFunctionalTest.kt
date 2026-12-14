@@ -324,14 +324,15 @@ class MultiProjectFunctionalTest : FunctionalTestSupport() {
 
     /** A sibling's files outside `src` keep forcing: its properties and a script another build applies. */
     @Test
-    fun `a sibling's gradle properties or applied script still forces`(@TempDir dir: File) {
+    fun `a sibling's applied script still forces, its gradle properties judged by effect`(@TempDir dir: File) {
         captured(dir, files = listOf("beta/gradle.properties" to "x=1\n", "beta/scripts/common.gradle" to "// common\n"))
 
         File(dir, "beta/gradle.properties").writeText("x=2\n")
         File(dir, "beta/scripts/common.gradle").writeText("// common, again\n")
         val output = selectingAlpha(dir)
 
-        assertContains(output, "2 paths coverage cannot see")
+        assertContains(output, "beta/gradle.properties leave what the test task runs its tests with as the map recorded it")
+        assertContains(output, "1 paths coverage cannot see")
         assertContains(output, "[yoriwake] of 1 tests discovered: full-run=1")
     }
 

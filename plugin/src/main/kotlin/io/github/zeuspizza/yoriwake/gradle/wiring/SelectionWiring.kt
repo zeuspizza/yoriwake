@@ -78,6 +78,7 @@ import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathConfigurations
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.moduleIdentities
+import io.github.zeuspizza.yoriwake.gradle.facts.moduleProperties
 import io.github.zeuspizza.yoriwake.gradle.facts.ownBuildFile
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import io.github.zeuspizza.yoriwake.gradle.report.PathIgnoreReport
@@ -270,6 +271,8 @@ internal fun TestTaskWiring.configureSelection(
             jvmArguments = { test.allJvmArgs + test.systemProperties.values.map { it.toString() } },
             configurations = { configurations.get() },
             ownBuildFile = ownBuildFile(classpathFacts),
+            moduleProperties = moduleProperties(classpathFacts.moduleDirs.keys),
+            buildDirs = buildDirs.map(::File),
             narrowDependencies = narrowDependencies,
             effect = {
                 val written = outputs.orNull

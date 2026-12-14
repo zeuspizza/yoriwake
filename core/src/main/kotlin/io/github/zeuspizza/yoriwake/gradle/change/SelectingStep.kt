@@ -188,6 +188,7 @@ internal object SelectingStep {
             leftOut = { host.lifecycle("[yoriwake] ${host.name}: ${stampedFilesLine(it, mapDir)}") },
             normalization = inputs.normalization,
             normalizedOut = { host.lifecycle("[yoriwake] ${host.name}: ${normalizedFilesLine(it, mapDir)}") },
+            renamed = bump?.renamed.orEmpty(),
         ) { compared ->
             handedOver = host.handOver(compared)
         }.let { verdict ->
