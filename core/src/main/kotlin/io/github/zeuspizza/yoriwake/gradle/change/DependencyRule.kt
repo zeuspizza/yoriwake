@@ -50,6 +50,12 @@ internal object DependencyRule {
          * script configures the test task, its effect is in the same record.
          */
         val effectBuildFiles: Set<String>? = null,
+        /**
+         * On Gradle, whether a changed path is the `gradle.properties` of a module of this build other
+         * than the root: Gradle reads it as that module's properties, so its edit is judged by its
+         * effect as the module's script is. The text rule never reads it.
+         */
+        val moduleProperties: (String) -> Boolean = { false },
         /** Whether `narrowDependencies` is set: only then is a bump judged by its text, see [decide]. */
         val narrowDependencies: Boolean = true,
         /**
@@ -145,6 +151,12 @@ internal object DependencyRule {
              * as a build writes them: an accepted edit may have changed them, so their readers run.
              */
             val builtReads: List<String> = emptyList(),
+            /**
+             * Each built jar a version bump renamed, by its path now to its recorded path
+             * ([ClasspathFiles.renamedJars]): only an edit judged by its effect pairs them, and its
+             * entries are then compared by their path inside it.
+             */
+            val renamed: Map<String, String> = emptyMap(),
         ) : Verdict
     }
 
@@ -164,14 +176,16 @@ internal object DependencyRule {
 
     /**
      * Whether [path] is a build file an edit to which is judged by its effect: a module's own build
-     * script, the root's settings script, `gradle.properties` and version catalog, or a reactor POM.
+     * script or `gradle.properties`, the root's settings script, `gradle.properties` and version
+     * catalog, or a reactor POM.
      * The wrapper, `buildSrc`, an included build and `.mvn` keep forcing: their code runs in the
      * build itself, where no record of the test task sees it.
      */
     private fun judgedByEffect(path: String, context: Context): Boolean {
         val module = runCatching { context.ownBuildFile(path) }.getOrDefault(false) && context.effectBuildFiles?.contains(path) != false
         if (context.maven != null) return module
-        return path in ROOT_BUILD_FILES || ROOT_CATALOG.matches(path) || module
+        return path in ROOT_BUILD_FILES || ROOT_CATALOG.matches(path) || module ||
+            runCatching { context.moduleProperties(path) }.getOrDefault(false)
     }
 
     private val ROOT_BUILD_FILES = setOf("settings.gradle", "settings.gradle.kts", "gradle.properties")
@@ -217,7 +231,7 @@ internal object DependencyRule {
                 RefusalKind.CLASSPATH_UNRECORDED,
                 "$named leave the test task's inputs as recorded, but this task's resolved classpath could not be read",
             )
-        val compared = compare(inputs, candidates, recorded, current)
+        val compared = compare(inputs, candidates, recorded, current, pairRenamed = true)
         val accepted = compared as? Verdict.Accepted ?: return compared
         val reads = builtReads(inputs)
             ?: return Verdict.Forced(
@@ -704,6 +718,8 @@ internal object DependencyRule {
         candidates: List<String>,
         recorded: ClasspathRecord.Record,
         current: ClasspathRecord.Record,
+        /** Whether a built jar renamed by its version alone keeps its recorded identity ([Verdict.Accepted.renamed]). */
+        pairRenamed: Boolean = false,
     ): Verdict {
         val before = recorded.modules.associateBy { it.identity }
         val now = current.modules.associateBy { it.identity }
@@ -715,10 +731,16 @@ internal object DependencyRule {
                     "which the map never saw",
             )
         }
-        val sequence = { record: ClasspathRecord.Record, other: Set<String> -> record.entries.map { it.identity }.filter { it in other } }
-        val beforeIds = recorded.entries.mapTo(HashSet()) { it.identity }
-        val nowIds = current.entries.mapTo(HashSet()) { it.identity }
-        if (sequence(recorded, nowIds) != sequence(current, beforeIds)) {
+        val renamed = if (!pairRenamed) emptyMap() else ClasspathFiles.renamedJars(
+            recorded.entries.filter { it.kind == ClasspathRecord.PROJECT }.map { it.identity },
+            current.entries.filter { it.kind == ClasspathRecord.PROJECT }.map { it.identity },
+        )
+        // A renamed jar keeps its place in the order under its recorded identity, so one that moved forces.
+        val beforeSequence = recorded.entries.map { it.identity }
+        val nowSequence = current.entries.map { if (it.kind == ClasspathRecord.PROJECT) renamed[it.identity] ?: it.identity else it.identity }
+        val beforeIds = beforeSequence.toHashSet()
+        val nowIds = nowSequence.toHashSet()
+        if (beforeSequence.filter { it in nowIds } != nowSequence.filter { it in beforeIds }) {
             return Verdict.Forced(RefusalKind.CLASSPATH_REORDERED, "the bump in ${candidates.joinToString()} changed this task's classpath order")
         }
         val gone = before.keys - now.keys
@@ -764,7 +786,7 @@ internal object DependencyRule {
         val discount = { row: String ->
             row == ClasspathFiles.DEPENDENCY_ORDER || keys.any { key -> row == key || row.startsWith("$key!/") || row.startsWith("$key/") }
         }
-        return Verdict.Accepted(candidates, (moved.map { it.identity } + gone).sorted(), directories.toList(), discount)
+        return Verdict.Accepted(candidates, (moved.map { it.identity } + gone).sorted(), directories.toList(), discount, renamed = renamed)
     }
 
     /**

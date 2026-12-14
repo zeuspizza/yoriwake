@@ -511,6 +511,65 @@ internal object ClasspathFiles {
         return text.toString()
     }
 
+    /**
+     * Each built jar of [current] that is one of [recorded] renamed by its version alone, by its
+     * path now to its recorded path ([renamedByVersion]): both in one directory, the recorded one
+     * absent now and the current one absent then, with no other such candidate on either side. A
+     * project version bump renames a sibling project's jar this way, and its entries are then
+     * compared with the recorded jar's by their path inside it.
+     */
+    fun renamedJars(recorded: Collection<String>, current: Collection<String>): Map<String, String> {
+        val gone = (recorded.toSet() - current.toSet()).filter { it.endsWith(".jar") }
+        val new = (current.toSet() - recorded.toSet()).filter { it.endsWith(".jar") }
+        fun pairs(path: String, others: List<String>) = others.filter { other ->
+            other.substringBeforeLast('/', "") == path.substringBeforeLast('/', "") &&
+                renamedByVersion(path.substringAfterLast('/'), other.substringAfterLast('/'))
+        }
+        return new.mapNotNull { now ->
+            val then = pairs(now, gone).singleOrNull() ?: return@mapNotNull null
+            (now to then).takeIf { pairs(then, new).size == 1 }
+        }.toMap()
+    }
+
+    /**
+     * Whether file names [a] and [b] differ in one version segment only: past their common prefix cut
+     * back to a `-`, and before their common suffix cut forward to a `-` or `.`, each holds a
+     * version, whose `-` separated parts start with a digit, a later one with a digit or
+     * `SNAPSHOT`. `core-1.2.jar` and `core-1.3.jar` do; `core-api-1.0.jar` and `core-impl-1.0.jar`,
+     * or `core-1.2.jar` and `core-1.3-test-fixtures.jar`, do not.
+     */
+    fun renamedByVersion(a: String, b: String): Boolean {
+        if (a == b) return false
+        val prefix = a.commonPrefixWith(b).lastIndexOf('-') + 1
+        if (prefix == 0) return false
+        val restA = a.substring(prefix)
+        val restB = b.substring(prefix)
+        val common = restA.commonSuffixWith(restB)
+        val suffix = common.indexOfFirst { it == '-' || it == '.' }.let { if (it < 0) "" else common.substring(it) }
+        return listOf(restA.removeSuffix(suffix), restB.removeSuffix(suffix)).all { middle ->
+            val parts = middle.split('-')
+            middle.isNotEmpty() && '/' !in middle && parts.first().firstOrNull()?.isDigit() == true &&
+                parts.drop(1).all { it.firstOrNull()?.isDigit() == true || it == "SNAPSHOT" }
+        }
+    }
+
+    /**
+     * [digests] with every row of each jar [renamed] holds, by its path now, keyed under its
+     * recorded path instead: `<jar>`, `<jar>!/<entry>` and the manifest's suffixed rows, and the
+     * `<jar> Class-Path <token>` rows. A jar whose recorded path some row already uses keeps its
+     * rows as they are, so nothing is hidden behind the rename.
+     */
+    fun renamedRows(digests: Map<String, String>, renamed: Map<String, String>): Map<String, String> {
+        fun owner(row: String, jars: Collection<String>) = jars.firstOrNull { jar -> row == jar || row.startsWith("$jar!/") || row.startsWith("$jar ") }
+        val clashing = digests.keys.mapNotNullTo(hashSetOf()) { owner(it, renamed.values) }
+        val kept = renamed.filterValues { it !in clashing }
+        if (kept.isEmpty()) return digests
+        return digests.entries.associateTo(sortedMapOf()) { (row, digest) ->
+            val jar = owner(row, kept.keys)
+            (if (jar == null) row else kept.getValue(jar) + row.removePrefix(jar)) to digest
+        }
+    }
+
     /** What moved since the capture, each file with how; empty when nothing did. */
     data class Moved(val files: Map<String, String>) {
         val isEmpty: Boolean get() = files.isEmpty()
@@ -584,7 +643,7 @@ internal object ClasspathFiles {
      * records none, so its manifests still move). Only a non-class file beneath the root whose content
      * changed qualifies ([Moved.traceable]); what the class loader takes from a manifest still moves.
      * [classpath] names the classpath entries, whose directories are the roots a path is taken
-     * within.
+     * within; a jar [renamed] holds is taken by its recorded path, as its rows are.
      */
     fun normalized(
         moved: Moved,
@@ -593,12 +652,13 @@ internal object ClasspathFiles {
         normalization: Normalization?,
         classpath: Collection<File>,
         rootDir: File,
+        renamed: Map<String, String> = emptyMap(),
     ): Set<String> {
         if (normalization == null) return emptySet()
         val entries = classpath.map(File::getAbsoluteFile)
         val dirs = entries.filter(File::isDirectory).map { pathOf(rootDir, it) + "/" }
         // Only a jar on the classpath itself: Gradle never fingerprints one a manifest names.
-        val jars = entries.filter(File::isFile).mapTo(hashSetOf()) { pathOf(rootDir, it) }
+        val jars = entries.filter(File::isFile).mapTo(hashSetOf()) { pathOf(rootDir, it).let { path -> renamed[path] ?: path } }
         return moved.files.filter { (path, how) ->
             Moved(mapOf(path to how)).traceable(rootDir) != null && (
                 ignoredWhole(path, dirs, jars, normalization) ||

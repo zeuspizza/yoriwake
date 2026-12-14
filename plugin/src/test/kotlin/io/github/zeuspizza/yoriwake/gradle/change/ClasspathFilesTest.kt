@@ -1636,4 +1636,142 @@ class ClasspathFilesTest {
         assertEquals(emptySet(), ClasspathFiles.normalized(sinceOlder, older, stamped, ignoring, listOf(jar), root))
         assertEquals(emptySet(), ClasspathFiles.compare(stamped, older).files.keys - key)
     }
+
+    @Test
+    fun `two jar names pair when they differ in one version segment only`() {
+        val pairing = listOf(
+            "core-1.2.jar" to "core-1.3.jar",
+            "core-1.0-SNAPSHOT.jar" to "core-1.0.jar",
+            "core-1.9-tests.jar" to "core-1.10-tests.jar",
+            "core-1.2.jar" to "core-11.2.jar",
+            "my-lib-2.0.0-SNAPSHOT.jar" to "my-lib-2.1.0-SNAPSHOT.jar",
+        )
+        val apart = listOf(
+            "core-api-1.0.jar" to "core-impl-1.0.jar",
+            "core-1.0.jar" to "core-extra-1.1.jar",
+            "core-1.2.jar" to "core-1.3-test-fixtures.jar",
+            "core.jar" to "core-1.0.jar",
+            "core-1.2.jar" to "core-1.2.jar",
+            "core-1.2.jar" to "other-1.3.jar",
+        )
+        pairing.forEach { (a, b) -> assertTrue(ClasspathFiles.renamedByVersion(a, b), "$a, $b") }
+        apart.forEach { (a, b) -> assertTrue(!ClasspathFiles.renamedByVersion(a, b), "$a, $b") }
+    }
+
+    @Test
+    fun `a built jar renamed by its version pairs only one to one, in its own directory`() {
+        val old = "beta/build/libs/beta-1.2.jar"
+        val new = "beta/build/libs/beta-1.3.jar"
+        val classes = "app/build/classes/java/main"
+
+        assertEquals(mapOf(new to old), ClasspathFiles.renamedJars(listOf(classes, old), listOf(classes, new)))
+        // A main jar and its test fixtures renamed together pair main to main, fixtures to fixtures.
+        val fixtures = "beta/build/libs/beta-1.2-test-fixtures.jar"
+        val newFixtures = "beta/build/libs/beta-1.3-test-fixtures.jar"
+        assertEquals(
+            mapOf(new to old, newFixtures to fixtures),
+            ClasspathFiles.renamedJars(listOf(old, fixtures), listOf(newFixtures, new)),
+        )
+        // Not a version rename, two candidates, or another directory: nothing pairs.
+        assertEquals(emptyMap(), ClasspathFiles.renamedJars(listOf(old), listOf("beta/build/libs/beta-extra-1.3.jar")))
+        assertEquals(emptyMap(), ClasspathFiles.renamedJars(listOf(old, "beta/build/libs/beta-1.1.jar"), listOf(new)))
+        assertEquals(emptyMap(), ClasspathFiles.renamedJars(listOf(old), listOf(new, "beta/build/libs/beta-1.4.jar")))
+        assertEquals(emptyMap(), ClasspathFiles.renamedJars(listOf(old), listOf("gamma/build/libs/beta-1.3.jar")))
+        // A jar present at both ends is not renamed.
+        assertEquals(emptyMap(), ClasspathFiles.renamedJars(listOf(old), listOf(old, new)))
+    }
+
+    /** A classpath view of [classpath] under [root], `beta`'s build directory among its build directories. */
+    private fun view(root: File, classpath: List<File>) = object : io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView {
+        override val rootDir = root
+        override val moduleDirs = mapOf("" to ":", "beta" to ":beta")
+        override val buildDirs = mapOf(":" to File(root, "build").absolutePath, ":beta" to File(root, "beta/build").absolutePath)
+        override val dependencyHomes = emptyMap<String, File>()
+        override val ownPath = ":"
+        override fun classpathFiles() = classpath.toSet()
+        override fun testOutputFiles() = emptySet<File>()
+        override fun compileTimeFiles() = emptySet<File>()
+        override fun declaredModules(): Set<String>? = null
+        override fun jacocoVersion(): String? = null
+        override fun jacocoSetting() = ""
+        override fun testJvm(): Int? = null
+        override fun agentCeiling(): String? = null
+    }
+
+    private val oldJar = "beta/build/libs/beta-1.2.jar"
+    private val newJar = "beta/build/libs/beta-1.3.jar"
+    private val renamed = mapOf(newJar to oldJar)
+
+    /** What an edit accepted by its effect discounts: the classpath order, which names the jar as it is now. */
+    private val order = { row: String -> row == ClasspathFiles.DEPENDENCY_ORDER }
+
+    /** `beta`'s jar at [path] with [entries] beside its class, the manifest giving [attributes]. */
+    private fun betaJar(root: File, path: String, vararg entries: Pair<String, String>, attributes: String = "") =
+        jar(
+            File(root, path), 0L,
+            "META-INF/MANIFEST.MF" to "Manifest-Version: 1.0\n$attributes",
+            "dev/beta/Gamma.class" to "bytes", *entries,
+        )
+
+    /** A map recording `beta-1.2.jar` with [entries]; the jar is then gone. */
+    private fun recordedBeta(root: File, map: File, vararg entries: Pair<String, String>, attributes: String = "") {
+        val old = betaJar(root, oldJar, *entries, attributes = attributes)
+        val table = found(ClasspathFiles.table(listOf(old), view(root, listOf(old)).buildDirs.values, root, emptyMap()))
+        io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder.writeClasspathFilesTo(
+            File(map, io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder.RESOURCE_DIGESTS_FILE), table,
+        )
+        old.delete()
+    }
+
+    @Test
+    fun `a renamed jar's entries are compared under its recorded name, and only what moved in it moves`(@TempDir root: File, @TempDir map: File) {
+        recordedBeta(root, map, "version.properties" to "v=1\n", "data.txt" to "same")
+
+        val unchanged = betaJar(root, newJar, "version.properties" to "v=1\n", "data.txt" to "same")
+        assertEquals(ClasspathFilesVerdict.Unchanged, classpathFilesRule(map, view(root, listOf(unchanged)), discount = order, renamed = renamed))
+        // Without the pair, every entry of the jar is gone and appeared, as before; what is walked keeps the name it has now.
+        var walked = emptyMap<String, String>()
+        val unpaired = assertIs<ClasspathFilesVerdict.Moved>(classpathFilesRule(map, view(root, listOf(unchanged)), discount = order) { walked = it })
+        assertEquals("gone", unpaired.moved.files["$oldJar!/data.txt"])
+        assertEquals("appeared", unpaired.moved.files["$newJar!/data.txt"])
+        assertTrue("$newJar!/data.txt" in walked, walked.keys.toString())
+
+        val changed = betaJar(root, newJar, "version.properties" to "v=2\n", "data.txt" to "same")
+        val moved = assertIs<ClasspathFilesVerdict.Moved>(classpathFilesRule(map, view(root, listOf(changed)), discount = order, renamed = renamed) { walked = it })
+        assertEquals(mapOf("$oldJar!/version.properties" to "changed"), moved.moved.files)
+        assertTrue("$newJar!/version.properties" in walked, walked.keys.toString())
+
+        val gained = betaJar(root, newJar, "version.properties" to "v=1\n", "data.txt" to "same", "extra.txt" to "new")
+        val appeared = assertIs<ClasspathFilesVerdict.Moved>(classpathFilesRule(map, view(root, listOf(gained)), discount = order, renamed = renamed))
+        assertEquals(mapOf("$oldJar!/extra.txt" to "appeared"), appeared.moved.files)
+        assertEquals(null, appeared.moved.traceable(root))
+    }
+
+    @Test
+    fun `a renamed jar keeps its own rows when its recorded name is walked too`(@TempDir root: File) {
+        val digests = mapOf("$oldJar!/a.txt" to "1", "$newJar!/a.txt" to "2", "$newJar Class-Path x.jar" to "3")
+        assertEquals(digests, ClasspathFiles.renamedRows(digests, renamed))
+        assertEquals(
+            mapOf("$oldJar!/a.txt" to "2", "$oldJar Class-Path x.jar" to "3", "other.txt" to "4"),
+            ClasspathFiles.renamedRows(mapOf("$newJar!/a.txt" to "2", "$newJar Class-Path x.jar" to "3", "other.txt" to "4"), renamed),
+        )
+    }
+
+    @Test
+    fun `what the normalization or stampedFiles leaves out of a renamed jar stays left out, named under its recorded name`(@TempDir root: File, @TempDir map: File) {
+        recordedBeta(root, map, "receipt.properties" to "time=1\n", "stamp.txt" to "1", attributes = "Bnd-LastModified: 1\n")
+        val current = betaJar(root, newJar, "receipt.properties" to "time=2\n", "stamp.txt" to "2", attributes = "Bnd-LastModified: 2\n")
+        val ignoring = normalization(paths = setOf("receipt.properties"), attributes = setOf("bnd-lastmodified"))
+        var normalized = emptyMap<String, Pair<String, String>>()
+        var stamped = emptyMap<String, Pair<String, String>>()
+
+        val verdict = classpathFilesRule(
+            map, view(root, listOf(current)), discount = order, stamped = listOf("**/stamp.txt"), leftOut = { stamped = it },
+            normalization = ignoring, normalizedOut = { normalized = it }, renamed = renamed,
+        )
+
+        assertEquals(ClasspathFilesVerdict.Unchanged, verdict)
+        assertEquals(setOf("$oldJar!/receipt.properties", "$oldJar!/META-INF/MANIFEST.MF"), normalized.keys)
+        assertEquals(setOf("$oldJar!/stamp.txt"), stamped.keys)
+    }
 }

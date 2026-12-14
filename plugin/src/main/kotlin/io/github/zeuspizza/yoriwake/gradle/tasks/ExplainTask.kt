@@ -36,6 +36,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.change.DependencyRule
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathConfigurations
 import io.github.zeuspizza.yoriwake.gradle.facts.moduleIdentities
+import io.github.zeuspizza.yoriwake.gradle.facts.moduleProperties
 import io.github.zeuspizza.yoriwake.gradle.facts.ownBuildFile
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
@@ -581,6 +582,7 @@ internal abstract class ExplainTask : DefaultTask() {
                     jvmArguments = { held.jvmArguments.get() },
                     configurations = { held.configurations.get() },
                     ownBuildFile = ownBuildFile(facts),
+                    moduleProperties = moduleProperties(facts.moduleDirs.keys),
                     narrowDependencies = narrowDependencies,
                     effect = {
                         val read = held.testInputs?.orNull

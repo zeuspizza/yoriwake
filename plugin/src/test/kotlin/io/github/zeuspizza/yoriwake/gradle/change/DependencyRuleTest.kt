@@ -10,6 +10,7 @@ import java.util.zip.ZipOutputStream
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 class DependencyRuleTest {
 
@@ -101,6 +102,7 @@ class DependencyRuleTest {
         unmappable: () -> Set<String>? = { null },
         maven: DependencyRule.Maven? = null,
         effectBuildFiles: Set<String>? = null,
+        moduleProperties: (String) -> Boolean = { false },
     ) = DependencyRule.decide(
         DependencyRule.Inputs(
             root, paths, "HEAD", mapDir,
@@ -111,6 +113,7 @@ class DependencyRuleTest {
                 jvmArguments = { jvmArguments ?: error("unreadable") },
                 configurations = { configurations },
                 ownBuildFile = ownBuildFile,
+                moduleProperties = moduleProperties,
                 maven = maven,
                 effectBuildFiles = effectBuildFiles,
                 narrowDependencies = narrowDependencies,
@@ -888,5 +891,79 @@ class DependencyRuleTest {
             DependencyRule.effectOf(null, io.github.zeuspizza.yoriwake.gradle.capture.TestInputs.Verdict.Changed("jvm-args")),
         )
         assertEquals(DependencyRule.Effect.Same, DependencyRule.effectOf(null, io.github.zeuspizza.yoriwake.gradle.capture.TestInputs.Verdict.Matches))
+    }
+
+    @Test
+    fun `a sibling's jar a version bump renamed keeps its identity under an edit judged by effect, unless it moved in the order`() {
+        val libOld = jar("lib/build/libs/lib-1.2.jar", "lib/Lib.class")
+        recordInMap(record(own, libOld, math))
+        readsInMap()
+        inputsInMap()
+        write("gradle.properties", "version=1.3\n")
+        libOld.delete()
+        val libNew = jar("lib/build/libs/lib-1.3.jar", "lib/Lib.class")
+        val paths = listOf("gradle.properties")
+
+        val accepted = assertIs<Verdict.Accepted>(decide(paths, record(own, libNew, math), narrowDependencies = false, effect = same))
+        assertEquals(mapOf("lib/build/libs/lib-1.3.jar" to "lib/build/libs/lib-1.2.jar"), accepted.renamed)
+
+        val reordered = assertIs<Verdict.Forced>(decide(paths, record(own, math, libNew), narrowDependencies = false, effect = same))
+        assertEquals(RefusalKind.CLASSPATH_REORDERED, reordered.kind)
+    }
+
+    @Test
+    fun `a jar the text rule's bump leaves renamed is not paired`() {
+        val libOld = jar("lib/build/libs/lib-1.2.jar", "lib/Lib.class")
+        recordInMap(record(own, jsonOld, math, libOld))
+        bumpJson()
+        libOld.delete()
+        val libNew = jar("lib/build/libs/lib-1.3.jar", "lib/Lib.class")
+
+        val accepted = assertIs<Verdict.Accepted>(decide(listOf("gradle/libs.versions.toml"), record(own, jsonNew, math, libNew)))
+        assertEquals(false, accepted.byEffect)
+        assertEquals(emptyMap(), accepted.renamed)
+    }
+
+    private val moduleProperties = io.github.zeuspizza.yoriwake.gradle.facts.moduleProperties(setOf("", "app", "lib"))
+
+    @Test
+    fun `a module's own gradle properties is judged by effect as its script is`() {
+        recordInMap(record(own, jsonOld, math))
+        readsInMap()
+        inputsInMap()
+        write("lib/gradle.properties", "POM_NAME=two\n")
+        val paths = listOf("lib/gradle.properties")
+
+        val accepted = assertIs<Verdict.Accepted>(
+            decide(paths, record(own, jsonOld, math), narrowDependencies = false, effect = same, moduleProperties = moduleProperties),
+        )
+        assertEquals(paths, accepted.paths)
+        assertEquals(true, accepted.byEffect)
+
+        val differs = assertIs<Verdict.Forced>(
+            decide(
+                paths, record(own, jsonOld, math), narrowDependencies = false, moduleProperties = moduleProperties,
+                effect = { DependencyRule.Effect.Differs(RefusalKind.BUILD_EDIT_INPUTS_CHANGED, "system-property:flag") },
+            ),
+        )
+        assertEquals(RefusalKind.BUILD_EDIT_INPUTS_CHANGED, differs.kind)
+    }
+
+    @Test
+    fun `a gradle properties outside this build's modules, on Maven, or under the text rule is not judged by effect`() {
+        val elsewhere = listOf("buildSrc/gradle.properties", "logic/gradle.properties", "app/sub/gradle.properties")
+        assertEquals(
+            Verdict.NotApplicable,
+            decide(elsewhere, record(own), narrowDependencies = false, effect = same, moduleProperties = moduleProperties),
+        )
+        val maven = DependencyRule.Maven(poms = { listOf("pom.xml") }, outsideParent = { false })
+        assertEquals(
+            Verdict.NotApplicable,
+            decide(listOf("lib/gradle.properties"), record(own), narrowDependencies = false, effect = same, maven = maven, moduleProperties = { true }),
+        )
+        // With the flag and no effect to judge by, the text rule leaves it a path coverage cannot see.
+        write("lib/gradle.properties", "libVersion=1.1\n")
+        val text = decide(listOf("lib/gradle.properties"), record(own), moduleProperties = moduleProperties)
+        assertTrue(text !is Verdict.Accepted, text.toString())
     }
 }

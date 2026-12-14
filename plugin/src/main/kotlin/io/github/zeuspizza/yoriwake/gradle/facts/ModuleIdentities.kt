@@ -93,3 +93,12 @@ internal fun ownBuildFile(facts: ClasspathFacts): (String) -> Boolean {
     val read = facts.buildFiles.values.toSet()
     return { path -> named(path) && path in read }
 }
+
+/**
+ * Whether a changed path is the `gradle.properties` of a module whose directory is one of
+ * [moduleDirs], other than the root: Gradle reads it as that module's properties. The root's is a
+ * root build file already; one in `buildSrc` or an included build belongs to no module of this build.
+ */
+internal fun moduleProperties(moduleDirs: Set<String>): (String) -> Boolean = { path ->
+    path.substringAfterLast('/') == "gradle.properties" && path.substringBeforeLast('/', "").let { it.isNotEmpty() && it in moduleDirs }
+}

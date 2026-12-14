@@ -407,7 +407,7 @@ internal sealed interface ClasspathFilesVerdict {
 /**
  * The comparison every selecting call site runs after the test task's inputs are built, so it
  * reads what the test JVM will read. Top-level: a task action may not reach Project. [walked]
- * receives the files it compared, when it walked them.
+ * receives the files it walked, under the paths they have now, when it walked them.
  */
 internal fun classpathFilesRule(
     mapDir: File,
@@ -424,6 +424,8 @@ internal fun classpathFilesRule(
     normalization: ClasspathFiles.Normalization? = null,
     /** Each file [normalization] left out, with its digest at capture and now. */
     normalizedOut: (Map<String, Pair<String, String>>) -> Unit = {},
+    /** Each built jar an edit judged by its effect renamed, by its path now to its recorded one: compared under the recorded one. */
+    renamed: Map<String, String> = emptyMap(),
     walked: (Map<String, String>) -> Unit = {},
 ): ClasspathFilesVerdict {
     val recorded = CoverageDecoder.readClasspathFiles(mapDir)
@@ -442,14 +444,16 @@ internal fun classpathFilesRule(
     return when (walk) {
         is ClasspathFiles.Walk.Refused ->
             ClasspathFilesVerdict.Unrecorded("this task's classpath files could not be digested (${walk.reason})")
-        is ClasspathFiles.Walk.Found -> ClasspathFiles.compare(recorded, walk.digests.also(walked)).let { all ->
+        is ClasspathFiles.Walk.Found -> ClasspathFiles.renamedRows(walk.digests.also(walked), renamed).let { current ->
+            current to ClasspathFiles.compare(recorded, current)
+        }.let { (current, all) ->
             val counted = all.files.filterKeys { !discount(it) }
             val declared = ClasspathFiles.stamped(ClasspathFiles.Moved(counted), stamped, facts.rootDir)
-            if (declared.isNotEmpty()) leftOut(declared.associateWith { recorded.getValue(it) to walk.digests.getValue(it) })
+            if (declared.isNotEmpty()) leftOut(declared.associateWith { recorded.getValue(it) to current.getValue(it) })
             val normalized = ClasspathFiles.normalized(
-                ClasspathFiles.Moved(counted - declared), recorded, walk.digests, normalization, facts.classpathFiles(), facts.rootDir,
+                ClasspathFiles.Moved(counted - declared), recorded, current, normalization, facts.classpathFiles(), facts.rootDir, renamed,
             )
-            if (normalized.isNotEmpty()) normalizedOut(normalized.associateWith { recorded.getValue(it) to walk.digests.getValue(it) })
+            if (normalized.isNotEmpty()) normalizedOut(normalized.associateWith { recorded.getValue(it) to current.getValue(it) })
             val moved = ClasspathFiles.Moved(counted - declared - normalized)
             val handed = moved.traceable(facts.rootDir)
             val dependencies = moved.files.filterKeys { it.startsWith(ClasspathFiles.DEPENDENCY_PREFIX) }

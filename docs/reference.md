@@ -395,6 +395,9 @@ package reports. A change to one of those runs everything. Any other attribute, 
 `Build-Time` or a bundle header, reaches a test only through a read of the manifest by code other
 than that loader, and runs only the tests from such a read on.
 
+A jar renamed by a project version bump in a build file is compared by its entries under its
+recorded name ([Build file edits](#build-file-edits)).
+
 Three ways of depending on such a file are not seen, and each ran everything before 0.3.0: a test
 that only checks a changed file's size, a process the test hands the file's path to over a
 socket, such as a container or a server, that reads it there, and a read through a mount or drive
@@ -2190,9 +2193,10 @@ are in this record as well as the [environment fingerprint](#the-environment-fin
 out, as yoriwake's own: its properties and agent, JaCoCo's agent options, a selecting run's
 relaxed empty-run checks, and `forkEvery` and `maxParallelForks`, which an isolated capture sets.
 
-A selecting run whose changed paths include a module's build script (the tested module's, the
-root's or another module's, when it is still a change after the rules above), the root's settings
-script, `gradle.properties` or version catalog under `gradle/`, or, on Maven, the tested module's
+A selecting run whose changed paths include a module's build script or its own `gradle.properties`
+(the tested module's, the root's or another module's, when it is still a change after the rules
+above), the root's settings script, `gradle.properties` or version catalog under `gradle/`, or, on
+Maven, the tested module's
 POM or one of its parent POMs, compares that record with its own, flag or not. On Maven another
 module's POM is not judged this way: the record holds the tested module's own plugin executions
 only, not what another module's write, so it stays a path coverage cannot see
@@ -2204,6 +2208,17 @@ libraries run the tests that reached them, and changed classes run the tests tha
 Each test that ran at or after its JVM first read an accepted file, or a file the build wrote beneath
 the root (one git does not track and no classpath entry holds) whose content changed since the
 capture, runs too. The console names the accepted files.
+
+An accepted edit that changes the project's version renames your own jars on the test classpath
+(`core-1.2.jar` to `core-1.3.jar`). A jar whose name changed only in its version, in the same
+directory, with no other jar there renamed alike, keeps its place: each of its entries is compared
+with the recorded jar's entry of the same path inside it, as [generated
+files](#generated-files-on-the-test-classpath) are, so only the tests that read an entry whose
+content changed run. An entry new to it or gone from it, a manifest attribute the class loader keeps
+(an `Implementation-Version` stamped from the version), or a jar that moved in the classpath order
+still runs everything. A test that reads its own jar's file name, such as a version parsed from a
+code source location, is not seen: the name is in no record. A version computed from git renames
+the jar with no build file changed, and still runs everything.
 
 Otherwise every test runs, naming why:
 
