@@ -43,10 +43,20 @@ public final class ClassVerdicts {
      */
     public static ClassVerdicts of(UnaryOperator<String> inputs, Selector.Decision decision,
             Predicate<String> pinned, List<String> ids, String keepReason) {
+        return of(inputs, decision, pinned, id -> false, ids, keepReason);
+    }
+
+    /**
+     * As {@link #of(UnaryOperator, Selector.Decision, Predicate, List, String)}, with {@code
+     * declared} saying whether a test declares a dependency on a changed path, which selects it
+     * after a pin and before the map.
+     */
+    public static ClassVerdicts of(UnaryOperator<String> inputs, Selector.Decision decision,
+            Predicate<String> pinned, Predicate<String> declared, List<String> ids, String keepReason) {
         Map<String, Verdict> verdicts = new LinkedHashMap<>();
         boolean allSkipped = !ids.isEmpty();
         for (String id : ids) {
-            Verdict verdict = verdictFor(inputs, decision, pinned, id, keepReason);
+            Verdict verdict = verdictFor(inputs, decision, pinned, declared, id, keepReason);
             verdicts.put(id, verdict);
             allSkipped &= verdict == Verdict.SKIPPED || verdict == Verdict.LOOSENED;
         }
@@ -62,15 +72,21 @@ public final class ClassVerdicts {
         return new ClassVerdicts(false, verdicts);
     }
 
-    /** In the Platform filter's order: the whole run's state, then pins, then the selector. */
+    /**
+     * In the Platform filter's order: the whole run's state, then pins, then declared dependencies,
+     * then the selector.
+     */
     private static Verdict verdictFor(UnaryOperator<String> inputs, Selector.Decision decision,
-            Predicate<String> pinned, String id, String keepReason) {
+            Predicate<String> pinned, Predicate<String> declared, String id, String keepReason) {
         Verdict verdict = FilterRule.verdictFor(inputs, decision, id, true);
         if (verdict == Verdict.DAEMON_REFUSED || verdict == Verdict.SELECTION_NOT_REQUESTED) {
             return verdict;
         }
         if (pinned.test(id)) {
             return Verdict.ALWAYS_RUN;
+        }
+        if (declared.test(id)) {
+            return Verdict.DECLARES_CHANGED_PATH;
         }
         if (verdict == Verdict.FULL_RUN) {
             return verdict;

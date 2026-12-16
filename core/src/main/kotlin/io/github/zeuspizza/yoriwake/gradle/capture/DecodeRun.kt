@@ -190,7 +190,13 @@ internal class DecodeRun(
                     ?: OptimisticWarning.line(taskPath, OptimisticWarning.loosened(mapDir), fullRunPolicy)
             )
         }
-        if (selecting && marker.isFile) reportUnmatchedTags()
+        if (selecting && marker.isFile) {
+            reportUnmatchedTags()
+            runCatching {
+                UnmatchedDeclarations.scopedPatterns(mapDir)
+                    .forEach { (glob, pattern) -> logger.warn(UnmatchedDeclarations.scopedPatternLine(taskPath, glob, pattern)) }
+            }
+        }
         // Before every return below, so each of them leaves a report of this run.
         if (observing) {
             observe(taskPath, pending, when {

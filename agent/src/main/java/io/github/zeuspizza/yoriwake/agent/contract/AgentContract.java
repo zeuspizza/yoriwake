@@ -78,6 +78,14 @@ public final class AgentContract {
      */
     public static final String CHANGED_PATHS_PROPERTY = "yoriwake.change.paths";
 
+    /**
+     * The build's {@code dependsOn} entries scoped to tests, comma-separated, each its test patterns
+     * ({@code ;}-separated), {@code =} and its glob over root-relative paths, with {@code %} and
+     * {@code ,} escaped as in {@link #CHANGED_PATHS_PROPERTY}. A changed path an entry's glob
+     * matches selects the tests its patterns name; it can only add.
+     */
+    public static final String DEPENDS_ON_TESTS_PROPERTY = "yoriwake.dependsOn.tests";
+
     /** The test task's project directory relative to the root project, {@code ""} for the root. */
     public static final String PROJECT_DIR_PROPERTY = "yoriwake.project.dir";
 
@@ -884,6 +892,14 @@ public final class AgentContract {
      * the build can report a tag that matches no file.
      */
     public static final String DEPENDS_ON_TAG_NOTE = "depends-on-tag";
+
+    /**
+     * {@code glob \t pattern \t 1|0}: a {@code dependsOn} entry scoped to tests, its glob over
+     * root-relative paths, one of its patterns, and whether that pattern named a test this JVM
+     * discovered. One per pattern, from a JVM that judged tests against them; the build reports a
+     * pattern no JVM of the task matched.
+     */
+    public static final String DEPENDS_ON_TESTS_NOTE = "depends-on-tests";
 
     /** A JUnit 4 class whose runner is not on the allow-list. */
     public static final String CLASS_RUNS_WHOLE_JUNIT4_RUNNER = "junit4-runner";

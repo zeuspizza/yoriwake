@@ -36,7 +36,8 @@ refuses the run as `change-set-unreadable`.
 | `NARROW_PLAIN_JUNIT4` | `junit4` | plugin → agent | `yoriwake.plainRunners.narrow`'s value for plain JUnit 4 |
 | `CHANGED_CLASSES_PROPERTY` | `yoriwake.change.classes` | plugin → agent | Changed classes |
 | `UNMAPPABLE_PATHS_PROPERTY` | `yoriwake.change.unmappable` | plugin → agent | Changed paths no class was derived from; any one forces |
-| `CHANGED_PATHS_PROPERTY` | `yoriwake.change.paths` | plugin → agent | Every changed path, before any is dropped, comma-separated with `%` and `,` written `%25` and `%2C`; matched only against tests' `yoriwake-depends-on:` tags |
+| `CHANGED_PATHS_PROPERTY` | `yoriwake.change.paths` | plugin → agent | Every changed path, before any is dropped, comma-separated with `%` and `,` written `%25` and `%2C`; matched only against tests' `yoriwake-depends-on:` tags and scoped `dependsOn` entries |
+| `DEPENDS_ON_TESTS_PROPERTY` | `yoriwake.dependsOn.tests` | plugin → agent | The `dependsOn` entries scoped to tests, comma-separated, each its patterns (`;`-separated), `=` and its root-relative glob, `%` and `,` escaped as in `yoriwake.change.paths`; a changed path a glob matches selects the tests its patterns name |
 | `PROJECT_DIR_PROPERTY` | `yoriwake.project.dir` | plugin → agent | The test task's project directory relative to the root project, against which a tag's glob resolves |
 | `ACCOUNTED_PROPERTY` | `yoriwake.change.accountedFor` | plugin → agent | `true` when every changed path was accounted for, so an empty change set means "nothing changed" |
 | `ABSENCE_PROVABLE_PROPERTY` | `yoriwake.change.absenceProvable` | plugin → agent | Changed classes whose absence from the map proves them untested |
@@ -292,6 +293,7 @@ Lines in `decisions.tsv` that start with `#!`. Values are escaped: `\\`, `\t`, `
 | `PLAIN_FILTER_UNSUPPORTED` | `unsupported` | Plain filter: a judgement threw, so at least the class it was judging ran; the other classes were still judged. A hook that could not load the judgement at all runs every class, and the note stays `hooked` |
 | `CLASS_RUNS_WHOLE_NOTE` | `class-runs-whole` | `<token>=<count>`, comma-separated: how many classes ran whole because of a runner or shape selection does not judge, by the tokens below |
 | `DEPENDS_ON_TAG_NOTE` | `depends-on-tag` | `glob \t class [\t resolved]`: a `yoriwake-depends-on:` tag's glob as written, one test class carrying it, and the glob over root-relative paths when the run was handed its project's directory. One per distinct glob and class, on every run that discovers tests; the build reports a tag that matches no file |
+| `DEPENDS_ON_TESTS_NOTE` | `depends-on-tests` | `glob \t pattern \t 1\|0`: a scoped `dependsOn` entry's root-relative glob, one of its patterns, and whether it named a test this JVM discovered. One per pattern, from a JVM that judged tests against them; the build reports a pattern no JVM of the task matched |
 | `CLASS_RUNS_WHOLE_JUNIT4_RUNNER` | `junit4-runner` | Ran whole: a JUnit 4 class whose runner is not on the allow-list |
 | `CLASS_RUNS_WHOLE_JUNIT4_SHAPE` | `junit4-shape` | Ran whole: a JUnit 4 class whose tests' descriptions name another class, no method, or none at all |
 | `CLASS_RUNS_WHOLE_JUNIT4_NOT_FILTERABLE` | `junit4-not-filterable` | Ran whole: a JUnit 4 class whose runner cannot be filtered |

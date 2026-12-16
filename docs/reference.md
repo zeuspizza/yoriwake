@@ -185,7 +185,8 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   other than `main` whose output is neither built nor on that classpath, such as the module's test
   classes, which no class, resource or path the task hands its tests names. The console counts the first two and names each
   of the third, each build script or other file of the fourth, and each source of the fifth;
-- a changed path a `dependsOn` entry matches, for that entry's task (`declared-path-changed`); see
+- a changed path a plain `dependsOn` entry matches, for that entry's task (`declared-path-changed`;
+  one scoped to tests, `task=glob{pattern,...}`, runs only the tests it names); see
   [Properties and tasks](commands.md#properties-and-tasks);
 - a changed class the map has never recorded (`no-coverage-for-changed`), because uncovered and
   unrecordable look the same. A test class this task runs is one exception: discovery runs it
@@ -1099,7 +1100,8 @@ Three things differ:
     (a glob over the server's sources; a leading `/` for another module's) selects them when such a
     path changes, on Gradle and Maven. `dependsOn("integrationTest", "src/main/**")` (on Maven,
     `<entry>integration-test=src/main/**</entry>`) runs the whole task or execution in full on such
-    a change, so it suits one that holds only such tests.
+    a change, so it suits one that holds only such tests. On Gradle,
+    `dependsOn("integrationTest", "src/main/**", "*ContainerIT")` runs only the tests it names.
     `alwaysRun` runs them every time, and `alwaysRun.add("@org.testcontainers.junit.jupiter.Testcontainers")`
     every test class carrying that annotation ([Pinning by annotation](#what-is-not-supported)).
   - A container image the test builds itself from the project's jar (Testcontainers'

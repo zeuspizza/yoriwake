@@ -182,7 +182,7 @@ The extension, `yoriwake { }` in the build script of each project that applies t
 | `stampedConstants` | `List<String>` | empty | `<class>#<field>` compile-time constants stamped on every build that no test depends on: a class whose only change is their values is no change. See [Constants stamped on every build](reference.md#constants-stamped-on-every-build). |
 | `environmentInclude` | `List<String>` | empty | Environment variables compared besides `TZ`, `LANG` and `LC_ALL`. See [The environment fingerprint](reference.md#the-environment-fingerprint). |
 | `systemPropertyIgnore` | `List<String>` | empty | System properties left out of that comparison. |
-| `dependsOn` | `List<String>` | empty | `task=glob` entries: paths a `Test` task's tests depend on where coverage cannot see; a changed one runs that task in full. |
+| `dependsOn` | `List<String>` | empty | `task=glob` entries: paths a `Test` task's tests depend on where coverage cannot see; a changed one runs that task in full, or with `task=glob{pattern,...}` only the tests the patterns name. |
 | `largeChangeThreshold` | `Int` | `5000` | Above this many changed paths, run every test without analysing the change. |
 | `narrowPlainRunners` | `Boolean` | `false` | Let a selecting run of a plain JUnit 4 task (`useJUnit()`) leave out whole test classes. |
 | `recordSequentially` | `Boolean` | `false` | Record in-JVM parallel suites one test at a time, so they can be selected on. |
@@ -204,6 +204,7 @@ yoriwake {
     environmentInclude.add("DB_MODE")      // a variable compared besides TZ, LANG and LC_ALL
     systemPropertyIgnore.add("build.number") // a property left out of that comparison
     dependsOn("integrationTest", "/docker/**") // a changed compose file runs integrationTest in full
+    dependsOn("test", "src/main/resources/db/migration/**", "*MigrationTest") // a changed migration runs those tests
     largeChangeThreshold = 20000           // more changed paths than this run everything
 }
 ```
@@ -238,8 +239,16 @@ project: `*` and `?` within a directory, `**` as a whole segment for any number 
 changed path an entry matches runs that task in full, whatever else the change holds; a single test
 or class declares the same with `@Tag("yoriwake-depends-on:<glob>")`, which selects it when such a
 path changes; such a test is left out of the console's `of N tests discovered` count, and
-`decisions.tsv` gives it the reason `DECLARES_CHANGED_PATH`. A declaration can only cause more
-tests to run. An entry that matches every path, or names no `Test` task of its project, fails the
+`decisions.tsv` gives it the reason `DECLARES_CHANGED_PATH`. An entry can name those tests from the
+build instead, without a tag in each: `dependsOn("test", "src/main/resources/db/migration/**",
+"*MigrationTest")` adds `test=src/main/resources/db/migration/**{*MigrationTest}`, and a changed path
+its glob matches runs the tests whose names a pattern matches (a class, `Class.method`, or a glob
+over names, as `alwaysRun` takes them; not an annotation), with the same reason, while the rest of
+the task is selected as usual. That reaches generated, third-party and plain JUnit 4 tests, which
+carry no tag. A pattern that names no test of the task is named after a selecting run, once
+however many test JVMs ran it; an empty pattern or one naming every test fails the build. Gradle
+only for now: Maven's `<dependsOn>` takes the plain form. A declaration can only cause more tests to
+run. An entry that matches every path, or names no `Test` task of its project, fails the
 build. One or a tag whose glob matches no file the repository tracks or holds untracked (and not
 ignored) protects nothing, so a selecting run and `yoriwakeExplain<Task>` (`yoriwake:explain` on
 Maven) warn about it, naming the

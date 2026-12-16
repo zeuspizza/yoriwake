@@ -119,6 +119,14 @@ public class SelectionFilter implements PostDiscoveryFilter {
         return false;
     }
 
+    /** Whether a build-declared {@code dependsOn} entry scoped to tests selects this one. */
+    private boolean declaredSelects(TestDescriptor descriptor) {
+        String sourced = sourcedNameOf(descriptor);
+        String named = FilterRule.nameOf(descriptor.getUniqueId().toString());
+        return sourced == null ? run.declaredSelects(named)
+                : run.declaredSelects(named, sourced, sourced.replace('$', '.'));
+    }
+
     /**
      * Notes each {@code yoriwake-depends-on:} tag with the class carrying it, whatever selection
      * decides and in every run kind, so the build can say which tags match no file. Never throws: a
@@ -264,6 +272,9 @@ public class SelectionFilter implements PostDiscoveryFilter {
             return FilterResult.included("a container whose children are judged individually");
         }
 
+        // Before any verdict short-circuits it, so a pattern naming only a pinned test still counts
+        // as naming a test.
+        boolean declared = declaredSelects(descriptor);
         // After the container check (JUnit propagates a class @Tag to its methods), and before the
         // map is consulted: a pinned test must run even when the map is unusable.
         if (isPinned(descriptor)) {
@@ -276,6 +287,10 @@ public class SelectionFilter implements PostDiscoveryFilter {
         if (declaresChangedPath(descriptor)) {
             record(descriptor, Verdict.DECLARES_CHANGED_PATH);
             return FilterResult.included("it declares a dependency on a changed path");
+        }
+        if (declared) {
+            record(descriptor, Verdict.DECLARES_CHANGED_PATH);
+            return FilterResult.included("the build declares it depends on a changed path");
         }
 
         Selector.Decision current = run.decide();

@@ -65,6 +65,32 @@ internal object UnmatchedDeclarations {
         return classes.map { (key, carriers) -> Tag(key.first, key.second, carriers) }
     }
 
+    /**
+     * The test patterns of `dependsOn` entries scoped to tests (`resolved glob to pattern`) that no
+     * test JVM of the last run, whose record parts are in [mapDir], matched: with `maxParallelForks`
+     * each fork sees some classes only, so a pattern is unmatched only when every part says so.
+     */
+    fun scopedPatterns(mapDir: File): List<Pair<String, String>> {
+        val parts = mapDir.listFiles { file ->
+            file.name.startsWith("${AgentContract.DECISIONS_FILE}.") && file.name.endsWith(AgentContract.DECISIONS_PART_SUFFIX)
+        }.orEmpty()
+        val matched = mutableMapOf<Pair<String, String>, Boolean>()
+        for (part in parts) {
+            for (line in runCatching { part.readLines() }.getOrDefault(emptyList())) {
+                if (!line.startsWith(AgentContract.NOTE_PREFIX)) continue
+                val fields = Tsv.split(line.removePrefix(AgentContract.NOTE_PREFIX))
+                if (fields[0] != AgentContract.DEPENDS_ON_TESTS_NOTE || fields.size < 4) continue
+                val key = fields[1] to fields[2]
+                matched[key] = matched[key] == true || fields[3] == "1"
+            }
+        }
+        return matched.filterValues { !it }.keys.sortedWith(compareBy({ it.first }, { it.second }))
+    }
+
+    fun scopedPatternLine(taskPath: String, glob: String, pattern: String): String =
+        "[yoriwake] $taskPath: dependsOn test pattern '$pattern' (for '$glob') matched NO test, so it protects " +
+            "nothing; check its spelling."
+
     /** The globs, as written, of [declared] (`resolved to glob`) that match no file. */
     fun entries(declared: List<Pair<String, String>>, git: (List<String>) -> String?): List<String> {
         val unmatched = unmatched(declared.map { it.first }, git)

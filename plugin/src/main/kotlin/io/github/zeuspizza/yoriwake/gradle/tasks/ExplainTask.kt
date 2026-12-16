@@ -923,7 +923,8 @@ internal abstract class ExplainTask : DefaultTask() {
                     task.normalizedResources.set(it.resources)
                     task.normalizedAttributes.set(it.attributes)
                 }
-                task.declared = declarations.filter { it.task == testName }.map { it.resolved to it.glob }
+                // An entry scoped to tests runs only them, judged when the tests run: never the task in full.
+                task.declared = declarations.filter { it.task == testName && it.tests == null }.map { it.resolved to it.glob }
                 task.projectDir = project.rootDir.toPath().relativize(project.projectDir.toPath()).joinToString("/")
                 task.testInputs = test.inputs.files
                 task.testOwned = test.classpath + test.testClassesDirs

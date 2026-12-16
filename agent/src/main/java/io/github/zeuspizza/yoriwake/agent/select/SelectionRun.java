@@ -33,8 +33,10 @@ import io.github.zeuspizza.yoriwake.agent.platform.DecisionRecord;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
@@ -73,6 +75,13 @@ public final class SelectionRun {
     private final AlwaysRun alwaysRun = AlwaysRun.from(orEmpty(HostBuild.current().property(AgentContract.ALWAYS_RUN_PROPERTY)));
 
     private final AtomicInteger pinned = new AtomicInteger();
+
+    // The build's dependsOn entries scoped to tests, parsed once; and whether a test was judged
+    // against them, without which their notes would claim every pattern named nothing.
+    private volatile DependsOn.Declared declared;
+    private volatile RuntimeException declaredFailure;
+    private volatile List<String> changedPaths;
+    private volatile boolean declaredJudged;
 
     // Apart from the tally, which counts the selector's reasons: the selector never judged these.
     private final AtomicInteger engineRunsEverything = new AtomicInteger();
@@ -128,6 +137,7 @@ public final class SelectionRun {
                     // A framework's note that cannot be written must not cost the record.
                 }
                 noteOutcome();
+                noteDeclared();
                 Selector.Decision current = decision;
                 decisions.writeTo(mapDir(), current == null ? null : current.rules());
             }));
@@ -293,6 +303,69 @@ public final class SelectionRun {
     /** The configured always-run patterns, each remembering whether it matched. */
     public AlwaysRun alwaysRun() {
         return alwaysRun;
+    }
+
+    /**
+     * Whether a build-declared {@code dependsOn} entry scoped to tests selects the test these names
+     * give ({@code com.acme.Test} or {@code com.acme.Test.method}, each form tried): its glob
+     * matches a changed path and one of its patterns names the test. Every pattern a name matches
+     * is marked, whatever is answered. Entries that cannot be read select every test: they only
+     * ever add, so doubt runs it.
+     */
+    public boolean declaredSelects(String... names) {
+        try {
+            DependsOn.Declared entries = declared();
+            if (entries.isEmpty()) {
+                return false;
+            }
+            declaredJudged = true;
+            return entries.selects(changedPaths(), names);
+        } catch (Throwable unreadable) {
+            return true;
+        }
+    }
+
+    private synchronized DependsOn.Declared declared() {
+        if (declaredFailure != null) {
+            throw declaredFailure;
+        }
+        if (declared == null) {
+            try {
+                declared = DependsOn.Declared.from(HostBuild.current().property(AgentContract.DEPENDS_ON_TESTS_PROPERTY));
+            } catch (RuntimeException unreadable) {
+                declaredFailure = unreadable;
+                throw unreadable;
+            }
+        }
+        return declared;
+    }
+
+    /** Every changed path, unescaped; null when the run was not handed them. */
+    private List<String> changedPaths() {
+        List<String> paths = changedPaths;
+        if (paths == null) {
+            String raw = inputs().apply(AgentContract.CHANGED_PATHS_PROPERTY);
+            if (raw == null) {
+                return null;
+            }
+            paths = new ArrayList<>();
+            for (String path : raw.split(",")) {
+                paths.add(FilterRule.unescape(path));
+            }
+            changedPaths = paths;
+        }
+        return paths;
+    }
+
+    /** Each scoped pattern and whether it named a test here, for the build to report one none named. */
+    private void noteDeclared() {
+        DependsOn.Declared entries = declared;
+        if (!declaredJudged || entries == null) {
+            return;
+        }
+        for (String[] outcome : entries.outcomes()) {
+            decisions.noteFields(AgentContract.DEPENDS_ON_TESTS_NOTE, outcome);
+        }
     }
 
     /** Counts one test kept by a pin. */

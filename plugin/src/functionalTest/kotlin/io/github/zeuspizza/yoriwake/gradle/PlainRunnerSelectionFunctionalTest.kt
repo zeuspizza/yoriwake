@@ -157,6 +157,18 @@ class PlainRunnerSelectionFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a dependsOn entry scoped to a plain JUnit 4 class runs it when its glob matches`(@TempDir dir: File) {
+        captured(dir, build + "\nyoriwake { dependsOn(\"test\", \"src/main/java/dev/sample/Beta.java\", \"dev.sample.AlphaTest\") }")
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.narrowPlainRunners").build().output
+
+        val rows = decisions(dir).filter { !it.startsWith("#") }.associate { it.split("\t").let { cells -> cells[0] to cells[2] } }
+        assertEquals("DECLARES_CHANGED_PATH", rows["[engine:junit4]/[class:dev.sample.AlphaTest]/[method:a]"])
+        assertTrue("dev.sample.AlphaTest" in ranTests(dir))
+        assertContains(output, "plain JUnit 4 selects whole classes: 2 left out")
+    }
+
+    @Test
     fun `without narrowPlainRunners, every class runs`(@TempDir dir: File) {
         captured(dir)
 

@@ -53,4 +53,46 @@ class DeclarationsTest {
 
         assertEquals(viaAdd.dependsOn.get(), viaFunction.dependsOn.get())
     }
+
+    @Test
+    fun `an entry scoped to test patterns keeps its glob and patterns apart`() {
+        val parsed = Declarations.parse(listOf("test=src/main/resources/db/migration/**{*MigrationTest, dev.sample.SchemaTest}"), "app", ":app", tasks)
+
+        assertEquals(
+            listOf(
+                Declarations.Declaration(
+                    "test", "src/main/resources/db/migration/**", "app/src/main/resources/db/migration/**",
+                    listOf("*MigrationTest", "dev.sample.SchemaTest"),
+                ),
+            ),
+            parsed,
+        )
+    }
+
+    @Test
+    fun `a scoped entry with no pattern, an empty one, one that names every test or an annotation fails naming itself`() {
+        for ((entry, why) in listOf(
+            "test=db/**{}" to "has an empty test pattern",
+            "test=db/**{a,,b}" to "has an empty test pattern",
+            "test=db/**{a, }" to "has an empty test pattern",
+            "test=db/**{*}" to "would run every test of the task",
+            "test=db/**{@dev.sample.Slow}" to "names an annotation",
+            "test=db/{x}/**{a}" to "braces are not supported",
+            "db/**{a}" to "is not `task=glob`",
+        )) {
+            val failure = assertThrows<InvalidUserDataException> { Declarations.parse(listOf(entry), "", ":", tasks) }
+            assertContains(failure.message.orEmpty(), "dependsOn holds '$entry'")
+            assertContains(failure.message.orEmpty(), why)
+        }
+    }
+
+    @Test
+    fun `the function with test patterns writes the scoped entry`() {
+        val project = ProjectBuilder.builder().build()
+        val extension = project.extensions.create("one", YoriwakeExtension::class.java)
+
+        extension.dependsOn("test", "src/main/resources/db/migration/**", "*MigrationTest", "dev.sample.SchemaTest")
+
+        assertEquals(listOf("test=src/main/resources/db/migration/**{*MigrationTest,dev.sample.SchemaTest}"), extension.dependsOn.get())
+    }
 }

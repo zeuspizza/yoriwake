@@ -42,6 +42,7 @@ class ClassVerdictsTest {
         inputs: (String) -> String? = inputs(AgentContract.CHANGED_CLASSES_PROPERTY to changed),
         pinned: (String) -> Boolean = { false },
         keepReason: String? = null,
+        declared: (String) -> Boolean = { false },
     ): ClassVerdicts {
         dir.mkdirs()
         File(dir, "coverage.tsv").writeText(lines.joinToString("\n", postfix = "\n"))
@@ -50,7 +51,7 @@ class ClassVerdictsTest {
         // An unset property reads as null, as System::getProperty gives it.
         @Suppress("UNCHECKED_CAST")
         val operator = java.util.function.UnaryOperator<String?> { inputs(it!!) } as java.util.function.UnaryOperator<String>
-        return ClassVerdicts.of(operator, FilterRule.decisionFrom(operator, dir), pinned, ids, keepReason)
+        return ClassVerdicts.of(operator, FilterRule.decisionFrom(operator, dir), pinned, declared, ids, keepReason)
     }
 
     @Test
@@ -80,6 +81,14 @@ class ClassVerdictsTest {
         assertFalse(judged.leaveOut())
         assertEquals(Verdict.NOT_IN_MAP, judged.verdicts()[unseen])
         assertEquals(Verdict.CLASS_GRANULARITY, judged.verdicts()[alphaA])
+    }
+
+    @Test
+    fun `a test that declares a dependency on a changed path keeps its class, a pin still first`() {
+        val judged = judge(listOf(alphaA, alphaB), declared = { true }, pinned = { it == alphaB })
+
+        assertFalse(judged.leaveOut())
+        assertEquals(mapOf(alphaA to Verdict.DECLARES_CHANGED_PATH, alphaB to Verdict.ALWAYS_RUN), judged.verdicts())
     }
 
     @Test

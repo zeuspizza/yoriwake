@@ -18,6 +18,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.RECORDS_DIR_PRO
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.REFUSED_KIND_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.SELECT_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.UNMAPPABLE_PATHS_PROPERTY
+import io.github.zeuspizza.yoriwake.agent.select.DependsOn
 import io.github.zeuspizza.yoriwake.agent.select.PathGlob
 import io.github.zeuspizza.yoriwake.agent.select.Strictness
 import io.github.zeuspizza.yoriwake.gradle.RunPlan
@@ -253,7 +254,14 @@ internal fun TestTaskWiring.configureSelection(
 
     // Re-derived at execution, when the classpath is resolvable. Every doFirst runs before the
     // test JVM launches, so these properties are ones the JVM starts with.
-    val declared = declarations.map { it.resolved to it.glob }
+    // An entry scoped to tests selects them in the test JVM; only a plain one runs the task in full.
+    val declared = declarations.filter { it.tests == null }.map { it.resolved to it.glob }
+    declarations.filter { it.tests != null }.takeIf { it.isNotEmpty() }?.let { scoped ->
+        test.systemProperty(
+            AgentContract.DEPENDS_ON_TESTS_PROPERTY,
+            scoped.joinToString(",") { DependsOn.Declared.encode(it.resolved, it.tests!!) },
+        )
+    }
     // Only when a build file changed or narrowDependencies asks: the classpath's identities resolve
     // when the configuration cache stores its entry.
     val dependencies = if (!narrowDependencies && paths.none(::buildFileName)) null else {

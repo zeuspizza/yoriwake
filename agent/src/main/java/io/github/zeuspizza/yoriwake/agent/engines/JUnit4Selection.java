@@ -129,14 +129,20 @@ public final class JUnit4Selection {
         // As the Platform's filter: a run that did not ask to select reads no map.
         Selector.Decision decision = counted || run.daemonRefusal() != null ? run.decide() : null;
         AlwaysRun pins = run.alwaysRun();
+        // Every test, before a pin short-circuits it: a pattern naming only a pinned test still names one.
+        Map<String, Boolean> declared = new LinkedHashMap<>();
+        for (String id : ids) {
+            declared.put(id, run.declaredSelects(names.get(id), names.get(id).replace('$', '.')));
+        }
         ClassVerdicts judged = ClassVerdicts.of(run.inputs(), decision,
                 id -> pins.matches(names.get(id)) | pins.matches(names.get(id).replace('$', '.'))
                         | pins.matchesClass(classes.get(id), ClassAnnotations.JVM::of),
-                ids, keepReason);
+                declared::get, ids, keepReason);
         for (Map.Entry<String, Verdict> row : judged.verdicts().entrySet()) {
             if (row.getValue() == Verdict.ALWAYS_RUN) {
                 run.countPinned();
-            } else if (counted) {
+            } else if (counted && row.getValue() != Verdict.DECLARES_CHANGED_PATH) {
+                // As on the Platform, a declared test is left out of the map's tally.
                 run.count(FilterRule.reasonOf(decision, row.getKey(), true));
             }
             run.record(row.getKey(), row.getValue());

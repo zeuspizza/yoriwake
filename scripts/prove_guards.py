@@ -4357,6 +4357,15 @@ MUTATIONS = [
     ("an always-run annotation entry that pinned a class still reads as unmatched", ALWAYS_RUN,
      "                    matched.add(entry);\n", "",
      agent_suite, "an annotation entry pins a class carrying it, and tracks its match apart from the patterns"),
+    # A build-declared dependsOn entry scoped to tests selects them in the test JVM, on both filters.
+    ("a dependsOn entry scoped to tests stops selecting them", SELECTION_FILTER,
+     "        if (declared) {",
+     "        if (false) {",
+     agent_suite, "a build entry scoped to tests selects the tests it names when its glob matches a changed path"),
+    ("plain JUnit 4 stops honouring a dependsOn entry scoped to tests", JUNIT4_SELECTION,
+     "                declared::get, ids, keepReason);",
+     "                id -> false, ids, keepReason);",
+     functional_suite, "a dependsOn entry scoped to a plain JUnit 4 class runs it when its glob matches"),
     # The agent's own read of a class file is not a test's: recorded, it would widen later selections.
     ("reading a class's annotations is recorded as a test's read", CLASS_ANNOTATIONS,
      "        Set<String> found = TouchRecorder.JVM.unobserved(() -> walk(className));",

@@ -177,7 +177,8 @@ from build history. It is local and free, and it would rather run everything tha
 - **Explains every decision.** A console summary per run, and one row per test with its verdict
   and the rule that decided it.
 - **You can overrule it.** `@Tag("yoriwake-always-run")` pins a test;
-  `@Tag("yoriwake-depends-on:<glob>")` and `dependsOn` declare paths coverage cannot see;
+  `@Tag("yoriwake-depends-on:<glob>")` and `dependsOn`, for a task or the tests it names, declare
+  paths coverage cannot see;
   `pathIgnore` lists paths no test reads.
 
 ## How it works

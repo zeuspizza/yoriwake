@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.agent.platform
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.select.DependsOn
 import io.github.zeuspizza.yoriwake.agent.select.FilterRule
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -35,6 +36,7 @@ class SelectionFilterTest {
         AgentContract.ALWAYS_RUN_PROPERTY,
         AgentContract.CHANGED_PATHS_PROPERTY,
         AgentContract.PROJECT_DIR_PROPERTY,
+        AgentContract.DEPENDS_ON_TESTS_PROPERTY,
     )
 
     @AfterEach
@@ -320,6 +322,63 @@ class SelectionFilterTest {
     @Test
     fun `a declared dependency that cannot be read selects its test`(@TempDir dir: File) {
         assertTrue(declares(dir, "yoriwake-depends-on:**", "src/main/java/com/acme/A.java"))
+    }
+
+    /** Whether the build's scoped entries [declared] select Beta, which the change cannot reach, when [paths] changed. */
+    private fun scoped(dir: File, declared: String, paths: String): Boolean {
+        writeMap(dir, record("Alpha", "com.acme.A"), record("Beta", "com.acme.B"))
+        selectingAgainst(dir, "com.acme.A")
+        System.setProperty(AgentContract.CHANGED_PATHS_PROPERTY, paths)
+        System.setProperty(AgentContract.DEPENDS_ON_TESTS_PROPERTY, declared)
+        return SelectionFilter(false).apply(Descriptor(testId("Beta"), test = true)).included()
+    }
+
+    private fun entry(glob: String, vararg patterns: String) = DependsOn.Declared.encode(glob, patterns.toList())
+
+    @Test
+    fun `a build entry scoped to tests selects the tests it names when its glob matches a changed path`(@TempDir dir: File) {
+        assertTrue(scoped(dir, entry("app/db/**", "Be*"), "src/A.java,app/db/V2.sql"))
+    }
+
+    @Test
+    fun `a build entry scoped to tests selects nothing when no changed path matches, or names another test`(@TempDir dir: File) {
+        assertFalse(scoped(dir, entry("app/db/**", "Beta"), "src/A.java"))
+        assertFalse(scoped(File(dir, "two"), entry("app/db/**", "Alpha"), "app/db/V2.sql"))
+    }
+
+    @Test
+    fun `a build entry's glob with a comma matches a changed path with one`(@TempDir dir: File) {
+        assertTrue(scoped(dir, entry("docker/users,v2.json", "Beta") + "," + entry("docker/100%.json", "Gamma"), "docker/users%2Cv2.json"))
+    }
+
+    @Test
+    fun `build entries that cannot be read select the test`(@TempDir dir: File) {
+        assertTrue(scoped(dir, "no-equals-sign", "src/A.java"))
+    }
+
+    @Test
+    fun `each scoped pattern is noted with whether it named a test, a pinned one included`(@TempDir dir: File) {
+        writeMap(dir, record("Alpha", "com.acme.A"), record("Beta", "com.acme.B"))
+        selectingAgainst(dir, "com.acme.A")
+        System.setProperty(AgentContract.CHANGED_PATHS_PROPERTY, "src/A.java")
+        System.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, "Beta")
+        System.setProperty(AgentContract.DEPENDS_ON_TESTS_PROPERTY, entry("db/**", "Beta", "Typo"))
+        val filter = SelectionFilter(false)
+
+        filter.apply(Descriptor(testId("Beta"), test = true))
+
+        val run = SelectionFilter::class.java.getDeclaredField("run").apply { isAccessible = true }
+            .get(filter) as io.github.zeuspizza.yoriwake.agent.select.SelectionRun
+        val noted = run.javaClass.getDeclaredMethod("noteDeclared").apply { isAccessible = true }
+        noted.invoke(run)
+        val out = File(dir, "record").apply { mkdirs() }
+        run.decisions().writeTo(out)
+        assertEquals(
+            listOf(listOf("db/**", "Beta", "1"), listOf("db/**", "Typo", "0")),
+            File(out, AgentContract.DECISIONS_FILE).readLines()
+                .filter { it.startsWith(AgentContract.NOTE_PREFIX + AgentContract.DEPENDS_ON_TESTS_NOTE + "\t") }
+                .map { io.github.zeuspizza.yoriwake.agent.contract.Tsv.split(it.removePrefix(AgentContract.NOTE_PREFIX)).drop(1) },
+        )
     }
 
     @Test
