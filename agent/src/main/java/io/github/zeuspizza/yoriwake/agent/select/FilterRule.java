@@ -55,6 +55,7 @@ public final class FilterRule {
             AgentContract.REFUSED_KIND_PROPERTY,
             AgentContract.CLASS_GRANULARITY_PROPERTY,
             AgentContract.ALWAYS_RUN_PROPERTY,
+            AgentContract.DEPENDS_ON_TESTS_PROPERTY,
             AgentContract.NARROW_PLAIN_RUNNERS_PROPERTY,
             AgentContract.MODE_PROPERTY,
             AgentContract.UNION_FILTER_PROPERTY,

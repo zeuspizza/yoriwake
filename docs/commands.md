@@ -139,7 +139,7 @@ Every property is a Gradle project property: `-P<name>` on the command line or i
 | `yoriwake.complement[=<dir>]` | Run every test but those the selecting run at this commit ran, from this build's record or from a saved `.gradle/yoriwake` in `<dir>`. Not a switch: bare or `true` reads this build's own record, `false` is off, any other value is a directory. Not with `yoriwake.select` or `yoriwake.observe`. See [Running what a selection skipped](reference.md#running-what-a-selection-skipped). |
 | `yoriwake.mode=safe\|optimistic` | On a selecting run, `optimistic` drops the shared-JVM windows the change opens and runs fewer tests than the safe rule. Command line only. See [Optimistic mode](reference.md#optimistic-mode). |
 | `yoriwake.base=<ref>` | What to diff against. Defaults to the merge base with the branch upstream, widened to the map's age. Must be a single commit, not a range. |
-| `yoriwake.alwaysRun=<glob>[,<glob>…]` | Tests that may never be skipped, for this run. |
+| `yoriwake.alwaysRun=<glob>[,<glob>…]` | Tests that may never be skipped, for this run: as `alwaysRun`'s entries. |
 | `yoriwake.trustedMaps=<file>` | Narrow only from a map whose digest the file lists. See [Who can write the map you restore](reference.md#who-can-write-the-map-you-restore). |
 | `yoriwake.disabled` | Leave the build entirely alone: nothing scoped, injected, captured or selected. |
 | `yoriwake.trial` | Through the init script: run every test task in full, recording, and report whether each recorded. See [Try it without editing your build](reference.md#try-it-without-editing-your-build). Refuses `yoriwake.select` and `yoriwake.observe`. |
@@ -170,7 +170,7 @@ The extension, `yoriwake { }` in the build script of each project that applies t
 | Property | Type | Default | Meaning |
 |---|---|---|---|
 | `enabled` | `Boolean` | `true` | `false` leaves the build entirely alone, as `-Pyoriwake.disabled` does. |
-| `alwaysRun` | `List<String>` | empty | Tests that may never be skipped: a class, a method (`Class.method`), or a glob. |
+| `alwaysRun` | `List<String>` | empty | Tests that may never be skipped: a class, a method (`Class.method`), a glob, or `@` and an annotation's full name for every test class carrying it. |
 | `fullRunBranches` | `List<String>` | empty | Branches on which a selecting run runs every test and records the map instead. See [When to refresh](reference.md#when-to-refresh). |
 | `fullRunEveryBuilds` | `Int` | unset | Run every test on a task's Nth build since its last full run, N being this value. |
 | `fullRunEveryDays` | `Int` | unset | Run every test once this many days have passed since a task's last full run; with both set, whichever comes first. |
@@ -182,7 +182,7 @@ The extension, `yoriwake { }` in the build script of each project that applies t
 | `stampedConstants` | `List<String>` | empty | `<class>#<field>` compile-time constants stamped on every build that no test depends on: a class whose only change is their values is no change. See [Constants stamped on every build](reference.md#constants-stamped-on-every-build). |
 | `environmentInclude` | `List<String>` | empty | Environment variables compared besides `TZ`, `LANG` and `LC_ALL`. See [The environment fingerprint](reference.md#the-environment-fingerprint). |
 | `systemPropertyIgnore` | `List<String>` | empty | System properties left out of that comparison. |
-| `dependsOn` | `List<String>` | empty | `task=glob` entries: paths a `Test` task's tests depend on where coverage cannot see; a changed one runs that task in full. |
+| `dependsOn` | `List<String>` | empty | `task=glob` entries: paths a `Test` task's tests depend on where coverage cannot see; a changed one runs that task in full, or with `task=glob{pattern,...}` only the tests the patterns name. |
 | `largeChangeThreshold` | `Int` | `5000` | Above this many changed paths, run every test without analysing the change. |
 | `narrowPlainRunners` | `Boolean` | `false` | Let a selecting run of a plain JUnit 4 task (`useJUnit()`) leave out whole test classes. |
 | `recordSequentially` | `Boolean` | `false` | Record in-JVM parallel suites one test at a time, so they can be selected on. |
@@ -195,6 +195,7 @@ For example:
 yoriwake {
     enabled = false                        // same as -Pyoriwake.disabled
     alwaysRun.add("com.acme.FlakyTest")    // a class, a method (Class.method), or a glob
+    alwaysRun.add("@org.testcontainers.junit.jupiter.Testcontainers") // every class carrying it
     fullRunBranches.add("main")            // a selecting run here runs everything; see CI
     fullRunEveryBuilds = 20                // every 20th build of a task runs everything; off by default
     fullRunEveryDays = 7                   // or a week after the last full run, whichever first
@@ -203,6 +204,7 @@ yoriwake {
     environmentInclude.add("DB_MODE")      // a variable compared besides TZ, LANG and LC_ALL
     systemPropertyIgnore.add("build.number") // a property left out of that comparison
     dependsOn("integrationTest", "/docker/**") // a changed compose file runs integrationTest in full
+    dependsOn("test", "src/main/resources/db/migration/**", "*MigrationTest") // a changed migration runs those tests
     largeChangeThreshold = 20000           // more changed paths than this run everything
 }
 ```
@@ -230,6 +232,19 @@ list one only if no test depends on what is generated in it.
 
 `pathIgnore` does the same job with guards; see [Paths no test reads](reference.md#paths-no-test-reads).
 
+`alwaysRun` also takes `@` and an annotation's full name,
+`alwaysRun.add("@org.testcontainers.junit.jupiter.Testcontainers")` (on Maven
+`<pattern>@org.testcontainers.junit.jupiter.Testcontainers</pattern>`, on the command line
+`-Pyoriwake.alwaysRun=@...`): it pins every test class that carries the annotation, on the class
+itself, on a superclass, interface or enclosing class whatever `@Inherited` says, or as a
+meta-annotation of one of those. A nested annotation is written `@com.acme.Outer$Slow` or
+`@com.acme.Outer.Slow`; a `*` fails the build. The annotations are read from the class files, so
+no class is loaded for it. A test class whose class file, or a supertype's, cannot be read is
+pinned while such an entry is set, and the pins line counts it. An annotation most tests carry,
+such as `@SpringBootTest` in a Spring Boot suite, pins most of the suite; the pins line says how
+many tests were pinned. An entry that pins nothing is reported as a pattern is. A test method's own
+annotations do not count.
+
 `dependsOn` declares what coverage cannot see a test depend on: a compose file handed to a
 container, migrations a database runs, fixtures another process reads. Each entry is a `Test` task
 of the project and an Ant-style glob, relative to the project or, with a leading `/`, to the root
@@ -237,8 +252,16 @@ project: `*` and `?` within a directory, `**` as a whole segment for any number 
 changed path an entry matches runs that task in full, whatever else the change holds; a single test
 or class declares the same with `@Tag("yoriwake-depends-on:<glob>")`, which selects it when such a
 path changes; such a test is left out of the console's `of N tests discovered` count, and
-`decisions.tsv` gives it the reason `DECLARES_CHANGED_PATH`. A declaration can only cause more
-tests to run. An entry that matches every path, or names no `Test` task of its project, fails the
+`decisions.tsv` gives it the reason `DECLARES_CHANGED_PATH`. An entry can name those tests from the
+build instead, without a tag in each: `dependsOn("test", "src/main/resources/db/migration/**",
+"*MigrationTest")` adds `test=src/main/resources/db/migration/**{*MigrationTest}`, and a changed path
+its glob matches runs the tests whose names a pattern matches (a class, `Class.method`, or a glob
+over names, as `alwaysRun` takes them; not an annotation), with the same reason, while the rest of
+the task is selected as usual. That reaches generated, third-party and plain JUnit 4 tests, which
+carry no tag. A pattern that names no test of the task is named after a selecting run, once
+however many test JVMs ran it; an empty pattern or one naming every test fails the build. Gradle
+only for now: Maven's `<dependsOn>` takes the plain form. A declaration can only cause more tests to
+run. An entry that matches every path, or names no `Test` task of its project, fails the
 build. One or a tag whose glob matches no file the repository tracks or holds untracked (and not
 ignored) protects nothing, so a selecting run and `yoriwakeExplain<Task>` (`yoriwake:explain` on
 Maven) warn about it, naming the

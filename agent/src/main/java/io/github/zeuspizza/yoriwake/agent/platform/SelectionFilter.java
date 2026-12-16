@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.agent.platform;
 
+import io.github.zeuspizza.yoriwake.agent.capture.ClassAnnotations;
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
 import io.github.zeuspizza.yoriwake.agent.contract.TestClassIds;
 import io.github.zeuspizza.yoriwake.agent.engines.PlatformEvents;
@@ -118,6 +119,14 @@ public class SelectionFilter implements PostDiscoveryFilter {
         return false;
     }
 
+    /** Whether a build-declared {@code dependsOn} entry scoped to tests selects this one. */
+    private boolean declaredSelects(TestDescriptor descriptor) {
+        String sourced = sourcedNameOf(descriptor);
+        String named = FilterRule.nameOf(descriptor.getUniqueId().toString());
+        return sourced == null ? run.declaredSelects(named)
+                : run.declaredSelects(named, sourced, sourced.replace('$', '.'));
+    }
+
     /**
      * Notes each {@code yoriwake-depends-on:} tag with the class carrying it, whatever selection
      * decides and in every run kind, so the build can say which tags match no file. Never throws: a
@@ -148,8 +157,37 @@ public class SelectionFilter implements PostDiscoveryFilter {
         }
     }
 
-    // By @Tag or by pattern, so pinning needs nothing on the host's compile classpath.
+    // By @Tag, by pattern or by an annotation the host already has, so pinning needs nothing new on
+    // the host's compile classpath.
     private boolean isPinned(TestDescriptor descriptor) {
+        return isPinnedByName(descriptor) | isPinnedByAnnotation(descriptor);
+    }
+
+    /**
+     * Whether the test's class carries an annotation an entry names. One that cannot be evaluated
+     * pins the test: an annotation entry only ever adds, so doubt runs it.
+     */
+    private boolean isPinnedByAnnotation(TestDescriptor descriptor) {
+        AlwaysRun alwaysRun = run.alwaysRun();
+        if (!alwaysRun.hasAnnotations()) {
+            return false;
+        }
+        try {
+            // A dynamic test has no source of its own: its factory's names the class.
+            String className = null;
+            for (TestDescriptor at = descriptor; at != null && className == null; at = at.getParent().orElse(null)) {
+                TestSource source = at.getSource().orElse(null);
+                className = source instanceof MethodSource ? ((MethodSource) source).getClassName()
+                        : source instanceof ClassSource ? ((ClassSource) source).getClassName()
+                        : null;
+            }
+            return alwaysRun.matchesClass(className, ClassAnnotations.JVM::of);
+        } catch (Throwable unreadable) {
+            return true;
+        }
+    }
+
+    private boolean isPinnedByName(TestDescriptor descriptor) {
         try {
             for (TestTag tag : descriptor.getTags()) {
                 if (AlwaysRun.TAG.equals(tag.getName())) {
@@ -234,6 +272,9 @@ public class SelectionFilter implements PostDiscoveryFilter {
             return FilterResult.included("a container whose children are judged individually");
         }
 
+        // Before any verdict short-circuits it, so a pattern naming only a pinned test still counts
+        // as naming a test.
+        boolean declared = declaredSelects(descriptor);
         // After the container check (JUnit propagates a class @Tag to its methods), and before the
         // map is consulted: a pinned test must run even when the map is unusable.
         if (isPinned(descriptor)) {
@@ -246,6 +287,10 @@ public class SelectionFilter implements PostDiscoveryFilter {
         if (declaresChangedPath(descriptor)) {
             record(descriptor, Verdict.DECLARES_CHANGED_PATH);
             return FilterResult.included("it declares a dependency on a changed path");
+        }
+        if (declared) {
+            record(descriptor, Verdict.DECLARES_CHANGED_PATH);
+            return FilterResult.included("the build declares it depends on a changed path");
         }
 
         Selector.Decision current = run.decide();

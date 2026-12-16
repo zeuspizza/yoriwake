@@ -185,7 +185,8 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   other than `main` whose output is neither built nor on that classpath, such as the module's test
   classes, which no class, resource or path the task hands its tests names. The console counts the first two and names each
   of the third, each build script or other file of the fourth, and each source of the fifth;
-- a changed path a `dependsOn` entry matches, for that entry's task (`declared-path-changed`); see
+- a changed path a plain `dependsOn` entry matches, for that entry's task (`declared-path-changed`;
+  one scoped to tests, `task=glob{pattern,...}`, runs only the tests it names); see
   [Properties and tasks](commands.md#properties-and-tasks);
 - a changed class the map has never recorded (`no-coverage-for-changed`), because uncovered and
   unrecordable look the same. A test class this task runs is one exception: discovery runs it
@@ -1065,8 +1066,10 @@ Three things differ:
   unaffected.
 - **Order-dependent tests.** Selection removes tests, so it changes what ran before what. Coverage
   cannot see that dependency. Pin the ones you know about: `@Tag("yoriwake-always-run")`,
-  `yoriwake { alwaysRun.add("com.acme.FlakyTest") }`, or `-Pyoriwake.alwaysRun=<glob>`. A pin only
-  ever adds tests, and a pattern that matches nothing is reported.
+  `yoriwake { alwaysRun.add("com.acme.FlakyTest") }`, or `-Pyoriwake.alwaysRun=<glob>`, or every
+  test class carrying an annotation, `alwaysRun.add("@com.acme.OrderDependent")`
+  ([Properties and tasks](commands.md#properties-and-tasks)). A pin only ever adds tests, and a
+  pattern that matches nothing is reported.
 - **State kept outside the test JVM.** A server, a database, the network, or a file one test JVM
   writes and a later one reads. The agent sees only its own JVM, and a socket or a database
   connection says nothing about which classes the other side depends on; forcing on them would run
@@ -1087,8 +1090,11 @@ Three things differ:
     (a glob over the server's sources; a leading `/` for another module's) selects them when such a
     path changes, on Gradle and Maven. `dependsOn("integrationTest", "src/main/**")` (on Maven,
     `<entry>integration-test=src/main/**</entry>`) runs the whole task or execution in full on such
-    a change, so it suits one that holds only such tests.
-    `alwaysRun` runs them every time.
+    a change, so it suits one that holds only such tests. On Gradle only,
+    `dependsOn("integrationTest", "src/main/**", "*ContainerIT")` runs just the tests it names.
+    `alwaysRun` runs them every time, and
+    `alwaysRun.add("@org.testcontainers.junit.jupiter.Testcontainers")` every test class carrying
+    that annotation ([Properties and tasks](commands.md#properties-and-tasks)).
   - A container image the test builds itself from the project's jar (Testcontainers'
     `ImageFromDockerfile().withFileFromPath(...)`) is different: the test JVM reads the jar, which
     counts as a read of each class file in it, under `BOOT-INF/classes/` or `WEB-INF/classes/`
@@ -2779,13 +2785,14 @@ the Gradle plugin.
   `-Dyoriwake.recordSequentially`, `-Dyoriwake.narrowDependencies`,
   `-Dyoriwake.narrowLineOnlyChanges`, the audit's
   `-Dyoriwake.audit.measureToll` with its two timings, and `-Dyoriwake.alwaysRun=<glob>[,<glob>…]`
-  for one run. The off switch is `-Dyoriwake.enabled=false`; Gradle's `yoriwake.disabled` is not
-  read here.
+  for one run, annotation entries (`@com.acme.Slow`) included. The off switch is
+  `-Dyoriwake.enabled=false`; Gradle's `yoriwake.disabled` is not read here.
 - **Settings** go in the plugin's `<configuration>`, read from the first module of the build that
   declares the plugin, usually the root POM: `<enabled>`, `<fullRunBranches>` (one `<branch>`
   each), `largeChangeThreshold`, `fullRunEveryBuilds`, `fullRunEveryDays`. `<alwaysRun>` (one
-  `<pattern>` each) is read per module, beside `-Dyoriwake.alwaysRun`; a pattern that pins every
-  test fails the build, as on Gradle. `<environmentInclude>` and `<systemPropertyIgnore>` (one name
+  `<pattern>` each, `@` and an annotation's full name pinning every test class carrying it) is read
+  per module, beside `-Dyoriwake.alwaysRun`; a pattern that pins every test fails the build, as on
+  Gradle. `<environmentInclude>` and `<systemPropertyIgnore>` (one name
   per child element, `<variable>DB_MODE</variable>`, `<property>build.*</property>`) and
   `<recordSequentially>`, `<narrowDependencies>` and `<narrowLineOnlyChanges>` are read per module
   too, a module with no plugin entry of its own taking the root's; the `-D` of the same name

@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.agent.engines;
 
+import io.github.zeuspizza.yoriwake.agent.capture.ClassAnnotations;
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
 import io.github.zeuspizza.yoriwake.agent.select.AlwaysRun;
 import io.github.zeuspizza.yoriwake.agent.select.ClassVerdicts;
@@ -48,6 +49,8 @@ public final class JUnit4Selection {
     /** JUnit 3's runner, which runs a method whatever {@code @Ignore} it carries. */
     private static final String JUNIT3_RUNNER = "org.junit.internal.runners.JUnit38ClassRunner";
     private static final String FILTERABLE = "org.junit.runner.manipulation.Filterable";
+    private static final java.util.regex.Pattern BINARY_NAME =
+            java.util.regex.Pattern.compile("[\\p{L}_$][\\p{L}\\p{N}_$]*(\\.[\\p{L}_$][\\p{L}\\p{N}_$]*)*");
 
     /** Set at install, on a run that narrows plain JUnit 4; null elsewhere, which runs every class. */
     private static volatile JUnit4Selection active;
@@ -110,28 +113,43 @@ public final class JUnit4Selection {
         String keepReason = keepReason(runner, className, leaves);
         List<String> ids = new ArrayList<>();
         Map<String, String> names = new LinkedHashMap<>();
+        Map<String, String> classes = new LinkedHashMap<>();
         for (Object leaf : leaves) {
             // An ignored test never runs and the capture never records it, so judging it would keep
             // its class on every run as never seen. JUnit 3 runs it anyway, so there it is judged.
             if (!JUNIT3_RUNNER.equals(runner.getClass().getName()) && ignored(leaf)) {
+                // Still marked: a scoped pattern naming only ignored tests names tests that exist.
+                String ignoredName = invoke(leaf, "getClassName") + "." + invoke(leaf, "getMethodName");
+                run.declaredSelects(ignoredName, ignoredName.replace('$', '.'));
                 continue;
             }
             String id = JUnit4Events.idOf(leaf);
             if (id != null) {
                 ids.add(id);
                 names.put(id, invoke(leaf, "getClassName") + "." + invoke(leaf, "getMethodName"));
+                // A runner may name a leaf with no class at all ("Feature: login"): no class file to read.
+                String leafClass = (String) invoke(leaf, "getClassName");
+                classes.put(id, leafClass != null && BINARY_NAME.matcher(leafClass).matches() ? leafClass : null);
             }
         }
         boolean counted = run.daemonRefusal() == null && run.selectionRequested();
         // As the Platform's filter: a run that did not ask to select reads no map.
         Selector.Decision decision = counted || run.daemonRefusal() != null ? run.decide() : null;
         AlwaysRun pins = run.alwaysRun();
+        // Every test, before a pin short-circuits it: a pattern naming only a pinned test still names one.
+        Map<String, Boolean> declared = new LinkedHashMap<>();
+        for (String id : ids) {
+            declared.put(id, run.declaredSelects(names.get(id), names.get(id).replace('$', '.')));
+        }
         ClassVerdicts judged = ClassVerdicts.of(run.inputs(), decision,
-                id -> pins.matches(names.get(id)) | pins.matches(names.get(id).replace('$', '.')), ids, keepReason);
+                id -> pins.matches(names.get(id)) | pins.matches(names.get(id).replace('$', '.'))
+                        | pins.matchesClass(classes.get(id), ClassAnnotations.JVM::of),
+                declared::get, ids, keepReason);
         for (Map.Entry<String, Verdict> row : judged.verdicts().entrySet()) {
             if (row.getValue() == Verdict.ALWAYS_RUN) {
                 run.countPinned();
-            } else if (counted) {
+            } else if (counted && row.getValue() != Verdict.DECLARES_CHANGED_PATH) {
+                // As on the Platform, a declared test is left out of the map's tally.
                 run.count(FilterRule.reasonOf(decision, row.getKey(), true));
             }
             run.record(row.getKey(), row.getValue());

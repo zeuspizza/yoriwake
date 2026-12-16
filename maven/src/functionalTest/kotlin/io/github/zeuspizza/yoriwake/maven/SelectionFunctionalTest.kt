@@ -978,6 +978,38 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
     }
 
     @Test
+    fun `an annotation alwaysRun names pins the test class carrying it as a meta-annotation`(@TempDir dir: File) {
+        val project = committed(dir)
+        val lib = File(project, "lib/src/test/java/dev/demo/lib")
+        File(lib, "Container.java").writeText(
+            "package dev.demo.lib;\n@java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)\n" +
+                "public @interface Container {}\n",
+        )
+        File(lib, "ContainerTest.java").writeText(
+            "package dev.demo.lib;\n@java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)\n" +
+                "@Container\npublic @interface ContainerTest {}\n",
+        )
+        File(lib, "CounterTest.java").edit { it.replace("class CounterTest", "@ContainerTest\nclass CounterTest") }
+        File(project, "lib/pom.xml").edit {
+            it.replace(
+                "<artifactId>lib</artifactId>",
+                "<artifactId>lib</artifactId><build><plugins><plugin><groupId>io.github.zeuspizza</groupId>" +
+                    "<artifactId>yoriwake-maven-plugin</artifactId><configuration><alwaysRun>" +
+                    "<pattern>@dev.demo.lib.Container</pattern></alwaysRun></configuration></plugin></plugins></build>",
+            )
+        }
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "pin a test in lib by annotation")
+        FunctionalMaven.run(maven, project, "verify").succeeded()
+        editGreeter(project)
+
+        val output = FunctionalMaven.run(maven, project, "verify", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1").succeeded().output
+
+        assertEquals(listOf("included", "ALWAYS_RUN"), counterDecision(project), output)
+        assertFalse("matched NO test" in output, output)
+    }
+
+    @Test
     fun `an observing run records a pinned test as always-run`(@TempDir dir: File) {
         val project = captured(dir)
         editGreeter(project)

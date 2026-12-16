@@ -860,6 +860,97 @@ class SelectionFunctionalTest : FunctionalTestSupport() {
         )
     }
 
+    /** A project annotation and a test of the change's own, for the annotation pins below. */
+    private val annotationSources = arrayOf(
+        "src/test/java/dev/sample/Container.java" to """
+            package dev.sample;
+            @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+            public @interface Container {}
+        """.trimIndent(),
+        "src/test/java/dev/sample/ContainerTest.java" to """
+            package dev.sample;
+            @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+            @Container
+            public @interface ContainerTest {}
+        """.trimIndent(),
+        // Run before AlphaTest by name, so nothing but the pin keeps them once Alpha changes.
+        "src/test/java/dev/sample/A0MetaTest.java" to """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            @ContainerTest
+            class A0MetaTest {
+                @Test void passes() { assertEquals(3, new Beta().thrice(1)); }
+            }
+        """.trimIndent(),
+        "src/test/java/dev/sample/A1Base.java" to """
+            package dev.sample;
+            @Container
+            abstract class A1Base {}
+        """.trimIndent(),
+        "src/test/java/dev/sample/A1InheritedTest.java" to """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A1InheritedTest extends A1Base {
+                @Test void passes() { assertEquals(3, new Beta().thrice(1)); }
+            }
+        """.trimIndent(),
+    )
+
+    /**
+     * An annotation entry pins every class carrying it, through a meta-annotation or a superclass,
+     * with no edit to the tests and no pattern naming them.
+     */
+    @Test
+    fun `an annotation in the build script pins every test class carrying it`(@TempDir dir: File) {
+        build(
+            dir,
+            "build.gradle.kts" to (
+                minimalBuild + System.lineSeparator() +
+                    """yoriwake { alwaysRun.add("@dev.sample.Container") }"""
+                ),
+            oneClass, oneTest, secondClass, classOrderByName, *annotationSources,
+        )
+        changeAlphaAfterCapture(dir)
+
+        val output = runner(dir, "test", "-Pyoriwake.select").build().output
+
+        assertEquals(setOf("dev.sample.A0MetaTest", "dev.sample.A1InheritedTest", "dev.sample.AlphaTest"), ranTests(dir))
+        val mapDir = File(dir, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory)
+        val rows = File(mapDir, AgentContract.DECISIONS_FILE).readLines()
+            .filter { it.isNotBlank() && !it.startsWith("#") }
+        for (pinned in listOf("A0MetaTest", "A1InheritedTest")) {
+            assertEquals("ALWAYS_RUN", rows.single { pinned in it }.split("\t")[2], rows.joinToString("\n"))
+        }
+        assertFalse("matched NO test" in output, output)
+    }
+
+    @Test
+    fun `an annotation entry that pins nothing says so`(@TempDir dir: File) {
+        build(dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest, secondClass, secondTest, classOrderByName)
+        changeAlphaAfterCapture(dir)
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.alwaysRun=@dev.sample.Missing").build().output
+
+        assertContains(output, "matched NO test")
+        assertContains(output, "@dev.sample.Missing")
+    }
+
+    @Test
+    fun `an annotation entry with a star fails the build and names itself`(@TempDir dir: File) {
+        build(
+            dir,
+            "build.gradle.kts" to (minimalBuild + System.lineSeparator() + """yoriwake { alwaysRun.add("@dev.sample.*") }"""),
+            oneClass, oneTest,
+        )
+        ignoreBuildOutputs(dir)
+
+        val failure = runner(dir, "test").buildAndFail().output
+
+        assertContains(failure, "'@dev.sample.*' as an always-run annotation")
+    }
+
     /**
      * A pattern that matches nothing is called out, because it is otherwise invisible.
      *

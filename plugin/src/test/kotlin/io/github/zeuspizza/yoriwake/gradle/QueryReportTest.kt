@@ -144,6 +144,7 @@ class QueryReportTest {
             reasons(QueryReport.AlsoRuns(alwaysRunPatterns = listOf("*Smoke*"))),
             reasons(QueryReport.AlsoRuns(tags = listOf("yoriwake-always-run"))),
             reasons(QueryReport.AlsoRuns(tagScanIncomplete = "too big")),
+            reasons(QueryReport.AlsoRuns(scopedDependsOn = listOf("/docker/**{*IT}"))),
             reasons(mode = "optimistic"),
             reasons(open = listOf("a JUnit 4 runner runs whole classes")),
             reasons(unedited = listOf("src/main/java/A.java")),

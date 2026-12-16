@@ -427,7 +427,10 @@ public abstract class YoriwakeExtension {
      * A name matches the class and everything in it; `com.acme.FlakyTest.oneMethod` pins just that
      * method; `*` inside a pattern matches anything. The equivalent for a single run is
      * `-Pyoriwake.alwaysRun=<glob>`, and in a test's own source `@Tag("yoriwake-always-run")`,
-     * which needs nothing on the compile classpath. It can only cause more tests to run.
+     * which needs nothing on the compile classpath. An entry `@` and an annotation's full name,
+     * `alwaysRun.add("@org.testcontainers.junit.jupiter.Testcontainers")`, pins every test class
+     * carrying it, directly, through a supertype or enclosing class, or as a meta-annotation. It can
+     * only cause more tests to run.
      */
     public abstract val alwaysRun: org.gradle.api.provider.ListProperty<String>
 
@@ -535,8 +538,10 @@ public abstract class YoriwakeExtension {
      * Paths a `Test` task's tests depend on in ways coverage cannot see (a compose file handed to a
      * container, migrations a database runs), as `task=glob` entries: `dependsOn("integrationTest",
      * "/docker/compose.yml")`. Globs are Ant-style, relative to this project or to the root project with a
-     * leading `/`. A changed path an entry matches runs that task in full. It can only cause more tests
-     * to run. A single test declares the same with `@Tag("yoriwake-depends-on:<glob>")`.
+     * leading `/`. A changed path an entry matches runs that task in full, or, for an entry
+     * `task=glob{pattern,...}`, only the tests the patterns name, as `alwaysRun` names them. It can
+     * only cause more tests to run. A single test declares the same with
+     * `@Tag("yoriwake-depends-on:<glob>")`.
      */
     public abstract val dependsOn: org.gradle.api.provider.ListProperty<String>
 
@@ -551,6 +556,22 @@ public abstract class YoriwakeExtension {
     /** Declares that every test of the `Test` task [task] depends on the paths [glob] matches. */
     public fun dependsOn(task: String, glob: String) {
         dependsOn.add("$task=$glob")
+    }
+
+    /**
+     * Declares that the tests of the `Test` task [task] that [tests] name (a class, `Class.method`,
+     * or a glob over names) depend on the paths [glob] matches: a change to one runs them, not the
+     * whole task.
+     */
+    public fun dependsOn(task: String, glob: String, vararg tests: String) {
+        // Joined into one entry, so a pattern holding the entry's own separators would split silently.
+        tests.firstOrNull { pattern -> pattern.any { it in ",{};=" } }?.let {
+            throw org.gradle.api.InvalidUserDataException(
+                "[yoriwake] dependsOn(\"$task\", \"$glob\", ...) has a test pattern, '$it', holding one of `,{};=`, which no " +
+                    "test name holds."
+            )
+        }
+        dependsOn.add(if (tests.isEmpty()) "$task=$glob" else "$task=$glob{${tests.joinToString(",")}}")
     }
 
     /**

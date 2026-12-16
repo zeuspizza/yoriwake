@@ -6,6 +6,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 /**
  * Declared dependencies: paths a test or a task depends on in ways coverage cannot see. A changed
@@ -100,6 +101,56 @@ class DeclaredDependenciesFunctionalTest : FunctionalTestSupport() {
         assertEquals(setOf("dev.sample.AlphaTest", "dev.sample.BetaTest"), ranTests(app(dir)), output)
         assertEquals("declared-path-changed", decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE])
         assertContains(output, "docker/fixture.json changed, which dependsOn declares")
+    }
+
+    @Test
+    fun `a changed path a dependsOn entry scopes to named tests selects only those tests`(@TempDir dir: File) {
+        val declaring = minimalBuild + System.lineSeparator() + """yoriwake { dependsOn("test", "/docker/**", "*.BetaTest") }"""
+        fixtureChangedAfterCapture(dir, declaring, secondTest)
+
+        val output = runner(dir, ":app:test", "-Pyoriwake.select").build().output
+
+        assertEquals(setOf("dev.sample.BetaTest"), ranTests(app(dir)), output)
+        assertEquals("DECLARES_CHANGED_PATH", rowReason(dir, "BetaTest"))
+        assertEquals(null, decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE], output)
+        assertFalse("matched NO test" in output, output)
+    }
+
+    @Test
+    fun `a dependsOn entry scoped to tests matches a changed path with a comma in its name`(@TempDir dir: File) {
+        val declaring = minimalBuild + System.lineSeparator() + """yoriwake { dependsOn("test", "/docker/*.json", "dev.sample.BetaTest") }"""
+        fixtureChangedAfterCapture(dir, declaring, secondTest, fixture = "docker/users,v2.json")
+
+        val output = runner(dir, ":app:test", "-Pyoriwake.select").build().output
+
+        assertEquals(setOf("dev.sample.BetaTest"), ranTests(app(dir)), output)
+    }
+
+    @Test
+    fun `yoriwakeExplain does not run the task in full for an entry scoped to tests`(@TempDir dir: File) {
+        val declaring = minimalBuild + System.lineSeparator() + """yoriwake { dependsOn("test", "/docker/**", "dev.sample.BetaTest") }"""
+        fixtureChangedAfterCapture(dir, declaring, secondTest)
+
+        val output = runner(dir, ":app:yoriwakeExplainTest").build().output
+
+        assertFalse("would run everything" in output, output)
+        val mapDir = File(dir, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory)
+        assertFalse("declared-path-changed" in File(mapDir, "explain.json").readText(), output)
+    }
+
+    @Test
+    fun `a scoped test pattern that names no test is reported once, across forks`(@TempDir dir: File) {
+        val declaring = minimalBuild + System.lineSeparator() +
+            """tasks.test { maxParallelForks = 2 }""" + System.lineSeparator() +
+            """yoriwake { dependsOn("test", "/docker/**", "dev.sample.AlphaTest", "dev.sample.BetaTest", "dev.sample.Typoo") }"""
+        fixtureChangedAfterCapture(dir, declaring, secondTest)
+
+        val output = runner(dir, ":app:test", "-Pyoriwake.select").build().output
+
+        assertEquals(setOf("dev.sample.AlphaTest", "dev.sample.BetaTest"), ranTests(app(dir)), output)
+        val warnings = output.lines().filter { "matched NO test" in it && "dependsOn test pattern" in it }
+        assertEquals(1, warnings.size, output)
+        assertContains(warnings.single(), "'dev.sample.Typoo'")
     }
 
     @Test

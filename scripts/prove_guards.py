@@ -176,6 +176,8 @@ CONTROLS_SRC = "bench/controls.py"
 COST_SRC = "bench/cost.py"
 SELECTION_FILTER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/SelectionFilter.java"
 SELECTION_RUN = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/SelectionRun.java"
+ALWAYS_RUN = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/AlwaysRun.java"
+CLASS_ANNOTATIONS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/ClassAnnotations.java"
 CLASS_VERDICTS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/ClassVerdicts.java"
 JUNIT4_SELECTION = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/engines/JUnit4Selection.java"
 LOADED_CLASS_RECORDER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/LoadedClassRecorder.java"
@@ -4336,6 +4338,39 @@ MUTATIONS = [
     ("a pinned test stops recording always-run", RULES,
      "            found.add(Rule.ALWAYS_RUN);", "",
      agent_suite, "setup coverage, an unknown outcome, a test the map never saw and a pin are each a rule"),
+    # An always-run annotation entry reaches a class through its meta-annotations and supertypes.
+    ("an always-run annotation stops following meta-annotations", CLASS_ANNOTATIONS,
+     "                types.add(annotation);\n", "",
+     agent_suite, "meta-annotations are followed two levels deep"),
+    ("an always-run annotation stops reaching a class through its supertypes", CLASS_ANNOTATIONS,
+     "            types.addAll(shape.supertypes);\n", "",
+     agent_suite, "a superclass's annotation counts without @Inherited, as do an interface's and an enclosing class's"),
+    ("the Platform filter stops pinning by annotation", SELECTION_FILTER,
+     "        return isPinnedByName(descriptor) | isPinnedByAnnotation(descriptor);",
+     "        return isPinnedByName(descriptor);",
+     functional_suite, "an annotation in the build script pins every test class carrying it"),
+    ("plain JUnit 4 stops pinning by annotation", JUNIT4_SELECTION,
+     "                        | pins.matchesClass(classes.get(id), ClassAnnotations.JVM::of),",
+     "                        ,",
+     functional_suite, "an annotation entry pins a plain JUnit 4 class carrying it"),
+    # An entry never marked matched is named as protecting nothing while it pins.
+    ("an always-run annotation entry that pinned a class still reads as unmatched", ALWAYS_RUN,
+     "                    matched.add(entry);\n", "",
+     agent_suite, "an annotation entry pins a class carrying it, and tracks its match apart from the patterns"),
+    # A build-declared dependsOn entry scoped to tests selects them in the test JVM, on both filters.
+    ("a dependsOn entry scoped to tests stops selecting them", SELECTION_FILTER,
+     "        if (declared) {",
+     "        if (false) {",
+     agent_suite, "a build entry scoped to tests selects the tests it names when its glob matches a changed path"),
+    ("plain JUnit 4 stops honouring a dependsOn entry scoped to tests", JUNIT4_SELECTION,
+     "                declared::get, ids, keepReason);",
+     "                id -> false, ids, keepReason);",
+     functional_suite, "a dependsOn entry scoped to a plain JUnit 4 class runs it when its glob matches"),
+    # The agent's own read of a class file is not a test's: recorded, it would widen later selections.
+    ("reading a class's annotations is recorded as a test's read", CLASS_ANNOTATIONS,
+     "        Set<String> found = TouchRecorder.JVM.unobserved(() -> walk(className));",
+     "        Set<String> found = walk(className);",
+     agent_suite, "reading a class's annotations records no read or lookup of its class files"),
     # A Kotest spec left out makes Kotest run no test at all, and the task still passes.
     ("a Kotest spec the change cannot reach is excluded again", FILTER_RULE,
      "        if (engineRunsEverything(id)) {\n            return Verdict.ENGINE_RUNS_EVERYTHING;",

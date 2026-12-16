@@ -229,6 +229,13 @@ internal abstract class ExplainTask : DefaultTask() {
     @get:Internal("matched against the change set in the action; the task is untracked")
     var declared: List<Pair<String, String>> = emptyList()
 
+    /**
+     * Each entry scoped to tests: its glob resolved, and the entry as written (`glob{pattern,...}`).
+     * Judged when the tests run, so only reported, and checked for a glob that matches no file.
+     */
+    @get:Internal("reported only; the task is untracked")
+    var scopedDeclared: List<Pair<String, String>> = emptyList()
+
     /** The test task's project directory relative to the root, `""` for the root project: what its tags resolve against. */
     @get:Internal("resolves the last test run's depends-on tags; the task is untracked")
     var projectDir: String = ""
@@ -723,7 +730,8 @@ internal abstract class ExplainTask : DefaultTask() {
             }
             // Tags only a test JVM sees, so the last test run's; entries as the build declares them now.
             val unmatched = UnmatchedDeclarations.explain(
-                taskPath, declared, mapDir, projectDir, { ChangeDetection.rawGit(rootDir, it) }, logger::warn, logger::lifecycle,
+                taskPath, declared + scopedDeclared, mapDir, projectDir, { ChangeDetection.rawGit(rootDir, it) },
+                logger::warn, logger::lifecycle,
             )
             writeExplanation(
                 mapDir, taskPath, base, scoped, established, decision, widening, capture, step.forcing, branch,
@@ -831,6 +839,7 @@ internal abstract class ExplainTask : DefaultTask() {
         writeQuery(
             QueryReport.decided(
                 common, answer, scoped, facts.testOutputs.files, facts.classpath.files, ::isAgentJar, options.alwaysRun,
+                scopedDependsOn = scopedDeclared.map { it.second },
                 platform = options.platform.getOrElse(true), classGranularity = options.classGranularity, limit = options.limit.orNull,
             )
         )
@@ -923,7 +932,10 @@ internal abstract class ExplainTask : DefaultTask() {
                     task.normalizedResources.set(it.resources)
                     task.normalizedAttributes.set(it.attributes)
                 }
-                task.declared = declarations.filter { it.task == testName }.map { it.resolved to it.glob }
+                // An entry scoped to tests runs only them, judged when the tests run: never the task in full.
+                task.declared = declarations.filter { it.task == testName && it.tests == null }.map { it.resolved to it.glob }
+                task.scopedDeclared = declarations.filter { it.task == testName && it.tests != null }
+                    .map { it.resolved to "${it.glob}{${it.tests!!.joinToString(",")}}" }
                 task.projectDir = project.rootDir.toPath().relativize(project.projectDir.toPath()).joinToString("/")
                 task.testInputs = test.inputs.files
                 task.testOwned = test.classpath + test.testClassesDirs
