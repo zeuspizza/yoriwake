@@ -15,6 +15,10 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+### Changed
+
+- Native libraries re-reviewed: Netty io_uring up to 4.2.22.Final, netty-tcnative BoringSSL up to 2.0.86.Final and SQLite JDBC 3.54.1.0 and 3.55.0.0 count as reviewed. Map: left alone.
+
 ## [0.10.0] - 2026-12-13
 
 **Your map:** repaired on the next build. Where a test `-D` value carries the OS version, one full run on another kernel; an Android module with instrumented classes keeps forcing build edits until its next capture; a trusted-map list written by 0.9.0 vouches for no map until the default branch records and lists it again. Every other change leaves the map alone ([From 0.9.0 to 0.10.0](docs/reference.md#from-090-to-0100)).

@@ -40,12 +40,17 @@ class ReviewedLibrariesStaticTest {
     fun `netty-tcnative without the BoringSSL artifact is the OpenSSL build, reviewed and left off`() {
         val netty = setOf("io/netty/util/internal/NativeLibraryUtil.class")
         assertEquals(Standing.LEFT_OFF, standing("libnetty_tcnative_linux_x86_64.so", netty))
+        val pom = "META-INF/maven/io.netty/netty-tcnative-boringssl-static/pom.properties"
+        for (version in listOf("2.0.84.Final", "2.0.85.Final", "2.0.86.Final")) {
+            assertEquals(
+                Standing.REVIEWED,
+                standing("libnetty_tcnative_linux_x86_64.so", netty, mapOf(pom to "version=$version\n")),
+                version,
+            )
+        }
         assertEquals(
-            Standing.REVIEWED,
-            standing(
-                "libnetty_tcnative_linux_x86_64.so", netty,
-                mapOf("META-INF/maven/io.netty/netty-tcnative-boringssl-static/pom.properties" to "version=2.0.84.Final\n"),
-            ),
+            Standing.UNREVIEWED,
+            standing("libnetty_tcnative_linux_x86_64.so", netty, mapOf(pom to "version=2.0.87.Final\n")),
         )
     }
 
@@ -53,7 +58,9 @@ class ReviewedLibrariesStaticTest {
     fun `a conditional entry counts only at a reviewed version with its guard class`() {
         val sqlite = setOf("org/sqlite/SQLiteJDBCLoader.class", "org/sqlite/core/NativeDB.class")
         val pom = "META-INF/maven/org.xerial/sqlite-jdbc/pom.properties"
-        assertEquals(Standing.REVIEWED, standing("libsqlitejdbc.so", sqlite, mapOf(pom to "version=3.53.4.0")))
+        for (version in listOf("3.53.4.0", "3.54.1.0", "3.55.0.0")) {
+            assertEquals(Standing.REVIEWED, standing("libsqlitejdbc.so", sqlite, mapOf(pom to "version=$version")), version)
+        }
         assertEquals(Standing.UNREVIEWED, standing("libsqlitejdbc.so", sqlite, mapOf(pom to "version=3.40.0.0")))
     }
 

@@ -45,14 +45,14 @@ public final class ReviewedLibraries {
         {"io.netty.util.internal.NativeLibraryUtil", "libnetty_transport_native_io_uring42(_[a-z0-9_]+)?[0-9]*\\.so",
             "io/netty/channel/uring/SubmissionQueue",
             "META-INF/maven/io.netty/netty-transport-classes-io_uring/pom.properties",
-            "4.2.18.Final,4.2.19.Final"},
+            "4.2.18.Final,4.2.19.Final,4.2.20.Final,4.2.21.Final,4.2.22.Final"},
         // The incubator's transport.
         {"io.netty.util.internal.NativeLibraryUtil", "libnetty_transport_native_io_uring_[a-z0-9_]+\\.so"},
         // netty-tcnative's BoringSSL build only: its OpenSSL build ships files of the same names and
         // reads a configuration file and modules from paths the environment names. Told apart by the
         // loaded bytes against the resource of the jar that declares the artifact.
         {"io.netty.util.internal.NativeLibraryUtil", "libnetty_tcnative(_[a-z0-9_]+)?[0-9]*\\.(so|dylib|jnilib)",
-            "identity:io.netty", "netty-tcnative-boringssl-static", "2.0.84.Final"},
+            "identity:io.netty", "netty-tcnative-boringssl-static", "2.0.84.Final,2.0.85.Final,2.0.86.Final"},
         {"io.netty.util.internal.NativeLibraryUtil",
             "libnetty_resolver_dns_native_macos(_(x86_64|aarch_64))?[0-9]*\\.(dylib|jnilib)"},
         {"org.conscrypt.NativeLibraryUtil", "libconscrypt_openjdk_jni(-[a-z]+-[a-z0-9_]+)?[0-9]*\\.(so|dylib|jnilib)"},
@@ -75,7 +75,8 @@ public final class ReviewedLibraries {
         {"org.sqlite.SQLiteJDBCLoader",
             "(sqlite-([0-9.]+|unknown)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-)?"
                 + "libsqlitejdbc\\.(so|dylib|jnilib)",
-            "org/sqlite/core/NativeDB", "META-INF/maven/org.xerial/sqlite-jdbc/pom.properties", "3.53.4.0"},
+            "org/sqlite/core/NativeDB", "META-INF/maven/org.xerial/sqlite-jdbc/pom.properties",
+            "3.53.4.0,3.54.1.0,3.55.0.0"},
         // Gradle's native-platform reads no file's content, but a link it makes and a working
         // directory it changes hide later reads: safe while both calls are guarded. Its jar has no
         // version file; the hash of its natives tells 0.22-milestone-29 and -30 apart from the rest.

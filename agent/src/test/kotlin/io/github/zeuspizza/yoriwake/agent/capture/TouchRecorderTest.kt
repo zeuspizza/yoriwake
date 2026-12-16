@@ -823,7 +823,7 @@ class TouchRecorderTest {
     fun `Netty's io_uring with its guard armed counts as a lookup of every class, until it is given an open`(
         @TempDir dir: File,
     ) {
-        for (version in listOf("4.2.18.Final", "4.2.19.Final")) {
+        for (version in listOf("4.2.18.Final", "4.2.19.Final", "4.2.20.Final", "4.2.21.Final", "4.2.22.Final")) {
             val recorder = TouchRecorder().apply { guards = GuardHooks(null) }
             recorder.library(arrayOf<Any>(IoUringStandIn(File(dir, version).apply { mkdirs() }, version).caller, ioUringFile))
             assertEquals(listOf(any), drained(recorder), version)
@@ -836,11 +836,11 @@ class TouchRecorderTest {
     @Test
     fun `Netty's io_uring at a version nobody reviewed touches every class from its load`(@TempDir dir: File) {
         val recorder = TouchRecorder().apply { guards = GuardHooks(null) }
-        recorder.library(arrayOf<Any>(IoUringStandIn(dir, "4.2.20.Final").caller, ioUringFile))
+        recorder.library(arrayOf<Any>(IoUringStandIn(dir, "4.2.17.Final").caller, ioUringFile))
 
         assertEquals(
             listOf(AgentContract.TOUCH_ALL to "a reviewed native library was loaded without its condition: "
-                + ioUringFile.substringAfterLast('/') + ", since its version 4.2.20.Final is not one reviewed"),
+                + ioUringFile.substringAfterLast('/') + ", since its version 4.2.17.Final is not one reviewed"),
             drained(recorder),
         )
     }
