@@ -166,6 +166,19 @@ class AlwaysRunTest {
         assertTrue(pinned.matchesClass("com.acme.Unreadable", carrying("com.acme.Unreadable" to null)))
         assertTrue(pinned.matchesClass("com.acme.Throws") { error("malformed") })
         assertEquals(setOf("com.acme.Unreadable", "com.acme.Throws"), pinned.unreadable())
-        assertEquals(setOf("@a.B"), pinned.unmatched(), "an unreadable class proves no entry")
+        assertEquals(emptySet(), pinned.unmatched(), "an unreadable class may carry the entry, so it is not named")
+    }
+
+    @Test
+    fun `a class whose supertype could not be read is pinned unless an entry already matched`() {
+        val pinned = of("@a.B")
+        val reader = carrying(
+            "com.acme.Hidden" to setOf(AlwaysRun.UNREAD_SUPERTYPE),
+            "com.acme.Seen" to setOf("a.B", AlwaysRun.UNREAD_SUPERTYPE),
+        )
+
+        assertTrue(pinned.matchesClass("com.acme.Hidden", reader))
+        assertTrue(pinned.matchesClass("com.acme.Seen", reader))
+        assertEquals(setOf("com.acme.Hidden"), pinned.unreadable())
     }
 }

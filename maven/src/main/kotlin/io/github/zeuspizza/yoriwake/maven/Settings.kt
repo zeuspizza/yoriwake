@@ -239,6 +239,9 @@ internal class Settings(
                                 "so it declares nothing here."
                         )
                     }
+                    if (glob.endsWith("}") && '{' in glob) {
+                        refuse("names tests in `{...}`, which only the Gradle plugin reads so far; on Maven an entry runs its execution in full")
+                    }
                     PathGlob.problem(glob)?.let { refuse("has a glob that $it") }
                     DependsOn(id, glob, PathGlob.resolve(glob, moduleDir))
                 }

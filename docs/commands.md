@@ -232,6 +232,19 @@ list one only if no test depends on what is generated in it.
 
 `pathIgnore` does the same job with guards; see [Paths no test reads](reference.md#paths-no-test-reads).
 
+`alwaysRun` also takes `@` and an annotation's full name,
+`alwaysRun.add("@org.testcontainers.junit.jupiter.Testcontainers")` (on Maven
+`<pattern>@org.testcontainers.junit.jupiter.Testcontainers</pattern>`, on the command line
+`-Pyoriwake.alwaysRun=@...`): it pins every test class that carries the annotation, on the class
+itself, on a superclass, interface or enclosing class whatever `@Inherited` says, or as a
+meta-annotation of one of those. A nested annotation is written `@com.acme.Outer$Slow` or
+`@com.acme.Outer.Slow`; a `*` fails the build. The annotations are read from the class files, so
+no class is loaded for it. A test class whose class file, or a supertype's, cannot be read is
+pinned while such an entry is set, and the pins line counts it. An annotation most tests carry,
+such as `@SpringBootTest` in a Spring Boot suite, pins most of the suite; the pins line says how
+many tests were pinned. An entry that pins nothing is reported as a pattern is. A test method's own
+annotations do not count.
+
 `dependsOn` declares what coverage cannot see a test depend on: a compose file handed to a
 container, migrations a database runs, fixtures another process reads. Each entry is a `Test` task
 of the project and an Ant-style glob, relative to the project or, with a leading `/`, to the root

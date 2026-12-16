@@ -73,12 +73,15 @@ class DeclarationsTest {
     fun `a scoped entry with no pattern, an empty one, one that names every test or an annotation fails naming itself`() {
         for ((entry, why) in listOf(
             "test=db/**{}" to "has an empty test pattern",
-            "test=db/**{a,,b}" to "has an empty test pattern",
-            "test=db/**{a, }" to "has an empty test pattern",
+            "test=db/**{a.B,,c.D}" to "has an empty test pattern",
+            "test=db/**{a.B, }" to "has an empty test pattern",
             "test=db/**{*}" to "would run every test of the task",
             "test=db/**{@dev.sample.Slow}" to "names an annotation",
-            "test=db/{x}/**{a}" to "braces are not supported",
-            "db/**{a}" to "is not `task=glob`",
+            "test=db/**{a.B;c.D}" to "that is not a name",
+            "test=db/**{a.B=c}" to "that is not a name",
+            "test=config/app.{yml,yaml}" to "no full test name",
+            "test=db/{x}/**{a.B}" to "braces are not supported",
+            "db/**{a.B}" to "is not `task=glob`",
         )) {
             val failure = assertThrows<InvalidUserDataException> { Declarations.parse(listOf(entry), "", ":", tasks) }
             assertContains(failure.message.orEmpty(), "dependsOn holds '$entry'")

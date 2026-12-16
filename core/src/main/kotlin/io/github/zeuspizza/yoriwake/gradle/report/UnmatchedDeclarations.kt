@@ -72,7 +72,8 @@ internal object UnmatchedDeclarations {
      */
     fun scopedPatterns(mapDir: File): List<Pair<String, String>> {
         val parts = mapDir.listFiles { file ->
-            file.name.startsWith("${AgentContract.DECISIONS_FILE}.") && file.name.endsWith(AgentContract.DECISIONS_PART_SUFFIX)
+            file.name.startsWith("${AgentContract.DECISIONS_FILE}.") &&
+                file.name.endsWith(AgentContract.DECISIONS_PART_SUFFIX)
         }.orEmpty()
         val matched = mutableMapOf<Pair<String, String>, Boolean>()
         for (part in parts) {
@@ -87,9 +88,10 @@ internal object UnmatchedDeclarations {
         return matched.filterValues { !it }.keys.sortedWith(compareBy({ it.first }, { it.second }))
     }
 
+    /** [glob] is root-relative, as the test JVM matched it, not as the entry wrote it. */
     fun scopedPatternLine(taskPath: String, glob: String, pattern: String): String =
-        "[yoriwake] $taskPath: dependsOn test pattern '$pattern' (for '$glob') matched NO test, so it protects " +
-            "nothing; check its spelling."
+        "[yoriwake] $taskPath: dependsOn test pattern '$pattern' (for the root-relative glob '$glob') matched " +
+            "NO test, so it protects nothing; check its spelling."
 
     /** The globs, as written, of [declared] (`resolved to glob`) that match no file. */
     fun entries(declared: List<Pair<String, String>>, git: (List<String>) -> String?): List<String> {

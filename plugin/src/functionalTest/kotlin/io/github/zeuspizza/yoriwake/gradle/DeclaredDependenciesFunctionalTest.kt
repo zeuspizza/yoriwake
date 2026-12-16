@@ -134,6 +134,8 @@ class DeclaredDependenciesFunctionalTest : FunctionalTestSupport() {
         val output = runner(dir, ":app:yoriwakeExplainTest").build().output
 
         assertFalse("would run everything" in output, output)
+        val mapDir = File(dir, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory)
+        assertFalse("declared-path-changed" in File(mapDir, "explain.json").readText(), output)
     }
 
     @Test

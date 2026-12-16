@@ -49,6 +49,8 @@ public final class JUnit4Selection {
     /** JUnit 3's runner, which runs a method whatever {@code @Ignore} it carries. */
     private static final String JUNIT3_RUNNER = "org.junit.internal.runners.JUnit38ClassRunner";
     private static final String FILTERABLE = "org.junit.runner.manipulation.Filterable";
+    private static final java.util.regex.Pattern BINARY_NAME =
+            java.util.regex.Pattern.compile("[\\p{L}_$][\\p{L}\\p{N}_$]*(\\.[\\p{L}_$][\\p{L}\\p{N}_$]*)*");
 
     /** Set at install, on a run that narrows plain JUnit 4; null elsewhere, which runs every class. */
     private static volatile JUnit4Selection active;
@@ -116,13 +118,18 @@ public final class JUnit4Selection {
             // An ignored test never runs and the capture never records it, so judging it would keep
             // its class on every run as never seen. JUnit 3 runs it anyway, so there it is judged.
             if (!JUNIT3_RUNNER.equals(runner.getClass().getName()) && ignored(leaf)) {
+                // Still marked: a scoped pattern naming only ignored tests names tests that exist.
+                String ignoredName = invoke(leaf, "getClassName") + "." + invoke(leaf, "getMethodName");
+                run.declaredSelects(ignoredName, ignoredName.replace('$', '.'));
                 continue;
             }
             String id = JUnit4Events.idOf(leaf);
             if (id != null) {
                 ids.add(id);
                 names.put(id, invoke(leaf, "getClassName") + "." + invoke(leaf, "getMethodName"));
-                classes.put(id, (String) invoke(leaf, "getClassName"));
+                // A runner may name a leaf with no class at all ("Feature: login"): no class file to read.
+                String leafClass = (String) invoke(leaf, "getClassName");
+                classes.put(id, leafClass != null && BINARY_NAME.matcher(leafClass).matches() ? leafClass : null);
             }
         }
         boolean counted = run.daemonRefusal() == null && run.selectionRequested();

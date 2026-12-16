@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.agent.capture
 
 import annotated.Fixtures
+import io.github.zeuspizza.yoriwake.agent.select.AlwaysRun
 import org.junit.jupiter.api.Test
 import java.net.URLClassLoader
 import kotlin.test.assertEquals
@@ -58,6 +59,29 @@ class ClassAnnotationsTest {
             setOf(Fixtures.Looped::class.java.name, Fixtures.PingA::class.java.name, Fixtures.PingB::class.java.name),
             carried(Fixtures.Cyclic::class.java),
         )
+    }
+
+    @Test
+    fun `a repeatable annotation used twice is carried, not only its container`() {
+        assertEquals(
+            setOf(Fixtures.Slows::class.java.name, Fixtures.Slow::class.java.name),
+            carried(Fixtures.Repeated::class.java),
+        )
+    }
+
+    @Test
+    fun `a supertype that cannot be read is marked, an annotation type that cannot be read is not`() {
+        val withoutBase = ClassAnnotations { name ->
+            if (name == Fixtures.Base::class.java.name) null
+            else Fixtures::class.java.classLoader.getResourceAsStream(name.replace('.', '/') + ".class")?.use { it.readBytes() }
+        }
+        assertEquals(setOf(AlwaysRun.UNREAD_SUPERTYPE), withoutBase.of(Fixtures.Derived::class.java.name))
+
+        val withoutContainer = ClassAnnotations { name ->
+            if (name == container) null
+            else Fixtures::class.java.classLoader.getResourceAsStream(name.replace('.', '/') + ".class")?.use { it.readBytes() }
+        }
+        assertEquals(setOf(container), withoutContainer.of(Fixtures.Direct::class.java.name))
     }
 
     @Test

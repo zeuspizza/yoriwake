@@ -1066,20 +1066,10 @@ Three things differ:
   unaffected.
 - **Order-dependent tests.** Selection removes tests, so it changes what ran before what. Coverage
   cannot see that dependency. Pin the ones you know about: `@Tag("yoriwake-always-run")`,
-  `yoriwake { alwaysRun.add("com.acme.FlakyTest") }`, or `-Pyoriwake.alwaysRun=<glob>`. A pin only
-  ever adds tests, and a pattern that matches nothing is reported.
-  - **Pinning by annotation.** An `alwaysRun` entry of `@` and an annotation's full name,
-    `alwaysRun.add("@org.testcontainers.junit.jupiter.Testcontainers")` (on Maven
-    `<pattern>@org.testcontainers.junit.jupiter.Testcontainers</pattern>`, on the command line
-    `-Pyoriwake.alwaysRun=@...`), pins every test class that carries it: on the class itself, on a
-    superclass, interface or enclosing class whatever `@Inherited` says, or as a meta-annotation of
-    one of those. A nested annotation is written `@com.acme.Outer$Slow` or `@com.acme.Outer.Slow`. It
-    takes no `*`, which fails the build. The annotations are read from the class files, so reading
-    them loads no class. A test class whose class file cannot be read is pinned while such an entry
-    is set, and the pins line counts it. An annotation most tests carry, such as `@SpringBootTest` in
-    a Spring Boot suite, pins most of the suite; the pins line says how many tests were pinned. An
-    entry that pins nothing is reported as a pattern is. A test method's own annotations do not
-    count.
+  `yoriwake { alwaysRun.add("com.acme.FlakyTest") }`, or `-Pyoriwake.alwaysRun=<glob>`, or every
+  test class carrying an annotation, `alwaysRun.add("@com.acme.OrderDependent")`
+  ([Properties and tasks](commands.md#properties-and-tasks)). A pin only ever adds tests, and a
+  pattern that matches nothing is reported.
 - **State kept outside the test JVM.** A server, a database, the network, or a file one test JVM
   writes and a later one reads. The agent sees only its own JVM, and a socket or a database
   connection says nothing about which classes the other side depends on; forcing on them would run
@@ -1100,10 +1090,11 @@ Three things differ:
     (a glob over the server's sources; a leading `/` for another module's) selects them when such a
     path changes, on Gradle and Maven. `dependsOn("integrationTest", "src/main/**")` (on Maven,
     `<entry>integration-test=src/main/**</entry>`) runs the whole task or execution in full on such
-    a change, so it suits one that holds only such tests. On Gradle,
-    `dependsOn("integrationTest", "src/main/**", "*ContainerIT")` runs only the tests it names.
-    `alwaysRun` runs them every time, and `alwaysRun.add("@org.testcontainers.junit.jupiter.Testcontainers")`
-    every test class carrying that annotation ([Pinning by annotation](#what-is-not-supported)).
+    a change, so it suits one that holds only such tests. On Gradle only,
+    `dependsOn("integrationTest", "src/main/**", "*ContainerIT")` runs just the tests it names.
+    `alwaysRun` runs them every time, and
+    `alwaysRun.add("@org.testcontainers.junit.jupiter.Testcontainers")` every test class carrying
+    that annotation ([Properties and tasks](commands.md#properties-and-tasks)).
   - A container image the test builds itself from the project's jar (Testcontainers'
     `ImageFromDockerfile().withFileFromPath(...)`) is different: the test JVM reads the jar, which
     counts as a read of each class file in it, under `BOOT-INF/classes/` or `WEB-INF/classes/`
@@ -2794,8 +2785,8 @@ the Gradle plugin.
   `-Dyoriwake.recordSequentially`, `-Dyoriwake.narrowDependencies`,
   `-Dyoriwake.narrowLineOnlyChanges`, the audit's
   `-Dyoriwake.audit.measureToll` with its two timings, and `-Dyoriwake.alwaysRun=<glob>[,<glob>…]`
-  for one run, annotation entries (`@com.acme.Slow`) included. The off switch is `-Dyoriwake.enabled=false`; Gradle's `yoriwake.disabled` is not
-  read here.
+  for one run, annotation entries (`@com.acme.Slow`) included. The off switch is
+  `-Dyoriwake.enabled=false`; Gradle's `yoriwake.disabled` is not read here.
 - **Settings** go in the plugin's `<configuration>`, read from the first module of the build that
   declares the plugin, usually the root POM: `<enabled>`, `<fullRunBranches>` (one `<branch>`
   each), `largeChangeThreshold`, `fullRunEveryBuilds`, `fullRunEveryDays`. `<alwaysRun>` (one

@@ -76,4 +76,20 @@ public final class Fixtures {
     public static class Cyclic {}
 
     public static class Plain {}
+
+    @Retention(RetentionPolicy.RUNTIME)
+    @java.lang.annotation.Repeatable(Slows.class)
+    public @interface Slow {
+        String value();
+    }
+
+    @Retention(RetentionPolicy.RUNTIME)
+    public @interface Slows {
+        Slow[] value();
+    }
+
+    /** Compiled as {@code @Slows({@Slow("a"), @Slow("b")})}. */
+    @Slow("a")
+    @Slow("b")
+    public static class Repeated {}
 }

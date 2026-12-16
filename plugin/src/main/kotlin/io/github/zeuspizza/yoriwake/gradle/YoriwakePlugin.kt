@@ -564,6 +564,13 @@ public abstract class YoriwakeExtension {
      * whole task.
      */
     public fun dependsOn(task: String, glob: String, vararg tests: String) {
+        // Joined into one entry, so a pattern holding the entry's own separators would split silently.
+        tests.firstOrNull { pattern -> pattern.any { it in ",{};=" } }?.let {
+            throw org.gradle.api.InvalidUserDataException(
+                "[yoriwake] dependsOn(\"$task\", \"$glob\", ...) has a test pattern, '$it', holding one of `,{};=`, which no " +
+                    "test name holds."
+            )
+        }
         dependsOn.add(if (tests.isEmpty()) "$task=$glob" else "$task=$glob{${tests.joinToString(",")}}")
     }
 

@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.agent.capture;
 
+import io.github.zeuspizza.yoriwake.agent.select.AlwaysRun;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.util.ArrayDeque;
@@ -49,7 +50,10 @@ public final class ClassAnnotations {
 
     /**
      * The binary names of every annotation {@code className} carries, or null when its own class
-     * file cannot be read. A supertype or annotation type that cannot be read ends that branch only.
+     * file cannot be read. A supertype or enclosing class that cannot be read adds {@link
+     * AlwaysRun#UNREAD_SUPERTYPE}: what it carries is unknown. An annotation type that cannot be read
+     * ends that branch only: a framework reads its annotations at run time, so one it acts on is on
+     * the class path the test class was read from.
      */
     public Set<String> of(String className) {
         if (className == null) {
@@ -70,6 +74,7 @@ public final class ClassAnnotations {
         }
         Set<String> annotations = new LinkedHashSet<>();
         Set<String> visited = new HashSet<>();
+        Set<String> hierarchy = new HashSet<>();
         Deque<String> types = new ArrayDeque<>();
         types.add(className);
         while (!types.isEmpty()) {
@@ -78,6 +83,9 @@ public final class ClassAnnotations {
                 continue;
             }
             Shape shape = shapeOf(type);
+            if (shape == UNREADABLE && hierarchy.contains(type)) {
+                annotations.add(AlwaysRun.UNREAD_SUPERTYPE);
+            }
             for (String annotation : shape.annotations) {
                 if (skipped(annotation)) {
                     continue;
@@ -88,6 +96,7 @@ public final class ClassAnnotations {
                 types.add(annotation);
             }
             types.addAll(shape.supertypes);
+            hierarchy.addAll(shape.supertypes);
         }
         return Collections.unmodifiableSet(annotations);
     }
@@ -148,7 +157,7 @@ public final class ClassAnnotations {
             @Override
             public AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
                 annotations.add(Type.getType(descriptor).getClassName());
-                return null;
+                return nested(annotations);
             }
         }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         if (outer[0] == null && internal.lastIndexOf('$') > internal.lastIndexOf('/')) {
@@ -159,6 +168,25 @@ public final class ClassAnnotations {
             supertypes.add(binary(outer[0]));
         }
         return new Shape(annotations, supertypes);
+    }
+
+    /**
+     * Collects the annotations held as values of another: a {@code @Repeatable} annotation used twice
+     * is compiled into its container's {@code value} array, and must still count as carried.
+     */
+    private static AnnotationVisitor nested(final List<String> annotations) {
+        return new AnnotationVisitor(Opcodes.ASM9) {
+            @Override
+            public AnnotationVisitor visitAnnotation(String name, String descriptor) {
+                annotations.add(Type.getType(descriptor).getClassName());
+                return this;
+            }
+
+            @Override
+            public AnnotationVisitor visitArray(String name) {
+                return this;
+            }
+        };
     }
 
     private static String binary(String internalName) {

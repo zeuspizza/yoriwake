@@ -28,6 +28,12 @@ public final class AlwaysRun {
      */
     public static final String TAG = "yoriwake-always-run";
 
+    /**
+     * Among the annotations a class carries, says a supertype or enclosing class could not be read,
+     * so an entry may be carried unseen. Not a name any annotation can have.
+     */
+    public static final String UNREAD_SUPERTYPE = "?unread-supertype";
+
     private static final AlwaysRun NOTHING = new AlwaysRun(
             Collections.<String>emptyList(), Collections.<Pattern>emptyList(), Collections.<String>emptyList());
 
@@ -152,6 +158,11 @@ public final class AlwaysRun {
                 }
             }
         }
+        if (!hit && carried.contains(UNREAD_SUPERTYPE)) {
+            // Doubt runs it: the unread supertype may carry an entry.
+            unreadable.add(className);
+            return true;
+        }
         return hit;
     }
 
@@ -173,6 +184,10 @@ public final class AlwaysRun {
         Set<String> left = new LinkedHashSet<>(sources);
         synchronized (matched) {
             left.removeAll(matched);
+        }
+        if (!unreadable().isEmpty()) {
+            // A class whose annotations could not be read may carry any annotation entry.
+            left.removeAll(annotations);
         }
         return left;
     }

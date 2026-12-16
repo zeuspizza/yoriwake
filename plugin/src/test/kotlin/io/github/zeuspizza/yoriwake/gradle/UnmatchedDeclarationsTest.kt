@@ -110,4 +110,15 @@ class UnmatchedDeclarationsTest {
     fun `no record parts means no run has seen the tags`(@TempDir dir: File) {
         assertNull(UnmatchedDeclarations.tags(dir, ""))
     }
+
+    @Test
+    fun `a scoped test pattern is unmatched only when no record part matched it`(@TempDir dir: File) {
+        fun part(name: String, vararg notes: String) =
+            File(dir, "${AgentContract.DECISIONS_FILE}.$name${AgentContract.DECISIONS_PART_SUFFIX}")
+                .writeText(notes.joinToString("") { "${AgentContract.NOTE_PREFIX}${AgentContract.DEPENDS_ON_TESTS_NOTE}\t$it\n" })
+        part("a", "db/**\tdev.AlphaTest\t1", "db/**\tdev.BetaTest\t0", "db/**\tdev.Typo\t0")
+        part("b", "db/**\tdev.AlphaTest\t0", "db/**\tdev.BetaTest\t1", "db/**\tdev.Typo\t0", "db/**\tshort")
+
+        assertEquals(listOf("db/**" to "dev.Typo"), UnmatchedDeclarations.scopedPatterns(dir))
+    }
 }

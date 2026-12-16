@@ -47,16 +47,28 @@ internal object Declarations {
                 refuse("names no `Test` task of this project (it has ${testTasks.sorted().joinToString().ifEmpty { "none" }})")
             }
             PathGlob.problem(glob)?.let { refuse("has a glob that $it") }
-            val tests = if (!scoped) null else rest.substringAfterLast('{').dropLast(1).split(',').map(String::trim).also { patterns ->
-                if (patterns.any(String::isEmpty)) refuse("has an empty test pattern")
-                patterns.forEach { pattern ->
-                    if (pattern.startsWith("@")) refuse("names an annotation, '$pattern', which a scoped entry does not take")
-                    if ('{' in pattern || '}' in pattern || ';' in pattern || '=' in pattern) refuse("has a test pattern, '$pattern', that is not a name")
-                    runCatching { AlwaysRun.from(pattern) }.onFailure {
-                        refuse("has a test pattern, '$pattern', that would run every test of the task: use `task=glob` for that")
-                    }
-                }
-            }
+            val tests = if (scoped) testsOf(rest.substringAfterLast('{').dropLast(1), ::refuse) else null
             Declaration(task, glob, PathGlob.resolve(glob, projectDir), tests)
         }
+
+    /**
+     * The `{...}` part's test patterns, or a refusal through [refuse]. A pattern is matched against a
+     * test's full name, so one with neither a `.` nor a `*` names no test: it is a brace glob
+     * (`app.{yml,yaml}`) read as patterns, or a class written without its package.
+     */
+    private fun testsOf(inside: String, refuse: (String) -> Nothing): List<String> {
+        val patterns = inside.split(',').map(String::trim)
+        if (patterns.any(String::isEmpty)) refuse("has an empty test pattern")
+        for (pattern in patterns) {
+            if (pattern.startsWith("@")) refuse("names an annotation, '$pattern', which a scoped entry does not take")
+            if (pattern.any { it in "{};=" }) refuse("has a test pattern, '$pattern', that is not a name")
+            if ('.' !in pattern && '*' !in pattern) {
+                refuse("has a test pattern, '$pattern', that is no full test name (a brace glob is not supported)")
+            }
+            runCatching { AlwaysRun.from(pattern) }.onFailure {
+                refuse("has a test pattern, '$pattern', that would run every test of the task: use `task=glob` for that")
+            }
+        }
+        return patterns
+    }
 }

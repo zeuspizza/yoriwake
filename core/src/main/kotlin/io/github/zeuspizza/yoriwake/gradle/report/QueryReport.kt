@@ -38,6 +38,8 @@ internal object QueryReport {
         val tags: List<String> = emptyList(),
         /** Why the tag scan did not finish, or null; an unfinished scan cannot rule a tag out. */
         val tagScanIncomplete: String? = null,
+        /** The `dependsOn` entries scoped to tests, `glob{pattern,...}`: the run adds what they name. */
+        val scopedDependsOn: List<String> = emptyList(),
     )
 
     /**
@@ -171,6 +173,7 @@ internal object QueryReport {
                 if (alsoRuns.changedTestClasses.isNotEmpty()) add("changed test classes may hold tests the map has never seen")
                 if (alsoRuns.alwaysRunPatterns.isNotEmpty()) add("always-run patterns are matched when the tests run")
                 alsoRuns.tags.forEach { add("tests tagged $it are judged when the tests run") }
+                alsoRuns.scopedDependsOn.forEach { add("tests the dependsOn entry $it names are judged when the tests run") }
                 if (inputs.unedited.isNotEmpty()) {
                     add("files named before they are edited are judged on their current bytes; an edit to a constant, an inline function or an annotation can widen the run")
                 }
@@ -219,7 +222,8 @@ internal object QueryReport {
             append("  \"alsoRuns\": { \"notInMapClasses\": ${Json.strings(alsoRuns.notInMapClasses)}, ")
             append("\"changedTestClasses\": ${Json.strings(alsoRuns.changedTestClasses)}, ")
             append("\"alwaysRunPatterns\": ${Json.strings(alsoRuns.alwaysRunPatterns)}, ")
-            append("\"tags\": ${Json.strings(alsoRuns.tags)}, \"tagScanIncomplete\": ${Json.string(alsoRuns.tagScanIncomplete)} },\n")
+            append("\"tags\": ${Json.strings(alsoRuns.tags)}, \"tagScanIncomplete\": ${Json.string(alsoRuns.tagScanIncomplete)}, ")
+            append("\"scopedDependsOn\": ${Json.strings(alsoRuns.scopedDependsOn)} },\n")
             variants?.let { decided ->
                 append("  \"variants\": {")
                 append(decided.entries.joinToString(",") { (name, variant) -> "\n    ${Json.string(name)}: ${variant.toJson()}" })
@@ -267,6 +271,7 @@ internal object QueryReport {
         platform: Boolean,
         classGranularity: Boolean,
         limit: Int?,
+        scopedDependsOn: List<String> = emptyList(),
     ): Answer {
         val changed = scoped.change.classPrefixes
         val head = Answer(
@@ -291,6 +296,7 @@ internal object QueryReport {
                 alwaysRunPatterns = alwaysRun,
                 tags = tags.found,
                 tagScanIncomplete = tags.incomplete,
+                scopedDependsOn = scopedDependsOn,
             ),
             openBecause = listOfNotNull(
                 "the task does not run on the JUnit Platform, so its runner decides whole classes when the tests run"

@@ -1,4 +1,4 @@
 ### Added
 
-- `dependsOn(task, glob, tests...)` takes test patterns: a changed path its glob matches runs those
-  tests, not the whole task (Gradle). Map: left alone.
+- `dependsOn(task, glob, tests...)` runs only the named tests when the glob matches a change. Map:
+  left alone.

@@ -10,6 +10,7 @@ import org.junit.platform.engine.TestDescriptor
 import org.junit.platform.engine.TestSource
 import org.junit.platform.engine.UniqueId
 import org.junit.platform.engine.support.descriptor.AbstractTestDescriptor
+import org.junit.platform.engine.support.descriptor.ClassSource
 import org.junit.platform.engine.support.descriptor.MethodSource
 import java.io.File
 import java.util.Optional
@@ -347,8 +348,28 @@ class SelectionFilterTest {
     }
 
     @Test
-    fun `a build entry's glob with a comma matches a changed path with one`(@TempDir dir: File) {
-        assertTrue(scoped(dir, entry("docker/users,v2.json", "Beta") + "," + entry("docker/100%.json", "Gamma"), "docker/users%2Cv2.json"))
+    fun `a build entry's glob with a comma or a percent matches a changed path with one`(@TempDir dir: File) {
+        val entries = entry("docker/users,v2.json", "Beta") + "," + entry("docker/100%.json", "Beta")
+        assertTrue(scoped(File(dir, "comma"), entries, "docker/users%2Cv2.json"))
+        assertTrue(scoped(File(dir, "percent"), entries, "docker/100%25.json"))
+        // Read, not refused as unreadable: a path neither glob matches selects nothing.
+        assertFalse(scoped(File(dir, "other"), entries, "docker/other.json"))
+    }
+
+    @Test
+    fun `an annotation entry pins a test whose class carries it, and a class that cannot be read`(@TempDir dir: File) {
+        writeMap(dir, record("Alpha", "com.acme.A"), record("Beta", "com.acme.B"))
+        selectingAgainst(dir, "com.acme.A")
+        System.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, "@annotated.Fixtures\$Container")
+        val filter = SelectionFilter(false)
+
+        val annotated = Sourced(testId("Beta"), true, ClassSource.from("annotated.Fixtures\$Direct"))
+        val plain = Sourced(testId("Beta"), true, ClassSource.from("annotated.Fixtures\$Plain"))
+        val unreadable = Sourced(testId("Beta"), true, ClassSource.from("dev.sample.NoSuchClass"))
+
+        assertTrue(filter.apply(annotated).included())
+        assertTrue(filter.apply(plain).excluded())
+        assertTrue(filter.apply(unreadable).included())
     }
 
     @Test
@@ -379,6 +400,21 @@ class SelectionFilterTest {
                 .filter { it.startsWith(AgentContract.NOTE_PREFIX + AgentContract.DEPENDS_ON_TESTS_NOTE + "\t") }
                 .map { io.github.zeuspizza.yoriwake.agent.contract.Tsv.split(it.removePrefix(AgentContract.NOTE_PREFIX)).drop(1) },
         )
+    }
+
+    @Test
+    fun `a run that judged no test notes no scoped pattern, so none reads as naming nothing`(@TempDir dir: File) {
+        writeMap(dir, record("Alpha", "com.acme.A"))
+        selectingAgainst(dir, "com.acme.A")
+        System.setProperty(AgentContract.DEPENDS_ON_TESTS_PROPERTY, entry("db/**", "Beta"))
+        val run = SelectionFilter::class.java.getDeclaredField("run").apply { isAccessible = true }
+            .get(SelectionFilter(false)) as io.github.zeuspizza.yoriwake.agent.select.SelectionRun
+
+        run.javaClass.getDeclaredMethod("noteDeclared").apply { isAccessible = true }.invoke(run)
+        val out = File(dir, "record").apply { mkdirs() }
+        run.decisions().writeTo(out)
+
+        assertFalse(File(out, AgentContract.DECISIONS_FILE).readText().contains(AgentContract.DEPENDS_ON_TESTS_NOTE))
     }
 
     @Test
