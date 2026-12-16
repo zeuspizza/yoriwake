@@ -109,4 +109,63 @@ class AlwaysRunTest {
     fun `the tag is namespaced so it cannot collide with a host's own vocabulary`() {
         assertTrue(AlwaysRun.TAG.startsWith("yoriwake-"), AlwaysRun.TAG)
     }
+
+    private fun carrying(vararg byClass: Pair<String, Set<String>?>): java.util.function.Function<String, Set<String>?> {
+        val known = byClass.toMap()
+        return java.util.function.Function { name -> if (name in known) known[name] else emptySet() }
+    }
+
+    @Test
+    fun `an annotation entry pins a class carrying it, and tracks its match apart from the patterns`() {
+        val pinned = of("@a.B", "com.acme.X", "@a.Other")
+        val reader = carrying("com.acme.Annotated" to setOf("a.B"))
+
+        assertTrue(pinned.matchesClass("com.acme.Annotated", reader))
+        assertFalse(pinned.matchesClass("com.acme.Plain", reader))
+        assertFalse(pinned.matches("com.acme.Annotated"), "an annotation entry is not a name pattern")
+        assertEquals(setOf("com.acme.X", "@a.Other"), pinned.unmatched())
+        assertEquals(3, pinned.size())
+    }
+
+    @Test
+    fun `a nested annotation is named with a dollar or a dot`() {
+        val reader = carrying("com.acme.T" to setOf("com.acme.Outer\$Slow"))
+
+        assertTrue(of("@com.acme.Outer\$Slow").matchesClass("com.acme.T", reader))
+        assertTrue(of("@com.acme.Outer.Slow").matchesClass("com.acme.T", reader))
+    }
+
+    @Test
+    fun `an annotation entry naming no single annotation is refused, naming it`() {
+        for (entry in listOf("@", "@*", "@a.*", "@ ")) {
+            val refused = assertFailsWith<IllegalArgumentException> { of(entry, "com.acme.X") }
+            assertTrue(entry.trim() in refused.message!!, refused.message)
+        }
+    }
+
+    @Test
+    fun `an annotation entry that pins nothing is reported unmatched`() {
+        val pinned = of("@a.Missing")
+        pinned.matchesClass("com.acme.T", carrying())
+
+        assertEquals(setOf("@a.Missing"), pinned.unmatched())
+    }
+
+    @Test
+    fun `without an annotation entry no class is read`() {
+        val pinned = of("com.acme.X")
+
+        assertFalse(pinned.hasAnnotations())
+        assertFalse(pinned.matchesClass("com.acme.T") { error("read without an annotation entry") })
+    }
+
+    @Test
+    fun `a class whose annotations cannot be read is pinned and counted`() {
+        val pinned = of("@a.B")
+
+        assertTrue(pinned.matchesClass("com.acme.Unreadable", carrying("com.acme.Unreadable" to null)))
+        assertTrue(pinned.matchesClass("com.acme.Throws") { error("malformed") })
+        assertEquals(setOf("com.acme.Unreadable", "com.acme.Throws"), pinned.unreadable())
+        assertEquals(setOf("@a.B"), pinned.unmatched(), "an unreadable class proves no entry")
+    }
 }

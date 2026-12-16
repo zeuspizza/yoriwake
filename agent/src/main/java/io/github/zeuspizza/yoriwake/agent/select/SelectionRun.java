@@ -378,9 +378,12 @@ public final class SelectionRun {
     private void reportPins() {
         int count = pinned.get();
         if (count > 0) {
+            int unreadable = alwaysRun.unreadable().size();
             System.out.println("[yoriwake] " + count + " tests always-run by configuration, not by "
                     + "selection (" + alwaysRun.size() + " patterns plus @Tag(\""
-                    + AlwaysRun.TAG + "\"))");
+                    + AlwaysRun.TAG + "\"))"
+                    + (unreadable == 0 ? "" : "; " + unreadable + " test classes pinned because their "
+                            + "annotations could not be read, first " + alwaysRun.unreadable().iterator().next()));
         }
         java.util.Set<String> missed = alwaysRun.unmatched();
         if (!missed.isEmpty()) {

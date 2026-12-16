@@ -7,6 +7,7 @@ import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * Plain JUnit 4, off the JUnit Platform: with `narrowPlainRunners`, a selecting run leaves out a whole
@@ -93,8 +94,8 @@ class PlainRunnerSelectionFunctionalTest : FunctionalTestSupport() {
 
     private fun mapDir(dir: File) = File(dir, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory)
 
-    private fun captured(dir: File, script: String = build) {
-        build(dir, "build.gradle.kts" to script, *sources)
+    private fun captured(dir: File, script: String = build, vararg extra: Pair<String, String>) {
+        build(dir, "build.gradle.kts" to script, *sources, *extra)
         committed(dir)
         // Each class recorded in a JVM of its own, so no class shares a JVM with Beta's first load.
         runner(dir, "test", "-Pyoriwake.isolatedCapture").build()
@@ -134,6 +135,25 @@ class PlainRunnerSelectionFunctionalTest : FunctionalTestSupport() {
         assertEquals(null, rows["[engine:junit4]/[class:dev.sample.AlphaTest]/[method:ignored]"])
         assertEquals("REACHES_CHANGE", rows["[engine:junit4]/[class:dev.sample.AlphaLegacyIgnoredTest]/[method:testThrice]"])
         assertContains(output, "plain JUnit 4 selects whole classes: 3 left out")
+    }
+
+    @Test
+    fun `an annotation entry pins a plain JUnit 4 class carrying it`(@TempDir dir: File) {
+        captured(
+            dir, build,
+            "src/test/java/dev/sample/Container.java" to "package dev.sample;\n" +
+                "@java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)\npublic @interface Container {}",
+            test("AlphaPinnedTest", "@Test public void a() { assertEquals(2, new Alpha().twice(1)); }", "@Container"),
+        )
+
+        runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.narrowPlainRunners", "-Pyoriwake.alwaysRun=@dev.sample.Container")
+            .build()
+
+        val rows = decisions(dir).filter { !it.startsWith("#") }.associate { it.split("\t").let { cells -> cells[0] to cells[2] } }
+        assertEquals("ALWAYS_RUN", rows["[engine:junit4]/[class:dev.sample.AlphaPinnedTest]/[method:a]"])
+        assertEquals("SKIPPED", rows["[engine:junit4]/[class:dev.sample.AlphaTest]/[method:a]"])
+        assertTrue("dev.sample.AlphaPinnedTest" in ranTests(dir))
+        assertFalse("dev.sample.AlphaTest" in ranTests(dir))
     }
 
     @Test

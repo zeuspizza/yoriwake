@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.agent.platform;
 
+import io.github.zeuspizza.yoriwake.agent.capture.ClassAnnotations;
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
 import io.github.zeuspizza.yoriwake.agent.contract.TestClassIds;
 import io.github.zeuspizza.yoriwake.agent.engines.PlatformEvents;
@@ -148,8 +149,37 @@ public class SelectionFilter implements PostDiscoveryFilter {
         }
     }
 
-    // By @Tag or by pattern, so pinning needs nothing on the host's compile classpath.
+    // By @Tag, by pattern or by an annotation the host already has, so pinning needs nothing new on
+    // the host's compile classpath.
     private boolean isPinned(TestDescriptor descriptor) {
+        return isPinnedByName(descriptor) | isPinnedByAnnotation(descriptor);
+    }
+
+    /**
+     * Whether the test's class carries an annotation an entry names. One that cannot be evaluated
+     * pins the test: an annotation entry only ever adds, so doubt runs it.
+     */
+    private boolean isPinnedByAnnotation(TestDescriptor descriptor) {
+        AlwaysRun alwaysRun = run.alwaysRun();
+        if (!alwaysRun.hasAnnotations()) {
+            return false;
+        }
+        try {
+            // A dynamic test has no source of its own: its factory's names the class.
+            String className = null;
+            for (TestDescriptor at = descriptor; at != null && className == null; at = at.getParent().orElse(null)) {
+                TestSource source = at.getSource().orElse(null);
+                className = source instanceof MethodSource ? ((MethodSource) source).getClassName()
+                        : source instanceof ClassSource ? ((ClassSource) source).getClassName()
+                        : null;
+            }
+            return alwaysRun.matchesClass(className, ClassAnnotations.JVM::of);
+        } catch (Throwable unreadable) {
+            return true;
+        }
+    }
+
+    private boolean isPinnedByName(TestDescriptor descriptor) {
         try {
             for (TestTag tag : descriptor.getTags()) {
                 if (AlwaysRun.TAG.equals(tag.getName())) {

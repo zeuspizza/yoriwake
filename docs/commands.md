@@ -139,7 +139,7 @@ Every property is a Gradle project property: `-P<name>` on the command line or i
 | `yoriwake.complement[=<dir>]` | Run every test but those the selecting run at this commit ran, from this build's record or from a saved `.gradle/yoriwake` in `<dir>`. Not a switch: bare or `true` reads this build's own record, `false` is off, any other value is a directory. Not with `yoriwake.select` or `yoriwake.observe`. See [Running what a selection skipped](reference.md#running-what-a-selection-skipped). |
 | `yoriwake.mode=safe\|optimistic` | On a selecting run, `optimistic` drops the shared-JVM windows the change opens and runs fewer tests than the safe rule. Command line only. See [Optimistic mode](reference.md#optimistic-mode). |
 | `yoriwake.base=<ref>` | What to diff against. Defaults to the merge base with the branch upstream, widened to the map's age. Must be a single commit, not a range. |
-| `yoriwake.alwaysRun=<glob>[,<glob>…]` | Tests that may never be skipped, for this run. |
+| `yoriwake.alwaysRun=<glob>[,<glob>…]` | Tests that may never be skipped, for this run: as `alwaysRun`'s entries. |
 | `yoriwake.trustedMaps=<file>` | Narrow only from a map whose digest the file lists. See [Who can write the map you restore](reference.md#who-can-write-the-map-you-restore). |
 | `yoriwake.disabled` | Leave the build entirely alone: nothing scoped, injected, captured or selected. |
 | `yoriwake.trial` | Through the init script: run every test task in full, recording, and report whether each recorded. See [Try it without editing your build](reference.md#try-it-without-editing-your-build). Refuses `yoriwake.select` and `yoriwake.observe`. |
@@ -170,7 +170,7 @@ The extension, `yoriwake { }` in the build script of each project that applies t
 | Property | Type | Default | Meaning |
 |---|---|---|---|
 | `enabled` | `Boolean` | `true` | `false` leaves the build entirely alone, as `-Pyoriwake.disabled` does. |
-| `alwaysRun` | `List<String>` | empty | Tests that may never be skipped: a class, a method (`Class.method`), or a glob. |
+| `alwaysRun` | `List<String>` | empty | Tests that may never be skipped: a class, a method (`Class.method`), a glob, or `@` and an annotation's full name for every test class carrying it. |
 | `fullRunBranches` | `List<String>` | empty | Branches on which a selecting run runs every test and records the map instead. See [When to refresh](reference.md#when-to-refresh). |
 | `fullRunEveryBuilds` | `Int` | unset | Run every test on a task's Nth build since its last full run, N being this value. |
 | `fullRunEveryDays` | `Int` | unset | Run every test once this many days have passed since a task's last full run; with both set, whichever comes first. |
@@ -195,6 +195,7 @@ For example:
 yoriwake {
     enabled = false                        // same as -Pyoriwake.disabled
     alwaysRun.add("com.acme.FlakyTest")    // a class, a method (Class.method), or a glob
+    alwaysRun.add("@org.testcontainers.junit.jupiter.Testcontainers") // every class carrying it
     fullRunBranches.add("main")            // a selecting run here runs everything; see CI
     fullRunEveryBuilds = 20                // every 20th build of a task runs everything; off by default
     fullRunEveryDays = 7                   // or a week after the last full run, whichever first

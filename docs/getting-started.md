@@ -243,7 +243,8 @@ Every reason, and what to do about it:
   [the CI recipe](reference.md#ci). Keep a full run after merge or nightly: only the test JVM is
   seen ([what coverage does not record](reference.md#what-coverage-does-not-record)).
 - **Pinning a test** whose dependencies the map cannot see, such as a database or a file another
-  build step writes: `@Tag("yoriwake-always-run")` or `alwaysRun`
+  build step writes: `@Tag("yoriwake-always-run")` or `alwaysRun`, which also takes an
+  annotation such as `@org.testcontainers.junit.jupiter.Testcontainers`
   ([Properties and tasks](commands.md#properties-and-tasks)).
 - **Turning it off** for one run: `-Pyoriwake.disabled`, on Maven `-Dyoriwake.enabled=false`.
 - **A test that should have run and did not:**

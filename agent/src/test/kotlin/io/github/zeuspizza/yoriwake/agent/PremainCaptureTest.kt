@@ -190,6 +190,22 @@ class PremainCaptureTest {
         )
     }
 
+    @Test
+    fun `reading a class's annotations records no read or lookup of its class files`() {
+        val fixture = "io/github/zeuspizza/yoriwake/capturescript/AnnotatedFixture.class"
+        // The capture root is the directory the fixture's class files are read from, so a read of
+        // one would be recorded.
+        val classes = System.getProperty("yoriwake.script.classpath.plain").split(File.pathSeparator)
+            .map(::File).first { File(it, fixture).isFile }
+        val run = nextRun()
+        premain("annotations", run = run, properties = capturing(run, classes))
+
+        assertContains(run.output, "AnnotatedFixture\$" + "Container")
+        val touches = File(run.records, "${AgentContract.WORKER_DIR_PREFIX}7/${AgentContract.TOUCHES_FILE}").readLines()
+            .filter { "capturescript/Annotated" in Tsv.unescape(it).replace('.', '/') }
+        assertEquals(emptyList(), touches)
+    }
+
     private val judged = "io.github.zeuspizza.yoriwake.capturescript.JudgedClasses"
     private val alpha = "$judged\$AlphaTest"
     private val beta = "$judged\$BetaTest"

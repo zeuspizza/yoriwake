@@ -98,7 +98,8 @@ internal class Settings(
         /**
          * The tests [project]'s executions always run: `-Dyoriwake.alwaysRun` and the module's own
          * `<alwaysRun>`, read per module since the reactor-wide settings come from its first module. A
-         * pattern that would pin every test fails the build, as on Gradle.
+         * pattern that would pin every test, or an `@` entry naming no single annotation, fails the
+         * build, as on Gradle.
          */
         fun alwaysRunOf(project: MavenProject, session: MavenSession): List<String> {
             val configuration = entry(project, session)

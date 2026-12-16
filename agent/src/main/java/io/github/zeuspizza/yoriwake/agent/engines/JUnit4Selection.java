@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.agent.engines;
 
+import io.github.zeuspizza.yoriwake.agent.capture.ClassAnnotations;
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
 import io.github.zeuspizza.yoriwake.agent.select.AlwaysRun;
 import io.github.zeuspizza.yoriwake.agent.select.ClassVerdicts;
@@ -110,6 +111,7 @@ public final class JUnit4Selection {
         String keepReason = keepReason(runner, className, leaves);
         List<String> ids = new ArrayList<>();
         Map<String, String> names = new LinkedHashMap<>();
+        Map<String, String> classes = new LinkedHashMap<>();
         for (Object leaf : leaves) {
             // An ignored test never runs and the capture never records it, so judging it would keep
             // its class on every run as never seen. JUnit 3 runs it anyway, so there it is judged.
@@ -120,6 +122,7 @@ public final class JUnit4Selection {
             if (id != null) {
                 ids.add(id);
                 names.put(id, invoke(leaf, "getClassName") + "." + invoke(leaf, "getMethodName"));
+                classes.put(id, (String) invoke(leaf, "getClassName"));
             }
         }
         boolean counted = run.daemonRefusal() == null && run.selectionRequested();
@@ -127,7 +130,9 @@ public final class JUnit4Selection {
         Selector.Decision decision = counted || run.daemonRefusal() != null ? run.decide() : null;
         AlwaysRun pins = run.alwaysRun();
         ClassVerdicts judged = ClassVerdicts.of(run.inputs(), decision,
-                id -> pins.matches(names.get(id)) | pins.matches(names.get(id).replace('$', '.')), ids, keepReason);
+                id -> pins.matches(names.get(id)) | pins.matches(names.get(id).replace('$', '.'))
+                        | pins.matchesClass(classes.get(id), ClassAnnotations.JVM::of),
+                ids, keepReason);
         for (Map.Entry<String, Verdict> row : judged.verdicts().entrySet()) {
             if (row.getValue() == Verdict.ALWAYS_RUN) {
                 run.countPinned();

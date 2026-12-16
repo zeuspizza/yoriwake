@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.capturescript;
 
+import io.github.zeuspizza.yoriwake.agent.capture.ClassAnnotations;
 import io.github.zeuspizza.yoriwake.agent.engines.JUnit4Events;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -28,6 +29,9 @@ public final class PremainScript {
                 break;
             case "properties":
                 properties();
+                break;
+            case "annotations":
+                annotations();
                 break;
             case "execute":
                 execute(Arrays.copyOfRange(args, 1, args.length));
@@ -64,6 +68,18 @@ public final class PremainScript {
         Boolean.getBoolean("f");
         System.getProperties().forEach((name, value) -> { });
         javax.xml.parsers.DocumentBuilderFactory.newInstance();
+        JUnit4Events.finished(test);
+        System.setProperty(RUN_FINISHED_PROPERTY, "true");
+    }
+
+    /**
+     * One test during which the agent reads a class's annotations, never loading it: what that
+     * read touches is the agent's, not the test's.
+     */
+    private static void annotations() {
+        Description test = Description.createTestDescription("com.acme.AnnotatedTest", "reads");
+        JUnit4Events.started(test);
+        System.out.println("carried " + ClassAnnotations.JVM.of("io.github.zeuspizza.yoriwake.capturescript.AnnotatedFixture"));
         JUnit4Events.finished(test);
         System.setProperty(RUN_FINISHED_PROPERTY, "true");
     }

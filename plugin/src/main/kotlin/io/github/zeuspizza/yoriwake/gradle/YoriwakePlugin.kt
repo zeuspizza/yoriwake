@@ -427,7 +427,10 @@ public abstract class YoriwakeExtension {
      * A name matches the class and everything in it; `com.acme.FlakyTest.oneMethod` pins just that
      * method; `*` inside a pattern matches anything. The equivalent for a single run is
      * `-Pyoriwake.alwaysRun=<glob>`, and in a test's own source `@Tag("yoriwake-always-run")`,
-     * which needs nothing on the compile classpath. It can only cause more tests to run.
+     * which needs nothing on the compile classpath. An entry `@` and an annotation's full name,
+     * `alwaysRun.add("@org.testcontainers.junit.jupiter.Testcontainers")`, pins every test class
+     * carrying it, directly, through a supertype or enclosing class, or as a meta-annotation. It can
+     * only cause more tests to run.
      */
     public abstract val alwaysRun: org.gradle.api.provider.ListProperty<String>
 
