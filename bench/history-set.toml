@@ -1,0 +1,140 @@
+# The history set: real commits walked one by one by history.yml's window=set, each labelled with
+# its kind of change, so releases compare kind by kind on the entries both ran. Never edit an entry
+# in place: retire it with `retired = "<release>: <reason>"` and add a new one.
+#
+# Picked by `bench/history_set.py pick` (its docstring states the rule) from the measured pairs of
+# history.yml run 46149947162 (0.7.0, window=full), with the reach files in
+# bench/history-set-reach/ (one map per project at its pool's newest commit; grpc-java's and
+# resilience4j's recorded earlier at that same commit) and the arguments below, which `pick`
+# prints back: rerunning it reproduces every entry.
+seed = "46149947162"
+pool = "history.yml run 46149947162, history.json"
+# Test reach per project: one map each, at this commit, standing for every candidate.
+maps = { "commons-io" = "ffd9ddae6e637c0be9ab63e3dfa5ca98f2230bc5", "grails-core" = "a5758d657f3090205a43e9c435246ad2adb7bc7a", "grpc-java" = "fc4314419dca8dab8383f8687c9be4982dae9054", "httpcomponents-client" = "4dae8da4a365f639e42fea84822285f345be7755", "jsoup-history" = "9d2241ff467d03accbf902a650adc60513bf5c11", "moshi" = "889013ec2edb8d8034902662a1dc8c4f3b3f8111", "resilience4j" = "a8a33164256ddb6e4bbc168f5c47ac34a348ee7f", "shenyu" = "3a411e017acfc47636e2bbfeb2958108d1f15a05" }
+missing = []
+# Commits a project file lists under `history_red` are no candidates: every run walks them apart.
+# At-risk pairs re-run alone at the commit, three times at most: failing again, or passing and so drawn.
+recurs = ["cb8d641965987b6e5ae9bfed952a2ffccab755d7"]
+did_not_recur = ["a09cfb270c9285b67f14ec6d878b61c2fa54a566", "cf6ffe08616f8633ee6113b91f9d6a07acef38c6", "fbdd177b33a043a97ff76c998ef103439d9debf8"]
+# Kinds the pool lacked, filled from these projects' recent first-parent history up to these tips: those pairs have no outcome in the pool.
+fill = ["moshi", "resilience4j", "grpc-java"]
+fill_tips = { "moshi" = "fda59acd68a0fc884c16f659fcaa899d67d3e7ec", "resilience4j" = "2671d78c7b9852f9947199a932b26e050c0c6d65", "grpc-java" = "0eb540be46bd9b8d8ae3efed776dcac23fe5c282" }
+
+[[entry]]
+project = "commons-io"
+commit = "af79add64463a90193dd8c3d85b476a4fe80cfb5"
+kind = "leaf-body"
+why = "drawn (seed 46149947162)"
+added = "0.11"
+
+[[entry]]
+project = "shenyu"
+commit = "3c615de383334a8fc574a84089297e52873108c5"
+kind = "leaf-body"
+why = "drawn (seed 46149947162)"
+added = "0.11"
+
+[[entry]]
+project = "jsoup-history"
+commit = "cb8d641965987b6e5ae9bfed952a2ffccab755d7"
+kind = "central-class"
+why = "at risk: 1 failing test(s) in the pool's run, failing again alone"
+added = "0.11"
+
+[[entry]]
+project = "jsoup-history"
+commit = "81cf92be7ccc87ed85d3bd3a94658396c179e6a2"
+kind = "central-class"
+why = "drawn (seed 46149947162)"
+added = "0.11"
+
+[[entry]]
+project = "grpc-java"
+commit = "2858db28621f0002105664c135b11f7f69635932"
+kind = "constant-or-interface"
+why = "drawn (seed 46149947162)"
+added = "0.11"
+
+[[entry]]
+project = "shenyu"
+commit = "46281cda468d8c72b30ef8e5c2ed9a83e7132af2"
+kind = "constant-or-interface"
+why = "drawn (seed 46149947162)"
+added = "0.11"
+
+[[entry]]
+project = "moshi"
+commit = "78e9e9bfaeba171edce32213178db06c65892265"
+kind = "kotlin-move"
+why = "drawn from the fill (seed 46149947162); no outcome in the pool"
+added = "0.11"
+
+[[entry]]
+project = "shenyu"
+commit = "51a8a95134e5590e8f01374e829d6b0fc924cceb"
+kind = "resource"
+why = "drawn (seed 46149947162)"
+added = "0.11"
+
+[[entry]]
+project = "shenyu"
+commit = "aed85167c2e84b9ad64db36dc74044619c30c8ca"
+kind = "resource"
+why = "drawn (seed 46149947162)"
+added = "0.11"
+
+[[entry]]
+project = "grails-core"
+commit = "30c1e776d75321d7300f8ae79a45cae09e24fb6e"
+kind = "build-script"
+why = "drawn (seed 46149947162)"
+added = "0.11"
+
+[[entry]]
+project = "jsoup-history"
+commit = "b02837b6c77b94799c055f8fa446fb770bfb49f1"
+kind = "build-script"
+why = "drawn (seed 46149947162)"
+added = "0.11"
+
+[[entry]]
+project = "jsoup-history"
+commit = "2e72020e94bef3e74633077b6d20fc7e486b9efb"
+kind = "dependency-bump"
+why = "drawn (seed 46149947162)"
+added = "0.11"
+
+[[entry]]
+project = "moshi"
+commit = "e28c015b0d3b10481190669b9987cb228da8a514"
+kind = "dependency-bump"
+why = "drawn (seed 46149947162)"
+added = "0.11"
+
+[[entry]]
+project = "jsoup-history"
+commit = "05ac4d4652c8443de6fc8ff726a098870c58a857"
+kind = "docs-only"
+why = "drawn (seed 46149947162)"
+added = "0.11"
+
+[[entry]]
+project = "jsoup-history"
+commit = "06fa52d15a22003b67dfdb3f8220cc025d493a43"
+kind = "docs-only"
+why = "drawn (seed 46149947162)"
+added = "0.11"
+
+[[entry]]
+project = "commons-io"
+commit = "92c4ec4cce0129c971ce56ae3c09fb150b557eb4"
+kind = "test-only"
+why = "drawn (seed 46149947162)"
+added = "0.11"
+
+[[entry]]
+project = "shenyu"
+commit = "1f913296a7a2bbbdce4f7331c6b20d8b49fe72d2"
+kind = "test-only"
+why = "drawn (seed 46149947162)"
+added = "0.11"
