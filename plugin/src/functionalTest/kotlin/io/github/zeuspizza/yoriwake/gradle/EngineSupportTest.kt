@@ -482,6 +482,112 @@ class EngineSupportTest {
         assertEquals(setOf("dev.engine.PlainTest.doubles"), ranCases(dir), decisions)
     }
 
+    /**
+     * The rows of [map]'s record under each vintage runner, by its class's simple name, as
+     * `inclusion reason` lines.
+     */
+    private fun rowsByRunner(map: File): Map<String, Set<String>> =
+        decisionRecords(map).lines()
+            .filter { it.startsWith("[engine:junit-vintage]/[runner:dev.engine.") }
+            .map { it.split("\t") }
+            .groupBy({ it[0].substringAfter("[runner:dev.engine.").substringBefore("]") }, { "${it[1]} ${it[2]}" })
+            .mapValues { it.value.toSet() }
+
+    @Test
+    fun `a JUnit 3 suite the vintage engine runs whole is recorded so while a suite it narrows stays narrowed`(@TempDir dir: File) {
+        project(
+            dir,
+            """
+                testImplementation(platform("org.junit:junit-bom:5.11.4"))
+                testImplementation("junit:junit:4.13.2")
+                testRuntimeOnly("org.junit.vintage:junit-vintage-engine")
+                testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+            """.trimIndent(),
+            // One JVM per class, so no test is selected for sharing a JVM with the change.
+            "useJUnitPlatform(); forkEvery = 1",
+            subject,
+            "src/main/java/dev/engine/Other.java" to """
+                package dev.engine;
+                public class Other { public int one() { return 1; } }
+            """.trimIndent(),
+            "src/test/java/dev/engine/ReachedCase.java" to """
+                package dev.engine;
+                public class ReachedCase extends junit.framework.TestCase {
+                    public void testOne() { assertEquals(1, new Other().one()); }
+                }
+            """.trimIndent(),
+            // Its runner filters only the suite's top-level test, Sub, so it cannot drop testOne.
+            "src/test/java/dev/engine/NestedSuiteTest.java" to """
+                package dev.engine;
+                import junit.framework.TestSuite;
+                public class NestedSuiteTest {
+                    public static junit.framework.Test suite() {
+                        TestSuite sub = new TestSuite("Sub");
+                        sub.addTestSuite(ReachedCase.class);
+                        TestSuite top = new TestSuite("Top");
+                        top.addTest(sub);
+                        return top;
+                    }
+                }
+            """.trimIndent(),
+            "src/test/java/dev/engine/Adapted.java" to """
+                package dev.engine;
+                import static org.junit.Assert.assertEquals;
+                public class Adapted {
+                    @org.junit.Test public void one() { assertEquals(1, new Other().one()); }
+                }
+            """.trimIndent(),
+            // A suite() adapting a JUnit 4 class: kept too, as an adapter inside a suite runs whole.
+            "src/test/java/dev/engine/AdapterSuiteTest.java" to """
+                package dev.engine;
+                public class AdapterSuiteTest {
+                    public static junit.framework.Test suite() { return new junit.framework.JUnit4TestAdapter(Adapted.class); }
+                }
+            """.trimIndent(),
+            "src/test/java/dev/engine/ControlSuiteTest.java" to """
+                package dev.engine;
+                @org.junit.runner.RunWith(org.junit.runners.Suite.class)
+                @org.junit.runners.Suite.SuiteClasses(Adapted.class)
+                public class ControlSuiteTest {}
+            """.trimIndent(),
+            "src/test/java/dev/engine/PlainTest.java" to """
+                package dev.engine;
+                import org.junit.Test;
+                import static org.junit.Assert.assertEquals;
+                public class PlainTest {
+                    @Test public void doubles() { assertEquals(2, new Subject().twice(1)); }
+                }
+            """.trimIndent(),
+        )
+        File(dir, ".gitignore").writeText("build/\n.gradle/\n")
+        git(dir, "init")
+        git(dir, "commit", "--allow-empty", "-m", "base")
+        git(dir, "add", ".")
+        git(dir, "commit", "-m", "sample")
+        runner(dir, "test").build()
+        File(dir, "build/test-results").deleteRecursively()
+        val map = checkNotNull(File(dir, ".gradle/yoriwake").listFiles()?.singleOrNull(File::isDirectory))
+
+        val source = File(dir, "src/main/java/dev/engine/Subject.java")
+        source.writeText(source.readText().replace("n * 2", "n + n"))
+        val output = runner(dir, "test", "-Pyoriwake.select").build().output
+
+        val rows = rowsByRunner(map)
+        for (whole in listOf("NestedSuiteTest", "AdapterSuiteTest")) {
+            assertEquals(setOf("included CLASS_RUNS_WHOLE"), rows[whole], "$whole: $rows")
+        }
+        assertEquals(setOf("excluded SKIPPED"), rows["ControlSuiteTest"], rows.toString())
+        // Discovered on their own too when Gradle hands every class to the engine.
+        for (narrowed in listOf("Adapted", "ReachedCase")) {
+            rows[narrowed]?.let { assertEquals(setOf("excluded SKIPPED"), it, "$narrowed: $rows") }
+        }
+        assertEquals(
+            setOf("dev.engine.PlainTest.doubles", "dev.engine.ReachedCase.testOne", "dev.engine.Adapted.one"),
+            ranCases(dir), rows.toString(),
+        )
+        assertContains(output, "[yoriwake] of 1 tests discovered: ${AgentContract.RULE_CLASS_RUNS_WHOLE}=1")
+    }
+
     /** Two Kotest specs, each reaching only its own subject; returns a writer of a subject's source. */
     private fun kotestProject(dir: File, testConfig: String = "", kotest: String = "5.9.1"): (String, String) -> Pair<String, String> {
         // Kotest ships its own JUnit Platform engine rather than running on Jupiter.

@@ -4407,6 +4407,16 @@ MUTATIONS = [
      "            if (runTimeReporters.isEmpty()) {\n                return false;",
      "            if (true) {\n                return false;",
      agent_suite, "a vintage runner's listed test is kept when its run-time test reaches nothing"),
+    # A JUnit 3 suite's runner cannot drop a test below its top-level tests, so vintage runs it
+    # anyway: left out, it would only be recorded and counted as skipped while it ran.
+    ("a test its vintage runner runs whole is recorded skipped again", SELECTION_FILTER,
+     "        if (!verdict.included() && vintageRunners.runsWhole(descriptor)) {",
+     "        if (false) {",
+     agent_suite, "a vintage test a JUnit 3 suite runs whatever the filter answers is kept and recorded so"),
+    ("a complement run leaves out a test its vintage runner runs whole", SELECTION_FILTER,
+     "        if (vintageRunners.runsWhole(descriptor)) {\n            run.countComplementRan();",
+     "        if (false) {\n            run.countComplementRan();",
+     agent_suite, "a complement run runs a vintage test its JUnit 3 suite runs whole though the record lists it"),
     # Vintage files a run-time test under the suite its runner lists for the test's class, which
     # need not hold the listed test that reports it.
     ("a vintage runner's run-time test filed under a suite of its class keeps only that suite", SELECTOR,

@@ -80,6 +80,61 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
         assertTrue(File(map, "observation.json").isFile, "no observation.json in $map")
     }
 
+    @Test
+    fun `a JUnit 3 suite the vintage engine runs whole is recorded so and not counted as would-be skipped`(@TempDir dir: File) {
+        val project = committed(dir)
+        intoPom(
+            project, "lib",
+            "<dependencies><dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version>" +
+                "<scope>test</scope></dependency><dependency><groupId>org.junit.vintage</groupId>" +
+                "<artifactId>junit-vintage-engine</artifactId><scope>test</scope></dependency></dependencies>",
+        )
+        val tests = File(project, "lib/src/test/java/dev/demo/lib")
+        File(tests, "ReachedCase.java").writeText(
+            """
+            package dev.demo.lib;
+            public class ReachedCase extends junit.framework.TestCase {
+                public void testTwice() { assertEquals(4, new Counter().twice(2)); }
+            }
+            """.trimIndent() + "\n",
+        )
+        // Its runner filters only the suite's top-level test, Sub, so it cannot drop testTwice.
+        File(tests, "NestedSuiteTest.java").writeText(
+            """
+            package dev.demo.lib;
+            import junit.framework.TestSuite;
+            public class NestedSuiteTest {
+                public static junit.framework.Test suite() {
+                    TestSuite sub = new TestSuite("Sub");
+                    sub.addTestSuite(ReachedCase.class);
+                    TestSuite top = new TestSuite("Top");
+                    top.addTest(sub);
+                    return top;
+                }
+            }
+            """.trimIndent() + "\n",
+        )
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "a JUnit 3 suite")
+        // A JVM per class, so the suite is not kept for running after the change in a shared JVM.
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.isolatedCapture").succeeded()
+        editGreeter(project)
+
+        val observed = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.observe", "-Dyoriwake.base=HEAD~1")
+            .succeeded().output
+        val suite = { libDecisions(project).entries.single { "[runner:dev.demo.lib.NestedSuiteTest]" in it.key } }
+        assertContains(observed, "no test failed; 0 would-be misses; 1 tests would have been skipped")
+        assertEquals(listOf("included", "CLASS_RUNS_WHOLE"), suite().value, observed)
+
+        val selected = selecting(project)
+        assertEquals(listOf("included", "CLASS_RUNS_WHOLE"), suite().value, selected)
+        assertEquals(listOf("excluded", "SKIPPED"), counterDecision(project), selected)
+        assertTrue(
+            selected.lines().any { "Tests run: 1, Failures: 0" in it && ("NestedSuiteTest" in it || "ReachedCase" in it) },
+            "the suite did not run its test: $selected",
+        )
+    }
+
     /**
      * The demo with commons-lang3 on `lib`'s test classpath at `${lang3.version}`, 3.17.0 unless set,
      * the property left out of the environment comparison; captured.

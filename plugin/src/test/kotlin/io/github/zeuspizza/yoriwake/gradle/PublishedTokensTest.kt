@@ -46,7 +46,7 @@ class PublishedTokensTest {
                 AgentContract.RULES_NO_CHANGE_SET, AgentContract.RULES_NO_MAP, AgentContract.RULES_FAILED,
             ),
         )
-        add("console-tally", Selector.Decision.Reason.values().map { it.token() } + AgentContract.RULE_ENGINE_RUNS_EVERYTHING)
+        add("console-tally", Selector.Decision.Reason.values().map { it.token() } + AgentContract.RULE_ENGINE_RUNS_EVERYTHING + AgentContract.RULE_CLASS_RUNS_WHOLE)
         add(
             "run-outcome",
             listOf(
