@@ -57,7 +57,7 @@ public final class JUnit4Selection {
     private static volatile JUnit4Selection active;
 
     private final SelectionRun run;
-    /** Whether Gradle's executor took the rewrite; null until an executor was seen. */
+    /** Whether the host's executor took the rewrite; null until an executor was seen. */
     private volatile String executor;
     private volatile boolean failed;
     /** Per token, how many classes ran whole, and the first such class, for the note and the console. */

@@ -24,7 +24,7 @@ internal class RunDeclines(private val session: MavenSession, private val fork: 
      * Surefire provider that runs a plain JUnit 4 execution, null on any other framework;
      * [namedJUnit4Provider] the JUnit 4 provider the POM names, whatever the framework.
      */
-    class Facts(
+    data class Facts(
         val framework: String,
         val parallelism: String?,
         val agentMissing: Boolean,
@@ -35,8 +35,8 @@ internal class RunDeclines(private val session: MavenSession, private val fork: 
 
     /**
      * [failsafe] and [version] say which plugin runs the execution, whose [configuration] the POM
-     * gives, and [providers] the artifact ids of the plugin's own dependencies, where a POM names
-     * a provider.
+     * gives, and [providers] the plugin's own dependencies as `groupId:artifactId`, where a POM
+     * names a provider or an engine.
      */
     fun facts(
         project: MavenProject,
@@ -51,7 +51,12 @@ internal class RunDeclines(private val session: MavenSession, private val fork: 
         val reactor = session.allProjects.associateBy { "${it.groupId}:${it.artifactId}" }
         val built = session.projects.map { it.id }.toSet()
         val framework = frameworkOf(project)
-        val named = providers.firstOrNull { it in Declines.JUNIT4_PROVIDERS }
+        val named = providers.map { it.substringAfter(':') }.firstOrNull { it in Declines.JUNIT4_PROVIDERS }
+        // An engine or the Platform provider among the plugin's dependencies makes Surefire pick the
+        // Platform, whose listener captures; the JUnit 4 hook beside it would race it.
+        val platformInPlugin = providers.any { dependency ->
+            PLATFORM_GROUPS.any { dependency.startsWith("$it:") } || dependency.endsWith(":surefire-junit-platform")
+        }
         return Facts(
             framework,
             parallelism(project, failsafe, version, configuration, classpath)
@@ -59,7 +64,9 @@ internal class RunDeclines(private val session: MavenSession, private val fork: 
             !reachesJacoco(project, configuration),
             project.artifacts.mapNotNull { reactor["${it.groupId}:${it.artifactId}"] }.filter { it.id !in built },
             // From 3.6.0 Surefire runs plain JUnit 4 on the Vintage engine, which the Platform listener captures.
-            junit4Provider = if (framework == Audit.TaskFacts.JUNIT4 && (version == null || ComparableVersion(version) < NO_JUNIT4_PROVIDERS)) {
+            junit4Provider = if (framework == Audit.TaskFacts.JUNIT4 && !platformInPlugin &&
+                (version == null || ComparableVersion(version) < NO_JUNIT4_PROVIDERS)
+            ) {
                 named ?: junit4ProviderOf(project, configuration)
             } else null,
             namedJUnit4Provider = named,
@@ -67,8 +74,11 @@ internal class RunDeclines(private val session: MavenSession, private val fork: 
     }
 
     private companion object {
-        /** The first Surefire and Failsafe without JUnit 4 providers. */
-        val NO_JUNIT4_PROVIDERS = ComparableVersion("3.6.0")
+        /** The first Surefire and Failsafe without JUnit 4 providers, below every 3.6.0 pre-release. */
+        val NO_JUNIT4_PROVIDERS = ComparableVersion("3.6.0-alpha")
+
+        /** The groups whose artifacts put the JUnit Platform on Surefire's provider path. */
+        val PLATFORM_GROUPS = listOf("org.junit.platform", "org.junit.vintage", "org.junit.jupiter")
     }
 
     /**

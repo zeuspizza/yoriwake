@@ -140,9 +140,9 @@ internal class Explaining(private val session: MavenSession, private val project
         val phased = session.goals.any { ':' !in it }
         val facts = runDeclines.facts(
             project, each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version, configuration, classpath,
-            each.plugin.dependencies.map { it.artifactId },
+            each.plugin.dependencies.map { "${it.groupId}:${it.artifactId}" },
         )
-            .let { if (phased) it else RunDeclines.Facts(it.framework, it.parallelism, agentMissing = false, it.fromRepository) }
+            .let { if (phased) it else it.copy(agentMissing = false) }
         runDeclines.decline(project, facts, module[SettingsCatalog.recordSequentially])?.let { (token, sentence) ->
             val reason = "declined, $sentence"
             consoleLog.info("[yoriwake] $name would run everything: $reason")

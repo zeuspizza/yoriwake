@@ -220,7 +220,7 @@ internal class Recording(
         val classpath = runCatching { project.testClasspathElements.map(::File) }.getOrDefault(emptyList())
         val facts = declines.facts(
             project, execution.artifactId == FAILSAFE, execution.version, configuration, classpath,
-            execution.plugin.dependencies.map { it.artifactId },
+            execution.plugin.dependencies.map { "${it.groupId}:${it.artifactId}" },
         )
         val inJvm = facts.parallelism
         val agentMissing = facts.agentMissing

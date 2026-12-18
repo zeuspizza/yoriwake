@@ -93,12 +93,9 @@ class DoctorMojo : AbstractMojo() {
             val read = if (declined != null) null else runCatching {
                 runDeclines.facts(
                     project, each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version, configuration,
-                    classpath.getOrDefault(emptyList()), each.plugin.dependencies.map { it.artifactId },
+                    classpath.getOrDefault(emptyList()), each.plugin.dependencies.map { "${it.groupId}:${it.artifactId}" },
                 )
-                    .let { if (phased) it else RunDeclines.Facts(
-                        it.framework, it.parallelism, agentMissing = false, it.fromRepository, it.junit4Provider, it.namedJUnit4Provider,
-                    )
-                }
+                    .let { if (phased) it else it.copy(agentMissing = false) }
             }
             val facts = read?.getOrNull()
             // The run's own declines; in-JVM parallelism is left to the blocker, whose opt-in the doctor offers.
