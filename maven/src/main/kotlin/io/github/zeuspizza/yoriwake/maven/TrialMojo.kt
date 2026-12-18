@@ -12,6 +12,8 @@ import org.apache.maven.plugin.MojoFailureException
 import org.apache.maven.plugins.annotations.Mojo
 import org.apache.maven.plugins.annotations.Parameter
 import java.io.File
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 import java.util.Properties
 
 /**
@@ -49,57 +51,68 @@ class TrialMojo : AbstractMojo() {
         }
         output.mkdirs()
         File(output, MARKER).writeText("written by yoriwake's trial, which deletes what it wrote here\n")
-        // What an earlier trial left must not stand in for this one's evidence or verdict.
-        for (name in listOf(BUILD_FILE, "cache", "cache.trial", TrialReport.JSON_FILE, TrialReport.MARKDOWN_FILE)) {
-            File(output, name).deleteRecursively()
+        // A second trial on the same output would delete this one's evidence and worktree mid-build.
+        val channel = FileChannel.open(File(output, LOCK).toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+        val lock = runCatching { channel.tryLock() }.getOrNull() ?: run {
+            channel.close()
+            refuse("another trial is running on $output")
         }
-        SELECTING.firstOrNull { session.userProperties.getProperty(it) != null }?.let {
-            refuse("-D$it would leave tests out, and the trial runs every test; run it without -D$it")
-        }
-        val keep = session.userProperties.getProperty(KEEP)?.let { it.isEmpty() || Settings.parseFlag("-D$KEEP", it.trim()) } ?: false
-        val before = TrialReport.snapshot(git, top) ?: refuse("git could not list the working tree's status")
-        // The trial's own worktree is left out: one an interrupted or kept trial left is replaced.
-        val ownWorktree = File(output, "worktree")
-        fun worktrees() = git.run(listOf("worktree", "list", "--porcelain"))
-            ?.filter { it.startsWith("worktree ") && File(it.removePrefix("worktree ")).canonicalFile != ownWorktree }
-        val worktreesBefore = worktrees()
-        val head = ChangeDetection.head(git) ?: refuse("the repository has no commit to try")
-        val version = McpJar.bundledVersion()
-        log.info("[yoriwake] trial: yoriwake $version on HEAD ${head.take(10)}, built in a worktree under $output")
-        if (before.isNotEmpty()) {
-            val pom = before.keys.map(::path).filter { it == "pom.xml" || it.endsWith("/pom.xml") }
-            log.info(
-                "[yoriwake] trial: it tries HEAD, and leaves out ${before.size} uncommitted path(s)" +
-                    (if (pom.isEmpty()) "" else "; the yoriwake configuration of ${pom.joinToString(", ")} applies as it is in the working tree"),
-            )
-        }
-        declaredVersions(version).takeIf { it.isNotEmpty() }?.let {
-            log.info("[yoriwake] trial: the POM declares yoriwake ${it.joinToString(", ")}; the trial's $version ran in its place, under the POM's configuration")
-        }
+        try {
+            // What an earlier trial left must not stand in for this one's evidence or verdict.
+            for (name in listOf(BUILD_FILE, "cache", "cache.trial", TrialReport.JSON_FILE, TrialReport.MARKDOWN_FILE)) {
+                File(output, name).deleteRecursively()
+            }
+            SELECTING.firstOrNull { session.userProperties.getProperty(it) != null }?.let {
+                refuse("-D$it would leave tests out, and the trial runs every test; run it without -D$it")
+            }
+            val keep = session.userProperties.getProperty(KEEP)?.let { it.isEmpty() || Settings.parseFlag("-D$KEEP", it.trim()) } ?: false
+            val before = TrialReport.snapshot(git, top) ?: refuse("git could not list the working tree's status")
+            // The trial's own worktree is left out: one an interrupted or kept trial left is replaced.
+            val ownWorktree = File(output, "worktree")
+            fun worktrees() = git.run(listOf("worktree", "list", "--porcelain"))
+                ?.filter { it.startsWith("worktree ") && File(it.removePrefix("worktree ")).canonicalFile != ownWorktree }
+            val worktreesBefore = worktrees()
+            val head = ChangeDetection.head(git) ?: refuse("the repository has no commit to try")
+            val version = McpJar.bundledVersion()
+            log.info("[yoriwake] trial: yoriwake $version on HEAD ${head.take(10)}, built in a worktree under $output")
+            if (before.isNotEmpty()) {
+                val pom = before.keys.map(::path).filter { it == "pom.xml" || it.endsWith("/pom.xml") }
+                log.info(
+                    "[yoriwake] trial: it tries HEAD, and leaves out ${before.size} uncommitted path(s)" +
+                        (if (pom.isEmpty()) "" else "; the yoriwake configuration of ${pom.joinToString(", ")} applies as it is in the working tree"),
+                )
+            }
+            declaredVersions(version).takeIf { it.isNotEmpty() }?.let {
+                log.info("[yoriwake] trial: the POM declares yoriwake ${it.joinToString(", ")}; the trial's $version ran in its place, under the POM's configuration")
+            }
 
-        val args = buildList {
-            addAll(listOf("replay", "--trial", "--project", root.path, "--output", output.path, "--plugin-version", version))
-            if (keep) add("--keep")
-            profiles().forEach { addAll(listOf("--maven-arg", it)) }
-        }
-        val exit = ReplayMojo.fork(session, output, args, "trial") { log.info(it) }
-        val build = File(output, BUILD_FILE).takeIf { exit == 0 && it.isFile }?.let { file -> Properties().apply { file.reader().use(::load) } }
-            ?: throw MojoFailureException("[yoriwake] the trial's build did not run (exit $exit); its reason is printed above")
+            val args = buildList {
+                addAll(listOf("replay", "--trial", "--project", root.path, "--output", output.path, "--plugin-version", version))
+                if (keep) add("--keep")
+                profiles().forEach { addAll(listOf("--maven-arg", it)) }
+            }
+            val exit = ReplayMojo.fork(session, output, args, "trial") { log.info(it) }
+            val build = File(output, BUILD_FILE).takeIf { exit == 0 && it.isFile }?.let { file -> Properties().apply { file.reader().use(::load) } }
+                ?: throw MojoFailureException("[yoriwake] the trial's build did not run (exit $exit); its reason is printed above")
 
-        val cache = File(output, "cache")
-        val trialDir = File(output, "cache.trial")
-        val rows = executions(trialDir).map { (key, decline) -> TrialReport.classify(evidence(key, decline, cache, trialDir, build.getProperty("head"))) }
-        val after = TrialReport.snapshot(git, top)
-        val changed = (after?.let { TrialReport.changedPaths(before, it) } ?: listOf("(git could not list the working tree's status)")) +
-            if (worktrees() != worktreesBefore || (!keep && ownWorktree.exists())) listOf("(git worktree list: the trial's worktree $ownWorktree or another changed)") else emptyList()
-        val verdict = TrialReport.Verdict(rows, changed, Doctor.Host.MAVEN)
-        TrialReport.write(output, verdict)
-        build.getProperty("firstError")?.let {
-            log.info("[yoriwake] trial: the build failed: $it. A worktree holds only what git tracks, so a file the build reads but git ignores is a likely cause.")
+            val cache = File(output, "cache")
+            val trialDir = File(output, "cache.trial")
+            val rows = executions(trialDir, before.keys.map(::path).toSet(), top).map { (key, decline) -> TrialReport.classify(evidence(key, decline, cache, trialDir, build.getProperty("head"))) }
+            val after = TrialReport.snapshot(git, top)
+            val changed = (after?.let { TrialReport.changedPaths(before, it) } ?: listOf("(git could not list the working tree's status)")) +
+                if (worktrees() != worktreesBefore || (!keep && ownWorktree.exists())) listOf("(git worktree list${if (!keep && ownWorktree.exists()) ": the trial's own worktree $ownWorktree was not removed" else ""})") else emptyList()
+            val verdict = TrialReport.Verdict(rows, changed, Doctor.Host.MAVEN)
+            TrialReport.write(output, verdict)
+            build.getProperty("firstError")?.let {
+                log.info("[yoriwake] trial: the build failed: $it. A worktree holds only what git tracks, so a file the build reads but git ignores is a likely cause.")
+            }
+            TrialReport.lines(verdict).forEach { log.info("[yoriwake] $it") }
+            log.info("[yoriwake] trial: ${File(output, TrialReport.MARKDOWN_FILE)}")
+            verdict.failure?.let { throw MojoFailureException("[yoriwake] ${verdict.lastLine}") }
+        } finally {
+            lock.release()
+            channel.close()
         }
-        TrialReport.lines(verdict).forEach { log.info("[yoriwake] $it") }
-        log.info("[yoriwake] trial: ${File(output, TrialReport.MARKDOWN_FILE)}")
-        verdict.failure?.let { throw MojoFailureException("[yoriwake] ${verdict.lastLine}") }
     }
 
     private fun refuse(reason: String): Nothing = throw MojoFailureException("[yoriwake] trial refused: $reason")
@@ -120,18 +133,18 @@ class TrialMojo : AbstractMojo() {
         session.allProjects.mapNotNull { it.getPlugin(Settings.PLUGIN_KEY)?.version }.filter { it != version }.distinct()
 
     /** Each test execution the build listed, in its order, with the decline token it reported, empty when wired. */
-    private fun executions(trialDir: File): List<Pair<String, String?>> {
+    private fun executions(trialDir: File, dirty: Set<String>, top: File): List<Pair<String, String?>> {
         val listed = File(trialDir, ReplayWiring.EXECUTIONS_FILE).takeIf(File::isFile)?.readLines().orEmpty()
             .map { it.split('\t') }.filter { it.size >= 3 && it[0].isNotEmpty() }
             .associate { it[0] to it[1] }
         // An execution the build never listed was not wired: the plugin did not join that build.
-        // A module HEAD does not hold yet was not tried: it is among the uncommitted paths left out.
-        val root = ReplayMojo.root(session)
-        val git = ChangeDetection.directRunner(root)
+        // One HEAD does not have (a new module, or an execution of an uncommitted POM edit) was not
+        // tried: it is among the uncommitted paths the trial left out.
+        val git = ChangeDetection.directRunner(top)
         val known = TestExecutions.of(session).filter { found ->
-            val pom = found.project.file?.absoluteFile ?: return@filter true
-            val relative = pom.toRelativeString(root).replace(File.separatorChar, '/')
-            git.run(listOf("ls-tree", "--name-only", "HEAD", "--", relative))?.isNotEmpty() ?: true
+            val pom = found.project.file?.canonicalFile ?: return@filter true
+            val relative = pom.toRelativeString(top).replace(File.separatorChar, '/')
+            relative !in dirty && git.run(listOf("ls-tree", "--name-only", "HEAD", "--", relative))?.isNotEmpty() ?: true
         }.map { it.key }
         return listed.map { (key, decline) -> key to decline } + known.filter { it !in listed }.map { it to null }
     }
@@ -170,6 +183,9 @@ class TrialMojo : AbstractMojo() {
 
         /** Marks an output directory as the trial's, which alone lets it delete there (`Runner.TRIAL_MARKER`). */
         const val MARKER = ".yoriwake-trial"
+
+        /** Held while a trial runs on an output. */
+        const val LOCK = "trial.lock"
 
         /** Surefire's and Failsafe's properties that run fewer tests than the build declares. */
         val SELECTING = listOf(

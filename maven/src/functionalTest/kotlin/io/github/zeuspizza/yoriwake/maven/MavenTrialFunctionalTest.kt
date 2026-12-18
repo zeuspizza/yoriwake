@@ -140,6 +140,60 @@ class MavenTrialFunctionalTest {
     }
 
     @Test
+    fun `an execution Develocity's selection shapes is declined, and as the only one fails the trial naming it`(@TempDir dir: File) {
+        val project = reactor(dir) {
+            File(it, "pom.xml").edit { pom ->
+                pom.replace("    <module>app</module>\n", "").replace(
+                    "<plugin><artifactId>maven-surefire-plugin</artifactId><version>3.5.6</version></plugin>",
+                    "<plugin><artifactId>maven-surefire-plugin</artifactId><version>3.5.6</version>" +
+                        "<configuration><properties><predictiveSelection><enabled>true</enabled></predictiveSelection></properties></configuration></plugin>",
+                )
+            }
+            File(it, ".mvn").mkdirs()
+            File(it, ".mvn/extensions.xml").writeText(
+                "<extensions><extension><groupId>com.gradle</groupId><artifactId>develocity-maven-extension</artifactId>" +
+                    "<version>2.6.1</version></extension></extensions>\n",
+            )
+            File(it, ".mvn/develocity.xml").writeText(
+                "<develocity><server><url>https://develocity.invalid</url></server>" +
+                    "<buildScan><publishing><onlyIf>false</onlyIf></publishing></buildScan></develocity>\n",
+            )
+        }
+
+        val result = FunctionalMaven.run(maven, project, trial, "-Ddevelocity.testing.fallbackToRegularExecutionOnMissingPrerequisites=true")
+
+        assertEquals(1, result.exitCode, result.output)
+        assertContains(result.output, "[yoriwake] $lib: declined develocity-test-selection")
+        assertContains(result.output, "TRIAL: FAIL (no task recorded; declined: $lib develocity-test-selection)")
+    }
+
+    @Test
+    fun `a Failsafe execution reporting to a directory the project names is recorded, never no-tests`(@TempDir dir: File) {
+        val project = reactor(dir) {
+            File(it, "app/pom.xml").edit { pom ->
+                pom.replace(
+                    "</dependencies>",
+                    "</dependencies>\n  <build>\n    <plugins>\n      <plugin>\n" +
+                        "        <artifactId>maven-failsafe-plugin</artifactId>\n        <version>3.5.6</version>\n" +
+                        "        <configuration><reportsDirectory>\${project.build.directory}/it-reports</reportsDirectory></configuration>\n" +
+                        "        <executions><execution><goals><goal>integration-test</goal><goal>verify</goal></goals></execution></executions>\n" +
+                        "      </plugin>\n    </plugins>\n  </build>",
+                )
+            }
+            File(it, "app/src/test/java/dev/demo/app/AppIT.java").writeText(
+                "package dev.demo.app;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\nimport org.junit.jupiter.api.Test;\n\n" +
+                    "class AppIT {\n    @Test\n    void welcomes() {\n        assertEquals(\"Hello, app\", new App().welcome());\n    }\n}\n",
+            )
+        }
+
+        val result = FunctionalMaven.run(maven, project, trial).succeeded()
+
+        assertContains(result.output, "[yoriwake] dev.demo:app:maven-failsafe-plugin:default: recorded (1 tests)")
+        assertContains(result.output, "3 recorded, 0 declined, 0 not recorded, 0 no tests")
+        assertContains(result.output, "TRIAL: PASS")
+    }
+
+    @Test
     fun `a POM declaring another release of the plugin runs the trial's, and says so`(@TempDir dir: File) {
         val declared = adoption.find(File(FunctionalMaven.demo, "pom.xml").readText())!!.value.replace("\${yoriwake.version}", "0.9.0")
         val project = reactor(dir, declared)

@@ -287,6 +287,9 @@ final class Runner {
             }
         }, "yoriwake-trial-stop");
         Runtime.getRuntime().addShutdownHook(hook);
+        // Initialising submodules in a linked worktree writes their url and active switch into the
+        // repository's shared config; those the trial added are taken out again.
+        Set<String> submoduleKeys = submoduleKeys(top);
         try {
             if (new File(worktree, ".gitmodules").isFile()) {
                 git(worktree, "submodule", "update", "--init", "--recursive");
@@ -316,9 +319,36 @@ final class Runner {
             if (options.keep) {
                 out.println("[yoriwake] trial: the worktree is kept at " + worktree);
             } else {
-                git(top, "worktree", "remove", "--force", worktree.getAbsolutePath());
+                try {
+                    git(top, "worktree", "remove", "--force", worktree.getAbsolutePath());
+                } catch (IOException e) {
+                    // The goal finds it left and fails the trial saying so; the build's evidence still counts.
+                    out.println("[yoriwake] trial: could not remove the worktree " + worktree + ": " + e.getMessage());
+                }
+                for (String key : submoduleKeys(top)) {
+                    if (!submoduleKeys.contains(key)) {
+                        try {
+                            git(top, "config", "--unset-all", key);
+                        } catch (IOException e) {
+                            out.println("[yoriwake] trial: could not take " + key + " out of the repository's config: " + e.getMessage());
+                        }
+                    }
+                }
             }
         }
+    }
+
+    /** The {@code submodule.*} keys of the repository's own config; none when it has none. */
+    private static Set<String> submoduleKeys(File top) {
+        Set<String> keys = new LinkedHashSet<>();
+        try {
+            for (String line : lines(git(top, "config", "--local", "--name-only", "--get-regexp", "^submodule\\."))) {
+                keys.add(line.trim());
+            }
+        } catch (IOException e) {
+            // git exits 1 when no key matches.
+        }
+        return keys;
     }
 
     /** The full recording run at the oldest commit: its failures are the baseline, its map the first. */
