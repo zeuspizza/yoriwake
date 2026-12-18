@@ -94,7 +94,9 @@ A suite that runs tests in parallel inside one JVM (`junit-platform.properties`)
 To record it anyway, turn on `recordSequentially` in the build (`recordSequentially = true` in the
 `yoriwake { }` block, `<recordSequentially>true</recordSequentially>` in the Maven plugin's
 `<configuration>`) rather than on each command line. Only a recording run refreshes that suite's
-map then, and an observing run of it records nothing
+map then, and an observing run of it records nothing: to see what selection would do for such a
+suite, run explain (`./gradlew yoriwakeExplainTest`, `mvn test-compile yoriwake:explain`), which
+runs no test and reads the map as of its last recording run
 ([Recording a parallel suite one test at a time](reference.md#recording-a-parallel-suite-one-test-at-a-time)).
 
 ## 3. Record

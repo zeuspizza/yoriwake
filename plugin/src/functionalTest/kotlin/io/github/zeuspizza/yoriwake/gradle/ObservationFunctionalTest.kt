@@ -164,6 +164,7 @@ class ObservationFunctionalTest : FunctionalTestSupport() {
         assertEquals(TaskOutcome.UP_TO_DATE, result.task(":test")?.outcome, result.output)
         assertContains(report(dir), "\"outcomesRecorded\": false")
         assertContains(report(dir), "the test task did no work")
+        assertFalse(result.output.contains("shows what selection would do"), result.output)
     }
 
     @Test
@@ -290,7 +291,9 @@ class ObservationFunctionalTest : FunctionalTestSupport() {
 
         assertContains(report(dir), "\"outcomesRecorded\": false")
         assertContains(report(dir), "in-JVM parallel")
+        assertContains(report(dir), "\"observedOutcome\": null,")
         assertContains(output, "observed nothing")
+        assertContains(output, ":yoriwakeExplainTest shows what selection would do for this change")
     }
 
     @Test

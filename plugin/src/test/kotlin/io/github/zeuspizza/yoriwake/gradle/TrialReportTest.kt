@@ -8,6 +8,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.write
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -72,6 +73,19 @@ class TrialReportTest {
             "TRIAL: FAIL (the trial changed the working tree: README.md)",
             TrialReport.Verdict(listOf(TrialReport.classify(recorded)), listOf("README.md")).lastLine,
         )
+    }
+
+    @Test
+    fun `on Maven, a decline the build reported is declined, and a changed checkout is worded as one`() {
+        assertEquals(State.DECLINED to "jacoco-skipped", classify(recorded.copy(declined = "jacoco-skipped")))
+        assertEquals(State.NOT_RECORDED to "not-wired", classify(recorded.copy(configured = false, declined = "jacoco-skipped")))
+        val verdict = TrialReport.Verdict(listOf(TrialReport.classify(recorded)), listOf("README.md"), Doctor.Host.MAVEN)
+        assertEquals(
+            "TRIAL: FAIL (the checkout changed during the trial (a test writing by absolute path, or an edit made meanwhile): README.md)",
+            verdict.lastLine,
+        )
+        assertContains(TrialReport.json(verdict), "\"host\": \"maven\"")
+        assertContains(TrialReport.json(verdict.copy(host = Doctor.Host.GRADLE)), "\"host\": \"gradle\"")
     }
 
     @Test

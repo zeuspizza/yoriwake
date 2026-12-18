@@ -1623,17 +1623,24 @@ In a shared JVM the first context's scan still reads every class before the firs
 Spring application narrows with isolated capture: each test class then builds and scans its own
 context. Recorded this way, slice tests (`@WebMvcTest`, `@DataJpaTest`) select by the beans they use.
 
-- **The reviewed reader** is spring-core's `SimpleMetadataReader`, releases 6.0.0 to 7.1.0, reading
-  through its own file, URL and class path resources from the same jar: the component scan, Spring
-  Data's repository scan and Boot's entity scan use it. Each was checked to parse with code, debug
-  information and frames skipped and to keep only runtime-visible annotations and member signatures.
+- **The reviewed readers** are spring-core's `SimpleMetadataReader`, releases 6.0.0 to 7.0.11 and
+  7.1.0, and, on Java 24 and later, its `ClassFileMetadataReader`, releases 7.0.0 to 7.1.1, each
+  reading through spring-core's own file, URL and class path resources from the same jar: the
+  component scan, Spring Data's repository scan and Boot's entity scan use them.
+  `SimpleMetadataReader` was checked to parse with code, debug information and frames skipped and
+  to keep only runtime-visible annotations and member signatures. `ClassFileMetadataReader` parses
+  with the JDK's ClassFile API and was checked to read only the class header, its nest host and
+  inner-class entries, and each method's flags, name, type and annotations, never a method's code.
   Any other reader, or code of the project's between the reader and the file (a resource, a
-  `TypeFilter`, a protocol resolver), is a read like any other. So is Spring's class-file reader for
-  Java 24 and later (`ClassFileMetadataReader`), not reviewed yet.
+  `TypeFilter`, a URL handler), or a reader that opens the file without one of those resources, is
+  a read like any other.
+- **Beans in another module of the build** narrow the same way: on Gradle the scan reads them as
+  entries of that module's jar, each a read of the one class it holds, not of the whole jar.
 - **AOT mode** (`spring.aot.enabled`, as a system property of the test JVM or in a
   `spring.properties` on its class path) loads the generated classes, so in a test JVM that sets it
   their changed bytes force as before.
-- **A map recorded before this** dates a class by its scan read until it is recorded again.
+- **A map recorded before this** dates a class by its scan read until it is recorded again; so does
+  one recorded on Java 24 or later with spring-core 7 before 0.11.
 
 #### Isolating only the widest classes, within a budget
 
@@ -1881,8 +1888,44 @@ A second trial runs every test again and records again. A failing test does not 
   whole build is a cross-project read Isolated Projects forbids.
 - **A build that applies yoriwake itself.** The script leaves each project that applies the plugin
   to the build's own copy, whatever its release, and applies its own only to the others.
-- **Maven.** There is no trial without a build edit: Maven has no init script that reaches
-  Surefire's `argLine`. Apply the plugin and run `mvn yoriwake:doctor` (see [Maven](#maven)).
+
+### The Maven trial
+
+From the reactor root of a git checkout, one command with nothing to download by hand:
+
+```sh
+mvn io.github.zeuspizza:yoriwake-maven-plugin:<version>:trial
+```
+
+It builds `HEAD` once, in a git worktree under `target/yoriwake-trial/worktree`, never in your
+checkout: the plugin at that version and JaCoCo's agent are added to that build as the
+[replay](#replay-your-own-history) adds them, every Surefire and Failsafe execution runs in full
+with test failures ignored and `--fail-at-end`, and `yoriwake:doctor` runs after it. The goal then
+judges each execution by the evidence that build left, with the states and reasons of the table
+above (`not-wired`: the build never listed the execution), writes
+`target/yoriwake-trial/trial.json` and `trial.md`, prints one line per execution, a build line and
+the `TRIAL:` line, removes the worktree, and fails only on `TRIAL: FAIL`. A failing test is counted
+and does not fail it; a module that does not compile is reported with Maven's first `[ERROR]` line
+and fails the trial through the executions it leaves `not-run`.
+
+- **What is tried.** `HEAD`, not your working tree: uncommitted changes and git-ignored files are
+  not in the worktree, and the trial says how many paths it leaves out. A build that reads a file
+  git ignores (a local properties file, a secret) fails there.
+- **Refusals**, before any build: outside a git work tree; when the output directory,
+  `-Dyoriwake.trial.output` (default `target/yoriwake-trial`), is inside the work tree and not
+  ignored by git, holds the repository, or already holds files no trial wrote; on a Maven below
+  3.9.0 or a pre-release, in the `maven-version` words a build would print; and with a property
+  that runs fewer tests (`-Dtest`, `-Dit.test`, `-Dgroups`, `-DskipTests`, `-DskipITs`, ...). Other
+  `-D` properties and `-P` profiles given to the goal apply to the trial's build.
+- **Your checkout afterwards.** The trial fails, naming the paths, when `git status` or the content
+  of an already modified path differs from before, or when `git worktree list` does. A test that
+  writes into your checkout by absolute path shows up here.
+- **A POM that declares yoriwake.** The trial's version runs in its place, under the POM's
+  `<configuration>`, and the output says so.
+- **Options.** `-Dyoriwake.trial.keep` keeps the worktree and prints its path.
+- **The plugin's integrity.** Maven resolves the plugin from your plugin repositories, so a mirror
+  must carry it; `--strict-checksums` (`-C`) makes Maven fail rather than warn on a checksum
+  mismatch.
 
 ## Replay your own history
 
@@ -2167,9 +2210,9 @@ summarises it:
 | `mapCaptureCommit` | The capture commit of the map the selection was computed against |
 | `note` | Why no outcome of this run was read (the task did no work, or captured nothing), or null |
 | `outcomesRecorded` | Whether this run's test outcomes were read; `false` with a `note` |
-| `observedOutcome` | `narrowed`, or `full-run` when selection would have run everything, with its `fullRunKind` and `refusalKind`. A [requested full run](#forcing-a-full-run) shows here: `-Pyoriwake.fullRun` reads `daemon-refused` and `full-run-requested` |
+| `observedOutcome` | `narrowed`, or `full-run` when selection would have run everything, with its `fullRunKind` and `refusalKind`. A [requested full run](#forcing-a-full-run) shows here: `-Pyoriwake.fullRun` reads `daemon-refused` and `full-run-requested`. All three are null when `outcomesRecorded` is `false` |
 | `failures`, `failuresKept` | How many tests failed in this run, and how many of them selection would have run |
-| `wouldBeMisses` | Each failing test selection would have left out, with its outcome (`FAILED` or `ABORTED`). A failing invocation of a parameterised test counts under its template, and a failing `@BeforeAll` or `@AfterAll` fails every test of its class |
+| `wouldBeMisses` | Each failing test selection would have left out, with its outcome (`FAILED`). A test its own failed assumption skipped (`ABORTED`) did not fail: it counts in neither `failures` nor here. A failing invocation of a parameterised test counts under its template, and a failing `@BeforeAll` or `@AfterAll` fails every test of its class, as does a class-level assumption that skips it |
 | `wouldBeSkipped`, `recordedInstrumentedTestNanos` | How many tests selection would have left out, and their recorded durations, measured under instrumentation and summed over forks |
 | `complete`, `testsWithoutVerdict` | `false` when a test JVM's decision record is missing or cut short. Its tests ran with no verdict and are not counted as skipped |
 | `caveats` | Fixed sentences on what an observation cannot show, the ones listed below |
@@ -2185,6 +2228,8 @@ What it does not show:
   time is an upper bound for that regime. A parallel suite under `recordSequentially` is the
   exception: an observing run keeps its scheduling and records nothing
   ([Recording a parallel suite one test at a time](#recording-a-parallel-suite-one-test-at-a-time)).
+  Its console line names the explain command instead, which shows what selection would do without
+  running tests, against the map as of the last recording run.
 - No would-be miss on a run where no test failed, or where the outcome was `full-run`, says nothing
   about how often selection misses a failure. The report counts; it never gives a rate.
 - The skipped time is not a wall-clock saving: instrumented durations, summed over forks.

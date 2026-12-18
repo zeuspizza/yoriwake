@@ -10,6 +10,8 @@ import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorReplay
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorScan
+import io.github.zeuspizza.yoriwake.gradle.report.TrialReport
+import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import io.github.zeuspizza.yoriwake.gradle.report.buildLines
 import io.github.zeuspizza.yoriwake.gradle.report.lines
@@ -143,6 +145,16 @@ class DoctorMojo : AbstractMojo() {
             )
             // Written before anything is logged, as the audit does.
             Doctor.write(mapDir, build, report)
+            // In the trial's build, tells an execution with no test classes from one that never ran;
+            // a dependency it scans for tests counts as holding some.
+            if (ReplayWiring.trialDir(session) != null) {
+                val dir = configuration.getChild("testClassesDirectory")?.value
+                    ?.let { ReplayTrial.reportsDirectory(it, File(project.build.directory), project.basedir) { name -> project.properties.getProperty(name) } }
+                    ?: File(project.build.testOutputDirectory)
+                val classes = dir.walkTopDown().count { it.isFile && it.name.endsWith(".class") } +
+                    (configuration.getChild("dependenciesToScan")?.childCount ?: 0)
+                writeAtomically(File(mapDir, TrialReport.CLASSES_FILE), "$classes\n")
+            }
             runCatching { memo.rootFile.add(report.task, report.closes) }
                 .exceptionOrNull()?.let { log.info("[yoriwake] could not write the root doctor.json: $it") }
             Doctor.lines(report).forEach { log.info("[yoriwake] $it") }

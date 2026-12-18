@@ -171,8 +171,12 @@ internal class ReplayTrial(private val dir: File) : ChainedListener.Hooks {
         val execution = event.mojoExecution ?: return
         val key = Recording.keyOf(event.project, execution)
         val since = started.remove(key) ?: return
-        val configured = (execution.configuration as? Xpp3Dom)?.getChild("reportsDirectory")?.value?.takeUnless { it.contains("\${") }
-        val reports = configured?.let(::File) ?: File(
+        val asked = (execution.configuration as? Xpp3Dom)?.getChild("reportsDirectory")?.value
+        val project = event.project
+        val configured = asked?.let { reportsDirectory(it, File(project.build.directory), project.basedir) { name -> project.properties.getProperty(name) } }
+        // A reports directory it cannot resolve leaves no results: an empty list would read as no test run.
+        if (asked != null && configured == null) return
+        val reports = configured ?: File(
             event.project.build.directory,
             if (execution.artifactId == Recording.FAILSAFE) "failsafe-reports" else "surefire-reports",
         )
@@ -183,6 +187,24 @@ internal class ReplayTrial(private val dir: File) : ChainedListener.Hooks {
     }
 
     companion object {
+        /**
+         * A configured directory (`reportsDirectory`, `testClassesDirectory`) with the project's own
+         * expressions resolved, relative to its base directory; null when it names another
+         * expression, which is read from the default.
+         */
+        fun reportsDirectory(value: String, buildDirectory: File, basedir: File, property: (String) -> String?): File? {
+            var unknown = false
+            val resolved = resolveExpressions(value) { name ->
+                when (name) {
+                    "project.build.directory" -> buildDirectory.path
+                    "basedir", "project.basedir" -> basedir.path
+                    else -> property(name).also { if (it == null) unknown = true }
+                }
+            } ?: return null
+            if (unknown) return null
+            return File(resolved).let { if (it.isAbsolute) it else File(basedir, resolved) }
+        }
+
         fun isTest(artifactId: String, goal: String) =
             (artifactId == "maven-surefire-plugin" && goal == "test") || (artifactId == Recording.FAILSAFE && goal == "integration-test")
 
