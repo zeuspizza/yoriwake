@@ -89,14 +89,25 @@ class MultiplatformAndroidFunctionalTest : FunctionalTestSupport() {
     private val android get() = "id(\"com.android.library\") version \"$agp\""
     private val yoriwake = "id(\"io.github.zeuspizza.yoriwake\")"
 
+    /**
+     * AGP creates its user home's cache on the first build that finds none, which costs the next
+     * build its configuration-cache entry. Here it is one the fixture made, under the ignored build
+     * directory.
+     */
+    private fun androidRunner(dir: File, vararg args: String) =
+        runner(dir, *args).withEnvironment(
+            System.getenv() + ("ANDROID_USER_HOME" to File(dir, "build/android-user-home").absolutePath),
+        )
+
     /** Stores the entry with both tasks attached, then reuses it. */
     private fun assertStoresAndReuses(dir: File, vararg extra: String) {
-        val first = runner(dir, "jvmTest", "testDebugUnitTest", *extra).build().output
+        File(dir, "build/android-user-home/cache").mkdirs()
+        val first = androidRunner(dir, "jvmTest", "testDebugUnitTest", *extra).build().output
         assertContains(first, "Configuration cache entry stored")
         assertContains(first, ":jvmTest map updated")
         assertContains(first, ":testDebugUnitTest map updated")
 
-        val second = runner(dir, "jvmTest", "testDebugUnitTest", *extra).build().output
+        val second = androidRunner(dir, "jvmTest", "testDebugUnitTest", *extra).build().output
         assertContains(second, "Configuration cache entry reused")
     }
 
