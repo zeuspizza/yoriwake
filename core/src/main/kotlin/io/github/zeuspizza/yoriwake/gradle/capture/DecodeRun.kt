@@ -13,6 +13,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
 import io.github.zeuspizza.yoriwake.gradle.change.CaptureStart
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
+import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.change.classFileCeiling
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
@@ -91,6 +92,8 @@ internal class DecodeRun(
      * refused before handing its test JVM the directory. Null leaves such a tag unchecked.
      */
     private val projectDir: String? = null,
+    /** The command that explains this task's selection, named when an observing run could capture nothing. */
+    private val explain: String = ForcingPaths.explainTask(taskPath),
 ) {
 
     /** The host's console, at its three levels. */
@@ -201,13 +204,16 @@ internal class DecodeRun(
         }
         // Before every return below, so each of them leaves a report of this run.
         if (observing) {
-            observe(taskPath, pending, when {
-                develocityDeclined.isFile -> "Develocity declined this run"
-                parallelRefused.isFile -> "in-JVM parallel execution is enabled, so nothing was captured"
-                unconfirmed.isNotEmpty() -> "a test JVM found its tests may run concurrently, so nothing was captured"
-                !marker.isFile -> "the test task did no work"
-                else -> null
-            })
+            // A parallel suite is never observed, so its line names what shows selection instead.
+            val (note, instead) = when {
+                develocityDeclined.isFile -> "Develocity declined this run" to null
+                parallelRefused.isFile -> "in-JVM parallel execution is enabled, so nothing was captured" to explain
+                unconfirmed.isNotEmpty() ->
+                    "a test JVM found its tests may run concurrently, so nothing was captured" to explain
+                !marker.isFile -> "the test task did no work" to null
+                else -> null to null
+            }
+            observe(taskPath, pending, note, instead)
         }
         // Before every return below. A run that did no work leaves the record of the run that did.
         if (asksSelection && marker.isFile) {
@@ -577,7 +583,7 @@ internal class DecodeRun(
      * below rewrites it. [note] says why no outcome of this run is read. A report that cannot be
      * written costs the report, never the map.
      */
-    private fun observe(taskPath: String, pending: CaptureStart.Pending?, note: String?) {
+    private fun observe(taskPath: String, pending: CaptureStart.Pending?, note: String?, instead: String?) {
         runCatching {
             val report = Observation.write(
                 mapDir,
@@ -587,6 +593,7 @@ internal class DecodeRun(
                     mapCaptureCommit = File(mapDir, CoverageDecoder.CAPTURE_COMMIT_FILE).takeIf(File::isFile)
                         ?.let { runCatching { it.readText().trim() }.getOrNull() },
                     note = note,
+                    explain = instead,
                 ),
             )
             logger.lifecycle(Observation.line(report))

@@ -11,6 +11,7 @@
   "functional/SpringScanFunctionalTest",
   "functional/TrialFunctionalTest",
   "maven/DoctorFunctionalTest",
+  "maven/MavenTrialFunctionalTest",
   "maven/ReplayFunctionalTest"
  ],
  "suites": {
@@ -140,6 +141,7 @@
   "maven/LicenceGoalFunctionalTest": {"baseline": 16, "guard": 16},
   "maven/LineOnlyChangeFunctionalTest": {"baseline": 18, "guard": 28},
   "maven/MapProvenanceFunctionalTest": {"baseline": 57, "guard": 55},
+  "maven/MavenTrialFunctionalTest": {"baseline": 60, "guard": 60},
   "maven/OptimisticModeFunctionalTest": {"baseline": 32, "guard": 30},
   "maven/PathsNoTestReadsFunctionalTest": {"baseline": 28, "guard": 30},
   "maven/ReleasedDependenciesFunctionalTest": {"baseline": 65, "guard": 58},

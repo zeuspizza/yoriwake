@@ -788,8 +788,9 @@ def decoder_suite():
 
 def maven_unit_suite():
     """The Maven plugin's unit tests of the classpath digest a Maven build stamps its record with,
-    of the entry jar it nests, and of the test results a replayed build reports."""
-    done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--tests", "*McpJarBundleTest*", "--tests", "*ReplayTrialTest*", "--rerun"])
+    of the entry jar it nests, of the test results a replayed build reports, and of what the trial
+    refuses before any build."""
+    done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--tests", "*McpJarBundleTest*", "--tests", "*ReplayTrialTest*", "--tests", "*TrialChecksTest*", "--rerun"])
     if done.returncode == 0:
         return []
     lines = (done.stdout + done.stderr).splitlines()
@@ -2796,15 +2797,38 @@ MUTATIONS = [
     # A Spring scan's read of a class file dates the class apart from a touch. Each half that widens
     # what counts as such a read, or what it lifts, fails toward a skipped test.
     ("a Spring reader of a release outside the review counts as reviewed", REVIEWED_READERS,
-     "                    && VERSIONS.contains(of.getImplementationVersion()) && home(reader) != null;",
+     "                    && versions.contains(of.getImplementationVersion()) && home(reader) != null;",
      "                    && home(reader) != null;",
      agent_suite, "the same reader from a release outside the review is a touch"),
     ("a project's code between the open and the reader is passed over", REVIEWED_READERS,
-     "            if (!READER.equals(owner.getName()) || !READ.equals(frame.getMethodName()) || !REVIEWED.get(owner)) {\n"
+     "            if (!read(owner.getName(), frame.getMethodName()) || !REVIEWED.get(owner)) {\n"
      "                return false;",
-     "            if (!READER.equals(owner.getName()) || !READ.equals(frame.getMethodName()) || !REVIEWED.get(owner)) {\n"
+     "            if (!read(owner.getName(), frame.getMethodName()) || !REVIEWED.get(owner)) {\n"
      "                continue;",
      agent_suite, "a resource of the project's between the reader and the file is a touch"),
+    ("the ClassFile reader of a release outside the review counts as reviewed", REVIEWED_READERS,
+     "                    && versions.contains(of.getImplementationVersion()) && home(reader) != null;",
+     "                    && (versions == CLASS_FILE_VERSIONS || versions.contains(of.getImplementationVersion()))\n"
+     "                    && home(reader) != null;",
+     agent_suite, "the ClassFile reader from a release outside the review is a touch"),
+    ("a reader's read method called outside its constructor counts as the reader's read", REVIEWED_READERS,
+     "            if (caller.getDeclaringClass() != owner || !\"<init>\".equals(caller.getMethodName())) {",
+     "            if (caller.getDeclaringClass() != owner) {",
+     agent_suite, "the ClassFile reader's read called from anywhere but its constructor is a touch"),
+    ("a reader of the reviewed name that opens the file itself counts as reviewed", REVIEWED_READERS,
+     "            if (resources.isEmpty() || !frames.hasNext()) {",
+     "            if (!frames.hasNext()) {",
+     agent_suite, "a reader of the reviewed name that opens the file without a resource is a touch"),
+    ("one reader's read method counts as the other reader's", REVIEWED_READERS,
+     "        return ASM_READER.equals(owner) ? ASM_READ.equals(method)\n"
+     "                : CLASS_FILE_READER.equals(owner) && CLASS_FILE_READ.equals(method);",
+     "        return (ASM_READER.equals(owner) || CLASS_FILE_READER.equals(owner))\n"
+     "                && (ASM_READ.equals(method) || CLASS_FILE_READ.equals(method));",
+     agent_suite, "each reader's read method is reviewed for that reader only"),
+    ("a scan's read of a class entry in a jar is a touch", RESOURCE_READS,
+     "                        recorder.touchNamed(readKind(entry.getName()), entry.getName());",
+     "                        recorder.touchNamed(AgentContract.TOUCH_READ, entry.getName());",
+     functional_suite, "a body change to a bean in a sibling module's jar runs only the test whose context loads it"),
     ("a later touch of a class only a scan read first is dropped with the read", MAP_READER,
      "                if (other != null) {\n"
      "                    kept.add(touch.jvm(), other, touch.className());",
@@ -7199,6 +7223,31 @@ MUTATIONS = [
      "            changedPaths.isNotEmpty() -> ",
      "            false -> ",
      unit_suite, "the trial fails unless a task recorded and none failed to"),
+    ("the trial passes when no task recorded", TRIAL_REPORT,
+     '            count(State.RECORDED) == 0 -> "no task recorded"',
+     '            false -> "no task recorded"',
+     unit_suite, "the trial fails unless a task recorded and none failed to"),
+    # Maven's trial: a decline its build reported, a changed checkout, a Maven that would wire
+    # nothing, and test results its reports directory holds are never read as a recording.
+    ("the Maven trial reads a decline its build reported as recorded", TRIAL_REPORT,
+     "        e.declined?.let { return Row(e, State.DECLINED, it) }",
+     "",
+     unit_suite, "on Maven, a decline the build reported is declined, and a changed checkout is worded as one"),
+    ("the Maven trial passes a run that changed the checkout",
+     "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/TrialMojo.kt",
+     "        val changed = (after?.let { TrialReport.changedPaths(before, it) }",
+     "        val changed = (after?.let { emptyList<String>() }",
+     maven_suite, "a test writing into the checkout by absolute path fails the trial naming the file"),
+    ("the Maven trial runs on a Maven below the floor",
+     "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/TrialChecks.kt",
+     "            if (a != b) return a < b",
+     "            if (a != b) return false",
+     maven_unit_suite, "a Maven below the floor, or a pre-release not allowed, is refused in the lifecycle's words"),
+    ("a replayed execution's reports directory loses its build directory",
+     "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ReplayWiring.kt",
+     '                    "project.build.directory" -> buildDirectory.path',
+     '                    "project.build.directory" -> null',
+     maven_unit_suite, "a reports directory given by the project's own expressions is read there, another expression from the default"),
     ("Kotlin's daemon session file fails the trial again", TRIAL_REPORT,
      """        return lines.filterNot { it.startsWith("?? ") && NotRead.isKotlinState(it.drop(3).trim('"')) }.associate { line ->""",
      "        return lines.associate { line ->",

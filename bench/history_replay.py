@@ -19,6 +19,11 @@ both the parent and C are counted apart, never as missed. A failure at risk is a
 left its test class's source file alone: selection always runs a test whose own class C changed or
 added, so only an unchanged one could be missed.
 
+`--window set` walks the entries of `bench/history-set.toml` (`history_set.py`) instead of a
+project's window, each alone as a window of one commit, as a red commit is walked. Their rows carry
+the entry's kind, and the page adds a table per kind, every kind named whether or not it measured a
+pair.
+
 A project file's `history_red` lists real commits known to fail a test they left unchanged, each
 with why. Every run walks each of them as a window of one commit, beside the project's window, and
 the page shows them apart: they are chosen because they fail, so they never join the sums.
@@ -48,6 +53,7 @@ at the next one, so every measured pair is one commit's change.
 
     python3 bench/history_replay.py bench/projects/jsoup-history.toml --shard 1/4 --out FILE
     python3 bench/history_replay.py plan --window full --projects jsoup-history moshi
+    python3 bench/history_replay.py plan --window set --projects jsoup-history moshi
     python3 bench/history_replay.py preflight --plan PLAN.json --logs DIR --out preflight.json \
         --shards shards.json
     python3 bench/history_replay.py merge DIR --plan PLAN.json --out history.json \
@@ -70,6 +76,7 @@ from collections import Counter
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import commit_replay  # noqa: E402
+import history_set  # noqa: E402
 import maven_build  # noqa: E402
 from process import STALLED  # noqa: E402
 from progress import Progress  # noqa: E402
@@ -94,6 +101,8 @@ CORPUS_COMMITS = 50
 # A project file's `history_latest` lowers it for a project whose full run is far above the
 # corpus's, so its walk costs about what the others' does.
 LATEST_COMMITS = 20
+# The history set walked by `--window set`.
+SET_PATH = os.path.join(HERE, "history-set.toml")
 # Seconds per pair on a runner: one recording full run plus one selecting run. Estimates from each
 # project's full-run size until measured pairs replace them; they size shards, nothing else.
 # The eight from bitwarden-android on walked first in 0.9's run, priced from 0.8.0's sweep: about 540
@@ -1099,20 +1108,56 @@ def window_args(project, mode, tip=default_tip):
     return ["--to", project["commit"], "--commits", str(CORPUS_COMMITS)]
 
 
-def plan(names, mode, isolated=(), projects_dir=os.path.join(HERE, "projects"), tip=default_tip):
+def pair_budget(name, isolated):
+    """A project's seconds per pair and its shards' budget in minutes: the last pair started
+    inside the budget still has to finish inside the six hours."""
+    pair = PAIR_SECONDS.get(name, 900) + (ISOLATED_PAIR_SECONDS if name in isolated else 0)
+    return pair, max(60, 340 - math.ceil(1.5 * pair / 60))
+
+
+def set_version(path=SET_PATH):
+    """The list's git blob id, so a figure says which set it is over; read from the file itself,
+    since a shallow checkout knows no commit that last changed it."""
+    out = subprocess.run(["git", "hash-object", path], capture_output=True, text=True, check=True)
+    return out.stdout.strip()
+
+
+def set_entries(name, project, isolated, set_path, version):
+    """`window=set`: one shard per active entry of the list for this project, `set-<sha12>`,
+    walking that commit alone against its first parent, with the entry's `kind`."""
+    _, listed = history_set.load(set_path)
+    _, budget = pair_budget(name, isolated)
+    return [{"project": name, "shard": f"set-{e['commit'][:12]}", "of": 1, "kind": e["kind"],
+             "set_version": version, "commit": e["commit"],
+             "args": ["--from", f"{e['commit']}^1", "--to", e["commit"], "--shard", "1/1",
+                      "--budget-minutes", str(budget)] + (["--isolated"] if name in isolated
+                                                          else [])}
+            for e in history_set.active(listed) if e["project"] == name]
+
+
+def plan(names, mode, isolated=(), projects_dir=os.path.join(HERE, "projects"), tip=default_tip,
+         set_path=None, version=None):
     """One entry per shard job: the project, its shard, the window's arguments and the budget.
-    Each of the project's `history_red` commits is one more entry in either mode, its window that
-    one commit: shard `red-<sha12>`, with `red` and `why`; a Gradle project's also walks the
-    isolated map, whatever `isolated` names, since it costs one pair."""
+    In `set` mode a project's entries are the list's (`set_entries`) instead of its window. Each
+    of the project's `history_red` commits is one more entry in any mode, its window that one
+    commit: shard `red-<sha12>`, with `red` and `why`; a Gradle project's also walks the isolated
+    map, whatever `isolated` names, since it costs one pair."""
     entries = []
+    if mode == "set":
+        set_path = set_path or SET_PATH
+        if not os.path.isfile(set_path):
+            raise SystemExit(f"{set_path}: no history set yet (bench/history_set.py pick drafts one)")
+        version = version if version is not None else set_version(set_path)
     for name in names:
         project = load_project(os.path.join(projects_dir, f"{name}.toml"))
+        if mode == "set":
+            entries += set_entries(name, project, isolated, set_path, version)
+            entries += red_entries(name, project, isolated)
+            continue
         args = window_args(project, mode, tip)
         commits = (int(args[args.index("--commits") + 1]) if "--commits" in args
                    else BLASTRADIUS.get(name, {}).get("pairs", CORPUS_COMMITS))
-        pair = PAIR_SECONDS.get(name, 900) + (ISOLATED_PAIR_SECONDS if name in isolated else 0)
-        # The last pair started inside the budget still has to finish inside the six hours.
-        budget = max(60, 340 - math.ceil(1.5 * pair / 60))
+        pair, budget = pair_budget(name, isolated)
         # Each shard's pairs fit its budget after its own initial recording (about one pair).
         count = max(1, math.ceil(commits * pair / max(pair, budget * 60 - pair)))
         for index in range(1, count + 1):
@@ -1120,12 +1165,20 @@ def plan(names, mode, isolated=(), projects_dir=os.path.join(HERE, "projects"), 
             if name in isolated:
                 entry_args.append("--isolated")
             entries.append({"project": name, "shard": index, "of": count, "args": entry_args})
-        for red in project.get("history_red") or []:
-            sha = red["commit"]
-            entry_args = ["--from", f"{sha}^1", "--to", sha, "--shard", "1/1", "--budget-minutes",
-                          str(budget)] + ([] if maven_build.is_maven(project) else ["--isolated"])
-            entries.append({"project": name, "shard": f"red-{sha[:12]}", "of": 1, "red": sha,
-                            "why": red.get("why"), "args": entry_args})
+        entries += red_entries(name, project, isolated)
+    return entries
+
+
+def red_entries(name, project, isolated):
+    """One entry per `history_red` commit of the project, walking it alone."""
+    _, budget = pair_budget(name, isolated)
+    entries = []
+    for red in project.get("history_red") or []:
+        sha = red["commit"]
+        entry_args = ["--from", f"{sha}^1", "--to", sha, "--shard", "1/1", "--budget-minutes",
+                      str(budget)] + ([] if maven_build.is_maven(project) else ["--isolated"])
+        entries.append({"project": name, "shard": f"red-{sha[:12]}", "of": 1, "red": sha,
+                        "why": red.get("why"), "args": entry_args})
     return entries
 
 
@@ -1140,7 +1193,9 @@ def merge(directory, planned, preflight=None):
     of `not_measured` (`not_measured_entries`), and so is a project the `preflight` verdicts found
     declined or refused, whose shards never ran and are not missing. A red commit's shard (`plan`)
     is filed under `red`, per project and commit, outside the window's rows and its continuity
-    check; one that left no file or did not measure its commit is named missing."""
+    check; one that left no file or did not measure its commit is named missing. A set entry's
+    shard (`window=set`) adds its rows with the entry's `kind`, outside the continuity check, since
+    the list's commits are not consecutive; `set` names the list's version."""
     found = {}
     for root, _, files in os.walk(directory):
         for name in files:
@@ -1152,7 +1207,8 @@ def merge(directory, planned, preflight=None):
         cause = (REFUSED if verdict["verdict"] == REFUSED
                  else f"declined:{verdict.get('kind')}")
         not_measured.append(_not_measured(name, "shared", cause, verdict.get("detail")))
-    red = {}
+    red, versions, set_projects = {}, set(), set()
+    planned_kinds = Counter(e["kind"] for e in planned if e.get("kind"))
     for entry in without_declined(planned, preflight or []):
         name = shard_file(entry["project"], entry["shard"], entry["of"])
         if entry.get("red"):
@@ -1171,16 +1227,27 @@ def merge(directory, planned, preflight=None):
                 f"{entry['shard']}/{entry['of']}"))
             continue
         project = projects.setdefault(entry["project"], {"shards": {}, "plugin_commits": set()})
+        if entry.get("kind"):
+            versions.add(entry.get("set_version"))
+            set_projects.add(entry["project"])
+            walked = [row.get("sha") for row in data.get("rows") or []]
+            if entry.get("commit") and walked != [entry["commit"]]:
+                missing.append(f"{entry['project']} {entry['shard']}: walked {walked}, "
+                               f"not {entry['commit'][:12]} alone")
+            data = {**data, "rows": [{**row, "kind": entry["kind"]}
+                                     for row in data.get("rows") or []]}
         project["shards"][entry["shard"]] = data
         project["plugin_commits"].add(data.get("plugin_commit"))
     result = {}
     for name, project in projects.items():
-        shards = [project["shards"][i] for i in sorted(project["shards"])]
+        shards = [project["shards"][i] for i in sorted(project["shards"], key=_shard_order)]
         rows = [row for shard in shards for row in shard.get("rows") or []]
         # Consecutive shards must continue one window: a row whose parent is not the row before
         # it means two shards walked different windows. Across a missing shard nothing is said.
         last, last_index = None, None
-        for index in sorted(project["shards"]):
+        for index in sorted(project["shards"], key=_shard_order):
+            if not isinstance(index, int):
+                continue
             shard_rows = project["shards"][index].get("rows") or []
             run_of = ([last] if last is not None and last_index == index - 1 else []) + shard_rows
             for before, after in zip(run_of, run_of[1:]):
@@ -1194,16 +1261,25 @@ def merge(directory, planned, preflight=None):
         result[name] = {"scope": shards[0].get("scope"), "first": shards[0].get("first"),
                         "last": shards[-1].get("last"),
                         "plugin_commits": sorted(str(c) for c in project["plugin_commits"]),
-                        "shards": sorted(project["shards"]),
+                        "shards": sorted(project["shards"], key=_shard_order),
                         "initial": [shard.get("initial") for shard in shards],
                         "sums": sums(rows), "rows": rows,
-                        "blastradius": BLASTRADIUS.get(name)}
+                        "blastradius": None if name in set_projects else BLASTRADIUS.get(name)}
         # A project that measured nothing is named, or its row of dashes passes for a result.
         if rows and not result[name]["sums"]["measured"]:
             missing.append(f"{name}: none of its {len(rows)} commits measured")
-    return {"schema": SCHEMA, "projects": dict(sorted(result.items())),
-            "red": dict(sorted(red.items())), "missing": missing,
-            "not_measured": not_measured, "caveats": list(CAVEATS)}
+    merged = {"schema": SCHEMA, "projects": dict(sorted(result.items())),
+              "red": dict(sorted(red.items())), "missing": missing,
+              "not_measured": not_measured, "caveats": list(CAVEATS)}
+    if planned_kinds:
+        merged["set"] = {"versions": sorted(str(v) for v in versions),
+                         "planned": dict(planned_kinds)}
+    return merged
+
+
+def _shard_order(shard):
+    """A window's shards by number, then a set's entries by name."""
+    return (isinstance(shard, str), shard if isinstance(shard, str) else int(shard))
 
 
 def _merge_red(entry, path, red, missing, not_measured):
@@ -1371,9 +1447,45 @@ def red_lines(red):
             *lines]
 
 
+def kind_lines(merged):
+    """The history set's table, one row per kind in the list's order and then the total: every
+    kind named, one with no measured pair said so with its exclusions; a kind with nothing at risk
+    says its misses are not measurable rather than 0 of 0."""
+    rows = [row for p in merged["projects"].values() for row in p.get("rows") or []
+            if row.get("kind")]
+    if not rows:
+        return []
+    versions = ", ".join(v[:12] for v in (merged.get("set") or {}).get("versions") or []) or "-"
+    lines = ["## Tests run and missed per kind of change", "",
+             f"Over `bench/history-set.toml`, blob {versions}; each pair walked alone.", "",
+             "| Kind | Pairs measured (excluded, why) | Narrowed | Test executions selected / full "
+             "| Skipped | Missed failures (of at risk) |", "|---|---|--:|--:|--:|---|"]
+    for kind in (*history_set.KINDS, "total"):
+        s = sums(rows if kind == "total" else [r for r in rows if r["kind"] == kind])
+        excluded = ", ".join(f"{n} {why}" for why, n in s["excluded"].items())
+        pairs = f"{s['measured']} of {s['drawn']} ({excluded})" if excluded else str(s["measured"])
+        if not s["measured"]:
+            planned = (merged.get("set") or {}).get("planned", {}).get(kind, 0)
+            why = [excluded] if excluded else []
+            if kind != "total" and planned > s["drawn"]:
+                why.append(f"{planned - s['drawn']} planned left no row")
+            if kind != "total" and not planned:
+                why.append("no entry in this run")
+            lines.append(f"| {kind} | none measured ({'; '.join(why)}) | - | - | - | - |")
+            continue
+        skipped = f"{s['skipped_share']:.1%}" if s["skipped_share"] is not None else "-"
+        missed = (f"{s['missed']} of {s['at_risk']}" if s["at_risk"]
+                  else "not measurable (none at risk)")
+        lines.append(f"| {kind} | {pairs} | {s['narrowed']} | "
+                     f"{_share(s['selected_executions'], s['full_executions'])} | {skipped} | "
+                     f"{missed} |")
+    return lines + [""]
+
+
 def page(merged):
-    """The run page: one row per project, Blastradius's published figures beside its four."""
-    lines = ["## Tests run and missed over consecutive real commits", "",
+    """The run page: in a set run the table per kind first; one row per project, Blastradius's
+    published figures beside its four."""
+    lines = [*kind_lines(merged), "## Tests run and missed over consecutive real commits", "",
              "| Project | Commit range | Commits (excluded, why) | Test executions selected / full "
              "| Skipped | Missed failures (of at risk) | Narrowed pairs: missed (of at risk) "
              "| Unchanged tests at risk (narrowed) |",
@@ -1441,11 +1553,18 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["plan"]:
         parser = argparse.ArgumentParser(prog="history_replay.py plan")
-        parser.add_argument("--window", choices=("full", "latest"), default="full")
+        parser.add_argument("--window", choices=("full", "latest", "set"), default="full")
         parser.add_argument("--projects", nargs="+", required=True)
         parser.add_argument("--isolated", nargs="*", default=[])
         args = parser.parse_args(argv[1:])
-        print(json.dumps(plan(args.projects, args.window, set(args.isolated))))
+        entries = plan(args.projects, args.window, set(args.isolated))
+        if args.window == "set":
+            _, listed = history_set.load(SET_PATH)
+            left = sorted({e["project"] for e in history_set.active(listed)} - set(args.projects))
+            if left:
+                print(f"set entries of projects not named, not walked: {', '.join(left)}",
+                      file=sys.stderr)
+        print(json.dumps(entries))
         return 0
     if argv[:1] == ["merge"]:
         parser = argparse.ArgumentParser(prog="history_replay.py merge")
@@ -1477,7 +1596,10 @@ def main(argv=None):
         verdicts = []
         for entry in planned:
             project = load_project(os.path.join(HERE, "projects", f"{entry['project']}.toml"))
-            if entry["shard"] != 1 or not maven_build.is_maven(project):
+            # A project's first shard of its window, or in a set run its first entry, stands for it.
+            first = entry["shard"] == 1 or (entry.get("kind") and entry is next(
+                e for e in planned if e["project"] == entry["project"] and e.get("kind")))
+            if not first or not maven_build.is_maven(project):
                 continue
             logs = os.path.join(os.path.abspath(args.logs), project["name"])
             try:

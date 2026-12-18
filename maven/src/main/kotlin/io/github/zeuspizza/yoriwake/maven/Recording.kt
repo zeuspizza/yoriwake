@@ -482,6 +482,7 @@ internal class Recording(
             notWholeTask = run.notWholeTask.takeIf { it != failsafeDoubt(execution) }.orEmpty(),
             unionFilter = run.unionFilter,
             stampedConstants = settingsOf(project)[SettingsCatalog.stampedConstants],
+            explain = "mvn test-compile yoriwake:explain",
         ).run()
     }
 

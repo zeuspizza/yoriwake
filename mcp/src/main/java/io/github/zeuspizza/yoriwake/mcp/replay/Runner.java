@@ -49,6 +49,8 @@ final class Runner {
         Integer buildTimeoutMinutes;
         /** How each Maven build is started; null for a Gradle build. */
         MavenBuild.Launch maven;
+        /** {@code --trial}: one recording build of HEAD with the doctor, for Maven's trial goal; no walk. */
+        boolean trial;
 
         /** A replay option as the user gives it: {@code --name} to Gradle, {@code -Dyoriwake.replay.name} to Maven. */
         String option(String name) {
@@ -232,6 +234,121 @@ final class Runner {
                 out.println("[yoriwake] replay: the worktree is kept at " + worktree);
             }
         }
+    }
+
+    /** What the trial's build leaves beside its maps for Maven's trial goal, which reads it by this name: its first error and commit. */
+    static final String TRIAL_BUILD_FILE = "trial-build.properties";
+
+    /** Marks the output as the trial's: Maven's trial goal writes it (`TrialMojo.MARKER`). */
+    static final String TRIAL_MARKER = ".yoriwake-trial";
+
+    /**
+     * Maven's trial: HEAD built once in a worktree under the output, from the reactor's place in
+     * the repository, to {@code verify} with test failures ignored and at the end, then the doctor,
+     * with the plugin and JaCoCo added as at a replay's step 0. Its maps stay under the output for
+     * the goal to judge; the worktree is removed unless kept. No chain, so one commit is enough.
+     */
+    int trial() throws IOException {
+        File top = new File(git(options.project, "rev-parse", "--show-toplevel").trim()).getCanonicalFile();
+        String relative = top.toPath().relativize(options.project.getCanonicalFile().toPath()).toString();
+        File base = options.output.getCanonicalFile();
+        File worktree = new File(base, "worktree");
+        boolean registered = false;
+        for (String line : lines(git(top, "worktree", "list", "--porcelain"))) {
+            registered |= line.startsWith("worktree ") && new File(line.substring("worktree ".length())).getCanonicalFile().equals(worktree);
+        }
+        if (registered && worktree.exists()) {
+            // An interrupted or kept trial's worktree: git lets it go, so no stale entry is left.
+            git(top, "worktree", "remove", "--force", worktree.getAbsolutePath());
+        } else if (worktree.exists() && new File(base, TRIAL_MARKER).isFile()) {
+            // What a cancelled trial's build left after its worktree was removed.
+            GradleBuild.deleteTree(worktree);
+        } else if (worktree.exists()) {
+            throw new IOException(worktree + " is in the way and is no worktree of this repository; remove it or choose another output");
+        }
+        File cache = new File(base, "cache");
+        GradleBuild.deleteTree(cache);
+        GradleBuild.deleteTree(new File(base, TRIAL_BUILD_FILE));
+        String head = git(top, "rev-parse", "HEAD").trim();
+        // --force: a worktree an interrupted trial registered may be gone with its directory (mvn clean).
+        git(top, "worktree", "add", "--force", "--detach", worktree.getAbsolutePath(), head);
+        // A cancelled goal ends this process by exit, which skips the finally below.
+        Thread hook = new Thread(() -> {
+            Build running = build;
+            if (running != null) {
+                running.stop();
+            }
+            if (!options.keep) {
+                try {
+                    git(top, "worktree", "remove", "--force", worktree.getAbsolutePath());
+                } catch (IOException ignored) {
+                    // The next trial removes it.
+                }
+            }
+        }, "yoriwake-trial-stop");
+        Runtime.getRuntime().addShutdownHook(hook);
+        // Initialising submodules in a linked worktree writes their url and active switch into the
+        // repository's shared config; those the trial added are taken out again.
+        Set<String> submoduleKeys = submoduleKeys(top);
+        try {
+            if (new File(worktree, ".gitmodules").isFile()) {
+                git(worktree, "submodule", "update", "--init", "--recursive");
+            }
+            File reactor = relative.isEmpty() ? worktree : new File(worktree, relative);
+            MavenBuild maven = new MavenBuild(reactor, cache, options.maven, options.pluginVersion, System.getProperty("java.home"), out);
+            build = maven;
+            maven.checkedOut();
+            Build.Result result = maven.run(List.of("verify", "-Dmaven.test.failure.ignore=true", "--fail-at-end",
+                    "io.github.zeuspizza:yoriwake-maven-plugin:" + options.pluginVersion + ":doctor"), true);
+            Properties written = new Properties();
+            written.setProperty("head", head);
+            String error = result.firstError();
+            if (result.failed() && error != null) {
+                written.setProperty("firstError", error);
+            }
+            try (java.io.Writer writer = Files.newBufferedWriter(new File(base, TRIAL_BUILD_FILE).toPath(), StandardCharsets.UTF_8)) {
+                written.store(writer, null);
+            }
+            return 0;
+        } finally {
+            try {
+                Runtime.getRuntime().removeShutdownHook(hook);
+            } catch (IllegalStateException ignored) {
+                // Already shutting down: the hook runs.
+            }
+            if (options.keep) {
+                out.println("[yoriwake] trial: the worktree is kept at " + worktree);
+            } else {
+                try {
+                    git(top, "worktree", "remove", "--force", worktree.getAbsolutePath());
+                } catch (IOException e) {
+                    // The goal finds it left and fails the trial saying so; the build's evidence still counts.
+                    out.println("[yoriwake] trial: could not remove the worktree " + worktree + ": " + e.getMessage());
+                }
+                for (String key : submoduleKeys(top)) {
+                    if (!submoduleKeys.contains(key)) {
+                        try {
+                            git(top, "config", "--unset-all", key);
+                        } catch (IOException e) {
+                            out.println("[yoriwake] trial: could not take " + key + " out of the repository's config: " + e.getMessage());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** The {@code submodule.*} keys of the repository's own config; none when it has none. */
+    private static Set<String> submoduleKeys(File top) {
+        Set<String> keys = new LinkedHashSet<>();
+        try {
+            for (String line : lines(git(top, "config", "--local", "--name-only", "--get-regexp", "^submodule\\."))) {
+                keys.add(line.trim());
+            }
+        } catch (IOException e) {
+            // git exits 1 when no key matches.
+        }
+        return keys;
     }
 
     /** The full recording run at the oldest commit: its failures are the baseline, its map the first. */

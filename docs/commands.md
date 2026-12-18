@@ -88,13 +88,14 @@ re-runs cannot settle is listed as undetermined, never as caught.
 
 ## Trial
 
-- **Answers:** does yoriwake apply to this Gradle build and record every test task, without editing
+- **Answers:** does yoriwake apply to this build and record every test task, without editing
   the build.
 - **Use it:** before adding the plugin.
 - **Gradle:** the release's `yoriwake.init.gradle.kts`, its checksum verified, with
   `-Pyoriwake.trial yoriwakeTrial`, as
   [Try it without editing your build](reference.md#try-it-without-editing-your-build) gives it.
-  **Maven:** none; apply the plugin and run the doctor.
+  **Maven:** `mvn io.github.zeuspizza:yoriwake-maven-plugin:<version>:trial`, which builds `HEAD`
+  in a worktree and writes `target/yoriwake-trial/`.
 
 It runs every test task once in full, leaves your working tree as it was, writes
 `build/yoriwake-trial/trial.json` and `trial.md`, prints one line per task and ends with

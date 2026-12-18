@@ -47,8 +47,10 @@ internal object TrialReport {
     /** What the run left for one test task. "Fresh" means written after the trial started. */
     data class Evidence(
         val task: String,
-        /** Whether the init script applied the plugin to the task's project. */
+        /** Whether the init script applied the plugin to the task's project; on Maven, whether the build listed it. */
         val configured: Boolean,
+        /** The decline token the plugin reported when it wired the task, on Maven. */
+        val declined: String? = null,
         val taskFactsFresh: Boolean = false,
         /** The Develocity decline token `task-facts` carries, when this run declined. */
         val develocity: String? = null,
@@ -68,11 +70,15 @@ internal object TrialReport {
 
     data class Row(val evidence: Evidence, val state: State, val reason: String?)
 
-    data class Verdict(val rows: List<Row>, val changedPaths: List<String>) {
+    /** [host] words a changed tree: Maven's trial builds HEAD in a worktree, so the checkout changed beside it. */
+    data class Verdict(val rows: List<Row>, val changedPaths: List<String>, val host: Doctor.Host = Doctor.Host.GRADLE) {
         fun count(state: State) = rows.count { it.state == state }
 
         /** Null when the trial passes, otherwise why it fails, the first reason first. */
         val failure: String? get() = when {
+            changedPaths.isNotEmpty() && host == Doctor.Host.MAVEN ->
+                "the checkout changed during the trial (a test writing by absolute path, or an edit made meanwhile): " +
+                    changedPaths.joinToString(", ")
             changedPaths.isNotEmpty() -> "the trial changed the working tree: ${changedPaths.joinToString(", ")}"
             rows.any { it.state == State.NOT_RECORDED } ->
                 "${count(State.NOT_RECORDED)} task(s) not recorded: " +
@@ -97,6 +103,7 @@ internal object TrialReport {
      */
     fun classify(e: Evidence): Row {
         if (!e.configured) return Row(e, State.NOT_RECORDED, Reason.NOT_WIRED.token)
+        e.declined?.let { return Row(e, State.DECLINED, it) }
         e.develocity?.let { return Row(e, State.DECLINED, it) }
         e.doctorDecline?.let { return Row(e, State.DECLINED, it) }
         if (!e.taskFactsFresh) {
@@ -194,6 +201,7 @@ internal object TrialReport {
     fun json(verdict: Verdict): String = buildString {
         append("{\n")
         append("  \"version\": ").append(PAYLOAD_VERSION).append(",\n")
+        append("  \"host\": ").append(Json.string(verdict.host.name.lowercase())).append(",\n")
         append("  \"pass\": ").append(verdict.failure == null).append(",\n")
         append("  \"failure\": ").append(Json.string(verdict.failure)).append(",\n")
         append("  \"changedPaths\": ").append(Json.strings(verdict.changedPaths)).append(",\n")
