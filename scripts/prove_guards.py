@@ -2823,6 +2823,10 @@ MUTATIONS = [
      "        return (ASM_READER.equals(owner) || CLASS_FILE_READER.equals(owner))\n"
      "                && (ASM_READ.equals(method) || CLASS_FILE_READ.equals(method));",
      agent_suite, "each reader's read method is reviewed for that reader only"),
+    ("a scan's read of a class entry in a jar is a touch", RESOURCE_READS,
+     "                        recorder.touchNamed(readKind(entry.getName()), entry.getName());",
+     "                        recorder.touchNamed(AgentContract.TOUCH_READ, entry.getName());",
+     functional_suite, "a body change to a bean in a sibling module's jar runs only the test whose context loads it"),
     ("a later touch of a class only a scan read first is dropped with the read", MAP_READER,
      "                if (other != null) {\n"
      "                    kept.add(touch.jvm(), other, touch.className());",

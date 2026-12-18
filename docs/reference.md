@@ -1634,6 +1634,8 @@ context. Recorded this way, slice tests (`@WebMvcTest`, `@DataJpaTest`) select b
   Any other reader, or code of the project's between the reader and the file (a resource, a
   `TypeFilter`, a URL handler), or a reader that opens the file without one of those resources, is
   a read like any other.
+- **Beans in another module of the build** narrow the same way: on Gradle the scan reads them as
+  entries of that module's jar, each a read of the one class it holds, not of the whole jar.
 - **AOT mode** (`spring.aot.enabled`, as a system property of the test JVM or in a
   `spring.properties` on its class path) loads the generated classes, so in a test JVM that sets it
   their changed bytes force as before.
