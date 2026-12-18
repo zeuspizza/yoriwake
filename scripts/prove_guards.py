@@ -6453,6 +6453,12 @@ MUTATIONS = [
      "File(File(File(home, \"agent\"), digest), AGENT_RESOURCE)",
      "File(File(home, \"agent\"), \"yoriwake-agent-$digest.jar\")",
      maven_unit_suite, "the agent derives an automatic module even when its digest starts with a digit"),
+    # The agent sits a directory below the agent home: matching only its direct parent would put it
+    # into the environment fingerprint, and every map recorded before would run in full once.
+    ("the Maven fingerprint keeps the agent of a digest directory", MAVEN_RECORDING,
+     "File(entry).absoluteFile.normalize().startsWith(File(home, \"agent\").absoluteFile.normalize())",
+     "File(entry).absoluteFile.parentFile == File(home, \"agent\").absoluteFile",
+     maven_unit_suite, "the agent of this or an earlier version is no Surefire classpath entry of the user's"),
     # A test that runs a Maven build through maven-verifier runs code in JVMs the agent never sees.
     ("a task that forks a Maven build narrows on absence", TASK_ARTIFACTS,
      '"gradle-testkit", "maven-verifier", ',
