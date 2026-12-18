@@ -788,9 +788,9 @@ def decoder_suite():
 
 def maven_unit_suite():
     """The Maven plugin's unit tests of the classpath digest a Maven build stamps its record with,
-    of the entry jar it nests, of the test results a replayed build reports, and of what the trial
-    refuses before any build."""
-    done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--tests", "*McpJarBundleTest*", "--tests", "*ReplayTrialTest*", "--tests", "*TrialChecksTest*", "--rerun"])
+    of the entry jar it nests, of the test results a replayed build reports, of what the trial
+    refuses before any build, and of where the agent jar is extracted."""
+    done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--tests", "*McpJarBundleTest*", "--tests", "*ReplayTrialTest*", "--tests", "*TrialChecksTest*", "--tests", "*AgentJarLocationTest*", "--rerun"])
     if done.returncode == 0:
         return []
     lines = (done.stdout + done.stderr).splitlines()
@@ -6447,6 +6447,12 @@ MUTATIONS = [
      'readOnlyHomes = tails.associateWith { "" })',
      "readOnlyHomes = emptyMap())",
      maven_unit_suite, "a jar from a tail repository at another place stamps alike"),
+    # Surefire puts the agent on a modular suite's module path, where a name ending in a digest
+    # that starts with a digit derives no module and the test JVM does not start.
+    ("the Maven agent jar is named by its digest", MAVEN_RECORDING,
+     "File(File(File(home, \"agent\"), digest), AGENT_RESOURCE)",
+     "File(File(home, \"agent\"), \"yoriwake-agent-$digest.jar\")",
+     maven_unit_suite, "the agent derives an automatic module even when its digest starts with a digit"),
     # A test that runs a Maven build through maven-verifier runs code in JVMs the agent never sees.
     ("a task that forks a Maven build narrows on absence", TASK_ARTIFACTS,
      '"gradle-testkit", "maven-verifier", ',

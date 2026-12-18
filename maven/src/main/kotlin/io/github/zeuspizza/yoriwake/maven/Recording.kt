@@ -572,7 +572,7 @@ internal class Recording(
         listOf("includes", "excludes", "additionalClasspathElements", "classpathDependencyExcludes").flatMap { group ->
             configuration.getChild(group)?.children.orEmpty().map { it.value.orEmpty().trim() }
                 // yoriwake's own agent, which wiring adds by an absolute path another machine does not share.
-                .filterNot { File(it).parentFile == File(home, "agent") }
+                .filterNot { isOwnAgent(home, it) }
                 .map { "$group $it" }
         } + listOf("groups", "excludedGroups", "test", "classpathDependencyScopeExclude").mapNotNull { name ->
             parameter(project, configuration, name, name)?.let { "$name $it" }
@@ -718,13 +718,13 @@ internal class Recording(
     }
 
     /**
-     * The agent jar this plugin bundles, copied once beside the maps under a name its bytes decide,
-     * so two plugin versions never share one.
+     * The agent jar this plugin bundles, copied once beside the maps into a directory its bytes
+     * decide, so two plugin versions never share one.
      */
     private fun agentJar(): File {
         val bytes = requireNotNull(javaClass.classLoader.getResourceAsStream(AGENT_RESOURCE)) { "this plugin bundles no agent" }.use { it.readBytes() }
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes).take(8).joinToString("") { "%02x".format(it) }
-        val jar = File(File(home, "agent"), "yoriwake-agent-$digest.jar")
+        val jar = agentJarLocation(home, digest)
         if (!jar.isFile || jar.length() != bytes.size.toLong()) {
             jar.parentFile.mkdirs()
             // One file per writer, moved into place whole: another module's thread or another build of
@@ -971,6 +971,18 @@ internal class Recording(
             "verify", "install", "deploy",
         )
         private const val AGENT_RESOURCE = "yoriwake-agent.jar"
+
+        /**
+         * Where the agent of the given digest is extracted. The file name stays the same in every
+         * version: Surefire puts the agent on the module path of a modular test suite, and the JDK
+         * derives the automatic module `yoriwake.agent` from it, where a digest in the name could
+         * derive none and stop the test JVM.
+         */
+        internal fun agentJarLocation(home: File, digest: String) = File(File(File(home, "agent"), digest), AGENT_RESOURCE)
+
+        /** A classpath entry that is yoriwake's own agent, of this version or an earlier one. */
+        internal fun isOwnAgent(home: File, entry: String) =
+            File(entry).absoluteFile.normalize().startsWith(File(home, "agent").absoluteFile.normalize())
         private val log = LoggerFactory.getLogger(Recording::class.java)
 
         /** One map per test execution of a module. */
