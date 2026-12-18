@@ -582,7 +582,7 @@ class EngineSupportTest {
             rows[narrowed]?.let { assertEquals(setOf("excluded SKIPPED"), it, "$narrowed: $rows") }
         }
         assertEquals(
-            setOf("dev.engine.PlainTest.doubles", "dev.engine.ReachedCase.testOne", "dev.engine.Adapted.one"),
+            setOf("dev.engine.PlainTest.doubles", "dev.engine.ReachedCase.testOne", "dev.engine.AdapterSuiteTest.one"),
             ranCases(dir), rows.toString(),
         )
         assertContains(output, "[yoriwake] of 1 tests discovered: ${AgentContract.RULE_CLASS_RUNS_WHOLE}=1")
