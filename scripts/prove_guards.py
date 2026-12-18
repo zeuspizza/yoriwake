@@ -2795,15 +2795,34 @@ MUTATIONS = [
     # A Spring scan's read of a class file dates the class apart from a touch. Each half that widens
     # what counts as such a read, or what it lifts, fails toward a skipped test.
     ("a Spring reader of a release outside the review counts as reviewed", REVIEWED_READERS,
-     "                    && VERSIONS.contains(of.getImplementationVersion()) && home(reader) != null;",
+     "                    && versions.contains(of.getImplementationVersion()) && home(reader) != null;",
      "                    && home(reader) != null;",
      agent_suite, "the same reader from a release outside the review is a touch"),
     ("a project's code between the open and the reader is passed over", REVIEWED_READERS,
-     "            if (!READER.equals(owner.getName()) || !READ.equals(frame.getMethodName()) || !REVIEWED.get(owner)) {\n"
+     "            if (!read(owner.getName(), frame.getMethodName()) || !REVIEWED.get(owner)) {\n"
      "                return false;",
-     "            if (!READER.equals(owner.getName()) || !READ.equals(frame.getMethodName()) || !REVIEWED.get(owner)) {\n"
+     "            if (!read(owner.getName(), frame.getMethodName()) || !REVIEWED.get(owner)) {\n"
      "                continue;",
      agent_suite, "a resource of the project's between the reader and the file is a touch"),
+    ("the ClassFile reader of a release outside the review counts as reviewed", REVIEWED_READERS,
+     "                    && versions.contains(of.getImplementationVersion()) && home(reader) != null;",
+     "                    && (versions == CLASS_FILE_VERSIONS || versions.contains(of.getImplementationVersion()))\n"
+     "                    && home(reader) != null;",
+     agent_suite, "the ClassFile reader from a release outside the review is a touch"),
+    ("a reader's read method called outside its constructor counts as the reader's read", REVIEWED_READERS,
+     "            if (caller.getDeclaringClass() != owner || !\"<init>\".equals(caller.getMethodName())) {",
+     "            if (caller.getDeclaringClass() != owner) {",
+     agent_suite, "the ClassFile reader's read called from anywhere but its constructor is a touch"),
+    ("a reader of the reviewed name that opens the file itself counts as reviewed", REVIEWED_READERS,
+     "            if (resources.isEmpty() || !frames.hasNext()) {",
+     "            if (!frames.hasNext()) {",
+     agent_suite, "a reader of the reviewed name that opens the file without a resource is a touch"),
+    ("one reader's read method counts as the other reader's", REVIEWED_READERS,
+     "        return ASM_READER.equals(owner) ? ASM_READ.equals(method)\n"
+     "                : CLASS_FILE_READER.equals(owner) && CLASS_FILE_READ.equals(method);",
+     "        return (ASM_READER.equals(owner) || CLASS_FILE_READER.equals(owner))\n"
+     "                && (ASM_READ.equals(method) || CLASS_FILE_READ.equals(method));",
+     agent_suite, "each reader's read method is reviewed for that reader only"),
     ("a later touch of a class only a scan read first is dropped with the read", MAP_READER,
      "                if (other != null) {\n"
      "                    kept.add(touch.jvm(), other, touch.className());",

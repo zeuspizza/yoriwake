@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle
 
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -89,13 +90,19 @@ class SpringScanFunctionalTest : FunctionalTestSupport() {
     private val tests = setOf("dev.sample.OwnerTest", "dev.sample.VetTest")
 
     /** Captures in isolation, then edits Owner's body; the selecting run is the caller's. */
-    private fun capturedWithOwnerChanged(dir: File, vararg extra: Pair<String, String>, script: String = springBuild) {
+    private fun capturedWithOwnerChanged(
+        dir: File,
+        vararg extra: Pair<String, String>,
+        script: String = springBuild,
+        setup: (File) -> Unit = {},
+    ) {
         build(
             dir, "build.gradle.kts" to script, owner, vet, *generated.toTypedArray(),
             sliceTest("Owner", "assertEquals(2, bean.pets());"),
             sliceTest("Vet", "assertEquals(3, bean.visits());"),
             *extra,
         )
+        setup(dir)
         committed(dir)
         runner(dir, "test", "-Pyoriwake.isolatedCapture").build()
         assertEquals(tests + extra.map { it.first.substringAfter("src/test/java/").removeSuffix(".java").replace('/', '.') }, ranTests(dir))
@@ -108,6 +115,20 @@ class SpringScanFunctionalTest : FunctionalTestSupport() {
     @Test
     fun `a body change runs the test whose context loads the bean, not the one whose scan read it`(@TempDir dir: File) {
         capturedWithOwnerChanged(dir)
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+
+        assertEquals(setOf("dev.sample.OwnerTest"), ranTests(dir), output)
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+    }
+
+    @Test
+    fun `on a Java 25 test JVM Spring 7's class-file reader narrows a body change as well`(@TempDir dir: File) {
+        assumeTrue(FunctionalGradle.atLeast(9, 1), "Gradle before 9.1 does not support Java 25")
+        // From Java 24 on, spring-core 7 scans with its ClassFile API reader, not the ASM one.
+        val spring7 = springBuild.replace("spring-context:6.2.19", "spring-context:7.1.1") +
+            "\njava { toolchain { languageVersion = JavaLanguageVersion.of(25) } }\n"
+        capturedWithOwnerChanged(dir, script = spring7, setup = ::toolchains)
 
         val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
 
