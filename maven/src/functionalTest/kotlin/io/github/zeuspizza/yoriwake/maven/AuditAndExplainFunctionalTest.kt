@@ -95,7 +95,7 @@ class AuditAndExplainFunctionalTest {
     private fun assertNoGradleRemedy(output: String) {
         val printed = yoriwakeLines(output)
         for (gradle in listOf(
-            "framework-unknown", "narrowPlainRunners", "-Pyoriwake", "init.gradle", "`jacoco` plugin", "jacoco extension",
+            "framework-unknown", "narrowPlainRunners = true", "-Pyoriwake", "init.gradle", "`jacoco` plugin", "jacoco extension",
         )) {
             assertFalse(gradle in printed, printed)
         }
@@ -125,6 +125,7 @@ class AuditAndExplainFunctionalTest {
 
         assertContains(output, "[not-on-junit-platform] this task runs on JUnit 4, off the Platform")
         assertContains(output, "org.junit.vintage:junit-vintage-engine")
+        assertContains(output, "<narrowPlainRunners>true</narrowPlainRunners>")
         assertNoGradleRemedy(output)
     }
 

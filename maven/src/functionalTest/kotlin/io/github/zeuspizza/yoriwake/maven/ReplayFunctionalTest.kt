@@ -92,7 +92,7 @@ class ReplayFunctionalTest {
         val table = File(out, "settings.md").readText()
         assertTrue(table.indexOf("| default |") in 0 until table.indexOf("| optimistic |"), table)
         assertContains(table, "narrowPlainRunners")
-        assertContains(table, "not on Maven")
+        assertContains(table, "does not leave out plain JUnit 4 classes")
         assertContains(result.output, "From a replay of this build's history")
         assertFalse("-Pyoriwake." in result.output.substringAfter("From a replay of this build's history"), result.output)
         assertEquals(status, git(project, "status", "--porcelain", "--untracked-files=all"), "the replay changed the checkout")
