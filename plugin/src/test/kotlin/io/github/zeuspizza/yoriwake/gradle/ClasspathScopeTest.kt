@@ -319,9 +319,10 @@ class ClasspathScopeTest {
         handsOver: Boolean? = false,
         unobservedJvm: Boolean? = false,
         uncompiled: (String) -> List<String>? = { null },
+        touchesComplete: Boolean? = null,
     ) = ClasspathScope.Loadability(
         compiled, { carried }, { namedInClasses }, { namedInResources }, { readAsSource }, { loaded }, { handsOver }, { unobservedJvm },
-        uncompiled,
+        uncompiled, { touchesComplete },
     )
 
     private fun unloadable(loadability: ClasspathScope.Loadability, paths: List<String> = listOf(upstreamTest)) =
@@ -405,6 +406,84 @@ class ClasspathScopeTest {
             "names throw" to neverCompiled(uncompiled = { error("unreadable") }),
         )
         kept.forEach { (why, loadability) -> assertEquals(emptyList(), unloadable(loadability), why) }
+    }
+
+    private fun judged(loadability: ClasspathScope.Loadability, paths: List<String> = listOf(upstreamTest)) =
+        ClasspathScope.judgeUnloadable(paths, modules, setOf(":core", ":webserver"), loadability)
+
+    @Test
+    fun `a dropped class source carries no reason`() {
+        val judgement = judged(loadability())
+
+        assertEquals(listOf(upstreamTest), judgement.dropped)
+        assertEquals(emptyMap(), judgement.kept)
+    }
+
+    @Test
+    fun `a kept class source says the first gate that kept it`() {
+        val kept = listOf(
+            ClasspathScope.UNOBSERVED_JVM to loadability(unobservedJvm = true),
+            ClasspathScope.UNANSWERED to loadability(unobservedJvm = null),
+            ClasspathScope.NOT_COMPILED to loadability(compiled = { emptyList() }),
+            ClasspathScope.CARRIED to loadability(carried = setOf("io.kestra.core.ATest\$Nested")),
+            ClasspathScope.UNANSWERED to loadability(carried = null),
+        )
+        kept.forEach { (reason, loadability) ->
+            assertEquals(ClasspathScope.Judgement(emptyList(), mapOf(upstreamTest to listOf(reason))), judged(loadability), reason)
+        }
+    }
+
+    @Test
+    fun `a kept class source lists every last-stage check that kept it, in check order`() {
+        val judgement = judged(loadability(namedInClasses = setOf(upstreamTest), readAsSource = setOf(upstreamTest), touchesComplete = true))
+
+        assertEquals(mapOf(upstreamTest to listOf(ClasspathScope.NAMED_IN_CLASS, ClasspathScope.READ_AS_SOURCE)), judgement.kept)
+        assertEquals(
+            listOf(ClasspathScope.HANDED_PATH),
+            judged(loadability(handsOver = true)).kept[upstreamTest],
+        )
+        assertEquals(
+            listOf(ClasspathScope.NAMED_IN_RESOURCE, ClasspathScope.LOADED, ClasspathScope.UNANSWERED),
+            judged(loadability(namedInResources = setOf("io.kestra.core.ATest"), loaded = setOf("io.kestra.core.ATest"), handsOver = null, touchesComplete = true))
+                .kept[upstreamTest],
+        )
+    }
+
+    @Test
+    fun `a read or a load is marked when the map could not say which names it touched`() {
+        listOf(false, null).forEach { complete ->
+            assertEquals(
+                listOf("read-as-source (touches incomplete)", "loaded (touches incomplete)"),
+                judged(loadability(readAsSource = setOf(upstreamTest), loaded = setOf("io.kestra.core.ATest"), touchesComplete = complete))
+                    .kept[upstreamTest],
+            )
+        }
+    }
+
+    @Test
+    fun `a last-stage check that cannot answer leaves its candidates unanswered`() {
+        val judgement = judged(loadability(namedInClasses = setOf(upstreamTest), namedInResources = null))
+
+        assertEquals(mapOf(upstreamTest to listOf(ClasspathScope.UNANSWERED)), judgement.kept)
+    }
+
+    @Test
+    fun `a check that throws keeps every owned path, unanswered`() {
+        val other = "webserver/src/test/java/io/kestra/webserver/BTest.java"
+        val failing = ClasspathScope.Loadability(
+            { listOf("io.kestra.core.ATest") }, { error("unreadable") }, { emptySet() }, { emptySet() }, { emptySet() }, { emptySet() },
+            { false }, { false },
+        )
+        val judgement = judged(failing, listOf(upstreamTest, other))
+
+        assertEquals(ClasspathScope.Judgement(emptyList(), mapOf(upstreamTest to listOf("unanswered"), other to listOf("unanswered"))), judgement)
+    }
+
+    @Test
+    fun `a path the gates never judge carries no reason`() {
+        val paths = listOf("ui/src/test/java/io/kestra/ui/PageTest.java", "core/src/test/groovy/io/kestra/core/ASpec.groovy")
+
+        assertEquals(ClasspathScope.Judgement(emptyList(), emptyMap()), judged(loadability(), paths))
     }
 
     /** `core` with a `main` and a `test` source set, `webserver` with its `main` one; `webserver`'s task. */

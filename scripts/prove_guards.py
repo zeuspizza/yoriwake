@@ -5027,8 +5027,7 @@ MUTATIONS = [
      "                loadability.handsOver(dir) == false\n", "                true\n",
      unit_suite, "a class source a gate names or cannot answer for stays"),
     ("an unloadable class drops though the task runs JVMs the agent cannot see", CLASSPATH_SCOPE,
-     "        if (owned.isEmpty() || loadability.unobservedJvm() != false) return emptyList()",
-     "        if (owned.isEmpty()) return emptyList()",
+     "        if (unobserved != false) return emptyList()\n", "",
      unit_suite, "a class source a gate names or cannot answer for stays"),
     # A class source never compiled is judged by the names its source gives, which hold only while
     # nothing built from it can reach the test JVM: its source set's output on the classpath, or a
@@ -5044,8 +5043,8 @@ MUTATIONS = [
      "        for (jar in emptyList<File>()) {\n            ZipFile(jar).use { zip ->\n                for (entry in zip.entries()) {\n                    val path",
      unit_suite, "a class name is carried by a class directory or by any jar, a library's included"),
     ("another module's test class forces a task that cannot load it again", SELECTION,
-     "    val unloadable = ClasspathScope.unloadable(",
-     "    val unloadable = emptyList<String>()\n    if (false) ClasspathScope.unloadable(",
+     "    val unloadable = judged.dropped\n",
+     "    val unloadable = emptyList<String>()\n",
      functional_suite, "another module's changed test class is no change for a task that cannot load it"),
     ("any file under an absent module's src drops again", CLASSPATH_SCOPE,
      "            owner != null && owner.second !in present && isClassSource(path, owner.first)",

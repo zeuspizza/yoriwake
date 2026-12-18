@@ -102,6 +102,7 @@ class UnloadableChangeFunctionalTest : FunctionalTestSupport() {
 
         assertEquals(emptySet(), ranInB(dir), output)
         assertContains(output, "1 compiled to classes no entry of this task's classpath carries")
+        assertFalse("still count as changes" in output, output)
     }
 
     @Test
@@ -113,6 +114,7 @@ class UnloadableChangeFunctionalTest : FunctionalTestSupport() {
 
         assertEquals(setOf("dev.b.UserTest"), ranInB(dir), output)
         assertFalse("no entry of this task's classpath carries" in output, output)
+        assertContains(output, Regex("""still count as changes \(.*\): a/src/test/java/dev/a/ThingTest\.java: [^;]*handed-path"""))
     }
 
     @Test
@@ -162,6 +164,7 @@ class UnloadableChangeFunctionalTest : FunctionalTestSupport() {
 
         assertEquals(setOf("dev.b.UserTest"), ranInB(dir), output)
         assertFalse("no compiled class was found" in output, output)
+        assertContains(output, Regex("""still count as changes \(.*\): a/src/test/java/dev/a/ThingTest\.java: [^;]*read-as-source"""))
     }
 
     @Test
@@ -174,5 +177,6 @@ class UnloadableChangeFunctionalTest : FunctionalTestSupport() {
         assertEquals(setOf("dev.b.UserTest"), ranInB(dir), output)
         assertFalse("no compiled class was found" in output, output)
         assertFalse("no entry of this task's classpath carries" in output, output)
+        assertFalse("still count as changes" in output, output)
     }
 }

@@ -1225,6 +1225,14 @@ private fun readAsSource(mapDir: File?, pathNames: Collection<String>): Set<Stri
     }
 }.getOrDefault(pathNames.toSet())
 
+/** Whether the map at [mapDir] recorded every touch, so [readAsSource] answers by name rather than with all of them. */
+private fun touchesComplete(mapDir: File?): Boolean = runCatching {
+    val map = io.github.zeuspizza.yoriwake.agent.select.MapReader.read(mapDir ?: return false)
+    val touches = map.firstTouches() + map.namedTouches()
+    map.isUsable && touches.isNotEmpty() &&
+        touches.none { it.className() == io.github.zeuspizza.yoriwake.agent.contract.AgentContract.FIRST_TOUCH_ANY }
+}.getOrDefault(false)
+
 /**
  * The paths of [namings] (each path to the names of it an own resource holds) that only resources
  * no test JVM read name: every resource holding one of its names lies under [rootDir], is not an
@@ -1338,7 +1346,7 @@ internal fun scopedChange(
     }, others)
     val sourceSets by lazy { runCatching { facts.sourceSets() }.getOrNull() }
     val uncompiled = mutableSetOf<String>()
-    val unloadable = ClasspathScope.unloadable(
+    val judged = ClasspathScope.judgeUnloadable(
         restriction.kept, facts.moduleDirs, runtimeModules(facts) - facts.ownPath,
         ClasspathScope.Loadability(
             compiled = { path ->
@@ -1377,8 +1385,10 @@ internal fun scopedChange(
                     )
                 }?.also { uncompiled += path }
             },
+            touchesComplete = { touchesComplete(mapDir) },
         ),
     )
+    val unloadable = judged.dropped
     val (neverBuilt, compiledUnloadable) = unloadable.partition { it in uncompiled }
     if (compiledUnloadable.isNotEmpty()) {
         report(
@@ -1392,6 +1402,19 @@ internal fun scopedChange(
             "${neverBuilt.size} changed class source(s) of which no compiled class was found, whose source set's output no " +
                 "entry of this task's classpath holds, which no class, resource or handed path of it names, are no change: " +
                 neverBuilt.take(5).joinToString() + if (neverBuilt.size > 5) ", ..." else ""
+        )
+    }
+    // A changed main class of a dependency is kept as carried on nearly every multi-module run.
+    val stillChanged = judged.kept.filterKeys { path ->
+        ClasspathScope.ownerOf(path, facts.moduleDirs)?.let { (dir, _) -> !path.startsWith("$dir/src/main/") } == true
+    }
+    if (stillChanged.isNotEmpty()) {
+        val counts = stillChanged.values.flatten().groupingBy { it }.eachCount()
+        report(
+            "${stillChanged.size} changed class source(s) of other modules' non-main source sets on this task's runtime " +
+                "classpath still count as changes (" + counts.entries.joinToString { (reason, n) -> "$reason $n" } + "): " +
+                stillChanged.entries.take(5).joinToString("; ") { (path, reasons) -> "$path: ${reasons.joinToString()}" } +
+                if (stillChanged.size > 5) "; ..." else ""
         )
     }
     val compileRoots = facts.compileRoots()
