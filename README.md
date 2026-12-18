@@ -92,7 +92,9 @@ Details: [supported matrix](docs/reference.md#supported-matrix),
 
 - **Unsure it pays on your suite?** [Evaluate first](docs/getting-started.md): the audit, then
   [the replay of your history](docs/commands.md#replay).
-- **Not ready to edit your build?** [Try it without editing](docs/reference.md#try-it-without-editing-your-build).
+- **Not ready to edit your build?**
+  [Try it without editing](docs/reference.md#try-it-without-editing-your-build): Gradle through
+  the release's init script, Maven with `mvn io.github.zeuspizza:yoriwake-maven-plugin:<version>:trial`.
 - **On GitHub Actions:** [yoriwake-action](https://github.com/zeuspizza/yoriwake-action) records on
   the default branch and selects on pull requests ([CI](docs/reference.md#ci)).
 - **Every command, with its Gradle and Maven form:** [docs/commands.md](docs/commands.md). **Every
