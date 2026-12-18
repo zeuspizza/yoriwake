@@ -133,11 +133,17 @@ class ObservationTest {
     }
 
     @Test
-    fun `an aborted test counts as failing`(@TempDir mapDir: File) {
-        part(mapDir, "1-1", listOf("narrowed"), alpha to "SKIPPED")
-        worker(mapDir, "1", Triple("ABORTED", 1L, alpha))
+    fun `a test an assumption skipped is neither failing nor a would-be miss, while a failed one still is`(
+        @TempDir mapDir: File,
+    ) {
+        part(mapDir, "1-1", listOf("narrowed"), alpha to "SKIPPED", bar to "SKIPPED")
+        worker(mapDir, "1", Triple("ABORTED", 1L, alpha), Triple("FAILED", 2L, bar))
 
-        assertEquals(listOf(alpha to "ABORTED"), Observation.write(mapDir, run).misses)
+        val report = Observation.write(mapDir, run)
+
+        assertEquals(listOf(bar to "FAILED"), report.misses)
+        assertEquals(1, report.failures)
+        assertEquals(2, report.wouldBeSkipped)
     }
 
     @Test

@@ -44,7 +44,8 @@ internal object Observation {
         val skippedNanos: Long,
     )
 
-    private val FAILING = setOf("FAILED", "ABORTED")
+    // A test its own failed assumption skipped (ABORTED) did not fail, so it is never a would-be miss.
+    private val FAILING = setOf("FAILED")
 
     private val CAVEATS = listOf(
         "A would-be miss is a test that failed in this run and that selection would have left out. A test " +

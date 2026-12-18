@@ -2155,7 +2155,7 @@ summarises it:
 | `outcomesRecorded` | Whether this run's test outcomes were read; `false` with a `note` |
 | `observedOutcome` | `narrowed`, or `full-run` when selection would have run everything, with its `fullRunKind` and `refusalKind`. A [requested full run](#forcing-a-full-run) shows here: `-Pyoriwake.fullRun` reads `daemon-refused` and `full-run-requested`. All three are null when `outcomesRecorded` is `false` |
 | `failures`, `failuresKept` | How many tests failed in this run, and how many of them selection would have run |
-| `wouldBeMisses` | Each failing test selection would have left out, with its outcome (`FAILED` or `ABORTED`). A failing invocation of a parameterised test counts under its template, and a failing `@BeforeAll` or `@AfterAll` fails every test of its class |
+| `wouldBeMisses` | Each failing test selection would have left out, with its outcome (`FAILED`). A test its own failed assumption skipped (`ABORTED`) did not fail: it counts in neither `failures` nor here. A failing invocation of a parameterised test counts under its template, and a failing `@BeforeAll` or `@AfterAll` fails every test of its class, as does a class-level assumption that skips it |
 | `wouldBeSkipped`, `recordedInstrumentedTestNanos` | How many tests selection would have left out, and their recorded durations, measured under instrumentation and summed over forks |
 | `complete`, `testsWithoutVerdict` | `false` when a test JVM's decision record is missing or cut short. Its tests ran with no verdict and are not counted as skipped |
 | `caveats` | Fixed sentences on what an observation cannot show, the ones listed below |
