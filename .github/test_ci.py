@@ -2930,6 +2930,8 @@ def changelog_workflow_problems(text):
         problems.append("the job has no time bound")
     if "ci.py changelog" not in text:
         problems.append("no step runs the changelog check")
+    if "ci.py reverts" not in text:
+        problems.append("no step runs the reverted main change check")
     return problems
 
 
@@ -2947,11 +2949,82 @@ def case_a_changelog_workflow_that_skips_or_stops_checking_is_reported():
         (text.replace("    branches: [main]\n  push:", "    branches: [main]\n    paths: ['CHANGELOG.md']\n  push:"),
          "a path filter"),
         (text.replace("ci.py changelog", "ci.py needs-checks"), "no step runs the changelog check"),
+        (text.replace("ci.py reverts", "ci.py needs-checks"), "no step runs the reverted main change check"),
     ):
         if edited == text:
             problems += fail(f"the fixture edit for {expected!r} no longer applies to changelog.yml")
         elif not any(expected in problem for problem in changelog_workflow_problems(edited)):
             problems += fail(f"an edited changelog.yml was not reported for {expected!r}")
+    return problems
+
+
+def _reverts_check(squash_onto_main, release=False):
+    """`ci.py reverts`' exit code and output for a branch begun at A while main moved to B, which
+    changes `shared.txt` and adds `added.txt` and a fragment. The branch edits `own.txt`, then is
+    squashed onto main with `git reset --soft`, keeping A's index, or rebased onto it. A release
+    branch also deletes B's fragment and changes the changelog."""
+    with tempfile.TemporaryDirectory() as root:
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e", *args], cwd=root,
+                                  check=True, capture_output=True, text=True).stdout.strip()
+
+        def write(path, text):
+            os.makedirs(os.path.dirname(os.path.join(root, path)) or root, exist_ok=True)
+            with open(os.path.join(root, path), "w", encoding="utf-8") as handle:
+                handle.write(text)
+
+        git("init", "-q", "-b", "main")
+        for path in ("shared.txt", "own.txt", "CHANGELOG.md"):
+            write(path, f"{path} at A\n")
+        git("add", "-A")
+        git("commit", "-q", "-m", "A")
+        git("checkout", "-q", "-b", "task")
+        git("checkout", "-q", "main")
+        write("shared.txt", "shared.txt at B\n")
+        write("added.txt", "added at B\n")
+        write("changelog.d/b.md", FRAGMENT)
+        git("add", "-A")
+        git("commit", "-q", "-m", "B")
+        b = git("rev-parse", "HEAD")
+        git("checkout", "-q", "task")
+        if not squash_onto_main:
+            git("rebase", "-q", "main")
+        write("own.txt", "own.txt on the branch\n")
+        if release:
+            os.remove(os.path.join(root, "changelog.d", "b.md"))
+            write("CHANGELOG.md", "joined\n")
+        git("add", "-A")
+        git("commit", "-q", "-m", "work")
+        if squash_onto_main:
+            git("reset", "-q", "--soft", "main")
+            git("commit", "-q", "-m", "squashed")
+        out = io.StringIO()
+        cwd = os.getcwd()
+        os.chdir(root)
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                code = ci.main(["reverts", b, "HEAD"])
+        finally:
+            os.chdir(cwd)
+    return code, out.getvalue(), b[:7]
+
+
+def case_a_squash_onto_a_moved_main_that_undoes_its_change_fails():
+    """A branch squashed with `git reset --soft` onto a main that moved commits its older copies of
+    main's newer files; a branch rebased the usual way carries only its own change."""
+    problems = 0
+    code, out, b = _reverts_check(squash_onto_main=True)
+    for path in ("shared.txt", "added.txt", "changelog.d/b.md"):
+        if f"{path}: sets main back to its state before {b}" not in out:
+            problems += fail(f"the squash's undoing of {path} in {b} was not reported: {out!r}")
+    if "own.txt" in out or code == 0:
+        problems += fail(f"the squash should fail on main's files alone, got {code}: {out!r}")
+    code, out, _ = _reverts_check(squash_onto_main=False)
+    if code != 0:
+        problems += fail(f"a rebased branch with its own change failed: {out!r}")
+    code, out, _ = _reverts_check(squash_onto_main=False, release=True)
+    if code != 0:
+        problems += fail(f"a release joining the fragments failed: {out!r}")
     return problems
 
 
@@ -7214,6 +7287,7 @@ CASES = (
     case_a_changelog_git_cannot_read_fails_the_check,
     case_the_changelog_check_runs_on_every_pull_request_and_push_to_main,
     case_a_changelog_workflow_that_skips_or_stops_checking_is_reported,
+    case_a_squash_onto_a_moved_main_that_undoes_its_change_fails,
     case_a_fragment_in_the_changelogs_own_shape_passes,
     case_a_fragment_that_would_not_join_as_written_fails,
     case_the_changelog_check_reads_each_fragment_a_change_adds_or_edits,

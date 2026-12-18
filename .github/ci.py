@@ -17,6 +17,7 @@ report the test task up to date and leave the previous run's results for the ass
     python .github/ci.py narrows-guards <base-sha> <head-sha>
     python .github/ci.py reuse-shards <earlier-artifacts> <out-dir> --run ID --head SHA --event E --workflow PATH --shards 3,6 --count 8
     python .github/ci.py changelog <base-sha> <head-sha>
+    python .github/ci.py reverts <base-sha> <head-sha>
     python .github/ci.py changelog-join
     python .github/ci.py rerun-on-download-failure -- ./gradlew build --console=plain
     python .github/ci.py list-test-kit-homes plugin/build/tmp
@@ -862,6 +863,48 @@ def changelog_join(top):
     return 0
 
 
+# How far back a pull request's paths are compared with main's history.
+REVERT_DEPTH = 50
+
+
+def reverted_main_changes(base, head, cwd=None, depth=REVERT_DEPTH):
+    """Each path `head` changes since its merge base with `base` whose content at `head` (or absence)
+    is what main held just before one of its last `depth` first-parent commits that changed it, as
+    (path, that commit); None when git cannot say.
+
+    Such a change sets main back: a branch squashed with `git reset --soft` onto a main that moved
+    since the branch began keeps the older files in its index and commits them over the newer ones,
+    and the diff shows no conflict. A changelog fragment the change deletes while it also changes
+    the changelog is a release joining the fragments, and passes."""
+    absent = re.compile(r"^0+$")
+    try:
+        merge_base = _git(["merge-base", base, head], cwd).strip()
+        paths = list(filter(None, _git(["diff", "--name-only", "--no-renames", "-z",
+                                        f"{merge_base}..{head}"], cwd).split("\0")))
+        found = []
+        for path in paths:
+            at_head = subprocess.run(["git", "rev-parse", "-q", "--verify", f"{head}:{path}"],
+                                     capture_output=True, cwd=cwd).stdout.decode("utf-8").strip() or None
+            if at_head is None and path.startswith(f"{FRAGMENTS}/") and CHANGELOG in paths:
+                continue
+            # Per commit: a NUL, its hash, then the path's raw diff line, whose third field is the
+            # path's blob before the commit (all zeros: absent).
+            log = _git(["log", "--first-parent", "--diff-merges=first-parent", f"-n{depth}", "--no-renames",
+                        "--no-abbrev", "--raw", "--format=%x00%H", merge_base, "--", f":(top,literal){path}"], cwd)
+            for entry in filter(None, log.split("\0")):
+                commit, _, raw = entry.strip().partition("\n")
+                fields = raw.split()
+                if len(fields) < 4:
+                    continue
+                before = None if absent.match(fields[2]) else fields[2]
+                if before == at_head:
+                    found.append((path, commit))
+                    break
+    except (OSError, subprocess.CalledProcessError, UnicodeDecodeError):
+        return None
+    return found
+
+
 # A download that failed in transit: a dropped connection or a TLS handshake the server ended (which
 # no Gradle setting retries), a timeout, or a 408, 429 or 5xx that outlasted Gradle's own retries.
 # Gradle's wording: when it moves, nothing matches and the build fails as it did before.
@@ -1308,6 +1351,12 @@ def main(argv=None):
     changelog.add_argument("base")
     changelog.add_argument("head")
 
+    reverts = sub.add_parser("reverts",
+                             help="fail when a change sets a path back to what main held before one of "
+                                  "its recent commits changed it")
+    reverts.add_argument("base")
+    reverts.add_argument("head")
+
     sub.add_parser("changelog-join",
                    help="join every changelog.d fragment into CHANGELOG.md's Unreleased section and delete them")
 
@@ -1396,6 +1445,18 @@ def main(argv=None):
         for problem in problems:
             print(problem)
         return 1 if problems else 0
+    if args.command == "reverts":
+        found = reverted_main_changes(args.base, args.head)
+        if found is None:
+            print(f"git could not compare {args.head} with main's history from {args.base}", file=sys.stderr)
+            return 1
+        for path, commit in found:
+            subject = _git(["log", "-1", "--format=%h %s", commit], None).strip()
+            print(f"{path}: sets main back to its state before {subject}")
+        if found:
+            print("A squash onto a main that moved keeps the older files: squash onto the merge base, "
+                  "or label the pull request reverts-main when the revert is meant.")
+        return 1 if found else 0
     if args.command == "rerun-on-download-failure":
         build = args.build[1:] if args.build[:1] == ["--"] else args.build
         if not build:
