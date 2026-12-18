@@ -2153,7 +2153,7 @@ summarises it:
 | `mapCaptureCommit` | The capture commit of the map the selection was computed against |
 | `note` | Why no outcome of this run was read (the task did no work, or captured nothing), or null |
 | `outcomesRecorded` | Whether this run's test outcomes were read; `false` with a `note` |
-| `observedOutcome` | `narrowed`, or `full-run` when selection would have run everything, with its `fullRunKind` and `refusalKind`. A [requested full run](#forcing-a-full-run) shows here: `-Pyoriwake.fullRun` reads `daemon-refused` and `full-run-requested` |
+| `observedOutcome` | `narrowed`, or `full-run` when selection would have run everything, with its `fullRunKind` and `refusalKind`. A [requested full run](#forcing-a-full-run) shows here: `-Pyoriwake.fullRun` reads `daemon-refused` and `full-run-requested`. All three are null when `outcomesRecorded` is `false` |
 | `failures`, `failuresKept` | How many tests failed in this run, and how many of them selection would have run |
 | `wouldBeMisses` | Each failing test selection would have left out, with its outcome (`FAILED` or `ABORTED`). A failing invocation of a parameterised test counts under its template, and a failing `@BeforeAll` or `@AfterAll` fails every test of its class |
 | `wouldBeSkipped`, `recordedInstrumentedTestNanos` | How many tests selection would have left out, and their recorded durations, measured under instrumentation and summed over forks |
@@ -2171,6 +2171,8 @@ What it does not show:
   time is an upper bound for that regime. A parallel suite under `recordSequentially` is the
   exception: an observing run keeps its scheduling and records nothing
   ([Recording a parallel suite one test at a time](#recording-a-parallel-suite-one-test-at-a-time)).
+  Its console line names the explain command instead, which shows what selection would do without
+  running tests, against the map as of the last recording run.
 - No would-be miss on a run where no test failed, or where the outcome was `full-run`, says nothing
   about how often selection misses a failure. The report counts; it never gives a rate.
 - The skipped time is not a wall-clock saving: instrumented durations, summed over forks.

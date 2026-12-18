@@ -254,6 +254,48 @@ class ObservationTest {
         assertEquals(0, report.wouldBeSkipped)
         assertContains(written(mapDir), "the test task did no work")
         assertContains(Observation.line(report), "the test task did no work")
+        // Its writer narrowed, but nothing was observed, so the report states no outcome.
+        assertEquals(null, report.observedOutcome)
+        assertEquals(null, report.fullRunKind)
+        assertEquals(null, report.refusalKind)
+        assertContains(written(mapDir), "\"observedOutcome\": null,")
+    }
+
+    @Test
+    fun `a run with no worker index states no outcome, though its writer decided one`(@TempDir mapDir: File) {
+        part(mapDir, "1-1", listOf("full-run", "refused", "parallelism"), alpha to "REACHES_CHANGE")
+
+        val report = Observation.write(mapDir, run)
+
+        assertFalse(report.outcomesRecorded)
+        assertEquals(null, report.observedOutcome)
+        assertEquals(null, report.fullRunKind)
+        assertEquals(null, report.refusalKind)
+        assertContains(written(mapDir), "\"observedOutcome\": null,")
+        assertContains(Observation.line(report), "observed nothing, because this run recorded no test outcome.")
+    }
+
+    @Test
+    fun `a run that captured nothing names the explain command when it is given, and keeps its note as it was`(
+        @TempDir mapDir: File,
+    ) {
+        val note = "in-JVM parallel execution is enabled, so nothing was captured"
+        val report = Observation.write(mapDir, run.copy(note = note, explain = ":yoriwakeExplainTest"))
+
+        assertEquals(
+            "[yoriwake] :test: observed nothing, because $note. :yoriwakeExplainTest shows what selection would do " +
+                "for this change without running tests.",
+            Observation.line(report),
+        )
+        assertContains(written(mapDir), "\"note\": \"$note\",")
+        assertFalse(written(mapDir).contains("yoriwakeExplain"))
+    }
+
+    @Test
+    fun `a run that captured nothing names no command when none is given`(@TempDir mapDir: File) {
+        val report = Observation.write(mapDir, run.copy(note = "the test task did no work"))
+
+        assertEquals("[yoriwake] :test: observed nothing, because the test task did no work.", Observation.line(report))
     }
 
     @Test

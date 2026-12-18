@@ -23,6 +23,8 @@ internal object Observation {
         val mapCaptureCommit: String?,
         /** Why this run's outcomes are not read, or null when they are. */
         val note: String? = null,
+        /** The command that shows what selection would do without running tests, when the line should name it. */
+        val explain: String? = null,
     )
 
     class Report(
@@ -186,9 +188,11 @@ internal object Observation {
                 outcome.failing != null -> kept++
             }
         }
+        // A run whose outcomes were not read observed no selection, whatever its writers decided.
+        val outcome = if (outcomes != null) observed else emptyList()
         return Report(
-            run, outcomes != null, observed.getOrNull(0), observed.getOrNull(1)?.ifEmpty { null },
-            observed.getOrNull(2)?.ifEmpty { null },
+            run, outcomes != null, outcome.getOrNull(0), outcome.getOrNull(1)?.ifEmpty { null },
+            outcome.getOrNull(2)?.ifEmpty { null },
             complete = outcomes != null && verdicts.whole && unjudged == 0, testsWithoutVerdict = unjudged,
             failures = failures, failuresKept = kept, misses = misses, wouldBeSkipped = skipped, skippedNanos = nanos,
         )
@@ -231,7 +235,10 @@ internal object Observation {
     /** The one console line that summarises [report]; never a rate. */
     fun line(report: Report): String {
         val path = report.run.taskPath
-        report.run.note?.let { return "[yoriwake] $path: observed nothing, because $it." }
+        report.run.note?.let { note ->
+            val instead = report.run.explain?.let { " $it shows what selection would do for this change without running tests." }
+            return "[yoriwake] $path: observed nothing, because $note.${instead.orEmpty()}"
+        }
         if (!report.outcomesRecorded) {
             return "[yoriwake] $path: observed nothing, because this run recorded no test outcome."
         }
