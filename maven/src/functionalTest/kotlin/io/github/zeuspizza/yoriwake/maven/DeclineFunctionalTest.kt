@@ -84,7 +84,7 @@ class DeclineFunctionalTest {
     }
 
     @Test
-    fun `a legacy provider named in the POM is declined`(@TempDir dir: File) {
+    fun `a JUnit 4 provider named in the POM beside the JUnit Platform is declined`(@TempDir dir: File) {
         val project = FunctionalMaven.copy(FunctionalMaven.demo, dir)
         File(project, "lib/pom.xml").edit {
             it.replace(

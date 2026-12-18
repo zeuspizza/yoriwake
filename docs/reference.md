@@ -1273,6 +1273,11 @@ Gradle's own filters, with the runner JUnit picked for it:
   `useTestNG()` task runs every test and says so.
 - `yoriwakeExplain<Task>` names the classes it expects left out; each runner is judged only when
   the tests run, so the run may keep more.
+- On Maven (`<narrowPlainRunners>true</narrowPlainRunners>` or `-Dyoriwake.narrowPlainRunners`),
+  Surefire's and Failsafe's `surefire-junit4` provider (3.0.0 to 3.5.x) is judged the same way: a
+  class left out reports no test. A class Surefire reruns after a failure
+  (`rerunFailingTestsCount`) always runs. The `surefire-junit47` provider filters descriptions, not
+  runners, so there the flag runs every test and says so.
 
 Map: left alone. Turning the flag off runs every test again.
 
@@ -2828,7 +2833,7 @@ the Gradle plugin.
   `-Dyoriwake.isolatedCapture`, `-Dyoriwake.isolatedCaptureForks=<N>` (or `cores`, with
   `isolatedCapture` only), `-Dyoriwake.isolatedCaptureBudget` (accepted; records shared),
   `-Dyoriwake.recordSequentially`, `-Dyoriwake.narrowDependencies`,
-  `-Dyoriwake.narrowLineOnlyChanges`, the audit's
+  `-Dyoriwake.narrowLineOnlyChanges`, `-Dyoriwake.narrowPlainRunners`, the audit's
   `-Dyoriwake.audit.measureToll` with its two timings, and `-Dyoriwake.alwaysRun=<glob>[,<glob>…]`
   for one run, annotation entries (`@com.acme.Slow`) included. The off switch is
   `-Dyoriwake.enabled=false`; Gradle's `yoriwake.disabled` is not read here.
@@ -2839,9 +2844,9 @@ the Gradle plugin.
   per module, beside `-Dyoriwake.alwaysRun`; a pattern that pins every test fails the build, as on
   Gradle. `<environmentInclude>` and `<systemPropertyIgnore>` (one name
   per child element, `<variable>DB_MODE</variable>`, `<property>build.*</property>`) and
-  `<recordSequentially>`, `<narrowDependencies>` and `<narrowLineOnlyChanges>` are read per module
-  too, a module with no plugin entry of its own taking the root's; the `-D` of the same name
-  overrides each of the last three. `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
+  `<recordSequentially>`, `<narrowDependencies>`, `<narrowLineOnlyChanges>` and
+  `<narrowPlainRunners>` are read per module too, a module with no plugin entry of its own taking
+  the root's; the `-D` of the same name overrides each of the last four. `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
   `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
   (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for
   Gradle's `Test` task) are read the same way, with no `-D` form ([on Maven](#on-maven)). An
@@ -2858,17 +2863,19 @@ the Gradle plugin.
 
 - **`-Dtest`** (or `-Dit.test` for Failsafe) makes a selecting run run every test it names
   (`tests-named`), as `--tests` does on Gradle.
-- **Not on Maven**: `narrowPlainRunners`.
 - **Recording a parallel suite**: under `recordSequentially`, a recording run turns Jupiter's and
   Vintage's parallel switches off through `<properties><configurationParameters>`, which outrank
   every other route, and each test JVM confirms it before recording. Any other run (selecting,
   observing or complement) keeps the suite's scheduling, decides as usual and records nothing, so
   only a recording run refreshes that map; the build's JaCoCo agent stays on, so it still pays the
   toll.
-- **Plain JUnit 4 is not captured on Maven**: an execution on Surefire's or Failsafe's JUnit 4
-  provider records no coverage, so it builds no map and every run of it runs every test; its warning
-  says so. Run the JUnit 4 tests on the JUnit Platform (`org.junit.vintage:junit-vintage-engine`)
-  to be captured.
+- **Plain JUnit 4** on Surefire's or Failsafe's JUnit 4 providers (3.0.0 to 3.5.x; from 3.6.0
+  they run JUnit 4 on the Vintage engine) is captured per test, as on Gradle. With
+  `narrowPlainRunners`, a selecting run on the `surefire-junit4` provider leaves out whole classes
+  ([Narrowing plain JUnit 4 by class](#narrowing-plain-junit-4-by-class)); without it, or on the
+  `surefire-junit47` provider (named in the POM, or picked for `parallel`, `groups` or
+  `excludedGroups` with JUnit 4.7 or later), every test runs. Surefire's `parallel` on plain JUnit
+  4 runs tests concurrently in one JVM, which declines (`in-jvm-parallelism`).
 - **JaCoCo's agent** may reach the test JVM through `JAVA_TOOL_OPTIONS` or `JDK_JAVA_OPTIONS`
   instead of the `argLine`, set in the execution's `<environmentVariables>` or in Maven's own
   environment: the execution captures, and its map records the scope that agent was given. A
@@ -2940,8 +2947,9 @@ the Gradle plugin.
 - **Declined**: such an execution runs every test, captures nothing, and names its token on the
   console:
   - the whole build, on Maven below 3.9.0 or a pre-release (`maven-version`);
-  - Surefire or Failsafe below 3.0.0 (`surefire-version`), a POM that gives it the junit3, junit4,
-    junit47 or testng provider (`surefire-legacy-provider`), or `forkCount=0`
+  - Surefire or Failsafe below 3.0.0 (`surefire-version`), a POM that gives it the junit3 or
+    testng provider, or the junit4 or junit47 provider beside the JUnit Platform on the test
+    classpath (`surefire-legacy-provider`), or `forkCount=0`
     (`surefire-in-process`);
   - no JaCoCo agent execution for its goal, or an `argLine` that drops the agent while neither
     `JAVA_TOOL_OPTIONS` nor `JDK_JAVA_OPTIONS` hands it to the test JVM (`no-jacoco-plugin`), a

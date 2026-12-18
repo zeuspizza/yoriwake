@@ -41,6 +41,19 @@ public final class JUnit4Events {
     }
 
     /**
+     * Called at the head of {@code RunNotifier.fireTestRunFinished}, which takes a {@code Result},
+     * on a host whose runner calls it at the end of the run; see
+     * {@link io.github.zeuspizza.yoriwake.agent.host.HostBuild#junit4RunFinishedEndsRun}.
+     */
+    public static void runFinished(Object result) {
+        try {
+            JvmSession.EVENTS.runFinished();
+        } catch (Throwable ignored) {
+            // An undated map, which runs every test it would have left out.
+        }
+    }
+
+    /**
      * Called at the head of {@code RunNotifier.fireTestFailure}, which takes a {@code Failure}.
      *
      * <p>Recorded because a test not known to have passed is always re-run. A class or a suite

@@ -34,6 +34,7 @@ internal class ModuleSettings private constructor(val project: MavenProject, val
             },
             SettingsCatalog.recordSequentially to { m: ModuleSettings -> Settings.recordSequentiallyOf(m.project, m.session) },
             SettingsCatalog.narrowDependencies to { m: ModuleSettings -> Settings.narrowDependenciesOf(m.project, m.session) },
+            SettingsCatalog.narrowPlainRunners to { m: ModuleSettings -> Settings.narrowPlainRunnersOf(m.project, m.session) },
             SettingsCatalog.narrowLineOnlyChanges to { m: ModuleSettings -> Settings.narrowLineOnlyChangesOf(m.project, m.session) },
             SettingsCatalog.pathIgnore to { m: ModuleSettings -> m.ignore.entries },
             SettingsCatalog.pathIgnoreDefaults to { m: ModuleSettings -> m.ignore.defaults },

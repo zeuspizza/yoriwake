@@ -66,6 +66,12 @@ public final class GradleHost implements HostBuild {
         return Boolean.getBoolean(RUN_FINISHED_PROPERTY);
     }
 
+    /** No: the processor's {@code stop()} ends the run, and Gradle's per-class notifiers must not. */
+    @Override
+    public boolean junit4RunFinishedEndsRun() {
+        return false;
+    }
+
     /** The method and descriptor to rewrite when a class, by internal name, is a JUnit 4 executor; else null. */
     public static String[] junit4Executor(String internalName) {
         for (String[] executor : JUNIT4_EXECUTORS) {

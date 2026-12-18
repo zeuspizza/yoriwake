@@ -54,4 +54,37 @@ class JUnit4ExecutorRewriteTest {
     fun `an executor without the shape is left as it was`() {
         assertNull(rewritten(ExecutorStandIns.Unknown::class.java, "runTestClass", "(Ljava/lang/String;)V"))
     }
+
+    private val surefireProvider = "org.apache.maven.surefire.junit4.JUnit4Provider"
+    private val surefireExecute =
+        "(Ljava/lang/Class;Lorg/apache/maven/surefire/common/junit4/Notifier;Lorg/junit/runner/manipulation/Filter;)V"
+
+    @Test
+    fun `Surefire's JUnit 4 provider is rewritten to ask, verifies, and still runs the class`() {
+        val provider = Class.forName(surefireProvider)
+        val original = provider.getResourceAsStream("/" + provider.name.replace('.', '/') + ".class")!!.readBytes()
+        val bytes = assertNotNull(JUnit4Hook.rewriteSurefireExecutor(original, "execute", surefireExecute))
+        assertContains(String(bytes, Charsets.ISO_8859_1), "io.github.zeuspizza.yoriwake.agent.engines.JUnit4Selection")
+
+        val loader = object : ClassLoader(provider.classLoader) {
+            override fun loadClass(name: String, resolve: Boolean): Class<*> =
+                if (name == provider.name) defineClass(name, bytes, 0, bytes.size) else super.loadClass(name, resolve)
+        }
+        val rewritten = loader.loadClass(provider.name)
+        val notifierType = Class.forName("org.apache.maven.surefire.common.junit4.Notifier")
+        val notifier = notifierType.getMethod("pureNotifier").invoke(null) as org.junit.runner.notification.RunNotifier
+        val result = org.junit.runner.Result()
+        notifier.addListener(result.createListener())
+        rewritten.getDeclaredMethod("execute", Class::class.java, notifierType, org.junit.runner.manipulation.Filter::class.java)
+            .apply { isAccessible = true }
+            .invoke(null, TwoTests::class.java, notifier, null)
+        kotlin.test.assertEquals(2, result.runCount)
+    }
+
+    @Test
+    fun `a provider method without Surefire's shape is left as it was`() {
+        val bytes = ExecutorStandIns.Gradle8::class.java
+            .getResourceAsStream("/" + ExecutorStandIns.Gradle8::class.java.name.replace('.', '/') + ".class")!!.readBytes()
+        assertNull(JUnit4Hook.rewriteSurefireExecutor(bytes, "runTestClass", "(Ljava/lang/String;)V"))
+    }
 }

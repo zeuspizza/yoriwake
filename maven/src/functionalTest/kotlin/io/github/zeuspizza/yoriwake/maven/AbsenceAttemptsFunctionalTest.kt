@@ -7,7 +7,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * Surefire shapes that could make the loaded-class union a capture records by default list fewer
@@ -109,7 +109,7 @@ class AbsenceAttemptsFunctionalTest {
     }
 
     @Test
-    fun `an execution on JUnit 4 alone records no coverage, says why, and a class nothing executes still runs every test`(@TempDir dir: File) {
+    fun `an execution on JUnit 4 alone records a map, and under narrowPlainRunners a class nothing executes leaves out every class`(@TempDir dir: File) {
         val project = committed(dir)
         File(project, "pom.xml").edit {
             it.replace(
@@ -128,14 +128,21 @@ class AbsenceAttemptsFunctionalTest {
         git(project, "commit", "-q", "-am", "JUnit 4 alone")
         val captured = capture(project).succeeded().output
 
-        assertContains(captured, "Plain JUnit 4, run by the JUnit 4 provider, is not captured on Maven")
-        assertFalse("plain JUnit 4 and TestNG are all captured" in captured)
-        assertFalse(File(libMap(project), "map-digest").exists(), "no map is written")
-        assertNull(union(project))
+        assertFalse("records no coverage" in captured, captured)
+        assertTrue(File(libMap(project), "map-digest").exists(), "a map is written")
+        assertTrue(union(project).orEmpty().contains("dev.demo.lib.Greeter"), "the union lists what the tests loaded")
         editOrphan(project)
-        val output = selectLib(project)
 
-        assertContains(output, "Running dev.demo.lib.GreeterTest")
-        assertContains(output, "Running dev.demo.lib.CounterTest")
+        // Without the setting the map is read but no plain JUnit 4 class is left out.
+        val everything = selectLib(project)
+        assertContains(everything, "Running dev.demo.lib.GreeterTest")
+        assertFalse("selection leaves out whole classes" in everything)
+
+        val narrowed = FunctionalMaven.run(
+            maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1", "-Dyoriwake.narrowPlainRunners",
+        ).succeeded().output
+        assertContains(narrowed, "runs plain JUnit 4, so selection leaves out whole classes")
+        assertContains(narrowed, "Tests run: 0, Failures: 0, Errors: 0, Skipped: 0")
+        assertFalse(Regex("""Tests run: [1-9]""").containsMatchIn(narrowed), narrowed)
     }
 }

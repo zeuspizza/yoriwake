@@ -218,7 +218,10 @@ internal class Recording(
         // Nothing runs, so nothing of the last run's is cleared and the map is not touched.
         if (skipsTests(project, execution, configuration)) return
         val classpath = runCatching { project.testClasspathElements.map(::File) }.getOrDefault(emptyList())
-        val facts = declines.facts(project, execution.artifactId == FAILSAFE, execution.version, configuration, classpath)
+        val facts = declines.facts(
+            project, execution.artifactId == FAILSAFE, execution.version, configuration, classpath,
+            execution.plugin.dependencies.map { "${it.groupId}:${it.artifactId}" },
+        )
         val inJvm = facts.parallelism
         val agentMissing = facts.agentMissing
         // For the audit, before the declines below, so a declined execution still says what it runs
@@ -235,7 +238,7 @@ internal class Recording(
             log.warn("[yoriwake] $name declined, $sentence")
             return
         }
-        configuration.getChild("parallel")?.value?.takeIf { it.isNotBlank() && !it.startsWith("\${") }?.let {
+        configuration.getChild("parallel")?.value?.takeIf { framework == Audit.TaskFacts.PLATFORM && it.isNotBlank() && !it.startsWith("\${") }?.let {
             log.info("[yoriwake] $name: Surefire's parallel=$it applies to its JUnit 4.7 and TestNG providers only, and is ignored on the JUnit Platform")
         }
         ensureHome()
@@ -253,6 +256,9 @@ internal class Recording(
             setProperty(AgentContract.RECORDS_DIR_PROPERTY, recordsDir.path)
             setProperty(AgentContract.CAPTURE_ROOT_PROPERTY, root.path)
             if (recordsLoaded(project)) setProperty(AgentContract.LOADED_DIR_PROPERTY, loadedDir.path)
+            // Plain JUnit 4 is captured by rewriting its RunNotifier. Never beside the Platform: on a
+            // Vintage JVM both paths would steal each other's coverage windows.
+            if (facts.junit4Provider != null) setProperty(AgentContract.JUNIT4_HOOK_PROPERTY, "true")
         }
 
         val agent = agentJar()
@@ -352,6 +358,7 @@ internal class Recording(
                     "records every test class in shared JVMs"
             )
         }
+        if (kind == RunPlan.Kind.SELECT || kind == RunPlan.Kind.OBSERVE) narrowPlainRunners(name, project, facts, kind, properties)
         if (recordsSequentially) recordOneAtATime(name, mapDir, configuration, properties, inJvm)
         keepsParallelism?.let { keepParallelism(name, mapDir, parallelMarker, properties, it) }
         execution.configuration = configuration
@@ -365,6 +372,33 @@ internal class Recording(
                 arguments(resolved(project, launcherOptionsOf(configuration)).orEmpty())
         )
         running[key] = Run(mapDir, undated, classpath, reports, isolated, kind, scope?.serialize(), notWholeTaskOf(project, execution, undated), unionFilter)
+    }
+
+    /**
+     * Under `narrowPlainRunners`, a plain JUnit 4 execution on Surefire's JUnit 4 provider judges
+     * each class in the test JVM with its runner; nothing is decided here. The JUnit 4.7 provider
+     * filters descriptions, not runners, so there every test runs.
+     */
+    private fun narrowPlainRunners(name: String, project: MavenProject, facts: RunDeclines.Facts, kind: RunPlan.Kind, properties: Properties) {
+        val provider = facts.junit4Provider ?: return
+        if (settingsOf(project)[SettingsCatalog.narrowPlainRunners] != true) return
+        val selecting = kind == RunPlan.Kind.SELECT && properties.getProperty(AgentContract.REFUSED_PROPERTY) == null
+        if (provider != "surefire-junit4") {
+            if (selecting) {
+                log.info(
+                    "[yoriwake] $name runs plain JUnit 4 on Surefire's $provider provider, which narrowPlainRunners " +
+                        "does not cover, so selection runs every test."
+                )
+            }
+            return
+        }
+        properties.setProperty(AgentContract.NARROW_PLAIN_RUNNERS_PROPERTY, AgentContract.NARROW_PLAIN_JUNIT4)
+        if (selecting) {
+            log.info(
+                "[yoriwake] $name runs plain JUnit 4, so selection leaves out whole classes, and only " +
+                    "those whose runner runs exactly the class's own methods."
+            )
+        }
     }
 
     /** Every model file read this session that lies in the checkout: each module's POM, and its parents'. */
@@ -449,16 +483,6 @@ internal class Recording(
             unionFilter = run.unionFilter,
             stampedConstants = settingsOf(project)[SettingsCatalog.stampedConstants],
             explain = "mvn test-compile yoriwake:explain",
-            // The Maven host does not switch on the agent's JUnit 4 hook, so plain JUnit 4 records nothing.
-            noCoverageCause = if (declines.frameworkOf(project) == Audit.TaskFacts.JUNIT4) {
-                "Plain JUnit 4, run by the JUnit 4 provider, is not captured on Maven: add " +
-                    "org.junit.vintage:junit-vintage-engine as a test dependency to run these tests on the " +
-                    "JUnit Platform, which is."
-            } else {
-                "The JUnit Platform and TestNG are captured (plain JUnit 4 is not, on Maven), so a run " +
-                    "that records nothing usually means JaCoCo is not attached to this execution, or its " +
-                    "engine is one this tool has not been taught."
-            },
         ).run()
     }
 

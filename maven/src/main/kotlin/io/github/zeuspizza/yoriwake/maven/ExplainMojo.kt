@@ -138,8 +138,11 @@ internal class Explaining(private val session: MavenSession, private val project
         // The JaCoCo agent's argLine exists only once a lifecycle phase ran its prepare-agent goal; a
         // goal invoked alone cannot tell a missing agent from one not yet prepared.
         val phased = session.goals.any { ':' !in it }
-        val facts = runDeclines.facts(project, each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version, configuration, classpath)
-            .let { if (phased) it else RunDeclines.Facts(it.framework, it.parallelism, agentMissing = false, it.fromRepository) }
+        val facts = runDeclines.facts(
+            project, each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version, configuration, classpath,
+            each.plugin.dependencies.map { "${it.groupId}:${it.artifactId}" },
+        )
+            .let { if (phased) it else it.copy(agentMissing = false) }
         runDeclines.decline(project, facts, module[SettingsCatalog.recordSequentially])?.let { (token, sentence) ->
             val reason = "declined, $sentence"
             consoleLog.info("[yoriwake] $name would run everything: $reason")
@@ -267,8 +270,8 @@ internal class Explaining(private val session: MavenSession, private val project
      * One variant's decision: the selecting steps again on a copy of their own, under the variant's
      * mode and flags, decided as a run with those flags would decide it. `narrowDependencies` is not
      * decided here: an explanation judges no dependency bump, so a build file's change forces as it
-     * does without the setting. Plain JUnit 4 is not selected on Maven, so `narrowPlainRunners`
-     * changes nothing.
+     * does without the setting. An explanation leaves out no plain JUnit 4 class, so
+     * `narrowPlainRunners` changes nothing here.
      */
     private fun decideVariant(
         variant: QueryReport.Variant,

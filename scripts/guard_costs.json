@@ -126,6 +126,7 @@
   "functional/TrialFunctionalTest": {"baseline": 35, "guard": 35},
   "functional/UninstrumentedTestClassFunctionalTest": {"baseline": 36, "guard": 32},
   "functional/UnloadableChangeFunctionalTest": {"baseline": 39, "guard": 41},
+  "maven/AbsenceAttemptsFunctionalTest": {"baseline": 60, "guard": 60},
   "maven/AuditAndExplainFunctionalTest": {"baseline": 26, "guard": 26},
   "maven/BuildCacheFunctionalTest": {"baseline": 15, "guard": 16},
   "maven/BuildEditByEffectFunctionalTest": {"baseline": 76, "guard": 30},

@@ -95,7 +95,7 @@ class AuditAndExplainFunctionalTest {
     private fun assertNoGradleRemedy(output: String) {
         val printed = yoriwakeLines(output)
         for (gradle in listOf(
-            "framework-unknown", "narrowPlainRunners", "-Pyoriwake", "init.gradle", "`jacoco` plugin", "jacoco extension",
+            "framework-unknown", "narrowPlainRunners = true", "-Pyoriwake", "init.gradle", "`jacoco` plugin", "jacoco extension",
         )) {
             assertFalse(gradle in printed, printed)
         }
@@ -125,6 +125,7 @@ class AuditAndExplainFunctionalTest {
 
         assertContains(output, "[not-on-junit-platform] this task runs on JUnit 4, off the Platform")
         assertContains(output, "org.junit.vintage:junit-vintage-engine")
+        assertContains(output, "<narrowPlainRunners>true</narrowPlainRunners>")
         assertNoGradleRemedy(output)
     }
 
@@ -135,14 +136,14 @@ class AuditAndExplainFunctionalTest {
             it.replace(
                 "<artifactId>lib</artifactId>",
                 "<artifactId>lib</artifactId>\n  <build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><dependencies>" +
-                    "<dependency><groupId>org.apache.maven.surefire</groupId><artifactId>surefire-junit4</artifactId>" +
+                    "<dependency><groupId>org.apache.maven.surefire</groupId><artifactId>surefire-testng</artifactId>" +
                     "<version>3.5.6</version></dependency></dependencies></plugin></plugins></build>",
             )
         }
 
         val output = FunctionalMaven.run(maven, project, "yoriwake:audit", "-pl", "lib").succeeded().output
 
-        assertContains(output, "the plugin declined to configure this task: the POM gives maven-surefire-plugin the surefire-junit4 provider")
+        assertContains(output, "the plugin declined to configure this task: the POM gives maven-surefire-plugin the surefire-testng provider")
         assertContains(output, "remove the legacy provider from the plugin's dependencies")
         assertNoGradleRemedy(output)
     }

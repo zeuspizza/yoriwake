@@ -7,6 +7,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.ParallelismDetector
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import java.io.File
 import java.util.Properties
+import org.apache.maven.artifact.versioning.ComparableVersion
 import org.apache.maven.execution.MavenSession
 import org.apache.maven.project.MavenProject
 import org.codehaus.plexus.util.xml.Xpp3Dom
@@ -18,22 +19,91 @@ import org.codehaus.plexus.util.xml.Xpp3Dom
  */
 internal class RunDeclines(private val session: MavenSession, private val fork: Recording.ForkEnvironment) {
 
-    /** What the declines are judged on, which the run's audit records too. */
-    class Facts(val framework: String, val parallelism: String?, val agentMissing: Boolean, val fromRepository: List<MavenProject>)
+    /**
+     * What the declines are judged on, which the run's audit records too. [junit4Provider] is the
+     * Surefire provider that runs a plain JUnit 4 execution, null on any other framework;
+     * [namedJUnit4Provider] the JUnit 4 provider the POM names, whatever the framework.
+     */
+    data class Facts(
+        val framework: String,
+        val parallelism: String?,
+        val agentMissing: Boolean,
+        val fromRepository: List<MavenProject>,
+        val junit4Provider: String? = null,
+        val namedJUnit4Provider: String? = null,
+    )
 
-    /** [failsafe] and [version] say which plugin runs the execution, whose [configuration] the POM gives. */
-    fun facts(project: MavenProject, failsafe: Boolean, version: String?, configuration: Xpp3Dom, classpath: List<File>): Facts {
+    /**
+     * [failsafe] and [version] say which plugin runs the execution, whose [configuration] the POM
+     * gives, and [providers] the plugin's own dependencies as `groupId:artifactId`, where a POM
+     * names a provider or an engine.
+     */
+    fun facts(
+        project: MavenProject,
+        failsafe: Boolean,
+        version: String?,
+        configuration: Xpp3Dom,
+        classpath: List<File>,
+        providers: List<String> = emptyList(),
+    ): Facts {
         // A module of this reactor that this invocation did not build comes from a repository, as
         // whatever was installed last: its bytes are not the checkout's.
         val reactor = session.allProjects.associateBy { "${it.groupId}:${it.artifactId}" }
         val built = session.projects.map { it.id }.toSet()
+        val framework = frameworkOf(project)
+        val named = providers.map { it.substringAfter(':') }.firstOrNull { it in Declines.JUNIT4_PROVIDERS }
+        // An engine or the Platform provider among the plugin's dependencies makes Surefire pick the
+        // Platform, whose listener captures; the JUnit 4 hook beside it would race it.
+        val platformInPlugin = providers.any { dependency ->
+            PLATFORM_GROUPS.any { dependency.startsWith("$it:") } || dependency.endsWith(":surefire-junit-platform")
+        }
         return Facts(
-            frameworkOf(project),
-            parallelism(project, failsafe, version, configuration, classpath),
+            framework,
+            parallelism(project, failsafe, version, configuration, classpath)
+                ?: junit4Parallel(project, configuration).takeIf { framework == Audit.TaskFacts.JUNIT4 },
             !reachesJacoco(project, configuration),
             project.artifacts.mapNotNull { reactor["${it.groupId}:${it.artifactId}"] }.filter { it.id !in built },
+            // From 3.6.0 Surefire runs plain JUnit 4 on the Vintage engine, which the Platform listener captures.
+            junit4Provider = if (framework == Audit.TaskFacts.JUNIT4 && !platformInPlugin &&
+                (version == null || ComparableVersion(version) < NO_JUNIT4_PROVIDERS)
+            ) {
+                named ?: junit4ProviderOf(project, configuration)
+            } else null,
+            namedJUnit4Provider = named,
         )
     }
+
+    private companion object {
+        /** The first Surefire and Failsafe without JUnit 4 providers, below every 3.6.0 pre-release. */
+        val NO_JUNIT4_PROVIDERS = ComparableVersion("3.6.0-alpha")
+
+        /** The groups whose artifacts put the JUnit Platform on Surefire's provider path. */
+        val PLATFORM_GROUPS = listOf("org.junit.platform", "org.junit.vintage", "org.junit.jupiter")
+    }
+
+    /**
+     * The provider Surefire picks for plain JUnit 4 when the POM names none: `surefire-junit47` when
+     * `junit:junit` is 4.7 or later and `parallel`, `groups` or `excludedGroups` is set, as its
+     * `JUnitCoreProviderInfo` decides, else `surefire-junit4`.
+     */
+    private fun junit4ProviderOf(project: MavenProject, configuration: Xpp3Dom): String {
+        val junit = project.artifacts.firstOrNull { it.groupId == "junit" && it.artifactId == "junit" }?.version
+        val core = junit != null && ComparableVersion(junit) >= ComparableVersion("4.7") &&
+            listOf("parallel", "groups", "excludedGroups").any { surefireParameter(project, configuration, it) != null }
+        return if (core) "surefire-junit47" else "surefire-junit4"
+    }
+
+    /**
+     * Surefire's `parallel` on a plain JUnit 4 execution, which its JUnit 4.7 provider runs as
+     * concurrency inside one JVM; null when it is not set.
+     */
+    private fun junit4Parallel(project: MavenProject, configuration: Xpp3Dom): String? =
+        surefireParameter(project, configuration, "parallel")?.let { "Surefire's parallel=$it" }
+
+    /** A Surefire parameter as the execution resolves it: its POM value, else the property of its name. */
+    private fun surefireParameter(project: MavenProject, configuration: Xpp3Dom, name: String): String? =
+        (configuration.getChild(name)?.value?.trim()?.takeUnless { it.isEmpty() }?.let { fork.resolved(project, it) }
+            ?: Declines.property(project, session, name))?.trim()?.takeUnless { it.isEmpty() || it.contains("\${") }
 
     /**
      * The decline that holds for [facts], as its token and the console's sentence from the token on;
@@ -41,6 +111,12 @@ internal class RunDeclines(private val session: MavenSession, private val fork: 
      * parallelism on the JUnit Platform only.
      */
     fun decline(project: MavenProject, facts: Facts, recordSequentially: Boolean): Pair<String, String>? {
+        // Surefire runs the provider the POM names; under a JUnit 4 one the Platform's listener never loads.
+        if (facts.namedJUnit4Provider != null && facts.framework == Audit.TaskFacts.PLATFORM) {
+            val token = ScopeOutcome.NotApplied.Kind.SUREFIRE_LEGACY_PROVIDER.token
+            return token to "$token: the POM names the ${facts.namedJUnit4Provider} provider, which runs no JUnit Platform " +
+                "discovery, beside the JUnit Platform on the test classpath; every test runs and nothing is captured"
+        }
         if (facts.fromRepository.isNotEmpty()) {
             val token = RefusalKind.REACTOR_MODULE_FROM_REPOSITORY.token
             return token to "$token: ${facts.fromRepository.joinToString { it.artifactId }} come(s) from a repository, " +

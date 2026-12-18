@@ -15,7 +15,20 @@ import java.util.Properties;
  * JVM, and two contract names are also user flags, so every contract property comes from one run
  * file the plugin writes before the fork, never from system properties.
  */
-final class MavenHost implements HostBuild {
+public final class MavenHost implements HostBuild {
+
+    /**
+     * Surefire's JUnit 4 provider (3.0.0 to 3.5.x, the last with JUnit 4 providers), its method that
+     * runs one class, and that method's check that the class has a test left after its filter,
+     * whose {@code ifeq} jumps past the run to the method's return.
+     */
+    private static final String[] JUNIT4_EXECUTOR = {
+        "org/apache/maven/surefire/junit4/JUnit4Provider", "execute",
+        "(Ljava/lang/Class;Lorg/apache/maven/surefire/common/junit4/Notifier;Lorg/junit/runner/manipulation/Filter;)V",
+    };
+
+    /** The provider's check, by name and descriptor, that the filtered class still has a test. */
+    public static final String[] JUNIT4_HAS_TESTS = {"countTestsInRunner", "(Lorg/junit/runner/Description;)I"};
 
     private final File runFile;
     private final String workerId;
@@ -33,10 +46,27 @@ final class MavenHost implements HostBuild {
         return workerId;
     }
 
-    /** False: Maven has no end-of-run hook for JUnit 4, and on the Platform the listener decides. */
+    /**
+     * False: plain JUnit 4 ends its run through {@link #junit4RunFinishedEndsRun}, and on the
+     * Platform the listener decides.
+     */
     @Override
     public boolean runFinished() {
         return false;
+    }
+
+    /**
+     * Yes: Surefire's JUnit 4 providers call it after the last class of the fork. The JUnit 4.7
+     * provider calls it after each class, which a later test start takes back.
+     */
+    @Override
+    public boolean junit4RunFinishedEndsRun() {
+        return true;
+    }
+
+    /** The method and descriptor to rewrite when a class, by internal name, is Surefire's JUnit 4 provider; else null. */
+    public static String[] junit4Executor(String internalName) {
+        return JUNIT4_EXECUTOR[0].equals(internalName) ? new String[] {JUNIT4_EXECUTOR[1], JUNIT4_EXECUTOR[2]} : null;
     }
 
     @Override

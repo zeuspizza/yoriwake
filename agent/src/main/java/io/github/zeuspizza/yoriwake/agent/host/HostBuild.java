@@ -19,6 +19,13 @@ public interface HostBuild {
     boolean runFinished();
 
     /**
+     * Whether plain JUnit 4's own end of run, {@code RunNotifier.fireTestRunFinished}, ends this
+     * JVM's run. Only where the host's runner calls it once its last class ran; a host that ends
+     * the run its own way says no, so a per-class end of run never dates a map early.
+     */
+    boolean junit4RunFinishedEndsRun();
+
+    /**
      * A contract property, as the host hands it to this JVM, or null when it does not. Every
      * contract read goes through here, so a host can keep a user's own property from answering.
      */
