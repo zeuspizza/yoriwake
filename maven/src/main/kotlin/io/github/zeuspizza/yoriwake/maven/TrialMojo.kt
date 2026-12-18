@@ -40,6 +40,22 @@ class TrialMojo : AbstractMojo() {
         if (TrialChecks.inside(output, top) && git.run(listOf("check-ignore", "-q", output.path)) == null) {
             refuse("the trial's output $output is inside the work tree and not ignored by git; ignore it, or give -D$OUTPUT a directory outside the tree")
         }
+        // The trial deletes what it wrote under its output, so the output must be its own.
+        if (TrialChecks.inside(top, output) || TrialChecks.inside(root, output)) {
+            refuse("the trial's output $output holds the repository; give -D$OUTPUT a directory of its own")
+        }
+        if (output.list()?.isNotEmpty() == true && !File(output, MARKER).isFile) {
+            refuse("the trial's output $output already holds files no trial wrote; give -D$OUTPUT a new or empty directory")
+        }
+        output.mkdirs()
+        File(output, MARKER).writeText("written by yoriwake's trial, which deletes what it wrote here\n")
+        // What an earlier trial left must not stand in for this one's evidence or verdict.
+        for (name in listOf(BUILD_FILE, "cache", "cache.trial", TrialReport.JSON_FILE, TrialReport.MARKDOWN_FILE)) {
+            File(output, name).deleteRecursively()
+        }
+        SELECTING.firstOrNull { session.userProperties.getProperty(it) != null }?.let {
+            refuse("-D$it would leave tests out, and the trial runs every test; run it without -D$it")
+        }
         val keep = session.userProperties.getProperty(KEEP)?.let { it.isEmpty() || Settings.parseFlag("-D$KEEP", it.trim()) } ?: false
         val before = TrialReport.snapshot(git, top) ?: refuse("git could not list the working tree's status")
         // The trial's own worktree is left out: one an interrupted or kept trial left is replaced.
@@ -67,7 +83,7 @@ class TrialMojo : AbstractMojo() {
             profiles().forEach { addAll(listOf("--maven-arg", it)) }
         }
         val exit = ReplayMojo.fork(session, output, args, "trial") { log.info(it) }
-        val build = File(output, BUILD_FILE).takeIf(File::isFile)?.let { file -> Properties().apply { file.reader().use(::load) } }
+        val build = File(output, BUILD_FILE).takeIf { exit == 0 && it.isFile }?.let { file -> Properties().apply { file.reader().use(::load) } }
             ?: throw MojoFailureException("[yoriwake] the trial's build did not run (exit $exit); its reason is printed above")
 
         val cache = File(output, "cache")
@@ -75,7 +91,7 @@ class TrialMojo : AbstractMojo() {
         val rows = executions(trialDir).map { (key, decline) -> TrialReport.classify(evidence(key, decline, cache, trialDir, build.getProperty("head"))) }
         val after = TrialReport.snapshot(git, top)
         val changed = (after?.let { TrialReport.changedPaths(before, it) } ?: listOf("(git could not list the working tree's status)")) +
-            if (worktrees() != worktreesBefore || (!keep && ownWorktree.exists())) listOf("(git worktree list)") else emptyList()
+            if (worktrees() != worktreesBefore || (!keep && ownWorktree.exists())) listOf("(git worktree list: the trial's worktree $ownWorktree or another changed)") else emptyList()
         val verdict = TrialReport.Verdict(rows, changed, Doctor.Host.MAVEN)
         TrialReport.write(output, verdict)
         build.getProperty("firstError")?.let {
@@ -109,7 +125,14 @@ class TrialMojo : AbstractMojo() {
             .map { it.split('\t') }.filter { it.size >= 3 && it[0].isNotEmpty() }
             .associate { it[0] to it[1] }
         // An execution the build never listed was not wired: the plugin did not join that build.
-        val known = TestExecutions.of(session).map { it.key }
+        // A module HEAD does not hold yet was not tried: it is among the uncommitted paths left out.
+        val root = ReplayMojo.root(session)
+        val git = ChangeDetection.directRunner(root)
+        val known = TestExecutions.of(session).filter { found ->
+            val pom = found.project.file?.absoluteFile ?: return@filter true
+            val relative = pom.toRelativeString(root).replace(File.separatorChar, '/')
+            git.run(listOf("ls-tree", "--name-only", "HEAD", "--", relative))?.isNotEmpty() ?: true
+        }.map { it.key }
         return listed.map { (key, decline) -> key to decline } + known.filter { it !in listed }.map { it to null }
     }
 
@@ -124,9 +147,9 @@ class TrialMojo : AbstractMojo() {
             task = key,
             configured = decline != null,
             declined = decline?.ifEmpty { null },
-            // An empty report is proof of no tests only when the doctor counted no test class: a
-            // reports directory given by an expression is read from the default one.
-            taskFactsFresh = tests != null && (tests.isNotEmpty() || classes == 0),
+            // The build writes `.tests` only from a reports directory it could resolve, so an empty
+            // one is an execution that ran no test.
+            taskFactsFresh = tests != null,
             doctorFresh = doctorFile.isFile,
             testClasses = classes,
             doctorDecline = TrialReport.doctorDecline(findings),
@@ -145,7 +168,16 @@ class TrialMojo : AbstractMojo() {
         const val KEEP = "yoriwake.trial.keep"
         const val DEFAULT_OUTPUT = "target/yoriwake-trial"
 
-        /** Written by the trial's build beside its maps: its exit, first error and the commit it built. */
+        /** Marks an output directory as the trial's, which alone lets it delete there (`Runner.TRIAL_MARKER`). */
+        const val MARKER = ".yoriwake-trial"
+
+        /** Surefire's and Failsafe's properties that run fewer tests than the build declares. */
+        val SELECTING = listOf(
+            "test", "it.test", "groups", "excludedGroups", "skipTests", "skipITs", "maven.test.skip",
+            "surefire.includesFile", "surefire.excludesFile", "failsafe.includesFile", "failsafe.excludesFile",
+        )
+
+        /** Written by the entry jar's trial beside its maps (`Runner.TRIAL_BUILD_FILE`): its first error and the commit it built. */
         const val BUILD_FILE = "trial-build.properties"
 
         private fun path(statusLine: String) = statusLine.drop(3).substringAfter(" -> ").trim('"')

@@ -147,7 +147,7 @@ class ReplayMojo : AbstractMojo() {
          * returns its exit code. [what] names it when the build is cancelled.
          */
         fun fork(session: MavenSession, home: File, args: List<String>, what: String, print: (String) -> Unit): Int {
-            val jar = McpJar.extractTo(home) ?: throw MojoExecutionException("[yoriwake] this plugin build does not bundle the replay's jar")
+            val jar = McpJar.extractTo(home) ?: throw MojoExecutionException("[yoriwake] this plugin build does not bundle the entry jar the $what runs in")
             val settingsFile = File(home, "replay-settings.xml")
             ReplayWiring.writeSettings(settingsFile, session.allProjects)
             val all = args + buildList {

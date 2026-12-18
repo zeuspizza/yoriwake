@@ -236,8 +236,11 @@ final class Runner {
         }
     }
 
-    /** What the trial's build leaves beside its maps for the trial goal: its exit, first error and commit. */
+    /** What the trial's build leaves beside its maps for Maven's trial goal, which reads it by this name: its first error and commit. */
     static final String TRIAL_BUILD_FILE = "trial-build.properties";
+
+    /** Marks the output as the trial's: Maven's trial goal writes it (`TrialMojo.MARKER`). */
+    static final String TRIAL_MARKER = ".yoriwake-trial";
 
     /**
      * Maven's trial: HEAD built once in a worktree under the output, from the reactor's place in
@@ -250,31 +253,51 @@ final class Runner {
         String relative = top.toPath().relativize(options.project.getCanonicalFile().toPath()).toString();
         File base = options.output.getCanonicalFile();
         File worktree = new File(base, "worktree");
-        if (worktree.exists()) {
-            // An interrupted trial's worktree: git lets it go first, so no stale entry is left.
-            try {
-                git(top, "worktree", "remove", "--force", worktree.getAbsolutePath());
-            } catch (IOException e) {
-                GradleBuild.deleteTree(worktree);
-                git(top, "worktree", "prune");
-            }
+        boolean registered = false;
+        for (String line : lines(git(top, "worktree", "list", "--porcelain"))) {
+            registered |= line.startsWith("worktree ") && new File(line.substring("worktree ".length())).getCanonicalFile().equals(worktree);
+        }
+        if (registered && worktree.exists()) {
+            // An interrupted or kept trial's worktree: git lets it go, so no stale entry is left.
+            git(top, "worktree", "remove", "--force", worktree.getAbsolutePath());
+        } else if (worktree.exists() && new File(base, TRIAL_MARKER).isFile()) {
+            // What a cancelled trial's build left after its worktree was removed.
+            GradleBuild.deleteTree(worktree);
+        } else if (worktree.exists()) {
+            throw new IOException(worktree + " is in the way and is no worktree of this repository; remove it or choose another output");
         }
         File cache = new File(base, "cache");
         GradleBuild.deleteTree(cache);
         GradleBuild.deleteTree(new File(base, TRIAL_BUILD_FILE));
         String head = git(top, "rev-parse", "HEAD").trim();
-        git(top, "worktree", "add", "--detach", worktree.getAbsolutePath(), head);
+        // --force: a worktree an interrupted trial registered may be gone with its directory (mvn clean).
+        git(top, "worktree", "add", "--force", "--detach", worktree.getAbsolutePath(), head);
+        // A cancelled goal ends this process by exit, which skips the finally below.
+        Thread hook = new Thread(() -> {
+            Build running = build;
+            if (running != null) {
+                running.stop();
+            }
+            if (!options.keep) {
+                try {
+                    git(top, "worktree", "remove", "--force", worktree.getAbsolutePath());
+                } catch (IOException ignored) {
+                    // The next trial removes it.
+                }
+            }
+        }, "yoriwake-trial-stop");
+        Runtime.getRuntime().addShutdownHook(hook);
         try {
             if (new File(worktree, ".gitmodules").isFile()) {
                 git(worktree, "submodule", "update", "--init", "--recursive");
             }
             File reactor = relative.isEmpty() ? worktree : new File(worktree, relative);
             MavenBuild maven = new MavenBuild(reactor, cache, options.maven, options.pluginVersion, System.getProperty("java.home"), out);
+            build = maven;
             maven.checkedOut();
             Build.Result result = maven.run(List.of("verify", "-Dmaven.test.failure.ignore=true", "--fail-at-end",
                     "io.github.zeuspizza:yoriwake-maven-plugin:" + options.pluginVersion + ":doctor"), true);
             Properties written = new Properties();
-            written.setProperty("exit", String.valueOf(result.exit));
             written.setProperty("head", head);
             String error = result.firstError();
             if (result.failed() && error != null) {
@@ -285,6 +308,11 @@ final class Runner {
             }
             return 0;
         } finally {
+            try {
+                Runtime.getRuntime().removeShutdownHook(hook);
+            } catch (IllegalStateException ignored) {
+                // Already shutting down: the hook runs.
+            }
             if (options.keep) {
                 out.println("[yoriwake] trial: the worktree is kept at " + worktree);
             } else {

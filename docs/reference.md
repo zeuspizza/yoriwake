@@ -1905,15 +1905,16 @@ and fails the trial through the executions it leaves `not-run`.
   git ignores (a local properties file, a secret) fails there.
 - **Refusals**, before any build: outside a git work tree; when the output directory,
   `-Dyoriwake.trial.output` (default `target/yoriwake-trial`), is inside the work tree and not
-  ignored by git; on a Maven below 3.9.0 or a pre-release, in the `maven-version` words a build
-  would print.
+  ignored by git, holds the repository, or already holds files no trial wrote; on a Maven below
+  3.9.0 or a pre-release, in the `maven-version` words a build would print; and with a property
+  that runs fewer tests (`-Dtest`, `-Dit.test`, `-Dgroups`, `-DskipTests`, `-DskipITs`, ...). Other
+  `-D` properties and `-P` profiles given to the goal apply to the trial's build.
 - **Your checkout afterwards.** The trial fails, naming the paths, when `git status` or the content
   of an already modified path differs from before, or when `git worktree list` does. A test that
   writes into your checkout by absolute path shows up here.
 - **A POM that declares yoriwake.** The trial's version runs in its place, under the POM's
   `<configuration>`, and the output says so.
-- **Options.** `-P` profiles given to the goal apply to the trial's build;
-  `-Dyoriwake.trial.keep` keeps the worktree and prints its path.
+- **Options.** `-Dyoriwake.trial.keep` keeps the worktree and prints its path.
 - **The plugin's integrity.** Maven resolves the plugin from your plugin repositories, so a mirror
   must carry it; `--strict-checksums` (`-C`) makes Maven fail rather than warn on a checksum
   mismatch.

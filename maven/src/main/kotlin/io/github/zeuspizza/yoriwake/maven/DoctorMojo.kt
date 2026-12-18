@@ -128,9 +128,14 @@ class DoctorMojo : AbstractMojo() {
             )
             // Written before anything is logged, as the audit does.
             Doctor.write(mapDir, build, report)
-            // In the trial's build, tells an execution with no test classes from one that never ran.
+            // In the trial's build, tells an execution with no test classes from one that never ran;
+            // a dependency it scans for tests counts as holding some.
             if (ReplayWiring.trialDir(session) != null) {
-                val classes = File(project.build.testOutputDirectory).walkTopDown().count { it.isFile && it.name.endsWith(".class") }
+                val dir = configuration.getChild("testClassesDirectory")?.value
+                    ?.let { ReplayTrial.reportsDirectory(it, File(project.build.directory), project.basedir) { name -> project.properties.getProperty(name) } }
+                    ?: File(project.build.testOutputDirectory)
+                val classes = dir.walkTopDown().count { it.isFile && it.name.endsWith(".class") } +
+                    (configuration.getChild("dependenciesToScan")?.childCount ?: 0)
                 writeAtomically(File(mapDir, TrialReport.CLASSES_FILE), "$classes\n")
             }
             Doctor.lines(report).forEach { log.info("[yoriwake] $it") }

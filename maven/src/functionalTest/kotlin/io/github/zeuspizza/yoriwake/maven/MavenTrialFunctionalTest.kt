@@ -154,7 +154,7 @@ class MavenTrialFunctionalTest {
     fun `a reactor below the repository's top level is built from its own place`(@TempDir dir: File) {
         val repository = File(dir, "repository").apply { mkdirs() }
         val project = reactor(dir, commit = false)
-        val nested = File(repository, "build").also { project.renameTo(it) }
+        val nested = File(repository, "build").also { check(project.renameTo(it)) }
         File(repository, ".gitignore").writeText("target/\n")
         git(repository, "init", "-q")
         git(repository, "add", "-A")
@@ -188,18 +188,32 @@ class MavenTrialFunctionalTest {
     }
 
     @Test
-    fun `outside a git work tree, or with the output neither ignored nor outside it, the trial is refused before any build`(@TempDir dir: File) {
+    fun `outside a git work tree, with an output that is not its own, or with tests left out, the trial is refused before any build`(@TempDir dir: File) {
         val plain = reactor(File(dir, "plain"), commit = false)
         val notGit = FunctionalMaven.run(maven, plain, trial)
         assertEquals(1, notGit.exitCode, notGit.output)
         assertContains(notGit.output, "trial refused: the trial needs a git work tree")
-        assertFalse("replay: mvn" in notGit.output, notGit.output)
+        assertFalse(File(out(plain), "trial-build.properties").exists(), notGit.output)
 
         val unignored = reactor(File(dir, "unignored")) { File(it, ".gitignore").writeText("") }
         val result = FunctionalMaven.run(maven, unignored, trial)
         assertEquals(1, result.exitCode, result.output)
         assertContains(result.output, "-Dyoriwake.trial.output")
-        assertFalse("replay: mvn" in result.output, result.output)
+        assertFalse(File(out(unignored), "trial-build.properties").exists(), result.output)
+
+        // The trial deletes under its output, so an output holding the repository, or another's files, is refused.
+        val project = reactor(File(dir, "kept"))
+        val holding = FunctionalMaven.run(maven, project, trial, "-Dyoriwake.trial.output=${dir.path}")
+        assertEquals(1, holding.exitCode, holding.output)
+        assertContains(holding.output, "holds the repository")
+        assertTrue(File(project, ".git").isDirectory, holding.output)
+        val foreign = File(dir, "foreign").apply { mkdirs(); File(this, "cache").mkdirs() }
+        val occupied = FunctionalMaven.run(maven, project, trial, "-Dyoriwake.trial.output=${foreign.path}")
+        assertContains(occupied.output, "already holds files no trial wrote")
+        assertTrue(File(foreign, "cache").isDirectory, occupied.output)
+        val narrowed = FunctionalMaven.run(maven, project, trial, "-Dtest=CounterTest")
+        assertEquals(1, narrowed.exitCode, narrowed.output)
+        assertContains(narrowed.output, "-Dtest would leave tests out")
     }
 
     @Test
@@ -210,7 +224,7 @@ class MavenTrialFunctionalTest {
 
         assertEquals(1, result.exitCode, result.output)
         assertContains(result.output, "maven-version: Maven ${FunctionalMaven.PRE_RELEASE} is not a release")
-        assertFalse("replay: mvn" in result.output, result.output)
+        assertFalse(File(out(project), "trial-build.properties").exists(), result.output)
     }
 
     @Test

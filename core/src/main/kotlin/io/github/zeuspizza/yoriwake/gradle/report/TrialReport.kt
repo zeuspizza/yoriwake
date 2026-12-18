@@ -47,7 +47,7 @@ internal object TrialReport {
     /** What the run left for one test task. "Fresh" means written after the trial started. */
     data class Evidence(
         val task: String,
-        /** Whether the init script applied the plugin to the task's project, or Maven's build listed the execution. */
+        /** Whether the init script applied the plugin to the task's project; on Maven, whether the build listed it. */
         val configured: Boolean,
         /** The decline token the plugin reported when it wired the task, on Maven. */
         val declined: String? = null,
@@ -70,7 +70,7 @@ internal object TrialReport {
 
     data class Row(val evidence: Evidence, val state: State, val reason: String?)
 
-    /** Maven's trial builds HEAD in a worktree, so a change to the checkout is no write of the build's own. */
+    /** [host] words a changed tree: Maven's trial builds HEAD in a worktree, so the checkout changed beside it. */
     data class Verdict(val rows: List<Row>, val changedPaths: List<String>, val host: Doctor.Host = Doctor.Host.GRADLE) {
         fun count(state: State) = rows.count { it.state == state }
 
