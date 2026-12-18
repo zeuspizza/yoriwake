@@ -869,28 +869,50 @@ REVERT_DEPTH = 50
 
 def reverted_main_changes(base, head, cwd=None, depth=REVERT_DEPTH):
     """Each path `head` changes since its merge base with `base` whose content at `head` (or absence)
-    is what main held just before one of its last `depth` first-parent commits that changed it, as
-    (path, that commit); None when git cannot say.
+    is what main held just before one of its last `depth` first-parent commits, one that changed it,
+    as (path, that commit); None when git cannot say.
 
     Such a change sets main back: a branch squashed with `git reset --soft` onto a main that moved
     since the branch began keeps the older files in its index and commits them over the newer ones,
-    and the diff shows no conflict. A changelog fragment the change deletes while it also changes
-    the changelog is a release joining the fragments, and passes."""
+    and the diff shows no conflict. A path the branch edited too is not caught: telling the lines it
+    dropped from a later rewrite of them flagged ordinary changes.
+
+    A deletion that only undoes the commit that added the file is a deletion like any other, and
+    counts only when the change sets back another path of that commit too. A changelog fragment the
+    change deletes passes when its entries are in the changelog at `head` (a release joining them),
+    and counts alone when the change edits the changelog without them."""
     absent = re.compile(r"^0+$")
+
+    def blob(rev, path):
+        found = subprocess.run(["git", "rev-parse", "-q", "--verify", f"{rev}:{path}"], capture_output=True,
+                               cwd=cwd)
+        return found.stdout.decode("utf-8").strip() if found.returncode == 0 else None
+
     try:
         merge_base = _git(["merge-base", base, head], cwd).strip()
         paths = list(filter(None, _git(["diff", "--name-only", "--no-renames", "-z",
                                         f"{merge_base}..{head}"], cwd).split("\0")))
-        found = []
+        # Main's last `depth` first-parent commits, whatever they changed: a path's own last changes
+        # would reach back to the commit that added it, however old.
+        oldest = _git(["rev-list", "--first-parent", f"--skip={depth}", "-n1", merge_base], cwd).strip()
+        window = f"{oldest}..{merge_base}" if oldest else merge_base
+        changelog = _git(["show", f"{head}:{CHANGELOG}"], cwd) \
+            if CHANGELOG in paths and blob(head, CHANGELOG) else None
+        found, creations = [], []
         for path in paths:
-            at_head = subprocess.run(["git", "rev-parse", "-q", "--verify", f"{head}:{path}"],
-                                     capture_output=True, cwd=cwd).stdout.decode("utf-8").strip() or None
-            if at_head is None and path.startswith(f"{FRAGMENTS}/") and CHANGELOG in paths:
-                continue
+            at_head = blob(head, path)
+            # A release that deletes a fragment whose entries it did not join loses them.
+            unjoined = False
+            if at_head is None and changelog is not None and path.startswith(f"{FRAGMENTS}/"):
+                entries = [row for row in _git(["show", f"{merge_base}:{path}"], cwd).split("\n")
+                           if row.startswith("- ")]
+                if all(row in changelog for row in entries):
+                    continue
+                unjoined = True
             # Per commit: a NUL, its hash, then the path's raw diff line, whose third field is the
             # path's blob before the commit (all zeros: absent).
-            log = _git(["log", "--first-parent", "--diff-merges=first-parent", f"-n{depth}", "--no-renames",
-                        "--no-abbrev", "--raw", "--format=%x00%H", merge_base, "--", f":(top,literal){path}"], cwd)
+            log = _git(["log", "--first-parent", "--diff-merges=first-parent", "--no-renames", "--no-abbrev",
+                        "--raw", "--format=%x00%H", window, "--", f":(top,literal){path}"], cwd)
             for entry in filter(None, log.split("\0")):
                 commit, _, raw = entry.strip().partition("\n")
                 fields = raw.split()
@@ -898,11 +920,13 @@ def reverted_main_changes(base, head, cwd=None, depth=REVERT_DEPTH):
                     continue
                 before = None if absent.match(fields[2]) else fields[2]
                 if before == at_head:
-                    found.append((path, commit))
+                    (creations if before is None and not unjoined else found).append((path, commit))
                     break
     except (OSError, subprocess.CalledProcessError, UnicodeDecodeError):
         return None
-    return found
+    dropped = {commit for _, commit in found}
+    found += [(path, commit) for path, commit in creations if commit in dropped]
+    return sorted(found)
 
 
 # A download that failed in transit: a dropped connection or a TLS handshake the server ended (which
