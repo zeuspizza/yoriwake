@@ -462,9 +462,26 @@ class ClasspathScopeTest {
 
     @Test
     fun `a last-stage check that cannot answer leaves its candidates unanswered`() {
-        val judgement = judged(loadability(namedInClasses = setOf(upstreamTest), namedInResources = null))
+        val unanswered = listOf(
+            loadability(namedInClasses = null),
+            loadability(namedInClasses = setOf(upstreamTest), namedInResources = null),
+            loadability(readAsSource = null),
+            loadability(loaded = null),
+        )
+        unanswered.forEach { loadability ->
+            assertEquals(mapOf(upstreamTest to listOf(ClasspathScope.UNANSWERED)), judged(loadability).kept)
+        }
+    }
 
-        assertEquals(mapOf(upstreamTest to listOf(ClasspathScope.UNANSWERED)), judgement.kept)
+    @Test
+    fun `one call drops one path and says why it kept another`() {
+        val other = "webserver/src/test/java/io/kestra/webserver/BTest.java"
+        val judgement = judged(
+            loadability(compiled = { path -> if (path == other) listOf("io.kestra.webserver.BTest") else listOf("io.kestra.core.ATest") }, namedInClasses = setOf(other)),
+            listOf(upstreamTest, other),
+        )
+
+        assertEquals(ClasspathScope.Judgement(listOf(upstreamTest), mapOf(other to listOf(ClasspathScope.NAMED_IN_CLASS))), judgement)
     }
 
     @Test
