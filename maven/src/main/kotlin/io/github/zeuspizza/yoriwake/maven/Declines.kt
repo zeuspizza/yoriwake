@@ -20,6 +20,9 @@ internal object Declines {
     /** Surefire's providers that never run the JUnit Platform's discovery and are not captured. */
     private val LEGACY_PROVIDERS = setOf("surefire-junit3", "surefire-testng")
 
+    /** The packagings of the abandoned android-maven-plugin, which has no maintained successor on Maven. */
+    private val ANDROID_PACKAGINGS = setOf("apk", "aar", "apklib")
+
     /**
      * Surefire's JUnit 4 providers, captured when they run plain JUnit 4. Named beside the JUnit
      * Platform on the test classpath, they are declined once that classpath is known
@@ -28,6 +31,12 @@ internal object Declines {
     val JUNIT4_PROVIDERS = setOf("surefire-junit4", "surefire-junit47")
 
     fun of(project: MavenProject, plugin: Plugin, execution: PluginExecution, session: MavenSession): ScopeOutcome.NotApplied? {
+        if (project.packaging in ANDROID_PACKAGINGS) {
+            return ScopeOutcome.NotApplied(
+                "packaging ${project.packaging} is the android-maven-plugin's; Android is supported on Gradle only",
+                ScopeOutcome.NotApplied.Kind.MAVEN_ANDROID_PACKAGING,
+            )
+        }
         val version = plugin.version
         if (version != null && ComparableVersion(version) < SUREFIRE_FLOOR) {
             return ScopeOutcome.NotApplied(

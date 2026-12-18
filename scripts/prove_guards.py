@@ -6195,6 +6195,12 @@ MUTATIONS = [
      "        if (forkCount != null && forks(forkCount) == 0) {",
      "        if (false) {",
      maven_suite, "forkCount 0 runs Surefire inside Maven's own JVM and is declined"),
+    # Android is supported on Gradle only: a module the android-maven-plugin packages is declined by
+    # name rather than wired.
+    ("a module with Android packaging is not declined", MAVEN_DECLINES,
+     "        if (project.packaging in ANDROID_PACKAGINGS) {",
+     "        if (false) {",
+     maven_suite, "a module with Android packaging is declined"),
     # Surefire fails its mojo when a test fails, and the decode must run then too, as Gradle's
     # finalizer does: otherwise a failing capture never reaches the map.
     ("the Maven decode does not run after a failed test", MAVEN_LISTENER,

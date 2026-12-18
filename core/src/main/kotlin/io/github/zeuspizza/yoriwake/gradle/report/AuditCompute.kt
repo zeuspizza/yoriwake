@@ -390,6 +390,10 @@ internal fun Audit.blockers(
                             "JUnit 4 or TestNG tests. Selection happens in the Platform's " +
                             "discovery, which a legacy provider never reaches. A JUnit 4 provider " +
                             "is declined only beside the JUnit Platform; on plain JUnit 4 it is captured."
+                    ScopeOutcome.NotApplied.Kind.MAVEN_ANDROID_PACKAGING ->
+                        "build the Android module with Gradle and the Android Gradle Plugin, where " +
+                            "yoriwake supports Android. The android-maven-plugin is abandoned, so " +
+                            "its modules are declined and run every test."
                     ScopeOutcome.NotApplied.Kind.MAVEN_BUILD_CACHE ->
                         "pass -Dmaven.build.cache.enabled=false on the runs you want captured or " +
                             "selected. The Apache build cache can restore an execution without " +
