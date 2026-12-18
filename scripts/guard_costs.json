@@ -11,8 +11,8 @@
   "functional/SpringScanFunctionalTest",
   "functional/TrialFunctionalTest",
   "maven/DoctorFunctionalTest",
-  "maven/ReplayFunctionalTest",
-  "maven/TrialFunctionalTest"
+  "maven/MavenTrialFunctionalTest",
+  "maven/ReplayFunctionalTest"
  ],
  "suites": {
   "fast/ci": {"baseline": 15, "guard": 8},
@@ -140,6 +140,7 @@
   "maven/LicenceGoalFunctionalTest": {"baseline": 16, "guard": 16},
   "maven/LineOnlyChangeFunctionalTest": {"baseline": 18, "guard": 28},
   "maven/MapProvenanceFunctionalTest": {"baseline": 57, "guard": 55},
+  "maven/MavenTrialFunctionalTest": {"baseline": 60, "guard": 60},
   "maven/OptimisticModeFunctionalTest": {"baseline": 32, "guard": 30},
   "maven/PathsNoTestReadsFunctionalTest": {"baseline": 28, "guard": 30},
   "maven/ReleasedDependenciesFunctionalTest": {"baseline": 65, "guard": 58},
@@ -147,7 +148,6 @@
   "maven/ScopeFunctionalTest": {"baseline": 8, "guard": 6},
   "maven/SelectionFunctionalTest": {"baseline": 55, "guard": 53},
   "maven/SequentialRecordingFunctionalTest": {"baseline": 20, "guard": 19},
-  "maven/SiblingSelectionFunctionalTest": {"baseline": 23, "guard": 27},
-  "maven/TrialFunctionalTest": {"baseline": 60, "guard": 60}
+  "maven/SiblingSelectionFunctionalTest": {"baseline": 23, "guard": 27}
  }
 }

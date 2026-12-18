@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
  * neither yoriwake nor JaCoCo: HEAD built in a worktree with both added, each execution judged by
  * the evidence that build left, and the checkout as it was.
  */
-class TrialFunctionalTest {
+class MavenTrialFunctionalTest {
 
     private val maven = FunctionalMaven.MATRIX[1]
     private val trial = "io.github.zeuspizza:yoriwake-maven-plugin:${FunctionalMaven.pluginVersion}:trial"
