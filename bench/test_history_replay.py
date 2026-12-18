@@ -432,6 +432,70 @@ def case_the_plan_sizes_shards_and_the_merge_names_a_missing_one():
     return failures
 
 
+def case_a_set_run_walks_each_entry_alone_and_reports_per_kind():
+    failures = 0
+    directory = tempfile.mkdtemp(prefix="history-set-")
+    TMP.append(directory)
+    listed = os.path.join(directory, "history-set.toml")
+    with open(listed, "w") as handle:
+        for project, commit, kind, retired in (("moshi", "1" * 40, "leaf-body", None),
+                                               ("moshi", "2" * 40, "test-only", None),
+                                               ("moshi", "3" * 40, "resource", "0.12: gone"),
+                                               ("moshi", "5" * 40, "docs-only", None),
+                                               ("shenyu", "4" * 40, "leaf-body", None)):
+            handle.write(f'[[entry]]\nproject = "{project}"\ncommit = "{commit}"\n'
+                         f'kind = "{kind}"\nwhy = "drawn"\nadded = "0.11"\n'
+                         + (f'retired = "{retired}"\n' if retired else ""))
+    entries = hr.plan(["moshi"], "set", {"moshi"}, set_path=listed, version="v" * 40)
+    if [(e["shard"], e["kind"], e["args"][:4], "--isolated" in e["args"]) for e in entries] != [
+            ("set-111111111111", "leaf-body", ["--from", "1" * 40 + "^1", "--to", "1" * 40], True),
+            ("set-222222222222", "test-only", ["--from", "2" * 40 + "^1", "--to", "2" * 40], True),
+            ("set-555555555555", "docs-only", ["--from", "5" * 40 + "^1", "--to", "5" * 40], True)]:
+        failures += fail(f"the set's plan: {entries}")
+    # Two entries of one project, not consecutive, merged without a continuity break.
+    out = os.path.join(directory, "out")
+    os.makedirs(out)
+    for entry, (status, failed) in zip(entries, ((hr.OK, ()), (hr.OK, ("T::a",)),
+                                                 (hr.BUILD_FAILED, ()))):
+        rows = pairs(entry["commit"])
+        _, walked = walk(Stubs(full={rows[0]["sha"]: (status, failed)},
+                               selected={rows[0]["sha"]: ["T::b"]}), rows)
+        with open(os.path.join(out, hr.shard_file("moshi", entry["shard"], 1)), "w") as handle:
+            json.dump({"schema": hr.SCHEMA, "project": "moshi", "plugin_commit": "abc",
+                       "first": rows[0]["sha"], "last": rows[-1]["sha"], "rows": walked}, handle)
+    merged = hr.merge(out, entries)
+    if merged["missing"] or merged.get("set") != {
+            "versions": ["v" * 40], "planned": {"leaf-body": 1, "test-only": 1, "docs-only": 1}}:
+        failures += fail(f"the set's merge: {merged['missing']}, {merged.get('set')}")
+    if [r["kind"] for r in merged["projects"]["moshi"]["rows"]] != \
+            ["leaf-body", "test-only", "docs-only"]:
+        failures += fail(f"rows lost their kind: {merged['projects']['moshi']['rows']}")
+    if merged["projects"]["moshi"]["blastradius"] is not None:
+        failures += fail("a set run printed a published window beside the set")
+    wrong = hr.merge(out, [dict(e, commit="9" * 40) if e["kind"] == "leaf-body" else e
+                           for e in entries])
+    if not any("not 999999999999 alone" in m for m in wrong["missing"]):
+        failures += fail(f"a shard that walked another commit was not named: {wrong['missing']}")
+    page = hr.page(merged)
+    for line in ("Over `bench/history-set.toml`, blob vvvvvvvvvvvv",
+                 "| leaf-body | 1 | 1 | 1 / 4 | 75.0% | not measurable (none at risk) |",
+                 "| test-only | 1 | 1 | 1 / 4 | 75.0% | 1 of 1 |",
+                 "| kotlin-move | none measured (no entry in this run) | - | - | - | - |",
+                 "| docs-only | none measured (1 does-not-build) | - | - | - | - |",
+                 "| total | 2 of 3 (1 does-not-build) | 2 | 2 / 8 | 75.0% | 1 of 1 |"):
+        if line not in page:
+            failures += fail(f"the page lacks {line!r}:\n{page}")
+    if page.index("per kind of change") > page.index("consecutive real commits"):
+        failures += fail("the table per kind does not come first")
+    try:
+        hr.plan(["moshi"], "set", set_path=os.path.join(directory, "absent.toml"))
+        failures += fail("a set run without a list was planned")
+    except SystemExit as error:
+        if "no history set yet" not in str(error):
+            failures += fail(f"a set run without a list: {error}")
+    return failures
+
+
 def case_a_poms_own_arg_line_is_staged_to_carry_the_agents():
     failures = 0
     root = tempfile.mkdtemp(prefix="history-argline-")
