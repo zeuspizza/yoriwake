@@ -164,7 +164,7 @@ class UnloadableChangeFunctionalTest : FunctionalTestSupport() {
 
         assertEquals(setOf("dev.b.UserTest"), ranInB(dir), output)
         assertFalse("no compiled class was found" in output, output)
-        assertContains(output, Regex("""still count as changes \(.*\): a/src/test/java/dev/a/ThingTest\.java: [^;]*read-as-source"""))
+        assertContains(output, Regex("""still count as changes \(.*\): a/src/test/java/dev/a/ThingTest\.java: [^;]*named-in-class"""))
     }
 
     @Test
