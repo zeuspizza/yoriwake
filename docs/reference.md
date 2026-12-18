@@ -1623,17 +1623,24 @@ In a shared JVM the first context's scan still reads every class before the firs
 Spring application narrows with isolated capture: each test class then builds and scans its own
 context. Recorded this way, slice tests (`@WebMvcTest`, `@DataJpaTest`) select by the beans they use.
 
-- **The reviewed reader** is spring-core's `SimpleMetadataReader`, releases 6.0.0 to 7.1.0, reading
-  through its own file, URL and class path resources from the same jar: the component scan, Spring
-  Data's repository scan and Boot's entity scan use it. Each was checked to parse with code, debug
-  information and frames skipped and to keep only runtime-visible annotations and member signatures.
+- **The reviewed readers** are spring-core's `SimpleMetadataReader`, releases 6.0.0 to 7.0.11 and
+  7.1.0, and, on Java 24 and later, its `ClassFileMetadataReader`, releases 7.0.0 to 7.1.1, each
+  reading through spring-core's own file, URL and class path resources from the same jar: the
+  component scan, Spring Data's repository scan and Boot's entity scan use them.
+  `SimpleMetadataReader` was checked to parse with code, debug information and frames skipped and
+  to keep only runtime-visible annotations and member signatures. `ClassFileMetadataReader` parses
+  with the JDK's ClassFile API and was checked to read only the class header, its nest host and
+  inner-class entries, and each method's flags, name, type and annotations, never a method's code.
   Any other reader, or code of the project's between the reader and the file (a resource, a
-  `TypeFilter`, a protocol resolver), is a read like any other. So is Spring's class-file reader for
-  Java 24 and later (`ClassFileMetadataReader`), not reviewed yet.
+  `TypeFilter`, a URL handler), or a reader that opens the file without one of those resources, is
+  a read like any other.
+- **Beans in another module of the build** narrow the same way: on Gradle the scan reads them as
+  entries of that module's jar, each a read of the one class it holds, not of the whole jar.
 - **AOT mode** (`spring.aot.enabled`, as a system property of the test JVM or in a
   `spring.properties` on its class path) loads the generated classes, so in a test JVM that sets it
   their changed bytes force as before.
-- **A map recorded before this** dates a class by its scan read until it is recorded again.
+- **A map recorded before this** dates a class by its scan read until it is recorded again; so does
+  one recorded on Java 24 or later with spring-core 7 before 0.11.
 
 #### Isolating only the widest classes, within a budget
 
