@@ -144,7 +144,8 @@ internal object Doctor {
         val github: Boolean,
         val runsBuild: Boolean,
         val cachesMap: Boolean,
-        val pullRequests: Boolean = false,
+        /** Null where the doctor does not read the CI system's triggers (only GitHub's and GitLab's). */
+        val pullRequests: Boolean? = false,
         val viaAction: Boolean = false,
         val trustsMaps: Boolean = false,
     )
@@ -228,7 +229,11 @@ internal object Doctor {
                 github = github,
                 runsBuild = host.runsBuild.containsMatchIn(text),
                 cachesMap = text.contains(host.cacheDir) || host.action && text.contains("yoriwake-action"),
-                pullRequests = if (github) PULL_REQUEST.containsMatchIn(text) else text.contains("merge_request"),
+                pullRequests = when {
+                    github -> PULL_REQUEST.containsMatchIn(text)
+                    file.name == ".gitlab-ci.yml" -> text.contains("merge_request")
+                    else -> null
+                },
                 viaAction = host.action && text.contains("yoriwake-action"),
                 trustsMaps = text.contains("trustedMaps"),
             )
@@ -406,11 +411,15 @@ internal object Doctor {
         return true
     }
 
-    /** The settings [task] reads, which a host that reads its settings per module reads before asking. */
+    /**
+     * The settings [task] reads, which a host that reads its settings per module reads before asking:
+     * the ones its blocks name, and every setting that closes a task-level gap, read to tell whether
+     * it is already set.
+     */
     val SETTINGS: List<SettingsCatalog.Entry<*>> = listOf(
         SettingsCatalog.recordSequentially, SettingsCatalog.narrowPlainRunners, SettingsCatalog.narrowDependencies,
-        SettingsCatalog.narrowLineOnlyChanges, SettingsCatalog.pathIgnoreDefaults, SettingsCatalog.pathIgnoreNodeStrict,
-    )
+        SettingsCatalog.narrowLineOnlyChanges,
+    ) + SettingsCatalog.ENTRIES.filter { it.closes?.level == SettingsCatalog.Level.TASK }
 
     /** What the task's configuration settled, read once configuration is finished. */
     data class TaskFacts(

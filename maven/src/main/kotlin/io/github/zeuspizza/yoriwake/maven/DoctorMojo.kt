@@ -136,7 +136,7 @@ class DoctorMojo : AbstractMojo() {
                         ?: if (uncompiled) "the test resources are not compiled yet: run mvn test-compile yoriwake:doctor" else null,
                     pathIgnore = pathIgnore?.getOrNull(),
                     pathIgnoreUnread = pathIgnore?.exceptionOrNull()?.let { it.message ?: it.toString() }
-                        ?: if (memo.trackedDirs == null) "git could not list the tracked files" else null,
+                        ?: if (memo.trackedDirs == null && gitFacts is Doctor.Git.Checkout) "git could not list the tracked files" else null,
                     handed = runCatching { view.handedPaths() }.getOrNull(),
                     namedInClasses = DoctorGaps.namedInClasses(view.classpathFiles(), view.buildDirs.values, view.testOutputFiles()),
                     trackedDirs = memo.trackedDirs,
@@ -155,9 +155,12 @@ class DoctorMojo : AbstractMojo() {
                     (configuration.getChild("dependenciesToScan")?.childCount ?: 0)
                 writeAtomically(File(mapDir, TrialReport.CLASSES_FILE), "$classes\n")
             }
-            runCatching { memo.rootFile.add(report.task, report.closes) }
-                .exceptionOrNull()?.let { log.info("[yoriwake] could not write the root doctor.json: $it") }
+            val nameWizard = runCatching { memo.rootFile.add(report.task, report.closes) }.getOrElse {
+                log.info("[yoriwake] could not write the root doctor.json: $it")
+                false
+            }
             Doctor.lines(report).forEach { log.info("[yoriwake] $it") }
+            if (nameWizard) wizardCommand(home)?.let { log.info("[yoriwake] ${DoctorReplay.CLOSES_WIZARD}$it") }
         }
     }
 
@@ -200,16 +203,21 @@ class DoctorMojo : AbstractMojo() {
             host = Doctor.Host.MAVEN,
         )
         val file = File(home, Doctor.DOCTOR_FILE)
-        runCatching { rootFile.write(section) }.exceptionOrNull()?.let { log.info("[yoriwake] could not write $file: $it") }
-        val closes = rootFile.closes.isNotEmpty()
-        val wizard = if (section.questions.isEmpty() && !closes) null else runCatching {
-            McpJar.extractTo(home)?.let {
-                McpJar.command(it, listOf("doctor", "--interactive", file.absolutePath))
-                    .joinToString(" ") { arg -> if (arg.any(Char::isWhitespace)) "\"$arg\"" else arg }
-            }
-        }.getOrNull()
-        DoctorReplay.lines(section, wizard, closes).forEach { log.info("[yoriwake] $it") }
+        val named = runCatching { rootFile.write(section) }.getOrElse {
+            log.info("[yoriwake] could not write $file: $it")
+            section.questions.isNotEmpty()
+        }
+        val wizard = if (named) wizardCommand(home) else null
+        DoctorReplay.lines(section, wizard, rootFile.closes.isNotEmpty()).forEach { log.info("[yoriwake] $it") }
     }
+
+    /** The command that runs the wizard over [home]'s `doctor.json`, or null when its jar could not be extracted. */
+    private fun wizardCommand(home: File): String? = runCatching {
+        McpJar.extractTo(home)?.let {
+            McpJar.command(it, listOf("doctor", "--interactive", File(home, Doctor.DOCTOR_FILE).absolutePath))
+                .joinToString(" ") { arg -> if (arg.any(Char::isWhitespace)) "\"$arg\"" else arg }
+        }
+    }.getOrNull()
 
     /** Why yoriwake does nothing in this build, when the extension is missing or switched off. */
     private fun notAttached(): Doctor.Finding? = when {

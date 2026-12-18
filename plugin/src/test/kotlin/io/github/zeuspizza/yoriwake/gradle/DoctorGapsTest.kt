@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -211,5 +212,40 @@ class DoctorGapsTest {
         }
         val tokens = SettingsCatalog.ENTRIES.mapNotNull { it.closes?.token }
         assertEquals(tokens.toSet().size, tokens.size)
+    }
+
+    @Test
+    fun `the wizard is named once, with the section or with the first closes after it`() {
+        val section = DoctorReplay.Section(DoctorReplay.State.NO_TABLE, emptyList())
+        val node = closes(facts(nodeProject(), named = setOf("node")))
+        val early = DoctorReplay.RootFile(File(root, "early.json"))
+        assertFalse(early.add(":a:test", node), "no section written yet")
+        assertTrue(early.write(section))
+        assertFalse(early.add(":b:test", node))
+        val late = DoctorReplay.RootFile(File(root, "late.json"))
+        assertFalse(late.write(section), "nothing to ask and no closes yet")
+        assertFalse(late.add(":a:test", emptyList()))
+        assertTrue(late.add(":a:test", node))
+        assertFalse(late.add(":b:test", node))
+    }
+
+    @Test
+    fun `a declined task offers nothing`() {
+        val declined = facts(nodeProject(), named = setOf("node")).copy(runDecline = "some-decline" to "some-decline: declined")
+        assertTrue(closes(declined).isEmpty())
+    }
+
+    @Test
+    fun `a CI file whose triggers the doctor does not read is not checked rather than no gap`() {
+        file("Jenkinsfile", "stage('t') { sh './gradlew test' }\n// cache .gradle/yoriwake\n")
+        val build = Doctor.build(Doctor.Host.GRADLE, "9.1.0", "8.14", Doctor.Git.NotACheckout, Doctor.ciFiles(root, Doctor.Host.GRADLE), File(root, "none"))
+        assertTrue(build.closes.isEmpty())
+        assertTrue(build.findings.any { it.token == Doctor.Token.NOT_CHECKED.token && "Jenkinsfile" in it.sentence }, build.findings.toString())
+    }
+
+    @Test
+    fun `the doctor reads every setting that closes a task-level gap`() {
+        SettingsCatalog.ENTRIES.filter { it.closes?.level == SettingsCatalog.Level.TASK }
+            .forEach { assertTrue(it in Doctor.SETTINGS, it.name) }
     }
 }

@@ -142,7 +142,12 @@ internal abstract class DoctorTask : DefaultTask() {
                 forcingFailure = forcing?.exceptionOrNull()?.let { it.message ?: it.toString() }
                     ?: if (!declined && change.base != null && change.changed == null) "git could not list the changed paths" else null,
                 pathIgnore = pathIgnore,
-                pathIgnoreUnread = pathIgnoreUnread ?: if (!declined && service.trackedDirs == null) "git could not list the tracked files" else null,
+                pathIgnoreUnread = pathIgnoreUnread ?: when {
+                    declined -> null
+                    service.checkout && service.trackedDirs == null -> "git could not list the tracked files"
+                    !taskInputs.isPresent -> "the test task's inputs could not be read"
+                    else -> null
+                },
                 handed = handed.orNull?.toSet(),
                 namedInClasses = DoctorGaps.namedInClasses(classpath.getOrDefault(emptyList()), buildDirs, testClassesDirs.files),
                 taskInputs = taskInputs.getOrElse(emptyList()),
@@ -152,9 +157,8 @@ internal abstract class DoctorTask : DefaultTask() {
         )
         // Written before anything is logged, as the audit does.
         Doctor.write(mapDir, service.build, report)
-        runCatching { service.rootFile.add(report.task, report.closes) }
-            .exceptionOrNull()?.let { logger.lifecycle("[yoriwake] could not write the map root's doctor.json: $it") }
         Doctor.lines(report).forEach { logger.lifecycle("[yoriwake] $it") }
+        service.addCloses(logger, report.task, report.closes)
     }
 
     internal companion object {
@@ -222,7 +226,7 @@ internal abstract class DoctorTask : DefaultTask() {
                     task.handed.set(project.provider { runCatching { handedPaths(test).toList() }.getOrNull() })
                     val root = project.rootDir
                     task.taskInputs.set(project.provider {
-                        extraTaskInputs(root, test.inputs.files.files, test.classpath.files + test.testClassesDirs.files)
+                        runCatching { extraTaskInputs(root, test.inputs.files.files, test.classpath.files + test.testClassesDirs.files) }.getOrNull()
                     })
                     task.testClassesDirs.from(test.testClassesDirs)
                     task.buildDirs = projectFacts.buildDirs.values.toList()

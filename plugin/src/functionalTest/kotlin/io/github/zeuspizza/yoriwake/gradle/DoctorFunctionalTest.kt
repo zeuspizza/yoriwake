@@ -216,8 +216,9 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
         git(dir, "add", ".")
         git(dir, "-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-m", "base")
 
-        runner(dir, "yoriwakeDoctor").build()
+        val output = runner(dir, "yoriwakeDoctor").build().output
 
+        assertEquals(1, Regex("doctor --interactive").findAll(output).count(), output)
         val root = File(dir, ".gradle/yoriwake/doctor.json").readText()
         assertContains(root, "\"gap\": \"node-script-reads\"")
         assertContains(root, "shown by :a:test, :b:test")

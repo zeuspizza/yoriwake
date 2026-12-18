@@ -102,7 +102,8 @@ public final class Wizard implements Entry {
             return 0;
         }
         if (console == null) {
-            out.println("No terminal is attached, so nothing is asked. The questions, with what each answer adds:");
+            out.println(questions.isEmpty() ? "No terminal is attached, so nothing is asked."
+                    : "No terminal is attached, so nothing is asked. The questions, with what each answer adds:");
             for (Object q : questions) {
                 Map<?, ?> question = (Map<?, ?>) q;
                 out.println("  " + question.get("question"));

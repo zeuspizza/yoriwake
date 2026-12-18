@@ -139,7 +139,7 @@ internal object DoctorGaps {
         fun leftOut(d: PathIgnore.Declaration) = applied(facts, paths, d).ignored
             .filter { it.default && it.entry == PathIgnore.NODE_PROJECT }
             .mapNotNullTo(sortedSetOf()) { PathIgnore.nodeProjectRoot(it.path, d) }
-        val roots = leftOut(declaration) - leftOut(strict(declaration))
+        val roots = leftOut(declaration) - leftOut(declaration.withNodeStrict(true))
         if (roots.isEmpty()) null else Evidence(
             "${roots.joinToString(", ") { "$it/" }} ${if (roots.size == 1) "is a Node project" else "are Node projects"} " +
                 "the defaults leave out, and a compiled class of this task names `node`",
@@ -158,19 +158,21 @@ internal object DoctorGaps {
         )
     }
 
-    private fun strict(d: PathIgnore.Declaration) = PathIgnore.Declaration(
-        d.entries, d.rootDir, d.sourceDirs, d.buildLogicDirs, d.outsideRoot, d.defaults, d.maven, d.moduleDirs,
-        d.sourceFiles, d.includedBuildDirs, d.sourceSetNames, nodeStrict = true,
-    )
-
     /**
      * A CI file that runs the build on pull requests and restores the map by a cache step of its
      * own, with no trusted-maps list: the action passes one on pull requests itself.
      */
     private fun unvettedMaps(facts: BuildGapFacts): Outcome? {
         val ci = facts.ci ?: return null
-        val files = ci.filter { it.runsBuild && it.cachesMap && !it.viaAction && it.pullRequests && !it.trustsMaps }
-        if (files.isEmpty()) return null
+        val restoring = ci.filter { it.runsBuild && it.cachesMap && !it.viaAction && !it.trustsMaps }
+        val files = restoring.filter { it.pullRequests == true }
+        if (files.isEmpty()) {
+            val unknown = restoring.filter { it.pullRequests == null }
+            return if (unknown.isEmpty()) null else Unread(
+                "Whether ${unknown.joinToString(", ") { it.path }} restores the map on pull requests without a trusted list",
+                "the doctor reads pull-request triggers on GitHub and GitLab only",
+            )
+        }
         return Evidence(
             "${files.joinToString(", ") { it.path }} ${if (files.size == 1) "restores" else "restore"} the map on pull " +
                 "requests with no trusted list",

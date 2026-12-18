@@ -180,8 +180,9 @@ class DoctorFunctionalTest {
     fun `the root doctor json lists every module's gap once, with the executions that showed it`(@TempDir dir: File) {
         val project = committed(dir, "", nodeIdTest, "samples/other/pom.xml" to "<project/>\n", "web-ui/package.json" to "{}\n")
 
-        FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor").succeeded()
+        val output = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor").succeeded().output
 
+        assertEquals(1, Regex("doctor --interactive").findAll(output).count(), output)
         val root = File(project, ".yoriwake/doctor.json").readText()
         assertContains(root, "\"gap\": \"node-script-reads\"")
         assertContains(root, "\"gap\": \"nested-build-run\"")

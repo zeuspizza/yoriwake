@@ -243,6 +243,7 @@ class WizardTest {
 
         assertTrue(output.contains("pathIgnoreNodeStrict closes a gap") && output.contains("trustedMaps closes a gap"), output);
         assertTrue(output.contains("line: " + NODE), output);
+        assertFalse(output.contains("The questions"), output);
     }
 
     @Test

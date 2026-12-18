@@ -33,6 +33,9 @@ internal object DoctorReplay {
         else "--$name" + (value?.let { " $it" } ?: "")
 
     const val HEADING = "From a replay of this build's history"
+
+    /** What precedes the wizard's command where only settings that close a gap are offered. */
+    const val CLOSES_WIZARD = "To add the settings that close a gap one at a time: "
     const val QUESTIONS_HEADING = "Questions the replay cannot decide"
 
     /** One trade-off the table leaves to the user, with the lines each answer adds to [Section.recommended]'s. */
@@ -376,7 +379,7 @@ internal object DoctorReplay {
             }
             wizard?.let { add("  To answer them one at a time: $it") }
         } else if (closes) {
-            wizard?.let { add("  To add the settings that close a gap one at a time: $it") }
+            wizard?.let { add("  $CLOSES_WIZARD$it") }
         }
     }
 
@@ -388,6 +391,7 @@ internal object DoctorReplay {
      */
     class RootFile(private val file: File) {
         private var section: Section? = null
+        private var wizardNamed = false
         private val merged = LinkedHashMap<Triple<String?, String?, String?>, Pair<Finding, MutableSet<String>>>()
         private val tasks = HashMap<Triple<String?, String?, String?>, MutableSet<String>>()
 
@@ -399,23 +403,38 @@ internal object DoctorReplay {
                 first.copy(details = details.toList() + listOfNotNull(by.takeIf { it.isNotEmpty() }?.joinToString(", ", "shown by ")))
             }
 
-        /** Writes [section] with the closes collected so far. */
+        /**
+         * Writes [section] with the closes collected so far, and answers whether the wizard is to be
+         * named with it: when the section has questions or a close was collected. Then it is named
+         * once, here.
+         */
         @Synchronized
-        fun write(section: Section) {
+        fun write(section: Section): Boolean {
             this.section = section
             write(file, section, closes)
+            val named = !wizardNamed && (section.questions.isNotEmpty() || merged.isNotEmpty())
+            if (named) wizardNamed = true
+            return named
         }
 
-        /** Adds [found], [task]'s closes or, with no task, the build's; rewrites the file once the section is known. */
+        /**
+         * Adds [found], [task]'s closes or, with no task, the build's; rewrites the file once the
+         * section is known. True when these are the first closes to arrive after the section was
+         * written without naming the wizard, so the caller names it now.
+         */
         @Synchronized
-        fun add(task: String?, found: List<Finding>) {
-            if (found.isEmpty()) return
+        fun add(task: String?, found: List<Finding>): Boolean {
+            if (found.isEmpty()) return false
             found.forEach { f ->
                 val key = Triple(f.setting, f.gap, f.line)
                 merged.getOrPut(key) { f to LinkedHashSet() }.second.addAll(f.details)
                 task?.let { tasks.getOrPut(key) { sortedSetOf() } += it }
             }
-            section?.let { write(file, it, closes) }
+            val written = section ?: return false
+            write(file, written, closes)
+            if (wizardNamed) return false
+            wizardNamed = true
+            return true
         }
     }
 
