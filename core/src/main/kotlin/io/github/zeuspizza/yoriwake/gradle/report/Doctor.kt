@@ -7,6 +7,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
+import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import java.io.File
 import java.util.zip.GZIPOutputStream
@@ -25,7 +26,7 @@ internal object Doctor {
     const val DOCTOR_FILE = "doctor.json"
 
     /** Bumped when the payload's shape changes. */
-    const val PAYLOAD_VERSION = 1
+    const val PAYLOAD_VERSION = 2
 
     /** The oldest test JVM the agent runs in. */
     const val AGENT_JAVA_FLOOR = 11
@@ -69,6 +70,7 @@ internal object Doctor {
         CACHE_STEP("cache-step"),
         ALWAYS_RUN("always-run"),
         OPT_IN("opt-in"),
+        CLOSES_GAP("closes-gap"),
         REPLAY_NONE("replay-none"),
         REPLAY_STALE("replay-stale"),
         REPLAY_CANNOT_TELL("replay-cannot-tell"),
@@ -82,6 +84,8 @@ internal object Doctor {
     /**
      * One answer: [sentence] says what was found, [remedy] what to do about it, [details] any
      * listing that belongs under it, and [line] the line to add, for a recommendation or an opt-in.
+     * [setting] and [gap] name the catalog setting a finding offers and the gap it closes, where it
+     * offers one.
      */
     data class Finding(
         val token: String,
@@ -91,18 +95,22 @@ internal object Doctor {
         val source: Source = Source.STATIC,
         val details: List<String> = emptyList(),
         val line: String? = null,
+        val setting: String? = null,
+        val gap: String? = null,
     )
 
-    /** A task's findings, and the two blocks a user adds lines from, kept apart. */
+    /** A task's findings, and the three blocks a user adds lines from, kept apart. */
     data class Report(
         val task: String,
         val findings: List<Finding>,
         val recommended: List<Finding>,
         val optIns: List<Finding>,
+        /** The settings that close a gap this task shows ([DoctorGaps]). */
+        val closes: List<Finding> = emptyList(),
     )
 
     /** What the build as a whole answers, printed once per build. */
-    data class Build(val findings: List<Finding>, val recommended: List<Finding>)
+    data class Build(val findings: List<Finding>, val recommended: List<Finding>, val closes: List<Finding> = emptyList())
 
     /** A fact the doctor could not read, with why: never an absent line (an unread fact is not "none"). */
     fun notChecked(what: String, cause: String, source: Source = Source.STATIC) =
@@ -126,8 +134,20 @@ internal object Doctor {
         data class Unreadable(val cause: String) : Git
     }
 
-    /** The CI configuration found at the root: each file's path and whether it runs the build and caches the map. */
-    data class CiFile(val path: String, val github: Boolean, val runsBuild: Boolean, val cachesMap: Boolean)
+    /**
+     * The CI configuration found at the root: each file's path, whether it runs the build and caches
+     * the map, whether it runs on pull or merge requests, whether it runs the build through
+     * zeuspizza/yoriwake-action, and whether it names a trusted-maps list.
+     */
+    data class CiFile(
+        val path: String,
+        val github: Boolean,
+        val runsBuild: Boolean,
+        val cachesMap: Boolean,
+        val pullRequests: Boolean = false,
+        val viaAction: Boolean = false,
+        val trustsMaps: Boolean = false,
+    )
 
     /** What differs between the two build tools in what the doctor says. */
     enum class Host(
@@ -208,9 +228,28 @@ internal object Doctor {
                 github = github,
                 runsBuild = host.runsBuild.containsMatchIn(text),
                 cachesMap = text.contains(host.cacheDir) || host.action && text.contains("yoriwake-action"),
+                pullRequests = if (github) PULL_REQUEST.containsMatchIn(text) else text.contains("merge_request"),
+                viaAction = host.action && text.contains("yoriwake-action"),
+                trustsMaps = text.contains("trustedMaps"),
             )
         }
     }.getOrNull()
+
+    private val PULL_REQUEST = Regex("""\bpull_request(_target)?\b""")
+
+    /**
+     * The line that sets [entry] to [shown] on [host]: on Gradle the extension's property where it
+     * has one, else the `-P` property; on Maven the plugin's `<configuration>` element where it has
+     * one, else the `-D` property.
+     */
+    fun settingLine(entry: SettingsCatalog.Entry<*>, shown: String, host: Host): String {
+        val element = entry.mavenElement ?: entry.extension
+        return when {
+            host == Host.MAVEN && element != null -> "<$element>$shown</$element>  (in the yoriwake plugin's <configuration>)"
+            host == Host.GRADLE && entry.extension != null -> "yoriwake { ${entry.extension} = $shown }"
+            else -> "${host.flag}${entry.property}=$shown"
+        }
+    }
 
     fun build(
         host: Host,
@@ -314,7 +353,8 @@ internal object Doctor {
             }
         }
         findings += cacheSize(mapRoot, cacheDir)
-        return Build(findings, recommended)
+        val gaps = DoctorGaps.build(DoctorGaps.BuildGapFacts(ci, host))
+        return Build(findings + gaps.notChecked, recommended, gaps.closes)
     }
 
     /** What a cache entry of this build's maps holds, records excluded, as measured here. */
@@ -369,7 +409,7 @@ internal object Doctor {
     /** The settings [task] reads, which a host that reads its settings per module reads before asking. */
     val SETTINGS: List<SettingsCatalog.Entry<*>> = listOf(
         SettingsCatalog.recordSequentially, SettingsCatalog.narrowPlainRunners, SettingsCatalog.narrowDependencies,
-        SettingsCatalog.narrowLineOnlyChanges,
+        SettingsCatalog.narrowLineOnlyChanges, SettingsCatalog.pathIgnoreDefaults, SettingsCatalog.pathIgnoreNodeStrict,
     )
 
     /** What the task's configuration settled, read once configuration is finished. */
@@ -396,6 +436,20 @@ internal object Doctor {
         val runDecline: Pair<String, String>? = null,
         /** Why in-JVM parallelism could not be read, when it could not. */
         val parallelismUnread: String? = null,
+        /**
+         * The `pathIgnore` declaration a selecting run of this task applies, built by the run's own
+         * code; null when the host read none, then [pathIgnoreUnread] says why if it tried.
+         */
+        val pathIgnore: PathIgnore.Declaration? = null,
+        val pathIgnoreUnread: String? = null,
+        /** The paths the test task hands its test JVM; null when they could not be read. */
+        val handed: Set<File>? = null,
+        /** Which of the given paths a compiled class of the task names, as the run asks it; null keeps them all. */
+        val namedInClasses: (Collection<String>) -> Set<String>? = { null },
+        /** The test task's input files under the root beyond its classpath and test classes (Gradle only). */
+        val taskInputs: List<String> = emptyList(),
+        /** One tracked path per directory of the checkout, root-relative; null when the host read none. */
+        val trackedDirs: List<String>? = null,
     ) {
         /** Whether a run declines this task, so that nothing is recorded or selected for it. */
         val declined: Boolean get() = scopeRefusal != null || runDecline != null
@@ -409,7 +463,9 @@ internal object Doctor {
         findings += forcing(facts)
         findings += recorded(facts, Audit.TaskFacts.read(mapDir))
         findings += map(facts, mapDir)
-        return Report(facts.taskPath, findings, recommended(facts, findings), optIns(facts, findings))
+        val gaps = DoctorGaps.task(facts)
+        findings += gaps.notChecked
+        return Report(facts.taskPath, findings, recommended(facts, findings), optIns(facts, findings), gaps.closes)
     }
 
     /** The task's declines, framework and parallelism, worded by the audit's own blockers. */

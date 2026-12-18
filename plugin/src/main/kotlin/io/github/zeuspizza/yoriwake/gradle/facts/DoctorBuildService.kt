@@ -5,6 +5,7 @@ import io.github.zeuspizza.yoriwake.gradle.Settings
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
+import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorReplay
 import io.github.zeuspizza.yoriwake.gradle.report.buildLines
 import io.github.zeuspizza.yoriwake.gradle.tasks.ReplayTask
@@ -64,6 +65,12 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
         ChangeSet(base, base?.let { runCatching { ChangeDetection.changedPaths(git, parameters.rootDir.get().asFile, it) }.getOrNull() })
     }
 
+    /** One tracked path per directory, listed once per build, for every task's gap detectors. */
+    val trackedDirs: List<String>? by lazy { DoctorGaps.trackedDirs(git) }
+
+    /** The map root's `doctor.json`, which every task's closes and the replay section go to. */
+    val rootFile: DoctorReplay.RootFile by lazy { DoctorReplay.RootFile(File(parameters.mapRoot.get().asFile, Doctor.DOCTOR_FILE)) }
+
     val build: Doctor.Build by lazy {
         val root = parameters.rootDir.get().asFile
         Doctor.build(
@@ -73,7 +80,7 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
             git = gitFacts,
             ci = Doctor.ciFiles(root, Doctor.Host.GRADLE),
             mapRoot = parameters.mapRoot.get().asFile,
-        )
+        ).also { rootFile.add(null, it.closes) }
     }
 
     /** Prints the build section the first time any task asks; later calls print nothing. */
@@ -126,15 +133,16 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
             defaultOutput = parameters.defaultReplayDir.getOrElse(false),
         )
         val file = File(parameters.mapRoot.get().asFile, Doctor.DOCTOR_FILE)
-        runCatching { DoctorReplay.write(file, section) }
+        runCatching { rootFile.write(section) }
             .exceptionOrNull()?.let { logger.lifecycle("[yoriwake] could not write $file: $it") }
-        val wizard = if (section.questions.isEmpty()) null else runCatching {
+        val closes = rootFile.closes.isNotEmpty()
+        val wizard = if (section.questions.isEmpty() && !closes) null else runCatching {
             McpJar.extractTo(parameters.cacheDir.get().asFile)?.let {
                 McpJar.command(it, listOf("doctor", "--interactive", file.absolutePath))
                     .joinToString(" ") { arg -> if (arg.any(Char::isWhitespace)) "\"$arg\"" else arg }
             }
         }.getOrNull()
-        DoctorReplay.lines(section, wizard).forEach { logger.lifecycle("[yoriwake] $it") }
+        DoctorReplay.lines(section, wizard, closes).forEach { logger.lifecycle("[yoriwake] $it") }
     }
 
     companion object {

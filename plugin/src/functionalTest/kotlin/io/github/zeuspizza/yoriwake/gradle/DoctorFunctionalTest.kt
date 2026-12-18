@@ -138,6 +138,92 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
         assertContains(output, "zeuspizza/yoriwake-action")
     }
 
+    private val nodeIdTest = "src/test/java/dev/sample/NodeTest.java" to """
+        package dev.sample;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertEquals;
+        class NodeTest {
+            static final String nodeId = "n-1";
+            @Test void named() { assertEquals("n-1", nodeId); }
+        }
+    """.trimIndent()
+
+    private val gaps = arrayOf(
+        "web-ui/package.json" to "{}\n", "web-ui/index.js" to "console.log(1)\n",
+        "samples/demo/settings.gradle.kts" to "rootProject.name = \"demo\"\n",
+        ".github/workflows/ci.yml" to "on: [push, pull_request]\njobs:\n  test:\n    steps:\n      - uses: actions/cache@v4\n" +
+            "        with:\n          path: .gradle/yoriwake\n      - run: ./gradlew test\n",
+    )
+
+    @Test
+    fun `the settings that close a gap the build shows are offered with their evidence, and only until set`(@TempDir dir: File) {
+        committed(dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest, nodeIdTest, *gaps)
+
+        val output = runner(dir, "yoriwakeDoctor", "--configuration-cache").build().output
+
+        assertFalse("Whether a default of pathIgnore" in output, output)
+        assertContains(output, "Settings that close a known gap (build)")
+        assertContains(output, "trustedMaps closes a gap")
+        assertContains(output, ".github/workflows/ci.yml restores the map on pull requests with no trusted list")
+        val block = output.indexOf("  Settings that close a known gap")
+        assertTrue(block > output.indexOf("Recommended settings") && block < output.indexOf("Opt-ins that run fewer tests"), output)
+        assertContains(output, "web-ui/ is a Node project the defaults leave out")
+        assertContains(output, "yoriwake { pathIgnoreNodeStrict = true }")
+        assertContains(output, "samples/demo/ is a build this one neither includes nor builds")
+        assertContains(output, "yoriwake { pathIgnoreDefaults = false }")
+        assertContains(output, "To add the settings that close a gap one at a time:")
+        assertContains(doctorJson(dir), "\"gap\": \"node-script-reads\"")
+        val root = File(dir, ".gradle/yoriwake/doctor.json").readText()
+        assertContains(root, "\"version\": 2")
+        assertContains(root, "\"gap\": \"nested-build-run\"")
+        assertContains(root, "\"gap\": \"restored-map-unvetted\"")
+        // A configuration-cache hit reports the same.
+        val again = runner(dir, "yoriwakeDoctor", "--configuration-cache").build().output
+        assertContains(again, "Reusing configuration cache")
+        assertContains(again, "yoriwake { pathIgnoreNodeStrict = true }")
+        assertContains(again, "yoriwake { pathIgnoreDefaults = false }")
+
+        File(dir, "build.gradle.kts").appendText("\nyoriwake { pathIgnoreNodeStrict = true }\n")
+        val set = runner(dir, "yoriwakeDoctor").build().output
+        assertFalse("pathIgnoreNodeStrict closes a gap" in set, set)
+        assertContains(set, "pathIgnoreDefaults closes a gap")
+    }
+
+    @Test
+    fun `a build that shows no gap gets no block`(@TempDir dir: File) {
+        committed(dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest, "web-ui/package.json" to "{}\n", "README.md" to "x\n")
+
+        val output = runner(dir, "yoriwakeDoctor").build().output
+
+        assertFalse("Settings that close a known gap" in output, output)
+        assertFalse("doctor --interactive" in output, output)
+    }
+
+    @Test
+    fun `the root doctor json lists every project's gap, whichever ran first`(@TempDir dir: File) {
+        build(
+            dir,
+            "settings.gradle.kts" to "include(\"a\", \"b\")",
+            "a/build.gradle.kts" to minimalBuild,
+            "b/build.gradle.kts" to minimalBuild,
+            "a/" + oneClass.first to oneClass.second, "a/" + nodeIdTest.first to nodeIdTest.second,
+            "b/" + oneClass.first to oneClass.second, "b/" + oneTest.first to oneTest.second,
+            "web-ui/package.json" to "{}\n", "web-ui/index.js" to "x\n",
+            "samples/demo/settings.gradle.kts" to "\n",
+        )
+        ignoreBuildOutputs(dir)
+        git(dir, "init")
+        git(dir, "add", ".")
+        git(dir, "-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-m", "base")
+
+        runner(dir, "yoriwakeDoctor").build()
+
+        val root = File(dir, ".gradle/yoriwake/doctor.json").readText()
+        assertContains(root, "\"gap\": \"node-script-reads\"")
+        assertContains(root, "shown by :a:test, :b:test")
+        assertEquals(2, Regex("\"token\": \"closes-gap\"").findAll(root).count(), root)
+    }
+
     private fun head(dir: File) =
         ProcessBuilder("git", "rev-parse", "HEAD").directory(dir).start().inputStream.bufferedReader().readText().trim()
 

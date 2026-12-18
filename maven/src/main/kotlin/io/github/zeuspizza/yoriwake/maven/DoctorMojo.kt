@@ -7,6 +7,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
+import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorReplay
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorScan
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
@@ -54,9 +55,10 @@ class DoctorMojo : AbstractMojo() {
         val gitFacts = Doctor.git(git, session.userProperties.getProperty(SettingNames.BASE)?.let { ChangeDetection.Base(it, "-D${SettingNames.BASE}") })
         // Worked out and printed once per invocation, however many modules the goal runs in.
         // Keyed by the request, which every module's session shares however the build is threaded.
-        val build = builds.computeIfAbsent(session.request) {
+        val memo = memos.computeIfAbsent(session.request) {
             val version = session.systemProperties.getProperty("maven.version") ?: "unknown"
-            Doctor.build(
+            val rootFile = DoctorReplay.RootFile(File(home, Doctor.DOCTOR_FILE))
+            val build = Doctor.build(
                 host = Doctor.Host.MAVEN,
                 version = version,
                 floor = YoriwakeLifecycle.MAVEN_FLOOR,
@@ -65,16 +67,22 @@ class DoctorMojo : AbstractMojo() {
                 mapRoot = home,
                 released = !YoriwakeLifecycle.PRE_RELEASE.matches(version) || YoriwakeLifecycle.allowsPreRelease(session),
                 notAttached = notAttached(),
-            ).also {
-                Doctor.buildLines(it).forEach { line -> log.info("[yoriwake] $line") }
-                replaySection(root, home, git)
-            }
+            )
+            Doctor.buildLines(build).forEach { line -> log.info("[yoriwake] $line") }
+            rootFile.add(null, build.closes)
+            replaySection(root, home, git, rootFile)
+            Memo(build, rootFile, DoctorGaps.trackedDirs(git))
         }
+        val build = memo.build
         val base = (gitFacts as? Doctor.Git.Checkout)?.base
         val changed = base?.let { runCatching { ChangeDetection.changedPaths(git, root, it) }.getOrNull() }
         val classpath = runCatching { project.testClasspathElements.map(::File) }
         val runDeclines = RunDeclines(session, Recording.ForkEnvironment(session, root))
-        val sourceDirs = Selection(session, root, LoggerFactory.getLogger(DoctorMojo::class.java)).sourceDirs()
+        val selection = Selection(session, root, LoggerFactory.getLogger(DoctorMojo::class.java))
+        val sourceDirs = selection.sourceDirs()
+        val pathIgnore = memo.trackedDirs?.let { tracked ->
+            runCatching { selection.declaration(Settings.pathIgnoreOf(project, session), emptySet(), tracked) }
+        }
         // The JaCoCo agent's argLine exists only once a lifecycle phase ran its prepare-agent goal,
         // and the test resources a parallelism setting may sit in only once they are compiled.
         val phased = session.goals.any { ':' !in it }
@@ -99,6 +107,9 @@ class DoctorMojo : AbstractMojo() {
             val runDecline = facts?.let { runDeclines.decline(project, it, module[SettingsCatalog.recordSequentially]) }
                 ?.takeIf { (token, _) -> token != RefusalKind.IN_JVM_PARALLELISM.token }
             val scan = classpath.mapCatching { DoctorScan.scan(it) }
+            val view = classpathView(
+                session, root, project, classpath.getOrDefault(emptyList()), configuration, each.plugin.artifactId == Recording.FAILSAFE,
+            )
             val forcing = if (declined != null || runDecline != null || base == null || changed == null) null else runCatching {
                 Doctor.forcing(root, mapDir, changed, sourceDirs, base)
             }
@@ -121,11 +132,19 @@ class DoctorMojo : AbstractMojo() {
                     runDecline = runDecline,
                     parallelismUnread = read?.exceptionOrNull()?.let { it.message ?: it.toString() }
                         ?: if (uncompiled) "the test resources are not compiled yet: run mvn test-compile yoriwake:doctor" else null,
+                    pathIgnore = pathIgnore?.getOrNull(),
+                    pathIgnoreUnread = pathIgnore?.exceptionOrNull()?.let { it.message ?: it.toString() }
+                        ?: if (memo.trackedDirs == null) "git could not list the tracked files" else null,
+                    handed = runCatching { view.handedPaths() }.getOrNull(),
+                    namedInClasses = DoctorGaps.namedInClasses(view.classpathFiles(), view.buildDirs.values, view.testOutputFiles()),
+                    trackedDirs = memo.trackedDirs,
                 ),
                 mapDir,
             )
             // Written before anything is logged, as the audit does.
             Doctor.write(mapDir, build, report)
+            runCatching { memo.rootFile.add(report.task, report.closes) }
+                .exceptionOrNull()?.let { log.info("[yoriwake] could not write the root doctor.json: $it") }
             Doctor.lines(report).forEach { log.info("[yoriwake] $it") }
         }
     }
@@ -135,7 +154,7 @@ class DoctorMojo : AbstractMojo() {
      * commits runs first with every setting decided (`mvn yoriwake:replay -Dyoriwake.replay.perSetting`);
      * then the recommendation is read from its table and written to the root `doctor.json`.
      */
-    private fun replaySection(root: File, home: File, git: ChangeDetection.Runner) {
+    private fun replaySection(root: File, home: File, git: ChangeDetection.Runner, rootFile: DoctorReplay.RootFile) {
         val asked = ReplayMojo.Asked.of(session)
         val replay = session.userProperties.getProperty(SettingNames.REPLAY) != null
         val dir = ReplayMojo.output(root, asked)
@@ -169,14 +188,15 @@ class DoctorMojo : AbstractMojo() {
             host = Doctor.Host.MAVEN,
         )
         val file = File(home, Doctor.DOCTOR_FILE)
-        runCatching { DoctorReplay.write(file, section) }.exceptionOrNull()?.let { log.info("[yoriwake] could not write $file: $it") }
-        val wizard = if (section.questions.isEmpty()) null else runCatching {
+        runCatching { rootFile.write(section) }.exceptionOrNull()?.let { log.info("[yoriwake] could not write $file: $it") }
+        val closes = rootFile.closes.isNotEmpty()
+        val wizard = if (section.questions.isEmpty() && !closes) null else runCatching {
             McpJar.extractTo(home)?.let {
                 McpJar.command(it, listOf("doctor", "--interactive", file.absolutePath))
                     .joinToString(" ") { arg -> if (arg.any(Char::isWhitespace)) "\"$arg\"" else arg }
             }
         }.getOrNull()
-        DoctorReplay.lines(section, wizard).forEach { log.info("[yoriwake] $it") }
+        DoctorReplay.lines(section, wizard, closes).forEach { log.info("[yoriwake] $it") }
     }
 
     /** Why yoriwake does nothing in this build, when the extension is missing or switched off. */
@@ -201,7 +221,10 @@ class DoctorMojo : AbstractMojo() {
         return if (otherJdk) null else Runtime.version().feature()
     }
 
+    /** What one invocation works out once: the build's answers, the root file and the tracked paths. */
+    private class Memo(val build: Doctor.Build, val rootFile: DoctorReplay.RootFile, val trackedDirs: List<String>?)
+
     private companion object {
-        val builds: MutableMap<MavenExecutionRequest, Doctor.Build> = Collections.synchronizedMap(WeakHashMap())
+        val memos: MutableMap<MavenExecutionRequest, Memo> = Collections.synchronizedMap(WeakHashMap())
     }
 }

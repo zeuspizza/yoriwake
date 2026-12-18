@@ -1793,7 +1793,8 @@ as an artifact, and a pull request lists the digests of the artifact whose run G
 such a run of this repository, at a commit the default branch contains. When none qualifies, the
 pull request passes no selection flag and records every test.
 Nothing supplies a list yet on GitLab, CircleCI, Jenkins or Azure Pipelines, or in a hand-written
-GitHub workflow: selection there runs without one.
+GitHub workflow: selection there runs without one. [`yoriwakeDoctor`](#checking-a-build-before-its-first-run)
+names each CI file that restores the map on pull requests without one.
 
 What the check cannot cover:
 
@@ -2054,10 +2055,17 @@ the next line what to do about it. The tokens are in the [contract](contract.md#
 [yoriwake]           -> Parallel FORKS (maxParallelForks) are unaffected and remain safe. Or an opt-in lifts this at a cost; see "Opt-ins that run fewer tests" below
 ```
 
-The settings it suggests come in two blocks, never mixed:
+The settings it suggests come in three blocks, never mixed:
 
 - **Recommended settings** change nothing about which tests run: caching the map in CI, tagging a
   test that must always run.
+- **Settings that close a known gap** run more tests than the default, each offered only where the
+  build shows the gap, with the evidence and what closing it costs, and never once it is set:
+  `pathIgnoreNodeStrict` for a [Node project the defaults leave out](#the-defaults) where a compiled
+  class names `node` and none names another Node tool; `pathIgnoreDefaults = false` for a build
+  kept beside this one that the defaults leave out, which no class names and the test task is not
+  handed; and, for the build, `trustedMaps` for a CI file that restores the map on pull requests
+  without the action and without a trusted list ([how to write one](#who-can-write-the-map-you-restore)).
 - **Opt-ins that run fewer tests** are the settings that can skip a test the safe rule would run
   (`recordSequentially`, `narrowPlainRunners`, `narrowDependencies`, `narrowLineOnlyChanges`), each
   offered only where it applies and stated with what it can skip. They are off by default, and the
@@ -2072,9 +2080,11 @@ What it cannot see:
   suite at its last recording, not a forecast for the next change.
 - A finding it could not check says so (`not-checked`), with the reason, rather than passing.
 
-`doctor.json` holds `version` (`1`), `task`, `build` and `buildRecommended` (the build-wide
-findings), `findings`, `recommended` and `optIns`. Each entry has `token`, `severity`, `source`
-(`static`, `recorded` or `map`), `sentence`, `remedy`, `details` and `line` (the setting to add).
+`doctor.json` holds `version` (`2`), `task`, `build`, `buildRecommended` and `buildCloses` (the
+build-wide findings), `findings`, `recommended`, `closes` and `optIns`. Each entry has `token`,
+`severity`, `source` (`static`, `recorded` or `map`), `sentence`, `remedy`, `details`, `line` (the
+setting to add), `setting` and `gap` (the setting a `closes-gap` entry offers and the gap it closes,
+otherwise null).
 
 ### Settings measured on your history
 
@@ -2110,7 +2120,8 @@ under "From a replay of this build's history":
 The answer is also written to `doctor.json` in the map root (`.gradle/yoriwake/doctor.json`): `version`,
 and `replay` with `state` (`recommended`, `no-set`, `cannot-tell`, `stale`, `no-table` or
 `not-checked`), `findings`, `recommended` (each with its `line`) and `questions` (`token`,
-`question`, and the lines `yes` and `no` add).
+`question`, and the lines `yes` and `no` add); and `closes`, every task's and the build's settings
+that close a gap, one per line, with the tasks that showed each.
 
 On Maven, `mvn test-compile yoriwake:doctor -Dyoriwake.replay` runs
 [the Maven replay](#replaying-on-maven) with every setting decided (`-Dyoriwake.replay.commits=N`,
@@ -2121,15 +2132,18 @@ On Maven, `mvn test-compile yoriwake:doctor -Dyoriwake.replay` runs
 the plugin reads one (`<narrowLineOnlyChanges>true</narrowLineOnlyChanges>`), otherwise the `-D`
 property and the job it belongs on.
 
-With questions, the doctor prints a command that asks them one at a time in a terminal:
+With questions, or settings that close a gap, the doctor prints a command that asks them one at a
+time in a terminal:
 
 ```sh
 java -jar .gradle/yoriwake-mcp/yoriwake-mcp.jar doctor --interactive .gradle/yoriwake/doctor.json
 ```
 
-It asks each question, prints the configuration your answers give (the same lines the printed form
-gives for them), and on a final yes writes them to a file you name. It never edits a build script.
-Without a terminal it prints the questions and asks nothing.
+It asks each question, then "Close this gap?" for each setting that closes one with a line to add,
+prints the configuration your answers give (the same lines the printed form gives for them), and on
+a final yes writes them to a file you name. A gap closed outside the build script (`trustedMaps`) is
+listed with what to do. It never edits a build script, and refuses a `doctor.json` another release
+wrote. Without a terminal it prints the questions and the gaps and asks nothing.
 
 ## Observing before you select
 
@@ -2517,8 +2531,9 @@ declaring it, is skipped when only that file changed, as is one that runs `node`
 script in a Node project that then reads the changed file. `pathIgnoreNodeStrict = true` (on Maven,
 `<pathIgnoreNodeStrict>`) closes that gap: a Node project's files then also stay whenever a
 compiled class of the task names `node`, which, being part of names such as `nodes` and `nodeId`,
-keeps most such projects. Off by default. To turn them off, the declared entries
-still applying:
+keeps most such projects. Off by default. [`yoriwakeDoctor`](#checking-a-build-before-its-first-run)
+names the Node projects and the other builds the defaults leave out where one of these settings
+would keep them. To turn them off, the declared entries still applying:
 
 ```kotlin
 yoriwake {
