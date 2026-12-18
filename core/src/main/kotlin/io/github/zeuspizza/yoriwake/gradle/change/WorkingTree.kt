@@ -162,9 +162,11 @@ internal object WorkingTree {
         val tracked = git(
             listOf("diff", "--name-only", "--no-renames", "--ignore-submodules=none", "--relative", "-z", "HEAD")
         ) ?: return null
-        // The pathspecs only spare git the walk; the filter below is what decides.
+        // The pathspecs spare git the walk, and keep what the Kotlin Gradle plugin writes during a
+        // build out of git's answer: the configuration cache re-checks that answer, and a build that
+        // wrote `.kotlin` would cost the next one its stored entry. The filter below is what decides.
         val untracked = git(
-            listOf("ls-files", "-z", "--others", "--", ".", ":(exclude,glob)**/.gradle/**") +
+            listOf("ls-files", "-z", "--others", "--", ".", ":(exclude,glob)**/.gradle/**", ":(exclude,glob)**/.kotlin/**") +
                 excluded.map { ":(exclude,literal)$it" }
         ) ?: return null
         return GitListing(tracked, untracked)
