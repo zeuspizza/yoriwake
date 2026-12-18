@@ -138,7 +138,7 @@ class PublishedTokensTest {
 
     @Test
     fun `the contract states the doctor payload's version`() {
-        val row = contract.readLines().single { it.startsWith("| `PAYLOAD_VERSION` |") }
-        assertEquals("`${Doctor.PAYLOAD_VERSION}`", row.split("|").map(String::trim)[2])
+        val stated = Regex("""the doctor payload version: (\d+)\.""").find(contract.readText())?.groupValues?.get(1)
+        assertEquals(Doctor.PAYLOAD_VERSION.toString(), stated)
     }
 }

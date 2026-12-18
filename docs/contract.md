@@ -523,7 +523,9 @@ miss does not show.
 | `RAW_SCHEMA_VERSION` | `3` | a worker's raw records | The index columns, the record-id shapes or the outcome values change |
 | `SELECTION_VERSION` | `1` | `selection.tsv` | The meaning of a field or the stamp changes |
 | `DECISIONS_VERSION` | `2` | `decisions.tsv` | The meaning of a field changes. Adding a field is not a bump |
-| `PAYLOAD_VERSION` | `2` | `doctor.json` | A key is added, removed or moved, or its meaning changes |
+
+`doctor.json` carries its own `version`, the doctor payload version: 2. It is bumped when a key is
+added, removed or moved, or its meaning changes; the wizard refuses any other.
 
 The plugin and the agent ship in one jar, so they always agree with each other. Versions exist for
 files left on disk by another release. Each reader refuses any other version, and a missing stamp,
