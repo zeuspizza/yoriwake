@@ -3438,6 +3438,12 @@ MUTATIONS = [
     ("the init script attaches under Isolated Projects again", INIT_SCRIPT,
      "if (!isolatedProjects) allprojects {", "if (true) allprojects {",
      functional_suite, "the init script declines Isolated Projects"),
+    # Gradle 8 with the Android Gradle plugin 8 cannot store the configuration cache once `jacoco`
+    # precedes AGP, which the Kotlin Multiplatform hook reaches first when the build lists it first.
+    ("the init script applies jacoco before the build's other plugins on a multiplatform module", INIT_SCRIPT,
+     "            applyThisCopy(reason, jacocoOnceEvaluated = multiplatform && !state.executed)",
+     "            applyThisCopy(reason, jacocoOnceEvaluated = false)",
+     functional_suite, "the init script attaches to a multiplatform module that lists Kotlin before AGP"),
     # A capture that cannot date the map leaves it as it was: merged undated, its records would
     # describe a commit no diff covers, and a revert would hide the difference.
     ("a capture that cannot date the map still merges its records", DECODE_RUN,
