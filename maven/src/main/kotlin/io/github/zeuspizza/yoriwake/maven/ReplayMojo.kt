@@ -118,9 +118,6 @@ class ReplayMojo : AbstractMojo() {
         fun launch(session: MavenSession, asked: Asked, print: (String) -> Unit): Int {
             val root = root(session)
             val home = File(root, Recording.MAPS_HOME)
-            val jar = McpJar.extractTo(home) ?: throw MojoExecutionException("[yoriwake] this plugin build does not bundle the replay's jar")
-            val settingsFile = File(home, "replay-settings.xml")
-            ReplayWiring.writeSettings(settingsFile, session.allProjects)
             val output = output(root, asked)
             val args = buildList {
                 addAll(listOf("replay", "--project", root.path, "--output", output.absolutePath, "--plugin-version", McpJar.bundledVersion()))
@@ -132,16 +129,33 @@ class ReplayMojo : AbstractMojo() {
                 asked.buildTimeout?.let { addAll(listOf("--build-timeout", it)) }
                 if (asked.perSetting) {
                     // A file, not arguments: the catalog's reasons are sentences.
-                    val catalog = File(home, "replay-settings.tsv").apply { writeText(catalogLines(session).joinToString("") { "$it\n" }) }
+                    val catalog = File(home, "replay-settings.tsv").apply {
+                        parentFile.mkdirs()
+                        writeText(catalogLines(session).joinToString("") { "$it\n" })
+                    }
                     addAll(listOf("--per-setting", "--catalog", catalog.path))
                     asked.settings?.let { addAll(listOf("--settings", it)) }
                     session.userProperties.getProperty(SettingNames.ISOLATED_CAPTURE_FORKS)?.let { addAll(listOf("--isolated-capture-forks", it)) }
                 }
+            }
+            return fork(session, home, args, "replay", print)
+        }
+
+        /**
+         * Runs the bundled entry jar, extracted under [home] with HEAD's plugin configuration beside
+         * it, with [args] and how this invocation runs Maven, each line it prints passed to [print];
+         * returns its exit code. [what] names it when the build is cancelled.
+         */
+        fun fork(session: MavenSession, home: File, args: List<String>, what: String, print: (String) -> Unit): Int {
+            val jar = McpJar.extractTo(home) ?: throw MojoExecutionException("[yoriwake] this plugin build does not bundle the replay's jar")
+            val settingsFile = File(home, "replay-settings.xml")
+            ReplayWiring.writeSettings(settingsFile, session.allProjects)
+            val all = args + buildList {
                 addAll(listOf("--maven", mvn().path, "--maven-version", session.systemProperties.getProperty("maven.version") ?: "unknown"))
                 addAll(listOf("--maven-settings", settingsFile.path))
                 mavenArgs(session).forEach { addAll(listOf("--maven-arg", it)) }
             }
-            val process = ProcessBuilder(McpJar.command(jar, args)).directory(root).redirectErrorStream(true).start()
+            val process = ProcessBuilder(McpJar.command(jar, all)).directory(root(session)).redirectErrorStream(true).start()
             // A cancelled build stops the replay first, so it stops its own build and writes the step as
             // unresolved; whatever is still running after that is killed, so nothing keeps writing.
             val stop = Thread {
@@ -158,7 +172,7 @@ class ReplayMojo : AbstractMojo() {
             } catch (e: InterruptedException) {
                 stop.run()
                 Thread.currentThread().interrupt()
-                throw MojoExecutionException("[yoriwake] the replay was cancelled", e)
+                throw MojoExecutionException("[yoriwake] the $what was cancelled", e)
             } finally {
                 runCatching { Runtime.getRuntime().removeShutdownHook(stop) }
             }

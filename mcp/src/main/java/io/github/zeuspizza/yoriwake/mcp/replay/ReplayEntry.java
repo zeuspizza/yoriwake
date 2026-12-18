@@ -9,7 +9,8 @@ import java.io.PrintStream;
  * `replay`: what selection would have done on the repository's own last commits, each judged
  * against a full run of the suite at that commit. Started by the Gradle plugin's `yoriwakeReplay`,
  * which passes the build's directory, its init scripts and the plugin version, or by the Maven
- * plugin's `replay` goal, which passes how it runs Maven and HEAD's plugin configuration.
+ * plugin's `replay` goal, which passes how it runs Maven and HEAD's plugin configuration. With
+ * `--trial`, Maven's `trial` goal has it build HEAD once instead, and judges what that build left.
  */
 public final class ReplayEntry implements Entry {
 
@@ -36,6 +37,7 @@ public final class ReplayEntry implements Entry {
                     case "--all": options.all = true; break;
                     case "--resume": options.resume = true; break;
                     case "--keep": options.keep = true; break;
+                    case "--trial": options.trial = true; break;
                     case "--yes": options.yes = true; break;
                     case "--init-script": options.initScripts.add(value(args, ++i)); break;
                     case "--plugin-version": options.pluginVersion = value(args, ++i); break;
@@ -52,6 +54,9 @@ public final class ReplayEntry implements Entry {
             }
             if (options.project == null || options.output == null) {
                 throw new IllegalArgumentException("--project and --output are required");
+            }
+            if (options.trial && options.maven == null) {
+                throw new IllegalArgumentException("--trial is Maven's: it needs --maven and --maven-settings");
             }
             if (options.maven != null && (options.maven.mvn == null || options.maven.settings == null)) {
                 throw new IllegalArgumentException("a Maven replay needs --maven and --maven-settings");
@@ -70,13 +75,14 @@ public final class ReplayEntry implements Entry {
             err.println("Usage: replay --project <dir> --output <dir> [--commits N | --all] [--resume] [--keep] [--yes] [--build-timeout <minutes>]"
                     + " [--init-script <file>]... [--plugin-version <version>]"
                     + " [--per-setting --catalog <file> [--settings <a,b,...>] [--isolated-capture-forks <n>]]"
-                    + " [--maven <mvn> --maven-settings <file> [--maven-version <version>] [--maven-arg <arg>]...]");
+                    + " [--maven <mvn> --maven-settings <file> [--maven-version <version>] [--maven-arg <arg>]... [--trial]]");
             return 2;
         }
         // Exiting runs the shutdown hook a signal would, which writes the step in progress as unresolved.
         StopRequest.listen(System.in, () -> System.exit(130));
         try {
-            return new Runner(options, out).run();
+            Runner runner = new Runner(options, out);
+            return options.trial ? runner.trial() : runner.run();
         } catch (Runner.Stop e) {
             err.println("[yoriwake] replay: " + e.getMessage());
             return e.exit;

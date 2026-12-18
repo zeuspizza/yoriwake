@@ -787,8 +787,9 @@ def decoder_suite():
 
 def maven_unit_suite():
     """The Maven plugin's unit tests of the classpath digest a Maven build stamps its record with,
-    of the entry jar it nests, and of the test results a replayed build reports."""
-    done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--tests", "*McpJarBundleTest*", "--tests", "*ReplayTrialTest*", "--rerun"])
+    of the entry jar it nests, of the test results a replayed build reports, and of what the trial
+    refuses before any build."""
+    done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--tests", "*McpJarBundleTest*", "--tests", "*ReplayTrialTest*", "--tests", "*TrialChecksTest*", "--rerun"])
     if done.returncode == 0:
         return []
     lines = (done.stdout + done.stderr).splitlines()
@@ -7182,6 +7183,31 @@ MUTATIONS = [
      "            changedPaths.isNotEmpty() -> ",
      "            false -> ",
      unit_suite, "the trial fails unless a task recorded and none failed to"),
+    ("the trial passes when no task recorded", TRIAL_REPORT,
+     '            count(State.RECORDED) == 0 -> "no task recorded"',
+     '            false -> "no task recorded"',
+     unit_suite, "the trial fails unless a task recorded and none failed to"),
+    # Maven's trial: a decline its build reported, a changed checkout, a Maven that would wire
+    # nothing, and test results its reports directory holds are never read as a recording.
+    ("the Maven trial reads a decline its build reported as recorded", TRIAL_REPORT,
+     "        e.declined?.let { return Row(e, State.DECLINED, it) }",
+     "",
+     unit_suite, "on Maven, a decline the build reported is declined, and a changed checkout is worded as one"),
+    ("the Maven trial passes a run that changed the checkout",
+     "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/TrialMojo.kt",
+     "        val changed = (after?.let { TrialReport.changedPaths(before, it) }",
+     "        val changed = (after?.let { emptyList<String>() }",
+     maven_suite, "a test writing into the checkout by absolute path fails the trial naming the file"),
+    ("the Maven trial runs on a Maven below the floor",
+     "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/TrialChecks.kt",
+     "            if (a != b) return a < b",
+     "            if (a != b) return false",
+     maven_unit_suite, "a Maven below the floor, or a pre-release not allowed, is refused in the lifecycle's words"),
+    ("a replayed execution's reports directory loses its build directory",
+     "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ReplayWiring.kt",
+     '                    "project.build.directory" -> buildDirectory.path',
+     '                    "project.build.directory" -> null',
+     maven_unit_suite, "a reports directory given by the project's own expressions is read there, another expression from the default"),
     ("Kotlin's daemon session file fails the trial again", TRIAL_REPORT,
      """        return lines.filterNot { it.startsWith("?? ") && NotRead.isKotlinState(it.drop(3).trim('"')) }.associate { line ->""",
      "        return lines.associate { line ->",

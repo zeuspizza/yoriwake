@@ -9,6 +9,8 @@ import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorReplay
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorScan
+import io.github.zeuspizza.yoriwake.gradle.report.TrialReport
+import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import io.github.zeuspizza.yoriwake.gradle.report.buildLines
 import io.github.zeuspizza.yoriwake.gradle.report.lines
@@ -126,6 +128,11 @@ class DoctorMojo : AbstractMojo() {
             )
             // Written before anything is logged, as the audit does.
             Doctor.write(mapDir, build, report)
+            // In the trial's build, tells an execution with no test classes from one that never ran.
+            if (ReplayWiring.trialDir(session) != null) {
+                val classes = File(project.build.testOutputDirectory).walkTopDown().count { it.isFile && it.name.endsWith(".class") }
+                writeAtomically(File(mapDir, TrialReport.CLASSES_FILE), "$classes\n")
+            }
             Doctor.lines(report).forEach { log.info("[yoriwake] $it") }
         }
     }

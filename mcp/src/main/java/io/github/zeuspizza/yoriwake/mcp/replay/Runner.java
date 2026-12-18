@@ -49,6 +49,8 @@ final class Runner {
         Integer buildTimeoutMinutes;
         /** How each Maven build is started; null for a Gradle build. */
         MavenBuild.Launch maven;
+        /** {@code --trial}: one recording build of HEAD with the doctor, for Maven's trial goal; no walk. */
+        boolean trial;
 
         /** A replay option as the user gives it: {@code --name} to Gradle, {@code -Dyoriwake.replay.name} to Maven. */
         String option(String name) {
@@ -230,6 +232,63 @@ final class Runner {
                 state.delete();
             } else {
                 out.println("[yoriwake] replay: the worktree is kept at " + worktree);
+            }
+        }
+    }
+
+    /** What the trial's build leaves beside its maps for the trial goal: its exit, first error and commit. */
+    static final String TRIAL_BUILD_FILE = "trial-build.properties";
+
+    /**
+     * Maven's trial: HEAD built once in a worktree under the output, from the reactor's place in
+     * the repository, to {@code verify} with test failures ignored and at the end, then the doctor,
+     * with the plugin and JaCoCo added as at a replay's step 0. Its maps stay under the output for
+     * the goal to judge; the worktree is removed unless kept. No chain, so one commit is enough.
+     */
+    int trial() throws IOException {
+        File top = new File(git(options.project, "rev-parse", "--show-toplevel").trim()).getCanonicalFile();
+        String relative = top.toPath().relativize(options.project.getCanonicalFile().toPath()).toString();
+        File base = options.output.getCanonicalFile();
+        File worktree = new File(base, "worktree");
+        if (worktree.exists()) {
+            // An interrupted trial's worktree: git lets it go first, so no stale entry is left.
+            try {
+                git(top, "worktree", "remove", "--force", worktree.getAbsolutePath());
+            } catch (IOException e) {
+                GradleBuild.deleteTree(worktree);
+                git(top, "worktree", "prune");
+            }
+        }
+        File cache = new File(base, "cache");
+        GradleBuild.deleteTree(cache);
+        GradleBuild.deleteTree(new File(base, TRIAL_BUILD_FILE));
+        String head = git(top, "rev-parse", "HEAD").trim();
+        git(top, "worktree", "add", "--detach", worktree.getAbsolutePath(), head);
+        try {
+            if (new File(worktree, ".gitmodules").isFile()) {
+                git(worktree, "submodule", "update", "--init", "--recursive");
+            }
+            File reactor = relative.isEmpty() ? worktree : new File(worktree, relative);
+            MavenBuild maven = new MavenBuild(reactor, cache, options.maven, options.pluginVersion, System.getProperty("java.home"), out);
+            maven.checkedOut();
+            Build.Result result = maven.run(List.of("verify", "-Dmaven.test.failure.ignore=true", "--fail-at-end",
+                    "io.github.zeuspizza:yoriwake-maven-plugin:" + options.pluginVersion + ":doctor"), true);
+            Properties written = new Properties();
+            written.setProperty("exit", String.valueOf(result.exit));
+            written.setProperty("head", head);
+            String error = result.firstError();
+            if (result.failed() && error != null) {
+                written.setProperty("firstError", error);
+            }
+            try (java.io.Writer writer = Files.newBufferedWriter(new File(base, TRIAL_BUILD_FILE).toPath(), StandardCharsets.UTF_8)) {
+                written.store(writer, null);
+            }
+            return 0;
+        } finally {
+            if (options.keep) {
+                out.println("[yoriwake] trial: the worktree is kept at " + worktree);
+            } else {
+                git(top, "worktree", "remove", "--force", worktree.getAbsolutePath());
             }
         }
     }

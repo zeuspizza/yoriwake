@@ -11,7 +11,8 @@
   "functional/SpringScanFunctionalTest",
   "functional/TrialFunctionalTest",
   "maven/DoctorFunctionalTest",
-  "maven/ReplayFunctionalTest"
+  "maven/ReplayFunctionalTest",
+  "maven/TrialFunctionalTest"
  ],
  "suites": {
   "fast/ci": {"baseline": 15, "guard": 8},
@@ -146,6 +147,7 @@
   "maven/ScopeFunctionalTest": {"baseline": 8, "guard": 6},
   "maven/SelectionFunctionalTest": {"baseline": 55, "guard": 53},
   "maven/SequentialRecordingFunctionalTest": {"baseline": 20, "guard": 19},
-  "maven/SiblingSelectionFunctionalTest": {"baseline": 23, "guard": 27}
+  "maven/SiblingSelectionFunctionalTest": {"baseline": 23, "guard": 27},
+  "maven/TrialFunctionalTest": {"baseline": 60, "guard": 60}
  }
 }

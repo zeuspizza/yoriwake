@@ -1880,8 +1880,43 @@ A second trial runs every test again and records again. A failing test does not 
   whole build is a cross-project read Isolated Projects forbids.
 - **A build that applies yoriwake itself.** The script leaves each project that applies the plugin
   to the build's own copy, whatever its release, and applies its own only to the others.
-- **Maven.** There is no trial without a build edit: Maven has no init script that reaches
-  Surefire's `argLine`. Apply the plugin and run `mvn yoriwake:doctor` (see [Maven](#maven)).
+
+### The Maven trial
+
+From the reactor root of a git checkout, one command with nothing to download by hand:
+
+```sh
+mvn io.github.zeuspizza:yoriwake-maven-plugin:<version>:trial
+```
+
+It builds `HEAD` once, in a git worktree under `target/yoriwake-trial/worktree`, never in your
+checkout: the plugin at that version and JaCoCo's agent are added to that build as the
+[replay](#replay-your-own-history) adds them, every Surefire and Failsafe execution runs in full
+with test failures ignored and `--fail-at-end`, and `yoriwake:doctor` runs after it. The goal then
+judges each execution by the evidence that build left, with the states and reasons of the table
+above (`not-wired`: the build never listed the execution), writes
+`target/yoriwake-trial/trial.json` and `trial.md`, prints one line per execution, a build line and
+the `TRIAL:` line, removes the worktree, and fails only on `TRIAL: FAIL`. A failing test is counted
+and does not fail it; a module that does not compile is reported with Maven's first `[ERROR]` line
+and fails the trial through the executions it leaves `not-run`.
+
+- **What is tried.** `HEAD`, not your working tree: uncommitted changes and git-ignored files are
+  not in the worktree, and the trial says how many paths it leaves out. A build that reads a file
+  git ignores (a local properties file, a secret) fails there.
+- **Refusals**, before any build: outside a git work tree; when the output directory,
+  `-Dyoriwake.trial.output` (default `target/yoriwake-trial`), is inside the work tree and not
+  ignored by git; on a Maven below 3.9.0 or a pre-release, in the `maven-version` words a build
+  would print.
+- **Your checkout afterwards.** The trial fails, naming the paths, when `git status` or the content
+  of an already modified path differs from before, or when `git worktree list` does. A test that
+  writes into your checkout by absolute path shows up here.
+- **A POM that declares yoriwake.** The trial's version runs in its place, under the POM's
+  `<configuration>`, and the output says so.
+- **Options.** `-P` profiles given to the goal apply to the trial's build;
+  `-Dyoriwake.trial.keep` keeps the worktree and prints its path.
+- **The plugin's integrity.** Maven resolves the plugin from your plugin repositories, so a mirror
+  must carry it; `--strict-checksums` (`-C`) makes Maven fail rather than warn on a checksum
+  mismatch.
 
 ## Replay your own history
 

@@ -35,4 +35,14 @@ class ReplayTrialTest {
             lines,
         )
     }
+
+    @Test
+    fun `a reports directory given by the project's own expressions is read there, another expression from the default`(@TempDir dir: File) {
+        fun read(value: String) = ReplayTrial.reportsDirectory(value, File(dir, "target"), dir) { if (it == "reports") "out" else null }
+
+        assertEquals(File(dir, "target/it-reports"), read("\${project.build.directory}/it-reports"))
+        assertEquals(File(dir, "out/it"), read("\${reports}/it"))
+        assertEquals(File(dir, "relative"), read("relative"))
+        assertEquals(null, read("\${unknown.property}/it"))
+    }
 }

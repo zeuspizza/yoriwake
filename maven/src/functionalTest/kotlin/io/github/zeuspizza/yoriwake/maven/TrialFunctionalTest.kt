@@ -1,0 +1,227 @@
+package io.github.zeuspizza.yoriwake.maven
+
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import java.io.File
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * `mvn io.github.zeuspizza:yoriwake-maven-plugin:<version>:trial` on a reactor whose POMs declare
+ * neither yoriwake nor JaCoCo: HEAD built in a worktree with both added, each execution judged by
+ * the evidence that build left, and the checkout as it was.
+ */
+class TrialFunctionalTest {
+
+    private val maven = FunctionalMaven.MATRIX[1]
+    private val trial = "io.github.zeuspizza:yoriwake-maven-plugin:${FunctionalMaven.pluginVersion}:trial"
+    private val lib = "dev.demo:lib:maven-surefire-plugin:default-test"
+    private val app = "dev.demo:app:maven-surefire-plugin:default-test"
+
+    private fun git(project: File, vararg arguments: String): String {
+        val process = ProcessBuilder(listOf("git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false") + arguments)
+            .directory(project).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        check(process.waitFor() == 0) { "git ${arguments.joinToString(" ")} failed:\n$output" }
+        return output.trim()
+    }
+
+    private fun File.edit(transform: (String) -> String) = writeText(transform(readText()))
+
+    private val adoption = Regex("(?s)    <plugins>\n      <!-- The one entry.*?\n    </plugins>\n")
+
+    /** The demo's `lib` and `app` with yoriwake and JaCoCo removed, committed, `target/` ignored; [build] is the root POM's plugins. */
+    private fun reactor(dir: File, build: String = "", commit: Boolean = true, change: (File) -> Unit = {}): File =
+        FunctionalMaven.copy(FunctionalMaven.demo, dir).also { project ->
+            File(project, "kotlin").deleteRecursively()
+            File(project, "modp").deleteRecursively()
+            File(project, "pom.xml").edit { pom ->
+                pom.replace("    <module>kotlin</module>\n    <module>modp</module>\n", "").replace(adoption) { build }
+            }
+            File(project, ".gitignore").writeText("target/\n")
+            change(project)
+            if (commit) {
+                git(project, "init", "-q")
+                git(project, "add", "-A")
+                git(project, "commit", "-q", "-m", "a reactor without yoriwake")
+            }
+        }
+
+    private fun status(project: File) = git(project, "status", "--porcelain", "--untracked-files=all")
+
+    private fun out(project: File) = File(project, "target/yoriwake-trial")
+
+    @ParameterizedTest
+    @ValueSource(strings = ["3.9.0", "3.9.16"])
+    fun `the trial records every execution of HEAD and leaves the checkout as it was`(version: String, @TempDir dir: File) {
+        val project = reactor(dir)
+        // An uncommitted edit is left out of the trial and left alone.
+        File(project, "README.md").writeText("edited\n")
+        git(project, "add", "README.md")
+        File(project, "README.md").writeText("edited again\n")
+        val before = status(project)
+
+        val result = FunctionalMaven.run(version, project, trial).succeeded()
+
+        val output = result.output
+        assertContains(output, "leaves out 1 uncommitted path(s)")
+        assertTrue(output.indexOf("leaves out 1") < output.indexOf("replay: mvn verify"), output)
+        assertContains(output, "[yoriwake] $lib: recorded")
+        assertContains(output, "[yoriwake] $app: recorded")
+        assertContains(output, "2 recorded, 0 declined, 0 not recorded, 0 no tests")
+        assertContains(output, "TRIAL: PASS")
+        val json = File(out(project), "trial.json").readText()
+        assertContains(json, "\"host\": \"maven\"")
+        assertContains(json, "\"pass\": true")
+        assertTrue(File(out(project), "trial.md").isFile)
+        assertEquals(before, status(project), "the trial changed the checkout")
+        assertEquals("edited again\n", File(project, "README.md").readText())
+        assertEquals(1, git(project, "worktree", "list").lines().count { it.isNotBlank() }, "the trial left its worktree")
+        assertFalse(File(project, ".yoriwake").exists(), "the trial wrote maps into the checkout")
+        assertFalse(File(project, ".mvn").exists(), "the trial wrote an extensions file into the checkout")
+    }
+
+    @Test
+    fun `a failing test is counted and does not fail the trial`(@TempDir dir: File) {
+        val project = reactor(dir) {
+            File(it, "lib/src/main/java/dev/demo/lib/Counter.java").edit { c -> c.replace("return n * 2;", "return n * 3;") }
+        }
+
+        val result = FunctionalMaven.run(maven, project, trial)
+
+        assertEquals(0, result.exitCode, result.output)
+        assertContains(result.output, Regex("""\Q$lib\E: recorded \(\d+ tests, [1-9]\d* failed\)"""))
+        assertContains(result.output, "TRIAL: PASS")
+        assertContains(File(out(project), "trial.json").readText(), Regex(""""testsFailed": [1-9]"""))
+    }
+
+    @Test
+    fun `a module whose tests do not compile is not recorded, and the trial fails naming Maven's error`(@TempDir dir: File) {
+        val project = reactor(dir) {
+            File(it, "app/src/test/java/dev/demo/app/AppTest.java").edit { t -> t.replaceFirst("{", "{ not java;") }
+        }
+
+        val result = FunctionalMaven.run(maven, project, trial)
+
+        assertEquals(1, result.exitCode, result.output)
+        assertContains(result.output, "[yoriwake] $lib: recorded")
+        assertContains(result.output, "[yoriwake] $app: not-recorded not-run")
+        assertContains(result.output, "trial: the build failed: ")
+        assertContains(result.output, "TRIAL: FAIL (1 task(s) not recorded: $app not-run)")
+    }
+
+    @Test
+    fun `JaCoCo skipped for the only execution is never recorded, and fails the trial`(@TempDir dir: File) {
+        val jacoco = """
+            |    <plugins>
+            |      <plugin>
+            |        <groupId>org.jacoco</groupId>
+            |        <artifactId>jacoco-maven-plugin</artifactId>
+            |        <version>0.8.12</version>
+            |        <configuration><skip>true</skip></configuration>
+            |        <executions><execution><goals><goal>prepare-agent</goal></goals></execution></executions>
+            |      </plugin>
+            |    </plugins>
+            |""".trimMargin()
+        val project = reactor(dir, jacoco) {
+            File(it, "pom.xml").edit { pom -> pom.replace("    <module>app</module>\n", "") }
+        }
+
+        val result = FunctionalMaven.run(maven, project, trial)
+
+        assertEquals(1, result.exitCode, result.output)
+        assertFalse("$lib: recorded" in result.output, result.output)
+        assertContains(result.output, Regex("""\Q$lib\E: (not-recorded no-coverage|declined \S+)"""))
+        assertContains(result.output, "TRIAL: FAIL")
+    }
+
+    @Test
+    fun `a POM declaring another release of the plugin runs the trial's, and says so`(@TempDir dir: File) {
+        val declared = adoption.find(File(FunctionalMaven.demo, "pom.xml").readText())!!.value.replace("\${yoriwake.version}", "0.9.0")
+        val project = reactor(dir, declared)
+
+        val result = FunctionalMaven.run(maven, project, trial).succeeded()
+
+        assertContains(result.output, "the POM declares yoriwake 0.9.0; the trial's ${FunctionalMaven.pluginVersion} ran in its place")
+        assertContains(result.output, "TRIAL: PASS")
+    }
+
+    @Test
+    fun `a reactor below the repository's top level is built from its own place`(@TempDir dir: File) {
+        val repository = File(dir, "repository").apply { mkdirs() }
+        val project = reactor(dir, commit = false)
+        val nested = File(repository, "build").also { project.renameTo(it) }
+        File(repository, ".gitignore").writeText("target/\n")
+        git(repository, "init", "-q")
+        git(repository, "add", "-A")
+        git(repository, "commit", "-q", "-m", "a nested reactor")
+
+        val result = FunctionalMaven.run(maven, nested, trial).succeeded()
+
+        assertContains(result.output, "2 recorded, 0 declined, 0 not recorded, 0 no tests")
+        assertEquals("", status(repository))
+    }
+
+    @Test
+    fun `a test writing into the checkout by absolute path fails the trial naming the file`(@TempDir dir: File) {
+        val project = reactor(dir) {
+            File(it, "README.md").writeText("readme\n")
+        }
+        val readme = File(project, "README.md").absolutePath.replace("\\", "\\\\")
+        File(project, "lib/src/test/java/dev/demo/lib/CounterTest.java").edit { t ->
+            t.replaceFirst(
+                Regex("""(\n\s*@Test)"""),
+                "\n    @org.junit.jupiter.api.AfterAll static void touch() throws Exception {" +
+                    " java.nio.file.Files.writeString(java.nio.file.Path.of(\"$readme\"), \"changed\\n\"); }\n$1",
+            )
+        }
+        git(project, "commit", "-q", "-am", "a test that writes the readme")
+
+        val result = FunctionalMaven.run(maven, project, trial)
+
+        assertEquals(1, result.exitCode, result.output)
+        assertContains(result.output, "TRIAL: FAIL (the checkout changed during the trial (a test writing by absolute path, or an edit made meanwhile): README.md)")
+    }
+
+    @Test
+    fun `outside a git work tree, or with the output neither ignored nor outside it, the trial is refused before any build`(@TempDir dir: File) {
+        val plain = reactor(File(dir, "plain"), commit = false)
+        val notGit = FunctionalMaven.run(maven, plain, trial)
+        assertEquals(1, notGit.exitCode, notGit.output)
+        assertContains(notGit.output, "trial refused: the trial needs a git work tree")
+        assertFalse("replay: mvn" in notGit.output, notGit.output)
+
+        val unignored = reactor(File(dir, "unignored")) { File(it, ".gitignore").writeText("") }
+        val result = FunctionalMaven.run(maven, unignored, trial)
+        assertEquals(1, result.exitCode, result.output)
+        assertContains(result.output, "-Dyoriwake.trial.output")
+        assertFalse("replay: mvn" in result.output, result.output)
+    }
+
+    @Test
+    fun `a pre-release Maven not allowed is refused before any build`(@TempDir dir: File) {
+        val project = reactor(dir)
+
+        val result = FunctionalMaven.runPlain(FunctionalMaven.PRE_RELEASE, project, trial)
+
+        assertEquals(1, result.exitCode, result.output)
+        assertContains(result.output, "maven-version: Maven ${FunctionalMaven.PRE_RELEASE} is not a release")
+        assertFalse("replay: mvn" in result.output, result.output)
+    }
+
+    @Test
+    fun `asked to keep it, the trial keeps its worktree and says where`(@TempDir dir: File) {
+        val project = reactor(dir)
+
+        val result = FunctionalMaven.run(maven, project, trial, "-Dyoriwake.trial.keep").succeeded()
+
+        val kept = File(out(project), "worktree")
+        assertContains(result.output, "the worktree is kept at")
+        assertTrue(kept.isDirectory, result.output)
+        assertContains(result.output, "TRIAL: PASS")
+    }
+}
