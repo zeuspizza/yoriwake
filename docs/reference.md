@@ -1016,7 +1016,7 @@ SDKs 34 and 36, JDK 21, vintage 5.13.4) and on three apps' unit tests:
   per SDK, both naming the classes they ran.
 - **On Maven, a module packaged `apk`, `aar` or `apklib`** (the abandoned android-maven-plugin) is
   declined (`maven-android-packaging`): every test runs and nothing is captured. Robolectric tests
-  in a plain `jar` module are not Android packaging and are captured as any other.
+  in a plain `jar` module are not Android packaging, and this decline does not apply to them.
 - **Not checked:** another major version of Robolectric; AGP 9; a change that skips a per-SDK or
   `Activity` test on the sample (their classes are first used by its first test, so every such
   change ran all 9); attribution of the sample's `MainActivity`, which no mutation made fail.
