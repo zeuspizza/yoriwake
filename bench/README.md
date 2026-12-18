@@ -119,6 +119,11 @@ reading a stack trace needs the logs of the machine that ran the sweep.
   runs `mvn test` over the whole reactor. `plan`, `merge` and `page` drive `history.yml`, which
   shards each window into jobs. Fields:
   [`docs/sweep-data-dictionary.md`](../docs/sweep-data-dictionary.md#consecutive-real-commits-historyjson).
+- `history_set.py`: the history set, `history-set.toml`, a fixed list of real commits each
+  labelled with its kind of change, which `history.yml`'s `window=set` walks one commit at a time
+  so releases compare kind by kind. `check` validates the list; `pick` drafts it from a history
+  run's measured pairs by a written rule (kind from the diff, at-risk pairs first, then a seeded
+  draw), never by how selection did on them.
 - `config_cost.py`: what applying the plugin costs a project before it runs a test.
 - `cost.py`: what a sweep will cost before it starts, and what it cost after; `--isolated` adds
   what the paired isolated arm of `sweep.yml` would.
