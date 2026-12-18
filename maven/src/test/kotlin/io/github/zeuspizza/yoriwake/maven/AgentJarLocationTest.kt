@@ -16,7 +16,7 @@ class AgentJarLocationTest {
 
     @Test
     fun `the agent derives an automatic module even when its digest starts with a digit`(@TempDir home: File) {
-        val jar = Recording.agentJarLocation(home, "0793f9927bbe357d")
+        val jar = AgentJarLocation.of(home, "0793f9927bbe357d")
         jar.parentFile.mkdirs()
         JarOutputStream(jar.outputStream(), Manifest().apply { mainAttributes.putValue("Manifest-Version", "1.0") }).close()
 
@@ -25,14 +25,14 @@ class AgentJarLocationTest {
 
     @Test
     fun `two plugin versions never share an agent jar`(@TempDir home: File) {
-        assertNotEquals(Recording.agentJarLocation(home, "0793f9927bbe357d"), Recording.agentJarLocation(home, "a793f9927bbe357d"))
+        assertNotEquals(AgentJarLocation.of(home, "0793f9927bbe357d"), AgentJarLocation.of(home, "a793f9927bbe357d"))
     }
 
     @Test
     fun `the agent of this or an earlier version is no Surefire classpath entry of the user's`(@TempDir home: File) {
-        assertTrue(Recording.isOwnAgent(home, Recording.agentJarLocation(home, "0793f9927bbe357d").path))
-        assertTrue(Recording.isOwnAgent(home, File(home, "agent/yoriwake-agent-0793f9927bbe357d.jar").path))
-        assertFalse(Recording.isOwnAgent(home, File(home.parentFile, "lib/extra.jar").path))
-        assertFalse(Recording.isOwnAgent(home, File(home, "agents/extra.jar").path))
+        assertTrue(AgentJarLocation.isOwnAgent(home, AgentJarLocation.of(home, "0793f9927bbe357d").path))
+        assertTrue(AgentJarLocation.isOwnAgent(home, File(home, "agent/yoriwake-agent-0793f9927bbe357d.jar").path))
+        assertFalse(AgentJarLocation.isOwnAgent(home, File(home.parentFile, "lib/extra.jar").path))
+        assertFalse(AgentJarLocation.isOwnAgent(home, File(home, "agents/extra.jar").path))
     }
 }
