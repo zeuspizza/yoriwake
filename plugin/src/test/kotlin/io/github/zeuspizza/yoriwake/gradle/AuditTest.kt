@@ -728,9 +728,11 @@ class AuditTest {
 
         assertContains(assertNotNull(junit4.remedy), "junit-vintage-engine")
         assertContains(assertNotNull(junit4.remedy), "only honest evidence about the suite it")
+        assertContains(assertNotNull(junit4.remedy), "`<narrowPlainRunners>true</narrowPlainRunners>`")
+        assertContains(assertNotNull(junit4.remedy), "`-Dyoriwake.narrowPlainRunners`")
         assertContains(assertNotNull(parallel.remedy), "systemPropertyVariables")
         for (remedy in listOf(junit4, parallel, unknown).map { assertNotNull(it.remedy) }) {
-            for (gradle in listOf("narrowPlainRunners", "-P", "init.gradle", "Gradle", "task action")) {
+            for (gradle in listOf("narrowPlainRunners = true", "-P", "init.gradle", "Gradle", "task action")) {
                 assertFalse(gradle in remedy, remedy)
             }
         }

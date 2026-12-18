@@ -388,7 +388,8 @@ internal fun Audit.blockers(
                         "run the suite on the JUnit Platform: remove the legacy provider from " +
                             "the plugin's dependencies, and add the Vintage or TestNG engine for " +
                             "JUnit 4 or TestNG tests. Selection happens in the Platform's " +
-                            "discovery, which a legacy provider never reaches."
+                            "discovery, which a legacy provider never reaches. A JUnit 4 provider " +
+                            "is declined only beside the JUnit Platform; on plain JUnit 4 it is captured."
                     ScopeOutcome.NotApplied.Kind.MAVEN_BUILD_CACHE ->
                         "pass -Dmaven.build.cache.enabled=false on the runs you want captured or " +
                             "selected. The Apache build cache can restore an execution without " +
@@ -431,6 +432,13 @@ internal fun Audit.blockers(
                 "this task runs on ${facts.framework}, so the JUnit Platform's " +
                     "PostDiscoveryFilter is never consulted and no test can be deselected " +
                     "through it",
+                (if (facts.framework == TaskFacts.JUNIT4) {
+                    "set `<narrowPlainRunners>true</narrowPlainRunners>` in the yoriwake plugin's " +
+                        "configuration (or `-Dyoriwake.narrowPlainRunners`), which on Surefire's JUnit 4 " +
+                        "provider leaves out whole classes whose runner runs only their own methods; or "
+                } else {
+                    ""
+                }) +
                 "run the tests on the JUnit Platform: add its engine for them to the test " +
                     "dependencies, `org.junit.vintage:junit-vintage-engine` for JUnit 4 or " +
                     "`org.junit.support:testng-engine` for TestNG, and Surefire runs them " +

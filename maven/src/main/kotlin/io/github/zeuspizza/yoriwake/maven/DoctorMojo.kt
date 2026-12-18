@@ -91,8 +91,14 @@ class DoctorMojo : AbstractMojo() {
                 ?: JacocoAdoption.decline(project, agentGoal, session)
             val configuration = each.execution.configuration as? Xpp3Dom ?: Xpp3Dom("configuration")
             val read = if (declined != null) null else runCatching {
-                runDeclines.facts(project, each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version, configuration, classpath.getOrDefault(emptyList()))
-                    .let { if (phased) it else RunDeclines.Facts(it.framework, it.parallelism, agentMissing = false, it.fromRepository) }
+                runDeclines.facts(
+                    project, each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version, configuration,
+                    classpath.getOrDefault(emptyList()), each.plugin.dependencies.map { it.artifactId },
+                )
+                    .let { if (phased) it else RunDeclines.Facts(
+                        it.framework, it.parallelism, agentMissing = false, it.fromRepository, it.junit4Provider, it.namedJUnit4Provider,
+                    )
+                }
             }
             val facts = read?.getOrNull()
             // The run's own declines; in-JVM parallelism is left to the blocker, whose opt-in the doctor offers.

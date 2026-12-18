@@ -970,8 +970,11 @@ def case_the_maven_guards_run_in_one_lane_grouped_by_class():
     """Each worker baselines a class once, so a class's guards spread over workers paid a baseline
     in each; one lane for all of a shard's Maven guards pays one per class."""
     failures = 0
-    classes = sorted({pg._class_of(m[4], m[5]) for m in pg.MUTATIONS if m[4] is pg.maven_suite})
-    first, second = classes[0], classes[1]
+    of_class = [pg._class_of(m[4], m[5]) for m in pg.MUTATIONS if m[4] is pg.maven_suite]
+    classes = sorted(set(of_class))
+    # The first class with three guards to spread, and any other.
+    first = next(c for c in classes if of_class.count(c) >= 3)
+    second = next(c for c in classes if c != first)
     a = _indices(pg.maven_suite, 3, first)
     b = _indices(pg.maven_suite, 1, second)
     unit, replay = _indices(pg.unit_suite, 2), _indices(pg.replay_suite, 1)

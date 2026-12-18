@@ -49,6 +49,9 @@ dependencies {
     // The real RunNotifier to rewrite, and ASM's verifier to check the rewrite.
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.ow2.asm:asm-util:9.10.1")
+    // Surefire's JUnit 4 provider, whose per-class method the narrowing rewrites. Its method is the
+    // same in every release from 3.0.0 to 3.5.6, the last with a JUnit 4 provider.
+    testImplementation("org.apache.maven.surefire:surefire-junit4:3.5.6")
     // A reviewed metadata reader, read through for real.
     testImplementation("org.springframework:spring-core:6.2.19")
 }

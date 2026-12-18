@@ -135,14 +135,14 @@ class AuditAndExplainFunctionalTest {
             it.replace(
                 "<artifactId>lib</artifactId>",
                 "<artifactId>lib</artifactId>\n  <build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><dependencies>" +
-                    "<dependency><groupId>org.apache.maven.surefire</groupId><artifactId>surefire-junit4</artifactId>" +
+                    "<dependency><groupId>org.apache.maven.surefire</groupId><artifactId>surefire-testng</artifactId>" +
                     "<version>3.5.6</version></dependency></dependencies></plugin></plugins></build>",
             )
         }
 
         val output = FunctionalMaven.run(maven, project, "yoriwake:audit", "-pl", "lib").succeeded().output
 
-        assertContains(output, "the plugin declined to configure this task: the POM gives maven-surefire-plugin the surefire-junit4 provider")
+        assertContains(output, "the plugin declined to configure this task: the POM gives maven-surefire-plugin the surefire-testng provider")
         assertContains(output, "remove the legacy provider from the plugin's dependencies")
         assertNoGradleRemedy(output)
     }

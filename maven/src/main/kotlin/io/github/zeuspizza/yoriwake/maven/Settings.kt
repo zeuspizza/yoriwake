@@ -7,6 +7,7 @@ import io.github.zeuspizza.yoriwake.gradle.IsolatedCaptureForks
 import io.github.zeuspizza.yoriwake.gradle.capture.IsolatedPick
 import io.github.zeuspizza.yoriwake.gradle.RunPlan
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
+import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.Schedule
 import io.github.zeuspizza.yoriwake.gradle.change.LargeChange
@@ -144,6 +145,17 @@ internal class Settings(
             session.userProperties.getProperty(SettingNames.RECORD_SEQUENTIALLY)?.let { parseFlag("-D${SettingNames.RECORD_SEQUENTIALLY}", it) }
                 ?: moduleConfiguration(project, session)?.getChild("recordSequentially")?.value
                     ?.let { parseFlag("${project.artifactId}'s <recordSequentially>", it.trim()) }
+                ?: false
+
+        /**
+         * Whether [project]'s selecting runs leave out whole plain JUnit 4 classes on Surefire's JUnit
+         * 4 provider: `-Dyoriwake.narrowPlainRunners` over the module's `<narrowPlainRunners>`.
+         */
+        fun narrowPlainRunnersOf(project: MavenProject, session: MavenSession): Boolean =
+            session.userProperties.getProperty(SettingsCatalog.NARROW_PLAIN_RUNNERS)
+                ?.let { parseFlag("-D${SettingsCatalog.NARROW_PLAIN_RUNNERS}", it) }
+                ?: moduleConfiguration(project, session)?.getChild("narrowPlainRunners")?.value
+                    ?.let { parseFlag("${project.artifactId}'s <narrowPlainRunners>", it.trim()) }
                 ?: false
 
         /**

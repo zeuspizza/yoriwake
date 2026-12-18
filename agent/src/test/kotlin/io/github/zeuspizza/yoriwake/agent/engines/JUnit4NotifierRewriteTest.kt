@@ -135,6 +135,22 @@ class JUnit4NotifierRewriteTest {
         return calls
     }
 
+    /** Through a transformer for a host that does, or does not, end JUnit 4's run at its own end of run. */
+    private fun rewriteFor(endsRun: Boolean): ByteArray {
+        val transformer = Class.forName("io.github.zeuspizza.yoriwake.agent.engines.JUnit4Hook\$Transformer")
+            .getDeclaredConstructor(Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+            .newInstance(endsRun) as ClassFileTransformer
+        return assertNotNull(transformer.transform(null, notifierName, null, null, bytesOf(RunNotifier::class.java)))
+    }
+
+    @Test
+    fun `the end of run is hooked only where the host says it ends the run`() {
+        assertEquals(listOf("runFinished"), hooksCalled(rewriteFor(true))["fireTestRunFinished"])
+        assertEquals(null, hooksCalled(rewriteFor(false))["fireTestRunFinished"])
+        assertEquals(null, hooksCalled(rewrite(bytesOf(RunNotifier::class.java)))["fireTestRunFinished"])
+        assertEquals("", verificationErrors(rewriteFor(true)))
+    }
+
     @Test
     fun `an assumption failure is recorded as a failure`() {
         // JUnit 4 names it fireTestAssumptionFailed; a test skipped by an assumption must not reach the

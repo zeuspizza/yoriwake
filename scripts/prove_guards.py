@@ -181,6 +181,7 @@ CLASS_ANNOTATIONS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capt
 CLASS_VERDICTS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/ClassVerdicts.java"
 JUNIT4_SELECTION = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/engines/JUnit4Selection.java"
 LOADED_CLASS_RECORDER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/LoadedClassRecorder.java"
+JUNIT4_HOOK = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/engines/JUnit4Hook.java"
 SELECTOR = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/Selector.java"
 CHANGE_DETECTION = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ChangeDetection.kt"
 INLINED_SOURCES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/InlinedSources.kt"
@@ -5608,6 +5609,22 @@ MUTATIONS = [
      "                    HostBuild.current().property(AgentContract.NARROW_PLAIN_RUNNERS_PROPERTY))) {",
      "            if (true) {",
      functional_suite, "without narrowPlainRunners, every class runs"),
+    ("a Maven run on plain JUnit 4 does not switch on the agent's JUnit 4 hook", MAVEN_RECORDING,
+     "            if (facts.junit4Provider != null) setProperty(AgentContract.JUNIT4_HOOK_PROPERTY, \"true\")\n",
+     "",
+     maven_suite, "an execution on JUnit 4 alone records a map"),
+    ("a JUnit 4 provider named beside the JUnit Platform is accepted", MAVEN_RUN_DECLINES,
+     "        if (facts.namedJUnit4Provider != null && facts.framework == Audit.TaskFacts.PLATFORM) {",
+     "        if (false) {",
+     maven_suite, "a JUnit 4 provider named in the POM beside the JUnit Platform is declined"),
+    ("JUnit 4's end of run is not hooked where the host says it ends the run", JUNIT4_HOOK,
+     "            if (hook == null && endsRun && \"fireTestRunFinished\".equals(name)",
+     "            if (hook == null && false && \"fireTestRunFinished\".equals(name)",
+     agent_suite, "the end of run is hooked only where the host says it ends the run"),
+    ("Surefire's JUnit 4 provider is not rewritten at its check", JUNIT4_HOOK,
+     "            if (state == 0 && surefire && opcode == Opcodes.INVOKESTATIC && MavenHost.JUNIT4_HAS_TESTS[0].equals(name)",
+     "            if (state == 0 && false && opcode == Opcodes.INVOKESTATIC && MavenHost.JUNIT4_HAS_TESTS[0].equals(name)",
+     agent_suite, "Surefire's JUnit 4 provider is rewritten to ask"),
     ("a class with no test is left out", CLASS_VERDICTS,
      "        boolean allSkipped = !ids.isEmpty();",
      "        boolean allSkipped = true;",

@@ -19,16 +19,17 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Whether a selecting run leaves out a plain JUnit 4 test class, asked by Gradle's rewritten
- * executor (see {@link JUnit4Hook}) once its own filters have run, with the class's runner.
+ * Whether a selecting run leaves out a plain JUnit 4 test class, asked by the host's rewritten
+ * executor (Gradle's, or Surefire's JUnit 4 provider; see {@link JUnit4Hook}) once its own filters
+ * have run, with the class's runner.
  *
  * <p>Only a runner that runs exactly the class's own methods, one description each, may be left
  * out, and only when every test it describes now is one selection skips. Anything else runs, and
  * so does a class whose judgement fails: the executor runs a class unless told otherwise.
  *
  * <p>The executor reaches this class through the system class loader by name, and passes the runner
- * as {@code Object}: Gradle's loader filters the application classpath, and this agent cannot
- * compile against JUnit.
+ * as {@code Object}: Gradle's loader filters the application classpath, Surefire's may isolate it,
+ * and this agent cannot compile against JUnit.
  */
 public final class JUnit4Selection {
 
@@ -63,6 +64,12 @@ public final class JUnit4Selection {
     private final Map<String, Integer> wholeCounts = new LinkedHashMap<>();
     private final Map<String, String> wholeFirst = new LinkedHashMap<>();
     private int leftOut;
+    /**
+     * The classes already judged in this JVM. Surefire asks again for a class it reruns after a
+     * failure, with a filter of its failed tests: that call runs it and records nothing, so a
+     * rerun is never left out and its tests are not counted twice.
+     */
+    private final Set<String> judgedClasses = new HashSet<>();
 
     private JUnit4Selection() {
         this.run = new SelectionRun(this::noteAtExit);
@@ -110,6 +117,9 @@ public final class JUnit4Selection {
         List<Object> leaves = new ArrayList<>();
         leavesOf(description, leaves);
         String className = (String) invoke(description, "getClassName");
+        if (className != null && !judgedClasses.add(className)) {
+            return false;
+        }
         String keepReason = keepReason(runner, className, leaves);
         List<String> ids = new ArrayList<>();
         Map<String, String> names = new LinkedHashMap<>();

@@ -191,10 +191,11 @@ internal object SettingsCatalog {
     )
     val narrowPlainRunners = Entry(
         "narrowPlainRunners", Type.Flag, false, NARROW_PLAIN_RUNNERS, narrowing = true, Read.SELECTING,
-        extension = "narrowPlainRunners", agentProperty = AgentContract.NARROW_PLAIN_RUNNERS_PROPERTY,
+        extension = "narrowPlainRunners", mavenElement = "narrowPlainRunners", mavenProperty = NARROW_PLAIN_RUNNERS,
+        agentProperty = AgentContract.NARROW_PLAIN_RUNNERS_PROPERTY,
         cost = "whole plain JUnit 4 classes are left out, judged by the runner JUnit picks for each",
         replay = Replay.SELECTION, applies = Applies.PLAIN_JUNIT4,
-        mavenReplayNote = "not on Maven: plain JUnit 4 is not selected on Maven",
+        mavenReplayNote = "not judged on Maven: the replay's query does not leave out plain JUnit 4 classes",
     )
     val narrowDependencies = Entry(
         "narrowDependencies", Type.Flag, false, SettingNames.NARROW_DEPENDENCIES, narrowing = true, Read.SELECTING,

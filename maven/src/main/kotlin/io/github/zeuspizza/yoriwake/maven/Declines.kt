@@ -17,8 +17,15 @@ internal object Declines {
     /** The oldest Surefire and Failsafe the Maven host was proven on. */
     private val SUREFIRE_FLOOR = ComparableVersion("3.0.0")
 
-    /** Surefire's providers that never run the JUnit Platform's discovery. */
-    private val LEGACY_PROVIDERS = setOf("surefire-junit3", "surefire-junit4", "surefire-junit47", "surefire-testng")
+    /** Surefire's providers that never run the JUnit Platform's discovery and are not captured. */
+    private val LEGACY_PROVIDERS = setOf("surefire-junit3", "surefire-testng")
+
+    /**
+     * Surefire's JUnit 4 providers, captured when they run plain JUnit 4. Named beside the JUnit
+     * Platform on the test classpath, they are declined once that classpath is known
+     * ([RunDeclines.decline]): the Platform's listener never loads under them.
+     */
+    val JUNIT4_PROVIDERS = setOf("surefire-junit4", "surefire-junit47")
 
     fun of(project: MavenProject, plugin: Plugin, execution: PluginExecution, session: MavenSession): ScopeOutcome.NotApplied? {
         val version = plugin.version

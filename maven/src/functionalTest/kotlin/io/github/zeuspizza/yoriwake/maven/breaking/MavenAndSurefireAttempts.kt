@@ -677,7 +677,8 @@ class MavenAndSurefireAttempts : MavenBreakAttempt() {
 
     // Track: code reading. Boundary: a legacy provider is found among the Surefire plugin's
     // dependencies as Maven merged them. Here the JUnit 4.7 provider is declared in
-    // pluginManagement only, over a JUnit 4 suite.
+    // pluginManagement only, over a JUnit 4 suite with the Vintage engine on its classpath: the
+    // named provider runs it, so the Platform's discovery is never reached.
     @Test
     fun `a legacy provider declared in pluginManagement is declined`(@TempDir dir: File) {
         val pom = minimalPom
@@ -689,7 +690,7 @@ class MavenAndSurefireAttempts : MavenBreakAttempt() {
             )
             .replacing(
                 "<groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>",
-                "<groupId>junit</groupId>\n      <artifactId>junit</artifactId>\n      <version>4.13.2</version>",
+                "<groupId>org.junit.vintage</groupId>\n      <artifactId>junit-vintage-engine</artifactId>",
             )
         fun junit4(name: String, body: String) = source(
             "src/test/java/dev/sample/$name.java",

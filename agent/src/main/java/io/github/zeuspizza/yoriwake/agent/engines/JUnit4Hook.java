@@ -2,6 +2,8 @@ package io.github.zeuspizza.yoriwake.agent.engines;
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
 import io.github.zeuspizza.yoriwake.agent.host.GradleHost;
+import io.github.zeuspizza.yoriwake.agent.host.HostBuild;
+import io.github.zeuspizza.yoriwake.agent.host.MavenHost;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.security.ProtectionDomain;
@@ -40,31 +42,40 @@ public final class JUnit4Hook {
         try {
             // Loaded now rather than from inside the transformer, which would load it mid-transform.
             GradleHost.isJUnit4Processor("");
-            instrumentation.addTransformer(new Transformer());
+            instrumentation.addTransformer(new Transformer(HostBuild.current().junit4RunFinishedEndsRun()));
         } catch (Throwable ignored) {
         }
     }
 
     /**
-     * Installs the rewrite of Gradle's JUnit 4 executor that asks {@link JUnit4Selection} whether to
-     * leave each class out. Only on a run that narrows plain JUnit 4, so any other run keeps Gradle's
-     * bytecode. Wrapped whole, as {@link #install}.
+     * Installs the rewrite of the host's JUnit 4 executor (Gradle's, or Surefire's JUnit 4 provider)
+     * that asks {@link JUnit4Selection} whether to leave each class out. Only on a run that narrows
+     * plain JUnit 4, so any other run keeps the host's bytecode. Wrapped whole, as {@link #install}.
      */
     public static void installExecutorRewrite(Instrumentation instrumentation) {
         try {
             JUnit4Selection.activate();
             // Loaded now rather than from inside the transformer, which would load them mid-transform.
             GradleHost.junit4Executor("");
+            MavenHost.junit4Executor("");
             JUnit4Selection.executorRewritten(null);
             instrumentation.addTransformer(new ClassFileTransformer() {
                 @Override
                 public byte[] transform(ClassLoader loader, String name, Class<?> beingRedefined,
                         ProtectionDomain domain, byte[] bytes) {
-                    String[] method = name == null ? null : GradleHost.junit4Executor(name);
+                    if (name == null) {
+                        return null;
+                    }
+                    String[] method = GradleHost.junit4Executor(name);
+                    boolean surefire = method == null;
+                    if (surefire) {
+                        method = MavenHost.junit4Executor(name);
+                    }
                     if (method == null) {
                         return null;
                     }
-                    byte[] rewritten = rewriteExecutor(bytes, method[0], method[1]);
+                    byte[] rewritten = surefire ? rewriteSurefireExecutor(bytes, method[0], method[1])
+                            : rewriteExecutor(bytes, method[0], method[1]);
                     JUnit4Selection.executorRewritten(rewritten != null
                             ? AgentContract.PLAIN_FILTER_HOOKED : AgentContract.PLAIN_FILTER_UNHOOKED);
                     return rewritten;
@@ -81,6 +92,20 @@ public final class JUnit4Hook {
      * shape. The runner is the local Gradle stores {@code Request.getRunner()}'s result in.
      */
     static byte[] rewriteExecutor(byte[] bytes, String methodName, String methodDescriptor) {
+        return rewriteExecutor(bytes, methodName, methodDescriptor, false);
+    }
+
+    /**
+     * {@code bytes} with the same call placed right after Surefire's "no test left" jump, before
+     * {@code runner.run}, a class left out taking that jump's way to the method's return; null when
+     * the method does not have that shape. Read with expanded frames: no frame stands where the
+     * call goes, so the call's own frames name every local, the runner included.
+     */
+    static byte[] rewriteSurefireExecutor(byte[] bytes, String methodName, String methodDescriptor) {
+        return rewriteExecutor(bytes, methodName, methodDescriptor, true);
+    }
+
+    private static byte[] rewriteExecutor(byte[] bytes, String methodName, String methodDescriptor, boolean surefire) {
         try {
             ClassReader reader = new ClassReader(bytes);
             ClassWriter writer = new ClassWriter(reader, 0);
@@ -102,9 +127,9 @@ public final class JUnit4Hook {
                     if (!methodName.equals(name) || !methodDescriptor.equals(descriptor)) {
                         return visitor;
                     }
-                    return new LeaveOutAfterFilters(visitor, Type.getReturnType(descriptor), framed, done);
+                    return new LeaveOutAfterFilters(visitor, Type.getReturnType(descriptor), framed, surefire, done);
                 }
-            }, 0);
+            }, surefire ? ClassReader.EXPAND_FRAMES : 0);
             return done[0] ? writer.toByteArray() : null;
         } catch (Throwable ignored) {
             return null;
@@ -116,24 +141,41 @@ public final class JUnit4Hook {
      * return, and at the label that jump resumes at, before the next instruction, asks the agent.
      * Frames by hand, as in {@link MarkRunFinished}: both carry the locals of the frame at that
      * label, so the original frames that follow still mean what they meant.
+     *
+     * <p>For Surefire's provider ({@code surefire}), follows it to {@code countTestsInRunner} and
+     * its {@code ifeq} to the return, and asks right after that jump. No frame stands there, so the
+     * method is read with expanded frames and the call's frames are full ones: the last frame's
+     * locals with the runner beside them.
      */
     private static final class LeaveOutAfterFilters extends MethodVisitor {
         private static final String SELECTION = "io.github.zeuspizza.yoriwake.agent.engines.JUnit4Selection";
 
         private final Type returnType;
         private final boolean framed;
+        private final boolean surefire;
         private final boolean[] done;
+        /** The locals of the last frame visited, expanded; Surefire's shape only. */
+        private Object[] frameLocals;
         private boolean afterGetRunner;
         private int runner = -1;
         /** 0 before the check, 1 after it, 2 after its jump, 3 after the return, 4 at the label. */
         private int state;
         private Label resumeAt;
 
-        LeaveOutAfterFilters(MethodVisitor next, Type returnType, boolean framed, boolean[] done) {
+        LeaveOutAfterFilters(MethodVisitor next, Type returnType, boolean framed, boolean surefire, boolean[] done) {
             super(Opcodes.ASM9, next);
             this.returnType = returnType;
             this.framed = framed;
+            this.surefire = surefire;
             this.done = done;
+        }
+
+        @Override
+        public void visitFrame(int type, int numLocal, Object[] local, int numStack, Object[] stack) {
+            if (surefire) {
+                frameLocals = java.util.Arrays.copyOf(local, numLocal);
+            }
+            super.visitFrame(type, numLocal, local, numStack, stack);
         }
 
         @Override
@@ -143,8 +185,12 @@ public final class JUnit4Hook {
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
             afterGetRunner = opcode == Opcodes.INVOKEVIRTUAL && "org/junit/runner/Request".equals(owner)
                     && "getRunner".equals(name);
-            if (state == 0 && GradleHost.JUNIT4_ALL_FILTERED.equals(name)
+            if (state == 0 && !surefire && GradleHost.JUNIT4_ALL_FILTERED.equals(name)
                     && "(Lorg/junit/runner/Runner;Ljava/util/List;)Z".equals(descriptor)) {
+                state = 1;
+            }
+            if (state == 0 && surefire && opcode == Opcodes.INVOKESTATIC && MavenHost.JUNIT4_HAS_TESTS[0].equals(name)
+                    && MavenHost.JUNIT4_HAS_TESTS[1].equals(descriptor)) {
                 state = 1;
             }
         }
@@ -167,7 +213,8 @@ public final class JUnit4Hook {
             afterGetRunner = false;
             if (state == 1 && opcode == Opcodes.IFEQ) {
                 resumeAt = label;
-                state = 2;
+                // Surefire's jump goes to the return; the call goes on the fall-through to the run.
+                state = surefire ? 4 : 2;
             } else {
                 unexpected();
             }
@@ -290,6 +337,13 @@ public final class JUnit4Hook {
             if (runner < 0) {
                 return;
             }
+            Object[] locals = null;
+            if (surefire && framed) {
+                locals = localsWithRunner();
+                if (locals == null) {
+                    return;
+                }
+            }
             Label start = new Label();
             Label end = new Label();
             Label handler = new Label();
@@ -329,8 +383,10 @@ public final class JUnit4Hook {
             super.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/Boolean", "equals", "(Ljava/lang/Object;)Z",
                     false);
             super.visitJumpInsn(Opcodes.IFEQ, resume);
-            // The way out Gradle takes for a class its filters emptied.
-            if (returnType.getSort() == Type.VOID) {
+            // The way out the executor takes for a class its filters emptied.
+            if (surefire) {
+                super.visitJumpInsn(Opcodes.GOTO, resumeAt);
+            } else if (returnType.getSort() == Type.VOID) {
                 super.visitInsn(Opcodes.RETURN);
             } else {
                 super.visitInsn(Opcodes.ACONST_NULL);
@@ -338,19 +394,55 @@ public final class JUnit4Hook {
             }
             super.visitLabel(end);
             super.visitLabel(handler);
-            if (framed) {
+            if (locals != null) {
+                super.visitFrame(Opcodes.F_NEW, locals.length, locals, 1, new Object[] {"java/lang/Throwable"});
+            } else if (framed) {
                 super.visitFrame(Opcodes.F_SAME1, 0, null, 1, new Object[] {"java/lang/Throwable"});
             }
             super.visitInsn(Opcodes.POP);
             super.visitLabel(resume);
-            if (framed) {
+            if (locals != null) {
+                super.visitFrame(Opcodes.F_NEW, locals.length, locals, 0, new Object[0]);
+            } else if (framed) {
                 super.visitFrame(Opcodes.F_SAME, 0, null, 0, null);
             }
             done[0] = true;
         }
+
+        /**
+         * The locals live at the call: the last frame's, then the runner in its slot. Null, leaving
+         * the method as it was, when a two-slot local would make a frame's index differ from its slot.
+         */
+        private Object[] localsWithRunner() {
+            if (frameLocals == null) {
+                return null;
+            }
+            for (Object local : frameLocals) {
+                if (local == Opcodes.LONG || local == Opcodes.DOUBLE) {
+                    return null;
+                }
+            }
+            Object[] locals = java.util.Arrays.copyOf(frameLocals, Math.max(frameLocals.length, runner + 1));
+            for (int i = frameLocals.length; i < runner; i++) {
+                locals[i] = Opcodes.TOP;
+            }
+            locals[runner] = "org/junit/runner/Runner";
+            return locals;
+        }
     }
 
     private static final class Transformer implements ClassFileTransformer {
+        /** Whether JUnit 4's {@code fireTestRunFinished} ends the run, as the host says. */
+        private final boolean endsRun;
+
+        Transformer() {
+            this(false);
+        }
+
+        Transformer(boolean endsRun) {
+            this.endsRun = endsRun;
+        }
+
         @Override
         public byte[] transform(ClassLoader loader, String name, Class<?> beingRedefined,
                 ProtectionDomain domain, byte[] bytes) {
@@ -358,7 +450,7 @@ public final class JUnit4Hook {
                 try {
                     ClassReader reader = new ClassReader(bytes);
                     ClassWriter writer = new ClassWriter(reader, 0);
-                    reader.accept(new NotifierVisitor(writer), 0);
+                    reader.accept(new NotifierVisitor(writer, endsRun), 0);
                     return writer.toByteArray();
                 } catch (Throwable ignored) {
                     // Returning null leaves the class exactly as it was.
@@ -435,10 +527,12 @@ public final class JUnit4Hook {
     }
 
     private static final class NotifierVisitor extends ClassVisitor {
+        private final boolean endsRun;
         private boolean framed;
 
-        NotifierVisitor(ClassVisitor next) {
+        NotifierVisitor(ClassVisitor next, boolean endsRun) {
             super(Opcodes.ASM9, next);
+            this.endsRun = endsRun;
         }
 
         @Override
@@ -454,6 +548,10 @@ public final class JUnit4Hook {
                 String signature, String[] exceptions) {
             MethodVisitor visitor = super.visitMethod(access, name, descriptor, signature, exceptions);
             String hook = hookFor(name, descriptor);
+            if (hook == null && endsRun && "fireTestRunFinished".equals(name)
+                    && "(Lorg/junit/runner/Result;)V".equals(descriptor)) {
+                hook = "runFinished";
+            }
             return hook == null ? visitor : new CallOnEntry(visitor, hook, framed);
         }
 
