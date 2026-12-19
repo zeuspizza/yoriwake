@@ -253,6 +253,7 @@ MAVEN_DECLINES = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Decli
 MAVEN_LISTENER = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ChainedListener.kt"
 MAVEN_DOCTOR = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/DoctorMojo.kt"
 MAVEN_RECORDING = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Recording.kt"
+MAVEN_AGENT_JAR = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/AgentJarLocation.kt"
 MAVEN_RUN_DECLINES = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/RunDeclines.kt"
 MAVEN_UNION_TRUST = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/UnionTrust.kt"
 MAVEN_SELECTION = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Selection.kt"
@@ -788,9 +789,9 @@ def decoder_suite():
 
 def maven_unit_suite():
     """The Maven plugin's unit tests of the classpath digest a Maven build stamps its record with,
-    of the entry jar it nests, of the test results a replayed build reports, and of what the trial
-    refuses before any build."""
-    done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--tests", "*McpJarBundleTest*", "--tests", "*ReplayTrialTest*", "--tests", "*TrialChecksTest*", "--rerun"])
+    of the entry jar it nests, of the test results a replayed build reports, of what the trial
+    refuses before any build, and of where the agent jar is extracted."""
+    done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--tests", "*McpJarBundleTest*", "--tests", "*ReplayTrialTest*", "--tests", "*TrialChecksTest*", "--tests", "*AgentJarLocationTest*", "--rerun"])
     if done.returncode == 0:
         return []
     lines = (done.stdout + done.stderr).splitlines()
@@ -6453,6 +6454,18 @@ MUTATIONS = [
      'readOnlyHomes = tails.associateWith { "" })',
      "readOnlyHomes = emptyMap())",
      maven_unit_suite, "a jar from a tail repository at another place stamps alike"),
+    # Surefire puts the agent on a modular suite's module path, where a name ending in a digest
+    # that starts with a digit derives no module and the test JVM does not start.
+    ("the Maven agent jar is named by its digest", MAVEN_AGENT_JAR,
+     "File(File(File(home, \"agent\"), digest), \"yoriwake-agent.jar\")",
+     "File(File(home, \"agent\"), \"yoriwake-agent-$digest.jar\")",
+     maven_unit_suite, "the agent derives an automatic module even when its digest starts with a digit"),
+    # The agent sits a directory below the agent home: matching only its direct parent would put it
+    # into the environment fingerprint, and every map recorded before would run in full once.
+    ("the Maven fingerprint keeps the agent of a digest directory", MAVEN_AGENT_JAR,
+     "File(entry).absoluteFile.normalize().startsWith(File(home, \"agent\").absoluteFile.normalize())",
+     "File(entry).absoluteFile.parentFile == File(home, \"agent\").absoluteFile",
+     maven_unit_suite, "the agent of this or an earlier version is no Surefire classpath entry of the user's"),
     # A test that runs a Maven build through maven-verifier runs code in JVMs the agent never sees.
     ("a task that forks a Maven build narrows on absence", TASK_ARTIFACTS,
      '"gradle-testkit", "maven-verifier", ',

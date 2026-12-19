@@ -572,7 +572,7 @@ internal class Recording(
         listOf("includes", "excludes", "additionalClasspathElements", "classpathDependencyExcludes").flatMap { group ->
             configuration.getChild(group)?.children.orEmpty().map { it.value.orEmpty().trim() }
                 // yoriwake's own agent, which wiring adds by an absolute path another machine does not share.
-                .filterNot { File(it).parentFile == File(home, "agent") }
+                .filterNot { AgentJarLocation.isOwnAgent(home, it) }
                 .map { "$group $it" }
         } + listOf("groups", "excludedGroups", "test", "classpathDependencyScopeExclude").mapNotNull { name ->
             parameter(project, configuration, name, name)?.let { "$name $it" }
@@ -718,13 +718,13 @@ internal class Recording(
     }
 
     /**
-     * The agent jar this plugin bundles, copied once beside the maps under a name its bytes decide,
-     * so two plugin versions never share one.
+     * The agent jar this plugin bundles, copied once beside the maps into a directory its bytes
+     * decide, so two plugin versions never share one.
      */
     private fun agentJar(): File {
         val bytes = requireNotNull(javaClass.classLoader.getResourceAsStream(AGENT_RESOURCE)) { "this plugin bundles no agent" }.use { it.readBytes() }
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes).take(8).joinToString("") { "%02x".format(it) }
-        val jar = File(File(home, "agent"), "yoriwake-agent-$digest.jar")
+        val jar = AgentJarLocation.of(home, digest)
         if (!jar.isFile || jar.length() != bytes.size.toLong()) {
             jar.parentFile.mkdirs()
             // One file per writer, moved into place whole: another module's thread or another build of
@@ -971,6 +971,7 @@ internal class Recording(
             "verify", "install", "deploy",
         )
         private const val AGENT_RESOURCE = "yoriwake-agent.jar"
+
         private val log = LoggerFactory.getLogger(Recording::class.java)
 
         /** One map per test execution of a module. */
