@@ -14,6 +14,11 @@ outcome is read, and `pick` draws from a history run's measured pairs: within ea
 candidate with a failure at risk first (only those can show a miss), up to three, then a draw
 seeded with the run's id, so the list reproduces from the pool, the rule and the seed.
 
+A commit chosen for another reason, such as a past run's outcome on it, is added with `--add` and
+its reason, marked `outside_draw = true` and given the classifier's kind, or `unclassified` when
+the classifier gives none. A run reports those entries in a row of their own, never in a kind's
+figures or the total, which stay a sample drawn without reading any outcome.
+
     python3 bench/history_set.py check bench/history-set.toml
     python3 bench/history_set.py pick HISTORY_JSON --checkouts DIR --reach DIR --seed RUN_ID \
         --release 0.11 [--fill moshi resilience4j grpc-java]
@@ -35,6 +40,8 @@ import tomllib
 
 KINDS = ("leaf-body", "central-class", "constant-or-interface", "kotlin-move", "resource",
          "build-script", "dependency-bump", "docs-only", "test-only")
+# The kind of an entry added outside the draw that the classifier cannot label.
+UNCLASSIFIED = "unclassified"
 # A main class executed by more than this share of the project's test classes makes a body change
 # central; every changed class under LEAF makes it leaf. A pair between them is no candidate.
 CENTRAL, LEAF = 0.25, 0.05
@@ -73,8 +80,11 @@ def load(path):
         for field in ("project", "commit", "kind", "why", "added"):
             if not str(entry.get(field) or "").strip():
                 faults.append(f"{where}: no {field}")
-        if entry.get("kind") and entry["kind"] not in KINDS:
-            faults.append(f"{where}: kind {entry['kind']!r} is not one of {', '.join(KINDS)}")
+        if "outside_draw" in entry and entry["outside_draw"] is not True:
+            faults.append(f"{where}: outside_draw is not true")
+        allowed = (*KINDS, UNCLASSIFIED) if entry.get("outside_draw") else KINDS
+        if entry.get("kind") and entry["kind"] not in allowed:
+            faults.append(f"{where}: kind {entry['kind']!r} is not one of {', '.join(allowed)}")
         if entry.get("commit") and not SHA.match(entry["commit"]):
             faults.append(f"{where}: commit is not a full sha")
         if (entry.get("project"), entry.get("commit")) in seen:
@@ -293,7 +303,7 @@ def mark_reruns(candidates, recurs=(), did_not_recur=()):
 
 
 def draft(picks, *, seed, source, release, maps, fill=None, fill_tips=None, recurs=(),
-          did_not_recur=()):
+          did_not_recur=(), added=()):
     """The draft list as TOML: the rule's seed and pool, each map's commit, every kind with no
     pick named, then one entry per pick saying why it was taken."""
     missing = [kind for kind in KINDS if not picks.get(kind)]
@@ -330,7 +340,29 @@ def draft(picks, *, seed, source, release, maps, fill=None, fill_tips=None, recu
             lines += ["", "[[entry]]", f'project = "{pick["project"]}"',
                       f'commit = "{pick["commit"]}"', f'kind = "{kind}"', f'why = "{why}"',
                       f'added = "{release}"']
+    for addition in added:
+        lines += ["", "[[entry]]", f'project = "{addition["project"]}"',
+                  f'commit = "{addition["commit"]}"', f'kind = "{addition["kind"]}"',
+                  f'why = {json.dumps(addition["reason"])}', f'added = "{release}"',
+                  "outside_draw = true"]
     return "\n".join(lines) + "\n"
+
+
+def added_entries(additions, classify_pair, drawn):
+    """The entries for commits added outside the draw, each `(project, sha, reason)`, with the
+    classifier's kind or `unclassified`. Raises ValueError on a malformed addition or a commit
+    already drawn or added."""
+    added, seen = [], set(drawn)
+    for addition in additions:
+        if len(addition) != 3 or not SHA.match(addition[1]) or not addition[2].strip():
+            raise ValueError(f"--add {':'.join(addition)}: not PROJECT:SHA:REASON with a full sha")
+        project, sha, reason = addition
+        if sha in seen:
+            raise ValueError(f"--add {project}:{sha[:12]}: already in the list")
+        seen.add(sha)
+        added.append({"project": project, "commit": sha, "reason": reason,
+                      "kind": classify_pair(project, sha) or UNCLASSIFIED})
+    return added
 
 
 def recent(checkout, tip="HEAD", commits=FILL_COMMITS):
@@ -359,6 +391,9 @@ def main(argv=None):
                            "not taken first")
     pick.add_argument("--fill", nargs="*", default=[],
                       help="projects whose recent history fills the kinds the pool lacks")
+    pick.add_argument("--add", nargs="*", default=[], metavar="PROJECT:SHA:REASON",
+                      help="commits added outside the draw, each with its reason; reported "
+                           "apart from the drawn entries")
     pick.add_argument("--fill-tips", nargs="*", default=[], metavar="PROJECT=SHA",
                       help="the commit each fill project's history is read up to (default HEAD)")
     args = parser.parse_args(argv)
@@ -369,7 +404,8 @@ def main(argv=None):
     with open(args.history, encoding="utf-8") as handle:
         history = json.load(handle)
     maps, reaches = {}, {}
-    for name in sorted(set(history["projects"]) | set(args.fill)):
+    additions = [a.split(":", 2) for a in args.add]
+    for name in sorted(set(history["projects"]) | set(args.fill) | {a[0] for a in additions}):
         path = os.path.join(args.reach, f"{name}.json")
         if os.path.isfile(path):
             with open(path, encoding="utf-8") as handle:
@@ -399,9 +435,15 @@ def main(argv=None):
         for kind, chosen in draw(extra, args.seed).items():
             if kind in lacking:
                 picks[kind] = chosen
+    try:
+        added = added_entries(additions, classify_pair,
+                              {pick["commit"] for chosen in picks.values() for pick in chosen})
+    except ValueError as error:
+        raise SystemExit(str(error))
     sys.stdout.write(draft(picks, seed=args.seed, source=args.pool_name or args.history,
                            release=args.release, maps=maps, fill=args.fill if lacking else None,
-                           fill_tips=tips, recurs=args.recurs, did_not_recur=args.did_not_recur))
+                           fill_tips=tips, recurs=args.recurs, did_not_recur=args.did_not_recur,
+                           added=added))
     return 0
 
 

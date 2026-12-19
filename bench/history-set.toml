@@ -7,10 +7,12 @@
 # bench/history-set-reach/ (one map per project at its pool's newest commit; grpc-java's and
 # resilience4j's recorded earlier at that same commit) and the arguments below, which `pick`
 # prints back: rerunning it reproduces every entry.
+# armeria's six (0.11) are added with `--add` and their reason, its map (:grpc:test) recorded at
+# the newest of them; they are marked outside_draw and reported apart from the drawn kinds.
 seed = "46149947162"
 pool = "history.yml run 46149947162, history.json"
 # Test reach per project: one map each, at this commit, standing for every candidate.
-maps = { "commons-io" = "ffd9ddae6e637c0be9ab63e3dfa5ca98f2230bc5", "grails-core" = "a5758d657f3090205a43e9c435246ad2adb7bc7a", "grpc-java" = "fc4314419dca8dab8383f8687c9be4982dae9054", "httpcomponents-client" = "4dae8da4a365f639e42fea84822285f345be7755", "jsoup-history" = "9d2241ff467d03accbf902a650adc60513bf5c11", "moshi" = "889013ec2edb8d8034902662a1dc8c4f3b3f8111", "resilience4j" = "a8a33164256ddb6e4bbc168f5c47ac34a348ee7f", "shenyu" = "3a411e017acfc47636e2bbfeb2958108d1f15a05" }
+maps = { "armeria" = "fa13d6bf7a93547f8670ecb16b06927f00f79435", "commons-io" = "ffd9ddae6e637c0be9ab63e3dfa5ca98f2230bc5", "grails-core" = "a5758d657f3090205a43e9c435246ad2adb7bc7a", "grpc-java" = "fc4314419dca8dab8383f8687c9be4982dae9054", "httpcomponents-client" = "4dae8da4a365f639e42fea84822285f345be7755", "jsoup-history" = "9d2241ff467d03accbf902a650adc60513bf5c11", "moshi" = "889013ec2edb8d8034902662a1dc8c4f3b3f8111", "resilience4j" = "a8a33164256ddb6e4bbc168f5c47ac34a348ee7f", "shenyu" = "3a411e017acfc47636e2bbfeb2958108d1f15a05" }
 missing = []
 # Commits a project file lists under `history_red` are no candidates: every run walks them apart.
 # At-risk pairs re-run alone at the commit, three times at most: failing again, or passing and so drawn.
@@ -138,3 +140,51 @@ commit = "1f913296a7a2bbbdce4f7331c6b20d8b49fe72d2"
 kind = "test-only"
 why = "drawn (seed 46149947162)"
 added = "0.11"
+
+[[entry]]
+project = "armeria"
+commit = "bfd010e02c7c1298f4987b483af3c5131a5f7dc3"
+kind = "central-class"
+why = "added: 0.9.0's history walk ran every test here, kept by another module's changed test class; walked to read which check keeps it"
+added = "0.11"
+outside_draw = true
+
+[[entry]]
+project = "armeria"
+commit = "cb92e2515c26f13ca0c673a8e0ac5059b338d66a"
+kind = "test-only"
+why = "added: 0.9.0's history walk ran every test here, kept by another module's changed test class; walked to read which check keeps it"
+added = "0.11"
+outside_draw = true
+
+[[entry]]
+project = "armeria"
+commit = "cec6337fa107d9fb90463ef21fb8d2944428201b"
+kind = "leaf-body"
+why = "added: 0.9.0's history walk ran every test here, kept by another module's changed test class; walked to read which check keeps it"
+added = "0.11"
+outside_draw = true
+
+[[entry]]
+project = "armeria"
+commit = "acab97e0086439d873d48546e252027957840dff"
+kind = "central-class"
+why = "added: 0.9.0's history walk ran every test here, kept by another module's changed test class; walked to read which check keeps it"
+added = "0.11"
+outside_draw = true
+
+[[entry]]
+project = "armeria"
+commit = "9c50592f8549278305d5d40140f3391d1631d132"
+kind = "constant-or-interface"
+why = "added: 0.9.0's history walk ran every test here, kept by another module's changed test class; walked to read which check keeps it"
+added = "0.11"
+outside_draw = true
+
+[[entry]]
+project = "armeria"
+commit = "fa13d6bf7a93547f8670ecb16b06927f00f79435"
+kind = "unclassified"
+why = "added: 0.9.0's history walk ran every test here, kept by another module's changed test class; walked to read which check keeps it"
+added = "0.11"
+outside_draw = true

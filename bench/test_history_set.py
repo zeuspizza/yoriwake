@@ -159,6 +159,45 @@ def test_only_measured_pairs_are_candidates():
     assert hs.pool_candidates(flaky, lambda project, sha: "leaf-body")[0]["at_risk"] == 0
 
 
+def test_an_addition_keeps_its_reason_and_stands_outside_the_draw():
+    picks = hs.draw([candidate("p", 1, "resource")], "5")
+    kinds = {f"{9:040x}": "test-only"}
+    added = hs.added_entries([["q", f"{9:040x}", 'forced "before"'], ["q", f"{8:040x}", "why"]],
+                             lambda project, sha: kinds.get(sha), {f"{1:040x}"})
+    text = hs.draft(picks, seed="5", source="h", release="0.11", maps={}, added=added)
+    _, entries = hs.load(write(text))
+    assert [(e["kind"], e["why"], e.get("outside_draw")) for e in entries if e["project"] == "q"] \
+        == [("test-only", 'forced "before"', True), ("unclassified", "why", True)]
+    assert [e.get("outside_draw") for e in entries if e["project"] == "p"] == [None]
+
+
+def test_an_addition_is_refused_malformed_or_already_listed():
+    sha = f"{1:040x}"
+    for additions, drawn, message in (([["q", "abc", "r"]], (), "not PROJECT:SHA:REASON"),
+                                      ([["q", sha, " "]], (), "not PROJECT:SHA:REASON"),
+                                      ([["q", sha]], (), "not PROJECT:SHA:REASON"),
+                                      ([["q", sha, "r"]], {sha}, "already in the list"),
+                                      ([["q", sha, "r"], ["q", sha, "r"]], (), "already in")):
+        try:
+            hs.added_entries(additions, lambda project, commit: None, drawn)
+        except ValueError as error:
+            assert message in str(error), error
+        else:
+            raise AssertionError(f"accepted {additions}")
+
+
+def test_only_an_addition_may_be_unclassified():
+    entry = f'[[entry]]\nproject = "p"\ncommit = "{1:040x}"\nkind = "unclassified"\n' \
+            f'why = "w"\nadded = "0.11"\n'
+    try:
+        hs.load(write(entry))
+    except ValueError as error:
+        assert "kind 'unclassified'" in str(error)
+    else:
+        raise AssertionError("a drawn entry was unclassified")
+    assert hs.load(write(entry + "outside_draw = true\n"))[1][0]["outside_draw"] is True
+
+
 def test_red_commits_come_from_the_project_files():
     directory = tempfile.mkdtemp(prefix="history-set-red-")
     try:

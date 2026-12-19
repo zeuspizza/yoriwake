@@ -438,6 +438,9 @@ def case_a_set_run_walks_each_entry_alone_and_reports_per_kind():
     TMP.append(directory)
     listed = os.path.join(directory, "history-set.toml")
     with open(listed, "w") as handle:
+        handle.write(f'[[entry]]\nproject = "moshi"\ncommit = "{"6" * 40}"\n'
+                     f'kind = "unclassified"\nwhy = "added"\nadded = "0.11"\n'
+                     f'outside_draw = true\n')
         for project, commit, kind, retired in (("moshi", "1" * 40, "leaf-body", None),
                                                ("moshi", "2" * 40, "test-only", None),
                                                ("moshi", "3" * 40, "resource", "0.12: gone"),
@@ -447,6 +450,9 @@ def case_a_set_run_walks_each_entry_alone_and_reports_per_kind():
                          f'kind = "{kind}"\nwhy = "drawn"\nadded = "0.11"\n'
                          + (f'retired = "{retired}"\n' if retired else ""))
     entries = hr.plan(["moshi"], "set", {"moshi"}, set_path=listed, version="v" * 40)
+    if entries[0].get("outside_draw") is not True or entries[0]["kind"] != "unclassified":
+        failures += fail(f"the addition lost its mark: {entries[0]}")
+    added, entries = entries[0], entries[1:]
     if [(e["shard"], e["kind"], e["args"][:4], "--isolated" in e["args"]) for e in entries] != [
             ("set-111111111111", "leaf-body", ["--from", "1" * 40 + "^1", "--to", "1" * 40], True),
             ("set-222222222222", "test-only", ["--from", "2" * 40 + "^1", "--to", "2" * 40], True),
@@ -455,8 +461,9 @@ def case_a_set_run_walks_each_entry_alone_and_reports_per_kind():
     # Two entries of one project, not consecutive, merged without a continuity break.
     out = os.path.join(directory, "out")
     os.makedirs(out)
+    entries.append(added)
     for entry, (status, failed) in zip(entries, ((hr.OK, ()), (hr.OK, ("T::a",)),
-                                                 (hr.BUILD_FAILED, ()))):
+                                                 (hr.BUILD_FAILED, ()), (hr.OK, ("T::c",)))):
         rows = pairs(entry["commit"])
         _, walked = walk(Stubs(full={rows[0]["sha"]: (status, failed)},
                                selected={rows[0]["sha"]: ["T::b"]}), rows)
@@ -465,10 +472,11 @@ def case_a_set_run_walks_each_entry_alone_and_reports_per_kind():
                        "first": rows[0]["sha"], "last": rows[-1]["sha"], "rows": walked}, handle)
     merged = hr.merge(out, entries)
     if merged["missing"] or merged.get("set") != {
-            "versions": ["v" * 40], "planned": {"leaf-body": 1, "test-only": 1, "docs-only": 1}}:
+            "versions": ["v" * 40], "planned": {"leaf-body": 1, "test-only": 1, "docs-only": 1,
+                                                hr.OUTSIDE_DRAW: 1}}:
         failures += fail(f"the set's merge: {merged['missing']}, {merged.get('set')}")
     if [r["kind"] for r in merged["projects"]["moshi"]["rows"]] != \
-            ["leaf-body", "test-only", "docs-only"]:
+            ["leaf-body", "test-only", "docs-only", "unclassified"]:
         failures += fail(f"rows lost their kind: {merged['projects']['moshi']['rows']}")
     if merged["projects"]["moshi"]["blastradius"] is not None:
         failures += fail("a set run printed a published window beside the set")
@@ -482,7 +490,8 @@ def case_a_set_run_walks_each_entry_alone_and_reports_per_kind():
                  "| test-only | 1 | 1 | 1 / 4 | 75.0% | 1 of 1 |",
                  "| kotlin-move | none measured (no entry in this run) | - | - | - | - |",
                  "| docs-only | none measured (1 does-not-build) | - | - | - | - |",
-                 "| total | 2 of 3 (1 does-not-build) | 2 | 2 / 8 | 75.0% | 1 of 1 |"):
+                 "| total | 2 of 3 (1 does-not-build) | 2 | 2 / 8 | 75.0% | 1 of 1 |",
+                 "| added outside the draw | 1 | 1 | 1 / 4 | 75.0% | 1 of 1 |"):
         if line not in page:
             failures += fail(f"the page lacks {line!r}:\n{page}")
     if page.index("per kind of change") > page.index("consecutive real commits"):
