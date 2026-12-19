@@ -14,6 +14,7 @@ import org.junit.platform.engine.support.descriptor.ClassSource
 import org.junit.platform.engine.support.descriptor.MethodSource
 import java.io.File
 import java.util.Optional
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -495,6 +496,23 @@ class SelectionFilterTest {
     }
 
     @Test
+    fun `a vintage runner's listed test kept for its run-time test is counted as running whole`(@TempDir dir: File) {
+        writeMap(
+            dir,
+            vintage(growing, "[test:listed(com.acme.GrowingTest)]", "com.acme.Other"),
+            vintage(growing, "[dynamic:reverses(com.acme.GrowingTest)]", "com.acme.A"),
+            record("Alpha", "com.acme.A"),
+        )
+        selectingAgainst(dir, "com.acme.A")
+        val filter = SelectionFilter(false)
+        filter.apply(Descriptor("$growing/[test:listed(com.acme.GrowingTest)]", test = true))
+        val run = SelectionFilter::class.java.getDeclaredField("run").apply { isAccessible = true }.get(filter)
+        val line = run.javaClass.getDeclaredMethod("tallyLine").apply { isAccessible = true }.invoke(run) as String
+
+        assertEquals("[yoriwake] of 1 tests discovered: ${AgentContract.RULE_CLASS_RUNS_WHOLE}=1", line)
+    }
+
+    @Test
     fun `a vintage runner's listed test is kept when its run-time test reaches nothing`(@TempDir dir: File) {
         // A run-time test the map has never seen can reach the change; only its runner can run it.
         val kept = vintageLeaf(
@@ -535,6 +553,136 @@ class SelectionFilterTest {
             true to "CLASS_RUNS_WHOLE",
             vintageLeaf(File(dir, "plain"), "$suite/[test:com.acme.Plain]/[test:m(com.acme.Plain)]", *records),
         )
+    }
+
+    /**
+     * A vintage leaf below the runner of [runner], through the containers [suites] (one naming a
+     * class carries it as its source, as vintage gives a suite member), its test `one` of
+     * [testClass]; the map holds it, reaching nothing the change touches.
+     */
+    private fun underRunner(dir: File, runner: Class<*>, testClass: Class<*>, vararg suites: String): TestDescriptor {
+        val runnerId = "[engine:junit-vintage]/[runner:${runner.name}]"
+        var parent: AbstractTestDescriptor = Sourced(runnerId, test = false, ClassSource.from(runner))
+        Descriptor("[engine:junit-vintage]", test = false).addChild(parent)
+        var id = runnerId
+        for (suite in suites) {
+            id += "/[test:$suite]"
+            val member = runCatching { Class.forName(suite) }.getOrNull()
+            val child = if (member != null) Sourced(id, test = false, ClassSource.from(member)) else Descriptor(id, test = false)
+            parent.addChild(child)
+            parent = child
+        }
+        val method = if (junit.framework.TestCase::class.java.isAssignableFrom(testClass)) "testOne" else "one"
+        val leaf = Sourced("$id/[test:$method(${testClass.name})]", test = true, MethodSource.from(testClass.name, method))
+        parent.addChild(leaf)
+        writeMap(dir, "SUCCESSFUL\t1000000\tcom.acme.Other\t${leaf.uniqueId}", record("Alpha", "com.acme.A"))
+        selectingAgainst(dir, "com.acme.A")
+        return leaf
+    }
+
+    /** What a selecting run answers for [leaf], and why. */
+    private fun answer(leaf: TestDescriptor): Pair<Boolean, String?> =
+        SelectionFilter(false).apply(leaf).let { it.included() to it.reason.orElse(null) }
+
+    @Test
+    fun `a vintage test a JUnit 3 suite runs whatever the filter answers is kept and recorded so`(@TempDir dir: File) {
+        val case = VintageSuites.Case::class.java
+        val junit4 = VintageSuites.JUnit4Case::class.java
+        for ((index, shape) in listOf(
+            Triple(VintageSuites.Nested::class.java, case, arrayOf("Top", "Sub", case.name)),
+            Triple(VintageSuites.Nested::class.java, case, arrayOf<String>()),
+            Triple(VintageSuites.Inherited::class.java, case, arrayOf("Top", "Sub", case.name)),
+            Triple(VintageSuites.UnderAllTests::class.java, case, arrayOf("Top", "Sub", case.name)),
+            Triple(VintageSuites.Adapter::class.java, junit4, arrayOf(junit4.name)),
+            Triple(VintageSuites.AdapterInSuite::class.java, junit4, arrayOf(junit4.name)),
+            // A member of a Suite: its sub-suites carry no class.
+            Triple(VintageSuites.Members::class.java, case, arrayOf("Top", "Sub", case.name)),
+        ).withIndex()) {
+            val (runner, testClass, suites) = shape
+            val leaf = underRunner(File(dir, "$index"), runner, testClass, *suites)
+            assertEquals(true to "CLASS_RUNS_WHOLE", answer(leaf), "${runner.simpleName} at depth ${suites.size}")
+        }
+    }
+
+    @Test
+    fun `a vintage test whose runner cannot be filtered is kept`(@TempDir dir: File) {
+        val runner = VintageSuites.NotFilterable::class.java
+
+        assertEquals(true to "CLASS_RUNS_WHOLE", answer(underRunner(dir, runner, runner)))
+        assertEquals(
+            true to "CLASS_RUNS_WHOLE",
+            answer(underRunner(File(dir, "member"), VintageSuites.Members::class.java, runner, runner.name)),
+        )
+    }
+
+    @Test
+    fun `a vintage test its runner does leave out stays left out`(@TempDir dir: File) {
+        val junit4 = VintageSuites.JUnit4Case::class.java
+        val case = VintageSuites.Case::class.java
+        // Suites of JUnit 4 and JUnit 3 classes, a classless container of a JUnit 4 runner (as
+        // Parameterized's), and a test class nothing can load.
+        val runner = Sourced("[engine:junit-vintage]/[runner:com.acme.Missing]", test = false, ClassSource.from("com.acme.Missing"))
+        val missing = Sourced(
+            "[engine:junit-vintage]/[runner:com.acme.Missing]/[test:testOne(com.acme.Missing)]",
+            test = true, MethodSource.from("com.acme.Missing", "testOne"),
+        )
+        runner.addChild(missing)
+
+        assertEquals(false, answer(underRunner(File(dir, "s"), VintageSuites.JUnit4Suite::class.java, junit4, junit4.name)).first)
+        assertEquals(false, answer(underRunner(File(dir, "m"), VintageSuites.Members::class.java, junit4, junit4.name)).first)
+        assertEquals(false, answer(underRunner(File(dir, "c"), VintageSuites.CaseSuite::class.java, case, case.name)).first)
+        assertEquals(false, answer(underRunner(File(dir, "p"), VintageSuites.JUnit4Suite::class.java, junit4, "params-0")).first)
+        assertEquals(false, answer(underRunner(File(dir, "t"), case, case)).first)
+        writeMap(File(dir, "x"), "SUCCESSFUL\t1000000\tcom.acme.Other\t${missing.uniqueId}", record("Alpha", "com.acme.A"))
+        selectingAgainst(File(dir, "x"), "com.acme.A")
+        assertEquals(false, answer(missing).first)
+    }
+
+    /** The decision record [filter] would write. */
+    private fun recordOf(filter: SelectionFilter, dir: File): String {
+        val run = SelectionFilter::class.java.getDeclaredField("run").apply { isAccessible = true }
+            .get(filter) as io.github.zeuspizza.yoriwake.agent.select.SelectionRun
+        val out = File(dir, "record").apply { mkdirs() }
+        run.decisions().writeTo(out)
+        return File(out, AgentContract.DECISIONS_FILE).readText()
+    }
+
+    @Test
+    fun `an observing run records a vintage test its JUnit 3 suite runs whole as such`(@TempDir dir: File) {
+        val case = VintageSuites.Case::class.java
+        val leaf = underRunner(dir, VintageSuites.Nested::class.java, case, "Top", "Sub", case.name)
+        System.setProperty(AgentContract.OBSERVE_PROPERTY, "true")
+        val filter = SelectionFilter(false)
+
+        assertTrue(filter.apply(leaf).included())
+        assertContains(recordOf(filter, dir), "${leaf.uniqueId}\tincluded\tCLASS_RUNS_WHOLE")
+    }
+
+    @Test
+    fun `a complement run runs a vintage test its JUnit 3 suite runs whole though the record lists it`(@TempDir dir: File) {
+        val case = VintageSuites.Case::class.java
+        val leaf = underRunner(dir, VintageSuites.Nested::class.java, case, "Top", "Sub", case.name)
+        complementing(dir, leaf.uniqueId.toString())
+        val filter = SelectionFilter(false)
+
+        assertTrue(filter.apply(leaf).included())
+        assertContains(recordOf(filter, dir), "${leaf.uniqueId}\tincluded\tNOT_ALREADY_RAN")
+    }
+
+    @Test
+    fun `the console tally counts each test once, a test its runner runs whole under its own key`(@TempDir dir: File) {
+        val case = VintageSuites.Case::class.java
+        val leaf = underRunner(dir, VintageSuites.Nested::class.java, case, "Top", "Sub", case.name)
+        val filter = SelectionFilter(false)
+        filter.apply(leaf)
+        filter.apply(Descriptor(testId("Alpha"), test = true))
+        filter.apply(Descriptor(testId("Beta"), test = true))
+        val run = SelectionFilter::class.java.getDeclaredField("run").apply { isAccessible = true }.get(filter)
+        val line = run.javaClass.getDeclaredMethod("tallyLine").apply { isAccessible = true }.invoke(run) as String
+
+        assertTrue(line.startsWith("[yoriwake] of 3 tests discovered:"), line)
+        assertContains(line, " ${AgentContract.RULE_CLASS_RUNS_WHOLE}=1")
+        assertEquals(3, Regex("=(\\d+)").findAll(line).sumOf { it.groupValues[1].toInt() }, line)
     }
 
     @Test

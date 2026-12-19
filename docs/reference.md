@@ -1309,6 +1309,11 @@ applies the same change: `./gradlew -I scripts/junit-vintage.init.gradle.kts tes
   even one the map has never seen.
   `decisions.tsv` records its listed tests as `CLASS_RUNS_WHOLE`. A runner whose first such test
   appears after the map was recorded is judged by its listed tests until the next capture.
+- A class with a JUnit 3 `suite()` method (or `@RunWith(AllTests.class)`), and one whose runner is
+  not `Filterable`, alone or as a member of a `Suite`, runs its tests under vintage whatever
+  selection leaves out: its runner cannot drop a test in a sub-suite, under a `TestSetup` or in an
+  adapted JUnit 4 class. Its tests are never left out, and are recorded `CLASS_RUNS_WHOLE` and
+  counted `class-runs-whole`. A plain JUnit 3 `TestCase`, alone or in a `Suite`, is still narrowed.
 - A vintage test's id names no class, so its class's `@BeforeClass` and `@AfterClass` run in a
   window no test owns (as a Kotest spec's do), with the setup of the class that runs next: a
   change only they reach runs every test of their JVM, and every test (`startup-coverage`) when

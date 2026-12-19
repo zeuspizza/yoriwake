@@ -53,6 +53,9 @@ public class SelectionFilter implements PostDiscoveryFilter {
     /** Memo for {@link #anySiblingSelects}: outermost class id -> does anything in it select. */
     private final Map<String, Boolean> classSelects = new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** Which vintage tests their runner runs whatever this filter answers. */
+    private final VintageRunners vintageRunners = new VintageRunners();
+
     /** Required by {@link java.util.ServiceLoader}: JUnit instantiates filters with no arguments. */
     public SelectionFilter() {
         this(PlatformEvents.planExecuting());
@@ -301,6 +304,15 @@ public class SelectionFilter implements PostDiscoveryFilter {
             record(descriptor, verdict);
             return FilterResult.included("its engine runs nothing once one of its tests is left out");
         }
+        // Its runner would run it anyway, so leaving it out would only make the record wrong.
+        if (!verdict.included() && vintageRunners.runsWhole(descriptor)) {
+            verdict = Verdict.CLASS_RUNS_WHOLE;
+        }
+        if (verdict == Verdict.CLASS_RUNS_WHOLE) {
+            run.countClassRunsWhole();
+            record(descriptor, verdict);
+            return FilterResult.included(verdict.reasonToken());
+        }
         run.count(FilterRule.reasonOf(current, id, descriptor.isTest()));
 
         if (current.isFullRun()) {
@@ -327,7 +339,8 @@ public class SelectionFilter implements PostDiscoveryFilter {
      * cannot be read; else every test but those it lists as ran, matched by exact id. A container with
      * children is judged through them; a leaf container and a test of an engine that runs everything
      * always run, whatever the record lists. So does a leaf that is both container and test, such as a
-     * Spock data-driven feature: a dry run reports it finished without running it.
+     * Spock data-driven feature: a dry run reports it finished without running it; and a vintage test
+     * whose runner would run it anyway.
      */
     private FilterResult complement(TestDescriptor descriptor) {
         SelectionRun.Complement read = run.complementRecord();
@@ -344,6 +357,12 @@ public class SelectionFilter implements PostDiscoveryFilter {
             run.countComplementRan();
             record(descriptor, Verdict.ENGINE_RUNS_EVERYTHING);
             return FilterResult.included("its engine runs nothing once one of its tests is left out");
+        }
+        // Its runner runs it again whatever the record lists.
+        if (vintageRunners.runsWhole(descriptor)) {
+            run.countComplementRan();
+            record(descriptor, Verdict.NOT_ALREADY_RAN);
+            return FilterResult.included("its runner runs its class whole");
         }
         if (descriptor.getType() == TestDescriptor.Type.TEST && read.ran.containsKey(id)) {
             run.countLeftOut();

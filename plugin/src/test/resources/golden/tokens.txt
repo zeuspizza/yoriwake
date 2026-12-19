@@ -29,6 +29,7 @@ capture-mode	shared
 class-runs-whole	junit4-not-filterable
 class-runs-whole	junit4-runner
 class-runs-whole	junit4-shape
+console-tally	class-runs-whole
 console-tally	engine-runs-everything
 console-tally	full-run
 console-tally	not-in-map

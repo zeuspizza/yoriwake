@@ -85,6 +85,7 @@ public final class SelectionRun {
 
     // Apart from the tally, which counts the selector's reasons: the selector never judged these.
     private final AtomicInteger engineRunsEverything = new AtomicInteger();
+    private final AtomicInteger classRunsWhole = new AtomicInteger();
 
     // A complement run's record, read once; and what it left out and ran, for its note.
     private volatile Complement complement;
@@ -300,6 +301,11 @@ public final class SelectionRun {
         engineRunsEverything.incrementAndGet();
     }
 
+    /** Counts one test its class's runner runs whatever selection decides. */
+    public void countClassRunsWhole() {
+        classRunsWhole.incrementAndGet();
+    }
+
     /** The configured always-run patterns, each remembering whether it matched. */
     public AlwaysRun alwaysRun() {
         return alwaysRun;
@@ -417,34 +423,46 @@ public final class SelectionRun {
     // At JVM exit because there is no end-of-discovery callback and the count is only complete then.
     private void reportTallyOnExit() {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            int engineForced = engineRunsEverything.get();
-            int total = engineForced;
-            for (int count : tally.values()) {
-                total += count;
-            }
-            if (total == 0) {
+            String line = tallyLine();
+            if (line == null) {
                 return;
             }
             // An observing run's own line comes from the decode, which joins verdicts with outcomes.
-            if (observing()) {
-                reportPins();
-                return;
+            if (!observing()) {
+                System.out.println(line);
             }
-            StringBuilder line = new StringBuilder("[yoriwake] of " + total + " tests discovered:");
-            for (Selector.Decision.Reason reason : Selector.Decision.Reason.values()) {
-                Integer count = tally.get(reason);
-                if (count != null) {
-                    line.append(' ').append(reason.token())
-                            .append('=').append(count);
-                }
-            }
-            if (engineForced > 0) {
-                line.append(' ').append(AgentContract.RULE_ENGINE_RUNS_EVERYTHING)
-                        .append('=').append(engineForced);
-            }
-            System.out.println(line);
             reportPins();
         }));
+    }
+
+    /** The {@code of N tests discovered} line, each test under one key; null when none was judged. */
+    String tallyLine() {
+        int engineForced = engineRunsEverything.get();
+        int runsWhole = classRunsWhole.get();
+        int total = engineForced + runsWhole;
+        for (int count : tally.values()) {
+            total += count;
+        }
+        if (total == 0) {
+            return null;
+        }
+        StringBuilder line = new StringBuilder("[yoriwake] of " + total + " tests discovered:");
+        for (Selector.Decision.Reason reason : Selector.Decision.Reason.values()) {
+            Integer count = tally.get(reason);
+            if (count != null) {
+                line.append(' ').append(reason.token())
+                        .append('=').append(count);
+            }
+        }
+        if (engineForced > 0) {
+            line.append(' ').append(AgentContract.RULE_ENGINE_RUNS_EVERYTHING)
+                    .append('=').append(engineForced);
+        }
+        if (runsWhole > 0) {
+            line.append(' ').append(AgentContract.RULE_CLASS_RUNS_WHOLE)
+                    .append('=').append(runsWhole);
+        }
+        return line.toString();
     }
 
     // A pattern with a typo matches nothing and stays green, so unmatched patterns are named.
