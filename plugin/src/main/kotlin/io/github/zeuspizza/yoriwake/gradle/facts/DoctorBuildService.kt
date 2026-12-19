@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * build and printed once, however many `yoriwakeDoctor<Task>` tasks run, whichever project applies
  * the plugin.
  */
-internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Params> {
+internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Params>, AutoCloseable {
 
     interface Params : BuildServiceParameters {
         val rootDir: DirectoryProperty
@@ -71,8 +71,17 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
     /** One tracked path per directory, listed once per build, for every task's gap detectors. */
     val trackedDirs: List<String>? by lazy { DoctorGaps.trackedDirs(git) }
 
-    /** The map root's `doctor.json`, which every task's closes and the replay section go to. */
-    val rootFile: DoctorReplay.RootFile by lazy { DoctorReplay.RootFile(File(parameters.mapRoot.get().asFile, Doctor.DOCTOR_FILE)) }
+    private val rootPath get() = File(parameters.mapRoot.get().asFile, Doctor.DOCTOR_FILE)
+
+    /**
+     * The map root's `doctor.json`, which every task's closes and the replay section go to. Every
+     * copy of the plugin in this build names it alike; [close] forgets that this build wrote it.
+     */
+    val rootFile: DoctorReplay.RootFile by lazy { DoctorReplay.RootFile(rootPath, BUILD) }
+
+    override fun close() {
+        DoctorReplay.RootFile.release(rootPath, BUILD)
+    }
 
     val build: Doctor.Build by lazy {
         val root = parameters.rootDir.get().asFile
@@ -167,6 +176,9 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
 
     companion object {
         private const val NAME = "yoriwakeDoctorBuild"
+
+        /** Names the running build to [DoctorReplay.RootFile]: one build runs at a time in a Gradle JVM, and each closes this service. */
+        private const val BUILD = "gradle"
 
         /**
          * One per build, or one per copy of the plugin when the build loads it through several

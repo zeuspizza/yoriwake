@@ -28,6 +28,7 @@ import org.codehaus.plexus.util.xml.Xpp3Dom
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.util.Collections
+import java.util.UUID
 import java.util.WeakHashMap
 
 /**
@@ -59,7 +60,9 @@ class DoctorMojo : AbstractMojo() {
         // Keyed by the request, which every module's session shares however the build is threaded.
         val memo = memos.computeIfAbsent(session.request) {
             val version = session.systemProperties.getProperty("maven.version") ?: "unknown"
-            val rootFile = DoctorReplay.RootFile(File(home, Doctor.DOCTOR_FILE))
+            // Every copy of the plugin in this build names it alike, by an id kept on the repository
+            // session every copy shares, and a later build in this JVM otherwise.
+            val rootFile = DoctorReplay.RootFile(File(home, Doctor.DOCTOR_FILE), buildId())
             val build = Doctor.build(
                 host = Doctor.Host.MAVEN,
                 version = version,
@@ -245,9 +248,17 @@ class DoctorMojo : AbstractMojo() {
     }
 
     /** What one invocation works out once: the build's answers, the root file and the tracked paths. */
+    private fun buildId(): String {
+        val data = session.repositorySession.data
+        data.set(BUILD_ID, null, UUID.randomUUID().toString())
+        return data.get(BUILD_ID) as String
+    }
+
     private class Memo(val build: Doctor.Build, val rootFile: DoctorReplay.RootFile, val trackedDirs: List<String>?)
 
     private companion object {
+        const val BUILD_ID = "yoriwake.doctor.build"
+
         val memos: MutableMap<MavenExecutionRequest, Memo> = Collections.synchronizedMap(WeakHashMap())
     }
 }
