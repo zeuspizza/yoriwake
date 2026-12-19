@@ -826,8 +826,25 @@ internal fun pathIgnoreDeclaration(
     paths: List<String>,
     buildMemo: BuildMemo?,
 ): PathIgnore.Declaration? {
+    val probe = pathIgnoreProbe(project, entries, defaults, sourceDirs, buildMemo)
+    if (paths.none(probe::matches)) return null
+    val outside = against.map { ChangeDetection.outsideRoot(project.providers, project.rootDir, it, buildMemo) }
+    return probe.withOutsideRoot(if (null in outside) paths.toSet() else outside.flatMap { it.orEmpty() }.toSet())
+}
+
+/**
+ * The declaration a selecting run applies, before the paths git reports outside the root are known:
+ * what `yoriwakeDoctor` judges the defaults by.
+ */
+internal fun pathIgnoreProbe(
+    project: Project,
+    entries: List<String>,
+    defaults: Boolean,
+    sourceDirs: List<String>,
+    buildMemo: BuildMemo?,
+): PathIgnore.Declaration {
     val facts = projectFacts(project, buildMemo)
-    val probe = PathIgnore.Declaration(
+    return PathIgnore.Declaration(
         entries,
         project.rootDir,
         sourceDirs,
@@ -839,9 +856,6 @@ internal fun pathIgnoreDeclaration(
         sourceSetNames = facts.sourceSetNames,
         nodeStrict = pathIgnoreNodeStrict(project),
     )
-    if (paths.none(probe::matches)) return null
-    val outside = against.map { ChangeDetection.outsideRoot(project.providers, project.rootDir, it, buildMemo) }
-    return probe.withOutsideRoot(if (null in outside) paths.toSet() else outside.flatMap { it.orEmpty() }.toSet())
 }
 
 /**

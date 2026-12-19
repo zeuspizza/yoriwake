@@ -26,6 +26,9 @@ public final class Wizard implements Entry {
         String readLine(String prompt);
     }
 
+    /** The root {@code doctor.json}'s version this wizard reads; the doctor's {@code PAYLOAD_VERSION}. */
+    static final int PAYLOAD_VERSION = 2;
+
     private final Console console;
 
     /** On the process's terminal, when it has one. */
@@ -54,12 +57,20 @@ public final class Wizard implements Entry {
             return 2;
         }
         File file = new File(args[1]);
+        Map<?, ?> root;
         Map<?, ?> replay;
         try {
             Object json = Json.parse(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
-            replay = json instanceof Map && ((Map<?, ?>) json).get("replay") instanceof Map ? (Map<?, ?>) ((Map<?, ?>) json).get("replay") : null;
+            root = json instanceof Map ? (Map<?, ?>) json : null;
+            replay = root != null && root.get("replay") instanceof Map ? (Map<?, ?>) root.get("replay") : null;
         } catch (IOException | RuntimeException e) {
             err.println("[yoriwake] doctor: could not read " + file + ": " + e.getMessage());
+            return 1;
+        }
+        Object version = root == null ? null : root.get("version");
+        if (root != null && !(version instanceof Number && ((Number) version).intValue() == PAYLOAD_VERSION)) {
+            err.println("[yoriwake] doctor: " + file + " was written by another release (version " + version
+                + "); run the doctor of this release again");
             return 1;
         }
         if (replay == null) {
@@ -77,19 +88,29 @@ public final class Wizard implements Entry {
             }
         }
         List<Object> questions = list(replay.get("questions"));
-        if (questions.isEmpty()) {
+        List<Map<?, ?>> closes = new ArrayList<>();
+        for (Object c : list(root.get("closes"))) {
+            if (c instanceof Map) {
+                closes.add((Map<?, ?>) c);
+            }
+        }
+        boolean closable = closes.stream().anyMatch(c -> c.get("line") instanceof String);
+        if (questions.isEmpty() && !closable) {
             out.println("Nothing to ask.");
+            closes.forEach(c -> listed(out, c));
             print(out, recommended);
             return 0;
         }
         if (console == null) {
-            out.println("No terminal is attached, so nothing is asked. The questions, with what each answer adds:");
+            out.println(questions.isEmpty() ? "No terminal is attached, so nothing is asked."
+                    : "No terminal is attached, so nothing is asked. The questions, with what each answer adds:");
             for (Object q : questions) {
                 Map<?, ?> question = (Map<?, ?>) q;
                 out.println("  " + question.get("question"));
                 out.println("    yes: " + joined(strings(question.get("yes"))));
                 out.println("    no: " + joined(strings(question.get("no"))));
             }
+            closes.forEach(c -> listed(out, c));
             print(out, recommended);
             return 0;
         }
@@ -102,6 +123,26 @@ public final class Wizard implements Entry {
                 return 0;
             }
             configuration.addAll(strings(question.get(yes ? "yes" : "no")));
+        }
+        for (Map<?, ?> c : closes) {
+            if (!(c.get("line") instanceof String)) {
+                listed(out, c);
+                continue;
+            }
+            for (String detail : strings(c.get("details"))) {
+                out.println("  " + detail);
+            }
+            if (c.get("remedy") instanceof String) {
+                out.println("  costs: " + c.get("remedy"));
+            }
+            Boolean yes = ask("Close this gap? " + c.get("sentence") + " [y/n] ", out);
+            if (yes == null) {
+                out.println("No answer; nothing written.");
+                return 0;
+            }
+            if (yes) {
+                configuration.add((String) c.get("line"));
+            }
         }
         print(out, configuration);
         if (configuration.isEmpty()) {
@@ -147,6 +188,20 @@ public final class Wizard implements Entry {
                 return false;
             }
             out.println("Answer y or n.");
+        }
+    }
+
+    /** A closing setting the wizard does not ask about: its sentence, evidence and what to do, adding no line. */
+    private static void listed(PrintStream out, Map<?, ?> c) {
+        out.println("A setting that closes a gap: " + c.get("sentence"));
+        for (String detail : strings(c.get("details"))) {
+            out.println("  " + detail);
+        }
+        if (c.get("remedy") instanceof String) {
+            out.println("  costs: " + c.get("remedy"));
+        }
+        if (c.get("line") instanceof String) {
+            out.println("  line: " + c.get("line"));
         }
     }
 

@@ -181,6 +181,12 @@ internal object PathIgnore {
             entries, rootDir, sourceDirs, buildLogicDirs, outside, defaults, maven, moduleDirs, sourceFiles,
             includedBuildDirs, sourceSetNames, nodeStrict,
         )
+
+        /** This declaration with [strict] as [nodeStrict]. */
+        fun withNodeStrict(strict: Boolean) = Declaration(
+            entries, rootDir, sourceDirs, buildLogicDirs, outsideRoot, defaults, maven, moduleDirs, sourceFiles,
+            includedBuildDirs, sourceSetNames, strict,
+        )
     }
 
     /**

@@ -73,6 +73,7 @@ class PublishedTokensTest {
         add("doctor-finding", Doctor.Token.entries.map { it.token })
         add("doctor-severity", Doctor.Severity.entries.map { it.token })
         add("doctor-source", Doctor.Source.entries.map { it.token })
+        add("doctor-gap", SettingsCatalog.ENTRIES.mapNotNull { it.closes?.token })
         add("doctor-replay-state", io.github.zeuspizza.yoriwake.gradle.report.DoctorReplay.State.entries.map { it.token })
         add("trial-state", io.github.zeuspizza.yoriwake.gradle.report.TrialReport.State.entries.map { it.token })
         add("trial-reason", io.github.zeuspizza.yoriwake.gradle.report.TrialReport.Reason.entries.map { it.token })
@@ -133,5 +134,11 @@ class PublishedTokensTest {
     fun `the contract lists no other token`() {
         val extra = documented() - golden().toSet()
         assertTrue(extra.isEmpty(), "${contract.name} lists tokens the golden list does not have: $extra")
+    }
+
+    @Test
+    fun `the contract states the doctor payload's version`() {
+        val stated = Regex("""the doctor payload version: (\d+)\.""").find(contract.readText())?.groupValues?.get(1)
+        assertEquals(Doctor.PAYLOAD_VERSION.toString(), stated)
     }
 }

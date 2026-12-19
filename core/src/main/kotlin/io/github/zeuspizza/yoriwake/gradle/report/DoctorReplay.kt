@@ -33,6 +33,9 @@ internal object DoctorReplay {
         else "--$name" + (value?.let { " $it" } ?: "")
 
     const val HEADING = "From a replay of this build's history"
+
+    /** What precedes the wizard's command where only settings that close a gap are offered. */
+    const val CLOSES_WIZARD = "To add the settings that close a gap one at a time: "
     const val QUESTIONS_HEADING = "Questions the replay cannot decide"
 
     /** One trade-off the table leaves to the user, with the lines each answer adds to [Section.recommended]'s. */
@@ -82,9 +85,7 @@ internal object DoctorReplay {
         val entry = entry(name) ?: return null
         val prefix = if (host == Doctor.Host.MAVEN) "-D" else "-P"
         return when {
-            entry.extension != null && host == Doctor.Host.MAVEN ->
-                "<${entry.extension}>true</${entry.extension}>  (in the yoriwake plugin's <configuration>)"
-            entry.extension != null -> "yoriwake { ${entry.extension} = true }"
+            entry.extension != null -> Doctor.settingLine(entry, "true", host)
             entry.property == SettingNames.MODE -> "${flag(name, entry, host)}  (beside $prefix${SettingNames.SELECT}, on the selecting job)"
             entry.read == SettingsCatalog.Read.RECORDING -> "${flag(name, entry, host)}  (on the recording job)"
             else -> "${flag(name, entry, host)}  (on the selecting job)"
@@ -350,7 +351,11 @@ internal object DoctorReplay {
         } else null
     }
 
-    fun lines(section: Section, wizard: String?): List<String> = buildList {
+    /**
+     * The replay section's lines; [wizard], the command that answers its questions and offers the
+     * closing settings, follows the questions, or stands alone when only [closes] are offered.
+     */
+    fun lines(section: Section, wizard: String?, closes: Boolean = false): List<String> = buildList {
         add(HEADING)
         section.findings.forEach { f ->
             add("  ${f.sentence}")
@@ -373,11 +378,68 @@ internal object DoctorReplay {
                 add("      no: ${q.no.joinToString("; ").ifEmpty { "nothing to add" }}")
             }
             wizard?.let { add("  To answer them one at a time: $it") }
+        } else if (closes) {
+            wizard?.let { add("  $CLOSES_WIZARD$it") }
         }
     }
 
-    /** Writes the section as the root `doctor.json`, which the wizard reads. */
-    fun write(file: File, section: Section) {
+    /**
+     * The map root's `doctor.json` as one build writes it: the replay section once it is known, and
+     * every task's and the build's closing settings, merged as each doctor task adds its own, so the
+     * file is complete once the last one finished, whatever order they ran in. Rewritten whole, under
+     * this object's lock, each time either changes once the section is known.
+     */
+    class RootFile(private val file: File) {
+        private var section: Section? = null
+        private var wizardNamed = false
+        private val merged = LinkedHashMap<Triple<String?, String?, String?>, Pair<Finding, MutableSet<String>>>()
+        private val tasks = HashMap<Triple<String?, String?, String?>, MutableSet<String>>()
+
+        /** The closes collected so far, one per setting, gap and line, the tasks that showed each in its details. */
+        val closes: List<Finding>
+            @Synchronized get() = merged.map { (key, value) ->
+                val (first, details) = value
+                val by = tasks[key].orEmpty()
+                first.copy(details = details.toList() + listOfNotNull(by.takeIf { it.isNotEmpty() }?.joinToString(", ", "shown by ")))
+            }
+
+        /**
+         * Writes [section] with the closes collected so far, and answers whether the wizard is to be
+         * named with it: when the section has questions or a close was collected. Then it is named
+         * once, here.
+         */
+        @Synchronized
+        fun write(section: Section): Boolean {
+            this.section = section
+            write(file, section, closes)
+            val named = !wizardNamed && (section.questions.isNotEmpty() || merged.isNotEmpty())
+            if (named) wizardNamed = true
+            return named
+        }
+
+        /**
+         * Adds [found], [task]'s closes or, with no task, the build's; rewrites the file once the
+         * section is known. True when these are the first closes to arrive after the section was
+         * written without naming the wizard, so the caller names it now.
+         */
+        @Synchronized
+        fun add(task: String?, found: List<Finding>): Boolean {
+            if (found.isEmpty()) return false
+            found.forEach { f ->
+                val key = Triple(f.setting, f.gap, f.line)
+                merged.getOrPut(key) { f to LinkedHashSet() }.second.addAll(f.details)
+                task?.let { tasks.getOrPut(key) { sortedSetOf() } += it }
+            }
+            val written = section ?: return false
+            write(file, written, closes)
+            if (wizardNamed) return false
+            wizardNamed = true
+            return true
+        }
+    }
+
+    /** Writes the section and [closes] as the root `doctor.json`, which the wizard reads. */
+    fun write(file: File, section: Section, closes: List<Finding> = emptyList()) {
         fun array(items: List<String>) = if (items.isEmpty()) "[]" else items.joinToString(",\n      ", "[\n      ", "\n    ]")
         val text = buildString {
             append("{\n")
@@ -394,7 +456,10 @@ internal object DoctorReplay {
                     },
                 ),
             ).append("\n")
-            append("  }\n")
+            append("  },\n")
+            append("  \"closes\": ").append(
+                if (closes.isEmpty()) "[]" else closes.joinToString(",\n    ", "[\n    ", "\n  ]") { json(it) },
+            ).append("\n")
             append("}\n")
         }
         file.parentFile.mkdirs()

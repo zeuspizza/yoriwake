@@ -5,6 +5,7 @@ import io.github.zeuspizza.yoriwake.gradle.Settings
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
+import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorReplay
 import io.github.zeuspizza.yoriwake.gradle.report.buildLines
 import io.github.zeuspizza.yoriwake.gradle.tasks.ReplayTask
@@ -55,6 +56,9 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
 
     private val git by lazy { ChangeDetection.directRunner(parameters.rootDir.get().asFile) }
 
+    /** Whether the root is a git checkout, so that an unlisted tracked tree is worth reporting. */
+    val checkout: Boolean get() = gitFacts is Doctor.Git.Checkout
+
     private val gitFacts: Doctor.Git by lazy {
         Doctor.git(git, parameters.explicitBase.orNull?.let { ChangeDetection.Base(it, "-P${Settings.BASE}") })
     }
@@ -63,6 +67,12 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
         val base = (gitFacts as? Doctor.Git.Checkout)?.base
         ChangeSet(base, base?.let { runCatching { ChangeDetection.changedPaths(git, parameters.rootDir.get().asFile, it) }.getOrNull() })
     }
+
+    /** One tracked path per directory, listed once per build, for every task's gap detectors. */
+    val trackedDirs: List<String>? by lazy { DoctorGaps.trackedDirs(git) }
+
+    /** The map root's `doctor.json`, which every task's closes and the replay section go to. */
+    val rootFile: DoctorReplay.RootFile by lazy { DoctorReplay.RootFile(File(parameters.mapRoot.get().asFile, Doctor.DOCTOR_FILE)) }
 
     val build: Doctor.Build by lazy {
         val root = parameters.rootDir.get().asFile
@@ -73,7 +83,7 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
             git = gitFacts,
             ci = Doctor.ciFiles(root, Doctor.Host.GRADLE),
             mapRoot = parameters.mapRoot.get().asFile,
-        )
+        ).also { rootFile.add(null, it.closes) }
     }
 
     /** Prints the build section the first time any task asks; later calls print nothing. */
@@ -126,16 +136,34 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
             defaultOutput = parameters.defaultReplayDir.getOrElse(false),
         )
         val file = File(parameters.mapRoot.get().asFile, Doctor.DOCTOR_FILE)
-        runCatching { DoctorReplay.write(file, section) }
-            .exceptionOrNull()?.let { logger.lifecycle("[yoriwake] could not write $file: $it") }
-        val wizard = if (section.questions.isEmpty()) null else runCatching {
-            McpJar.extractTo(parameters.cacheDir.get().asFile)?.let {
-                McpJar.command(it, listOf("doctor", "--interactive", file.absolutePath))
-                    .joinToString(" ") { arg -> if (arg.any(Char::isWhitespace)) "\"$arg\"" else arg }
-            }
-        }.getOrNull()
-        DoctorReplay.lines(section, wizard).forEach { logger.lifecycle("[yoriwake] $it") }
+        val named = runCatching { rootFile.write(section) }.getOrElse {
+            logger.lifecycle("[yoriwake] could not write $file: $it")
+            section.questions.isNotEmpty()
+        }
+        val wizard = if (named) wizardCommand() else null
+        DoctorReplay.lines(section, wizard, rootFile.closes.isNotEmpty()).forEach { logger.lifecycle("[yoriwake] $it") }
     }
+
+    /**
+     * Adds [task]'s closes to the map root's `doctor.json`; when they are the first to arrive after
+     * the replay section was printed without the wizard, names it now.
+     */
+    fun addCloses(logger: Logger, task: String, closes: List<Doctor.Finding>) {
+        val name = runCatching { rootFile.add(task, closes) }.getOrElse {
+            logger.lifecycle("[yoriwake] could not write the map root's doctor.json: $it")
+            false
+        }
+        if (name) wizardCommand()?.let { logger.lifecycle("[yoriwake] ${DoctorReplay.CLOSES_WIZARD}$it") }
+    }
+
+    /** The command that runs the wizard over the map root's `doctor.json`, or null when its jar could not be extracted. */
+    private fun wizardCommand(): String? = runCatching {
+        val file = File(parameters.mapRoot.get().asFile, Doctor.DOCTOR_FILE)
+        McpJar.extractTo(parameters.cacheDir.get().asFile)?.let {
+            McpJar.command(it, listOf("doctor", "--interactive", file.absolutePath))
+                .joinToString(" ") { arg -> if (arg.any(Char::isWhitespace)) "\"$arg\"" else arg }
+        }
+    }.getOrNull()
 
     companion object {
         private const val NAME = "yoriwakeDoctorBuild"

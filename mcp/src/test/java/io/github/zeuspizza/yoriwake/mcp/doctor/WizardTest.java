@@ -32,7 +32,7 @@ class WizardTest {
                 + " \"yes\": [\"" + OPTIMISTIC + "\"], \"no\": []},\n"
                 + "      {\"token\": \"replay-recording\", \"question\": \"row B adds isolatedCaptureBudget=2x: does your recording job afford it?\","
                 + " \"yes\": [\"" + BUDGET + "\"], \"no\": []}\n    ]";
-        String json = "{\n  \"version\": 1,\n  \"replay\": {\n    \"state\": \"recommended\",\n    \"findings\": [],\n"
+        String json = "{\n  \"version\": 2,\n  \"replay\": {\n    \"state\": \"recommended\",\n    \"findings\": [],\n"
                 + "    \"recommended\": [\n"
                 + "      {\"token\": \"opt-in\", \"severity\": \"narrows\", \"source\": \"replay\", \"sentence\": \"narrowDependencies narrows: a cost\","
                 + " \"remedy\": null, \"details\": [], \"line\": \"" + A1.replace("\"", "\\\"") + "\"},\n"
@@ -165,7 +165,7 @@ class WizardTest {
     @Test
     void aWrongInvocationOrAFileWithoutAReplayAnswerFails(@TempDir File dir) throws IOException {
         File noReplay = new File(dir, "task-doctor.json");
-        Files.write(noReplay.toPath(), "{\"version\": 1, \"findings\": []}".getBytes(StandardCharsets.UTF_8));
+        Files.write(noReplay.toPath(), "{\"version\": 2, \"findings\": []}".getBytes(StandardCharsets.UTF_8));
 
         assertEquals(2, exit(new Wizard(null)));
         assertEquals(2, exit(new Wizard(null), "--interactive"));
@@ -197,5 +197,62 @@ class WizardTest {
 
         assertTrue(output.contains("Nothing written."), output);
         assertEquals(List.of("doctor.json"), Arrays.asList(dir.list()));
+    }
+
+    private static final String NODE = "yoriwake { pathIgnoreNodeStrict = true }";
+
+    /** A map-root doctor.json with no question, one task-level and one build-level closing setting. */
+    private static File closesJson(File dir, int version) throws IOException {
+        String json = "{\n  \"version\": " + version + ",\n  \"replay\": {\"state\": \"no-table\", \"findings\": [],"
+                + " \"recommended\": [], \"questions\": []},\n  \"closes\": [\n"
+                + "    {\"token\": \"closes-gap\", \"severity\": \"info\", \"source\": \"static\","
+                + " \"sentence\": \"pathIgnoreNodeStrict closes a gap: a node test is skipped\", \"remedy\": \"a cost\","
+                + " \"details\": [\"web-ui/ is a Node project the defaults leave out\"], \"line\": \"" + NODE.replace("\"", "\\\"") + "\","
+                + " \"setting\": \"pathIgnoreNodeStrict\", \"gap\": \"node-script-reads\"},\n"
+                + "    {\"token\": \"closes-gap\", \"severity\": \"info\", \"source\": \"static\","
+                + " \"sentence\": \"trustedMaps closes a gap: a crafted map\", \"remedy\": \"a trusted list\","
+                + " \"details\": [\"ci.yml restores the map on pull requests with no trusted list\"], \"line\": null,"
+                + " \"setting\": \"trustedMaps\", \"gap\": \"restored-map-unvetted\"}\n  ]\n}\n";
+        File file = new File(dir, "doctor.json");
+        Files.write(file.toPath(), json.getBytes(StandardCharsets.UTF_8));
+        return file;
+    }
+
+    @Test
+    void aGapIsOfferedAndItsLineAddedOnYes(@TempDir File dir) throws IOException {
+        Scripted console = new Scripted("y", "n");
+
+        String output = run(new Wizard(console), closesJson(dir, 2));
+
+        assertTrue(console.prompts.get(0).startsWith("Close this gap? pathIgnoreNodeStrict closes a gap"), console.prompts.toString());
+        assertTrue(output.contains("A setting that closes a gap: trustedMaps closes a gap"), output);
+        assertTrue(output.contains("a trusted list"), output);
+        assertEquals(List.of(NODE), printedLines(output));
+    }
+
+    @Test
+    void aGapDeclinedAddsNoLine(@TempDir File dir) throws IOException {
+        String output = run(new Wizard(new Scripted("n")), closesJson(dir, 2));
+
+        assertTrue(output.contains("No line to add"), output);
+    }
+
+    @Test
+    void withoutATerminalEveryGapIsListed(@TempDir File dir) throws IOException {
+        String output = run(new Wizard(null), closesJson(dir, 2));
+
+        assertTrue(output.contains("pathIgnoreNodeStrict closes a gap") && output.contains("trustedMaps closes a gap"), output);
+        assertTrue(output.contains("line: " + NODE), output);
+        assertFalse(output.contains("The questions"), output);
+    }
+
+    @Test
+    void anotherReleasesFileIsRefused(@TempDir File dir) throws IOException {
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        int exit = new Wizard(null).run(new String[] {"--interactive", closesJson(dir, 1).getPath()},
+                new PrintStream(OutputStream.nullOutputStream()), new PrintStream(err, true, StandardCharsets.UTF_8));
+
+        assertEquals(1, exit);
+        assertTrue(err.toString(StandardCharsets.UTF_8).contains("run the doctor of this release again"));
     }
 }

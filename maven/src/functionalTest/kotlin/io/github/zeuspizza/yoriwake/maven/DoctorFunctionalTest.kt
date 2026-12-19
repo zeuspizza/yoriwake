@@ -137,4 +137,56 @@ class DoctorFunctionalTest {
         assertFalse("Gradle-only" in output, output)
         assertContains(output, "[yoriwake] lib surefire:test (default-test)")
     }
+
+    private val nodeIdTest = "lib/src/test/java/dev/demo/lib/NodeTest.java" to """
+        package dev.demo.lib;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertEquals;
+        class NodeTest {
+            static final String nodeId = "n-1";
+            @Test void named() { assertEquals("n-1", nodeId); }
+        }
+    """.trimIndent()
+
+    @Test
+    fun `the settings that close a gap the reactor shows are offered as Maven lines, and only until set`(@TempDir dir: File) {
+        val project = committed(
+            dir, "", nodeIdTest, "web-ui/package.json" to "{}\n", "web-ui/index.js" to "x\n",
+            ".github/workflows/ci.yml" to "on: [push, pull_request]\njobs:\n  test:\n    steps:\n      - uses: actions/cache@v4\n" +
+                "        with:\n          path: .yoriwake\n      - run: mvn verify\n",
+        )
+
+        val output = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib").succeeded().output
+
+        val lib = output.substringAfter("[yoriwake] lib surefire:test (default-test)")
+        assertContains(lib, "Settings that close a known gap")
+        assertContains(lib, "web-ui/ is a Node project the defaults leave out")
+        assertContains(lib, "<pathIgnoreNodeStrict>true</pathIgnoreNodeStrict>")
+        assertContains(output, "trustedMaps closes a gap")
+        assertContains(File(libMap(project), "doctor.json").readText(), "\"gap\": \"node-script-reads\"")
+        assertContains(File(project, ".yoriwake/doctor.json").readText(), "\"gap\": \"restored-map-unvetted\"")
+
+        File(project, "pom.xml").edit {
+            it.replace(
+                "<extensions>true</extensions>",
+                "<extensions>true</extensions>\n        <configuration><pathIgnoreNodeStrict>true</pathIgnoreNodeStrict></configuration>",
+            )
+        }
+        val set = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib").succeeded().output
+        assertFalse("pathIgnoreNodeStrict closes a gap" in set, set)
+    }
+
+    @Test
+    fun `the root doctor json lists every module's gap once, with the executions that showed it`(@TempDir dir: File) {
+        val project = committed(dir, "", nodeIdTest, "samples/other/pom.xml" to "<project/>\n", "web-ui/package.json" to "{}\n")
+
+        val output = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor").succeeded().output
+
+        assertEquals(1, Regex("doctor --interactive").findAll(output).count(), output)
+        val root = File(project, ".yoriwake/doctor.json").readText()
+        assertContains(root, "\"gap\": \"node-script-reads\"")
+        assertContains(root, "\"gap\": \"nested-build-run\"")
+        assertContains(root, "app surefire:test (default-test), ")
+        assertEquals(2, Regex("\"token\": \"closes-gap\"").findAll(root).count(), root)
+    }
 }

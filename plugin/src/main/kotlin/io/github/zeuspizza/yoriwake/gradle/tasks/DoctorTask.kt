@@ -2,6 +2,12 @@ package io.github.zeuspizza.yoriwake.gradle.tasks
 
 import io.github.zeuspizza.yoriwake.gradle.SettingSnapshot
 import io.github.zeuspizza.yoriwake.gradle.SettingValues
+import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
+import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
+import io.github.zeuspizza.yoriwake.gradle.facts.handedPaths
+import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
+import io.github.zeuspizza.yoriwake.gradle.wiring.extraTaskInputs
+import io.github.zeuspizza.yoriwake.gradle.wiring.pathIgnoreProbe
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.facts.DoctorBuildService
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
@@ -78,6 +84,27 @@ internal abstract class DoctorTask : DefaultTask() {
     @get:Internal
     lateinit var rootDir: File
 
+    // What the gap detectors read, built by the selecting run's own code at configuration: a task
+    // action may not touch Project under the configuration cache.
+    @get:Internal("the selecting run's pathIgnore declaration, plain values")
+    var pathIgnore: PathIgnore.Declaration? = null
+
+    @get:Internal
+    var pathIgnoreUnread: String? = null
+
+    /** What the test task hands its test JVM by path; absent when it could not be read. */
+    @get:Internal
+    abstract val handed: ListProperty<File>
+
+    @get:Internal
+    abstract val taskInputs: ListProperty<String>
+
+    @get:Internal("the test task's compiled test classes, searched for the names a path is kept by")
+    abstract val testClassesDirs: ConfigurableFileCollection
+
+    @get:Internal
+    var buildDirs: List<String> = emptyList()
+
     @get:Internal
     abstract val service: Property<DoctorBuildService>
 
@@ -114,12 +141,24 @@ internal abstract class DoctorTask : DefaultTask() {
                 trackedEdits = forcing?.getOrNull()?.second,
                 forcingFailure = forcing?.exceptionOrNull()?.let { it.message ?: it.toString() }
                     ?: if (!declined && change.base != null && change.changed == null) "git could not list the changed paths" else null,
+                pathIgnore = pathIgnore,
+                pathIgnoreUnread = pathIgnoreUnread ?: when {
+                    declined -> null
+                    service.checkout && service.trackedDirs == null -> "git could not list the tracked files"
+                    !taskInputs.isPresent -> "the test task's inputs could not be read"
+                    else -> null
+                },
+                handed = handed.orNull?.toSet(),
+                namedInClasses = DoctorGaps.namedInClasses(classpath.getOrDefault(emptyList()), buildDirs, testClassesDirs.files),
+                taskInputs = taskInputs.getOrElse(emptyList()),
+                trackedDirs = if (declined) null else service.trackedDirs,
             ),
             mapDir,
         )
         // Written before anything is logged, as the audit does.
         Doctor.write(mapDir, service.build, report)
         Doctor.lines(report).forEach { logger.lifecycle("[yoriwake] $it") }
+        service.addCloses(logger, report.task, report.closes)
     }
 
     internal companion object {
@@ -175,11 +214,22 @@ internal abstract class DoctorTask : DefaultTask() {
                 // Only what the doctor reads, so it reads no setting a build without it would not.
                 task.settingValues.set(SettingSnapshot.of(settings, Doctor.SETTINGS))
                 if (refusal == null) {
-                    task.sourceDirs = ForcingPaths.sourceDirs(
-                        project.rootDir, io.github.zeuspizza.yoriwake.gradle.facts.projectFacts(
-                            project, io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo.of(project),
-                        ).allSourceDirs,
-                    )
+                    val memo = io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo.of(project)
+                    val projectFacts = io.github.zeuspizza.yoriwake.gradle.facts.projectFacts(project, memo)
+                    task.sourceDirs = ForcingPaths.sourceDirs(project.rootDir, projectFacts.allSourceDirs)
+                    runCatching {
+                        pathIgnoreProbe(
+                            project, settings[SettingsCatalog.pathIgnore], settings[SettingsCatalog.pathIgnoreDefaults],
+                            task.sourceDirs, memo,
+                        )
+                    }.onSuccess { task.pathIgnore = it }.onFailure { task.pathIgnoreUnread = it.message ?: it.toString() }
+                    task.handed.set(project.provider { runCatching { handedPaths(test).toList() }.getOrNull() })
+                    val root = project.rootDir
+                    task.taskInputs.set(project.provider {
+                        runCatching { extraTaskInputs(root, test.inputs.files.files, test.classpath.files + test.testClassesDirs.files) }.getOrNull()
+                    })
+                    task.testClassesDirs.from(test.testClassesDirs)
+                    task.buildDirs = projectFacts.buildDirs.values.toList()
                 }
             }
             val aggregate = if (AGGREGATE in project.tasks.names) project.tasks.named(AGGREGATE)

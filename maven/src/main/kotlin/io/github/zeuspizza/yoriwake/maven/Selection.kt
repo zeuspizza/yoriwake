@@ -403,20 +403,27 @@ internal class Selection(
         )
         if (paths.none(probe::matches)) return null
         val outside = against.map { ChangeDetection.outsideRoot(git, root, it) }
-        return PathIgnore.Declaration(
+        return declaration(ignore, if (null in outside) paths.toSet() else outside.flatMap { it.orEmpty() }.toSet(), paths)
+    }
+
+    /**
+     * [ignore] as the run applies it to [paths], with [outsideRoot] the paths git reports outside
+     * the reactor root: what `mvn yoriwake:doctor` judges the defaults by, with none outside.
+     */
+    internal fun declaration(ignore: Settings.Ignore, outsideRoot: Set<String>, paths: List<String>): PathIgnore.Declaration =
+        PathIgnore.Declaration(
             entries = ignore.entries,
             rootDir = root,
             sourceDirs = sourceDirs(),
             buildLogicDirs = emptyList(),
-            outsideRoot = if (null in outside) paths.toSet() else outside.flatMap { it.orEmpty() }.toSet(),
-            defaults = defaults,
+            outsideRoot = outsideRoot,
+            defaults = ignore.defaultEntries,
             maven = true,
-            moduleDirs = moduleDirs,
+            moduleDirs = session.allProjects.mapNotNull { module -> module.basedir?.relativeToOrNull(root)?.invariantSeparatorsPath },
             sourceFiles = resourceFiles(paths),
             includedBuildDirs = if (ignore.defaults) emptyList() else null,
             nodeStrict = ignore.nodeStrict,
         )
-    }
 
     /**
      * Begins the selection record a complement run reads: the stamp and a token the test JVM writes

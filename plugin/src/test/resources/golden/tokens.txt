@@ -66,6 +66,7 @@ doctor-finding	cache-size
 doctor-finding	cache-step
 doctor-finding	ci-no-cache
 doctor-finding	ci-recipe
+doctor-finding	closes-gap
 doctor-finding	engine
 doctor-finding	engine-runs-every-spec
 doctor-finding	engine-unknown
@@ -99,6 +100,9 @@ doctor-finding	supported
 doctor-finding	test-jvm-java
 doctor-finding	tracked-edits
 doctor-finding	widening
+doctor-gap	nested-build-run
+doctor-gap	node-script-reads
+doctor-gap	restored-map-unvetted
 doctor-replay-state	cannot-tell
 doctor-replay-state	no-set
 doctor-replay-state	no-table

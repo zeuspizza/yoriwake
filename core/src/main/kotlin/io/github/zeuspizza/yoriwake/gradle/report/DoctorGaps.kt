@@ -1,0 +1,187 @@
+package io.github.zeuspizza.yoriwake.gradle.report
+
+import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
+import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
+import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
+import io.github.zeuspizza.yoriwake.gradle.report.Doctor.Finding
+import java.io.File
+
+/**
+ * Which known gaps this build shows: for each catalog setting that closes one
+ * ([SettingsCatalog.Entry.closes]), the detector that reads the evidence that setting would change
+ * this build's outcome. The doctor offers a closing setting only on that evidence, and never when
+ * the setting is already at its closing value.
+ */
+internal object DoctorGaps {
+
+    /** What a detector found: the evidence the gap applies here, or why it could not tell. */
+    sealed interface Outcome
+
+    /** [sentence] says where the build shows the gap, [details] lists what it found. */
+    data class Evidence(val sentence: String, val details: List<String> = emptyList()) : Outcome
+
+    /** The facts a detector needs could not be read: [what] could not be checked, because of [cause]. */
+    data class Unread(val what: String, val cause: String) : Outcome
+
+    /** What a build-level detector reads: the CI files at the root, null when they could not be listed. */
+    class BuildGapFacts(val ci: List<Doctor.CiFile>?, val host: Doctor.Host)
+
+    /** One gap's detector, at the level its gap is read at. */
+    sealed interface Detector {
+        val level: SettingsCatalog.Level
+
+        class Task(val detect: (Doctor.TaskFacts) -> Outcome?) : Detector {
+            override val level get() = SettingsCatalog.Level.TASK
+        }
+
+        class Build(val detect: (BuildGapFacts) -> Outcome?) : Detector {
+            override val level get() = SettingsCatalog.Level.BUILD
+        }
+    }
+
+    /** Every closing entry's detector; a test holds the keys to the catalog's closing entries both ways. */
+    val DETECTORS: Map<SettingsCatalog.Entry<*>, Detector> = mapOf(
+        SettingsCatalog.pathIgnoreNodeStrict to Detector.Task(::nodeProjects),
+        SettingsCatalog.pathIgnoreDefaults to Detector.Task(::nestedBuilds),
+        SettingsCatalog.trustedMaps to Detector.Build(::unvettedMaps),
+    )
+
+    /** A level's closes and the facts its detectors could not read, as `not-checked` findings. */
+    class Found(val closes: List<Finding>, val notChecked: List<Finding>)
+
+    /** The task-level gaps [facts] shows, none for a task a run declines. */
+    fun task(facts: Doctor.TaskFacts): Found {
+        if (facts.declined) return Found(emptyList(), emptyList())
+        return collect(SettingsCatalog.Level.TASK, facts.host) { entry, detector ->
+            if (closed(entry, facts)) null else (detector as Detector.Task).detect(facts)
+        }
+    }
+
+    fun build(facts: BuildGapFacts): Found = collect(SettingsCatalog.Level.BUILD, facts.host) { _, detector ->
+        (detector as Detector.Build).detect(facts)
+    }
+
+    private fun <T> closed(entry: SettingsCatalog.Entry<T>, facts: Doctor.TaskFacts): Boolean =
+        entry.closes?.closed(facts.settings[entry]) == true
+
+    private fun collect(
+        level: SettingsCatalog.Level,
+        host: Doctor.Host,
+        detect: (SettingsCatalog.Entry<*>, Detector) -> Outcome?,
+    ): Found {
+        val closes = mutableListOf<Finding>()
+        val unread = mutableListOf<Finding>()
+        SettingsCatalog.ENTRIES.forEach { entry ->
+            val gap = entry.closes ?: return@forEach
+            if (gap.level != level) return@forEach
+            val detector = DETECTORS[entry] ?: return@forEach
+            when (val outcome = runCatching { detect(entry, detector) }.getOrElse { Unread(entry.name, it.toString()) }) {
+                null -> Unit
+                is Unread -> unread += Doctor.notChecked(outcome.what, outcome.cause)
+                is Evidence -> closes += Finding(
+                    Doctor.Token.CLOSES_GAP.token, Doctor.Severity.INFO,
+                    "${entry.name} closes a gap: ${gap.why}",
+                    remedy = gap.cost,
+                    details = listOf(outcome.sentence) + outcome.details,
+                    line = if (level == SettingsCatalog.Level.TASK) Doctor.settingLine(entry, gap.shown, host) else null,
+                    setting = entry.name,
+                    gap = gap.token,
+                )
+            }
+        }
+        return Found(closes, unread.distinct())
+    }
+
+    /**
+     * Which of the given root-relative paths a compiled class on [classpath] names by its file name,
+     * as a selecting run asks before leaving a path out ([PathIgnore.apply]).
+     */
+    fun namedInClasses(classpath: Collection<File>, buildDirs: Collection<String>, testOutputs: Collection<File>): (Collection<String>) -> Set<String>? {
+        val artifacts by lazy { TaskArtifacts(classpath, buildDirs, testOutputs) }
+        return { candidates -> artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.FILE_NAME) }
+    }
+
+    /** One tracked path per directory below the directory [git] runs in, or null when git could not list them. */
+    fun trackedDirs(git: io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection.Runner): List<String>? =
+        git.run(listOf("ls-files"))?.let(::perDirectory)
+
+    /** One path per directory of [tracked], root-relative paths: the defaults are matched by directory. */
+    fun perDirectory(tracked: List<String>): List<String> =
+        tracked.filter { '/' in it }.groupBy { it.substringBeforeLast('/') }.map { (_, paths) -> paths.min() }.sorted()
+
+    private const val PATHS_UNREAD = "Whether a default of pathIgnore leaves out a file a test reaches"
+
+    /**
+     * The change set a selecting run keeps from [paths] under [declaration], with the run's own
+     * protections and its task-input gate. The map's read evidence is taken as complete: a map not
+     * recorded yet would hide the gap that opens once it is.
+     */
+    private fun applied(facts: Doctor.TaskFacts, paths: List<String>, declaration: PathIgnore.Declaration): PathIgnore.Applied =
+        PathIgnore.gated(
+            PathIgnore.apply(paths, declaration, { facts.handed }, facts.namedInClasses),
+            { true },
+            { facts.taskInputs },
+        )
+
+    /** [find] over the tracked paths and the run's declaration, when the host read them. */
+    private fun withPaths(facts: Doctor.TaskFacts, find: (List<String>, PathIgnore.Declaration) -> Outcome?): Outcome? {
+        facts.pathIgnoreUnread?.let { return Unread(PATHS_UNREAD, it) }
+        val paths = facts.trackedDirs ?: return null
+        val declaration = facts.pathIgnore ?: return null
+        return find(paths, declaration)
+    }
+
+    /**
+     * A Node project the defaults leave out that `pathIgnoreNodeStrict` would keep: a compiled class
+     * names `node` and none names another Node tool.
+     */
+    private fun nodeProjects(facts: Doctor.TaskFacts): Outcome? = withPaths(facts) { paths, declaration ->
+        fun leftOut(d: PathIgnore.Declaration) = applied(facts, paths, d).ignored
+            .filter { it.default && it.entry == PathIgnore.NODE_PROJECT }
+            .mapNotNullTo(sortedSetOf()) { PathIgnore.nodeProjectRoot(it.path, d) }
+        val roots = leftOut(declaration) - leftOut(declaration.withNodeStrict(true))
+        if (roots.isEmpty()) null else Evidence(
+            "${roots.joinToString(", ") { "$it/" }} ${if (roots.size == 1) "is a Node project" else "are Node projects"} " +
+                "the defaults leave out, and a compiled class of this task names `node`",
+        )
+    }
+
+    /** A build kept beside this one that the defaults leave out, with no test-task input putting them back. */
+    private fun nestedBuilds(facts: Doctor.TaskFacts): Outcome? = withPaths(facts) { paths, declaration ->
+        val roots = applied(facts, paths, declaration).ignored
+            .filter { it.default && it.entry == PathIgnore.NESTED_BUILD }
+            .mapNotNullTo(sortedSetOf()) { it.nestedRoot }
+        if (roots.isEmpty()) null else Evidence(
+            "${roots.joinToString(", ") { "$it/" }} ${if (roots.size == 1) "is a build" else "are builds"} this one " +
+                "neither includes nor builds, which no compiled class names and the test task is not handed; until " +
+                "a map records every test JVM's reads, a run keeps its files anyway",
+        )
+    }
+
+    /**
+     * A CI file that runs the build on pull requests and restores the map by a cache step of its
+     * own, with no trusted-maps list: the action passes one on pull requests itself.
+     */
+    private fun unvettedMaps(facts: BuildGapFacts): Outcome? {
+        val ci = facts.ci ?: return null
+        val restoring = ci.filter { it.runsBuild && it.cachesMap && !it.viaAction && !it.trustsMaps }
+        val files = restoring.filter { it.pullRequests == true }
+        if (files.isEmpty()) {
+            val unknown = restoring.filter { it.pullRequests == null }
+            return if (unknown.isEmpty()) null else Unread(
+                "Whether ${unknown.joinToString(", ") { it.path }} restores the map on pull requests without a trusted list",
+                "the doctor reads pull-request triggers on GitHub and GitLab only",
+            )
+        }
+        return Evidence(
+            "${files.joinToString(", ") { it.path }} ${if (files.size == 1) "restores" else "restore"} the map on pull " +
+                "requests with no trusted list",
+            listOfNotNull(
+                "write the list from the map digests a default-branch run records, and pass " +
+                    "${facts.host.flag}${SettingsCatalog.trustedMaps.property}=<file> on pull-request runs only",
+                "on GitHub Actions, zeuspizza/yoriwake-action does this itself".takeIf { facts.host.action && ci.any { it.github } },
+                "see ${Doctor.REFERENCE}#who-can-write-the-map-you-restore",
+            ),
+        )
+    }
+}

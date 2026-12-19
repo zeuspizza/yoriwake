@@ -14,6 +14,25 @@ internal const val OPT_INS_LEAD =
         "fewer tests than the safe rule; add one only if you accept what it can skip."
 internal const val RECOMMENDED_HEADING = "Recommended settings"
 
+/** The heading and first sentence of the block of settings that close a known gap. */
+internal const val CLOSES_HEADING = "Settings that close a known gap"
+internal const val CLOSES_LEAD =
+    "Off by default; each makes a run keep a test the default can skip, at the cost it names. Add one " +
+        "where the evidence matches your tests."
+
+/** A closing setting's lines under [CLOSES_HEADING], each indented by [indent]. */
+private fun closesLines(closes: List<Finding>, indent: String, heading: String = CLOSES_HEADING): List<String> = buildList {
+    if (closes.isEmpty()) return@buildList
+    add("$indent$heading")
+    add("$indent  $CLOSES_LEAD")
+    closes.forEach { c ->
+        add("$indent  ${c.sentence}")
+        c.details.forEach { add("$indent      $it") }
+        c.remedy?.let { add("$indent      costs: $it") }
+        c.line?.let { add("$indent    $it") }
+    }
+}
+
 private fun marker(f: Finding) = when (f.severity) {
     Doctor.Severity.BLOCKS -> "BLOCKS"
     Doctor.Severity.WIDENS -> "widens"
@@ -37,6 +56,7 @@ internal fun Doctor.buildLines(build: Doctor.Build): List<String> = buildList {
             r.line?.let { add("    $it") }
         }
     }
+    addAll(closesLines(build.closes, "", "$CLOSES_HEADING (build)"))
 }
 
 internal fun Doctor.lines(report: Doctor.Report): List<String> = buildList {
@@ -49,6 +69,7 @@ internal fun Doctor.lines(report: Doctor.Report): List<String> = buildList {
             r.line?.let { add("      $it") }
         }
     }
+    addAll(closesLines(report.closes, "  "))
     if (report.optIns.isNotEmpty()) {
         add("  $OPT_INS_HEADING")
         add("    $OPT_INS_LEAD")
@@ -68,6 +89,8 @@ internal fun json(f: Finding) = buildString {
     append(", \"remedy\": ").append(Json.string(f.remedy))
     append(", \"details\": ").append(Json.strings(f.details))
     append(", \"line\": ").append(Json.string(f.line))
+    append(", \"setting\": ").append(Json.string(f.setting))
+    append(", \"gap\": ").append(Json.string(f.gap))
     append("}")
 }
 
@@ -82,8 +105,10 @@ internal fun Doctor.write(mapDir: File, build: Doctor.Build, report: Doctor.Repo
         append("  \"task\": ").append(Json.string(report.task)).append(",\n")
         append("  \"build\": ").append(array(build.findings)).append(",\n")
         append("  \"buildRecommended\": ").append(array(build.recommended)).append(",\n")
+        append("  \"buildCloses\": ").append(array(build.closes)).append(",\n")
         append("  \"findings\": ").append(array(report.findings)).append(",\n")
         append("  \"recommended\": ").append(array(report.recommended)).append(",\n")
+        append("  \"closes\": ").append(array(report.closes)).append(",\n")
         append("  \"optIns\": ").append(array(report.optIns)).append("\n")
         append("}\n")
     }

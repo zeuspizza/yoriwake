@@ -26,6 +26,27 @@ internal object SettingsCatalog {
     /** What a build must have for the setting to change its selection, so the replay judges it. */
     enum class Applies { ANY_BUILD, PLAIN_JUNIT4, NOT_ISOLATED }
 
+    /** Where a gap's evidence is read: each test task's facts, or the build's (its CI files). */
+    enum class Level { TASK, BUILD }
+
+    /**
+     * A known case where the default skips a test that should run, which [Entry] closes when set to
+     * [value]. [token] names the gap in `doctor.json` and the contract, [why] says which test is
+     * skipped without it, [shown] is how the closing value prints in the line to add, [cost] what
+     * closing it takes. A null [value] stands for any value given (a file the user names).
+     */
+    class Gap<out T>(
+        val token: String,
+        val why: String,
+        val value: T,
+        val shown: String,
+        val cost: String,
+        val level: Level,
+    ) {
+        /** Whether [current], the setting's resolved value, already closes the gap. */
+        fun closed(current: @UnsafeVariance T): Boolean = if (value == null) current != null else current == value
+    }
+
     /** A setting's value type, as a build script or a POM assigns it. */
     sealed class Type<out T>(val kotlinName: String) {
         object Flag : Type<Boolean>("Boolean")
@@ -50,6 +71,7 @@ internal object SettingsCatalog {
      * [cost] says what a narrowing setting can skip, in a sentence that stands before its line
      * wherever it is offered. [bypass] marks a mode that drops the safe rule itself, which is never
      * offered. [mavenReplayNote] is why the replay on Maven lists a setting it judges on Gradle.
+     * [closes] is the gap the setting closes, which the doctor offers it for where the build shows it.
      */
     data class Entry<T>(
         val name: String,
@@ -71,6 +93,7 @@ internal object SettingsCatalog {
         val applies: Applies = Applies.ANY_BUILD,
         val replayNote: String? = null,
         val mavenReplayNote: String? = null,
+        val closes: Gap<T>? = null,
     ) {
         /** The setting's name in the replay's table: [name], or [OPTIMISTIC] for the mode. */
         val replayName: String
@@ -158,6 +181,15 @@ internal object SettingsCatalog {
     val trustedMaps = Entry<String?>(
         "trustedMaps", Type.Text, null, SettingNames.TRUSTED_MAPS, narrowing = false, Read.SELECTING,
         mavenProperty = SettingNames.TRUSTED_MAPS,
+        closes = Gap(
+            "restored-map-unvetted",
+            "a pull request can save a crafted map that its later runs restore, and that map can list any test as " +
+                "passing and skip it",
+            null, "<file>",
+            "a list of the map digests your default-branch runs record, kept where a pull request cannot write it, " +
+                "passed on pull-request runs only",
+            Level.BUILD,
+        ),
     )
     val isolatedCapture = Entry(
         "isolatedCapture", Type.Flag, false, SettingNames.ISOLATED_CAPTURE, narrowing = true, Read.RECORDING,
@@ -237,8 +269,30 @@ internal object SettingsCatalog {
     val fullRunEveryDays = extensionOnly<Int?>("fullRunEveryDays", Type.Count, null, Read.SELECTING)
     val largeChangeThreshold = extensionOnly("largeChangeThreshold", Type.Count, LargeChange.DEFAULT_THRESHOLD, Read.SELECTING)
     val pathIgnore = extensionOnly("pathIgnore", Type.Names, emptyList(), Read.SELECTING, keysDigest = true)
-    val pathIgnoreDefaults = extensionOnly("pathIgnoreDefaults", Type.Flag, true, Read.SELECTING, keysDigest = true)
-    val pathIgnoreNodeStrict = extensionOnly("pathIgnoreNodeStrict", Type.Flag, false, Read.SELECTING, keysDigest = true)
+    val pathIgnoreDefaults = extensionOnly(
+        "pathIgnoreDefaults", Type.Flag, true, Read.SELECTING, keysDigest = true,
+        closes = Gap(
+            "nested-build-run",
+            "a test that runs a build kept beside this one in a process of its own, as a plugin's functional test " +
+                "runs a sample, is skipped when only that build's files changed",
+            false, "false",
+            "every default goes, so a change to documentation, docs-site sources, API dumps or CI configuration " +
+                "runs the tests that reach it again",
+            Level.TASK,
+        ),
+    )
+    val pathIgnoreNodeStrict = extensionOnly(
+        "pathIgnoreNodeStrict", Type.Flag, false, Read.SELECTING, keysDigest = true,
+        closes = Gap(
+            "node-script-reads",
+            "a test that runs `node` on a script of a Node project kept beside the build, which then reads a " +
+                "changed file there, is skipped",
+            true, "true",
+            "a change to that Node project runs this task's tests whenever a compiled class names `node`, as " +
+                "an identifier such as `nodeId` does",
+            Level.TASK,
+        ),
+    )
     val stampedFiles = extensionOnly("stampedFiles", Type.Names, emptyList(), Read.SELECTING)
     val stampedConstants = extensionOnly("stampedConstants", Type.Names, emptyList(), Read.SELECTING)
     /** Deprecated for [pathIgnore]. */
@@ -263,8 +317,12 @@ internal object SettingsCatalog {
     /** The entry whose `-P` key is [property]. */
     fun of(property: String): Entry<*>? = ENTRIES.firstOrNull { it.property == property }
 
-    private fun <T> extensionOnly(name: String, type: Type<T>, default: T, read: Read, keysDigest: Boolean = false) =
-        Entry(name, type, default, property = null, narrowing = false, read, extension = name, mavenElement = name, keysDigest = keysDigest)
+    private fun <T> extensionOnly(
+        name: String, type: Type<T>, default: T, read: Read, keysDigest: Boolean = false, closes: Gap<T>? = null,
+    ) = Entry(
+        name, type, default, property = null, narrowing = false, read, extension = name, mavenElement = name,
+        keysDigest = keysDigest, closes = closes,
+    )
 
     // The settings whose names live in the plugin's own `Settings` rather than in [SettingNames].
     const val DISABLED = "yoriwake.disabled"
