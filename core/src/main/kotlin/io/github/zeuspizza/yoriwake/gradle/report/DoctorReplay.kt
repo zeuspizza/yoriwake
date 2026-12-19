@@ -466,8 +466,9 @@ internal object DoctorReplay {
             private fun key(file: File) = PROPERTY + runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
 
             /** Forgets that [build] wrote [file], for a JVM that runs several builds in turn and tells them apart only so. */
-            fun release(file: File, build: String) = synchronized(key(file).intern()) {
-                if (System.getProperty(key(file)) == build) System.clearProperty(key(file))
+            fun release(file: File, build: String) {
+                val property = key(file)
+                synchronized(property.intern()) { if (System.getProperty(property) == build) System.clearProperty(property) }
             }
 
             /**
