@@ -973,10 +973,14 @@ reads a multiplatform module by that directory layout, not through the Kotlin pl
 - **Not covered:** `withJava()` on a Kotlin Gradle plugin before 2.1.20, where the module also
   applies `java`, its own packages leave the scope, and every change runs everything; source
   directories moved out of `src/<set>/kotlin`, or JVM sources in an intermediate source set, which
-  are not in the functional test; `androidTarget()` beside `jvm()`, where `jvmTest` narrows with the
-  plugin applied and the Android unit tests always run in full, but through the init script with
-  the configuration cache on the build currently fails. Native, JS and Wasm test tasks are not
-  `Test` tasks and always run in full.
+  are not in the functional test. Native, JS and Wasm test tasks are not `Test` tasks and always
+  run in full.
+- **Android target:** `androidTarget()` beside `jvm()`, through the plugin or the init script,
+  with the configuration cache on (tested with AGP 8.13.2 on Gradle 8.14, and AGP 9.5.2 with
+  `android.builtInKotlin=false` and `android.newDsl=false` on Gradle 9.8): `jvmTest` narrows, the
+  Android unit tests always run in full. On Gradle 8 with AGP 8, a build that applies `jacoco`
+  before `com.android.library` fails storing the configuration cache, with or without this plugin;
+  apply it after.
 
 On any other project with test tasks it declines by name. Nothing is captured or selected there,
 every run is a full run, the console says `[yoriwake] <project> declined, <token>: ...`, as every

@@ -139,7 +139,7 @@ if (!isolatedProjects) allprojects {
         logger.info("[yoriwake] $path applies yoriwake ${ownCopies[path]} itself; this script leaves it to that copy")
     }
 
-    fun applyThisCopy(reason: String) {
+    fun applyThisCopy(reason: String, jacocoOnceEvaluated: Boolean = false) {
         appliedTo.add(path)
         logger.info("[yoriwake] configuring $path via $reason")
         // The plugin reads JaCoCo but never attaches it, so a host without jacoco would get no map.
@@ -147,7 +147,13 @@ if (!isolatedProjects) allprojects {
         // for. Asked of the plugin itself because `-P` does not reach `startParameter` on every
         // Gradle version.
         if (!io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin.isDisabled(this)) {
-            apply(plugin = "jacoco")
+            // Registered before the plugin is applied, so it runs before anything the plugin does
+            // once the build script has run.
+            if (jacocoOnceEvaluated) {
+                afterEvaluate { apply(plugin = "jacoco") }
+            } else {
+                apply(plugin = "jacoco")
+            }
         }
         apply<io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin>()
     }
@@ -168,7 +174,11 @@ if (!isolatedProjects) allprojects {
         if (brought && !state.executed) {
             afterEvaluate { if (plugins.hasPlugin(pluginId)) keepOwnCopy() else applyThisCopy(reason) }
         } else {
-            applyThisCopy(reason)
+            // Kotlin Multiplatform listed first fires here before the build's other plugins are
+            // applied, and on Gradle 8 the Android Gradle plugin 8 cannot store the configuration
+            // cache once `jacoco` precedes it; once the build script has run, every one is.
+            val multiplatform = reason == io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin.KOTLIN_MULTIPLATFORM_PLUGIN
+            applyThisCopy(reason, jacocoOnceEvaluated = multiplatform && !state.executed)
         }
     }
 
