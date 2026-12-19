@@ -2958,7 +2958,7 @@ MUTATIONS = [
      "            return null;",
      functional_suite, "netty-tcnative's BoringSSL build at a version nobody reviewed selects every later test"),
     ("netty-tcnative is listed by its name alone", REVIEWED_LIBRARIES,
-     "\"libnetty_tcnative(_[a-z0-9_]+)?[0-9]*\\\\.(so|dylib|jnilib)\",\n            \"identity:io.netty\", \"netty-tcnative-boringssl-static\", \"2.0.84.Final,2.0.85.Final,2.0.86.Final\"},",
+     "\"libnetty_tcnative(_[a-z0-9_]+)?[0-9]*\\\\.(so|dylib|jnilib)\",\n            \"identity:io.netty\", \"netty-tcnative-boringssl-static\", \"2.0.84.Final,2.0.85.Final,2.0.86.Final,2.0.87.Final\"},",
      "\"libnetty_tcnative(_[a-z0-9_]+)?[0-9]*\\\\.(so|dylib|jnilib)\"},",
      agent_suite, "netty-tcnative not identified as the BoringSSL build by its bytes touches every class from its load"),
     # The host's compression libraries count for RocksDB only at a version reviewed.
