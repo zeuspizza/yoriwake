@@ -1207,14 +1207,7 @@ private fun compiledOutputOf(path: String, facts: ClasspathView): String? {
  * cannot say: no map, no touches recorded, or a JVM whose touches are incomplete.
  */
 private fun readAsSource(mapDir: File?, pathNames: Collection<String>): Set<String> = runCatching {
-    val map = io.github.zeuspizza.yoriwake.agent.select.MapReader.read(mapDir ?: return pathNames.toSet())
-    val touches = map.firstTouches() + map.namedTouches()
-    if (!map.isUsable || touches.isEmpty() ||
-        touches.any { it.className() == io.github.zeuspizza.yoriwake.agent.contract.AgentContract.FIRST_TOUCH_ANY }
-    ) {
-        return pathNames.toSet()
-    }
-    val touched = touches.mapTo(HashSet()) { it.className() }
+    val touched = touchedNames(mapDir) ?: return pathNames.toSet()
     pathNames.filterTo(mutableSetOf()) { name ->
         // A dotted Kotlin file name: `Platform.jvm.kt` is read as `pkg.Platform.jvm`, named `pkg.Platform_jvm`.
         val fileStart = name.lastIndexOf('.') + 1
@@ -1224,6 +1217,19 @@ private fun readAsSource(mapDir: File?, pathNames: Collection<String>): Set<Stri
         }
     }
 }.getOrDefault(pathNames.toSet())
+
+/** Every class name the map at [mapDir] recorded a touch of; null when it cannot say, so [readAsSource] counts all of them. */
+private fun touchedNames(mapDir: File?): Set<String>? = runCatching {
+    val map = io.github.zeuspizza.yoriwake.agent.select.MapReader.read(mapDir ?: return null)
+    val touches = map.firstTouches() + map.namedTouches()
+    if (!map.isUsable || touches.isEmpty() ||
+        touches.any { it.className() == io.github.zeuspizza.yoriwake.agent.contract.AgentContract.FIRST_TOUCH_ANY }
+    ) {
+        null
+    } else {
+        touches.mapTo(HashSet()) { it.className() }
+    }
+}.getOrNull()
 
 /**
  * The paths of [namings] (each path to the names of it an own resource holds) that only resources
@@ -1338,7 +1344,7 @@ internal fun scopedChange(
     }, others)
     val sourceSets by lazy { runCatching { facts.sourceSets() }.getOrNull() }
     val uncompiled = mutableSetOf<String>()
-    val unloadable = ClasspathScope.unloadable(
+    val judged = ClasspathScope.judgeUnloadable(
         restriction.kept, facts.moduleDirs, runtimeModules(facts) - facts.ownPath,
         ClasspathScope.Loadability(
             compiled = { path ->
@@ -1377,8 +1383,10 @@ internal fun scopedChange(
                     )
                 }?.also { uncompiled += path }
             },
+            touchesComplete = { touchedNames(mapDir) != null },
         ),
     )
+    val unloadable = judged.dropped
     val (neverBuilt, compiledUnloadable) = unloadable.partition { it in uncompiled }
     if (compiledUnloadable.isNotEmpty()) {
         report(
@@ -1392,6 +1400,22 @@ internal fun scopedChange(
             "${neverBuilt.size} changed class source(s) of which no compiled class was found, whose source set's output no " +
                 "entry of this task's classpath holds, which no class, resource or handed path of it names, are no change: " +
                 neverBuilt.take(5).joinToString() + if (neverBuilt.size > 5) ", ..." else ""
+        )
+    }
+    // A changed main class of a dependency (`main`, or a multiplatform `jvmMain`, `commonMain`) is
+    // kept as carried on nearly every multi-module run.
+    val stillChanged = judged.kept.filterKeys { path ->
+        ClasspathScope.ownerOf(path, facts.moduleDirs)?.let { (dir, _) ->
+            path.removePrefix("$dir/src/").substringBefore('/').let { set -> set != "main" && !set.endsWith("Main") }
+        } == true
+    }
+    if (stillChanged.isNotEmpty()) {
+        val counts = stillChanged.values.flatten().groupingBy { it }.eachCount()
+        report(
+            "${stillChanged.size} changed class source(s) of other modules' non-main source sets on this task's runtime " +
+                "classpath still count as changes (" + counts.entries.joinToString { (reason, n) -> "$reason $n" } + "): " +
+                stillChanged.entries.take(5).joinToString("; ") { (path, reasons) -> "$path: ${reasons.joinToString()}" } +
+                if (stillChanged.size > 5) "; ..." else ""
         )
     }
     val compileRoots = facts.compileRoots()
