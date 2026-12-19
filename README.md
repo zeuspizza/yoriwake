@@ -256,10 +256,9 @@ Every case: [what is not supported](docs/reference.md#what-is-not-supported).
 
 On GitHub Actions, use [yoriwake-action](https://github.com/zeuspizza/yoriwake-action): it caches
 the map, fetches the history selection needs, records on the default branch and selects on pull
-requests; it runs Gradle only. On Maven, or outside GitHub Actions, cache `.gradle/yoriwake` (on
-Maven, `.yoriwake/`) and fetch enough history to reach the diff base:
-[the CI recipe](docs/reference.md#ci). Measured entries
-for one test task were 0.07 to 2.76 MB:
+requests, on Gradle or Maven. Outside GitHub Actions, cache `.gradle/yoriwake` (on Maven,
+`.yoriwake/`) and fetch enough history to reach the diff base:
+[the CI recipe](docs/reference.md#ci). Measured entries for one test task were 0.07 to 2.76 MB:
 [how much cache it takes](docs/reference.md#how-much-cache-it-takes).
 
 ## Documentation
