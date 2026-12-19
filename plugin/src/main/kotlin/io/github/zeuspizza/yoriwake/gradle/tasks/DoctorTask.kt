@@ -186,6 +186,7 @@ internal abstract class DoctorTask : DefaultTask() {
                 task.description = "Reports whether yoriwake can help this test task and how to set it up, without running tests"
                 task.usesService(service)
                 task.service.set(service)
+                DoctorBuildService.startWithBuild(project, service)
                 val test = project.tasks.named(testName, Test::class.java).get()
                 val (mapDir, refusal) = outcome(test)
                 task.taskPath.set(test.path)

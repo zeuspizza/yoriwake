@@ -81,7 +81,8 @@ internal fun Doctor.lines(report: Doctor.Report): List<String> = buildList {
 }
 
 /** One finding as a `doctor.json` object. */
-internal fun json(f: Finding) = buildString {
+/** [f] as JSON; [shownBy], when given, the tasks that showed a close in the map root's file. */
+internal fun json(f: Finding, shownBy: Collection<String>? = null) = buildString {
     append("{\"token\": ").append(Json.string(f.token))
     append(", \"severity\": ").append(Json.string(f.severity.token))
     append(", \"source\": ").append(Json.string(f.source.token))
@@ -91,6 +92,7 @@ internal fun json(f: Finding) = buildString {
     append(", \"line\": ").append(Json.string(f.line))
     append(", \"setting\": ").append(Json.string(f.setting))
     append(", \"gap\": ").append(Json.string(f.gap))
+    shownBy?.let { append(", \"shownBy\": ").append(Json.strings(it)) }
     append("}")
 }
 

@@ -200,39 +200,95 @@ class DoctorGapsTest {
         assertEquals(2, Regex("\"token\": \"closes-gap\"").findAll(text).count(), text)
     }
 
+    private val closeCount = Regex("\"token\": \"closes-gap\"")
+
+    private fun keys(file: File) = listOf("", ".mark", ".holders").map { "yoriwake.doctor.rootFile$it:${file.canonicalPath}" }
+
     @Test
     fun `two copies of the plugin in one build keep each other's closes in the root file, and a file another build left is replaced`() {
         val file = File(root, "doctor.json")
         val section = DoctorReplay.Section(DoctorReplay.State.NO_TABLE, emptyList())
         val node = closes(facts(nodeProject(), named = setOf("node")))
         val nested = closes(facts(nestedBuild()))
+        val earlier = DoctorReplay.RootFile.join(file)
+        DoctorReplay.RootFile(file, earlier.mark).apply { write(section); add(":old:test", nested) }
+        earlier.leave()
+        val build = DoctorReplay.RootFile.join(file)
         try {
-            val stale = DoctorReplay.RootFile(file, "earlier")
-            stale.write(section)
-            stale.add(":old:test", nested)
-            val first = DoctorReplay.RootFile(file, "this")
+            val first = DoctorReplay.RootFile(file, build.mark)
             first.write(section)
             first.add(":a:test", node)
             assertTrue(":old:test" !in file.readText(), file.readText())
-            val second = DoctorReplay.RootFile(file, "this")
+            val second = DoctorReplay.RootFile(file, build.mark)
             second.add(":b:test", nested)
             second.write(section)
             second.add(":c:test", node)
             val text = file.readText()
-            assertEquals(2, Regex("\"token\": \"closes-gap\"").findAll(text).count(), text)
-            assertTrue("shown by :a:test, :c:test" in text, text)
-            assertTrue("shown by :b:test\"" in text, text)
+            assertEquals(2, closeCount.findAll(text).count(), text)
+            assertTrue("\"shownBy\": [\":a:test\", \":c:test\"]" in text, text)
+            assertTrue("\"shownBy\": [\":b:test\"]" in text, text)
             file.writeText(text.replaceFirst("\"severity\": \"info\"", "\"severity\": \"later\""))
-            DoctorReplay.RootFile(file, "this").write(section)
-            assertEquals(1, Regex("\"token\": \"closes-gap\"").findAll(file.readText()).count(), "only the close this copy cannot read is left out")
-            DoctorReplay.RootFile.release(file, "other")
-            DoctorReplay.RootFile(file, "this").write(section)
-            assertTrue("closes-gap" in file.readText(), "another build's release leaves this one's file alone")
-            DoctorReplay.RootFile.release(file, "this")
-            DoctorReplay.RootFile(file, "this").write(section)
-            assertTrue("closes-gap" !in file.readText(), "a released file is another build's")
+            DoctorReplay.RootFile(file, build.mark).write(section)
+            assertEquals(1, closeCount.findAll(file.readText()).count(), "only the close this copy cannot read is left out")
         } finally {
-            DoctorReplay.RootFile.release(file, "this")
+            build.leave()
+        }
+    }
+
+    @Test
+    fun `a build nested in another shares its mark, and the mark is new once every build left`() {
+        val file = File(root, "doctor.json")
+        val section = DoctorReplay.Section(DoctorReplay.State.NO_TABLE, emptyList())
+        val outer = DoctorReplay.RootFile.join(file)
+        val outerFile = DoctorReplay.RootFile(file, outer.mark)
+        val inner = DoctorReplay.RootFile.join(file)
+        assertEquals(outer.mark, inner.mark)
+        DoctorReplay.RootFile(file, inner.mark).apply { add(":inner:test", closes(facts(nestedBuild()))); write(section) }
+        inner.leave()
+        inner.leave()
+        assertEquals("1", System.getProperty(keys(file)[2]), "leaving twice ends one hold")
+        val third = DoctorReplay.RootFile.join(file)
+        assertEquals(outer.mark, third.mark, "the outer build still holds the mark")
+        third.leave()
+        outerFile.add(":a:test", closes(facts(nodeProject(), named = setOf("node"))))
+        outerFile.write(section)
+        assertEquals(2, closeCount.findAll(file.readText()).count(), "the outer build keeps the nested one's close")
+        outer.leave()
+        assertEquals(listOf(null, null, null), keys(file).map { System.getProperty(it) }, "nothing is left once every build left")
+        val next = DoctorReplay.RootFile.join(file)
+        try {
+            assertTrue(next.mark != outer.mark)
+            DoctorReplay.RootFile(file, next.mark).write(section)
+            assertTrue("closes-gap" !in file.readText(), "the next build replaces the file")
+        } finally {
+            next.leave()
+        }
+    }
+
+    @Test
+    fun `a detail that starts like the task list survives another copy's read, and a close without shownBy is kept`() {
+        val file = File(root, "doctor.json")
+        val section = DoctorReplay.Section(DoctorReplay.State.NO_TABLE, emptyList())
+        val node = closes(facts(nodeProject(), named = setOf("node")))
+        val build = DoctorReplay.RootFile.join(file)
+        try {
+            DoctorReplay.RootFile(file, build.mark).apply { write(section); add(null, node.map { it.copy(details = it.details + "shown by the CI file, twice") }) }
+            val other = DoctorReplay.RootFile(file, build.mark)
+            other.write(section)
+            assertEquals("shown by the CI file, twice", other.closes.single().details.last())
+            other.add(":b:test", node.map { it.copy(details = it.details + "shown by :b:test") })
+            DoctorReplay.RootFile(file, build.mark).apply {
+                write(section)
+                val details = closes.single().details
+                assertEquals(listOf("shown by the CI file, twice", "shown by :b:test", "shown by :b:test"), details.takeLast(3), details.toString())
+            }
+            file.writeText(file.readText().replace(Regex(""", "shownBy": \[[^\]]*\]"""), ""))
+            DoctorReplay.RootFile(file, build.mark).apply {
+                write(section)
+                assertEquals(1, closes.size, "a close another release wrote without shownBy is kept")
+            }
+        } finally {
+            build.leave()
         }
     }
 

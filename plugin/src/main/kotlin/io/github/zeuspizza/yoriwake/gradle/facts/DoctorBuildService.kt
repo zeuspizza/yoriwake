@@ -19,15 +19,21 @@ import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
 import org.gradle.api.services.BuildService
 import org.gradle.api.services.BuildServiceParameters
+import org.gradle.build.event.BuildEventsListenerRegistry
+import org.gradle.tooling.events.FinishEvent
+import org.gradle.tooling.events.OperationCompletionListener
 import java.io.File
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.inject.Inject
 
 /**
  * The doctor's build-level answers (Gradle, git and the base, CI, the cache), worked out once per
  * build and printed once, however many `yoriwakeDoctor<Task>` tasks run, whichever project applies
  * the plugin.
  */
-internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Params>, AutoCloseable {
+internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Params>, AutoCloseable, OperationCompletionListener {
 
     interface Params : BuildServiceParameters {
         val rootDir: DirectoryProperty
@@ -75,12 +81,17 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
 
     /**
      * The map root's `doctor.json`, which every task's closes and the replay section go to. Every
-     * copy of the plugin in this build names it alike; [close] forgets that this build wrote it.
+     * copy of the plugin in this build names it alike; [close] ends this one's hold on that name.
      */
-    val rootFile: DoctorReplay.RootFile by lazy { DoctorReplay.RootFile(rootPath, BUILD) }
+    val rootFile: DoctorReplay.RootFile by lazy { DoctorReplay.RootFile(rootPath, hold.mark) }
+
+    /** Taken when Gradle creates this service, as the build starts ([startWithBuild]), before a nested build can take its own. */
+    private val hold = DoctorReplay.RootFile.join(rootPath)
+
+    override fun onFinish(event: FinishEvent) = Unit
 
     override fun close() {
-        DoctorReplay.RootFile.release(rootPath, BUILD)
+        hold.leave()
     }
 
     val build: Doctor.Build by lazy {
@@ -177,8 +188,18 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
     companion object {
         private const val NAME = "yoriwakeDoctorBuild"
 
-        /** Names the running build to [DoctorReplay.RootFile]: one build runs at a time in a Gradle JVM, and each closes this service. */
-        private const val BUILD = "gradle"
+        /** What Gradle injects only into an object it creates. */
+        internal abstract class Events @Inject constructor(val registry: BuildEventsListenerRegistry)
+
+        private val listening: MutableSet<Any> = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap()))
+
+        /**
+         * Has Gradle create [service] as the build starts executing, once per build, so that it holds
+         * the root file's mark before a build nested in this one (a `GradleBuild` task) takes one.
+         */
+        fun startWithBuild(project: Project, service: Provider<DoctorBuildService>) {
+            if (listening.add(project.gradle)) project.objects.newInstance(Events::class.java).registry.onTaskCompletion(service)
+        }
 
         /**
          * One per build, or one per copy of the plugin when the build loads it through several

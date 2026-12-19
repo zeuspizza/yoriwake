@@ -225,6 +225,40 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
         assertEquals(2, Regex("\"token\": \"closes-gap\"").findAll(root).count(), root)
     }
 
+    @Test
+    fun `the root doctor json keeps a nested build's gap that ran before this build's doctor`(@TempDir dir: File) {
+        // The nested build sees no plugin under test but through the init script, so both take it from there.
+        val adopted = minimalBuild.lines().filterNot { "io.github.zeuspizza.yoriwake" in it }.joinToString("\n")
+        build(
+            dir,
+            "settings.gradle.kts" to "include(\"a\", \"b\")",
+            "build.gradle.kts" to """
+                tasks.register<GradleBuild>("nested") {
+                    dir = rootDir
+                    tasks = listOf(":a:yoriwakeDoctor")
+                    startParameter.initScripts = listOf(file("yoriwake-under-test.init.gradle.kts"))
+                }
+            """.trimIndent(),
+            "a/build.gradle.kts" to adopted,
+            "b/build.gradle.kts" to adopted + "\ntasks.matching { it.name.startsWith(\"yoriwakeDoctor\") }.configureEach { mustRunAfter(\":nested\") }\n",
+            "a/" + oneClass.first to oneClass.second, "a/" + nodeIdTest.first to nodeIdTest.second,
+            "b/" + oneClass.first to oneClass.second, "b/" + oneTest.first to oneTest.second,
+            "web-ui/package.json" to "{}\n", "web-ui/index.js" to "x\n",
+            "samples/demo/settings.gradle.kts" to "\n",
+        )
+        ignoreBuildOutputs(dir)
+        git(dir, "init")
+        git(dir, "add", ".")
+        git(dir, "-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-m", "base")
+        val init = initScriptUnderTest(dir)
+
+        runner(dir, "nested", ":b:yoriwakeDoctor", "-I", init.absolutePath).build()
+
+        val root = File(dir, ".gradle/yoriwake/doctor.json").readText()
+        assertContains(root, "\"gap\": \"node-script-reads\"")
+        assertContains(root, "\"shownBy\": [\":a:test\"]")
+    }
+
     private fun head(dir: File) =
         ProcessBuilder("git", "rev-parse", "HEAD").directory(dir).start().inputStream.bufferedReader().readText().trim()
 
