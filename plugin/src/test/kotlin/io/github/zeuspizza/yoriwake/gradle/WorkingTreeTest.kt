@@ -11,6 +11,7 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -100,6 +101,17 @@ class WorkingTreeTest {
 
         // The .gitignore edit is tracked-dirty; the rest is the one ignored file that is not output.
         assertEquals(setOf(".gitignore", "kept.local"), listed.toSet())
+    }
+
+    @Test
+    fun `the Kotlin plugin's state written during a build is build state`(@TempDir dir: File) {
+        // The listing's git answer leaves `.kotlin` out already; what the build writes there between
+        // configuration and execution is held against this alone.
+        val buildState = WorkingTree.buildState(repo(dir), emptyList())
+
+        assertTrue(buildState(".kotlin/sessions/kotlin-compiler-1.salive"))
+        assertTrue(buildState("sub/.kotlin/errors/errors-1.log"))
+        assertFalse(buildState("src/kotlin/A.kt"))
     }
 
     @Test
