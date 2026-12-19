@@ -257,6 +257,31 @@ class ChangeDetectionTest {
     }
 
     @Test
+    fun `git's answer for untracked files leaves an unignored Kotlin state directory out`() {
+        // The configuration cache re-checks this answer; files the Kotlin plugin writes during a
+        // build must not change it.
+        val repo = java.nio.file.Files.createTempDirectory("yoriwake-kotlin-untracked").toFile()
+        try {
+            fun git(vararg args: String) = ProcessBuilder("git", *args)
+                .directory(repo).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor()
+            git("init")
+            File(repo, "kept.txt").writeText("k")
+            File(repo, ".kotlin/sessions").mkdirs()
+            File(repo, ".kotlin/sessions/kotlin-compiler-1.salive").writeText("")
+            File(repo, "lib/.kotlin/errors").mkdirs()
+            File(repo, "lib/.kotlin/errors/errors-1.log").writeText("x")
+            File(repo, "notes.kotlin").writeText("n")
+
+            assertEquals(
+                listOf("kept.txt", "notes.kotlin"),
+                ChangeDetection.untrackedPaths(ChangeDetection.directRunner(repo))?.sorted(),
+            )
+        } finally {
+            repo.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `a file git has never seen is part of the change set`() {
         // `git diff` cannot see an untracked file, and an empty change set would run almost nothing.
         val repo = java.nio.file.Files.createTempDirectory("yoriwake-untracked").toFile()

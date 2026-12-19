@@ -79,7 +79,9 @@ class MultiplatformAndroidFunctionalTest : FunctionalTestSupport() {
             """.trimIndent()
         )
         ignoreBuildOutputs(dir)
-        File(dir, ".gitignore").appendText(System.lineSeparator() + ".kotlin/" + System.lineSeparator() + "local.properties")
+        // `.kotlin/` left unignored, as in many Kotlin builds: what the Kotlin plugin writes there
+        // must not cost the next build its configuration-cache entry.
+        File(dir, ".gitignore").appendText(System.lineSeparator() + "local.properties")
         git(dir, "init")
         commit(dir, "base")
         return dir

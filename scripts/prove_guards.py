@@ -2190,6 +2190,16 @@ MUTATIONS = [
     # A suite that runs builds writes thousands of files under buildSrc's or a TestKit project's
     # `build/`. Counted as changes they force every run, and on spring-boot they made a command line
     # the OS refused, so the test JVM never started.
+    # Asked while configuring, the untracked answers are re-checked by the configuration cache: what
+    # the Kotlin plugin writes into `.kotlin/` during a build would cost the next build its entry.
+    ("the listing's git answer carries the Kotlin plugin's state again", WORKING_TREE,
+     '":(exclude,glob)**/.gradle/**", ":(exclude,glob)**/.kotlin/**") +',
+     '":(exclude,glob)**/.gradle/**") +',
+     unit_suite, "git's answer for the listing leaves the Kotlin plugin's state out"),
+    ("the untracked paths' git answer carries the Kotlin plugin's state again", CHANGE_DETECTION,
+     '"--exclude-standard", "--", ".", ":(exclude,glob)**/.kotlin/**"))',
+     '"--exclude-standard"))',
+     unit_suite, "git's answer for untracked files leaves an unignored Kotlin state directory out"),
     ("the Kotlin plugin's session markers enter the change set again", WORKING_TREE,
      '".gradle" in directories || ".kotlin" in directories ||',
      '".gradle" in directories ||',
@@ -7286,10 +7296,6 @@ MUTATIONS = [
      """        return lines.filterNot { it.startsWith("?? ") && NotRead.isKotlinState(it.drop(3).trim('"')) }.associate { line ->""",
      "        return lines.associate { line ->",
      functional_suite, "a Kotlin build whose gitignore leaves out the compiler's session directory passes the trial"),
-    ("an untracked file of Kotlin's own state joins the change set again", CHANGE_DETECTION,
-     "untrackedPaths(git)?.filterNot { buildState(it) || NotRead.isKotlinState(it) }",
-     "untrackedPaths(git)?.filterNot { buildState(it) }",
-     unit_suite, "an untracked file of Kotlin's own state is no change, a tracked one is"),
     ("the trial no longer checks buildSrc's own directories", TRIAL_WIRING,
      "                val answer = nested.get()",
      "                if (root.rootDir.name == \"buildSrc\") return@projectsEvaluated\n                val answer = nested.get()",
