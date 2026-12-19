@@ -7,6 +7,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.Doctor.Finding
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor.Severity
 import java.io.File
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.roundToLong
 
 /**
@@ -388,8 +389,12 @@ internal object DoctorReplay {
      * every task's and the build's closing settings, merged as each doctor task adds its own, so the
      * file is complete once the last one finished, whatever order they ran in. Rewritten whole, under
      * this object's lock, each time either changes once the section is known.
+     *
+     * A build that loads the plugin through several classloaders has one of these per copy, writing
+     * the same file. Every copy of one build passes the same [build], so each keeps the closes the
+     * others wrote; a file another build left is replaced.
      */
-    class RootFile(private val file: File) {
+    class RootFile(private val file: File, private val build: String = UUID.randomUUID().toString()) {
         private var section: Section? = null
         private var wizardNamed = false
         private val merged = LinkedHashMap<Triple<String?, String?, String?>, Pair<Finding, MutableSet<String>>>()
@@ -400,7 +405,7 @@ internal object DoctorReplay {
             @Synchronized get() = merged.map { (key, value) ->
                 val (first, details) = value
                 val by = tasks[key].orEmpty()
-                first.copy(details = details.toList() + listOfNotNull(by.takeIf { it.isNotEmpty() }?.joinToString(", ", "shown by ")))
+                first.copy(details = details.toList() + listOfNotNull(by.takeIf { it.isNotEmpty() }?.joinToString(", ", SHOWN_BY)))
             }
 
         /**
@@ -411,7 +416,7 @@ internal object DoctorReplay {
         @Synchronized
         fun write(section: Section): Boolean {
             this.section = section
-            write(file, section, closes)
+            flush(section)
             val named = !wizardNamed && (section.questions.isNotEmpty() || merged.isNotEmpty())
             if (named) wizardNamed = true
             return named
@@ -425,16 +430,71 @@ internal object DoctorReplay {
         @Synchronized
         fun add(task: String?, found: List<Finding>): Boolean {
             if (found.isEmpty()) return false
-            found.forEach { f ->
-                val key = Triple(f.setting, f.gap, f.line)
-                merged.getOrPut(key) { f to LinkedHashSet() }.second.addAll(f.details)
-                task?.let { tasks.getOrPut(key) { sortedSetOf() } += it }
-            }
+            found.forEach { merge(it, listOfNotNull(task)) }
             val written = section ?: return false
-            write(file, written, closes)
+            flush(written)
             if (wizardNamed) return false
             wizardNamed = true
             return true
+        }
+
+        private fun merge(f: Finding, by: Collection<String>) {
+            val key = Triple(f.setting, f.gap, f.line)
+            merged.getOrPut(key) { f to LinkedHashSet() }.second.addAll(f.details)
+            if (by.isNotEmpty()) tasks.getOrPut(key) { sortedSetOf() } += by
+        }
+
+        /**
+         * Writes the file under a lock every copy of the plugin in this JVM shares (an interned
+         * string, since each copy has its own classes), first taking in what another copy of this
+         * [build] wrote.
+         */
+        private fun flush(section: Section) = synchronized(key(file).intern()) {
+            val property = key(file)
+            if (System.getProperty(property) == build) read(file).forEach { (f, by) -> merge(f, by) }
+            System.setProperty(property, build)
+            write(file, section, closes)
+        }
+
+        companion object {
+            /** The system property that names the build that last wrote a root file, by the file's path. */
+            private const val PROPERTY = "yoriwake.doctor.rootFile:"
+
+            private const val SHOWN_BY = "shown by "
+
+            /** One key per file however its path is spelled, as two copies may reach the map root differently. */
+            private fun key(file: File) = PROPERTY + runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
+
+            /** Forgets that [build] wrote [file], for a JVM that runs several builds in turn and tells them apart only so. */
+            fun release(file: File, build: String) {
+                val property = key(file)
+                synchronized(property.intern()) { if (System.getProperty(property) == build) System.clearProperty(property) }
+            }
+
+            /**
+             * The closes [file] holds, each with the tasks its last detail says showed it; a close
+             * this copy cannot read (another release's, or edited by hand) is left out alone.
+             */
+            private fun read(file: File): List<Pair<Finding, List<String>>> {
+                val root = runCatching { Json.parse(file.readText()) as? Map<*, *> }.getOrNull() ?: return emptyList()
+                return (root["closes"] as? List<*>).orEmpty().mapNotNull { item -> runCatching { close(item as Map<*, *>) }.getOrNull() }
+            }
+
+            private fun close(m: Map<*, *>): Pair<Finding, List<String>> {
+                val details = (m["details"] as List<*>).map { it as String }
+                val by = details.lastOrNull()?.takeIf { it.startsWith(SHOWN_BY) }
+                return Finding(
+                    token = m["token"] as String,
+                    severity = Severity.entries.first { it.token == m["severity"] },
+                    sentence = m["sentence"] as String,
+                    remedy = m["remedy"] as String?,
+                    source = Doctor.Source.entries.first { it.token == m["source"] },
+                    details = if (by == null) details else details.dropLast(1),
+                    line = m["line"] as String?,
+                    setting = m["setting"] as String?,
+                    gap = m["gap"] as String?,
+                ) to (by?.removePrefix(SHOWN_BY)?.split(", ") ?: emptyList())
+            }
         }
     }
 

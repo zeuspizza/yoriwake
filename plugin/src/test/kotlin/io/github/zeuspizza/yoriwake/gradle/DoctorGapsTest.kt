@@ -201,6 +201,55 @@ class DoctorGapsTest {
     }
 
     @Test
+    fun `two copies of the plugin in one build keep each other's closes in the root file, and a file another build left is replaced`() {
+        val file = File(root, "doctor.json")
+        val section = DoctorReplay.Section(DoctorReplay.State.NO_TABLE, emptyList())
+        val node = closes(facts(nodeProject(), named = setOf("node")))
+        val nested = closes(facts(nestedBuild()))
+        try {
+            val stale = DoctorReplay.RootFile(file, "earlier")
+            stale.write(section)
+            stale.add(":old:test", nested)
+            val first = DoctorReplay.RootFile(file, "this")
+            first.write(section)
+            first.add(":a:test", node)
+            assertTrue(":old:test" !in file.readText(), file.readText())
+            val second = DoctorReplay.RootFile(file, "this")
+            second.add(":b:test", nested)
+            second.write(section)
+            second.add(":c:test", node)
+            val text = file.readText()
+            assertEquals(2, Regex("\"token\": \"closes-gap\"").findAll(text).count(), text)
+            assertTrue("shown by :a:test, :c:test" in text, text)
+            assertTrue("shown by :b:test\"" in text, text)
+            file.writeText(text.replaceFirst("\"severity\": \"info\"", "\"severity\": \"later\""))
+            DoctorReplay.RootFile(file, "this").write(section)
+            assertEquals(1, Regex("\"token\": \"closes-gap\"").findAll(file.readText()).count(), "only the close this copy cannot read is left out")
+            DoctorReplay.RootFile.release(file, "other")
+            DoctorReplay.RootFile(file, "this").write(section)
+            assertTrue("closes-gap" in file.readText(), "another build's release leaves this one's file alone")
+            DoctorReplay.RootFile.release(file, "this")
+            DoctorReplay.RootFile(file, "this").write(section)
+            assertTrue("closes-gap" !in file.readText(), "a released file is another build's")
+        } finally {
+            DoctorReplay.RootFile.release(file, "this")
+        }
+    }
+
+    @Test
+    fun `a detector that throws is reported not checked and offers nothing`() {
+        val unreadable = object : AbstractList<Doctor.CiFile>() {
+            override val size = 1
+            override fun get(index: Int): Doctor.CiFile = throw IllegalStateException("unreadable")
+        }
+        val found = DoctorGaps.build(DoctorGaps.BuildGapFacts(unreadable, Doctor.Host.GRADLE))
+        assertTrue(found.closes.isEmpty())
+        assertEquals(listOf(Doctor.Token.NOT_CHECKED.token), found.notChecked.map { it.token })
+        assertTrue(found.notChecked.single().sentence.startsWith(SettingsCatalog.trustedMaps.name), found.notChecked.single().sentence)
+        assertTrue("unreadable" in found.notChecked.single().sentence, found.notChecked.single().sentence)
+    }
+
+    @Test
     fun `a gap is closed by its value and open at the default`() {
         SettingsCatalog.ENTRIES.forEach { entry ->
             @Suppress("UNCHECKED_CAST")

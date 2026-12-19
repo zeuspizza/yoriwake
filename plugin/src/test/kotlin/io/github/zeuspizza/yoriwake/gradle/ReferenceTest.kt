@@ -138,6 +138,7 @@ class ReferenceTest {
         "\"os.version\"" to "replaced by a placeholder before a fingerprint value is digested",
         "\"java.home\"" to "the Java a forked entry jar runs on: the daemon's own",
         "\"org.gradle.project.\$MODE\"" to "Gradle's own spelling of -Pyoriwake.mode, read only to key the configuration cache",
+        "property" to "the doctor's mark of which build wrote the map root's doctor.json, set by the plugin itself, not a user's flag",
     )
 
     @Test
