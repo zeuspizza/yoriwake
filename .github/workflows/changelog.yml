@@ -8,6 +8,8 @@ name: changelog
 # request's own diff did.
 on:
   pull_request:
+    # Labelling a pull request reverts-main re-decides the revert check.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
     branches: [main]
   push:
     branches: [main]
@@ -33,3 +35,20 @@ jobs:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: python3 .github/ci.py changelog "$BASE" "$HEAD"
+
+  reverts:
+    # A squash onto a main that moved since the branch began commits the branch's older copies of
+    # main's newer files: the diff shows no conflict, and main silently loses a merged change. A
+    # deliberate revert, or a restore of what such a squash undid, carries the reverts-main label.
+    name: no reverted main change
+    if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'reverts-main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 .github/ci.py reverts "$BASE" "$HEAD"

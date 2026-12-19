@@ -8,9 +8,32 @@
 <h1 align="center">yoriwake</h1>
 
 <p align="center">
-  <a href="https://plugins.gradle.org/plugin/io.github.zeuspizza.yoriwake"><img alt="Gradle Plugin Portal" src="https://img.shields.io/badge/gradle%20plugin-v0.10.0-orange"></a>
-  <a href="https://central.sonatype.com/artifact/io.github.zeuspizza/yoriwake-maven-plugin"><img alt="Maven Central" src="https://img.shields.io/badge/maven%20plugin-v0.10.0-orange"></a>
-  <a href="https://github.com/zeuspizza/yoriwake-action"><img alt="GitHub Action" src="https://img.shields.io/badge/action-v0.10.0-orange"></a>
+  <a href="#how-it-works"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/card-coverage-dark.svg">
+    <img alt="Per-test coverage, recorded with JaCoCo" src="docs/images/card-coverage.svg">
+  </picture></a>
+  <a href="#ci"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/card-builds-dark.svg">
+    <img alt="Gradle and Maven, and a GitHub Action" src="docs/images/card-builds.svg">
+  </picture></a>
+  <a href="#why"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/card-local-dark.svg">
+    <img alt="Local only: no server, no account" src="docs/images/card-local.svg">
+  </picture></a>
+  <a href="docs/reference.md#real-commits-per-project"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/card-missed-dark.svg">
+    <img alt="0 of 6 failures missed on 224 real commits" src="docs/images/card-missed.svg">
+  </picture></a>
+  <a href="docs/reference.md#real-commits-per-project"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/card-skipped-dark.svg">
+    <img alt="26.9% of test executions skipped on 224 real commits" src="docs/images/card-skipped.svg">
+  </picture></a>
+</p>
+
+<p align="center">
+  <a href="https://plugins.gradle.org/plugin/io.github.zeuspizza.yoriwake"><img alt="Gradle Plugin Portal" src="https://img.shields.io/gradle-plugin-portal/v/io.github.zeuspizza.yoriwake?label=gradle%20plugin"></a>
+  <a href="https://central.sonatype.com/artifact/io.github.zeuspizza/yoriwake-maven-plugin"><img alt="Maven Central" src="https://img.shields.io/maven-central/v/io.github.zeuspizza/yoriwake-maven-plugin?label=maven%20plugin"></a>
+  <a href="https://github.com/zeuspizza/yoriwake-action"><img alt="GitHub Action" src="https://img.shields.io/github/v/release/zeuspizza/yoriwake-action?label=action"></a>
   <a href="docs/reference.md#supported-matrix"><img alt="Gradle 8.14+, Maven 3.9+" src="https://img.shields.io/badge/builds-gradle%208.14%2B%20%C2%B7%20maven%203.9%2B-informational"></a>
   <a href="docs/reference.md#supported-matrix"><img alt="JDK 21+ for the build, 11+ for tests" src="https://img.shields.io/badge/jdk-21%2B%20build%20%C2%B7%2011%2B%20tests-informational"></a>
   <a href="LICENSE"><img alt="Licence: Apache-2.0" src="https://img.shields.io/badge/licence-Apache--2.0-blue"></a>
