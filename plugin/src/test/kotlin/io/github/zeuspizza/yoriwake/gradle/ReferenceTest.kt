@@ -139,6 +139,8 @@ class ReferenceTest {
         "\"java.home\"" to "the Java a forked entry jar runs on: the daemon's own",
         "\"org.gradle.project.\$MODE\"" to "Gradle's own spelling of -Pyoriwake.mode, read only to key the configuration cache",
         "property" to "the doctor's mark of which build wrote the map root's doctor.json, set by the plugin itself, not a user's flag",
+        "marks" to "the mark the builds now running write it under, set by the plugin itself, not a user's flag",
+        "holders" to "how many builds hold that mark, set by the plugin itself, not a user's flag",
     )
 
     @Test

@@ -2182,7 +2182,8 @@ The answer is also written to `doctor.json` in the map root (`.gradle/yoriwake/d
 and `replay` with `state` (`recommended`, `no-set`, `cannot-tell`, `stale`, `no-table` or
 `not-checked`), `findings`, `recommended` (each with its `line`) and `questions` (`token`,
 `question`, and the lines `yes` and `no` add); and `closes`, every task's and the build's settings
-that close a gap, one per line, with the tasks that showed each.
+that close a gap, one per line, with the tasks that showed each (`shownBy`, also named in its last
+detail).
 
 On Maven, `mvn test-compile yoriwake:doctor -Dyoriwake.replay` runs
 [the Maven replay](#replaying-on-maven) with every setting decided (`-Dyoriwake.replay.commits=N`,

@@ -8,6 +8,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.Doctor.Severity
 import java.io.File
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToLong
 
 /**
@@ -392,7 +393,8 @@ internal object DoctorReplay {
      *
      * A build that loads the plugin through several classloaders has one of these per copy, writing
      * the same file. Every copy of one build passes the same [build], so each keeps the closes the
-     * others wrote; a file another build left is replaced.
+     * others wrote; a file another build left is replaced. Each close carries the tasks that showed it
+     * as `shownBy`, which a copy reads back rather than the detail that names them.
      */
     class RootFile(private val file: File, private val build: String = UUID.randomUUID().toString()) {
         private var section: Section? = null
@@ -402,11 +404,13 @@ internal object DoctorReplay {
 
         /** The closes collected so far, one per setting, gap and line, the tasks that showed each in its details. */
         val closes: List<Finding>
-            @Synchronized get() = merged.map { (key, value) ->
-                val (first, details) = value
-                val by = tasks[key].orEmpty()
-                first.copy(details = details.toList() + listOfNotNull(by.takeIf { it.isNotEmpty() }?.joinToString(", ", SHOWN_BY)))
-            }
+            @Synchronized get() = shown().map { it.first }
+
+        private fun shown(): List<Pair<Finding, Set<String>>> = merged.map { (key, value) ->
+            val (first, details) = value
+            val by = tasks[key].orEmpty()
+            first.copy(details = details.toList() + listOfNotNull(shownBy(by))) to by
+        }
 
         /**
          * Writes [section] with the closes collected so far, and answers whether the wizard is to be
@@ -453,7 +457,7 @@ internal object DoctorReplay {
             val property = key(file)
             if (System.getProperty(property) == build) read(file).forEach { (f, by) -> merge(f, by) }
             System.setProperty(property, build)
-            write(file, section, closes)
+            write(file, section, shown())
         }
 
         companion object {
@@ -462,17 +466,39 @@ internal object DoctorReplay {
 
             private const val SHOWN_BY = "shown by "
 
-            /** One key per file however its path is spelled, as two copies may reach the map root differently. */
-            private fun key(file: File) = PROPERTY + runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
+            /** The mark the builds now running in this JVM write a file under, and how many hold it, by the file's path. */
+            private const val MARK = "yoriwake.doctor.rootFile.mark:"
+            private const val HOLDERS = "yoriwake.doctor.rootFile.holders:"
 
-            /** Forgets that [build] wrote [file], for a JVM that runs several builds in turn and tells them apart only so. */
-            fun release(file: File, build: String) {
-                val property = key(file)
-                synchronized(property.intern()) { if (System.getProperty(property) == build) System.clearProperty(property) }
+            private fun shownBy(by: Collection<String>) = by.takeIf { it.isNotEmpty() }?.joinToString(", ", SHOWN_BY)
+
+            /** One key per file however its path is spelled, as two copies may reach the map root differently. */
+            private fun path(file: File) = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
+
+            private fun key(file: File) = PROPERTY + path(file)
+
+            /**
+             * A hold on the mark the builds now writing [file] share, for a host that cannot name its
+             * build otherwise (Gradle): a new mark when no build holds one, else theirs, so a build
+             * nested in another (a `GradleBuild` task) shares the outer one's. Two unrelated builds
+             * running at once in one JVM on one map root (in-process test builds of one fixture) share
+             * it too, and merge each other's closes.
+             */
+            fun join(file: File): Hold {
+                val path = path(file)
+                val marks = MARK + path
+                val holders = HOLDERS + path
+                return synchronized((PROPERTY + path).intern()) {
+                    val count = System.getProperty(holders)?.toIntOrNull() ?: 0
+                    val mark = System.getProperty(marks)?.takeIf { count > 0 } ?: UUID.randomUUID().toString()
+                    System.setProperty(marks, mark)
+                    System.setProperty(holders, (count + 1).toString())
+                    Hold(mark, path)
+                }
             }
 
             /**
-             * The closes [file] holds, each with the tasks its last detail says showed it; a close
+             * The closes [file] holds, each with the tasks that showed it; a close
              * this copy cannot read (another release's, or edited by hand) is left out alone.
              */
             private fun read(file: File): List<Pair<Finding, List<String>>> {
@@ -482,24 +508,50 @@ internal object DoctorReplay {
 
             private fun close(m: Map<*, *>): Pair<Finding, List<String>> {
                 val details = (m["details"] as List<*>).map { it as String }
-                val by = details.lastOrNull()?.takeIf { it.startsWith(SHOWN_BY) }
+                val by = (m["shownBy"] as? List<*>).orEmpty().map { it as String }
+                val rendered = shownBy(by)
                 return Finding(
                     token = m["token"] as String,
                     severity = Severity.entries.first { it.token == m["severity"] },
                     sentence = m["sentence"] as String,
                     remedy = m["remedy"] as String?,
                     source = Doctor.Source.entries.first { it.token == m["source"] },
-                    details = if (by == null) details else details.dropLast(1),
+                    details = if (rendered != null && details.lastOrNull() == rendered) details.dropLast(1) else details,
                     line = m["line"] as String?,
                     setting = m["setting"] as String?,
                     gap = m["gap"] as String?,
-                ) to (by?.removePrefix(SHOWN_BY)?.split(", ") ?: emptyList())
+                ) to by
+            }
+        }
+
+        /**
+         * One build's hold on a root file's [mark], from [join]. [leave] ends it, once however often
+         * it is called; once no build holds the mark it is forgotten, so the next build replaces the
+         * file. Kept by the path [join] used, which the file's creation may change the spelling of.
+         */
+        class Hold internal constructor(val mark: String, private val path: String) {
+            private val left = AtomicBoolean()
+
+            fun leave() {
+                if (left.getAndSet(true)) return
+                val property = PROPERTY + path
+                val holders = HOLDERS + path
+                synchronized(property.intern()) {
+                    val count = (System.getProperty(holders)?.toIntOrNull() ?: 0) - 1
+                    if (count > 0) {
+                        System.setProperty(holders, count.toString())
+                    } else {
+                        System.clearProperty(holders)
+                        System.clearProperty(MARK + path)
+                        System.clearProperty(property)
+                    }
+                }
             }
         }
     }
 
-    /** Writes the section and [closes] as the root `doctor.json`, which the wizard reads. */
-    fun write(file: File, section: Section, closes: List<Finding> = emptyList()) {
+    /** Writes the section and [closes], each with the tasks that showed it, as the root `doctor.json`, which the wizard reads. */
+    fun write(file: File, section: Section, closes: List<Pair<Finding, Collection<String>>> = emptyList()) {
         fun array(items: List<String>) = if (items.isEmpty()) "[]" else items.joinToString(",\n      ", "[\n      ", "\n    ]")
         val text = buildString {
             append("{\n")
@@ -518,7 +570,7 @@ internal object DoctorReplay {
             ).append("\n")
             append("  },\n")
             append("  \"closes\": ").append(
-                if (closes.isEmpty()) "[]" else closes.joinToString(",\n    ", "[\n    ", "\n  ]") { json(it) },
+                if (closes.isEmpty()) "[]" else closes.joinToString(",\n    ", "[\n    ", "\n  ]") { (f, by) -> json(f, by) },
             ).append("\n")
             append("}\n")
         }
