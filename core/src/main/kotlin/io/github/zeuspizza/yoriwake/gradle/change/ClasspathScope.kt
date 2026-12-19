@@ -124,7 +124,34 @@ internal object ClasspathScope {
          * [uncompiledNames]. Null keeps the path.
          */
         val uncompiled: (path: String) -> List<String>? = { null },
+        /**
+         * Whether the map recorded every touch [readAsSource] and [loaded] answer from; null when
+         * unknown. Only labels why a path was kept.
+         */
+        val touchesComplete: () -> Boolean? = { null },
     )
+
+    /**
+     * [unloadable]'s drops, and each class source of a [unloadable] `present` module it keeps,
+     * mapped to the checks that kept it in check order: the first gate that kept it
+     * ([UNOBSERVED_JVM], [NOT_COMPILED], [CARRIED]), or every check of the last stage that did
+     * ([NAMED_IN_CLASS], [NAMED_IN_RESOURCE], [READ_AS_SOURCE], [LOADED], [HANDED_PATH]);
+     * [UNANSWERED] when a check gave no answer.
+     */
+    data class Judgement(val dropped: List<String>, val kept: Map<String, List<String>>)
+
+    const val UNOBSERVED_JVM = "unobserved-jvm"
+    const val NOT_COMPILED = "not-compiled"
+    const val CARRIED = "carried"
+    const val NAMED_IN_CLASS = "named-in-class"
+    const val NAMED_IN_RESOURCE = "named-in-resource"
+    const val READ_AS_SOURCE = "read-as-source"
+    const val LOADED = "loaded"
+    const val HANDED_PATH = "handed-path"
+    const val UNANSWERED = "unanswered"
+
+    /** Added to [READ_AS_SOURCE] and [LOADED] when the map could not say, so every name counted. */
+    const val TOUCHES_INCOMPLETE = " (touches incomplete)"
 
     /**
      * The class sources of [present] modules whose every compiled class no classpath entry carries,
@@ -143,35 +170,76 @@ internal object ClasspathScope {
         moduleDirs: Map<String, String>,
         present: Set<String>,
         loadability: Loadability,
-    ): List<String> = runCatching {
-        if (present.isEmpty()) return emptyList()
-        val owned = paths.mapNotNull { path ->
-            val (dir, module) = ownerOf(path, moduleDirs) ?: return@mapNotNull null
-            if (module !in present || !isClassSource(path, dir)) null else path to dir
-        }
-        if (owned.isEmpty() || loadability.unobservedJvm() != false) return emptyList()
+    ): List<String> = judgeUnloadable(paths, moduleDirs, present, loadability).dropped
+
+    /** [unloadable], with why each class source of a [present] module it keeps was kept. */
+    fun judgeUnloadable(
+        paths: Collection<String>,
+        moduleDirs: Map<String, String>,
+        present: Set<String>,
+        loadability: Loadability,
+    ): Judgement {
+        if (present.isEmpty()) return Judgement(emptyList(), emptyMap())
+        val owned = runCatching {
+            paths.mapNotNull { path ->
+                val (dir, module) = ownerOf(path, moduleDirs) ?: return@mapNotNull null
+                if (module !in present || !isClassSource(path, dir)) null else path to dir
+            }
+        }.getOrElse { return Judgement(emptyList(), emptyMap()) }
+        val reasons = mutableMapOf<String, List<String>>()
+        val dropped = runCatching { drops(owned, loadability, reasons) }
+            .getOrElse { return Judgement(emptyList(), owned.associate { (path, _) -> path to listOf(UNANSWERED) }) }
+        val kept = owned.filter { (path, _) -> path !in dropped }
+            .associate { (path, _) -> path to (reasons[path]?.takeIf { it.isNotEmpty() } ?: listOf(UNANSWERED)) }
+        return Judgement(dropped, kept)
+    }
+
+    /** The [owned] paths (each with its module directory) that drop; [reasons] gets why others stay. */
+    private fun drops(owned: List<Pair<String, String>>, loadability: Loadability, reasons: MutableMap<String, List<String>>): List<String> {
+        if (owned.isEmpty()) return emptyList()
+        val unobserved = loadability.unobservedJvm()
+        if (unobserved == true) owned.forEach { (path, _) -> reasons[path] = listOf(UNOBSERVED_JVM) }
+        if (unobserved != false) return emptyList()
         val classes = owned.mapNotNull { (path, dir) ->
             (loadability.compiled(path)?.takeIf { it.isNotEmpty() } ?: runCatching { loadability.uncompiled(path) }.getOrNull())
                 ?.let { Triple(path, dir, it) }
         }
             .filter { (_, _, names) -> names.isNotEmpty() }
+        owned.forEach { (path, _) -> if (classes.none { it.first == path }) reasons[path] = listOf(NOT_COMPILED) }
         if (classes.isEmpty()) return emptyList()
         val carried = loadability.carried(classes.flatMap { it.third }.distinct()) ?: return emptyList()
-        var candidates = classes.filter { (_, _, names) -> names.none { it in carried } }
+        val candidates = classes.filter { (_, _, names) -> names.none { it in carried } }
+        classes.forEach { (path, _, names) -> if (names.any { it in carried }) reasons[path] = listOf(CARRIED) }
         if (candidates.isEmpty()) return emptyList()
         val named = loadability.namedInClasses(candidates.map { it.first }) ?: return emptyList()
         val inResources = loadability.namedInResources(candidates.flatMap { it.third }.distinct()) ?: return emptyList()
         val read = loadability.readAsSource(candidates.map { it.first }) ?: return emptyList()
         val loaded = loadability.loaded(candidates.flatMap { it.third }.distinct()) ?: return emptyList()
-        candidates = candidates.filter { (path, dir, names) ->
+        val dropped = candidates.filter { (path, dir, names) ->
             path !in named &&
                 path !in read &&
                 names.none { it in loaded } &&
                 names.none { it in inResources } &&
                 loadability.handsOver(dir) == false
         }
-        candidates.map { it.first }
-    }.getOrDefault(emptyList())
+        // Labels only: a check that fails here keeps the path, as it would have anyway.
+        val incomplete by lazy { if (runCatching { loadability.touchesComplete() }.getOrNull() == true) "" else TOUCHES_INCOMPLETE }
+        val handed = mutableMapOf<String, Boolean?>()
+        (candidates - dropped.toSet()).forEach { (path, dir, names) ->
+            reasons[path] = buildList {
+                if (path in named) add(NAMED_IN_CLASS)
+                if (names.any { it in inResources }) add(NAMED_IN_RESOURCE)
+                if (path in read) add(READ_AS_SOURCE + incomplete)
+                if (names.any { it in loaded }) add(LOADED + incomplete)
+                when (handed.getOrPut(dir) { runCatching { loadability.handsOver(dir) }.getOrNull() }) {
+                    true -> add(HANDED_PATH)
+                    null -> add(UNANSWERED)
+                    false -> Unit
+                }
+            }
+        }
+        return dropped.map { it.first }
+    }
 
     /**
      * The class names a class source of a module's non-`main` source set would compile to, taken
