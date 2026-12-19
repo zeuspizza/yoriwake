@@ -571,7 +571,10 @@ internal object ChangeDetection {
     /** The untracked side of [changedPaths]. */
     fun untrackedPaths(git: Runner): List<String>? =
         // Ignored files are left out on purpose; `WorkingTree.drift` covers the ones that moved.
-        git.run(listOf("ls-files", "--others", "--exclude-standard"))
+        // Kotlin's own state is left out of git's answer, not only of the change set: asked while
+        // configuring, the answer is re-checked by the configuration cache, and what the Kotlin
+        // plugin writes into an unignored `.kotlin/` would cost the next build its stored entry.
+        git.run(listOf("ls-files", "--others", "--exclude-standard", "--", ".", ":(exclude,glob)**/.kotlin/**"))
 
     // Rebases repo-relative paths onto the build's root. Paths outside it stay verbatim, so they
     // remain unmappable and force.

@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.report.percent
@@ -101,6 +102,22 @@ class WorkingTreeTest {
 
         // The .gitignore edit is tracked-dirty; the rest is the one ignored file that is not output.
         assertEquals(setOf(".gitignore", "kept.local"), listed.toSet())
+    }
+
+    @Test
+    fun `git's answer for the listing leaves the Kotlin plugin's state out`(@TempDir dir: File) {
+        // The configuration cache re-checks this answer; the filter alone would leave a build that
+        // wrote `.kotlin` costing the next one its stored entry.
+        val root = repo(dir)
+        File(root, ".kotlin/sessions/kotlin-compiler-1.salive").also { it.parentFile.mkdirs() }.writeText("")
+        File(root, "sub/.kotlin/errors/errors-1.log").also { it.parentFile.mkdirs() }.writeText("x")
+        File(root, "kept.local").writeText("x")
+
+        val said = assertNotNull(WorkingTree.askGit(emptyList()) { arguments ->
+            ChangeDetection.directRunner(root).run(arguments)?.joinToString("\n")
+        })
+
+        assertEquals(listOf("kept.local"), said.untracked.split('\u0000').filter(String::isNotEmpty))
     }
 
     @Test
