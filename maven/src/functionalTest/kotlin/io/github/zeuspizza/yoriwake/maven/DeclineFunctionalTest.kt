@@ -3,7 +3,10 @@ package io.github.zeuspizza.yoriwake.maven
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
 import kotlin.test.assertContains
+import kotlin.test.assertFalse
 
 /**
  * Each execution Maven cannot select for is named with its token, runs every test, and is left as
@@ -114,11 +117,65 @@ class DeclineFunctionalTest {
     }
 
     @Test
+    fun `a module with Android packaging is declined`(@TempDir dir: File) {
+        // The android-maven-plugin defines the `aar` lifecycle but needs an Android SDK to run; a
+        // build extension mapping `aar` to the plain compile and test goals stands in for it.
+        val repository = File(dir, "repository/dev/sample/aar-lifecycle/1.0").apply { mkdirs() }
+        File(repository, "aar-lifecycle-1.0.pom").writeText(
+            "<project><modelVersion>4.0.0</modelVersion><groupId>dev.sample</groupId>" +
+                "<artifactId>aar-lifecycle</artifactId><version>1.0</version></project>",
+        )
+        JarOutputStream(File(repository, "aar-lifecycle-1.0.jar").outputStream()).use { jar ->
+            jar.putNextEntry(JarEntry("META-INF/plexus/components.xml"))
+            jar.write(AAR_LIFECYCLE.toByteArray())
+        }
+        val project = FunctionalMaven.copy(FunctionalMaven.demo, dir)
+        File(project, "lib/pom.xml").edit {
+            it.replace(
+                "<artifactId>lib</artifactId>",
+                "<artifactId>lib</artifactId>\n  <packaging>aar</packaging>\n" +
+                    "  <pluginRepositories><pluginRepository><id>aar-lifecycle</id>" +
+                    "<url>${File(dir, "repository").toURI()}</url></pluginRepository></pluginRepositories>\n" +
+                    "  <build><extensions><extension><groupId>dev.sample</groupId><artifactId>aar-lifecycle</artifactId>" +
+                    "<version>1.0</version></extension></extensions></build>",
+            )
+        }
+
+        val output = try {
+            declined(project, "-pl", "lib")
+        } finally {
+            File(FunctionalMaven.localRepo, "dev/sample/aar-lifecycle").deleteRecursively()
+        }
+
+        assertContains(output, "[yoriwake] lib surefire:test (default-test) declined, maven-android-packaging: packaging aar")
+        assertContains(output, "Tests run: 2, Failures: 0")
+        assertFalse("map updated" in output, output)
+    }
+
+    @Test
     fun `jacoco skip is declined`(@TempDir dir: File) {
         val project = FunctionalMaven.copy(FunctionalMaven.demo, dir)
 
         val output = declined(project, "-Djacoco.skip=true")
 
         assertContains(output, "[yoriwake] lib surefire:test (default-test) declined, jacoco-disabled")
+    }
+
+    private companion object {
+        /** The `aar` packaging's lifecycle, reduced to compiling and running the tests. */
+        val AAR_LIFECYCLE = """
+            <component-set><components><component>
+              <role>org.apache.maven.lifecycle.mapping.LifecycleMapping</role>
+              <role-hint>aar</role-hint>
+              <implementation>org.apache.maven.lifecycle.mapping.DefaultLifecycleMapping</implementation>
+              <configuration><lifecycles><lifecycle><id>default</id><phases>
+                <process-resources>org.apache.maven.plugins:maven-resources-plugin:3.3.1:resources</process-resources>
+                <compile>org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile</compile>
+                <process-test-resources>org.apache.maven.plugins:maven-resources-plugin:3.3.1:testResources</process-test-resources>
+                <test-compile>org.apache.maven.plugins:maven-compiler-plugin:3.13.0:testCompile</test-compile>
+                <test>org.apache.maven.plugins:maven-surefire-plugin:3.5.6:test</test>
+              </phases></lifecycle></lifecycles></configuration>
+            </component></components></component-set>
+        """.trimIndent()
     }
 }

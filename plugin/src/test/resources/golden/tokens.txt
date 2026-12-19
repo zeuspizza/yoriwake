@@ -44,6 +44,7 @@ decline-kind	includes-rejected
 decline-kind	isolated-projects
 decline-kind	jacoco-disabled
 decline-kind	kotlin-multiplatform
+decline-kind	maven-android-packaging
 decline-kind	maven-build-cache
 decline-kind	maven-version
 decline-kind	no-host-plugin

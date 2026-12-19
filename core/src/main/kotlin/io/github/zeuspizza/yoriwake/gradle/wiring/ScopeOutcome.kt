@@ -79,6 +79,12 @@ internal sealed class ScopeOutcome(val detail: String) {
 
             /** A Surefire provider other than the JUnit Platform's, where no filter can select. */
             SUREFIRE_LEGACY_PROVIDER("surefire-legacy-provider"),
+
+            /**
+             * The module's packaging is the abandoned android-maven-plugin's (`apk`, `aar`, `apklib`):
+             * Android is supported on Gradle only.
+             */
+            MAVEN_ANDROID_PACKAGING("maven-android-packaging"),
         }
     }
 }

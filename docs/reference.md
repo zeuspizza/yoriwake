@@ -1014,6 +1014,9 @@ SDKs 34 and 36, JDK 21, vintage 5.13.4) and on three apps' unit tests:
   reviewed: on the sample it widened no change to a production class.
 - **Each SDK a test runs on is its own record:** `@Config(sdk = [34, 36])` records the method once
   per SDK, both naming the classes they ran.
+- **On Maven, a module packaged `apk`, `aar` or `apklib`** (the abandoned android-maven-plugin) is
+  declined (`maven-android-packaging`): every test runs and nothing is captured. Robolectric tests
+  in a plain `jar` module are not Android packaging, and this decline does not apply to them.
 - **Not checked:** another major version of Robolectric; AGP 9; a change that skips a per-SDK or
   `Activity` test on the sample (their classes are first used by its first test, so every such
   change ran all 9); attribution of the sample's `MainActivity`, which no mutation made fail.
@@ -2947,6 +2950,9 @@ the Gradle plugin.
 - **Declined**: such an execution runs every test, captures nothing, and names its token on the
   console:
   - the whole build, on Maven below 3.9.0 or a pre-release (`maven-version`);
+  - a module packaged `apk`, `aar` or `apklib`, the android-maven-plugin's: Android is supported
+    on Gradle only ([Android and Robolectric](#android-and-robolectric))
+    (`maven-android-packaging`);
   - Surefire or Failsafe below 3.0.0 (`surefire-version`), a POM that gives it the junit3 or
     testng provider, or the junit4 or junit47 provider beside the JUnit Platform on the test
     classpath (`surefire-legacy-provider`), or `forkCount=0`
