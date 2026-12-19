@@ -702,7 +702,7 @@ attempt is not a load only when opening it fails.
 | Netty kqueue transport | `io.netty.util.internal.NativeLibraryUtil` | [4.2.18.Final](https://github.com/netty/netty/tree/netty-4.2.18.Final/transport-native-kqueue/src/main/c) | a file whose path is passed to `FileDescriptor.from`, opened write-only; otherwise only descriptors Java opened |
 | Netty io_uring transport (conditional, below) | `io.netty.util.internal.NativeLibraryUtil` | [4.2.18.Final to 4.2.22.Final](https://github.com/netty/netty/tree/netty-4.2.22.Final/transport-native-io_uring/src/main/c) only | a probe file in the temporary directory, written and never read; as epoll otherwise; the kernel opens nothing for the operations Netty submits |
 | Netty io_uring transport (incubator) | `io.netty.util.internal.NativeLibraryUtil` | [0.0.26.Final](https://github.com/netty/netty-incubator-transport-io_uring/tree/netty-incubator-transport-parent-io_uring-0.0.26.Final/transport-native-io_uring/src/main/c) | a probe file in the temporary directory, written and never read; as epoll otherwise |
-| netty-tcnative BoringSSL build (conditional, below) | `io.netty.util.internal.NativeLibraryUtil` | [2.0.84.Final to 2.0.86.Final](https://github.com/netty/netty-tcnative/tree/netty-tcnative-parent-2.0.86.Final) only | certificate and key files a test names by path; `/dev/urandom` where `getrandom` is missing |
+| netty-tcnative BoringSSL build (conditional, below) | `io.netty.util.internal.NativeLibraryUtil` | [2.0.84.Final to 2.0.87.Final](https://github.com/netty/netty-tcnative/tree/netty-tcnative-parent-2.0.87.Final) only | certificate and key files a test names by path; `/dev/urandom` where `getrandom` is missing |
 | Netty macOS DNS resolver | `io.netty.util.internal.NativeLibraryUtil` | [4.2.19.Final](https://github.com/netty/netty/tree/netty-4.2.19.Final/resolver-dns-native-macos/src/main/c) | nothing; it asks the system's DNS configuration service, which reads its fixed files in its own process |
 | Conscrypt | `org.conscrypt.NativeLibraryUtil` | [2.7.0](https://github.com/google/conscrypt/tree/2.7.0/common/src/jni) | `/dev/urandom` where `getrandom` is missing; no path from Java |
 | Amazon Corretto Crypto Provider | `com.amazon.corretto.crypto.provider.Loader` | [2.5.0](https://github.com/corretto/amazon-corretto-crypto-provider/tree/2.5.0/csrc) (AWS-LC v1.47.0) | `/dev/urandom` where `getrandom` is missing, and `/dev/sysgenid`; no path from Java, and no configuration file |
@@ -1014,6 +1014,9 @@ SDKs 34 and 36, JDK 21, vintage 5.13.4) and on three apps' unit tests:
   reviewed: on the sample it widened no change to a production class.
 - **Each SDK a test runs on is its own record:** `@Config(sdk = [34, 36])` records the method once
   per SDK, both naming the classes they ran.
+- **On Maven, a module packaged `apk`, `aar` or `apklib`** (the abandoned android-maven-plugin) is
+  declined (`maven-android-packaging`): every test runs and nothing is captured. Robolectric tests
+  in a plain `jar` module are not Android packaging, and this decline does not apply to them.
 - **Not checked:** another major version of Robolectric; AGP 9; a change that skips a per-SDK or
   `Activity` test on the sample (their classes are first used by its first test, so every such
   change ran all 9); attribution of the sample's `MainActivity`, which no mutation made fail.
@@ -2952,6 +2955,9 @@ the Gradle plugin.
 - **Declined**: such an execution runs every test, captures nothing, and names its token on the
   console:
   - the whole build, on Maven below 3.9.0 or a pre-release (`maven-version`);
+  - a module packaged `apk`, `aar` or `apklib`, the android-maven-plugin's: Android is supported
+    on Gradle only ([Android and Robolectric](#android-and-robolectric))
+    (`maven-android-packaging`);
   - Surefire or Failsafe below 3.0.0 (`surefire-version`), a POM that gives it the junit3 or
     testng provider, or the junit4 or junit47 provider beside the JUnit Platform on the test
     classpath (`surefire-legacy-provider`), or `forkCount=0`

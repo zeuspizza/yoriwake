@@ -2930,6 +2930,10 @@ def changelog_workflow_problems(text):
         problems.append("the job has no time bound")
     if "ci.py changelog" not in text:
         problems.append("no step runs the changelog check")
+    if "ci.py reverts" not in text:
+        problems.append("no step runs the reverted main change check")
+    elif "labels.*.name, 'reverts-main')" not in text or "unlabeled" not in text:
+        problems.append("the reverts-main label neither skips nor re-decides the reverted main change check")
     return problems
 
 
@@ -2947,12 +2951,146 @@ def case_a_changelog_workflow_that_skips_or_stops_checking_is_reported():
         (text.replace("    branches: [main]\n  push:", "    branches: [main]\n    paths: ['CHANGELOG.md']\n  push:"),
          "a path filter"),
         (text.replace("ci.py changelog", "ci.py needs-checks"), "no step runs the changelog check"),
+        (text.replace("ci.py reverts", "ci.py needs-checks"), "no step runs the reverted main change check"),
+        (text.replace(", labeled, unlabeled]", "]"), "the reverts-main label neither skips"),
     ):
         if edited == text:
             problems += fail(f"the fixture edit for {expected!r} no longer applies to changelog.yml")
         elif not any(expected in problem for problem in changelog_workflow_problems(edited)):
             problems += fail(f"an edited changelog.yml was not reported for {expected!r}")
     return problems
+
+
+def _reverts_check(squash_onto_main, release=False, joined=True, edit_shared=False):
+    """`ci.py reverts`' exit code and output for a branch begun at A while main moved to B, which
+    changes `shared.txt` and adds `added.txt` and a fragment. The branch edits `own.txt`, then is
+    squashed onto main with `git reset --soft`, keeping A's index, or rebased onto it. A release
+    branch also deletes B's fragment and changes the changelog, with the fragment's entry in it when
+    `joined`; `edit_shared` has the branch edit another line of `shared.txt` too."""
+    with tempfile.TemporaryDirectory() as root:
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e", *args], cwd=root,
+                                  check=True, capture_output=True, text=True).stdout.strip()
+
+        def write(path, text):
+            os.makedirs(os.path.dirname(os.path.join(root, path)) or root, exist_ok=True)
+            with open(os.path.join(root, path), "w", encoding="utf-8") as handle:
+                handle.write(text)
+
+        git("init", "-q", "-b", "main")
+        for path in ("shared.txt", "own.txt", "CHANGELOG.md"):
+            write(path, f"{path} at A\n" + "".join(f"line {n}\n" for n in range(8)))
+        git("add", "-A")
+        git("commit", "-q", "-m", "A")
+        git("checkout", "-q", "-b", "task")
+        git("checkout", "-q", "main")
+        write("shared.txt", "shared.txt at B\n" + "".join(f"line {n}\n" for n in range(8)))
+        write("added.txt", "added at B\n")
+        write("changelog.d/b.md", FRAGMENT)
+        git("add", "-A")
+        git("commit", "-q", "-m", "B")
+        b = git("rev-parse", "HEAD")
+        git("checkout", "-q", "task")
+        if not squash_onto_main:
+            git("rebase", "-q", "main")
+        write("own.txt", "own.txt on the branch\n")
+        if edit_shared:
+            with open(os.path.join(root, "shared.txt"), encoding="utf-8") as handle:
+                shared = handle.read()
+            write("shared.txt", shared.replace("line 7\n", "line 7 on the branch\n"))
+        if release:
+            os.remove(os.path.join(root, "changelog.d", "b.md"))
+            write("CHANGELOG.md", FRAGMENT if joined else "joined\n")
+        git("add", "-A")
+        git("commit", "-q", "-m", "work")
+        if squash_onto_main:
+            git("reset", "-q", "--soft", "main")
+            git("commit", "-q", "-m", "squashed")
+        out = io.StringIO()
+        cwd = os.getcwd()
+        os.chdir(root)
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                code = ci.main(["reverts", b, "HEAD"])
+        finally:
+            os.chdir(cwd)
+    return code, out.getvalue(), b[:7]
+
+
+def case_a_squash_onto_a_moved_main_that_undoes_its_change_fails():
+    """A branch squashed with `git reset --soft` onto a main that moved commits its older copies of
+    main's newer files; a branch rebased the usual way carries only its own change."""
+    problems = 0
+    code, out, b = _reverts_check(squash_onto_main=True)
+    for path in ("shared.txt", "added.txt", "changelog.d/b.md"):
+        if f"{path}: sets main back to its state before {b}" not in out:
+            problems += fail(f"the squash's undoing of {path} in {b} was not reported: {out!r}")
+    if "own.txt" in out or code == 0:
+        problems += fail(f"the squash should fail on main's files alone, got {code}: {out!r}")
+    code, out, _ = _reverts_check(squash_onto_main=False)
+    if code != 0:
+        problems += fail(f"a rebased branch with its own change failed: {out!r}")
+    code, out, _ = _reverts_check(squash_onto_main=False, release=True)
+    if code != 0:
+        problems += fail(f"a release joining the fragments failed: {out!r}")
+    code, out, b = _reverts_check(squash_onto_main=False, release=True, joined=False)
+    if f"changelog.d/b.md: sets main back to its state before {b}" not in out:
+        problems += fail(f"a release that drops a fragment's entry should fail on it: {out!r}")
+    code, out, _ = _reverts_check(squash_onto_main=False, edit_shared=True)
+    if code != 0:
+        problems += fail(f"a rebased branch editing a file main changed failed: {out!r}")
+    return problems
+
+
+def case_a_deletion_or_an_older_state_outside_the_window_passes():
+    """Deleting or renaming a file undoes only the commit that added it, which is no revert; setting a
+    file back counts only against a commit inside the window."""
+    with tempfile.TemporaryDirectory() as root:
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e", *args], cwd=root,
+                                  check=True, capture_output=True, text=True).stdout.strip()
+
+        def commit(message, **files):
+            for name, text in files.items():
+                with open(os.path.join(root, name), "w", encoding="utf-8") as handle:
+                    handle.write(text)
+            git("add", "-A")
+            git("commit", "-q", "-m", message)
+
+        git("init", "-q", "-b", "main")
+        commit("A", **{"kept.txt": "first\n"})
+        commit("B", **{"kept.txt": "second\n", "added.txt": "added\n", "moved.txt": "moved\n"})
+        commit("C", **{"other.txt": "other\n"})
+        git("rm", "-q", "added.txt")
+        git("mv", "moved.txt", "renamed.txt")
+        commit("delete, rename, set back", **{"kept.txt": "first\n"})
+        outside = ci.reverted_main_changes("HEAD~1", "HEAD", cwd=root, depth=1)
+        inside = ci.reverted_main_changes("HEAD~1", "HEAD", cwd=root, depth=2)
+        unread = ci.reverted_main_changes("HEAD~1", "no-such-revision", cwd=root, depth=1)
+    problems = 0
+    if outside != []:
+        problems += fail(f"a deletion, a rename and a state older than the window were reported: {outside}")
+    if inside is None or sorted(path for path, _ in inside) != ["added.txt", "kept.txt", "moved.txt"]:
+        problems += fail(f"setting kept.txt back to before B, inside the window, should report B's paths: {inside}")
+    if unread is not None:
+        problems += fail(f"a revision git cannot resolve should read as unknown, got {unread}")
+    return problems
+
+
+def case_a_reverts_check_git_cannot_read_fails_the_check():
+    with tempfile.TemporaryDirectory() as root:
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True, capture_output=True)
+        out = io.StringIO()
+        cwd = os.getcwd()
+        os.chdir(root)
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                code = ci.main(["reverts", "HEAD~1", "HEAD"])
+        finally:
+            os.chdir(cwd)
+    if code == 0:
+        return fail("an unreadable change passed the reverts check")
+    return 0 if "git could not compare" in out.getvalue() else fail(f"the failure does not say git failed: {out.getvalue()!r}")
 
 
 FRAGMENT = "### Fixed\n\n- A recording build hashes ignored files once.\n  Map: left alone.\n"
@@ -7214,6 +7352,9 @@ CASES = (
     case_a_changelog_git_cannot_read_fails_the_check,
     case_the_changelog_check_runs_on_every_pull_request_and_push_to_main,
     case_a_changelog_workflow_that_skips_or_stops_checking_is_reported,
+    case_a_squash_onto_a_moved_main_that_undoes_its_change_fails,
+    case_a_deletion_or_an_older_state_outside_the_window_passes,
+    case_a_reverts_check_git_cannot_read_fails_the_check,
     case_a_fragment_in_the_changelogs_own_shape_passes,
     case_a_fragment_that_would_not_join_as_written_fails,
     case_the_changelog_check_reads_each_fragment_a_change_adds_or_edits,

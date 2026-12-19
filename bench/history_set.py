@@ -247,22 +247,53 @@ def draw(candidates, seed):
     return picks
 
 
-def pool_candidates(history, classify_pair):
+def pool_candidates(history, classify_pair, red=frozenset()):
     """The measured pairs of a history run's windows, each with its kind; excluded pairs are no
-    candidates (they would likely be excluded every release), nor are red commits."""
+    candidates (they would likely be excluded every release), nor are the `red` commits, which
+    every run already walks apart because they fail."""
     candidates = []
     for project, data in history["projects"].items():
         for row in data.get("rows") or []:
-            if row.get("outcome") != "measured":
+            if row.get("outcome") != "measured" or row["sha"] in red:
                 continue
             kind = classify_pair(project, row["sha"])
             if kind:
+                # A failure the walk already found flaky cannot show a miss.
+                at_risk = set(row.get("at_risk") or []) - set(row.get("flaky") or [])
                 candidates.append({"project": project, "commit": row["sha"], "kind": kind,
-                                   "at_risk": len(row.get("at_risk") or [])})
+                                   "at_risk": len(at_risk)})
     return candidates
 
 
-def draft(picks, *, seed, source, release, maps, fill=None):
+def red_commits(names, projects_dir):
+    """The commits the named projects' files list under `history_red`."""
+    red = set()
+    for name in names:
+        path = os.path.join(projects_dir, f"{name}.toml")
+        if os.path.isfile(path):
+            with open(path, "rb") as handle:
+                red |= {r["commit"] for r in tomllib.load(handle).get("history_red") or []}
+    return red
+
+
+def mark_reruns(candidates, recurs=(), did_not_recur=()):
+    """Applies the re-runs of at-risk pairs' failing tests alone at the commit: one that recurred
+    stays at risk and says so; one that passed alone is drawn, not taken first. A sha that is no
+    at-risk candidate is refused, so a typo cannot pass for a re-run."""
+    at_risk = {c["commit"] for c in candidates if c["at_risk"]}
+    unknown = sorted((set(recurs) | set(did_not_recur)) - at_risk)
+    if unknown:
+        raise ValueError(f"not an at-risk candidate: {', '.join(unknown)}")
+    for candidate in candidates:
+        if candidate["commit"] in did_not_recur:
+            candidate.update(at_risk=0, did_not_recur=True)
+        elif candidate["commit"] in recurs:
+            candidate["recurs"] = True
+    return candidates
+
+
+def draft(picks, *, seed, source, release, maps, fill=None, fill_tips=None, recurs=(),
+          did_not_recur=()):
     """The draft list as TOML: the rule's seed and pool, each map's commit, every kind with no
     pick named, then one entry per pick saying why it was taken."""
     missing = [kind for kind in KINDS if not picks.get(kind)]
@@ -271,15 +302,27 @@ def draft(picks, *, seed, source, release, maps, fill=None):
              f'seed = "{seed}"', f'pool = "{source}"',
              "# Test reach per project: one map each, at this commit, standing for every candidate.",
              "maps = { " + ", ".join(f'{json.dumps(p)} = {json.dumps(c)}' for p, c in sorted(maps.items())) + " }",
-             f"missing = {json.dumps(missing)}"]
+             f"missing = {json.dumps(missing)}",
+             "# Commits a project file lists under `history_red` are no candidates: every run "
+             "walks them apart.",
+             "# At-risk pairs re-run alone at the commit, three times at most: failing again, or "
+             "passing and so drawn.",
+             f"recurs = {json.dumps(sorted(recurs))}",
+             f"did_not_recur = {json.dumps(sorted(did_not_recur))}"]
     if fill:
-        lines.append("# Kinds the pool lacked, filled from other projects' recent history: "
-                     "those pairs have no outcome in the pool.")
+        lines.append("# Kinds the pool lacked, filled from these projects' recent first-parent "
+                     "history up to these tips: those pairs have no outcome in the pool.")
         lines.append("fill = [" + ", ".join(f'"{p}"' for p in fill) + "]")
+        lines.append("fill_tips = { " + ", ".join(f"{json.dumps(p)} = {json.dumps(t)}"
+                                                  for p, t in (fill_tips or {}).items()) + " }")
     for kind in KINDS:
         for pick in picks.get(kind) or []:
             if pick["at_risk"]:
-                why = f"at risk: {pick['at_risk']} failing test(s) in the pool's run"
+                why = (f"at risk: {pick['at_risk']} failing test(s) in the pool's run, "
+                       + ("failing again alone" if pick.get("recurs") else "not yet re-run alone"))
+            elif pick.get("did_not_recur"):
+                why = (f"drawn (seed {seed}); its failure at risk in the pool's run passed "
+                       f"alone, so it is not taken first")
             elif pick.get("fill"):
                 why = f"drawn from the fill (seed {seed}); no outcome in the pool"
             else:
@@ -290,9 +333,9 @@ def draft(picks, *, seed, source, release, maps, fill=None):
     return "\n".join(lines) + "\n"
 
 
-def recent(checkout, commits=FILL_COMMITS):
-    """The last `commits` first-parent commits up to the checkout's HEAD, each with a parent."""
-    shas = _git(checkout, "rev-list", "--first-parent", "-n", str(commits), "HEAD").split()
+def recent(checkout, tip="HEAD", commits=FILL_COMMITS):
+    """The last `commits` first-parent commits up to `tip`, each with a parent."""
+    shas = _git(checkout, "rev-list", "--first-parent", "-n", str(commits), tip).split()
     return [sha for sha in shas if _git(checkout, "rev-list", "--parents", "-n", "1", sha)
             .split()[1:]]
 
@@ -308,8 +351,16 @@ def main(argv=None):
     pick.add_argument("--reach", required=True, help="one <project>.json reach file per project")
     pick.add_argument("--seed", required=True, help="the history run's id")
     pick.add_argument("--release", required=True)
+    pick.add_argument("--pool-name", help="how the list names the pool (default: its path)")
+    pick.add_argument("--recurs", nargs="*", default=[], metavar="SHA",
+                      help="at-risk pairs whose failing tests failed again when re-run alone")
+    pick.add_argument("--did-not-recur", nargs="*", default=[], metavar="SHA",
+                      help="at-risk pairs whose failing tests passed when re-run alone: drawn, "
+                           "not taken first")
     pick.add_argument("--fill", nargs="*", default=[],
                       help="projects whose recent history fills the kinds the pool lacks")
+    pick.add_argument("--fill-tips", nargs="*", default=[], metavar="PROJECT=SHA",
+                      help="the commit each fill project's history is read up to (default HEAD)")
     args = parser.parse_args(argv)
     if args.command == "check":
         header, entries = load(args.path)
@@ -328,22 +379,29 @@ def main(argv=None):
     def classify_pair(project, sha):
         return classify(os.path.join(args.checkouts, project), sha, reaches.get(project))
 
-    candidates = pool_candidates(history, classify_pair)
+    red = red_commits(set(history["projects"]) | set(args.fill),
+                      os.path.join(os.path.dirname(os.path.abspath(__file__)), "projects"))
+    candidates = mark_reruns(pool_candidates(history, classify_pair, red), args.recurs,
+                             args.did_not_recur)
     picks = draw(candidates, args.seed)
     lacking = {kind for kind in KINDS if not picks[kind]}
+    tips = dict(tip.split("=", 1) for tip in args.fill_tips)
     if lacking and args.fill:
         extra = []
         for project in args.fill:
-            for sha in recent(os.path.join(args.checkouts, project)):
-                kind = classify_pair(project, sha)
+            checkout = os.path.join(args.checkouts, project)
+            tips[project] = _git(checkout, "rev-parse", tips.get(project, "HEAD")).strip()
+            for sha in recent(checkout, tips[project]):
+                kind = None if sha in red else classify_pair(project, sha)
                 if kind in lacking:
                     extra.append({"project": project, "commit": sha, "kind": kind, "at_risk": 0,
                                   "fill": True})
         for kind, chosen in draw(extra, args.seed).items():
             if kind in lacking:
                 picks[kind] = chosen
-    sys.stdout.write(draft(picks, seed=args.seed, source=args.history, release=args.release,
-                           maps=maps, fill=args.fill if lacking else None))
+    sys.stdout.write(draft(picks, seed=args.seed, source=args.pool_name or args.history,
+                           release=args.release, maps=maps, fill=args.fill if lacking else None,
+                           fill_tips=tips, recurs=args.recurs, did_not_recur=args.did_not_recur))
     return 0
 
 

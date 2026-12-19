@@ -123,7 +123,8 @@ reading a stack trace needs the logs of the machine that ran the sweep.
   labelled with its kind of change, which `history.yml`'s `window=set` walks one commit at a time
   so releases compare kind by kind. `check` validates the list; `pick` drafts it from a history
   run's measured pairs by a written rule (kind from the diff, at-risk pairs first, then a seeded
-  draw), never by how selection did on them.
+  draw), never by how selection did on them. `history-set-reach/` holds the test reach each
+  project's candidates were classified with, so `pick` reproduces the list.
 - `config_cost.py`: what applying the plugin costs a project before it runs a test.
 - `cost.py`: what a sweep will cost before it starts, and what it cost after; `--isolated` adds
   what the paired isolated arm of `sweep.yml` would.

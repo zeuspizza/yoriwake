@@ -153,6 +153,37 @@ def test_only_measured_pairs_are_candidates():
         {"sha": "2" * 40, "outcome": "excluded", "reason": "budget"}]}}}
     got = hs.pool_candidates(history, lambda project, sha: "leaf-body")
     assert got == [{"project": "p", "commit": "1" * 40, "kind": "leaf-body", "at_risk": 1}]
+    assert hs.pool_candidates(history, lambda project, sha: "leaf-body", red={"1" * 40}) == []
+    flaky = {"projects": {"p": {"rows": [{"sha": "3" * 40, "outcome": "measured",
+                                          "at_risk": ["T::a"], "flaky": ["T::a"]}]}}}
+    assert hs.pool_candidates(flaky, lambda project, sha: "leaf-body")[0]["at_risk"] == 0
+
+
+def test_red_commits_come_from_the_project_files():
+    directory = tempfile.mkdtemp(prefix="history-set-red-")
+    try:
+        with open(os.path.join(directory, "p.toml"), "w") as handle:
+            handle.write('[[history_red]]\ncommit = "' + "1" * 40 + '"\nwhy = "fails"\n')
+        assert hs.red_commits(["p", "absent"], directory) == {"1" * 40}
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+def test_reruns_mark_at_risk_pairs_and_refuse_an_unknown_sha():
+    pool = [candidate("p", 1, "resource", 2), candidate("p", 2, "resource", 1),
+            candidate("p", 3, "resource")]
+    hs.mark_reruns(pool, recurs=[f"{1:040x}"], did_not_recur=[f"{2:040x}"])
+    assert pool[0]["recurs"] and pool[0]["at_risk"] == 2
+    assert pool[1]["did_not_recur"] and pool[1]["at_risk"] == 0
+    text = hs.draft(hs.draw(pool[:2], "7"), seed="7", source="h", release="0.11", maps={})
+    assert "failing again alone" in text and "not taken first" in text
+    for bad in ([f"{3:040x}"], ["abc"]):
+        try:
+            hs.mark_reruns([candidate("p", 3, "resource")], did_not_recur=bad)
+        except ValueError as error:
+            assert "not an at-risk candidate" in str(error)
+        else:
+            raise AssertionError(f"accepted {bad}")
 
 
 def test_the_draft_names_its_seed_maps_and_missing_kinds_and_loads():
@@ -164,6 +195,10 @@ def test_the_draft_names_its_seed_maps_and_missing_kinds_and_loads():
     assert header["seed"] == "42" and header["maps"] == {"p": "c" * 40}
     assert "resource" not in header["missing"] and "kotlin-move" in header["missing"]
     assert [e["why"].split(":")[0] for e in entries] == ["at risk", "drawn (seed 42)"]
+    assert "not yet re-run alone" in entries[0]["why"]
+    passed = dict(candidate("p", 3, "docs-only"), did_not_recur=True)
+    text = hs.draft(hs.draw([passed], "42"), seed="42", source="h", release="0.11", maps={})
+    assert "passed alone, so it is not taken first" in text
 
 
 if __name__ == "__main__":

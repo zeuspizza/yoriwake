@@ -52,7 +52,7 @@ public final class ReviewedLibraries {
         // reads a configuration file and modules from paths the environment names. Told apart by the
         // loaded bytes against the resource of the jar that declares the artifact.
         {"io.netty.util.internal.NativeLibraryUtil", "libnetty_tcnative(_[a-z0-9_]+)?[0-9]*\\.(so|dylib|jnilib)",
-            "identity:io.netty", "netty-tcnative-boringssl-static", "2.0.84.Final,2.0.85.Final,2.0.86.Final"},
+            "identity:io.netty", "netty-tcnative-boringssl-static", "2.0.84.Final,2.0.85.Final,2.0.86.Final,2.0.87.Final"},
         {"io.netty.util.internal.NativeLibraryUtil",
             "libnetty_resolver_dns_native_macos(_(x86_64|aarch_64))?[0-9]*\\.(dylib|jnilib)"},
         {"org.conscrypt.NativeLibraryUtil", "libconscrypt_openjdk_jni(-[a-z]+-[a-z0-9_]+)?[0-9]*\\.(so|dylib|jnilib)"},
