@@ -1124,11 +1124,13 @@ def set_version(path=SET_PATH):
 
 def set_entries(name, project, isolated, set_path, version):
     """`window=set`: one shard per active entry of the list for this project, `set-<sha12>`,
-    walking that commit alone against its first parent, with the entry's `kind`."""
+    walking that commit alone against its first parent, with the entry's `kind` (and
+    `outside_draw` for one added outside the draw)."""
     _, listed = history_set.load(set_path)
     _, budget = pair_budget(name, isolated)
     return [{"project": name, "shard": f"set-{e['commit'][:12]}", "of": 1, "kind": e["kind"],
              "set_version": version, "commit": e["commit"],
+             **({"outside_draw": True} if e.get("outside_draw") else {}),
              "args": ["--from", f"{e['commit']}^1", "--to", e["commit"], "--shard", "1/1",
                       "--budget-minutes", str(budget)] + (["--isolated"] if name in isolated
                                                           else [])}
@@ -1208,7 +1210,8 @@ def merge(directory, planned, preflight=None):
                  else f"declined:{verdict.get('kind')}")
         not_measured.append(_not_measured(name, "shared", cause, verdict.get("detail")))
     red, versions, set_projects = {}, set(), set()
-    planned_kinds = Counter(e["kind"] for e in planned if e.get("kind"))
+    planned_kinds = Counter(OUTSIDE_DRAW if e.get("outside_draw") else e["kind"]
+                            for e in planned if e.get("kind"))
     for entry in without_declined(planned, preflight or []):
         name = shard_file(entry["project"], entry["shard"], entry["of"])
         if entry.get("red"):
@@ -1234,8 +1237,9 @@ def merge(directory, planned, preflight=None):
             if entry.get("commit") and walked != [entry["commit"]]:
                 missing.append(f"{entry['project']} {entry['shard']}: walked {walked}, "
                                f"not {entry['commit'][:12]} alone")
-            data = {**data, "rows": [{**row, "kind": entry["kind"]}
-                                     for row in data.get("rows") or []]}
+            mark = {"kind": entry["kind"], **({"outside_draw": True}
+                                              if entry.get("outside_draw") else {})}
+            data = {**data, "rows": [{**row, **mark} for row in data.get("rows") or []]}
         project["shards"][entry["shard"]] = data
         project["plugin_commits"].add(data.get("plugin_commit"))
     result = {}
@@ -1447,10 +1451,16 @@ def red_lines(red):
             *lines]
 
 
+# The per-kind table's row for entries added outside the draw.
+OUTSIDE_DRAW = "added outside the draw"
+
+
 def kind_lines(merged):
     """The history set's table, one row per kind in the list's order and then the total: every
     kind named, one with no measured pair said so with its exclusions; a kind with nothing at risk
-    says its misses are not measurable rather than 0 of 0."""
+    says its misses are not measurable rather than 0 of 0. Entries added outside the draw were
+    chosen for a past outcome, so they are one row of their own, in no kind and not in the
+    total."""
     rows = [row for p in merged["projects"].values() for row in p.get("rows") or []
             if row.get("kind")]
     if not rows:
@@ -1460,16 +1470,22 @@ def kind_lines(merged):
              f"Over `bench/history-set.toml`, blob {versions}; each pair walked alone.", "",
              "| Kind | Pairs measured (excluded, why) | Narrowed | Test executions selected / full "
              "| Skipped | Missed failures (of at risk) |", "|---|---|--:|--:|--:|---|"]
-    for kind in (*history_set.KINDS, "total"):
-        s = sums(rows if kind == "total" else [r for r in rows if r["kind"] == kind])
+    planned = (merged.get("set") or {}).get("planned", {})
+    outside = [r for r in rows if r.get("outside_draw")]
+    drawn = [r for r in rows if not r.get("outside_draw")]
+    for kind in (*history_set.KINDS, "total", OUTSIDE_DRAW):
+        if kind == OUTSIDE_DRAW and not outside and not planned.get(kind):
+            continue
+        s = sums(drawn if kind == "total" else outside if kind == OUTSIDE_DRAW
+                 else [r for r in drawn if r["kind"] == kind])
         excluded = ", ".join(f"{n} {why}" for why, n in s["excluded"].items())
         pairs = f"{s['measured']} of {s['drawn']} ({excluded})" if excluded else str(s["measured"])
         if not s["measured"]:
-            planned = (merged.get("set") or {}).get("planned", {}).get(kind, 0)
+            count = planned.get(kind, 0)
             why = [excluded] if excluded else []
-            if kind != "total" and planned > s["drawn"]:
-                why.append(f"{planned - s['drawn']} planned left no row")
-            if kind != "total" and not planned:
+            if kind != "total" and count > s["drawn"]:
+                why.append(f"{count - s['drawn']} planned left no row")
+            if kind != "total" and not count:
                 why.append("no entry in this run")
             lines.append(f"| {kind} | none measured ({'; '.join(why)}) | - | - | - | - |")
             continue

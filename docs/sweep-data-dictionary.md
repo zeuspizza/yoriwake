@@ -559,6 +559,7 @@ A row:
 | `isolated` | with `--isolated`: the selecting run against the isolated map, `selected_executions`, `narrowed`, `missed`, `flaky`, measured against the shared full run, and `recorded` (whether the isolated map was re-recorded here) |
 | `seconds`, `seconds_by_run` | the pair, and its selecting and full runs |
 | `kind` | in a `window=set` run, the kind of change the history set's entry is labelled with; absent in other runs |
+| `outside_draw` | in a `window=set` run, true on an entry added outside the draw; its rows are summed in the per-kind table's own row, in no kind and not in the total; absent otherwise |
 
 `sums`, per project counted again from its rows: `drawn`, `measured`, `narrowed`, `excluded` (by
 reason), `selected_executions` and `full_executions` over the measured pairs, `skipped_share`
