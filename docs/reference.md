@@ -3256,8 +3256,10 @@ format versioning.
 
 ## Prior art
 
+Feature by feature, with sources: [How yoriwake compares](comparison.md).
+
 - **[Develocity Predictive Test Selection](https://docs.develocity.ai/predictive-test-selection/)**
-  (Gradle, commercial, hosted). Learns from build history which tests are likely to fail; falls back
+  (Gradle and Maven, commercial). Learns from build history which tests are likely to fail; falls back
   to running everything when it cannot answer. This tool is not a better version of it.
 - **[CloudBees Smart Tests](https://docs.cloudbees.com/docs/cloudbees-smart-tests/latest/features/predictive-test-selection)**
   (formerly Launchable; commercial, hosted). Predicts relevant tests from history and change
