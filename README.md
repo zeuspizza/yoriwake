@@ -187,9 +187,10 @@ It is meant for:
   minutes;
 - pull-request CI, with the full suite still running after merge, nightly or before a release.
 
-It is not a better version of Develocity Predictive Test Selection, a hosted service that learns
+It is not a better version of Develocity Predictive Test Selection, a commercial service that learns
 from build history. It is local and free, and it would rather run everything than guess.
-[Prior art](docs/reference.md#prior-art).
+[Prior art](docs/reference.md#prior-art); [how it compares](docs/comparison.md), feature by
+feature, with five other tools.
 
 ## Features
 
