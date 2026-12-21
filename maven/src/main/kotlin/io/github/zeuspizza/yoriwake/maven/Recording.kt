@@ -258,6 +258,7 @@ internal class Recording(
             setProperty(AgentContract.RECORDS_DIR_PROPERTY, recordsDir.path)
             setProperty(AgentContract.CAPTURE_ROOT_PROPERTY, root.path)
             if (recordsLoaded(project)) setProperty(AgentContract.LOADED_DIR_PROPERTY, loadedDir.path)
+            if (settingsOf(project)[SettingsCatalog.nativeReviewedStrict]) setProperty(AgentContract.NATIVE_REVIEWED_STRICT_PROPERTY, "true")
             // Plain JUnit 4 is captured by rewriting its RunNotifier. Never beside the Platform: on a
             // Vintage JVM both paths would steal each other's coverage windows.
             if (facts.junit4Provider != null) setProperty(AgentContract.JUNIT4_HOOK_PROPERTY, "true")

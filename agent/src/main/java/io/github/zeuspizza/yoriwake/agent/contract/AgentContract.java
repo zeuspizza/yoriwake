@@ -62,6 +62,12 @@ public final class AgentContract {
      */
     public static final String NARROW_PLAIN_RUNNERS_PROPERTY = "yoriwake.plainRunners.narrow";
 
+    /**
+     * {@code true} when every native library load counts as unreviewed: the reviewed list is not
+     * consulted, so each load selects every later test in its JVM. Unset, the list applies.
+     */
+    public static final String NATIVE_REVIEWED_STRICT_PROPERTY = "yoriwake.native.reviewedStrict";
+
     /** {@link #NARROW_PLAIN_RUNNERS_PROPERTY}'s value for plain JUnit 4. */
     public static final String NARROW_PLAIN_JUNIT4 = "junit4";
 

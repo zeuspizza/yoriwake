@@ -24,4 +24,5 @@ internal object SettingNames {
     const val REPLAY = "yoriwake.replay"
     const val LOADED_CLASSES_STRICT = "yoriwake.loadedClassesStrict"
     const val NORMALIZATION_STRICT = "yoriwake.normalizationStrict"
+    const val NATIVE_REVIEWED_STRICT = "yoriwake.nativeReviewedStrict"
 }

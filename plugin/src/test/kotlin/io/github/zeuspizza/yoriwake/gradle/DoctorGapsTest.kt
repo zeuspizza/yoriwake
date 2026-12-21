@@ -403,5 +403,22 @@ class DoctorGapsTest {
             io.github.zeuspizza.yoriwake.gradle.tasks.normalizationIgnores(project),
         )
     }
+
+    @Test
+    fun `a classpath that ships a reviewed native library is offered nativeReviewedStrict, and one with an unreviewed one is not`() {
+        fun withNative(standing: io.github.zeuspizza.yoriwake.agent.capture.ReviewedLibraries.Standing) = facts(emptyList()).copy(
+            scan = DoctorScan.Result(
+                emptyList(),
+                listOf(DoctorScan.Native("libsnappyjava.so", "snappy-java.jar", io.github.zeuspizza.yoriwake.agent.capture.ReviewedLibraries.Verdict(standing, "why"))),
+                emptyList(),
+            ),
+        )
+        val reviewed = withNative(io.github.zeuspizza.yoriwake.agent.capture.ReviewedLibraries.Standing.REVIEWED)
+        val offered = closes(reviewed).single()
+        assertEquals("yoriwake { nativeReviewedStrict = true }", offered.line)
+        assertTrue("libsnappyjava.so in snappy-java.jar" in offered.details, offered.details.toString())
+        assertTrue(closes(reviewed.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.nativeReviewedStrict.name to true)))).isEmpty())
+        assertTrue(closes(withNative(io.github.zeuspizza.yoriwake.agent.capture.ReviewedLibraries.Standing.UNREVIEWED)).isEmpty())
+    }
 }
 

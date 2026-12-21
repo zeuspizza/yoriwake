@@ -1087,6 +1087,17 @@ class JvmSharedFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `under nativeReviewedStrict a reviewed native library selects every later test in its JVM`(@TempDir dir: File) {
+        val ran = nativeLoad(
+            dir, "Q", "org.xerial.snappy.SnappyLoader",
+            "snappy-1.1.10.8-2f9b1c3a-5d4e-4f60-9a7b-0c1d2e3f4a5b-libsnappyjava.so",
+            buildScript = orderedBuild + "\nyoriwake { nativeReviewedStrict = true }\n",
+        )
+
+        assertEquals(names("Q1NativeTest", "Q2ToolTest", "Q3LaterTest"), ran)
+    }
+
+    @Test
     fun `Netty's macOS DNS resolver and Amazon Corretto Crypto Provider narrow as reviewed libraries`(@TempDir dir: File) {
         val dns = nativeLoad(
             File(dir, "dns").apply { mkdirs() }, "D", "io.netty.util.internal.NativeLibraryUtil",

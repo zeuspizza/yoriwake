@@ -187,6 +187,11 @@ internal class Settings(
             session.userProperties.getProperty(property)?.let { parseFlag("-D$property", it) }
                 ?: element?.value?.let { parseFlag("${project.artifactId}'s <${element.name}>", it.trim()) }
 
+        /** `-Dyoriwake.nativeReviewedStrict` over the module's `<nativeReviewedStrict>`; null when neither is given. */
+        fun nativeReviewedStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
+            project, session, SettingNames.NATIVE_REVIEWED_STRICT, moduleConfiguration(project, session)?.getChild("nativeReviewedStrict"),
+        )
+
         /** `-Dyoriwake.loadedClassesStrict` over the module's `<loadedClassesStrict>`; null when neither is given. */
         fun loadedClassesStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
             project, session, SettingNames.LOADED_CLASSES_STRICT, moduleConfiguration(project, session)?.getChild("loadedClassesStrict"),

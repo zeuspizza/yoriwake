@@ -332,6 +332,20 @@ internal object SettingsCatalog {
         ),
         notOnMaven = "Maven has no runtime classpath normalization to honour",
     )
+    val nativeReviewedStrict = Entry(
+        "nativeReviewedStrict", Type.Flag, false, SettingNames.NATIVE_REVIEWED_STRICT, narrowing = false, Read.RECORDING,
+        extension = "nativeReviewedStrict", mavenElement = "nativeReviewedStrict", mavenProperty = SettingNames.NATIVE_REVIEWED_STRICT,
+        agentProperty = AgentContract.NATIVE_REVIEWED_STRICT_PROPERTY,
+        closes = Gap(
+            "native-reviewed-reads",
+            "a reviewed native library handed the path of a class file or jar as data, or reached by reflection " +
+                "past what its review covers, can depend on a changed class with no load the capture sees",
+            true, "true",
+            "every native library load counts as unreviewed, so each test JVM that loads one runs every test after " +
+                "that load whenever anything changes, from the next recording on",
+            Level.TASK,
+        ),
+    )
 
     /**
      * Every entry. The order up to [replay] is the replay table's and the doctor's: a reorder
@@ -343,7 +357,7 @@ internal object SettingsCatalog {
         narrowDependencies, narrowLineOnlyChanges, measureToll, instrumentedSeconds, uninstrumentedSeconds, replay,
         fullRunBranches, fullRunEveryBuilds, fullRunEveryDays, largeChangeThreshold, pathIgnore, pathIgnoreDefaults,
         pathIgnoreNodeStrict, stampedFiles, stampedConstants, notReadByTests, dependsOn, environmentInclude,
-        systemPropertyIgnore, loadedClassesStrict, normalizationStrict,
+        systemPropertyIgnore, loadedClassesStrict, normalizationStrict, nativeReviewedStrict,
     )
 
     /** The entry whose `-P` key is [property]. */

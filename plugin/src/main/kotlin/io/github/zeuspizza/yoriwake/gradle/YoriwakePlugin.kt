@@ -627,6 +627,14 @@ public abstract class YoriwakeExtension {
      */
     public abstract val normalizationStrict: org.gradle.api.provider.Property<Boolean>
 
+    /**
+     * Judges every native library a test JVM loads as unreviewed: `nativeReviewedStrict = true`, or
+     * `-Pyoriwake.nativeReviewedStrict` for one invocation. Each load then runs every later test in
+     * its JVM after any change, for a reviewed library handed a class file or jar as data, or reached
+     * past what its review covers. Takes effect from the next recording. Off by default.
+     */
+    public abstract val nativeReviewedStrict: org.gradle.api.provider.Property<Boolean>
+
     init {
         @Suppress("LeakingThis")
         enabled.convention(true)
@@ -647,5 +655,7 @@ public abstract class YoriwakeExtension {
         loadedClassesStrict.convention(false)
         @Suppress("LeakingThis")
         normalizationStrict.convention(false)
+        @Suppress("LeakingThis")
+        nativeReviewedStrict.convention(false)
     }
 }

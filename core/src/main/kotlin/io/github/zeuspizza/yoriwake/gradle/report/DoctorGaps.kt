@@ -46,6 +46,7 @@ internal object DoctorGaps {
         SettingsCatalog.trustedMaps to Detector.Build(::unvettedMaps),
         SettingsCatalog.loadedClassesStrict to Detector.Task(::outsideProcesses),
         SettingsCatalog.normalizationStrict to Detector.Task(::normalized),
+        SettingsCatalog.nativeReviewedStrict to Detector.Task(::reviewedNatives),
     )
 
     /** A level's closes and the facts its detectors could not read, as `not-checked` findings. */
@@ -207,6 +208,18 @@ internal object DoctorGaps {
         return if (ignores.isEmpty()) null else Evidence(
             "a change to only what the build's runtime classpath normalization ignores runs no test, even one that reads it",
             ignores,
+        )
+    }
+
+    /** A reviewed native library on the test runtime classpath, which narrows as its review allows. */
+    private fun reviewedNatives(facts: Doctor.TaskFacts): Outcome? {
+        val reviewed = facts.scan?.natives.orEmpty()
+            .filter { it.verdict.standing == io.github.zeuspizza.yoriwake.agent.capture.ReviewedLibraries.Standing.REVIEWED }
+            .map { "${it.fileName} in ${it.holder}" }.distinct()
+        return if (reviewed.isEmpty()) null else Evidence(
+            "the test runtime classpath ships ${if (reviewed.size == 1) "a reviewed native library" else "reviewed native libraries"}, " +
+                "whose loads narrow as the review allows",
+            reviewed,
         )
     }
 }

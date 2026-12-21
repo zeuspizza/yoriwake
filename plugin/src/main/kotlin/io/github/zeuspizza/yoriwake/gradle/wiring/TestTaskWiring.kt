@@ -8,6 +8,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.JUNIT4_HOOK_PRO
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.NARROW_PLAIN_JUNIT4
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.NARROW_PLAIN_RUNNERS_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.LOADED_DIR_PROPERTY
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.NATIVE_REVIEWED_STRICT_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.MAP_DIR_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.MODE_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.OBSERVE_PROPERTY
@@ -317,6 +318,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             test.systemProperty(OBSERVE_PROPERTY, "true")
         }
         val strictUnion = values[SettingsCatalog.loadedClassesStrict]
+        if (values[SettingsCatalog.nativeReviewedStrict]) test.systemProperty(NATIVE_REVIEWED_STRICT_PROPERTY, "true")
         val recording = settings.loaded && !strictUnion
         // Why it refused, not just that it did. A build's own `test.includes`/`excludes` define
         // which classes are tests and do not refuse; `--tests` and per-run filters narrow the run

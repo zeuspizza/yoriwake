@@ -1133,7 +1133,9 @@ Three things differ:
     behind when it wraps [SQLite JDBC's](#native-libraries) `enable_load_extension`. The renamed
     method is private and synthetic, so no lookup of public methods reaches it by accident;
   - an operation written into [Netty's io_uring](#native-libraries) ring without its
-    `SubmissionQueue.enqueueSqe`, by reflection into Netty's package-private classes;
+    `SubmissionQueue.enqueueSqe`, by reflection into Netty's package-private classes.
+    `nativeReviewedStrict` ([Closing the known gaps](#closing-the-known-gaps)) closes this case and
+    the two above: every native library load then counts as unreviewed;
   - the JDK's class-loading or library-loading internals called by reflection (a native lookup
     such as `Class.forName0`, a class loader's protected `loadClass(String, boolean)`, or
     `ClassLoader.loadLibrary`), which needs `java.base` opened to your code. A class your code
@@ -2130,7 +2132,8 @@ The settings it suggests come in three blocks, never mixed:
   class names `node` and none names another Node tool; `pathIgnoreDefaults = false` for a build
   kept beside this one that the defaults leave out, which no class names and the test task is not
   handed; `loadedClassesStrict` for a process outside the test JVMs the tests may call;
-  `normalizationStrict` for a runtime classpath normalization; and, for
+  `normalizationStrict` for a runtime classpath normalization; `nativeReviewedStrict` for a reviewed
+  native library on the classpath; and, for
   the build, `trustedMaps` for a CI file that restores the map on pull requests
   without the action and without a trusted list ([how to write one](#who-can-write-the-map-you-restore)).
 - **Opt-ins that run fewer tests** are the settings that can skip a test the safe rule would run
@@ -2237,6 +2240,13 @@ element.
   test classpath](#generated-files-on-the-test-classpath)). Set, the normalization is not honoured
   and such a change counts; `stampedFiles` still leaves out what it lists. The doctor offers it
   when the build declares a normalization it would honour.
+- `nativeReviewedStrict`: a [reviewed native library](#native-libraries) given the path of a class
+  file or jar as data, or reached past what its review covers (SQLite's renamed native method,
+  Netty io_uring's ring by reflection), can depend on a changed class with no load the capture
+  sees ([What is not supported](#what-is-not-supported)). Set, every native library load counts as
+  unreviewed, so each test JVM that loads one runs every test after that load whenever anything
+  changes. It takes effect from the next recording. The doctor offers it when the test runtime
+  classpath ships a reviewed native library.
 
 ## Observing before you select
 
@@ -2907,7 +2917,8 @@ the Gradle plugin.
   `<recordSequentially>`, `<narrowDependencies>`, `<narrowLineOnlyChanges>` and
   `<narrowPlainRunners>` are read per module too, a module with no plugin entry of its own taking
   the root's; the `-D` of the same name overrides each of the last four. So are the settings that
-  [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, each overridden by its `-D`. `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
+  [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>` and `<nativeReviewedStrict>`,
+  each overridden by its `-D`. `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
   `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
   (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for
   Gradle's `Test` task) are read the same way, with no `-D` form ([on Maven](#on-maven)). An
