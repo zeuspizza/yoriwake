@@ -17,6 +17,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.lines
 import io.github.zeuspizza.yoriwake.gradle.report.write
 import io.github.zeuspizza.yoriwake.gradle.wiring.ParallelismDetector
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
+import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedAction
 import org.gradle.api.DefaultTask
 import org.gradle.api.Project
 import org.gradle.api.file.ConfigurableFileCollection
@@ -117,13 +118,27 @@ internal abstract class DoctorTask : DefaultTask() {
     @get:Internal
     var normalizationIgnores: List<String> = emptyList()
 
+    /** Each module's root-relative directory to its project path, and each project's build directory. */
+    @get:Internal
+    var moduleDirs: Map<String, String> = emptyMap()
+
+    @get:Internal
+    var moduleBuildDirs: Map<String, String> = emptyMap()
+
+    @get:Internal
+    var ownPath: String = ""
+
+    /** The test task's first action no rule trusts, read once the task graph is ready, as a selecting run reads it. */
+    @get:Internal
+    abstract val untrustedAction: Property<String>
+
     @get:Internal
     abstract val service: Property<DoctorBuildService>
 
     @TaskAction
     fun doctor() {
         val service = service.get()
-        service.printOnce(logger)
+        service.printOnce(logger, pathIgnore)
         val declined = scopeRefusal != null
         val classpath = runCatching { testClasspath.files.toList() }
         val scan = classpath.mapCatching { DoctorScan.scan(it) }
@@ -169,6 +184,10 @@ internal abstract class DoctorTask : DefaultTask() {
                     SettingsCatalog.normalizationStrict.closes!!.token to normalizationIgnores,
                     SettingsCatalog.otherModulesStrict.closes!!.token to otherModules,
                 ).filterValues { it.isNotEmpty() },
+                window = service.window.first,
+                moduleDirs = moduleDirs,
+                presentModules = presentModules(classpath.getOrDefault(emptyList())),
+                untrustedAction = untrustedAction.orNull,
             ),
             mapDir,
         )
@@ -176,6 +195,17 @@ internal abstract class DoctorTask : DefaultTask() {
         Doctor.write(mapDir, service.build, report)
         Doctor.lines(report).forEach { logger.lifecycle("[yoriwake] $it") }
         service.addCloses(logger, report.task, report.closes)
+    }
+
+    /**
+     * The projects whose build directory holds an entry of [classpath], and this task's own: the
+     * modules the task runs with by its files, as a selecting run matches them. Empty when the
+     * classpath is.
+     */
+    private fun presentModules(classpath: List<File>): Set<String> {
+        if (classpath.isEmpty()) return emptySet()
+        val paths = classpath.map { it.absolutePath }
+        return moduleBuildDirs.filter { (_, dir) -> paths.any { it.startsWith(dir + File.separator) } }.keys + ownPath
     }
 
     internal companion object {
@@ -251,6 +281,14 @@ internal abstract class DoctorTask : DefaultTask() {
                     task.normalizationIgnores = normalizationIgnores(project)
                     task.otherModules = projectFacts.moduleDirs.filter { (dir, path) -> dir.isNotEmpty() && path != project.path }.keys.sorted()
                     task.buildDirs = projectFacts.buildDirs.values.toList()
+                    task.moduleDirs = projectFacts.moduleDirs
+                    task.moduleBuildDirs = projectFacts.buildDirs
+                    task.ownPath = project.path
+                    // Read where the run reads it: once every plugin and afterEvaluate added its actions.
+                    task.untrustedAction.set(project.provider {
+                        val jacoco = test.extensions.findByName("jacoco") as? org.gradle.testing.jacoco.plugins.JacocoTaskExtension
+                        runCatching { untrustedAction(test, jacoco?.isEnabled == true) }.getOrNull()
+                    })
                 }
             }
             val aggregate = if (AGGREGATE in project.tasks.names) project.tasks.named(AGGREGATE)

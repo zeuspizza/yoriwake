@@ -6,7 +6,10 @@ import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
+import io.github.zeuspizza.yoriwake.gradle.facts.modulesOnClasspath
+import io.github.zeuspizza.yoriwake.gradle.report.CommitWindow
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
+import io.github.zeuspizza.yoriwake.gradle.report.DoctorFeatures
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorReplay
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorScan
@@ -56,9 +59,16 @@ class DoctorMojo : AbstractMojo() {
         val home = File(root, Recording.MAPS_HOME)
         val git = ChangeDetection.directRunner(root)
         val gitFacts = Doctor.git(git, session.userProperties.getProperty(SettingNames.BASE)?.let { ChangeDetection.Base(it, "-D${SettingNames.BASE}") })
+        val runDeclines = RunDeclines(session, Recording.ForkEnvironment(session, root))
+        val selection = Selection(session, root, LoggerFactory.getLogger(DoctorMojo::class.java))
+        val sourceDirs = selection.sourceDirs()
+        fun declaration(tracked: List<String>) =
+            runCatching { selection.declaration(Settings.pathIgnoreOf(project, session, Settings.strictOf(project, session) ?: false), emptySet(), tracked) }
         // Worked out and printed once per invocation, however many modules the goal runs in.
         // Keyed by the request, which every module's session shares however the build is threaded.
         val memo = memos.computeIfAbsent(session.request) {
+            val tracked = DoctorGaps.trackedDirs(git)
+            val window = commitWindow(root, git, gitFacts)
             val version = session.systemProperties.getProperty("maven.version") ?: "unknown"
             // Every copy of the plugin in this build names it alike, by an id kept on the repository
             // session every copy shares, and a later build in this JVM otherwise.
@@ -72,22 +82,19 @@ class DoctorMojo : AbstractMojo() {
                 mapRoot = home,
                 released = !YoriwakeLifecycle.PRE_RELEASE.matches(version) || YoriwakeLifecycle.allowsPreRelease(session),
                 notAttached = notAttached(),
+                // The first module's declaration, as on Gradle the first task's: entries a module adds are its own.
+                features = DoctorFeatures.build(window?.first, window?.second, tracked?.let { declaration(it).getOrNull() }),
             )
             Doctor.buildLines(build).forEach { line -> log.info("[yoriwake] $line") }
             rootFile.add(null, build.closes)
             replaySection(root, home, git, rootFile)
-            Memo(build, rootFile, DoctorGaps.trackedDirs(git))
+            Memo(build, rootFile, tracked, window?.first)
         }
         val build = memo.build
         val base = (gitFacts as? Doctor.Git.Checkout)?.base
         val changed = base?.let { runCatching { ChangeDetection.changedPaths(git, root, it) }.getOrNull() }
         val classpath = runCatching { project.testClasspathElements.map(::File) }
-        val runDeclines = RunDeclines(session, Recording.ForkEnvironment(session, root))
-        val selection = Selection(session, root, LoggerFactory.getLogger(DoctorMojo::class.java))
-        val sourceDirs = selection.sourceDirs()
-        val pathIgnore = memo.trackedDirs?.let { tracked ->
-            runCatching { selection.declaration(Settings.pathIgnoreOf(project, session, Settings.strictOf(project, session) ?: false), emptySet(), tracked) }
-        }
+        val pathIgnore = memo.trackedDirs?.let(::declaration)
         // The JaCoCo agent's argLine exists only once a lifecycle phase ran its prepare-agent goal,
         // and the test resources a parallelism setting may sit in only once they are compiled.
         val phased = session.goals.any { ':' !in it }
@@ -151,6 +158,9 @@ class DoctorMojo : AbstractMojo() {
                             .filter { it.id != project.id && it.packaging != "pom" }
                             .map { it.basedir.relativeTo(root).invariantSeparatorsPath }.filter(String::isNotEmpty).sorted(),
                     ).filterValues { it.isNotEmpty() },
+                    window = memo.window,
+                    moduleDirs = view.moduleDirs,
+                    presentModules = runCatching { modulesOnClasspath(view) }.getOrDefault(emptySet()),
                 ),
                 mapDir,
             )
@@ -259,7 +269,25 @@ class DoctorMojo : AbstractMojo() {
         return data.get(BUILD_ID) as String
     }
 
-    private class Memo(val build: Doctor.Build, val rootFile: DoctorReplay.RootFile, val trackedDirs: List<String>?)
+    private class Memo(
+        val build: Doctor.Build,
+        val rootFile: DoctorReplay.RootFile,
+        val trackedDirs: List<String>?,
+        val window: CommitWindow.Window?,
+    )
+
+    /**
+     * The recent commits ([CommitWindow]) from a checkout with full history, and why git could not
+     * list them; null when the clone is not one.
+     */
+    private fun commitWindow(root: File, git: ChangeDetection.Runner, gitFacts: Doctor.Git): Pair<CommitWindow.Window?, String?>? {
+        if ((gitFacts as? Doctor.Git.Checkout)?.shallow != false) return null
+        val replay = DoctorReplay.window(ReplayMojo.output(root, ReplayMojo.Asked.of(session)), McpJar.bundledVersion()) {
+            git.run(listOf("merge-base", "--is-ancestor", it, "HEAD")) != null
+        }
+        val read = CommitWindow.read(git, replay?.first, replay?.second)
+        return read to (if (read == null) "git could not list them" else null)
+    }
 
     private companion object {
         const val BUILD_ID = "yoriwake.doctor.build"

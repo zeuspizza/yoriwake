@@ -145,6 +145,21 @@ internal object DoctorReplay {
         }
     }
 
+    /**
+     * The last commit and the commit count of the replay in [dir], when [read] would not judge it
+     * stale (same plugin version, its last commit in HEAD's history); null otherwise, or when there
+     * is none.
+     */
+    fun window(dir: File, pluginVersion: String, inHistory: (String) -> Boolean): Pair<String, Int>? = runCatching {
+        val file = File(dir, "replay.json")
+        if (!file.isFile) return null
+        val key = (Json.parse(file.readText()) as? Map<*, *>)?.get("key") as? Map<*, *> ?: return null
+        val last = key["chainLast"] as? String ?: return null
+        val commits = (key["commits"] as? Number)?.toInt()?.takeIf { it > 0 } ?: return null
+        if (key["pluginVersion"] != pluginVersion || !inHistory(last)) return null
+        last to commits
+    }.getOrNull()
+
     private fun fromTable(
         file: File,
         pluginVersion: String,

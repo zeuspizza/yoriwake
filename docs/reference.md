@@ -2160,6 +2160,28 @@ build-wide findings), `findings`, `recommended`, `closes` and `optIns`. Each ent
 setting to add), `setting` and `gap` (the setting a `closes-gap` entry offers and the gap it closes,
 otherwise null).
 
+### What recent commits tell
+
+From a checkout with full history, the doctor reads the paths each recent commit changed: the
+commits of the newest replay it can read (see below), otherwise the last 50 first-parent commits up
+to HEAD. It runs no build and no test for this, and states the sample beside each share ("3 of 50
+commits (last 50 commits)"). A shallow clone, or a history of one commit, gives none of these
+findings; one git could not list gives a `not-checked` finding.
+
+- `outside-build-paths` (`widens`, once per build): trees outside every source set and build file
+  that no [default](#the-defaults) leaves out, such as a Python project of system tests or a
+  `scripts/` directory, with the share of commits that changed each (the five widest are named).
+  A change there may run every test; a map that records a test reading the file runs that test
+  instead. List a tree no test reads in `pathIgnore`.
+- `commits-outside-classpath` (`ok`, per test task): the share of commits whose every kept path
+  lies in modules not on the task's classpath, where selection can skip the task. It is an upper
+  bound ("up to"): a compiled class that names such a file, or a build script that reaches across,
+  keeps it, which shows only in a run. Not given with `otherModulesStrict` on.
+- `untrusted-test-action` (`widens`, Gradle): the test task runs an action no rule trusts, so a
+  commit that changes a build file may run every test of the task (`build-edit-task-actions`, under
+  [Build file edits](#build-file-edits)); with the share of commits that changed one, up to which
+  this happened. Move the action's work into a task of its own, or into an input the run reads.
+
 ### Settings measured on your history
 
 ```sh

@@ -325,4 +325,31 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
         assertContains(refused.output, "[yoriwake] :test")
         assertTrue(!File(dir, "build/yoriwake-replay").exists(), "a refused replay wrote its output")
     }
+
+    @Test
+    fun `recent commits name a tree outside the build and an action no rule trusts, alike from the configuration cache`(@TempDir dir: File) {
+        committed(
+            dir, "build.gradle.kts" to minimalBuild + "\ntasks.test { doFirst { println(\"x\") } }\n", oneClass, oneTest,
+            "system-tests/pyproject.toml" to "", "system-tests/test_api.py" to "",
+        )
+        fun commit(path: String, text: String) {
+            File(dir, path).appendText(text)
+            git(dir, "add", ".")
+            git(dir, "-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-m", "edit")
+        }
+        commit("system-tests/test_api.py", "a = 1\n")
+        commit("system-tests/test_api.py", "b = 2\n")
+        commit("build.gradle.kts", "// edited\n")
+
+        val first = runner(dir, "yoriwakeDoctor").build().output
+        val second = runner(dir, "yoriwakeDoctor").build().output
+
+        for (output in listOf(first, second)) {
+            assertContains(output, "`system-tests/` (a Python project): changed in 3 of 4 commits (last 4 commits; fewer than 50 in history)")
+            assertContains(output, "(`Execute doFirst {} action`)")
+            assertContains(output, "up to 2 of 4 commits (last 4 commits; fewer than 50 in history) changed one")
+        }
+        assertContains(second, "Reusing configuration cache")
+        assertContains(doctorJson(dir), "\"token\": \"untrusted-test-action\"")
+    }
 }

@@ -197,4 +197,22 @@ class DoctorFunctionalTest {
         assertEquals(3, Regex("\"token\": \"closes-gap\"").findAll(root).count(), root)
         assertContains(root, "\"gap\": \"other-module-reads\"")
     }
+
+    @Test
+    fun `commits that change only a module off an execution's classpath are counted for it, not for the module's own`(@TempDir dir: File) {
+        val project = committed(dir)
+        repeat(2) { n ->
+            File(project, "app/src/main/java/dev/demo/app/Extra$n.java").apply { parentFile.mkdirs() }
+                .writeText("package dev.demo.app;\nclass Extra$n {}\n")
+            git(project, "add", ".")
+            git(project, "commit", "-q", "-m", "app $n")
+        }
+
+        val output = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib,app").succeeded().output
+
+        val lib = output.substringAfter("[yoriwake] lib surefire:test (default-test)").substringBefore("[yoriwake] app ")
+        assertContains(lib, "up to 2 of 3 commits (last 3 commits; fewer than 50 in history) change only modules lib surefire:test (default-test) does not run with")
+        val app = output.substringAfter("[yoriwake] app surefire:test (default-test)")
+        assertFalse("does not run with" in app, app)
+    }
 }

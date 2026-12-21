@@ -4,7 +4,10 @@ import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.Settings
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
+import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
+import io.github.zeuspizza.yoriwake.gradle.report.CommitWindow
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
+import io.github.zeuspizza.yoriwake.gradle.report.DoctorFeatures
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorReplay
 import io.github.zeuspizza.yoriwake.gradle.report.buildLines
@@ -74,6 +77,24 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
         ChangeSet(base, base?.let { runCatching { ChangeDetection.changedPaths(git, parameters.rootDir.get().asFile, it) }.getOrNull() })
     }
 
+    /**
+     * The recent commits ([CommitWindow]), read once per build from a checkout with full history, and
+     * why git could not list them when it did not.
+     */
+    val window: Pair<CommitWindow.Window?, String?> by lazy {
+        val checkout = gitFacts as? Doctor.Git.Checkout
+        if (checkout?.shallow != false) return@lazy null to null
+        val replay = DoctorReplay.window(parameters.replayDir.get().asFile, McpJar.bundledVersion()) {
+            git.run(listOf("merge-base", "--is-ancestor", it, "HEAD")) != null
+        }
+        val read = CommitWindow.read(git, replay?.first, replay?.second)
+        read to (if (read == null) "git could not list them" else null)
+    }
+
+    /** The `pathIgnore` declaration the build's findings judge recent commits by: the first task's to print the build section. */
+    @Volatile
+    private var declaration: PathIgnore.Declaration? = null
+
     /** One tracked path per directory, listed once per build, for every task's gap detectors. */
     val trackedDirs: List<String>? by lazy { DoctorGaps.trackedDirs(git) }
 
@@ -103,11 +124,16 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
             git = gitFacts,
             ci = Doctor.ciFiles(root, Doctor.Host.GRADLE),
             mapRoot = parameters.mapRoot.get().asFile,
+            features = DoctorFeatures.build(window.first, window.second, declaration),
         ).also { rootFile.add(null, it.closes) }
     }
 
-    /** Prints the build section the first time any task asks; later calls print nothing. */
-    fun printOnce(logger: Logger) {
+    /**
+     * Prints the build section the first time any task asks, judging recent commits by that task's
+     * [pathIgnore]; later calls print nothing.
+     */
+    fun printOnce(logger: Logger, pathIgnore: PathIgnore.Declaration?) {
+        synchronized(this) { if (declaration == null) declaration = pathIgnore }
         if (printed.compareAndSet(false, true)) {
             Doctor.buildLines(build).forEach { logger.lifecycle("[yoriwake] $it") }
         }

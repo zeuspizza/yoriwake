@@ -67,6 +67,7 @@ doctor-finding	cache-step
 doctor-finding	ci-no-cache
 doctor-finding	ci-recipe
 doctor-finding	closes-gap
+doctor-finding	commits-outside-classpath
 doctor-finding	engine
 doctor-finding	engine-runs-every-spec
 doctor-finding	engine-unknown
@@ -85,6 +86,7 @@ doctor-finding	not-attached
 doctor-finding	not-checked
 doctor-finding	one-class-width
 doctor-finding	opt-in
+doctor-finding	outside-build-paths
 doctor-finding	parallelism
 doctor-finding	recorded-differs
 doctor-finding	replay-cannot-tell
@@ -99,6 +101,7 @@ doctor-finding	shared-jvms
 doctor-finding	supported
 doctor-finding	test-jvm-java
 doctor-finding	tracked-edits
+doctor-finding	untrusted-test-action
 doctor-finding	widening
 doctor-gap	native-reviewed-reads
 doctor-gap	nested-build-run
