@@ -109,6 +109,12 @@ reading a stack trace needs the logs of the machine that ran the sweep.
   (`commits`, default 8; `replay_only` for that figure alone) and the run page opens with it. It
   is a share of commits, not of seconds, and a decision, not a run: it says nothing about recall.
   Fields: [`docs/sweep-data-dictionary.md`](../docs/sweep-data-dictionary.md#real-commits-replayed-commit-replayjson).
+- `doctor_check.py <project.toml> --out DIR`: whether `yoriwakeDoctor` says of a project what its
+  recording then saw. After `run.py` has recorded the project, it asks the measured task's doctor,
+  which runs no test; `--merge` compares each project's framework, engine and parallelism lines and
+  its native libraries with the recording and writes `doctor-check.json`. `sweep.yml` does both, and
+  the run page lists every disagreement and the doctor's seconds; none fails a sweep. Fields:
+  [`docs/sweep-data-dictionary.md`](../docs/sweep-data-dictionary.md#the-doctor-against-the-recordings-doctor-checkjson).
 - `history_replay.py <project.toml>`: tests run and missed over consecutive real commits. Each
   first-parent commit of a window is checked out and staged, a selecting run asks against the map
   recorded at its parent, and a recording full run at the commit is its ground truth and its

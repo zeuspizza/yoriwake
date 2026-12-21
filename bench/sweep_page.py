@@ -25,6 +25,10 @@ carry their order-dependent part, and a project with tests `sweep.json` flags `u
 "Not measured" lists each project and arm that measured nothing, with its cause
 (`sweep.json`'s `not_measured`); skips by design are left to the file.
 
+With `--doctor-check`, a section compares what `yoriwakeDoctor` said of each project with what its
+recording saw (`doctor_check.py --merge`): every disagreement in full, then a line per project
+with each check's verdict and the doctor's seconds, and the seconds of all against their budget.
+
 It reports and never judges: it exits 0, and a file it cannot read is a line on the page.
 
     python3 bench/sweep_page.py merged unpacked >> "$GITHUB_STEP_SUMMARY"
@@ -440,12 +444,57 @@ def replay_section(path):
         return f"{title}\n\n`{path}` could not be read ({type(error).__name__}).\n"
 
 
+def doctor_section(path):
+    """What the doctor said against what the recordings saw, of `doctor_check.py --merge`."""
+    title = "## Doctor against the recordings"
+    try:
+        with open(path, encoding="utf-8") as handle:
+            merged = json.load(handle)
+        def cell(text):
+            return _cell(text).replace("|", "\\|")
+
+        projects, missing = dict(merged["projects"]), list(merged.get("missing") or [])
+        disagreeing = list(merged["disagreeing"])
+        lines = [title, "",
+                 f"`yoriwakeDoctor` compared with the recording of the same task on "
+                 f"{merged['checked']} of {len(projects) + len(missing)} projects: "
+                 f"**{len(disagreeing)} disagree**. Its builds took {merged['seconds'] / 60:.1f} "
+                 f"runner minutes, of a budget of {merged['budget_runner_hours'] * 60:.0f}.", ""]
+        if disagreeing:
+            lines += ["### Disagreements", ""]
+            lines += [f"- **{name}**, {check}: {_cell(projects[name]['checks'][check]['why'])}"
+                      for name in disagreeing for check in projects[name]["disagreements"]] + [""]
+        notes = [(name, note) for name, entry in projects.items() for note in entry.get("notes") or []]
+        if notes:
+            lines += ["### Loaded libraries the doctor lists under no such name", ""]
+            lines += [f"- **{name}**: {_cell(note)}" for name, note in notes] + [""]
+        checks = list(merged["verdicts"])
+        lines += ["### Per project", "", f"| Project | {' | '.join(checks)} | Doctor s |",
+                  "|---|" + "---|" * len(checks) + "---:|"]
+        for name, entry in sorted(projects.items()):
+            if entry["status"] == "ran":
+                found = [entry["checks"][check] for check in checks]
+                cells = [f"not compared: {cell(one['why'])}" if one["verdict"] == "not-compared"
+                         else f"**{one['verdict']}**" if one["verdict"] == "disagree"
+                         else one["verdict"] for one in found]
+            else:
+                cells = [f"{entry['status']}: {cell(entry.get('cause'))}"] + [""] * (len(checks) - 1)
+            lines.append(f"| {name} | {' | '.join(cells)} | {_seconds(entry.get('seconds'))} |")
+        if missing:
+            lines += ["", f"No file from its record job ({len(missing)}): {', '.join(missing)}."]
+        return "\n".join(lines + [""])
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+        return f"{title}\n\n`{path}` could not be read ({type(error).__name__}).\n"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("merged", help="the merge's output directory")
     parser.add_argument("unpacked", help="the record jobs' unpacked state, one directory per project")
     parser.add_argument("--commit-replay", metavar="FILE",
                         help="the merged real-commit figure, shown first when the file exists")
+    parser.add_argument("--doctor-check", metavar="FILE",
+                        help="the doctor's findings against the recordings, shown when the file exists")
     args = parser.parse_args(argv)
     replayed = args.commit_replay and os.path.isfile(args.commit_replay)
     if replayed:
@@ -453,6 +502,8 @@ def main(argv=None):
     # A run that only replayed commits merged no rows, and says so nowhere.
     if not replayed or find_sweep(args.merged) is not None:
         print(page(args.merged, args.unpacked, os.environ.get("GITHUB_RUN_ID")))
+    if args.doctor_check and os.path.isfile(args.doctor_check):
+        print(doctor_section(args.doctor_check))
     return 0
 
 
