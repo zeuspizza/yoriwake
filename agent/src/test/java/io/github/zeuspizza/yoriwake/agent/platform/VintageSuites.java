@@ -4,6 +4,7 @@ import junit.framework.JUnit4TestAdapter;
 import junit.framework.Test;
 import junit.framework.TestCase;
 import junit.framework.TestSuite;
+import org.junit.internal.runners.SuiteMethod;
 import org.junit.runner.Description;
 import org.junit.runner.RunWith;
 import org.junit.runner.Runner;
@@ -45,6 +46,14 @@ public final class VintageSuites {
 
     @RunWith(AllTests.class)
     public static class UnderAllTests {
+        public static Test suite() {
+            return Nested.suite();
+        }
+    }
+
+    /** The runner {@code AllTests} extends, named directly. */
+    @RunWith(SuiteMethod.class)
+    public static class UnderSuiteMethod {
         public static Test suite() {
             return Nested.suite();
         }
@@ -99,7 +108,7 @@ public final class VintageSuites {
     }
 
     @RunWith(Suite.class)
-    @Suite.SuiteClasses({Nested.class, NotFilterable.class, JUnit4Case.class})
+    @Suite.SuiteClasses({Nested.class, AdapterInSuite.class, NotFilterable.class, JUnit4Case.class})
     public static class Members {
     }
 }

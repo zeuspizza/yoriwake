@@ -588,6 +588,85 @@ class EngineSupportTest {
         assertContains(output, "[yoriwake] of 1 tests discovered: ${AgentContract.RULE_CLASS_RUNS_WHOLE}=1")
     }
 
+    @Test
+    fun `a reached test of an unnamed JUnit 3 suite inside a Platform Suite runs`(@TempDir dir: File) {
+        project(
+            dir,
+            """
+                testImplementation(platform("org.junit:junit-bom:5.11.4"))
+                testImplementation("junit:junit:4.13.2")
+                testImplementation("org.junit.platform:junit-platform-suite")
+                testRuntimeOnly("org.junit.vintage:junit-vintage-engine")
+                testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+            """.trimIndent(),
+            // Only the Platform suite, so nothing runs its members on their own.
+            """useJUnitPlatform(); include("**/PlatformSuite.class")""",
+            subject,
+            "src/main/java/dev/engine/Other.java" to """
+                package dev.engine;
+                public class Other { public int one() { return 1; } }
+            """.trimIndent(),
+            "src/test/java/dev/engine/PlatformSuite.java" to """
+                package dev.engine;
+                import org.junit.platform.suite.api.*;
+                @Suite
+                @IncludeEngines("junit-vintage")
+                @SelectClasses({AloneCase.class, UnnamedSuite.class, LastCase.class})
+                public class PlatformSuite {}
+            """.trimIndent(),
+            "src/test/java/dev/engine/AloneCase.java" to """
+                package dev.engine;
+                public class AloneCase extends junit.framework.TestCase {
+                    public void testAlone() { assertEquals(1, new Other().one()); }
+                }
+            """.trimIndent(),
+            // Runs whatever happens to the suite, so the build is green when the suite's test is lost.
+            "src/test/java/dev/engine/LastCase.java" to """
+                package dev.engine;
+                public class LastCase extends junit.framework.TestCase {
+                    public void testLast() { assertEquals(2, new Subject().twice(1)); }
+                }
+            """.trimIndent(),
+            // Having dropped one test, its runner no longer matches its own description and runs none.
+            // The reached test is last: every test after the changed class was first loaded is reached too.
+            "src/test/java/dev/engine/UnnamedSuite.java" to """
+                package dev.engine;
+                public class UnnamedSuite extends junit.framework.TestCase {
+                    public UnnamedSuite(String name) { super(name); }
+                    public void testOther() { assertEquals(1, new Other().one()); }
+                    public void testReached() { assertEquals(2, new Subject().twice(1)); }
+                    public static junit.framework.Test suite() {
+                        junit.framework.TestSuite all = new junit.framework.TestSuite();
+                        all.addTest(new UnnamedSuite("testOther"));
+                        all.addTest(new UnnamedSuite("testReached"));
+                        return all;
+                    }
+                }
+            """.trimIndent(),
+        )
+        File(dir, ".gitignore").writeText("build/\n.gradle/\n")
+        git(dir, "init")
+        git(dir, "commit", "--allow-empty", "-m", "base")
+        git(dir, "add", ".")
+        git(dir, "commit", "-m", "sample")
+        runner(dir, "test").build()
+        File(dir, "build/test-results").deleteRecursively()
+        val map = checkNotNull(File(dir, ".gradle/yoriwake").listFiles()?.singleOrNull(File::isDirectory))
+
+        val source = File(dir, "src/main/java/dev/engine/Subject.java")
+        source.writeText(source.readText().replace("n * 2", "n + n"))
+        runner(dir, "test", "-Pyoriwake.select").build()
+
+        val record = decisionRecords(map)
+        val rows = record.lines().filter { it.startsWith("[engine:junit-platform-suite]/") }.map { it.split("\t") }
+            .associate { it[0].substringAfterLast("[test:").substringBefore("(") to "${it[1]} ${it[2]}" }
+        assertEquals("included REACHES_CHANGE", rows["testReached"], record)
+        val ran = ranCases(dir).map { it.substringAfterLast(".") }.toSet()
+        assertEquals(setOf("testOther", "testReached", "testLast"), ran, record)
+        assertEquals("included CLASS_RUNS_WHOLE", rows["testOther"], record)
+        assertEquals("excluded SKIPPED", rows["testAlone"], record)
+    }
+
     /** Two Kotest specs, each reaching only its own subject; returns a writer of a subject's source. */
     private fun kotestProject(dir: File, testConfig: String = "", kotest: String = "5.9.1"): (String, String) -> Pair<String, String> {
         // Kotest ships its own JUnit Platform engine rather than running on Jupiter.

@@ -174,6 +174,7 @@ SWEEP_SRC = "bench/sweep_corpus.py"
 CORPUS_SRC = "bench/corpus_state.py"
 CONTROLS_SRC = "bench/controls.py"
 COST_SRC = "bench/cost.py"
+VINTAGE_RUNNERS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/VintageRunners.java"
 SELECTION_FILTER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/SelectionFilter.java"
 SELECTION_RUN = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/SelectionRun.java"
 ALWAYS_RUN = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/AlwaysRun.java"
@@ -2740,6 +2741,10 @@ MUTATIONS = [
      "        if (unknownEngine) touchNamed(FIRST_TOUCH_ANY, 0)",
      "        if (false) touchNamed(FIRST_TOUCH_ANY, 0)",
      decoder_suite, "a JVM that ran an engine not known to own its classes dates every test class from the start"),
+    ("an engine inside a Platform Suite passes for the suite's own", COVERAGE_DECODER,
+     "engines.all { it in ENGINES_THAT_OWN_THEIR_CLASSES }",
+     "engines.first() in ENGINES_THAT_OWN_THEIR_CLASSES",
+     decoder_suite, "an engine inside a Platform Suite is judged by its own name, not the suite's"),
     ("lookups the agent could not observe are filed as observed", CAPTURE_SESSION,
      "        if (touches.lookupsIncomplete() != null && !lookupsIncomplete) {",
      "        if (false) {",
@@ -4446,6 +4451,25 @@ MUTATIONS = [
      "        if (vintageRunners.runsWhole(descriptor)) {\n            run.countComplementRan();",
      "        if (false) {\n            run.countComplementRan();",
      agent_suite, "a complement run runs a vintage test its JUnit 3 suite runs whole though the record lists it"),
+    ("a class that names SuiteMethod as its runner is taken for one vintage can filter", VINTAGE_RUNNERS,
+     '"org.junit.internal.runners.SuiteMethod";', '"org.junit.runners.AllTests";',
+     agent_suite, "a vintage test a JUnit 3 suite runs whatever the filter answers is kept and recorded so"),
+    ("a JUnit 4 class adapted in a member of a Suite is recorded skipped though it runs", VINTAGE_RUNNERS,
+     "                } else if (aboveClass) {", "                } else if (false) {",
+     agent_suite, "a vintage test a JUnit 3 suite runs whatever the filter answers is kept and recorded so"),
+    # A Platform @Suite puts its own engine and class before the vintage engine in a test's id.
+    ("the vintage engine is looked for only at the start of a test's id", VINTAGE_RUNNERS,
+     '            if ("engine".equals(segment.getType())) {',
+     '            if (depth == 1 && "engine".equals(segment.getType())) {',
+     agent_suite, "vintage inside a Platform Suite is judged as vintage on its own"),
+    ("a Platform suite above the vintage engine is read as one of its runners", VINTAGE_RUNNERS,
+     "                if (at.getUniqueId().getSegments().size() <= engineDepth) {",
+     "                if (!at.getParent().isPresent()) {",
+     agent_suite, "vintage inside a Platform Suite is judged as vintage on its own"),
+    ("a query's pin misses a vintage test inside a Platform Suite", QUERY_ANSWER,
+     '        if (!id.contains("[engine:junit-vintage]")) {',
+     '        if (!id.startsWith("[engine:junit-vintage]")) {',
+     agent_suite, "a pin names a vintage test inside a Platform Suite by its class and method"),
     # Vintage files a run-time test under the suite its runner lists for the test's class, which
     # need not hold the listed test that reports it.
     ("a vintage runner's run-time test filed under a suite of its class keeps only that suite", SELECTOR,

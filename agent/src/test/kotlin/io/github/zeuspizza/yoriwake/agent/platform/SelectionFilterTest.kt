@@ -558,12 +558,28 @@ class SelectionFilterTest {
     /**
      * A vintage leaf below the runner of [runner], through the containers [suites] (one naming a
      * class carries it as its source, as vintage gives a suite member), its test `one` of
-     * [testClass]; the map holds it, reaching nothing the change touches.
+     * [testClass]; the map holds it, reaching nothing the change touches. The vintage engine is
+     * below [platformSuites], outermost first, each a Platform `@Suite` class, as that engine nests it.
      */
-    private fun underRunner(dir: File, runner: Class<*>, testClass: Class<*>, vararg suites: String): TestDescriptor {
-        val runnerId = "[engine:junit-vintage]/[runner:${runner.name}]"
+    private fun underRunner(
+        dir: File, runner: Class<*>, testClass: Class<*>, vararg suites: String,
+        platformSuites: List<Class<*>> = emptyList(),
+    ): TestDescriptor {
+        var prefix = ""
+        var above: AbstractTestDescriptor? = null
+        fun nest(descriptor: AbstractTestDescriptor) {
+            above?.addChild(descriptor)
+            above = descriptor
+        }
+        for (suite in platformSuites) {
+            nest(Descriptor("$prefix[engine:junit-platform-suite]", test = false))
+            prefix += "[engine:junit-platform-suite]/[suite:${suite.name}]/"
+            nest(Sourced(prefix.removeSuffix("/"), test = false, ClassSource.from(suite)))
+        }
+        nest(Descriptor("$prefix[engine:junit-vintage]", test = false))
+        val runnerId = "$prefix[engine:junit-vintage]/[runner:${runner.name}]"
         var parent: AbstractTestDescriptor = Sourced(runnerId, test = false, ClassSource.from(runner))
-        Descriptor("[engine:junit-vintage]", test = false).addChild(parent)
+        above?.addChild(parent)
         var id = runnerId
         for (suite in suites) {
             id += "/[test:$suite]"
@@ -593,10 +609,13 @@ class SelectionFilterTest {
             Triple(VintageSuites.Nested::class.java, case, arrayOf<String>()),
             Triple(VintageSuites.Inherited::class.java, case, arrayOf("Top", "Sub", case.name)),
             Triple(VintageSuites.UnderAllTests::class.java, case, arrayOf("Top", "Sub", case.name)),
+            Triple(VintageSuites.UnderSuiteMethod::class.java, case, arrayOf("Top", "Sub", case.name)),
+            Triple(VintageSuites.UnderSuiteMethod::class.java, case, arrayOf<String>()),
             Triple(VintageSuites.Adapter::class.java, junit4, arrayOf(junit4.name)),
             Triple(VintageSuites.AdapterInSuite::class.java, junit4, arrayOf(junit4.name)),
             // A member of a Suite: its sub-suites carry no class.
             Triple(VintageSuites.Members::class.java, case, arrayOf("Top", "Sub", case.name)),
+            Triple(VintageSuites.Members::class.java, junit4, arrayOf("Top", junit4.name)),
         ).withIndex()) {
             val (runner, testClass, suites) = shape
             val leaf = underRunner(File(dir, "$index"), runner, testClass, *suites)
@@ -616,6 +635,25 @@ class SelectionFilterTest {
     }
 
     @Test
+    fun `vintage inside a Platform Suite is judged as vintage on its own`(@TempDir dir: File) {
+        val case = VintageSuites.Case::class.java
+        val nested = VintageSuites.Nested::class.java
+        // The suite class itself has a suite() method: only what vintage runs may decide.
+        for ((index, platformSuites) in listOf(listOf(nested), listOf(nested, nested)).withIndex()) {
+            assertEquals(
+                true to "CLASS_RUNS_WHOLE",
+                answer(underRunner(File(dir, "whole$index"), nested, case, platformSuites = platformSuites)),
+                "${platformSuites.size} deep",
+            )
+            assertEquals(
+                false,
+                answer(underRunner(File(dir, "plain$index"), case, case, platformSuites = platformSuites)).first,
+                "${platformSuites.size} deep",
+            )
+        }
+    }
+
+    @Test
     fun `a vintage test its runner does leave out stays left out`(@TempDir dir: File) {
         val junit4 = VintageSuites.JUnit4Case::class.java
         val case = VintageSuites.Case::class.java
@@ -632,6 +670,7 @@ class SelectionFilterTest {
         assertEquals(false, answer(underRunner(File(dir, "m"), VintageSuites.Members::class.java, junit4, junit4.name)).first)
         assertEquals(false, answer(underRunner(File(dir, "c"), VintageSuites.CaseSuite::class.java, case, case.name)).first)
         assertEquals(false, answer(underRunner(File(dir, "p"), VintageSuites.JUnit4Suite::class.java, junit4, "params-0")).first)
+        assertEquals(false, answer(underRunner(File(dir, "n"), VintageSuites.Members::class.java, junit4, junit4.name, "params-0")).first)
         assertEquals(false, answer(underRunner(File(dir, "t"), case, case)).first)
         writeMap(File(dir, "x"), "SUCCESSFUL\t1000000\tcom.acme.Other\t${missing.uniqueId}", record("Alpha", "com.acme.A"))
         selectingAgainst(File(dir, "x"), "com.acme.A")

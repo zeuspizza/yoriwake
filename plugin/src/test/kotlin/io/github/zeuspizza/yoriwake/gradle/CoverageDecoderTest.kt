@@ -1992,6 +1992,22 @@ class CoverageDecoderTest {
         assertEquals(0, namedTouches(dir)[AgentContract.FIRST_TOUCH_ANY])
     }
 
+    @Test
+    fun `an engine inside a Platform Suite is judged by its own name, not the suite's`(@TempDir dir: File) {
+        val suite = "[engine:junit-platform-suite]/[suite:com.acme.PlatformSuite]"
+        val glue = { id: String -> Triple(id, "SUCCESSFUL", execData("com.acme.Glue" to booleanArrayOf(true))) }
+        records(dir, "1", jupiterB, glue("$suite/[engine:cucumber]/[feature:a]/[scenario:1]"))
+        val known = File(dir, "known").apply { mkdirs() }
+        records(known, "1", jupiterB, glue("$suite/[engine:junit-vintage]/[runner:com.acme.T]/[test:t(com.acme.T)]"))
+        for (at in listOf(dir, known)) {
+            touches(at, "1", "1\t${AgentContract.TOUCH_PLAN_STARTED}\t", AgentContract.TOUCHES_COMPLETE)
+            CoverageDecoder.decode(at, listOf("com.acme"))
+        }
+
+        assertEquals(0, namedTouches(dir)[AgentContract.FIRST_TOUCH_ANY])
+        assertEquals(null, namedTouches(known)[AgentContract.FIRST_TOUCH_ANY])
+    }
+
     // How each JVM was recorded. Only a JVM that ran tests of one class is isolated, whatever the
     // run asked for; everything else, including a JVM the file does not mention, is shared.
 

@@ -125,6 +125,20 @@ class QueryAnswerTest {
     }
 
     @Test
+    fun `a pin names a vintage test inside a Platform Suite by its class and method`() {
+        val member = "[engine:junit-platform-suite]/[suite:com.acme.PlatformSuite]/[engine:junit-vintage]/" +
+            "[runner:com.acme.AllTests]/[test:com.acme.MemberTest]/[test:runs(com.acme.MemberTest)]"
+        val answer = answer(
+            AgentContract.CHANGED_CLASSES_PROPERTY to "com.acme.Alpha",
+            AgentContract.ALWAYS_RUN_PROPERTY to "com.acme.MemberTest.runs",
+            ids = listOf(alpha, member),
+            lines = records + "SUCCESSFUL\t1000000\tcom.acme.Member\t$member",
+        )
+
+        assertEquals(Verdict.ALWAYS_RUN, answer.tests.single { it.id == member }.verdict)
+    }
+
+    @Test
     fun `a Kotest test always runs`() {
         val answer = answer(
             AgentContract.CHANGED_CLASSES_PROPERTY to "com.acme.Alpha",
