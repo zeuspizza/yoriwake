@@ -620,6 +620,26 @@ class IsolatedPickTest {
     }
 
     @Test
+    fun `a map an older stamp's picks are missing from does not charge their time as overhead`() {
+        // 600 s of shared JVMs and 20 s outside them; the four picked classes took 240 s of it.
+        val picked = (1..4).associate { "dev.sample.P$it" to 100L - it }
+        val older = IsolatedPick.Stamp(
+            budget = 1.5, startSeconds = 1.0, pickedSeconds = 240.0, classes = picked, sharedSeconds = 620.0,
+            overheadSeconds = 20.0, isolatedWallSeconds = 130.0, candidateClasses = 10,
+            warmSeconds = picked.mapValues { 60.0 }, version = null,
+        )
+        val rest = (1..6).map { "dev.sample.R$it" }
+        val ranking = IsolatedPick.Ranking(
+            scores = rest.associateWith { 1L }, isolated = picked.keys,
+            seconds = picked.mapValues { 120.0 } + rest.associateWith { 60.0 }, startOverhead = 1.0, sharedJvmSeconds = 360.0,
+        )
+        val pick = IsolatedPick.pick(ranking, older, 1.5, 1, 4, 8, IsolatedPick.Wall(sharedSeconds = 620.0)) { true }
+        assertEquals(20.0, pick.overheadSeconds)
+        assertTrue(pick.classes.keys.containsAll(picked.keys), pick.classes.toString())
+        assertEquals(60.0, pick.warmSeconds["dev.sample.P1"])
+    }
+
+    @Test
     fun `the explain line counts isolated JVMs that ran no test, when there were any`() {
         val stamp = IsolatedPick.Stamp(2.0, 1.0, 1.0, mapOf("dev.sample.A" to 1L), idleJvms = 2)
         assertEquals(
