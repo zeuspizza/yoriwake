@@ -31,7 +31,13 @@ internal class RunDeclines(private val session: MavenSession, private val fork: 
         val fromRepository: List<MavenProject>,
         val junit4Provider: String? = null,
         val namedJUnit4Provider: String? = null,
-    )
+    ) {
+        /** Whether the JUnit Platform runs the tests: from Surefire 3.6.0, or with an engine added to it, plain JUnit 4's too. */
+        val onPlatform get() = framework == Audit.TaskFacts.PLATFORM || framework == Audit.TaskFacts.JUNIT4 && junit4Provider == null
+
+        /** Whether `narrowPlainRunners` can leave out classes here: Surefire's JUnit 4.7 provider filters descriptions, not runners. */
+        val judgesPlainRunners get() = junit4Provider == "surefire-junit4"
+    }
 
     /**
      * [failsafe] and [version] say which plugin runs the execution, whose [configuration] the POM
