@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle
 
+import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.tasks.AuditTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.DecodeTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.ExplainTask
@@ -359,6 +360,17 @@ class ReferenceTest {
         }
         val unknown = (tasks + goals + properties).distinct().toList() + printed
         assertTrue(unknown.isEmpty(), "getting-started.md shows what the code does not have: $unknown")
+    }
+
+    @Test
+    fun `the reference gives the doctor's reason for each gap not checked per commit`() {
+        val section = referenceOnly.substringAfter("### How often a gap came up in your history", "")
+            .substringBefore("\n### ").replace(Regex("\\s+"), " ")
+        assertTrue(section.isNotBlank(), "reference.md has no gap-history section")
+        val missing = SettingsCatalog.ENTRIES.mapNotNull { entry ->
+            DoctorGaps.NOT_PER_COMMIT[entry.closes?.token]?.let { "`${entry.name}`: $it" }
+        }.filter { it !in section }
+        assertTrue(missing.isEmpty(), "reference.md does not say why: $missing")
     }
 
     @Test

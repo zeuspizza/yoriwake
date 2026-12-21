@@ -84,7 +84,8 @@ internal object DoctorGaps {
         SettingsCatalog.loadedClassesStrict.closes!!.token to
             "a commit's paths do not show whether a process outside the test JVMs loads a changed class",
         SettingsCatalog.normalizationStrict.closes!!.token to
-            "a commit's paths do not show whether a changed file is one the normalization ignores and a test asserts on",
+            "what the normalization leaves out is a file the build writes, which a commit's paths do not show; " +
+                "a changed resource of the sources counts by its own path, ignored or not, unless notReadByTests lists it",
         SettingsCatalog.nativeReviewedStrict.closes!!.token to
             "a commit's paths do not show whether a reviewed native library reads a changed class",
     )

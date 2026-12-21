@@ -2429,9 +2429,16 @@ offers gets a history, printed per task after the replay section and written to 
   names), with the sample ("came up in 2 of 47 commits (replay window)"). The window is the newest
   usable replay's commits (with `--replay`, the one this invocation ran), otherwise the last 50
   first-parent commits. It reads git only: no build and no test runs for it. "Came up" means the
-  changed files matched the case, not that a failure was caught. A gap whose case a commit's paths
-  cannot show (`trustedMaps`, `loadedClassesStrict`, `normalizationStrict`, `nativeReviewedStrict`)
-  says "not checked per commit" and why.
+  changed files matched the case, not that a failure was caught. Some gaps have a case a commit's
+  paths cannot show, and say "not checked per commit" and why:
+  - `trustedMaps`: every pull-request run restores the map;
+  - `loadedClassesStrict`: a commit's paths do not show whether a process outside the test JVMs
+    loads a changed class;
+  - `normalizationStrict`: what the normalization leaves out is a file the build writes, which a
+    commit's paths do not show; a changed resource of the sources counts by its own path, ignored
+    or not, unless notReadByTests lists it;
+  - `nativeReviewedStrict`: a commit's paths do not show whether a reviewed native library reads a
+    changed class.
 - **Cost:** from the replay alone, which decides `pathIgnoreNodeStrict` and `pathIgnoreDefaults =
   false` at every commit as rows of their own (never in a combined row or a recommendation): the
   tests the setting runs beyond the default's over every judged commit (`pathIgnoreDefaults = false`
