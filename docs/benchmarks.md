@@ -134,7 +134,8 @@ failures are the ground truth.
   leave-one-project-out replay, with no project losing its last such row. Over the 0.1.0 sweep's
   files no family passed (`body`, `constant`, `schema`, `renamed`, `aliased`: equal counts in the
   first four edits of every family), so the round-robin draws alone.
-- **`forcing/v1`.** Changes yoriwake runs every test for today, because their paths alone decide it:
+- **`forcing/v1`.** Changes yoriwake ran every test for when the set was made, because their paths
+  alone decided it (a build file is now [judged by its effect](reference.md#build-file-edits)):
   `resource-value` (one value edited in a `.properties`, `.yml`, `.json` or `.xml` file under the
   measured module's `src/main/resources`), `services` (one provider line removed from a
   `META-INF/services` file that names two or more), `build-script` (one system property added to the
@@ -144,8 +145,9 @@ failures are the ground truth.
   after one row a project whatever it showed, and the set runs on the reduced arm's projects only.
   It has no recall denominator: its figure is, per family, the rows and the forced rows that ran
   everything, with the kind they forced on. With no narrowing flag in a project's `flags`, a row
-  that ran less than everything fails the project; with `-Pyoriwake.narrowResources` or
-  `-Pyoriwake.narrowDependencies` there, the file is a `flag-on` population of its own. Rejections
+  that ran less than everything fails the project; with
+  `-Pyoriwake.narrowDependencies` or `-Pyoriwake.narrowLineOnlyChanges` there, the file is a
+  `flag-on` population of its own. Rejections
   are counted, under no ceiling, and an edit the gate rejects is replaced by the same family's next
   one; the gate reads groovyc's `startup failed:` and Gradle's Groovy `Compilation failed` banner as
   rejections. `demo` carries a main resource and a service file, each read by a test.
@@ -457,7 +459,7 @@ that forces must name its kind.
 | Value in a main resource | `a value edited in a main resource runs everything` | full run, `unmappable-paths` |
 | Line removed from a service file | `a line removed from a service file runs everything` | full run, `unmappable-paths` |
 | System property added to the test task | `a system property added to the test task runs everything` | full run, `daemon-refused` (`environment-changed`) |
-| Version in the version catalog | `a version changed in the version catalog runs everything` | full run, `unmappable-paths` |
+| Version in the version catalog | `a version changed in the version catalog runs the tests that reached the moved jars` | narrowed to the tests that reached a moved jar |
 
 The Kotlin fixture inlines one function of its own. Without any inlined body in the output, the
 inline scan refuses (`smap-absent`) and the same edit runs everything.

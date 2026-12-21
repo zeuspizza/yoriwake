@@ -6,8 +6,8 @@ name: verify
 # other job reports skipped, which satisfies the required checks; docs/contract.md (the agent's
 # tests check its constants against it, the plugin's its published tokens), docs/reference.md (the
 # plugin's tests check the names, flags and printed lines it quotes against the code, test_ci.py its
-# supported matrix against matrix.yml), docs/getting-started.md (the plugin's tests check the commands
-# and printed lines it shows) and SECURITY.md (test_ci.py checks its key fingerprint
+# supported matrix against matrix.yml), docs/commands.md, docs/getting-started.md and llms.txt (the
+# plugin's tests check the names, commands and printed lines they show) and SECURITY.md (test_ci.py checks its key fingerprint
 # against RELEASE-KEY.asc) count as code, but only the build job reads them, so a change to them
 # alone skips the functional suites. A pull request that changes only paths no suite reads
 # (the benchmark, the guard harness, the workflows and scripts this one does not run) runs

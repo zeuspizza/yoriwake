@@ -36,7 +36,7 @@ Maven staging commit's edits out of the change set. Each commit's full run is th
 same recording, its truth unchanged, run with the carried map set aside and put back after; a commit
 without truth at its parent still runs its selecting run, so the map evolves as on CI. Each row
 says how old its map was, the files say `map_mode`, and the page adds a table by map age. The age
-starts again at each shard; `--isolated` is refused beside it.
+starts again at each shard; `--isolated` and `--window set` are refused beside it.
 
 Optimistic mode is a decision, not a run: before each selecting run, the explain task is asked with
 `yoriwake.mode=optimistic`, and the tests it loosens are taken out of the safe selecting run's

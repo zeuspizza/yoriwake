@@ -210,7 +210,7 @@ internal abstract class ExplainTask : DefaultTask() {
     @get:Internal("the classpath this task reads, built by the tasks it depends on")
     var facts: ClasspathFacts? = null
 
-    /** What a dependency bump is judged against, as the run judges it; null when `narrowDependencies` is off. */
+    /** What a dependency bump is judged against, as the run judges it; null for a declined task. */
     @get:Internal("read from the test task and the project's classpaths; the task is untracked")
     var dependencies: DependencyFacts? = null
 

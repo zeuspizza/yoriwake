@@ -331,8 +331,8 @@ public abstract class YoriwakePlugin : Plugin<Project> {
 
 
         /**
-         * Plugins whose presence means this project has JVM tests worth selecting. Must match the
-         * list in scripts/yoriwake.init.gradle.kts, the other entry point.
+         * Plugins whose presence means this project has JVM tests worth selecting.
+         * scripts/yoriwake.init.gradle.kts, the other entry point, attaches on the same list.
          */
         public val HOST_PLUGINS: List<String> = listOf(
             "java",
@@ -503,12 +503,15 @@ public abstract class YoriwakeExtension {
     public abstract val stampedConstants: org.gradle.api.provider.ListProperty<String>
 
     /**
-     * Whether README files, Markdown files, docs-site sources (`.mdx`, `mkdocs.yml`,
-     * `antora-playbook.yml`), API dumps (`.api` files under an `api` directory), whatever lies under the root project's `docs`
-     * and `.github` directories, and the files of a Node project beside the build (a directory with
-     * its own `package.json` that is no project) are ignored as [pathIgnore] entries without being listed. A path one matches is also kept unless the map recorded every
-     * test JVM's reads, and whenever the test task declares an input file of its own under the root.
-     * On by default: `pathIgnoreDefaults = false` turns them off.
+     * Whether README and release-notes files, Markdown and AsciiDoc files, docs-site sources
+     * (`.mdx`, `mkdocs.yml`, `antora-playbook.yml`), API dumps (`.api` files under an `api`
+     * directory), whatever lies under the root project's `docs` and `.github` directories, the files
+     * of another build kept beside this one (a directory with its own settings file that this build
+     * neither includes nor builds), and those of a Node project beside the build (a directory with
+     * its own `package.json` that is no project) are ignored as [pathIgnore] entries without being
+     * listed. A path one matches is also kept unless the map recorded every test JVM's reads, and
+     * whenever the test task declares an input file of its own under the root. On by default:
+     * `pathIgnoreDefaults = false` turns them off.
      */
     public abstract val pathIgnoreDefaults: org.gradle.api.provider.Property<Boolean>
 

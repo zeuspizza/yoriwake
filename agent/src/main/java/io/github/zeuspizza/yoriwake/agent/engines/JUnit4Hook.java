@@ -18,10 +18,10 @@ import org.objectweb.asm.Type;
 /**
  * Gives plain JUnit 4 the per-test boundaries the JUnit Platform provides.
  *
- * <p>Without {@code useJUnitPlatform()}, Gradle runs its own JUnit 4 runner and the
- * {@code ServiceLoader}-discovered listener is never loaded. JUnit 4 exposes no hook either: the
- * {@code RunNotifier} is Gradle's and never handed out. So the notifier is rewritten to call
- * {@link JUnit4Events} at the head of its fire methods.
+ * <p>Without {@code useJUnitPlatform()}, Gradle runs its own JUnit 4 runner, as Surefire's JUnit 4
+ * providers do on Maven, and the {@code ServiceLoader}-discovered listener is never loaded. JUnit 4
+ * exposes no hook either: the {@code RunNotifier} is the host's and never handed out. So the
+ * notifier is rewritten to call {@link JUnit4Events} at the head of its fire methods.
  *
  * <p>Not a generated {@code RunListener}: it is a class, so it cannot be proxied, and this agent
  * cannot compile against JUnit. The injected calls pass the {@code Description} as {@code Object}.

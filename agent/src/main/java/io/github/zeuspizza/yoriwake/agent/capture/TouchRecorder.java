@@ -553,8 +553,8 @@ public final class TouchRecorder implements CaptureSession.Touches {
 
     /**
      * Native code can read any class file out of sight, so a library loaded from outside the JDK
-     * touches every class from here, unless it is a reviewed one loaded by its own class. That one
-     * still reaches any class by name.
+     * touches every class from here, unless it is a reviewed one loaded by its own class and
+     * {@code nativeReviewedStrict} is off. That one still reaches any class by name.
      */
     private void judgeLoad(Object loaded) {
         if (inside.get() != null) {

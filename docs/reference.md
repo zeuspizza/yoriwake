@@ -17,7 +17,7 @@ guess.
   commit (the merge base with your branch's upstream by default, then with `origin/HEAD`;
   `origin/main`, `origin/master`, `main`, `master` as fallbacks) and widens that base back to the
   commit the map was captured at. Uncommitted, untracked and gitignored files count too, by content,
-  so an edited ignored fixture selects the tests that read it. A changed git submodule counts as its
+  so an edited ignored fixture runs every test, as a tracked one does. A changed git submodule counts as its
   path whatever its `ignore` setting, or that of a submodule nested in it, untracked files in it
   included, its own build output too. Build state does not: `.gradle/`, `.kotlin/` (a file tracked
   there still counts), `.intellijPlatform/`, the build directories of this build's projects, and a `build/` directory
@@ -63,7 +63,9 @@ guess.
   `rootProject`, `allprojects`, `gradle.`, `apply from`, a `..` path), changes the plugins it applies, or belongs
   to a module that holds the tested one; and so does the settings script, or the build script of
   the tested module, one above it or the root, that names the module. The module's other files keep
-  counting. A module counts as reached when a source or resource directory of the tested module, or
+  counting, on Gradle its own `gradle.properties` by its effect ([Build file
+  edits](#build-file-edits)). A module counts as reached when a source or resource directory of the
+  tested module, or
   of a module it reaches, lies in it or above it (`java.srcDir("../beta/src/main/java")`), when the
   test task hands its test JVM a path in it or above it below the root (`-javaagent:beta/build/...`,
   a system property, an environment value, a declared input), or when the test task depends on a
@@ -97,7 +99,7 @@ Every line carries the `[yoriwake]` prefix.
 | `:test selecting against <sha> (<origin>): N changed classes, M paths coverage cannot see` | selection is active, and against which base |
 | `of N tests discovered: reaches-change=… skipped=…` | how many tests each rule decided |
 | `:test map updated: N records captured, M known` | a capture completed. The line ends with `S on disk`: the map's size without `raw/` and `selection.tsv`, what a CI cache keeps, before compression (absent when it could not be read) |
-| `:test keeps no loaded-class union: <why>. …` | a capture kept no list of the classes its test JVMs loaded: filtered for this run, a test JVM that listed nothing or did not finish, or `-Pyoriwake.internal.loaded=false` (`-D` on Maven). Until a capture keeps one, a change to code no test executes runs everything. A filter the build script sets on every run keeps one, trusted only by runs under the same filter. On Maven, a Failsafe execution, which keeps none by design, prints no line for that reason alone |
+| `:test keeps no loaded-class union: <why>. …` | a capture kept no list of the classes its test JVMs loaded: filtered for this run, a test JVM that listed nothing or did not finish, [`loadedClassesStrict`](#closing-the-known-gaps), or `-Pyoriwake.internal.loaded=false` (`-D` on Maven). Until a capture keeps one, a change to code no test executes runs everything. A filter the build script sets on every run keeps one, trusted only by runs under the same filter. On Maven, a Failsafe execution, which keeps none by design, prints no line for that reason alone |
 | `:test: <reason>, so this run's coverage was not kept and the map is as it was` | a run of the whole suite that could not date the map, such as a filtered one or one during which HEAD moved; the tests it saw fail or skip keep that outcome |
 | `:test ran but recorded no coverage, …` | something is wrong: no map was built. Alert on this one. |
 | `:test would run everything: <reason>` | from `yoriwakeExplain<Task>`: what forced it |
@@ -119,6 +121,7 @@ Reasons, one per test:
 | `not-known-to-pass` | the map does not record it as having passed, so it runs whatever changed; this includes a test recorded `FLAKY`, see [retrying failed tests](#retrying-failed-tests) |
 | `not-in-map` | the map has never seen it, so no change could be shown not to reach it |
 | `engine-runs-everything` | its engine runs every test it discovered or none, so it is never left out; see [Kotlin](#kotlin) |
+| `class-runs-whole` | its class's runner runs it whatever selection leaves out, so it is never left out; see [The vintage engine](#the-vintage-engine) |
 | `full-run` | nothing may be skipped this run |
 | `skipped` | nothing selected it |
 
@@ -1098,16 +1101,27 @@ Three things differ:
 
 ## What is not supported
 
-- **Known in 0.6.0 to 0.10.0, not fixed yet.** It can leave out a test that should run. Until it is,
+- **Known in 0.6.0 to 0.11.0, not fixed yet.** It can leave out a test that should run. Until it is,
   pin the tests concerned with `alwaysRun`.
   - A file of another module that only a resource of the tested module names, when that resource is
     written in an encoding that does not keep ASCII bytes as they are and is not UTF-16, or is
     compressed: the name is not found, and an edit to the file is dropped when nothing else keeps it.
-- **Known in 0.10.0, not fixed yet: the doctor's measured set does not count possible misses.** A
-  setting joins the set the doctor recommends from a replay when it missed none of the failures the
+- **Known in 0.10.0 and 0.11.0, not fixed yet: the doctor's measured set does not count possible
+  misses.** A setting joins the set the doctor recommends from a replay when it missed none of the failures the
   replayed commits caused ("0 of m"). A possible miss, a test the setting left out that failed only
   inside the suite and passes alone (an [order-dependent](#what-is-not-supported) failure), does not
   keep it out. Before taking the set, read the possible misses in the replay's `settings.md`.
+- **Known in 0.11.0, not fixed yet: a teardown that is first to read a moved file.** Where an
+  `@AfterAll`, an `@AfterClass` or a JUnit 3 suite's `tearDown` is the first code of its test JVM to
+  read a changed [file on the test classpath](#generated-files-on-the-test-classpath) or to use a
+  changed dependency jar, its class can be left out. A changed class of your build runs it, except
+  in the last class of a test JVM. Pin such a class with `alwaysRun`.
+- **Known in 0.11.0, not fixed yet: GraalVM's native tests after a narrowed run.** `nativeTest` (on
+  Maven, `native-maven-plugin`'s `test` goal) builds its image from the ids of the tests that ran on
+  the JVM, so after a narrowed `test` it holds only those. Run the build that makes the image without
+  `-Pyoriwake.select`.
+- **Known in 0.11.0, not fixed yet: a `@Suite` whose tests are all left out fails the build** with
+  `NoTestsDiscoveredException`. No test is lost. `@Suite(failIfNoTests = false)` avoids it.
 - **Large multi-project builds with many untracked or ignored files, at execution.** While
   configuring, a selecting run lists the working tree once per build. Every `Test` task that a
   selecting or recording run then executes lists it again with git, ignored files included, so it
@@ -1145,7 +1159,10 @@ Three things differ:
     `<entry>integration-test=src/main/**</entry>`) runs the whole task or execution in full on such
     a change, so it suits one that holds only such tests.
     `dependsOn("integrationTest", "src/main/**", "*ContainerIT")` (on Maven,
-    `<entry>integration-test=src/main/**{*ContainerIT}</entry>`) runs just the tests it names.
+    `<entry>integration-test=src/main/**{*ContainerIT}</entry>`) runs just the tests it names. That
+    narrows only a change that would not run everything anyway: a changed path no class is compiled
+    from (a fixture, a migration) still runs every test, unless `pathIgnore` leaves it out, which it
+    never does under a source set's directory ([Paths no test reads](#paths-no-test-reads)).
     `alwaysRun` runs them every time, and
     `alwaysRun.add("@org.testcontainers.junit.jupiter.Testcontainers")` every test class carrying
     that annotation ([Properties and tasks](commands.md#properties-and-tasks)).
@@ -1281,8 +1298,8 @@ Three things differ:
   for it; how the two could compose is not yet investigated.
 - **Plain TestNG selection.** Captured, never narrowed. Plain JUnit 4 narrows by whole class with
   `narrowPlainRunners`; see the next section.
-- **Changes coverage cannot see.** Resources, build scripts and version catalogs force a full run by
-  design.
+- **Changes coverage cannot see.** An edited resource, the Gradle wrapper and a build file whose
+  [effect](#build-file-edits) cannot be judged force a full run by design.
 - **Tests that commit, check out or stash.** A capture during which HEAD or its reflog moves is not
   kept, so a suite whose tests do that in the project's own repository never updates its map.
   Selection still widens from the map's commit; it never skips a test for it.
@@ -1329,8 +1346,9 @@ Gradle's own filters, with the runner JUnit picked for it:
   `TestCase` runs its methods whatever `@Ignore` says, so there every method is judged.
 - A class left out takes the same way out Gradle takes for a class its own filter empties: it
   leaves no entry in the test report.
-- Mockito's default mock maker and member accessor attach an agent to the test JVM, and a JVM an
-  agent was attached to runs every later test. A suite on those defaults keeps running its classes.
+- Mockito's default mock maker and member accessor attach an agent to the test JVM. Through Byte
+  Buddy's [reviewed attacher](#reviewed-child-processes) that widens nothing; through any other child
+  process, or by the JVM attaching to itself, every later test of that JVM runs.
 - `--tests` declines selection as on the Platform. TestNG is not covered yet: with the flag a
   `useTestNG()` task runs every test and says so.
 - `yoriwakeExplain<Task>` names the classes it expects left out; each runner is judged only when
@@ -1361,8 +1379,8 @@ applies the same change: `./gradlew -I scripts/junit-vintage.init.gradle.kts tes
 
 - Check that the suite runs the same tests under vintage before trusting a selection on it: the
   test runtime gained an engine.
-- It does not make JUnit 3 `TestCase`s, or a custom `Runner` that bypasses the Platform,
-  selectable. Where it does not apply, the run forces.
+- It does not make a custom `Runner` that bypasses the Platform selectable. Where it does not apply,
+  the run forces.
 - A runner the map recorded reporting a test at run time, one its description never listed, runs
   whole on every selecting run, a suite with every member class, so each test it reports runs,
   even one the map has never seen.
@@ -1371,9 +1389,9 @@ applies the same change: `./gradlew -I scripts/junit-vintage.init.gradle.kts tes
 - A class with a JUnit 3 `suite()` method (or `@RunWith` of `AllTests` or `SuiteMethod`), and one
   whose runner is not `Filterable`, alone or as a member of a `Suite`, runs its tests under vintage
   whatever selection leaves out: its runner cannot drop a test in a sub-suite, under a `TestSetup`
-  or in an adapted JUnit 4 class. Its tests are never left out, and are recorded `CLASS_RUNS_WHOLE`
-  and counted `class-runs-whole`, also when a JUnit Platform `@Suite` runs the vintage engine. A
-  plain JUnit 3 `TestCase`, alone or in a `Suite`, is still narrowed.
+  or in an adapted JUnit 4 class. Its tests are never left out: those selection would skip
+  are recorded `CLASS_RUNS_WHOLE` and counted `class-runs-whole`, also when a JUnit Platform
+  `@Suite` runs the vintage engine. A plain JUnit 3 `TestCase`, alone or in a `Suite`, is still narrowed.
 - A vintage test's id names no class, so its class's `@BeforeClass` and `@AfterClass` run in a
   window no test owns (as a Kotest spec's do), with the setup of the class that runs next: a
   change only they reach runs every test of their JVM, and every test (`startup-coverage`) when
@@ -2147,10 +2165,11 @@ holds; only how each commit is built differs:
   report's conditions say so, and a resume with another configuration is refused.
 - A reactor where any module fails to build is listed as not built, with Maven's first `[ERROR]`
   line, and the maps are put back as they were before it.
-- Per setting: optimistic mode and `narrowLineOnlyChanges` are decided; `narrowPlainRunners` is
-  listed "not on Maven", `isolatedCaptureBudget` "records shared on Maven", and `narrowDependencies`
-  as not judged on Maven (the replay's query judges no dependency bump). `isolatedCapture` records
-  once at the first commit, as on Gradle.
+- Per setting: optimistic mode, `narrowLineOnlyChanges`, `pathIgnoreNodeStrict` and
+  `pathIgnoreDefaults = false` are decided; `narrowPlainRunners` is listed "not judged on Maven",
+  `isolatedCaptureBudget` "records shared on Maven", and `narrowDependencies` as not judged on Maven
+  (the replay's query judges no dependency bump). `isolatedCapture` records once at the first
+  commit, as on Gradle.
 
 The report is `target/yoriwake-replay/` of the reactor root, which `mvn clean` deletes
 (`-Dyoriwake.replay.output` moves it). The cost is Gradle's: one full `verify` per commit plus one at
@@ -2193,13 +2212,13 @@ The settings it suggests come in three blocks, never mixed:
   handed; `loadedClassesStrict` for a process outside the test JVMs the tests may call;
   `normalizationStrict` for a runtime classpath normalization; `nativeReviewedStrict` for a reviewed
   native library on the classpath; `editedTestClassStrict` for a jar's discovery listener, filter or
-  class orderer; `otherModulesStrict` in a build with other modules; and, for
+  class orderer; `otherModulesStrict` for another module's directory a compiled class names; and, for
   the build, `trustedMaps` for a CI file that restores the map on pull requests
   without the action and without a trusted list ([how to write one](#who-can-write-the-map-you-restore)).
 - **Opt-ins that run fewer tests** are the settings that can skip a test the safe rule would run
-  (`recordSequentially`, `narrowPlainRunners`, `narrowDependencies`, `narrowLineOnlyChanges`), each
-  offered only where it applies and stated with what it can skip. They are off by default, and the
-  doctor never turns one on for you or offers turning yoriwake off.
+  (`recordSequentially`, `narrowPlainRunners`, `narrowDependencies`,
+  `narrowLineOnlyChanges`), each offered only where it applies and stated with what it can skip.
+  They are off by default, and the doctor never turns one on for you or offers turning yoriwake off.
 
 What it cannot see:
 
@@ -2227,8 +2246,8 @@ findings; one git could not list gives a `not-checked` finding.
 - `outside-build-paths` (`widens`, once per build): trees outside every source set and build file
   that no [default](#the-defaults) leaves out, such as a Python project of system tests or a
   `scripts/` directory, with the share of commits that changed each (the five widest are named).
-  A change there may run every test; a map that records a test reading the file runs that test
-  instead. List a tree no test reads in `pathIgnore`.
+  A change there runs every test, whether or not the map records a test reading the file. List a
+  tree no test reads in `pathIgnore`.
 - `commits-outside-classpath` (`ok`, per test task): the share of commits whose every kept path
   lies in modules not on the task's classpath, where selection can skip the task. It is an upper
   bound ("up to"): a compiled class that names such a file, or a build script that reaches across,
@@ -2341,7 +2360,9 @@ wrote. Without a terminal it prints the questions and the gaps and asks nothing.
 A known gap is a case where the default skips a test that should run, documented beside the rule
 it bends. Each has a setting that closes it, off by default, which runs more tests than the
 default; `yoriwakeDoctor` offers one only where the build shows its gap ([Checking a build before
-its first run](#checking-a-build-before-its-first-run)). Each takes the extension property, the
+its first run](#checking-a-build-before-its-first-run)). `pathIgnoreNodeStrict` and
+`pathIgnoreDefaults` ([The defaults](#the-defaults)) are set in the build only, and `trustedMaps` is
+a `-P` or `-D` property only. Each one below takes the extension property, the
 `-P` property of its name with `yoriwake.` before it, which overrides the extension, the Maven
 plugin's `<configuration>` element, or the `-D` property of the `-P` one's name, which overrides the
 element.
@@ -2350,9 +2371,9 @@ element.
   as a server the tests start and call, is in no test JVM's loaded classes, so a change to it runs
   no test ([State kept outside the test JVM](#what-is-not-supported)). Set, no list of the classes
   the test JVMs loaded is trusted or recorded, so a change to any class no test executes runs every
-  test instead of none, from the run that sets it. The doctor offers it when the test task depends
-  on a task that starts a process (`Exec`, `JavaExec`, `bootRun`, Jib, Docker, Compose), or when
-  Testcontainers is on the test runtime classpath. Maven's Failsafe executions trust no such list
+  test instead of none, from the run that sets it. The doctor offers it when Testcontainers is on
+  the test runtime classpath or, on Gradle, when the test task depends on a task that starts a
+  process (`Exec`, `JavaExec`, `bootRun`, Jib, Docker, Compose). Maven's Failsafe executions trust no such list
   already.
 - `normalizationStrict` (Gradle only: Maven has no such normalization): a classpath file or jar
   manifest attribute the build's `normalization { runtimeClasspath { ... } }` ignores is no change,
@@ -2440,8 +2461,9 @@ What it does not show:
 - No would-be miss on a run where no test failed, or where the outcome was `full-run`, says nothing
   about how often selection misses a failure. The report counts; it never gives a rate.
 - The skipped time is not a wall-clock saving: instrumented durations, summed over forks.
-- A task off the JUnit Platform never asks the filter: its outcome is `not-decided`, and its tests
-  are counted in `testsWithoutVerdict`.
+- A task off the JUnit Platform never asks the filter, except plain JUnit 4 with
+  `narrowPlainRunners`: its outcome is `not-decided`, and its tests are counted in
+  `testsWithoutVerdict`.
 
 ## Build file edits
 
@@ -3039,7 +3061,7 @@ yoriwake also runs in Maven builds, for Surefire's `test` and Failsafe's `integr
 build extension: one entry in the root POM turns it on, and it needs JaCoCo's `prepare-agent` (and
 `prepare-agent-integration` for Failsafe, whose JVMs otherwise take `prepare-agent`'s agent) as
 Gradle needs the JaCoCo plugin. It needs Maven 3.9.0 or newer and Surefire or Failsafe 3.0.0 or
-newer on the JUnit Platform. The plugin is on Maven Central from 0.4.0, signed with the same key as
+newer on the JUnit Platform or plain JUnit 4. The plugin is on Maven Central from 0.4.0, signed with the same key as
 the Gradle plugin.
 
 ```xml
@@ -3077,7 +3099,8 @@ the Gradle plugin.
   `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
   (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for
   Gradle's `Test` task, optionally followed by `{pattern,...}`, the tests a matching change runs
-  instead of the whole execution) are read the same way, with no `-D` form ([on Maven](#on-maven)). An
+  instead of the whole execution, when nothing else in the change runs everything: a fixture file
+  still does unless `<pathIgnore>` leaves it out) are read the same way, with no `-D` form ([on Maven](#on-maven)). An
   entry a parent POM hands a module without that execution is unused there; one whose id no
   execution of the build has is unused too, with a warning naming it.
 
@@ -3227,7 +3250,7 @@ checked against its own full run; the real-commit columns do not compare with ea
   gradle, grpc-java, iceberg, junit5, kafka, Kafka's `core` module, kotest, kotlinx-serialization,
   ktlint, moshi, okhttp, spring-boot, spring-boot-webmvc-test, spring-framework and spring-test.
   mockito's two builds have none at all: every selecting run there ran all tests on Kotlin's live
-  daemon session file (see [What is not supported](#what-is-not-supported)). The budget row is the
+  daemon session file, which 0.10.0 still counted as a change. The budget row is the
   first budgeted recording after a shared one. Optimistic mode is replayed offline from each
   narrowed change's decision record.
 - **Tests and shares count tests, not time.** The default's median share is 100% because most
@@ -3452,6 +3475,25 @@ format versioning.
 - **What runs changes without a new flag:** `pathIgnore`'s defaults leave out Node projects beside
   the build, docs-site sources and API dumps.
 - **A hand-written CI recipe:** set `YORIWAKE_VERSION` to `0.10.0`, one ordinary cache miss.
+
+### From 0.10.0 to 0.11.0
+
+- **Your map is left alone.** The format stays at 7, and the files a trusted-map digest covers are
+  unchanged.
+- **What waits for the next recording:** a map recorded on Java 24 or later with Spring 7 keeps
+  counting the scan's reads as uses, and tests an engine yoriwake does not know runs through a
+  `@Suite` (Cucumber) keep the narrower test-class rule, until each is recorded again. A budgeted
+  recording picks its classes anew once.
+- **What runs changes without a new flag:** an untracked `.kotlin/` session file no longer forces a
+  full run. An edit to a module's own `gradle.properties`, a version bump that renames a sibling
+  project's jar, and a build edit where the Develocity plugin is applied are judged by their effect
+  on the test task; see [Build file edits](#build-file-edits).
+- **Maven:** plain JUnit 4 on Surefire's JUnit 4 providers records a map from its first run. A
+  module packaged `apk`, `aar` or `apklib` is declined (`maven-android-packaging`) and runs every
+  test.
+- **A script that reads `doctor.json`:** its `version` is 2. Run the doctor again before its wizard,
+  which refuses a file 0.10.0 wrote.
+- **A hand-written CI recipe:** set `YORIWAKE_VERSION` to `0.11.0`, one ordinary cache miss.
 
 ## Prior art
 

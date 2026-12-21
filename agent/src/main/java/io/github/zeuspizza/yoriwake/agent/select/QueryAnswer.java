@@ -16,8 +16,9 @@ import java.util.function.UnaryOperator;
  * decides them: a recorded invocation (a template's, a factory's dynamic test, a Spock iteration) is
  * listed as the template or factory, judged as the filter judges a leaf container.
  *
- * <p>What only discovery can decide is not here: tests the map never recorded, pins by tag, declared
- * dependencies by tag, class rounding. The caller names those as what the run may add.
+ * <p>What only discovery can decide is not here: tests the map never recorded, pins by tag or
+ * annotation, dependencies declared by tag or by an entry scoped to tests, class rounding. The
+ * caller names those as what the run may add.
  */
 public final class QueryAnswer {
 

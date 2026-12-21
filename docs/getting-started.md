@@ -7,10 +7,9 @@ than repeating it.
 
 Nothing is skipped until step 6: before that, every run runs every test.
 
-On Gradle you can try it first without editing the build: one downloaded init script records every
-test task once and says per task whether it worked, leaving your tree as it was
-([Try it without editing your build](reference.md#try-it-without-editing-your-build)). Maven has no
-such script.
+You can try it first without editing the build: one downloaded init script on Gradle, or the plugin's
+`trial` goal on Maven, records every test task once and says per task whether it worked, leaving your
+tree as it was ([Try it without editing your build](reference.md#try-it-without-editing-your-build)).
 
 ## 1. Add it
 
@@ -31,7 +30,8 @@ apply `jacoco` and yoriwake in that convention plugin, and add the plugin to tha
 dependencies by its marker:
 `implementation("io.github.zeuspizza.yoriwake:io.github.zeuspizza.yoriwake.gradle.plugin:0.10.0")`.
 
-Maven needs Maven 3.9.0+, Surefire or Failsafe 3.0.0+ on the JUnit Platform and `git` on `PATH`.
+Maven needs Maven 3.9.0+, Surefire or Failsafe 3.0.0+ on the JUnit Platform or plain JUnit 4, and
+`git` on `PATH`.
 Add the build extension and JaCoCo's agent to the POM every module inherits its build from, usually
 the root POM (in a build whose root only aggregates, the shared parent):
 
@@ -59,9 +59,9 @@ On Maven, also check:
 - **Failsafe** needs JaCoCo's `prepare-agent-integration` goal as well.
 - **A module that sets its own Surefire `<argLine>`** must keep `@{argLine}` in it, or JaCoCo's
   agent never reaches its test JVM: `<argLine>@{argLine} -Xmx1g</argLine>`.
-- **JUnit 4** is recorded only through the JUnit Platform: add
-  `org.junit.vintage:junit-vintage-engine` as a test dependency, at the version of your
-  `junit-jupiter`
+- **Plain JUnit 4** is recorded, but a selecting run runs every test unless `narrowPlainRunners` lets
+  it leave out whole classes. To select by test, add `org.junit.vintage:junit-vintage-engine` as a
+  test dependency, at the version of your `junit-jupiter`
   ([JUnit 4 and the vintage engine](reference.md#junit-4-and-the-vintage-engine)).
 
 Android and Kotlin Multiplatform builds have their own limits:
@@ -240,8 +240,8 @@ Every reason, and what to do about it:
 
 ## Next
 
-- **CI.** On GitHub Actions with Gradle, [yoriwake-action](https://github.com/zeuspizza/yoriwake-action)
-  records on the default branch and selects on pull requests. Elsewhere, and on Maven:
+- **CI.** On GitHub Actions, [yoriwake-action](https://github.com/zeuspizza/yoriwake-action)
+  records on the default branch and selects on pull requests, on Gradle or Maven. Elsewhere:
   [the CI recipe](reference.md#ci). Keep a full run after merge or nightly: only the test JVM is
   seen ([what coverage does not record](reference.md#what-coverage-does-not-record)).
 - **Pinning a test** whose dependencies the map cannot see, such as a database or a file another

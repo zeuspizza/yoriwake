@@ -210,9 +210,9 @@ internal abstract class ReplayTask : DefaultTask() {
         }
 
         /**
-         * The replay's settings for this build, one `name \t selection|recording|listed \t judged \t reason`
-         * line each, from [SettingsCatalog.replaySettings]: what the build's test tasks and its own
-         * settings let each change.
+         * The replay's settings for this build, one `name \t selection|recording|listed|closing \t
+         * judged \t reason` line each, from [SettingsCatalog.replaySettings]: what the build's test
+         * tasks and its own settings let each change.
          */
         fun catalogLines(root: Project): List<String> {
             val settings = Settings.replayed(root)

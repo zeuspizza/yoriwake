@@ -641,7 +641,7 @@ internal class DecodeRun(
     }
 
     companion object {
-        /** Gradle's: it captures plain JUnit 4 as well. */
+        /** The same on Gradle and Maven, which both capture plain JUnit 4 as well. */
         const val NO_COVERAGE_CAUSE =
             "The JUnit Platform, plain JUnit 4 and TestNG are all captured, so a run that records " +
                 "nothing usually means JaCoCo is not attached to this task, or its " +

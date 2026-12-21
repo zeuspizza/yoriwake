@@ -7,9 +7,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * The rewrite of Gradle's JUnit 4 executor, which asks the agent whether to leave a class out.
+ * The rewrite of the host's JUnit 4 executor, Gradle's or Surefire's, which asks the agent whether to leave a class out.
  *
- * Its bytecode lands in Gradle's own worker, so a class the verifier rejects fails the host's build
+ * Its bytecode lands in the host's own worker, so a class the verifier rejects fails the host's build
  * outright. Each case loads the rewritten class and runs it, which is what verifies it; with no
  * judgement active the agent leaves nothing out.
  */

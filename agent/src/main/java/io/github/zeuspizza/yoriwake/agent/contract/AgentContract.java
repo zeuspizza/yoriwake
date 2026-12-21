@@ -80,7 +80,8 @@ public final class AgentContract {
     /**
      * Every changed path relative to the root project, before any is dropped as off the classpath
      * or declared unread, comma-separated. Only matched against tests' declared dependencies
-     * ({@code @Tag("yoriwake-depends-on:<glob>")}), each of which it can only add.
+     * ({@code @Tag("yoriwake-depends-on:<glob>")} and {@link #DEPENDS_ON_TESTS_PROPERTY}), each of
+     * which it can only add.
      */
     public static final String CHANGED_PATHS_PROPERTY = "yoriwake.change.paths";
 
@@ -261,7 +262,7 @@ public final class AgentContract {
      */
     public static final String COMPLEMENT_RECORD_PROPERTY = "yoriwake.complement.record";
 
-    /** Test-id globs selection may never skip, comma-separated. */
+    /** The test-name globs and {@code @} annotation names whose tests selection may never skip, comma-separated. */
     public static final String ALWAYS_RUN_PROPERTY = "yoriwake.alwaysRun";
 
     /**
@@ -1069,10 +1070,10 @@ public final class AgentContract {
     /** The map has never seen the test. */
     public static final String RULE_NOT_IN_MAP = "not-in-map";
 
-    /** Pinned by pattern or tag. */
+    /** Pinned by pattern, tag or annotation. */
     public static final String RULE_ALWAYS_RUN = "always-run";
 
-    /** Its {@code yoriwake-depends-on:} tag matches a changed path. */
+    /** Its {@code yoriwake-depends-on:} tag, or a {@code dependsOn} entry naming it, matches a changed path. */
     public static final String RULE_DECLARES_CHANGED_PATH = "declares-changed-path";
 
     /**

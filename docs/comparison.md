@@ -70,7 +70,7 @@ and the [reference](reference.md#what-each-setting-buys-measured).
 
 | Tool | Supported | Source |
 |---|---|---|
-| yoriwake | Gradle 8.14+ and Maven 3.9+ (Surefire or Failsafe 3.0.0+). Narrows JUnit Jupiter, JUnit 4 on the vintage engine and Spock; plain TestNG and Kotest are recorded and run in full. JDK 21+ for the build, 11+ for tests. Java, Kotlin, Groovy. | [Y5](reference.md#supported-matrix) |
+| yoriwake | Gradle 8.14+ and Maven 3.9+ (Surefire or Failsafe 3.0.0+). Narrows JUnit Jupiter, JUnit 4 on the vintage engine and Spock; plain TestNG and Kotest are recorded and run in full. JDK 21+ for a Gradle build, 11+ for tests. Java, Kotlin, Groovy. | [Y5](reference.md#supported-matrix) |
 | Blastradius | Maven and Gradle plugins; JUnit 5; Java and conventional Kotlin sources. JDK 21+ for the build; the test JVM's floor is not stated. | [B1] |
 | Develocity PTS | Gradle 5.4+ and Maven (Surefire or Failsafe 2.22.2+); JUnit Platform engines including JUnit 3 and 4, Spock, Kotest, TestNG; Java, Kotlin, Groovy, Scala. | [D1] |
 | CloudBees Smart Tests | Any language; Ant, Bazel, Gradle and Maven for Java, and runners of other languages. | [C6] |
@@ -81,7 +81,7 @@ and the [reference](reference.md#what-each-setting-buys-measured).
 
 | Tool | A resource, build file or dependency change | Source |
 |---|---|---|
-| yoriwake | A changed resource runs the tests that read it; a build file is judged by what it changes in the test task; a dependency bump runs the tests that reached the moved jar, with `narrowDependencies` (off by default); paths no test reads can be listed and ignored. What it cannot place runs everything. | [Y1](reference.md#how-it-works), [Y6](reference.md#build-file-edits), [Y10](reference.md#dependency-bumps), [Y7](reference.md#paths-no-test-reads) |
+| yoriwake | An edited resource runs everything, one the build generates runs the tests that read it; a build file is judged by what it changes in the test task; a dependency bump runs the tests that reached the moved jar; paths no test reads can be listed and ignored. What it cannot place runs everything. | [Y1](reference.md#how-it-works), [Y6](reference.md#build-file-edits), [Y10](reference.md#dependency-bumps), [Y7](reference.md#paths-no-test-reads) |
 | Blastradius | A non-source change runs every test. | [B1] |
 | Develocity PTS | Extra file inputs must be declared on the test task; dependency changes count toward its history. | [D1] |
 | CloudBees Smart Tests | Not stated. | [C2] |

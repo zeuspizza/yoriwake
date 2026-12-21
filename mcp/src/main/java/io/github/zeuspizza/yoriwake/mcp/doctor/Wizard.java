@@ -13,10 +13,11 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * `doctor --interactive`: asks the questions `yoriwakeDoctor` left open, one at a time, and prints
- * the configuration the answers give. Every line it prints comes from {@code doctor.json} as the
- * doctor wrote it: the recommended lines, then each answer's lines, so it can recommend nothing the
- * printed form does not. It writes only to a new file the user names, after a final yes.
+ * `doctor --interactive`: asks the questions `yoriwakeDoctor` left open, then whether to add each
+ * setting that closes a gap, one at a time, and prints the configuration the answers give. Every
+ * configuration line comes from {@code doctor.json} as the doctor wrote it: the recommended lines,
+ * then each answer's lines, so it can recommend nothing the printed form does not. It writes only to
+ * a new file the user names, after a final yes.
  */
 public final class Wizard implements Entry {
 

@@ -190,7 +190,7 @@ internal class ReplayTrial(private val dir: File) : ChainedListener.Hooks {
         /**
          * A configured directory (`reportsDirectory`, `testClassesDirectory`) with the project's own
          * expressions resolved, relative to its base directory; null when it names another
-         * expression, which is read from the default.
+         * expression, whose value cannot be told here.
          */
         fun reportsDirectory(value: String, buildDirectory: File, basedir: File, property: (String) -> String?): File? {
             var unknown = false

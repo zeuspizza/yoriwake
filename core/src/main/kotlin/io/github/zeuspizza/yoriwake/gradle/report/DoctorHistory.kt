@@ -112,7 +112,7 @@ internal object DoctorHistory {
             /**
              * The inputs from the replay in [replayDir] that [DoctorReplay.window] judged usable
              * ([replay]), the commits [git] lists, and the CI files at [root]; null when git listed
-             * none, then [unread] says why.
+             * none. [Inputs.replayUnread] says why no replay is read.
              */
             fun read(
                 git: io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection.Runner,

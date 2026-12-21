@@ -17,6 +17,8 @@ import java.util.zip.GZIPOutputStream
  * Every answer is a finding the rest of the plugin already computes (the audit's blockers and its
  * map statistics, the run's parallelism detector, the reviewed native libraries, the forcing-path
  * origins), formatted, never recomputed, so the doctor cannot disagree with the run that acts on it.
+ * What it adds of its own, the gaps the build shows ([DoctorGaps]) and what the recent commits tell
+ * ([DoctorFeatures], [DoctorHistory]), is judged by the run's own path rules where a path is judged.
  *
  * A setting that makes a run select fewer tests than the safe rule is never a plain recommendation:
  * it is listed apart, with what it can skip, and with severity `narrows`.

@@ -14,9 +14,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Keeps docs/reference.md, docs/contract.md and docs/getting-started.md true about the names a build script, a command line
- * or a script reading the map uses: properties, flags, the extension, quoted tokens, files, tasks
- * and printed lines. Meanings are not checked, only that each name the docs quote is the code's.
+ * Keeps docs/reference.md, docs/commands.md, docs/contract.md, docs/getting-started.md and llms.txt
+ * true about the names a build script, a command line or a script reading the map uses: properties,
+ * flags, the extension, quoted tokens, files, tasks and printed lines. Meanings are not checked,
+ * only that each name the docs quote is the code's.
  *
  * Names come from the classes where they can; source text is read only where the claim is about
  * text, such as a printed line or which code reads a property.

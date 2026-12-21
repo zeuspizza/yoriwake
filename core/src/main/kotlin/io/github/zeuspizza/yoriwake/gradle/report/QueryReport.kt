@@ -69,7 +69,8 @@ internal object QueryReport {
 
             /**
              * Every flag a variant may set, in the order a variant's name lists them: optimistic mode,
-             * then each other setting the replay judges from the walk's maps, by name.
+             * then each other setting the replay judges from the walk's maps, by name, then each
+             * closing one, by name.
              */
             val FLAGS: List<String> = listOf(SettingsCatalog.OPTIMISTIC) +
                 SettingsCatalog.ENTRIES.filter { it.replay == SettingsCatalog.Replay.SELECTION && it != SettingsCatalog.mode }

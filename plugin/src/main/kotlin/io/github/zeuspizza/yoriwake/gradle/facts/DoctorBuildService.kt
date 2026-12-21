@@ -144,7 +144,7 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
 
     /**
      * The replay section, printed once per build by the first `yoriwakeDoctor` to ask: with
-     * [replay], #170's replay of the last [commits] runs first (refused outside 1-200, the quick
+     * [replay], the replay of the last [commits] runs first (refused outside 1-200, the quick
      * checks having run already); then the recommendation is read from its table and written to the
      * root `doctor.json`.
      */

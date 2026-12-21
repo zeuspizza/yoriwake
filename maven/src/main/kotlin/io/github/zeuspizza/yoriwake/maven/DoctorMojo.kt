@@ -311,13 +311,20 @@ class DoctorMojo : AbstractMojo() {
         }
     }
 
-    /** What one invocation works out once: the build's answers, the root file and the tracked paths. */
+    /**
+     * This build's id, the same for every copy of the plugin in it: the first to ask sets it on the
+     * repository session.
+     */
     private fun buildId(): String {
         val data = session.repositorySession.data
         data.set(BUILD_ID, null, UUID.randomUUID().toString())
         return data.get(BUILD_ID) as String
     }
 
+    /**
+     * What one invocation works out once: the build's answers, the root file, the tracked paths, the
+     * recent commits and the history's inputs.
+     */
     private class Memo(
         val build: Doctor.Build,
         val rootFile: DoctorReplay.RootFile,
