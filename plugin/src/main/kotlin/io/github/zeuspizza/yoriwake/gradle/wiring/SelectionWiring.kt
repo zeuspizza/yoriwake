@@ -956,11 +956,17 @@ internal fun buildLogicDirs(project: Project): List<String> =
  */
 internal fun ignoredContentDigest(project: Project, declaration: PathIgnore.Declaration, paths: List<String>): String {
     val digest = java.security.MessageDigest.getInstance("SHA-256")
-    val memo = BuildMemo.of(project)
     // The strict switch only when on, so a build without it keeps the key it had.
     (declaration.entries + "\u0000" + declaration.defaults + "\u0000" + listOfNotNull("node-strict".takeIf { declaration.nodeStrict }))
         .forEach { digest.update(it.toByteArray(Charsets.UTF_8)); digest.update(0) }
-    paths.filter(declaration::matches).sorted().forEach { path ->
+    digest.addContents(project, paths.filter(declaration::matches))
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+/** Adds each of [paths] with its content or, for a directory git lists as one path, that directory's state. */
+private fun java.security.MessageDigest.addContents(project: Project, paths: List<String>) {
+    val memo = BuildMemo.of(project)
+    paths.sorted().forEach { path ->
         val file = File(project.rootDir, path)
         val content = when {
             file.isFile -> project.providers.fileContents(project.objects.fileProperty().fileValue(file)).asBytes.orNull
@@ -975,12 +981,11 @@ internal fun ignoredContentDigest(project: Project, declaration: PathIgnore.Decl
             }
             else -> null
         }
-        digest.update(path.toByteArray(Charsets.UTF_8))
-        digest.update(0)
-        digest.update(content?.let { java.security.MessageDigest.getInstance("SHA-256").digest(it) } ?: ByteArray(0))
-        digest.update(0)
+        update(path.toByteArray(Charsets.UTF_8))
+        update(0)
+        update(content?.let { java.security.MessageDigest.getInstance("SHA-256").digest(it) } ?: ByteArray(0))
+        update(0)
     }
-    return digest.digest().joinToString("") { "%02x".format(it) }
 }
 
 /**
@@ -998,15 +1003,7 @@ private fun contentKey(
     val asked = paths.filter { path -> everyPath || declarations.any { PathGlob.matches(it.resolved, path) } }
     if (asked.isEmpty()) return ""
     val digest = java.security.MessageDigest.getInstance("SHA-256")
-    asked.sorted().forEach { path ->
-        val file = File(project.rootDir, path)
-        val content = if (!file.isFile) null else
-            project.providers.fileContents(project.objects.fileProperty().fileValue(file)).asBytes.orNull
-        digest.update(path.toByteArray(Charsets.UTF_8))
-        digest.update(0)
-        digest.update(content?.let { java.security.MessageDigest.getInstance("SHA-256").digest(it) } ?: ByteArray(0))
-        digest.update(0)
-    }
+    digest.addContents(project, asked)
     return ":content-" + digest.digest().joinToString("") { "%02x".format(it) }
 }
 
