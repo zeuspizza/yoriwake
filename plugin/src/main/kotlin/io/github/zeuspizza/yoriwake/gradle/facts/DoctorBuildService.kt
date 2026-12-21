@@ -296,7 +296,11 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
          * registered against another class, and this copy keeps a service of its own.
          */
         fun register(project: Project, mapRoot: File, crossProject: Boolean): Provider<DoctorBuildService> =
-            runCatching { register(project, mapRoot, crossProject, NAME) }.getOrElse {
+            // Gradle answers a name already registered with that service, whatever class it is of; its
+            // parameters tell whose it is without creating the service.
+            if (project.gradle.sharedServices.registrations.findByName(NAME).let { it == null || (it.parameters as Any?) is Params }) {
+                register(project, mapRoot, crossProject, NAME)
+            } else {
                 register(project, mapRoot, crossProject, NAME + "-" + Integer.toHexString(System.identityHashCode(DoctorBuildService::class.java)))
             }
 

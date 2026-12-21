@@ -64,6 +64,48 @@ class MultiProjectFunctionalTest : FunctionalTestSupport() {
     }
 
     /**
+     * Sibling projects that each put the plugin on their own buildscript classpath, beside something
+     * the other has not: Gradle loads it once per project, each copy with classes of its own.
+     */
+    @Test
+    fun `sibling projects that each load the plugin themselves both record`(@TempDir dir: File) {
+        val classpath = javaClass.classLoader.getResourceAsStream("plugin-under-test-metadata.properties")!!
+            .use { java.util.Properties().apply { load(it) } }
+            .getProperty("implementation-classpath").split(File.pathSeparator)
+            .joinToString(", ") { "\"" + it.replace("\\", "\\\\") + "\"" }
+        File(dir, "settings.gradle.kts").writeText("rootProject.name = \"multi\"\ninclude(\"alpha\", \"beta\")\n")
+        listOf("alpha", "beta").forEach { name ->
+            File(dir, "$name/own").mkdirs()
+            File(dir, "$name/own/$name.properties").writeText("own=$name\n")
+            build(
+                File(dir, name).apply { mkdirs() },
+                "build.gradle.kts" to """
+                    buildscript { dependencies { classpath(files("own", $classpath)) } }
+                    plugins { java; jacoco }
+                    apply(plugin = "io.github.zeuspizza.yoriwake")
+                    repositories { mavenCentral() }
+                    dependencies {
+                        testImplementation(platform("org.junit:junit-bom:5.11.4"))
+                        testImplementation("org.junit.jupiter:junit-jupiter")
+                        testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+                    }
+                    tasks.test { useJUnitPlatform() }
+                """.trimIndent(),
+                oneClass, oneTest,
+            )
+            File(dir, "$name/settings.gradle.kts").delete()
+        }
+
+        runner(dir, "test").build()
+        val doctor = runner(dir, "yoriwakeDoctor").build().output
+
+        listOf("alpha", "beta").forEach { assertEquals(setOf("dev.sample.AlphaTest"), ranTests(File(dir, it)), it) }
+        assertEquals(2, File(dir, ".gradle/yoriwake").listFiles().orEmpty().count { File(it, "coverage.tsv").isFile }, doctor)
+        assertContains(doctor, ":alpha:test")
+        assertContains(doctor, ":beta:test")
+    }
+
+    /**
      * Two modules that know nothing about each other, and a change in the one under test's blind spot.
      *
      * `:alpha` does not depend on `:beta`, so nothing beta ships can be in alpha's test JVM.

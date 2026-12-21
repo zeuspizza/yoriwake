@@ -106,7 +106,11 @@ internal abstract class BuildMemo : BuildService<BuildServiceParameters.None> {
 
         /** For a task action: `get()` there returns the running build's instance. */
         fun providerOf(project: Project) = runCatching {
-            project.gradle.sharedServices.registerIfAbsent(NAME, BuildMemo::class.java) {}
+            // Gradle answers a name already registered with that service, whatever class it is of.
+            val shared: org.gradle.api.provider.Provider<*> =
+                project.gradle.sharedServices.registerIfAbsent(NAME, BuildMemo::class.java) {}
+            @Suppress("UNCHECKED_CAST")
+            (shared as org.gradle.api.provider.Provider<BuildMemo>).takeIf { shared.orNull is BuildMemo }
         }.getOrNull()
 
         private const val NAME = "yoriwakeBuildMemo"
