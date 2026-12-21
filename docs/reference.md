@@ -1139,8 +1139,9 @@ Three things differ:
     (a glob over the server's sources; a leading `/` for another module's) selects them when such a
     path changes, on Gradle and Maven. `dependsOn("integrationTest", "src/main/**")` (on Maven,
     `<entry>integration-test=src/main/**</entry>`) runs the whole task or execution in full on such
-    a change, so it suits one that holds only such tests. On Gradle only,
-    `dependsOn("integrationTest", "src/main/**", "*ContainerIT")` runs just the tests it names.
+    a change, so it suits one that holds only such tests.
+    `dependsOn("integrationTest", "src/main/**", "*ContainerIT")` (on Maven,
+    `<entry>integration-test=src/main/**{*ContainerIT}</entry>`) runs just the tests it names.
     `alwaysRun` runs them every time, and
     `alwaysRun.add("@org.testcontainers.junit.jupiter.Testcontainers")` every test class carrying
     that annotation ([Properties and tasks](commands.md#properties-and-tasks)).
@@ -3065,7 +3066,8 @@ the Gradle plugin.
   `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
   `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
   (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for
-  Gradle's `Test` task) are read the same way, with no `-D` form ([on Maven](#on-maven)). An
+  Gradle's `Test` task, optionally followed by `{pattern,...}`, the tests a matching change runs
+  instead of the whole execution) are read the same way, with no `-D` form ([on Maven](#on-maven)). An
   entry a parent POM hands a module without that execution is unused there; one whose id no
   execution of the build has is unused too, with a warning naming it.
 

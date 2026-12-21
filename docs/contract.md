@@ -38,7 +38,7 @@ refuses the run as `change-set-unreadable`.
 | `CHANGED_CLASSES_PROPERTY` | `yoriwake.change.classes` | plugin → agent | Changed classes |
 | `UNMAPPABLE_PATHS_PROPERTY` | `yoriwake.change.unmappable` | plugin → agent | Changed paths no class was derived from; any one forces |
 | `CHANGED_PATHS_PROPERTY` | `yoriwake.change.paths` | plugin → agent | Every changed path, before any is dropped, comma-separated with `%` and `,` written `%25` and `%2C`; matched only against tests' `yoriwake-depends-on:` tags and scoped `dependsOn` entries |
-| `DEPENDS_ON_TESTS_PROPERTY` | `yoriwake.dependsOn.tests` | plugin → agent | The `dependsOn` entries scoped to tests, comma-separated, each its patterns (`;`-separated), `=` and its root-relative glob, `%` and `,` escaped as in `yoriwake.change.paths`; a changed path a glob matches selects the tests its patterns name |
+| `DEPENDS_ON_TESTS_PROPERTY` | `yoriwake.dependsOn.tests` | build → agent | The `dependsOn` entries scoped to tests, comma-separated, each its patterns (`;`-separated), `=` and its root-relative glob, `%` and `,` escaped as in `yoriwake.change.paths`; a changed path a glob matches selects the tests its patterns name |
 | `PROJECT_DIR_PROPERTY` | `yoriwake.project.dir` | plugin → agent | The test task's project directory relative to the root project, against which a tag's glob resolves |
 | `ACCOUNTED_PROPERTY` | `yoriwake.change.accountedFor` | plugin → agent | `true` when every changed path was accounted for, so an empty change set means "nothing changed" |
 | `ABSENCE_PROVABLE_PROPERTY` | `yoriwake.change.absenceProvable` | plugin → agent | Changed classes whose absence from the map proves them untested |

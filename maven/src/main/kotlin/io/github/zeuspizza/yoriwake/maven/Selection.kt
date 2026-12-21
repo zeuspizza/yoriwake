@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.maven
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.select.DependsOn
 import io.github.zeuspizza.yoriwake.agent.select.Strictness
 import io.github.zeuspizza.yoriwake.gradle.RunPlan
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
@@ -307,6 +308,10 @@ internal class Selection(
         host.property(AgentContract.SELECT_PROPERTY, "true")
         // A test's declared-dependency tag is relative to its module; the agent resolves it against this.
         host.property(AgentContract.PROJECT_DIR_PROPERTY, projectDir)
+        // An entry scoped to tests selects them in the test JVM; only a plain one runs the execution in full.
+        dependsOn.filter { it.tests != null }.takeIf { it.isNotEmpty() }?.let { scoped ->
+            host.property(AgentContract.DEPENDS_ON_TESTS_PROPERTY, scoped.joinToString(",") { DependsOn.Declared.encode(it.resolved, it.tests!!) })
+        }
         // As on Gradle, the environment is compared before the change set is looked at.
         if (environment == null && !explaining) {
             host.refuse(RefusalKind.ENVIRONMENT_UNRECORDED, "the test JVM's environment could not be read")
@@ -326,7 +331,7 @@ internal class Selection(
             SelectingStep.Inputs(
                 mapDir, root, paths, widened.ref, widened.origin, sourceDirs(), view,
                 notReadByTests = ignore.notReadByTests, ignore = declaration(ignore, listOfNotNull(widened.ref, selected.stamp), paths),
-                declared = dependsOn.map { it.resolved to it.glob }, observing = observing, text = text,
+                declared = dependsOn.filter { it.tests == null }.map { it.resolved to it.glob }, observing = observing, text = text,
                 dependencies = dependencies,
                 narrowLineOnlyChanges = narrowLineOnlyChanges, stamp = selected.stamp, moved = selected.moved,
                 editedTestClassStrict = module[SettingsCatalog.editedTestClassStrict],
