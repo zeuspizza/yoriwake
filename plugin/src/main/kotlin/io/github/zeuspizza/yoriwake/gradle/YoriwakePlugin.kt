@@ -619,6 +619,14 @@ public abstract class YoriwakeExtension {
      */
     public abstract val loadedClassesStrict: org.gradle.api.provider.Property<Boolean>
 
+    /**
+     * Stops honouring the build's `normalization { runtimeClasspath { ... } }` when judging a change:
+     * `normalizationStrict = true`, or `-Pyoriwake.normalizationStrict` for one invocation. A classpath
+     * file or jar manifest attribute the normalization ignores then counts as a change, for a test
+     * that reads and asserts on it; [stampedFiles] still leaves out what it lists. Off by default.
+     */
+    public abstract val normalizationStrict: org.gradle.api.provider.Property<Boolean>
+
     init {
         @Suppress("LeakingThis")
         enabled.convention(true)
@@ -637,5 +645,7 @@ public abstract class YoriwakeExtension {
         pathIgnoreNodeStrict.convention(false)
         @Suppress("LeakingThis")
         loadedClassesStrict.convention(false)
+        @Suppress("LeakingThis")
+        normalizationStrict.convention(false)
     }
 }

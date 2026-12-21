@@ -385,5 +385,23 @@ class DoctorGapsTest {
             io.github.zeuspizza.yoriwake.gradle.tasks.outsideProcessTasks(test),
         )
     }
+
+    @Test
+    fun `a build whose runtime classpath normalization ignores a file is offered normalizationStrict`() {
+        val token = SettingsCatalog.normalizationStrict.closes!!.token
+        val declared = facts(emptyList()).copy(hostEvidence = mapOf(token to listOf("the build's runtime classpath normalization ignores build.properties")))
+        val offered = closes(declared).single()
+        assertEquals("yoriwake { normalizationStrict = true }", offered.line)
+        assertTrue("build.properties" in offered.details.joinToString(), offered.details.toString())
+        assertTrue(closes(declared.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.normalizationStrict.name to true)))).isEmpty())
+
+        val project = org.gradle.testfixtures.ProjectBuilder.builder().withProjectDir(File(root, "n")).build()
+        assertEquals(emptyList(), io.github.zeuspizza.yoriwake.gradle.tasks.normalizationIgnores(project))
+        project.normalization.runtimeClasspath { it.ignore("build.properties") }
+        assertEquals(
+            listOf("the build's runtime classpath normalization ignores build.properties"),
+            io.github.zeuspizza.yoriwake.gradle.tasks.normalizationIgnores(project),
+        )
+    }
 }
 

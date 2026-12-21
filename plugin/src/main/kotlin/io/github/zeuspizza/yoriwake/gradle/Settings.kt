@@ -87,6 +87,8 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
         lookup(NARROW_LINE_ONLY_CHANGES)?.let { parseFlag(NARROW_LINE_ONLY_CHANGES, it) }
     /** Null when not passed, so the build's `loadedClassesStrict` answers. */
     val loadedClassesStrict: Boolean? = lookup(LOADED_CLASSES_STRICT)?.let { parseFlag(LOADED_CLASSES_STRICT, it) }
+    /** Null when not passed, so the build's `normalizationStrict` answers. */
+    val normalizationStrict: Boolean? = lookup(NORMALIZATION_STRICT)?.let { parseFlag(NORMALIZATION_STRICT, it) }
     val counters: String? = lookup(COUNTERS)
     /** Raw, because "present but unparseable" and "never supplied" get different answers. */
     val forcedShare: String? = lookup(FORCED_SHARE)
@@ -114,6 +116,7 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
         const val UNINSTRUMENTED_SECONDS = SettingNames.UNINSTRUMENTED_SECONDS
         const val REPLAY = SettingNames.REPLAY
         const val LOADED_CLASSES_STRICT = SettingNames.LOADED_CLASSES_STRICT
+        const val NORMALIZATION_STRICT = SettingNames.NORMALIZATION_STRICT
 
         const val LOADED = "yoriwake.internal.loaded"
         const val JACOCO_DEFAULT = "yoriwake.internal.jacocoDefault"

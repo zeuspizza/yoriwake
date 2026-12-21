@@ -928,7 +928,8 @@ internal abstract class ExplainTask : DefaultTask() {
                 task.keepsParallelism.set(project.provider {
                     recordSequentially && test.options is org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions
                 })
-                (RuntimeNormalization.read(project) as? RuntimeNormalization.Read.Declared)?.normalization?.let {
+                (RuntimeNormalization.read(project) as? RuntimeNormalization.Read.Declared)?.normalization
+                    ?.takeUnless { values[SettingsCatalog.normalizationStrict] }?.let {
                     task.normalizedResources.set(it.resources)
                     task.normalizedAttributes.set(it.attributes)
                 }

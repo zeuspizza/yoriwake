@@ -109,6 +109,10 @@ internal abstract class DoctorTask : DefaultTask() {
     @get:Internal
     abstract val outsideProcesses: ListProperty<String>
 
+    /** What the build's runtime classpath normalization ignores, one line each. */
+    @get:Internal
+    var normalizationIgnores: List<String> = emptyList()
+
     @get:Internal
     abstract val service: Property<DoctorBuildService>
 
@@ -158,6 +162,7 @@ internal abstract class DoctorTask : DefaultTask() {
                 trackedDirs = if (declined) null else service.trackedDirs,
                 hostEvidence = mapOf(
                     SettingsCatalog.loadedClassesStrict.closes!!.token to outsideProcesses.getOrElse(emptyList()),
+                    SettingsCatalog.normalizationStrict.closes!!.token to normalizationIgnores,
                 ).filterValues { it.isNotEmpty() },
             ),
             mapDir,
@@ -238,6 +243,7 @@ internal abstract class DoctorTask : DefaultTask() {
                     })
                     task.testClassesDirs.from(test.testClassesDirs)
                     task.outsideProcesses.set(project.provider { runCatching { outsideProcessTasks(test) }.getOrNull() })
+                    task.normalizationIgnores = normalizationIgnores(project)
                     task.buildDirs = projectFacts.buildDirs.values.toList()
                 }
             }
@@ -299,3 +305,11 @@ internal fun outsideProcessTasks(test: Test): List<String> =
             task.name == "bootRun" || task.name.startsWith("jib") ||
             generateSequence<Class<*>>(task.javaClass) { it.superclass }.any { "Docker" in it.simpleName }
     }.map { "${test.path} depends on ${it.path}, which starts a process of its own" }.sorted()
+
+/** What [project]'s runtime classpath normalization ignores, as far as it is declared by now, one line each. */
+internal fun normalizationIgnores(project: Project): List<String> =
+    (io.github.zeuspizza.yoriwake.gradle.wiring.RuntimeNormalization.read(project)
+        as? io.github.zeuspizza.yoriwake.gradle.wiring.RuntimeNormalization.Read.Declared)?.normalization?.let { declared ->
+        declared.resources.map { "the build's runtime classpath normalization ignores $it" } +
+            declared.attributes.map { "the build's runtime classpath normalization ignores the manifest attribute $it" }
+    }.orEmpty()

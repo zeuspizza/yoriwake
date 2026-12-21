@@ -102,6 +102,7 @@ doctor-finding	tracked-edits
 doctor-finding	widening
 doctor-gap	nested-build-run
 doctor-gap	node-script-reads
+doctor-gap	normalization-ignored
 doctor-gap	outside-process-loads
 doctor-gap	restored-map-unvetted
 doctor-replay-state	cannot-tell

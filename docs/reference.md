@@ -460,7 +460,9 @@ attributes, less those `metaInf { ignoreAttribute(...) }` names, are what they w
 map captured before 0.7.0 records no attributes, so such a manifest still counts until the next
 capture). `properties { ignoreProperty(...) }` is not honoured: declare such a file in
 `stampedFiles`. Gradle does not publish its normalization; yoriwake reads Gradle's internal state,
-and where a Gradle version keeps it elsewhere the run says so and the change counts.
+and where a Gradle version keeps it elsewhere the run says so and the change counts. A test that
+reads such a file and asserts on it is skipped when only it changed; `normalizationStrict`
+([Closing the known gaps](#closing-the-known-gaps)) makes the change count.
 
 ### Constants stamped on every build
 
@@ -2127,7 +2129,8 @@ The settings it suggests come in three blocks, never mixed:
   `pathIgnoreNodeStrict` for a [Node project the defaults leave out](#the-defaults) where a compiled
   class names `node` and none names another Node tool; `pathIgnoreDefaults = false` for a build
   kept beside this one that the defaults leave out, which no class names and the test task is not
-  handed; `loadedClassesStrict` for a process outside the test JVMs the tests may call; and, for
+  handed; `loadedClassesStrict` for a process outside the test JVMs the tests may call;
+  `normalizationStrict` for a runtime classpath normalization; and, for
   the build, `trustedMaps` for a CI file that restores the map on pull requests
   without the action and without a trusted list ([how to write one](#who-can-write-the-map-you-restore)).
 - **Opt-ins that run fewer tests** are the settings that can skip a test the safe rule would run
@@ -2228,6 +2231,12 @@ element.
   test task depends on a task that starts a process (`Exec`, `JavaExec`, `bootRun`, Jib, Docker),
   when an execution of the module is bound to `pre-integration-test` on Maven, or when
   Testcontainers is on the test runtime classpath.
+- `normalizationStrict` (Gradle only: Maven has no such normalization): a classpath file or jar
+  manifest attribute the build's `normalization { runtimeClasspath { ... } }` ignores is no change,
+  so a test that reads and asserts on it is skipped when only it changed ([Generated files on the
+  test classpath](#generated-files-on-the-test-classpath)). Set, the normalization is not honoured
+  and such a change counts; `stampedFiles` still leaves out what it lists. The doctor offers it
+  when the build declares a normalization it would honour.
 
 ## Observing before you select
 

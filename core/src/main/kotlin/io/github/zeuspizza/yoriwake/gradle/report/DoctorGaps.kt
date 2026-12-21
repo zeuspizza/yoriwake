@@ -45,6 +45,7 @@ internal object DoctorGaps {
         SettingsCatalog.pathIgnoreDefaults to Detector.Task(::nestedBuilds),
         SettingsCatalog.trustedMaps to Detector.Build(::unvettedMaps),
         SettingsCatalog.loadedClassesStrict to Detector.Task(::outsideProcesses),
+        SettingsCatalog.normalizationStrict to Detector.Task(::normalized),
     )
 
     /** A level's closes and the facts its detectors could not read, as `not-checked` findings. */
@@ -197,6 +198,15 @@ internal object DoctorGaps {
         return if (found.isEmpty()) null else Evidence(
             "the tests may call a process outside the test JVMs, which can load a class of the build no test JVM loads",
             found,
+        )
+    }
+
+    /** A runtime classpath normalization the build declares, whose ignores a selecting run honours. */
+    private fun normalized(facts: Doctor.TaskFacts): Outcome? {
+        val ignores = facts.hostEvidence[SettingsCatalog.normalizationStrict.closes!!.token].orEmpty()
+        return if (ignores.isEmpty()) null else Evidence(
+            "a change to only what the build's runtime classpath normalization ignores runs no test, even one that reads it",
+            ignores,
         )
     }
 }

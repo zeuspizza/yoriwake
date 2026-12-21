@@ -219,7 +219,7 @@ internal fun TestTaskWiring.configureSelection(
     val jacoco = test.extensions.findByName("jacoco") as? JacocoTaskExtension
     val stampedConstants = values[SettingsCatalog.stampedConstants]
     // As far as it is declared by now: a later declaration is missed, which leaves its change moving.
-    val normalization = when (val read = RuntimeNormalization.read(project)) {
+    val normalization = if (values[SettingsCatalog.normalizationStrict]) null else when (val read = RuntimeNormalization.read(project)) {
         is RuntimeNormalization.Read.Declared -> read.normalization
         RuntimeNormalization.Read.None -> null
         is RuntimeNormalization.Read.Unreadable -> {

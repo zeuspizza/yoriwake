@@ -72,6 +72,7 @@ internal object SettingsCatalog {
      * wherever it is offered. [bypass] marks a mode that drops the safe rule itself, which is never
      * offered. [mavenReplayNote] is why the replay on Maven lists a setting it judges on Gradle.
      * [closes] is the gap the setting closes, which the doctor offers it for where the build shows it.
+     * [notOnMaven] is why the Maven plugin has no form of a setting that closes a gap.
      */
     data class Entry<T>(
         val name: String,
@@ -94,6 +95,7 @@ internal object SettingsCatalog {
         val replayNote: String? = null,
         val mavenReplayNote: String? = null,
         val closes: Gap<T>? = null,
+        val notOnMaven: String? = null,
     ) {
         /** The setting's name in the replay's table: [name], or [OPTIMISTIC] for the mode. */
         val replayName: String
@@ -316,6 +318,20 @@ internal object SettingsCatalog {
         ),
     )
 
+    val normalizationStrict = Entry(
+        "normalizationStrict", Type.Flag, false, SettingNames.NORMALIZATION_STRICT, narrowing = false, Read.SELECTING,
+        extension = "normalizationStrict",
+        closes = Gap(
+            "normalization-ignored",
+            "a classpath file or jar manifest attribute the build's runtime classpath normalization ignores is no " +
+                "change, so a test that reads and asserts on it is skipped when only it changed",
+            true, "true",
+            "a change to a file or attribute the normalization ignores runs the tests that read it, or every test " +
+                "when the map cannot say which; `stampedFiles` still leaves out what it lists",
+            Level.TASK,
+        ),
+        notOnMaven = "Maven has no runtime classpath normalization to honour",
+    )
 
     /**
      * Every entry. The order up to [replay] is the replay table's and the doctor's: a reorder
@@ -327,7 +343,7 @@ internal object SettingsCatalog {
         narrowDependencies, narrowLineOnlyChanges, measureToll, instrumentedSeconds, uninstrumentedSeconds, replay,
         fullRunBranches, fullRunEveryBuilds, fullRunEveryDays, largeChangeThreshold, pathIgnore, pathIgnoreDefaults,
         pathIgnoreNodeStrict, stampedFiles, stampedConstants, notReadByTests, dependsOn, environmentInclude,
-        systemPropertyIgnore, loadedClassesStrict,
+        systemPropertyIgnore, loadedClassesStrict, normalizationStrict,
     )
 
     /** The entry whose `-P` key is [property]. */
