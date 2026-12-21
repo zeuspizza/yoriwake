@@ -1,0 +1,16 @@
+# WHY THIS ONE: a second Spring Boot application with slice tests beside spring-petclinic, in
+# another domain (the RealWorld blogging API): `@WebMvcTest` and `@DataJpaTest` slices over Spring
+# Data JPA, a `@JsonTest`, Mockito unit tests and one full-context test side by side, on an
+# in-memory H2 database. Boot 4 on Java 25, where petclinic is Boot on Java 17. Qualify before
+# sweeping: bench/README.md, "Adding a project".
+name = "realworld-springboot-java"
+url = "https://github.com/raeperd/realworld-springboot-java.git"
+commit = "c3db51391d5365ad2795dff4a38f9ab3da1775df"
+module = ""
+# Its `test` is finalized by JaCoCo's report and a coverage verification that demands 100% of
+# every method: a narrowed run, which runs some of the tests by design, would fail the build on
+# coverage alone. Neither task is part of what is measured.
+flags = ["-x", "jacocoTestReport", "-x", "jacocoTestCoverageVerification"]
+sources = ["src/main/java"]
+# It compiles for Java 25 with no toolchain, so the daemon itself runs on 25.
+daemon_java_version = 25

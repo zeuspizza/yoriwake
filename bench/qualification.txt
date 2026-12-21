@@ -8,12 +8,14 @@
 # runs at dbfc0cc5.
 # camel and jsoup (a Develocity and a Failsafe build) and the blocked checkstyle and
 # spring-data-commons added by hand from their own qualify.py --json runs at 3c676a22.
+# realworld-springboot-java and spring-petclinic-maven added by hand from their own
+# qualify.py --json runs at c92a1646.
 #
 # QUALIFIED means only: it builds, its tests run hermetically on this machine, and the
 # plugin attached. That is the floor, not a recommendation, and it is never a savings
 # number. See bench/qualify.py's module docstring.
 
-46 of 53 qualified, 7 blocked, 0 unresolved (the attempt died; not a verdict)
+48 of 55 qualified, 7 blocked, 0 unresolved (the attempt died; not a verdict)
 
 QUALIFIED  anki-android             module=AnkiDroid                    already_failing=2 blockers=in-jvm-parallelism,classpath-unresolved-here captured_a_map=False log=bench/logs/anki-android/qualify.log modules=13 named_a_map=True narrowing=no-conclusion parallel_suite=True platform_discovered=None plugin_attached=True recorded_seconds=unknown recorded_workers=unknown seconds=268.3 test_seconds=1872.7 tests=2186
 QUALIFIED  apache-groovy            module=groovy-json                  already_failing=0 blockers=none captured_a_map=True log=bench/logs/apache-groovy/qualify.log modules=62 named_a_map=True narrowing=narrowing-only parallel_suite=True platform_discovered=None plugin_attached=True recorded_duplicated_ids=0 recorded_is_suite_duration=False recorded_seconds=37.077 recorded_without_duration=0 recorded_workers=15 seconds=40.6 test_seconds=45.0 tests=1102
@@ -61,6 +63,8 @@ QUALIFIED  spring-test              module=spring-test                  already_
 QUALIFIED  conductor                module=conductor-core               already_failing=0 blockers=none captured_a_map=True log=bench/logs/conductor/qualify.log modules=59 named_a_map=True narrowing=narrowing-only parallel_suite=False platform_discovered=None plugin_attached=True recorded_duplicated_ids=0 recorded_is_suite_duration=False recorded_seconds=18.69 recorded_without_duration=0 recorded_workers=1 seconds=97.2 test_seconds=19.0 tests=979
 QUALIFIED  fineract                 module=fineract-provider            already_failing=16 blockers=classes-absent-from-map captured_a_map=True log=bench/logs/fineract/qualify.log modules=46 named_a_map=True narrowing=narrowing-only parallel_suite=False platform_discovered=None plugin_attached=True recorded_duplicated_ids=0 recorded_is_suite_duration=False recorded_seconds=243.107 recorded_without_duration=3 recorded_workers=1 seconds=503.7 test_seconds=294.0 tests=1766
 QUALIFIED  spring-petclinic         module=-                            already_failing=0 blockers=none captured_a_map=True log=bench/logs/spring-petclinic/qualify.log modules=None named_a_map=True narrowing=narrowing-only parallel_suite=False platform_discovered=None plugin_attached=True recorded_duplicated_ids=0 recorded_is_suite_duration=False recorded_seconds=1.93 recorded_without_duration=0 recorded_workers=1 seconds=218.0 test_seconds=103.2 tests=81
+QUALIFIED  realworld-springboot-java module=-                            already_failing=0 blockers=none captured_a_map=True log=bench/logs/realworld-springboot-java/qualify.log modules=None named_a_map=True narrowing=narrowing-only parallel_suite=False platform_discovered=None plugin_attached=True recorded_duplicated_ids=0 recorded_is_suite_duration=False recorded_seconds=2.348 recorded_without_duration=0 recorded_workers=1 seconds=47.1 test_seconds=6.8 tests=150
+QUALIFIED  spring-petclinic-maven   module=-                            already_failing=0 blockers=none captured_a_map=True declined=None execution=spring-petclinic surefire:test (default-test) log=bench/logs/spring-petclinic-maven/qualify.log narrowing=narrowing-only plugin_attached=True recorded_duplicated_ids=0 recorded_is_suite_duration=False recorded_seconds=1.689 recorded_without_duration=0 recorded_workers=1 seconds=101.3 test_seconds=29.6 tests=81
 
 BLOCKED    caffeine                 the run produced no test results (exit 1); see bench/logs/caffeine/qualify.log
 BLOCKED    checkstyle               a Failsafe arm builds to verify, where this build's exec:exec (run-checkstyle-files-generator) rewrites 525 tracked files in place, so every selecting run ran everything (unmappable-paths); with -Dexec.skip=true the tests ran and a map was captured, and the build then failed at json-schema-validator:validate; no project file
