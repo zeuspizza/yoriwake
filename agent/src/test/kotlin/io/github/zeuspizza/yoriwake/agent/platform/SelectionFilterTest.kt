@@ -386,7 +386,7 @@ class SelectionFilterTest {
 
     @Test
     fun `an annotation on a class pins the nested tests it inherits`(@TempDir dir: File) {
-        val test = inheritedNested("annotated.Fixtures\$Direct", "annotated.Fixtures\$Contract")
+        val test = inheritedNested("annotated.Fixtures\$Direct", "annotated.Fixtures\$Inheritable")
         assertTrue(pins(dir, "@annotated.Fixtures\$Container", test))
     }
 

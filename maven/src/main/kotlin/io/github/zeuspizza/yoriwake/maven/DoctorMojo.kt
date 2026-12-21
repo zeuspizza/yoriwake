@@ -144,8 +144,7 @@ class DoctorMojo : AbstractMojo() {
                     captureTask = "mvn verify",
                     scopeRefusal = declined,
                     testJava = testJava(configuration),
-                    // As the run captures it: Surefire can run plain JUnit 4 on the Platform.
-                    framework = facts?.let { if (it.onPlatform) Audit.TaskFacts.PLATFORM else it.framework },
+                    framework = facts?.framework,
                     judgesPlainRunners = facts?.judgesPlainRunners == true,
                     parallelism = facts?.parallelism,
                     settings = SettingSnapshot.of(module, Doctor.SETTINGS),

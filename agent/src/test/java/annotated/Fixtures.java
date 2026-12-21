@@ -47,7 +47,7 @@ public final class Fixtures {
     public static class Direct {}
 
     /** Declares a nested test class its subclasses inherit; neither is annotated. */
-    public abstract static class Contract {
+    public abstract static class Inheritable {
         public class Save {}
     }
 
