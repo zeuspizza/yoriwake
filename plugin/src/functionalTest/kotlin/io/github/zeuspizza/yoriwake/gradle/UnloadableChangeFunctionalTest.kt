@@ -109,7 +109,8 @@ class UnloadableChangeFunctionalTest : FunctionalTestSupport() {
     fun `under otherModulesStrict another module's changed test class counts for a task that cannot load it`(@TempDir dir: File) {
         twoModules(dir)
         write(dir, "a/src/test/java/dev/a/ThingTest.java", test("dev.a", "ThingTest", "assertEquals(2, new Thing().n() + 1);"))
-        assertEquals(emptySet(), ranInB(dir), selectB(dir))
+        val narrowed = selectB(dir)
+        assertEquals(emptySet(), ranInB(dir), narrowed)
 
         // The same change set again, with the setting on: the default's result must not be reused.
         val output = runner(dir, ":b:test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-Pyoriwake.otherModulesStrict").build().output
