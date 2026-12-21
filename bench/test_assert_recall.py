@@ -681,6 +681,16 @@ class ForcingRows(unittest.TestCase):
         self.assertEqual(1, code, out)
         self.assertIn("NARROWED with the narrowing flags off", out)
 
+    def test_a_dependency_revert_that_narrowed_with_the_flags_off_passes_and_is_counted(self):
+        narrowed = mutation(target="a::dependency-revert::a", kind="dependency-revert",
+                            decision_outcome="narrowed")
+        code, out = run_gate(self.file([self.forced("services"), narrowed]))
+        self.assertEqual(0, code, out)
+        self.assertIn("1 dependency-revert row(s) narrowed, judged by their effect", out)
+        code, out = run_gate(self.file([{**narrowed, "missed": ["k.ATest::a"], "full_failures": 1}]))
+        self.assertEqual(1, code, out)
+        self.assertIn("MISSED", out)
+
     def test_with_a_narrowing_flag_on_a_narrowed_row_passes_and_the_file_is_flag_on(self):
         narrowed = mutation(target="src/main/resources/a.properties::resource-value::greeting",
                             kind="resource-value", decision_outcome="narrowed")
