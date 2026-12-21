@@ -463,6 +463,11 @@ def republish_tasks(projects):
         [os.path.join(HERE, "projects", f"{name}.toml") for name in projects]))
 
 
+def republish_command(real, projects):
+    """The build that puts the real checkout's plugins back after a planted leg."""
+    return [os.path.join(real, "gradlew"), run.NO_WATCH_FS, "--quiet", *republish_tasks(projects)]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -521,8 +526,7 @@ def main(argv=None):
         # The planted jar is in mavenLocal now; put the real checkout's back, so nothing that
         # resolves the snapshot from there picks up a plugin with a defect planted in it.
         if clone != real:
-            subprocess.run([os.path.join(real, "gradlew"), "--quiet",
-                            *republish_tasks(projects)], cwd=real, check=False)
+            subprocess.run(republish_command(real, projects), cwd=real, check=False)
     return report(args, results)
 
 

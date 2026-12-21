@@ -488,8 +488,17 @@ def case_a_maven_control_publishes_and_puts_back_the_maven_plugin():
     return failures
 
 
+def case_the_republish_turns_file_system_watching_off():
+    """Every Gradle build the benchmark starts passes --no-watch-fs; see `run.NO_WATCH_FS`."""
+    command = controls.republish_command("/real", ["demo"])
+    if "--no-watch-fs" not in command or command[0] != os.path.join("/real", "gradlew"):
+        return fail(f"the republish does not pass --no-watch-fs: {command}")
+    return 0
+
+
 CASES = (case_every_control_project_must_report_a_miss,
          case_a_maven_control_publishes_and_puts_back_the_maven_plugin,
+         case_the_republish_turns_file_system_watching_off,
          case_in_complement_mode_the_shared_jvm_miss_needs_its_rule,
          case_planting_writes_only_the_clone,
          case_the_planted_miss_matches_exactly_once,

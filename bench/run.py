@@ -51,6 +51,10 @@ GUEST_SELECTION_OFF = os.path.join(HERE, "guest-selection-off.init.gradle")
 FULL_RECOMPILE_INIT = os.path.join(HERE, "full-recompile.init.gradle")
 FULL_RECOMPILE_FLAGS = ["-I", FULL_RECOMPILE_INIT, "-Pkotlin.incremental=false",
                         "-Pkapt.incremental.apt=false", "-Pksp.incremental=false"]
+# Every build the harness starts carries this: the daemon rescans the sources instead of trusting
+# its file-system watcher, which on macOS missed the harness's edits and left a compile task
+# UP-TO-DATE after a mutation, so the row ran unmutated code.
+NO_WATCH_FS = "--no-watch-fs"
 # Every build of a project with `max_parallel_forks`, whichever arm; see `fork_cap_flags`.
 FORK_CAP_INIT = os.path.join(HERE, "fork-cap.init.gradle")
 # The public flag the isolated arm records with; Settings.ISOLATED_CAPTURE, pinned by
@@ -1338,7 +1342,8 @@ def _build_once(checkout, project, task_args, log_path, timeout=None):
         instruments.append(f"-Pyoriwake.internal.counters={counters}")
     launched = time.time()
     with sweep_data.TestJvmSampler() as sampler:
-        result = run([wrapper(checkout), "-I", GUEST_SELECTION_OFF] + FULL_RECOMPILE_FLAGS +
+        result = run([wrapper(checkout), NO_WATCH_FS, "-I", GUEST_SELECTION_OFF] +
+                     FULL_RECOMPILE_FLAGS +
                      daemon_jvm_flags(project) +
                      fork_cap_flags(project) + REPOSITORY_RETRY_FLAGS + guest_flags(project) + task_args + instruments +
                      ["--no-build-cache", "--console=plain"],
@@ -4680,7 +4685,8 @@ def publish_plugin_under_test(maven=False):
     maven_before = maven_build.digest(SOURCE) if maven else None
     tasks = publish_tasks(maven)
     # A control's planted defect may leave the compiler something to warn about.
-    argv = [wrapper(SOURCE), "--quiet", *tasks, "-Pyoriwake.kotlinWarningsAsErrors=false"]
+    argv = [wrapper(SOURCE), NO_WATCH_FS, "--quiet", *tasks,
+            "-Pyoriwake.kotlinWarningsAsErrors=false"]
     log = os.path.join(HERE, "logs", "publish.log")
     code, seconds = run(argv, SOURCE, log)
     why = download_failure(log) if code != 0 else None
