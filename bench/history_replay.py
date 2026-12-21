@@ -28,6 +28,16 @@ A project file's `history_red` lists real commits known to fail a test they left
 with why. Every run walks each of them as a window of one commit, beside the project's window, and
 the page shows them apart: they are chosen because they fail, so they never join the sums.
 
+`--carry-map` walks as a CI restoring a cached map does instead: the map recorded at the window's
+first parent is carried through the shard, each selecting run against it as the previous selecting
+run left it (a narrowed run leaves it as it was, one that runs in full refreshes it), its base the
+map's capture commit, which is where the plugin widens a parent base to on a CI; passing it keeps a
+Maven staging commit's edits out of the change set. Each commit's full run is the
+same recording, its truth unchanged, run with the carried map set aside and put back after; a commit
+without truth at its parent still runs its selecting run, so the map evolves as on CI. Each row
+says how old its map was, the files say `map_mode`, and the page adds a table by map age. The age
+starts again at each shard; `--isolated` is refused beside it.
+
 Optimistic mode is a decision, not a run: before each selecting run, the explain task is asked with
 `yoriwake.mode=optimistic`, and the tests it loosens are taken out of the safe selecting run's
 executions. With `--isolated`, a second map recorded with a fresh test JVM per class
@@ -53,6 +63,7 @@ at the next one, so every measured pair is one commit's change.
 
     python3 bench/history_replay.py bench/projects/jsoup-history.toml --shard 1/4 --out FILE
     python3 bench/history_replay.py plan --window full --projects jsoup-history moshi
+    python3 bench/history_replay.py plan --window latest --projects moshi --carry-map
     python3 bench/history_replay.py plan --window set --projects jsoup-history moshi
     python3 bench/history_replay.py preflight --plan PLAN.json --logs DIR --out preflight.json \
         --shards shards.json
@@ -93,6 +104,8 @@ OK, BUILD_FAILED, TIMED_OUT = "ok", "build-failed", "timed-out"
 # what.
 INVALID = "invalid"
 RERUNS = 3
+PER_PARENT, CARRIED = "per-parent", "carried"
+AGE_BUCKETS = (("1", 1, 1), ("2-5", 2, 5), ("6-10", 6, 10), ("11+", 11, math.inf))
 DEFAULT_BUDGET_MINUTES = 300
 # How many failing tests a row names; the counts are always whole.
 NAMED = 50
@@ -272,7 +285,8 @@ def measure(selected, full, parent, rerun_alone, explanations=None, unanswered=N
 
 
 def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain=None,
-         query=None, isolated=None, clock=time.monotonic, progress=None, changed=None):
+         query=None, isolated=None, clock=time.monotonic, progress=None, changed=None,
+         keep=None, captures=None):
     """`(initial, rows)`: the recording at the window's first parent and one row per pair, in
     order.
 
@@ -293,10 +307,23 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
     `progress(initial, rows)`, when given, is called after the initial recording and each row.
     `changed(pair)`, when given, returns the paths the commit changed (None: unknown), read before
     the commit is staged.
+    `keep(action)`, when given, carries the map: once a recording succeeded, every later full run
+    is `keep(record)`, which runs it with the map set aside and restores it after, so the map
+    changes only where a selecting run changes it, as on a CI restoring a cached map. Each
+    selecting run also runs where the parent has no truth, its row excluded as today.
+    `captures()`, required with `keep`, returns `{map directory name: capture commit or None}`,
+    read after each recording that becomes the map and each selecting run, for the row's `map`,
+    `age` and base (`_carried_base`).
     """
+    carried = keep is not None
+    if carried and captures is None:
+        raise ValueError("a carried walk reads its map's captures")
     started = clock()
     rows = []
-    base, truth, reason = None, None, None
+    # `parent`: the commit last staged; `mapped`: a map to select against exists; `truth`: the
+    # parent's full run, None with `reason` when it has none.
+    parent, mapped, truth, reason = None, False, None, None
+    index, read = {}, {}
     iso_ready = False
     staged = prepare(pairs[0]["parent"]) if pairs else None
     initial = {"sha": pairs[0]["parent"] if pairs else None}
@@ -307,13 +334,16 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
         full = record()
         initial.update(status=full.status, executions=full.report.executions,
                        seconds=full.seconds)
-        base, truth, reason = _after(full, staged)
-        if isolated is not None and base is not None:
+        _, truth, reason = _after(full, staged)
+        parent, mapped, index[staged] = staged, full.status == OK, 0
+        if mapped and carried:
+            read = captures()
+        if isolated is not None and mapped:
             iso_ready = isolated["record"]().status == OK
     if progress is not None:
         progress(initial, rows)
     longest = initial.get("seconds") or 0
-    for pair in pairs:
+    for step, pair in enumerate(pairs, 1):
         row = {"sha": pair["sha"], "parent": pair["parent"]}
         if clock() - started + longest >= budget_seconds:
             rows.append({**row, "outcome": EXCLUDED, "reason": "budget"})
@@ -323,14 +353,30 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
         staged = prepare(pair["sha"])
         if staged is None:
             row.update(outcome=EXCLUDED, reason="not-staged")
-            base, truth, reason, iso_ready = None, None, "parent-not-staged", False
-        elif base is None:
+            truth, reason, iso_ready = None, "parent-not-staged", False
+            # A carried map stays as it was; a per-parent walk records again at the next commit.
+            mapped = mapped and carried
+        elif not mapped:
             full = record()
             row.update(outcome=EXCLUDED, reason=reason, full_status=full.status)
-            base, truth, reason = _after(full, staged)
-            iso_ready = isolated is not None and base is not None \
-                and isolated["record"]().status == OK
+            _, truth, reason = _after(full, staged)
+            parent, mapped, index[staged] = staged, full.status == OK, step
+            if mapped and carried:
+                read = captures()
+            iso_ready = isolated is not None and mapped and isolated["record"]().status == OK
+        elif truth is None:
+            # Carried only: the map evolves as on CI, but the pair has no truth at its parent.
+            index[staged] = step
+            selected = select(_carried_base(row, read, parent))
+            read = _map_fields(row, captures(), read, index, step)
+            full = keep(record)
+            row.update(outcome=EXCLUDED, reason=reason, full_status=full.status)
+            row["seconds_by_run"] = {"select": selected.seconds, "full": full.seconds}
+            _, truth, reason = _after(full, staged)
+            parent = staged
         else:
+            base = _carried_base(row, read, parent) if carried else parent
+            index[staged] = step
             # Asked before the selecting run, on the map that run reads; [] when none answered.
             asked = explain(base) if explain is not None else None
             unanswered = asked if isinstance(asked, dict) else None
@@ -338,7 +384,9 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
             # Default mode, on the same map and base: what the selecting run is about to do.
             answered = query(base) if query is not None else None
             selected = select(base)
-            full = record()
+            if carried:
+                read = _map_fields(row, captures(), read, index, step)
+            full = keep(record) if carried else record()
             row["seconds_by_run"] = {"select": selected.seconds, "full": full.seconds}
             if full.status == TIMED_OUT:
                 row.update(outcome=EXCLUDED, reason="timed-out")
@@ -367,7 +415,9 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
                 row["isolated"] = _isolated(isolated, base, iso_ready, row, full, truth,
                                             rerun_alone)
                 iso_ready = row["isolated"].get("recorded", False)
-            base, truth, reason = _after(full, staged)
+            _, truth, reason = _after(full, staged)
+            parent = staged
+            mapped = carried or full.status == OK
         row["seconds"] = round(clock() - began, 1)
         longest = max(longest, row["seconds"])
         rows.append(row)
@@ -534,6 +584,36 @@ def query_task(task_path):
     return commit_replay.plugin_task("yoriwakeQuery", task_path)
 
 
+def _carried_base(row, read, parent):
+    """The base of a carried selecting run: the map's capture commit when every map read names
+    the same one, else the parent as staged. On a CI the capture is an ancestor of the parent, so
+    the plugin widens the parent to it; a Maven staging commit is no ancestor of the next one, so
+    widening would reach the unstaged window commit and put the staging edits in the change set.
+    The row says which (`base`)."""
+    captures = set(read.values())
+    if len(captures) == 1 and None not in captures:
+        row["base"] = "capture"
+        return captures.pop()
+    row["base"] = "parent"
+    return parent
+
+
+def _map_fields(row, now, before, index, step):
+    """Sets the row's `map`, per map directory its `capture` after the selecting run, `age`
+    (window commits since that capture, 0 when the run refreshed it; None when the capture is not
+    a commit of this walk) and `refreshed`; and its `age`, the oldest map the selecting run read,
+    None when any is unknown: selection is only as narrow as that map allows. Returns `now`."""
+    def age(capture):
+        return None if index.get(capture) is None else step - index[capture]
+
+    row["map"] = {name: {"capture": capture, "age": age(capture),
+                         "refreshed": capture != before.get(name)}
+                  for name, capture in sorted(now.items())}
+    ages = [age(capture) for capture in before.values()]
+    row["age"] = max(ages) if ages and None not in ages else None
+    return now
+
+
 def _after(full, staged):
     """The map, truth and next exclusion reason after a recording at `staged`."""
     if full.status == OK:
@@ -623,6 +703,19 @@ def sums(rows):
             "full_executions": sum(r["full_executions"] for r in paired),
             "missed": sum(len(r["isolated"]["missed"]) for r in paired),
             "at_risk": sum(len(r["at_risk"]) for r in paired)}
+    if any("map" in r for r in rows):
+        result["by_age"] = {}
+        for label, low, high in [*AGE_BUCKETS, ("unknown", None, None)]:
+            aged = [r for r in measured if "map" in r and (
+                r.get("age") is None if low is None
+                else r.get("age") is not None and low <= r["age"] <= high)]
+            if aged:
+                result["by_age"][label] = {
+                    "measured": len(aged),
+                    "selected_executions": sum(r["selected_executions"] for r in aged),
+                    "full_executions": sum(r["full_executions"] for r in aged),
+                    "at_risk": sum(len(r["at_risk"]) for r in aged),
+                    "missed": sum(len(r["missed"]) for r in aged)}
     result["sums"] = (result["measured"] + sum(excluded.values()) == result["drawn"]
                       and all(reason in EXCLUDED_REASONS for reason in excluded))
     return result
@@ -896,6 +989,17 @@ class Builds:
                                       self.run.test_task_name(self.project))
         return [directory] if directory else []
 
+    def captures(self):
+        """Per map directory name, the commit its `capture-commit` file names, None when absent."""
+        result = {}
+        for directory in self.map_dirs():
+            try:
+                with open(os.path.join(directory, "capture-commit"), encoding="utf-8") as handle:
+                    result[os.path.basename(directory)] = handle.read().strip() or None
+            except OSError:
+                result[os.path.basename(directory)] = None
+        return result
+
     def records(self, since):
         """Per map directory name, the decision record its selecting run wrote since `since`, or
         None when it wrote none."""
@@ -1041,17 +1145,9 @@ class MapSwap:
         self.builds, self.scratch = builds, scratch
         self.saved = None
 
-    def _dir(self):
-        if self.builds.reactor:
-            # Every execution's map: the reactor's maps are swapped together.
-            root = maven_build.maps_root(self.builds.checkout)
-            return root if os.path.isdir(root) else None
-        found = self.builds.map_dirs()
-        return found[0] if found else None
-
     def around(self, action):
         run = self.builds.run
-        shared = self._dir()
+        shared = _map_root(self.builds)
         if shared is None:
             return Arm(BUILD_FAILED, detail="no shared map to swap out")
         kept = run.backup_map(shared, self.scratch, "map-shared")
@@ -1059,7 +1155,7 @@ class MapSwap:
             run.restore_map(self.saved, shared)
         try:
             result = action()
-            now = self._dir()
+            now = _map_root(self.builds)
             if now is not None:
                 self.saved = run.backup_map(now, self.scratch, "map-isolated")
             return result
@@ -1071,6 +1167,35 @@ class MapSwap:
 
     def select(self, base):
         return self.around(lambda: self.builds.select(base, isolated=True))
+
+
+def _map_root(builds):
+    """The map directory, or for a reactor the root of every execution's map: its maps move
+    together."""
+    if builds.reactor:
+        root = maven_build.maps_root(builds.checkout)
+        return root if os.path.isdir(root) else None
+    found = builds.map_dirs()
+    return found[0] if found else None
+
+
+class MapKeep:
+    """The carried map, set aside around a full run and put back whole after it, so the full
+    run's recording never replaces it."""
+
+    def __init__(self, builds, scratch):
+        self.builds, self.scratch = builds, scratch
+
+    def around(self, action):
+        run = self.builds.run
+        carried = _map_root(self.builds)
+        if carried is None:
+            return action()
+        kept = run.backup_map(carried, self.scratch, "map-carried")
+        try:
+            return action()
+        finally:
+            run.restore_map(kept, carried)
 
 
 def stage_commit(project, checkout, sha):
@@ -1193,7 +1318,7 @@ def commit_lines(name, total, budget_minutes, **bar):
 
 
 def replay_project(project, checkout, pairs, budget_minutes, logs, *, explain=True, query=True,
-                   isolated=False, publish=False, write=None):
+                   isolated=False, carry=False, publish=False, write=None):
     """The shard's file: the initial recording, its rows and their sums. `write(result)`, when
     given, receives it after every row, the pairs not yet walked filed `budget`, so a job stopped
     mid-shard still leaves a file whose sums hold."""
@@ -1207,6 +1332,7 @@ def replay_project(project, checkout, pairs, budget_minutes, logs, *, explain=Tr
         return stage_commit(project, checkout, sha)
 
     swap = MapSwap(builds, os.path.join(logs, "maps")) if isolated else None
+    keep = MapKeep(builds, os.path.join(logs, "maps")) if carry else None
     started = time.monotonic()
 
     def result(initial, rows):
@@ -1215,6 +1341,7 @@ def replay_project(project, checkout, pairs, budget_minutes, logs, *, explain=Tr
                 "first": pairs[0]["sha"] if pairs else None,
                 "last": pairs[-1]["sha"] if pairs else None,
                 "budget_minutes": budget_minutes, "isolated": isolated,
+                "map_mode": CARRIED if carry else PER_PARENT,
                 "seconds": round(time.monotonic() - started, 1), "initial": initial, "rows": rows,
                 "sums": sums(rows)}
 
@@ -1231,7 +1358,9 @@ def replay_project(project, checkout, pairs, budget_minutes, logs, *, explain=Tr
                          query=builds.query if query else None,
                          isolated={"record": swap.record, "select": swap.select} if swap else None,
                          progress=progress,
-                         changed=lambda pair: changed_paths(checkout, pair["parent"], pair["sha"]))
+                         changed=lambda pair: changed_paths(checkout, pair["parent"], pair["sha"]),
+                         keep=keep.around if keep else None,
+                         captures=builds.captures if keep else None)
     return result(initial, rows)
 
 
@@ -1300,12 +1429,18 @@ def set_entries(name, project, isolated, set_path, version):
 
 
 def plan(names, mode, isolated=(), projects_dir=os.path.join(HERE, "projects"), tip=default_tip,
-         set_path=None, version=None):
+         set_path=None, version=None, carry=False):
     """One entry per shard job: the project, its shard, the window's arguments and the budget.
     In `set` mode a project's entries are the list's (`set_entries`) instead of its window. Each
     of the project's `history_red` commits is one more entry in any mode, its window that one
     commit: shard `red-<sha12>`, with `red` and `why`; a Gradle project's also walks the isolated
-    map, whatever `isolated` names, since it costs one pair."""
+    map, whatever `isolated` names, since it costs one pair. With `carry`, each window shard
+    carries its map (`--carry-map`); a red commit or set entry is one commit, the same walk in
+    either mode, and an isolated map does not carry, so `carry` refuses `isolated` and `set`."""
+    if carry and isolated:
+        raise SystemExit("--carry-map does not walk an isolated map: name no --isolated project")
+    if carry and mode == "set":
+        raise SystemExit("--carry-map walks a window: a set entry is one commit, carried or not")
     entries = []
     if mode == "set":
         set_path = set_path or SET_PATH
@@ -1328,6 +1463,8 @@ def plan(names, mode, isolated=(), projects_dir=os.path.join(HERE, "projects"), 
             entry_args = [*args, "--shard", f"{index}/{count}", "--budget-minutes", str(budget)]
             if name in isolated:
                 entry_args.append("--isolated")
+            if carry:
+                entry_args.append("--carry-map")
             entries.append({"project": name, "shard": index, "of": count, "args": entry_args})
         entries += red_entries(name, project, isolated)
     return entries
@@ -1372,6 +1509,8 @@ def merge(directory, planned, preflight=None):
                  else f"declined:{verdict.get('kind')}")
         not_measured.append(_not_measured(name, "shared", cause, verdict.get("detail")))
     red, versions, set_projects = {}, set(), set()
+    # The plan's mode, so a carried run whose every shard failed still says it was carried.
+    modes = {CARRIED} if any("--carry-map" in (e.get("args") or []) for e in planned) else set()
     planned_kinds = Counter(OUTSIDE_DRAW if e.get("outside_draw") else e["kind"]
                             for e in planned if e.get("kind"))
     for entry in without_declined(planned, preflight or []):
@@ -1391,6 +1530,10 @@ def merge(directory, planned, preflight=None):
                 f"shard {entry['shard']} of {entry['of']} left no readable file",
                 f"{entry['shard']}/{entry['of']}"))
             continue
+        modes.add(data.get("map_mode") or PER_PARENT)
+        if len(modes) > 1:
+            raise SystemExit(f"{name}: shards of both map modes ({', '.join(sorted(modes))}); "
+                             "a merge never mixes a carried walk with a per-parent one")
         project = projects.setdefault(entry["project"], {"shards": {}, "plugin_commits": set()})
         if entry.get("kind"):
             versions.add(entry.get("set_version"))
@@ -1434,7 +1577,8 @@ def merge(directory, planned, preflight=None):
         # A project that measured nothing is named, or its row of dashes passes for a result.
         if rows and not result[name]["sums"]["measured"]:
             missing.append(f"{name}: none of its {len(rows)} commits measured")
-    merged = {"schema": SCHEMA, "projects": dict(sorted(result.items())),
+    merged = {"schema": SCHEMA, "map_mode": modes.pop() if modes else PER_PARENT,
+              "projects": dict(sorted(result.items())),
               "red": dict(sorted(red.items())), "missing": missing,
               "not_measured": not_measured, "caveats": list(CAVEATS)}
     if planned_kinds:
@@ -1693,7 +1837,12 @@ def kind_lines(merged):
 def page(merged):
     """The run page: in a set run the table per kind first; one row per project, Blastradius's
     published figures beside its four."""
-    lines = [*kind_lines(merged), "## Tests run and missed over consecutive real commits", "",
+    carried = ([f"Map: carried. Each shard records one map at its first commit's parent and selects "
+                "every later commit against it, as a CI restoring a cached map does; only a "
+                "selecting run that runs in full refreshes it, and its age starts again at each "
+                "shard.", ""] if merged.get("map_mode") == CARRIED else [])
+    lines = [*carried, *kind_lines(merged),
+             "## Tests run and missed over consecutive real commits", "",
              "| Project | Commit range | Commits (excluded, why) | Test executions selected / full "
              "| Skipped | Missed failures (of at risk) | Narrowed pairs: missed (of at risk) "
              "| Unchanged tests at risk (narrowed) |",
@@ -1730,6 +1879,7 @@ def page(merged):
                     lines.append(f"| {name} | {arm} | {count} | "
                                  f"{_share(block[key_selected], block['full_executions'])} | "
                                  f"{block['missed']} of {block['at_risk']} |")
+    lines += age_lines(merged["projects"])
     lines += query_lines(merged["projects"])
     lines += cause_lines(merged["projects"])
     if "not_measured" in merged:
@@ -1741,6 +1891,26 @@ def page(merged):
         lines += ["", f"Counts that do not add up: {', '.join(bad)}."]
     lines += [""] + [f"- {caveat}" for caveat in merged["caveats"]]
     return "\n".join(lines) + "\n"
+
+
+def age_lines(projects):
+    """In a carried walk, per project its measured pairs by the age of the map they selected
+    against."""
+    aged = [(name, p["sums"]["by_age"]) for name, p in projects.items() if p["sums"].get("by_age")]
+    if not aged:
+        return []
+    lines = ["", "### By map age", "",
+             "Commits of the window since the capture of the oldest map a selecting run read.", "",
+             "| Project | Map age | Pairs | Test executions selected / full | Skipped "
+             "| Missed failures (of at risk) |", "|---|---|---|---|---|---|"]
+    for name, buckets in aged:
+        for label, b in buckets.items():
+            skipped = (f"{1 - b['selected_executions'] / b['full_executions']:.1%}"
+                       if b["full_executions"] else "-")
+            lines.append(f"| {name} | {label} | {b['measured']} | "
+                         f"{_share(b['selected_executions'], b['full_executions'])} | {skipped} | "
+                         f"{b['missed']} of {b['at_risk']} |")
+    return lines
 
 
 def _plan_arg(text):
@@ -1765,8 +1935,10 @@ def main(argv=None):
         parser.add_argument("--window", choices=("full", "latest", "set"), default="full")
         parser.add_argument("--projects", nargs="+", required=True)
         parser.add_argument("--isolated", nargs="*", default=[])
+        parser.add_argument("--carry-map", action="store_true",
+                            help="each window shard carries its map through its commits")
         args = parser.parse_args(argv[1:])
-        entries = plan(args.projects, args.window, set(args.isolated))
+        entries = plan(args.projects, args.window, set(args.isolated), carry=args.carry_map)
         if args.window == "set":
             _, listed = history_set.load(SET_PATH)
             left = sorted({e["project"] for e in history_set.active(listed)} - set(args.projects))
@@ -1848,6 +2020,9 @@ def main(argv=None):
     parser.add_argument("--budget-minutes", type=float, default=DEFAULT_BUDGET_MINUTES)
     parser.add_argument("--isolated", action="store_true",
                         help="also walk a map recorded with a fresh test JVM per class")
+    parser.add_argument("--carry-map", action="store_true",
+                        help="record the map once, at the first parent, and select every commit "
+                             "against it as the selecting runs leave it")
     parser.add_argument("--no-explain", action="store_true", help="skip the optimistic ask")
     parser.add_argument("--no-query", action="store_true",
                         help="skip the query ask and its comparison with the selecting run")
@@ -1856,6 +2031,8 @@ def main(argv=None):
     parser.add_argument("--logs", help="where the runs' logs go (default: bench/logs/<name>/history)")
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
+    if args.carry_map and args.isolated:
+        parser.error("--carry-map does not walk an isolated map")
     project = load_project(args.project)
     import run  # noqa: PLC0415
     checkout = os.path.abspath(args.checkout) if args.checkout else run.checkout_project(project)
@@ -1874,7 +2051,7 @@ def main(argv=None):
 
     result = replay_project(project, checkout, pairs, args.budget_minutes, logs,
                             explain=not args.no_explain, query=not args.no_query,
-                            isolated=args.isolated,
+                            isolated=args.isolated, carry=args.carry_map,
                             publish=args.publish, write=write)
     write(result)
     s = result["sums"]

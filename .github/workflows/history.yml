@@ -22,7 +22,10 @@ name: history
 # In any, each commit a
 # project file lists under `history_red` is one more shard, `red-<sha12>`, walking that commit alone.
 # `isolated` names the Gradle projects that also walk a map recorded with a fresh test JVM per class;
-# a Gradle project's red commits always do.
+# a Gradle project's red commits always do. `carry_map` walks each window shard as a CI restoring a
+# cached map does: one map recorded at the shard's first parent, carried through its commits and
+# changed only by a selecting run that runs in full; truth is the same full run per commit, and the
+# page adds a table by map age. It names no `isolated` project.
 #
 # Dispatched in a release check on the gate commit, back to back with the sweep, never on a
 # schedule.
@@ -42,6 +45,10 @@ on:
         description: space-separated Gradle projects that also walk an isolated map
         type: string
         default: ''
+      carry_map:
+        description: carry each window shard's map through its commits, as a CI cache does, instead of re-recording it at every commit
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -87,13 +94,16 @@ jobs:
           WINDOW: ${{ inputs.window }}
           PROJECTS: ${{ inputs.projects }}
           ISOLATED: ${{ inputs.isolated }}
+          CARRY_MAP: ${{ inputs.carry_map }}
         run: |
           set -eu
           read -ra projects <<< "$PROJECTS"
           read -ra isolated <<< "$ISOLATED"
+          carry=()
+          [ "$CARRY_MAP" = true ] && carry=(--carry-map)
           [ "${#projects[@]}" -gt 0 ] || { echo "name at least one project"; exit 1; }
           python3 bench/history_replay.py plan --window "$WINDOW" --projects "${projects[@]}" \
-            --isolated "${isolated[@]+"${isolated[@]}"}" > plan.json
+            --isolated "${isolated[@]+"${isolated[@]}"}" "${carry[@]+"${carry[@]}"}" > plan.json
           jq -r '.[] | "\(.project) \(.shard)/\(.of): \(.args | join(" "))"' plan.json
           echo "shards=$(jq -c . plan.json)" >> "$GITHUB_OUTPUT"
 
