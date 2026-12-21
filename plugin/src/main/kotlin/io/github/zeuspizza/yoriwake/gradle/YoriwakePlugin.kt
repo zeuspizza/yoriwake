@@ -48,6 +48,7 @@ public abstract class YoriwakePlugin : Plugin<Project> {
         settings = Settings.of(project)
         wiring = TestTaskWiring(settings)
         val extension = project.extensions.create("yoriwake", YoriwakeExtension::class.java)
+        followStrict(project, extension, settings)
         // Whatever the plugin later declines: setting up the server changes nothing in the build.
         McpSetupTask.register(project, project.cacheDir())
 
@@ -610,6 +611,56 @@ public abstract class YoriwakeExtension {
      */
     public abstract val narrowLineOnlyChanges: org.gradle.api.provider.Property<Boolean>
 
+    /**
+     * Trusts no list of the classes the test JVMs loaded, and makes a recording keep none:
+     * `loadedClassesStrict = true`, or `-Pyoriwake.loadedClassesStrict` for one invocation. Without
+     * the list, a change to a class no test executes runs every test instead of none, which a class
+     * only a process outside the test JVMs loads (a server the tests start and call) needs. Off by
+     * default.
+     */
+    public abstract val loadedClassesStrict: org.gradle.api.provider.Property<Boolean>
+
+    /**
+     * Stops honouring the build's `normalization { runtimeClasspath { ... } }` when judging a change:
+     * `normalizationStrict = true`, or `-Pyoriwake.normalizationStrict` for one invocation. A classpath
+     * file or jar manifest attribute the normalization ignores then counts as a change, for a test
+     * that reads and asserts on it; [stampedFiles] still leaves out what it lists. Off by default.
+     */
+    public abstract val normalizationStrict: org.gradle.api.provider.Property<Boolean>
+
+    /**
+     * Judges every native library a test JVM loads as unreviewed: `nativeReviewedStrict = true`, or
+     * `-Pyoriwake.nativeReviewedStrict` on a recording. Each load then runs every later test in its
+     * JVM after any change, for a reviewed library handed a class file or jar as data, or reached
+     * past what its review covers. Takes effect from the next recording. Off by default.
+     */
+    public abstract val nativeReviewedStrict: org.gradle.api.provider.Property<Boolean>
+
+    /**
+     * Drops the exemption an edited test class nothing else names has: `editedTestClassStrict = true`,
+     * or `-Pyoriwake.editedTestClassStrict` for one invocation. Such an edit then runs every test of
+     * its JVM, for a test class a dependency's listener, filter or class orderer is handed during
+     * discovery, or that a dependency's class names. Off by default.
+     */
+    public abstract val editedTestClassStrict: org.gradle.api.provider.Property<Boolean>
+
+    /**
+     * Counts every other module's changed file as a change for this project's tests:
+     * `otherModulesStrict = true`, or `-Pyoriwake.otherModulesStrict` for one invocation. A source,
+     * build script or `src` file of a module the test task neither loads nor names is then no longer
+     * left out, for a test that reaches it by joined names, a tree walk or the repository root. Off
+     * by default.
+     */
+    public abstract val otherModulesStrict: org.gradle.api.provider.Property<Boolean>
+
+    /**
+     * Turns on every setting that closes a known gap and needs no input: `strict = true`, or
+     * `-Pyoriwake.strict` (in the root `gradle.properties`, for every project) for one invocation.
+     * Each such setting the build sets itself keeps its value; later releases add theirs. Off by
+     * default.
+     */
+    public abstract val strict: org.gradle.api.provider.Property<Boolean>
+
     init {
         @Suppress("LeakingThis")
         enabled.convention(true)
@@ -626,5 +677,33 @@ public abstract class YoriwakeExtension {
         pathIgnoreDefaults.convention(true)
         @Suppress("LeakingThis")
         pathIgnoreNodeStrict.convention(false)
+        @Suppress("LeakingThis")
+        loadedClassesStrict.convention(false)
+        @Suppress("LeakingThis")
+        normalizationStrict.convention(false)
+        @Suppress("LeakingThis")
+        nativeReviewedStrict.convention(false)
+        @Suppress("LeakingThis")
+        editedTestClassStrict.convention(false)
+        @Suppress("LeakingThis")
+        otherModulesStrict.convention(false)
+        @Suppress("LeakingThis")
+        strict.convention(false)
+    }
+}
+
+/**
+ * Makes each setting `strict` covers that has an extension property take its closing value when
+ * not set, with `strict` on: `-Pyoriwake.strict` over the extension's own. A value the build sets,
+ * by the property or its `-P` form, wins; every reader sees the result through the property.
+ */
+internal fun followStrict(project: Project, extension: YoriwakeExtension, settings: Settings) {
+    val strict = project.provider { settings.strict ?: extension.strict.get() }
+    @Suppress("UNCHECKED_CAST")
+    SettingsCatalog.COVERED_BY_STRICT.forEach { entry ->
+        val name = entry.extension ?: return@forEach
+        val property = YoriwakeExtension::class.java.getMethod("get" + name.replaceFirstChar(Char::uppercase))
+            .invoke(extension) as org.gradle.api.provider.Property<Any>
+        property.convention(strict.map { SettingsCatalog.unset(entry as SettingsCatalog.Entry<Any?>, it)!! })
     }
 }

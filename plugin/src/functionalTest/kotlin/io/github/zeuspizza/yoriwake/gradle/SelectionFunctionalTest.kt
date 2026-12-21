@@ -524,6 +524,34 @@ class SelectionFunctionalTest : FunctionalTestSupport() {
         assertContains(narrowed, "[yoriwake] of 1 tests discovered: skipped=1")
     }
 
+    /**
+     * A class nothing in the test JVMs loads, as one only a server the tests call would: by default
+     * its change runs no test; `loadedClassesStrict` keeps no union, so the same change runs them all.
+     */
+    @Test
+    fun `a class no test JVM loads runs no test, and every test under loadedClassesStrict`(@TempDir dir: File) {
+        build(dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest, orphanClass)
+        ignoreBuildOutputs(dir)
+        git(dir, "init")
+        commit(dir, "sample")
+        runner(dir, "test").build()
+        changeOrphan(dir, 2)
+
+        assertContains(runner(dir, "test", "-Pyoriwake.select").build().output, "[yoriwake] of 1 tests discovered: skipped=1")
+        // Set on a selecting run, the map's union recorded without it is not trusted either.
+        val selecting = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.loadedClassesStrict").build().output
+        assertContains(selecting, "[yoriwake] of 1 tests discovered: full-run=1")
+
+        changeOrphan(dir, 1)
+        File(dir, "build.gradle.kts").appendText("\nyoriwake { loadedClassesStrict = true }\n")
+        commit(dir, "strict")
+        val captured = runner(dir, "test").build().output
+        assertContains(captured, "keeps no loaded-class union: it ran with loadedClassesStrict.")
+        changeOrphan(dir, 2)
+
+        assertContains(runner(dir, "test", "-Pyoriwake.select").build().output, "[yoriwake] of 1 tests discovered: full-run=1")
+    }
+
     /** The switch that turns the lists off: with no union, the same edit is back to forcing. */
     @Test
     fun `a capture with the loaded-class lists switched off keeps a class nothing executes forcing`(@TempDir dir: File) {

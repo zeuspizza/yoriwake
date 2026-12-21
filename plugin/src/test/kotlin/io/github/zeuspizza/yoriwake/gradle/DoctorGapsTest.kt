@@ -353,4 +353,165 @@ class DoctorGapsTest {
         SettingsCatalog.ENTRIES.filter { it.closes?.level == SettingsCatalog.Level.TASK }
             .forEach { assertTrue(it in Doctor.SETTINGS, it.name) }
     }
+
+    @Test
+    fun `a task whose build starts a process before the tests, or with Testcontainers, is offered loadedClassesStrict`() {
+        val token = SettingsCatalog.loadedClassesStrict.closes!!.token
+        val started = facts(emptyList()).copy(hostEvidence = mapOf(token to listOf(":app:test depends on :app:startServer")))
+        val offered = closes(started).single()
+        assertEquals(SettingsCatalog.loadedClassesStrict.name, offered.setting)
+        assertEquals("yoriwake { loadedClassesStrict = true }", offered.line)
+        assertTrue(":app:startServer" in offered.details.joinToString(), offered.details.toString())
+
+        val containers = facts(emptyList()).copy(scan = DoctorScan.Result(emptyList(), emptyList(), emptyList(), testcontainers = true))
+        assertTrue(closes(containers).single().details.any { "Testcontainers" in it })
+
+        assertTrue(closes(facts(emptyList())).isEmpty())
+        assertTrue(closes(started.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.loadedClassesStrict.name to true)))).isEmpty())
+    }
+
+    @Test
+    fun `the test task's dependencies that start a process, direct or not, are its outside processes`() {
+        val project = org.gradle.testfixtures.ProjectBuilder.builder().withProjectDir(File(root, "p")).build()
+        project.plugins.apply("java")
+        val test = project.tasks.named("test", org.gradle.api.tasks.testing.Test::class.java).get()
+        assertEquals(emptyList(), io.github.zeuspizza.yoriwake.gradle.tasks.outsideProcessTasks(test))
+
+        val server = project.tasks.register("startServer", org.gradle.api.tasks.Exec::class.java)
+        val app = project.tasks.register("app", org.gradle.api.tasks.JavaExec::class.java)
+        val boot = project.tasks.register("bootRun")
+        val jib = project.tasks.register("jibDockerBuild")
+        val compose = project.tasks.register("composeUp")
+        val ready = project.tasks.register("ready") { it.dependsOn(app, boot, jib, compose) }
+        test.dependsOn(server, ready)
+
+        assertEquals(
+            listOf(":app", ":bootRun", ":composeUp", ":jibDockerBuild", ":startServer")
+                .map { ":test depends on $it, which starts a process of its own" },
+            io.github.zeuspizza.yoriwake.gradle.tasks.outsideProcessTasks(test),
+        )
+    }
+
+    @Test
+    fun `a build whose runtime classpath normalization ignores a file is offered normalizationStrict`() {
+        val token = SettingsCatalog.normalizationStrict.closes!!.token
+        val declared = facts(emptyList()).copy(hostEvidence = mapOf(token to listOf("the build's runtime classpath normalization ignores build.properties")))
+        val offered = closes(declared).single()
+        assertEquals("yoriwake { normalizationStrict = true }", offered.line)
+        assertTrue("build.properties" in offered.details.joinToString(), offered.details.toString())
+        assertTrue(closes(declared.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.normalizationStrict.name to true)))).isEmpty())
+
+        val project = org.gradle.testfixtures.ProjectBuilder.builder().withProjectDir(File(root, "n")).build()
+        assertEquals(emptyList(), io.github.zeuspizza.yoriwake.gradle.tasks.normalizationIgnores(project))
+        project.normalization.runtimeClasspath { it.ignore("build.properties") }
+        assertEquals(
+            listOf("the build's runtime classpath normalization ignores build.properties"),
+            io.github.zeuspizza.yoriwake.gradle.tasks.normalizationIgnores(project),
+        )
+    }
+
+    @Test
+    fun `a classpath that ships a reviewed native library is offered nativeReviewedStrict, and one with an unreviewed one is not`() {
+        fun withNative(standing: io.github.zeuspizza.yoriwake.agent.capture.ReviewedLibraries.Standing) = facts(emptyList()).copy(
+            scan = DoctorScan.Result(
+                emptyList(),
+                listOf(DoctorScan.Native("libsnappyjava.so", "snappy-java.jar", io.github.zeuspizza.yoriwake.agent.capture.ReviewedLibraries.Verdict(standing, "why"))),
+                emptyList(),
+            ),
+        )
+        val reviewed = withNative(io.github.zeuspizza.yoriwake.agent.capture.ReviewedLibraries.Standing.REVIEWED)
+        val offered = closes(reviewed).single()
+        assertEquals("yoriwake { nativeReviewedStrict = true }", offered.line)
+        assertTrue("libsnappyjava.so in snappy-java.jar" in offered.details, offered.details.toString())
+        assertTrue(closes(reviewed.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.nativeReviewedStrict.name to true)))).isEmpty())
+        assertTrue(closes(withNative(io.github.zeuspizza.yoriwake.agent.capture.ReviewedLibraries.Standing.UNREVIEWED)).isEmpty())
+    }
+
+    @Test
+    fun `a jar that registers a discovery listener or class orderer is offered editedTestClassStrict, and yoriwake's own filter is not`() {
+        val jar = File(root, "hooks.jar")
+        java.util.zip.ZipOutputStream(jar.outputStream()).use { zip ->
+            zip.putNextEntry(java.util.zip.ZipEntry("META-INF/services/org.junit.platform.launcher.LauncherSessionListener"))
+            zip.write("# a comment\ncom.acme.Session\n".toByteArray())
+            zip.putNextEntry(java.util.zip.ZipEntry("META-INF/services/org.junit.platform.launcher.PostDiscoveryFilter"))
+            zip.write("io.github.zeuspizza.yoriwake.agent.platform.SelectionFilter\n".toByteArray())
+            zip.putNextEntry(java.util.zip.ZipEntry("junit-platform.properties"))
+            zip.write("junit.jupiter.testclass.order.default=com.acme.Orderer\n".toByteArray())
+            zip.putNextEntry(java.util.zip.ZipEntry("org/testcontainers/containers/GenericContainer.class"))
+            zip.write(byteArrayOf(0))
+        }
+        // A directory entry too, such as a module's own resources, with a file that does not parse.
+        val resources = File(root, "resources").apply { mkdirs() }
+        File(resources, "META-INF/services").mkdirs()
+        File(resources, "META-INF/services/org.junit.platform.launcher.LauncherDiscoveryListener").writeText("com.acme.Listener\n")
+        File(resources, "junit-platform.properties").writeText("bad=\\u00zz\n")
+        val scan = DoctorScan.scan(listOf(jar, resources))
+        assertEquals(
+            listOf(
+                "hooks.jar registers com.acme.Session as a LauncherSessionListener", "hooks.jar sets com.acme.Orderer as the class orderer",
+                "resources registers com.acme.Listener as a LauncherDiscoveryListener",
+            ),
+            scan.discoveryHooks,
+        )
+        assertTrue(scan.testcontainers)
+        assertEquals(emptyList(), scan.unread)
+        val offered = closes(facts(emptyList()).copy(scan = scan)).single { it.setting == SettingsCatalog.editedTestClassStrict.name }
+        assertEquals("yoriwake { editedTestClassStrict = true }", offered.line)
+        assertTrue(closes(facts(emptyList())).isEmpty())
+    }
+
+    @Test
+    fun `a class naming another module's directory is offered otherModulesStrict, and other modules alone are not`() {
+        val token = SettingsCatalog.otherModulesStrict.closes!!.token
+        val modules = listOf("a", "b", "c", "d", "e", "f", "lib/core")
+        val multi = facts(emptyList(), named = modules.toSet()).copy(hostEvidence = mapOf(token to modules))
+        val offered = closes(multi).single()
+        assertEquals("yoriwake { otherModulesStrict = true }", offered.line)
+        assertTrue("a, b, c, d, e, and 2 more" in offered.details, offered.details.toString())
+        assertTrue(closes(facts(emptyList()).copy(hostEvidence = mapOf(token to modules))).isEmpty(), "named by no class")
+        assertTrue(closes(facts(emptyList())).isEmpty(), "a single module")
+        assertTrue(closes(multi.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.otherModulesStrict.name to true)))).isEmpty())
+    }
+
+    @Test
+    fun `strict is named once in the block when it offers two settings it covers, on each host`() {
+        val both = nodeProject() + nestedBuild()
+        val gradle = Doctor.task(facts(both, named = setOf("node")), File(root, "map"))
+        assertEquals("yoriwake.strict=true in the root gradle.properties (an included build reads its own)", gradle.strict)
+        val text = Doctor.lines(gradle).joinToString("\n")
+        assertEquals(1, Regex("Or set yoriwake.strict=true").findAll(text).count(), text)
+        assertTrue("it turns on `pathIgnoreDefaults` and `pathIgnoreNodeStrict` where the build does not set them itself" in text, text)
+        assertTrue(text.indexOf(CLOSES_HEADING) < text.indexOf("Or set") && text.indexOf("Or set") < text.indexOf("closes a gap"), text)
+        val maven = Doctor.task(facts(both, named = setOf("node"), host = Doctor.Host.MAVEN), File(root, "map"))
+        assertTrue("Or set <strict>true</strict>" in Doctor.lines(maven).joinToString("\n"))
+
+        assertNull(Doctor.task(facts(nodeProject(), named = setOf("node")), File(root, "map")).strict, "one covered setting")
+        val strict = Doctor.task(
+            facts(both, named = setOf("node"), settings = mapOf("pathIgnoreNodeStrict" to true, "pathIgnoreDefaults" to false)),
+            File(root, "map"),
+        )
+        assertTrue(strict.closes.isEmpty() && strict.strict == null, strict.toString())
+    }
+
+    @Test
+    fun `the root file names strict once two tasks offer two settings it covers, and not for one`() {
+        val file = File(root, "strict.json")
+        val rootFile = DoctorReplay.RootFile(file)
+        rootFile.write(DoctorReplay.Section(DoctorReplay.State.NO_TABLE, emptyList()))
+        rootFile.add(":a:test", closes(facts(nodeProject(), named = setOf("node"))))
+        assertTrue("\"strict\": null" in file.readText(), file.readText())
+        rootFile.add(":b:test", closes(facts(nestedBuild())))
+        val text = file.readText()
+        assertTrue(
+            "\"strict\": {\"line\": \"yoriwake.strict=true\", \"place\": \"the root gradle.properties (an included build " +
+                "reads its own)\", \"covers\": [\"pathIgnoreNodeStrict\", \"pathIgnoreDefaults\"]}" in text,
+            text,
+        )
+        val maven = File(root, "maven.json")
+        DoctorReplay.RootFile(maven, host = Doctor.Host.MAVEN).apply {
+            write(DoctorReplay.Section(DoctorReplay.State.NO_TABLE, emptyList()))
+            add(":a:test", closes(facts(nodeProject() + nestedBuild(), named = setOf("node"), host = Doctor.Host.MAVEN)))
+        }
+        assertTrue("<strict>true</strict>" in maven.readText(), maven.readText())
+    }
 }

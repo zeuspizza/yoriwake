@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -273,6 +274,22 @@ class JvmSharedFunctionalTest : FunctionalTestSupport() {
 
         // F1MiddleTest through the window it shares with F2EditedTest, which constructs F2 there.
         assertEquals(names("F1MiddleTest", "F2EditedTest", "F3LaterTest"), ran)
+    }
+
+    @Test
+    fun `under editedTestClassStrict an edit to a test class nothing else names selects every test of its JVM`(
+        @TempDir dir: File,
+    ) {
+        val ran = selectedAfter(
+            dir, "src/test/java/dev/sample/F2EditedTest.java", editTest,
+            first("F"), unrelated("F1MiddleTest"), unrelated("F2EditedTest"), unrelated("F3LaterTest"),
+            buildScript = orderedBuild + "\nyoriwake { editedTestClassStrict = true }\n",
+        )
+        runner(dir, "yoriwakeExplainTest", "-Pyoriwake.base=HEAD").build()
+        val explained = File(File(dir, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory), "explain.json").readText()
+
+        assertEquals(names("F0UnrelatedTest", "F1MiddleTest", "F2EditedTest", "F3LaterTest"), ran)
+        assertContains(explained, "\"selected\": 4", message = explained)
     }
 
     @Test
@@ -1084,6 +1101,17 @@ class JvmSharedFunctionalTest : FunctionalTestSupport() {
         )
 
         assertEquals(names("Q2ToolTest", "Q3LaterTest"), ran)
+    }
+
+    @Test
+    fun `under nativeReviewedStrict a reviewed native library selects every later test in its JVM`(@TempDir dir: File) {
+        val ran = nativeLoad(
+            dir, "Q", "org.xerial.snappy.SnappyLoader",
+            "snappy-1.1.10.8-2f9b1c3a-5d4e-4f60-9a7b-0c1d2e3f4a5b-libsnappyjava.so",
+            buildScript = orderedBuild + "\nyoriwake { nativeReviewedStrict = true }\n",
+        )
+
+        assertEquals(names("Q1NativeTest", "Q2ToolTest", "Q3LaterTest"), ran)
     }
 
     @Test

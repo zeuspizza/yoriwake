@@ -44,6 +44,11 @@ internal object DoctorGaps {
         SettingsCatalog.pathIgnoreNodeStrict to Detector.Task(::nodeProjects),
         SettingsCatalog.pathIgnoreDefaults to Detector.Task(::nestedBuilds),
         SettingsCatalog.trustedMaps to Detector.Build(::unvettedMaps),
+        SettingsCatalog.loadedClassesStrict to Detector.Task(::outsideProcesses),
+        SettingsCatalog.normalizationStrict to Detector.Task(::normalized),
+        SettingsCatalog.nativeReviewedStrict to Detector.Task(::reviewedNatives),
+        SettingsCatalog.editedTestClassStrict to Detector.Task(::discoveryHooks),
+        SettingsCatalog.otherModulesStrict to Detector.Task(::otherModules),
     )
 
     /** A level's closes and the facts its detectors could not read, as `not-checked` findings. */
@@ -182,6 +187,68 @@ internal object DoctorGaps {
                 "on GitHub Actions, zeuspizza/yoriwake-action does this itself".takeIf { facts.host.action && ci.any { it.github } },
                 "see ${Doctor.REFERENCE}#who-can-write-the-map-you-restore",
             ),
+        )
+    }
+
+    /**
+     * A process outside the test JVMs the tests may call, which can load the build's classes where
+     * no test JVM does: a task or execution the host runs before the tests that starts one, or
+     * Testcontainers on the classpath.
+     */
+    private fun outsideProcesses(facts: Doctor.TaskFacts): Outcome? {
+        val found = facts.hostEvidence[SettingsCatalog.loadedClassesStrict.closes!!.token].orEmpty() +
+            listOfNotNull("Testcontainers is on the test runtime classpath".takeIf { facts.scan?.testcontainers == true })
+        return if (found.isEmpty()) null else Evidence(
+            "the tests may call a process outside the test JVMs, which can load a class of the build no test JVM loads",
+            found,
+        )
+    }
+
+    /** A runtime classpath normalization the build declares, whose ignores a selecting run honours. */
+    private fun normalized(facts: Doctor.TaskFacts): Outcome? {
+        val ignores = facts.hostEvidence[SettingsCatalog.normalizationStrict.closes!!.token].orEmpty()
+        return if (ignores.isEmpty()) null else Evidence(
+            "a change to only what the build's runtime classpath normalization ignores runs no test, even one that reads it",
+            ignores,
+        )
+    }
+
+    /** A reviewed native library on the test runtime classpath, which narrows as its review allows. */
+    private fun reviewedNatives(facts: Doctor.TaskFacts): Outcome? {
+        val reviewed = facts.scan?.natives.orEmpty()
+            .filter { it.verdict.standing == io.github.zeuspizza.yoriwake.agent.capture.ReviewedLibraries.Standing.REVIEWED }
+            .map { "${it.fileName} in ${it.holder}" }.distinct()
+        return if (reviewed.isEmpty()) null else Evidence(
+            "the test runtime classpath ships ${if (reviewed.size == 1) "a reviewed native library" else "reviewed native libraries"}, " +
+                "whose loads narrow as the review allows",
+            reviewed,
+        )
+    }
+
+    /** A dependency jar's code JUnit hands every test class at discovery: a launcher listener, a filter or a class orderer. */
+    private fun discoveryHooks(facts: Doctor.TaskFacts): Outcome? {
+        val hooks = facts.scan?.discoveryHooks.orEmpty()
+        return if (hooks.isEmpty()) null else Evidence(
+            "a jar on the test runtime classpath registers code JUnit hands every test class during discovery, which " +
+                "an edited test class can reach unseen",
+            hooks,
+        )
+    }
+
+    /**
+     * Other modules whose directory a compiled class of the task names, as a test does that joins a
+     * module's path from single names: their changed files a selecting run leaves out where the
+     * task can neither load nor name the file itself.
+     */
+    private fun otherModules(facts: Doctor.TaskFacts): Outcome? {
+        val modules = facts.hostEvidence[SettingsCatalog.otherModulesStrict.closes!!.token].orEmpty()
+        if (modules.isEmpty()) return null
+        val named = facts.namedInClasses(modules)?.sorted()
+            ?: return Unread("Whether a class names another module's directory", "the task's classes could not be read")
+        return if (named.isEmpty()) null else Evidence(
+            "a compiled class of this task names the directory of another module, whose changed files a " +
+                "selecting run leaves out where the task can neither load nor name the file itself",
+            listOf(named.take(5).joinToString() + if (named.size > 5) ", and ${named.size - 5} more" else ""),
         )
     }
 }

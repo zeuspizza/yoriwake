@@ -29,7 +29,8 @@ class PathIgnoreFunctionalTest : FunctionalTestSupport() {
         File(dir, "build/test-results").deleteRecursively()
     }
 
-    private fun selecting(dir: File) = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+    private fun selecting(dir: File, vararg extra: String) =
+        runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", *extra).build().output
 
     private fun explained(dir: File): String {
         runner(dir, "yoriwakeExplainTest", "-Pyoriwake.base=HEAD").build()
@@ -559,6 +560,30 @@ class PathIgnoreFunctionalTest : FunctionalTestSupport() {
             } else {
                 assertEquals(emptySet(), ranTests(root), output)
                 assertContains(output, "2 by 'default:node-project'")
+            }
+        }
+    }
+
+    @Test
+    fun `strict keeps a Node project's change, and a setting the build gives or strict=false leaves it out`(@TempDir dir: File) {
+        val runsNode = "src/test/java/dev/sample/UiScriptTest.java" to """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            class UiScriptTest { @Test void builds() { new ProcessBuilder("node", "check.js"); } }
+        """.trimIndent()
+        val explicit = "pathIgnoreDefaults.set(true); pathIgnoreNodeStrict.set(false)"
+        listOf("strict" to "", "explicit" to explicit, "off" to "").forEach { (case, settings) ->
+            val root = File(dir, case).also { it.mkdirs() }
+            captured(root, minimalBuild + "\nyoriwake { strict.set(true); $settings }\n", *ui, runsNode)
+            editUi(root)
+
+            val output = if (case == "off") selecting(root, "-Pyoriwake.strict=false") else selecting(root)
+
+            if (case == "strict") {
+                assertContains(ranTests(root), "dev.sample.UiScriptTest", "$case: $output")
+            } else {
+                assertEquals(emptySet(), ranTests(root), "$case: $output")
+                assertContains(output, "by 'default:node-project'", message = case)
             }
         }
     }

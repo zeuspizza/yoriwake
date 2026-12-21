@@ -156,6 +156,9 @@ internal fun TestTaskWiring.configureSelection(
     val largeChange = values[SettingsCatalog.largeChangeThreshold]
     val narrowDependencies = values[SettingsCatalog.narrowDependencies]
     val narrowLineOnlyChanges = values[SettingsCatalog.narrowLineOnlyChanges]
+    val editedTestClassStrict = values[SettingsCatalog.editedTestClassStrict]
+    val otherModulesStrict = values[SettingsCatalog.otherModulesStrict]
+    val loadedClassesStrict = values[SettingsCatalog.loadedClassesStrict]
     if (!runPlan.selecting && !runPlan.observing) {
         return
     }
@@ -219,7 +222,7 @@ internal fun TestTaskWiring.configureSelection(
     val jacoco = test.extensions.findByName("jacoco") as? JacocoTaskExtension
     val stampedConstants = values[SettingsCatalog.stampedConstants]
     // As far as it is declared by now: a later declaration is missed, which leaves its change moving.
-    val normalization = when (val read = RuntimeNormalization.read(project)) {
+    val normalization = if (values[SettingsCatalog.normalizationStrict]) null else when (val read = RuntimeNormalization.read(project)) {
         is RuntimeNormalization.Read.Declared -> read.normalization
         RuntimeNormalization.Read.None -> null
         is RuntimeNormalization.Read.Unreadable -> {
@@ -230,6 +233,12 @@ internal fun TestTaskWiring.configureSelection(
             null
         }
     }
+    if (values[SettingsCatalog.normalizationStrict]) {
+        // The classpath as an input the normalization does not apply to: a change only it ignores
+        // must not leave the task up to date with a result that skipped the test reading it.
+        test.inputs.files(test.classpath).withPathSensitivity(org.gradle.api.tasks.PathSensitivity.RELATIVE)
+            .withPropertyName("yoriwake.normalizationStrict")
+    }
     // Written by the action below; a file it could not write reads as a refusal in the test JVM.
     val changeSetFile = File(mapDir, AgentContract.CHANGE_SET_FILE)
     test.systemProperty(CHANGE_SET_FILE_PROPERTY, changeSetFile.absolutePath)
@@ -238,9 +247,16 @@ internal fun TestTaskWiring.configureSelection(
     // Only configuration-time state is an input; what the actions below set is not.
     // With a declaration, each path it can take out is in by its content as well: the name alone
     // would leave the task up to date after a second edit to the same file, unlogged.
+    // The settings that judge the same change set more widely, each only when on, so a build
+    // without them keeps the key it had.
+    val strictKey = listOfNotNull(
+        ":edited-test-class-strict".takeIf { editedTestClassStrict },
+        ":other-modules-strict".takeIf { otherModulesStrict },
+        ":loaded-classes-strict".takeIf { loadedClassesStrict },
+    ).joinToString("")
     test.inputs.property(
         "yoriwake.changeSet",
-        changeSetDigest(ChangeDetection.split(paths, project.rootDir)) +
+        changeSetDigest(ChangeDetection.split(paths, project.rootDir)) + strictKey +
             (ignore?.let { ":" + ignoredContentDigest(project, it, paths) } ?: ""),
     )
     test.systemProperty(SELECT_PROPERTY, "true")
@@ -316,6 +332,9 @@ internal fun TestTaskWiring.configureSelection(
                 mapDir, rootDir, paths, against, widened.origin, sourceDirs, classpathFacts,
                 notReadByTests, ignore, declared, observing, dependencies = dependencies,
                 narrowLineOnlyChanges = narrowLineOnlyChanges, stamp = stamp, moved = moved,
+                editedTestClassStrict = editedTestClassStrict,
+                otherModulesStrict = otherModulesStrict,
+                loadedClassesStrict = loadedClassesStrict,
                 unionFilter = unionFilterOf(test),
                 stampedFiles = stampedFiles,
                 normalization = filters,

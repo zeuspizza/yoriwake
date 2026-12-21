@@ -606,6 +606,9 @@ internal abstract class ExplainTask : DefaultTask() {
                     values[SettingsCatalog.notReadByTests], ignore, declared, observing = false,
                     dependencies = dependencyContext,
                     narrowLineOnlyChanges = narrowLineOnly,
+                    editedTestClassStrict = values[SettingsCatalog.editedTestClassStrict],
+                    otherModulesStrict = values[SettingsCatalog.otherModulesStrict],
+                    loadedClassesStrict = values[SettingsCatalog.loadedClassesStrict],
                     taskInputs = { extraTaskInputs(rootDir, testInputs?.files.orEmpty(), testOwned?.files.orEmpty()) },
                     testJvmArgs = { environmentView.orNull?.jvmArgs.orEmpty() },
                     stamp = stamp,
@@ -928,7 +931,8 @@ internal abstract class ExplainTask : DefaultTask() {
                 task.keepsParallelism.set(project.provider {
                     recordSequentially && test.options is org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions
                 })
-                (RuntimeNormalization.read(project) as? RuntimeNormalization.Read.Declared)?.normalization?.let {
+                (RuntimeNormalization.read(project) as? RuntimeNormalization.Read.Declared)?.normalization
+                    ?.takeUnless { values[SettingsCatalog.normalizationStrict] }?.let {
                     task.normalizedResources.set(it.resources)
                     task.normalizedAttributes.set(it.attributes)
                 }

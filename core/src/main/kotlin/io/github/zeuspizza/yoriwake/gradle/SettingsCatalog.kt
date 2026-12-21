@@ -72,6 +72,7 @@ internal object SettingsCatalog {
      * wherever it is offered. [bypass] marks a mode that drops the safe rule itself, which is never
      * offered. [mavenReplayNote] is why the replay on Maven lists a setting it judges on Gradle.
      * [closes] is the gap the setting closes, which the doctor offers it for where the build shows it.
+     * [notOnMaven] is why the Maven plugin has no form of a setting that closes a gap.
      */
     data class Entry<T>(
         val name: String,
@@ -94,6 +95,7 @@ internal object SettingsCatalog {
         val replayNote: String? = null,
         val mavenReplayNote: String? = null,
         val closes: Gap<T>? = null,
+        val notOnMaven: String? = null,
     ) {
         /** The setting's name in the replay's table: [name], or [OPTIMISTIC] for the mode. */
         val replayName: String
@@ -301,6 +303,80 @@ internal object SettingsCatalog {
     val environmentInclude = extensionOnly("environmentInclude", Type.Names, emptyList(), Read.ALWAYS)
     val systemPropertyIgnore = extensionOnly("systemPropertyIgnore", Type.Names, emptyList(), Read.ALWAYS)
 
+    // The settings that close a known gap and are off by default: each runs more tests than the default.
+    val loadedClassesStrict = Entry(
+        "loadedClassesStrict", Type.Flag, false, SettingNames.LOADED_CLASSES_STRICT, narrowing = false, Read.ALWAYS,
+        extension = "loadedClassesStrict", mavenElement = "loadedClassesStrict", mavenProperty = SettingNames.LOADED_CLASSES_STRICT,
+        closes = Gap(
+            "outside-process-loads",
+            "a class of the build that only a process outside the test JVMs loads, such as a server the tests start " +
+                "and call, is in no test JVM's loaded classes, so a change to it runs no test",
+            true, "true",
+            "a recording keeps no list of the classes its test JVMs loaded, so a change to a class no test executes " +
+                "runs every test instead of none, from the next recording on",
+            Level.TASK,
+        ),
+    )
+
+    val normalizationStrict = Entry(
+        "normalizationStrict", Type.Flag, false, SettingNames.NORMALIZATION_STRICT, narrowing = false, Read.SELECTING,
+        extension = "normalizationStrict",
+        closes = Gap(
+            "normalization-ignored",
+            "a classpath file or jar manifest attribute the build's runtime classpath normalization ignores is no " +
+                "change, so a test that reads and asserts on it is skipped when only it changed",
+            true, "true",
+            "a change to a file or attribute the normalization ignores runs the tests that read it, or every test " +
+                "when the map cannot say which; `stampedFiles` still leaves out what it lists",
+            Level.TASK,
+        ),
+        notOnMaven = "Maven has no runtime classpath normalization to honour",
+    )
+    val nativeReviewedStrict = Entry(
+        "nativeReviewedStrict", Type.Flag, false, SettingNames.NATIVE_REVIEWED_STRICT, narrowing = false, Read.RECORDING,
+        extension = "nativeReviewedStrict", mavenElement = "nativeReviewedStrict", mavenProperty = SettingNames.NATIVE_REVIEWED_STRICT,
+        agentProperty = AgentContract.NATIVE_REVIEWED_STRICT_PROPERTY,
+        closes = Gap(
+            "native-reviewed-reads",
+            "a reviewed native library handed the path of a class file or jar as data, or reached by reflection " +
+                "past what its review covers, can depend on a changed class with no load the capture sees",
+            true, "true",
+            "every native library load counts as unreviewed, so each test JVM that loads one runs every test after " +
+                "that load whenever anything changes, from the next recording on",
+            Level.TASK,
+        ),
+    )
+    val editedTestClassStrict = Entry(
+        "editedTestClassStrict", Type.Flag, false, SettingNames.EDITED_TEST_CLASS_STRICT, narrowing = false, Read.SELECTING,
+        extension = "editedTestClassStrict", mavenElement = "editedTestClassStrict", mavenProperty = SettingNames.EDITED_TEST_CLASS_STRICT,
+        closes = Gap(
+            "test-class-handed-out",
+            "an edited test class that a dependency's listener, filter or class orderer is handed during discovery, " +
+                "or that a dependency's class names, can change another test with no call the capture sees",
+            true, "true",
+            "an edit to a test class runs every test of its JVM, not only its own tests and those after them",
+            Level.TASK,
+        ),
+    )
+    val otherModulesStrict = Entry(
+        "otherModulesStrict", Type.Flag, false, SettingNames.OTHER_MODULES_STRICT, narrowing = false, Read.SELECTING,
+        extension = "otherModulesStrict", mavenElement = "otherModulesStrict", mavenProperty = SettingNames.OTHER_MODULES_STRICT,
+        closes = Gap(
+            "other-module-reads",
+            "a test that reaches another module's source, build script or file under `src/` without naming its path " +
+                "(by joined names, a tree walk or the repository root) is skipped when only that file changed",
+            true, "true",
+            "a change to another module's file counts for this task's tests even where none of them can load or name " +
+                "it, so a change in one module runs the tests of every module that judges it",
+            Level.TASK,
+        ),
+    )
+    /** Turns on every setting in [COVERED_BY_STRICT] the build does not set itself. */
+    val strict = Entry(
+        "strict", Type.Flag, false, SettingNames.STRICT, narrowing = false, Read.ALWAYS,
+        extension = "strict", mavenElement = "strict", mavenProperty = SettingNames.STRICT,
+    )
+
     /**
      * Every entry. The order up to [replay] is the replay table's and the doctor's: a reorder
      * changes what they print.
@@ -311,8 +387,19 @@ internal object SettingsCatalog {
         narrowDependencies, narrowLineOnlyChanges, measureToll, instrumentedSeconds, uninstrumentedSeconds, replay,
         fullRunBranches, fullRunEveryBuilds, fullRunEveryDays, largeChangeThreshold, pathIgnore, pathIgnoreDefaults,
         pathIgnoreNodeStrict, stampedFiles, stampedConstants, notReadByTests, dependsOn, environmentInclude,
-        systemPropertyIgnore,
+        systemPropertyIgnore, loadedClassesStrict, normalizationStrict, nativeReviewedStrict,
+        editedTestClassStrict, otherModulesStrict, strict,
     )
+
+    /**
+     * The settings [strict] turns on: every one that closes a known gap with a value of its own. A
+     * setting whose closing needs the user's input, such as a file, has none and is left out.
+     */
+    val COVERED_BY_STRICT: List<Entry<*>> = ENTRIES.filter { it.closes?.value != null }
+
+    /** [entry]'s value when it is not given: its closing value under [strict], else its default. */
+    fun <T> unset(entry: Entry<T>, strict: Boolean): T =
+        if (strict && entry in COVERED_BY_STRICT) entry.closes!!.value else entry.default
 
     /** The entry whose `-P` key is [property]. */
     fun of(property: String): Entry<*>? = ENTRIES.firstOrNull { it.property == property }

@@ -222,7 +222,9 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
         val root = File(dir, ".gradle/yoriwake/doctor.json").readText()
         assertContains(root, "\"gap\": \"node-script-reads\"")
         assertContains(root, "shown by :a:test, :b:test")
-        assertEquals(2, Regex("\"token\": \"closes-gap\"").findAll(root).count(), root)
+        // The Node project, the nested build, and the other module whose one-letter name a class holds.
+        assertEquals(3, Regex("\"token\": \"closes-gap\"").findAll(root).count(), root)
+        assertContains(root, "\"gap\": \"other-module-reads\"")
     }
 
     @Test

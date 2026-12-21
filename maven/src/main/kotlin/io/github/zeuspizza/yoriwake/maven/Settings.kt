@@ -180,12 +180,45 @@ internal class Settings(
                 ?: false
 
         /**
+         * [project]'s value of a switch with both forms, `-D[property]` over [element], the module's
+         * element of that name, or null when neither is given.
+         */
+        private fun switchOf(project: MavenProject, session: MavenSession, property: String, element: Xpp3Dom?): Boolean? =
+            session.userProperties.getProperty(property)?.let { parseFlag("-D$property", it) }
+                ?: element?.value?.let { parseFlag("${project.artifactId}'s <${element.name}>", it.trim()) }
+
+        /** `-Dyoriwake.nativeReviewedStrict` over the module's `<nativeReviewedStrict>`; null when neither is given. */
+        fun nativeReviewedStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
+            project, session, SettingNames.NATIVE_REVIEWED_STRICT, moduleConfiguration(project, session)?.getChild("nativeReviewedStrict"),
+        )
+
+        /** `-Dyoriwake.editedTestClassStrict` over the module's `<editedTestClassStrict>`; null when neither is given. */
+        fun editedTestClassStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
+            project, session, SettingNames.EDITED_TEST_CLASS_STRICT, moduleConfiguration(project, session)?.getChild("editedTestClassStrict"),
+        )
+
+        /** `-Dyoriwake.strict` over the module's `<strict>`; null when neither is given. */
+        fun strictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
+            project, session, SettingNames.STRICT, moduleConfiguration(project, session)?.getChild("strict"),
+        )
+
+        /** `-Dyoriwake.otherModulesStrict` over the module's `<otherModulesStrict>`; null when neither is given. */
+        fun otherModulesStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
+            project, session, SettingNames.OTHER_MODULES_STRICT, moduleConfiguration(project, session)?.getChild("otherModulesStrict"),
+        )
+
+        /** `-Dyoriwake.loadedClassesStrict` over the module's `<loadedClassesStrict>`; null when neither is given. */
+        fun loadedClassesStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
+            project, session, SettingNames.LOADED_CLASSES_STRICT, moduleConfiguration(project, session)?.getChild("loadedClassesStrict"),
+        )
+
+        /**
          * [project]'s `<pathIgnore>` and `<stampedFiles>`, one entry per child element, and
          * `<pathIgnoreDefaults>` and `<pathIgnoreNodeStrict>`, read where `<narrowLineOnlyChanges>` is. No `-D` form, as Gradle
          * has no `-P` one: a declaration that stops a change from running tests belongs in the
          * reviewed POM. An entry outside the grammar fails the build.
          */
-        fun pathIgnoreOf(project: MavenProject, session: MavenSession): Ignore {
+        fun pathIgnoreOf(project: MavenProject, session: MavenSession, strict: Boolean): Ignore {
             val configuration = moduleConfiguration(project, session)
             fun entries(setting: String) = configuration?.getChild(setting)?.children?.map { it.value.orEmpty().trim() }.orEmpty()
                 .onEach { entry ->
@@ -199,11 +232,13 @@ internal class Settings(
                     }
                 }
             val defaults = configuration?.getChild("pathIgnoreDefaults")?.value
-                ?.let { parseFlag("${project.artifactId}'s <pathIgnoreDefaults>", it.trim()) } ?: true
+                ?.let { parseFlag("${project.artifactId}'s <pathIgnoreDefaults>", it.trim()) }
+                ?: SettingsCatalog.unset(SettingsCatalog.pathIgnoreDefaults, strict)
             val notReadByTests = configuration?.getChild("notReadByTests")?.children
                 ?.map { it.value.orEmpty().trim() }?.filter(String::isNotEmpty).orEmpty()
             val nodeStrict = configuration?.getChild("pathIgnoreNodeStrict")?.value
-                ?.let { parseFlag("${project.artifactId}'s <pathIgnoreNodeStrict>", it.trim()) } ?: false
+                ?.let { parseFlag("${project.artifactId}'s <pathIgnoreNodeStrict>", it.trim()) }
+                ?: SettingsCatalog.unset(SettingsCatalog.pathIgnoreNodeStrict, strict)
             return Ignore(entries("pathIgnore"), defaults, entries("stampedFiles"), notReadByTests, nodeStrict)
         }
 

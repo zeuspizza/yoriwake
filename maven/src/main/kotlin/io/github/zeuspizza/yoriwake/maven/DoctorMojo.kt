@@ -62,7 +62,7 @@ class DoctorMojo : AbstractMojo() {
             val version = session.systemProperties.getProperty("maven.version") ?: "unknown"
             // Every copy of the plugin in this build names it alike, by an id kept on the repository
             // session every copy shares, and a later build in this JVM otherwise.
-            val rootFile = DoctorReplay.RootFile(File(home, Doctor.DOCTOR_FILE), buildId())
+            val rootFile = DoctorReplay.RootFile(File(home, Doctor.DOCTOR_FILE), buildId(), Doctor.Host.MAVEN)
             val build = Doctor.build(
                 host = Doctor.Host.MAVEN,
                 version = version,
@@ -86,7 +86,7 @@ class DoctorMojo : AbstractMojo() {
         val selection = Selection(session, root, LoggerFactory.getLogger(DoctorMojo::class.java))
         val sourceDirs = selection.sourceDirs()
         val pathIgnore = memo.trackedDirs?.let { tracked ->
-            runCatching { selection.declaration(Settings.pathIgnoreOf(project, session), emptySet(), tracked) }
+            runCatching { selection.declaration(Settings.pathIgnoreOf(project, session, Settings.strictOf(project, session) ?: false), emptySet(), tracked) }
         }
         // The JaCoCo agent's argLine exists only once a lifecycle phase ran its prepare-agent goal,
         // and the test resources a parallelism setting may sit in only once they are compiled.
@@ -146,6 +146,11 @@ class DoctorMojo : AbstractMojo() {
                     handed = runCatching { view.handedPaths() }.getOrNull(),
                     namedInClasses = DoctorGaps.namedInClasses(view.classpathFiles(), view.buildDirs.values, view.testOutputFiles()),
                     trackedDirs = memo.trackedDirs,
+                    hostEvidence = mapOf(
+                        SettingsCatalog.otherModulesStrict.closes!!.token to session.allProjects
+                            .filter { it.id != project.id && it.packaging != "pom" }
+                            .map { it.basedir.relativeTo(root).invariantSeparatorsPath }.filter(String::isNotEmpty).sorted(),
+                    ).filterValues { it.isNotEmpty() },
                 ),
                 mapDir,
             )

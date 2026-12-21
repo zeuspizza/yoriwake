@@ -67,6 +67,8 @@ public final class TouchRecorder implements CaptureSession.Touches {
     private final Set<String> stackSeen = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** Set when a stack trace's failure could not even be recorded; the next drain records it. */
     private volatile boolean stacksLost;
+    /** Whether every native library load is judged as unreviewed; read once the agent installs. */
+    private volatile boolean reviewedStrict;
     /** The trace each thread last recorded, so the same trace read again is not walked again. */
     private final ThreadLocal<Object> lastTrace = new ThreadLocal<>();
 
@@ -103,6 +105,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
         }
         List<String> roots = ResourceReads.rootsOf(HostBuild.current().property(AgentContract.CAPTURE_ROOT_PROPERTY));
         reads.roots = roots;
+        reviewedStrict = "true".equals(HostBuild.current().property(AgentContract.NATIVE_REVIEWED_STRICT_PROPERTY));
         if (!roots.isEmpty()) {
             touch(AgentContract.TOUCH_RESOURCES_RECORDED, roots.get(0));
         }
@@ -569,13 +572,16 @@ public final class TouchRecorder implements CaptureSession.Touches {
             // unreviewed file read as a reviewed one.
             int separator = Math.max(name.lastIndexOf('/'), name.lastIndexOf(File.separatorChar));
             String file = separator >= 0 ? name.substring(separator + 1) : System.mapLibraryName(name);
-            String[] entry = caller != null ? ReviewedLibraries.entry(caller.getName(), file) : null;
+            String[] entry = caller != null && !reviewedStrict ? ReviewedLibraries.entry(caller.getName(), file) : null;
             String unmet = entry != null ? unmet(caller, entry, name) : null;
             if (entry != null && unmet == null) {
                 touchNamed(AgentContract.TOUCH_LOOKUP, AgentContract.FIRST_TOUCH_ANY);
             } else if (entry != null) {
                 touch(AgentContract.TOUCH_ALL, "a reviewed native library was loaded without its condition: " + file
                         + ", since " + unmet);
+            } else if (reviewedStrict) {
+                touch(AgentContract.TOUCH_ALL, "a native library was loaded under nativeReviewedStrict: " + file
+                        + (caller != null ? " from " + caller.getName() : ""));
             } else {
                 touch(AgentContract.TOUCH_ALL, "a native library that is not on the reviewed list was loaded: " + file
                         + (caller != null ? " from " + caller.getName() : ""));

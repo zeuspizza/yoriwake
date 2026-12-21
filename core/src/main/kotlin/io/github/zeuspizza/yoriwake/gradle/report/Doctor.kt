@@ -107,6 +107,8 @@ internal object Doctor {
         val optIns: List<Finding>,
         /** The settings that close a gap this task shows ([DoctorGaps]). */
         val closes: List<Finding> = emptyList(),
+        /** The line that turns on `strict` and where it goes, when [closes] offers two or more settings it covers ([strictCovers]). */
+        val strict: String? = null,
     )
 
     /** What the build as a whole answers, printed once per build. */
@@ -241,6 +243,28 @@ internal object Doctor {
     }.getOrNull()
 
     private val PULL_REQUEST = Regex("""\bpull_request(_target)?\b""")
+
+    /**
+     * The line that turns `strict` on for the whole build on [host], pasted as it is into [strictPlace]:
+     * a Gradle property, since an extension is per project, and on Maven an element every module
+     * inherits.
+     */
+    fun strictLine(host: Host): String = when (host) {
+        Host.GRADLE -> "${SettingNames.STRICT}=true"
+        Host.MAVEN -> "<strict>true</strict>"
+    }
+
+    /** Where [strictLine] goes on [host]. */
+    fun strictPlace(host: Host): String = when (host) {
+        Host.GRADLE -> "the root gradle.properties (an included build reads its own)"
+        Host.MAVEN -> "the yoriwake plugin's <configuration> in the parent POM every module inherits"
+    }
+
+    /** The settings among [closes] that `strict` turns on, when there are two or more: one line then saves lines. */
+    fun strictCovers(closes: List<Finding>): List<String> {
+        val covered = SettingsCatalog.COVERED_BY_STRICT.map { it.name }
+        return closes.mapNotNull { it.setting }.filter { it in covered }.distinct().takeIf { it.size >= 2 }.orEmpty()
+    }
 
     /**
      * The line that sets [entry] to [shown] on [host]: on Gradle the extension's property where it
@@ -459,6 +483,8 @@ internal object Doctor {
         val taskInputs: List<String> = emptyList(),
         /** One tracked path per directory of the checkout, root-relative; null when the host read none. */
         val trackedDirs: List<String>? = null,
+        /** What the host's build model shows of a gap, by its token: each a line of evidence. */
+        val hostEvidence: Map<String, List<String>> = emptyMap(),
     ) {
         /** Whether a run declines this task, so that nothing is recorded or selected for it. */
         val declined: Boolean get() = scopeRefusal != null || runDecline != null
@@ -474,7 +500,8 @@ internal object Doctor {
         findings += map(facts, mapDir)
         val gaps = DoctorGaps.task(facts)
         findings += gaps.notChecked
-        return Report(facts.taskPath, findings, recommended(facts, findings), optIns(facts, findings), gaps.closes)
+        val strict = "${strictLine(facts.host)} in ${strictPlace(facts.host)}".takeIf { strictCovers(gaps.closes).isNotEmpty() }
+        return Report(facts.taskPath, findings, recommended(facts, findings), optIns(facts, findings), gaps.closes, strict)
     }
 
     /** The task's declines, framework and parallelism, worded by the audit's own blockers. */

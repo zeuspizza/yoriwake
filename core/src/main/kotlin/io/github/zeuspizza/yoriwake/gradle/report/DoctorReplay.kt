@@ -396,7 +396,11 @@ internal object DoctorReplay {
      * others wrote; a file another build left is replaced. Each close carries the tasks that showed it
      * as `shownBy`, which a copy reads back rather than the detail that names them.
      */
-    class RootFile(private val file: File, private val build: String = UUID.randomUUID().toString()) {
+    class RootFile(
+        private val file: File,
+        private val build: String = UUID.randomUUID().toString(),
+        private val host: Doctor.Host = Doctor.Host.GRADLE,
+    ) {
         private var section: Section? = null
         private var wizardNamed = false
         private val merged = LinkedHashMap<Triple<String?, String?, String?>, Pair<Finding, MutableSet<String>>>()
@@ -457,7 +461,7 @@ internal object DoctorReplay {
             val property = key(file)
             if (System.getProperty(property) == build) read(file).forEach { (f, by) -> merge(f, by) }
             System.setProperty(property, build)
-            write(file, section, shown())
+            write(file, section, shown(), host)
         }
 
         companion object {
@@ -551,7 +555,13 @@ internal object DoctorReplay {
     }
 
     /** Writes the section and [closes], each with the tasks that showed it, as the root `doctor.json`, which the wizard reads. */
-    fun write(file: File, section: Section, closes: List<Pair<Finding, Collection<String>>> = emptyList()) {
+    fun write(
+        file: File,
+        section: Section,
+        closes: List<Pair<Finding, Collection<String>>> = emptyList(),
+        host: Doctor.Host = Doctor.Host.GRADLE,
+    ) {
+        val covers = Doctor.strictCovers(closes.map { it.first })
         fun array(items: List<String>) = if (items.isEmpty()) "[]" else items.joinToString(",\n      ", "[\n      ", "\n    ]")
         val text = buildString {
             append("{\n")
@@ -571,6 +581,11 @@ internal object DoctorReplay {
             append("  },\n")
             append("  \"closes\": ").append(
                 if (closes.isEmpty()) "[]" else closes.joinToString(",\n    ", "[\n    ", "\n  ]") { (f, by) -> json(f, by) },
+            ).append(",\n")
+            append("  \"strict\": ").append(
+                if (covers.isEmpty()) "null"
+                else "{\"line\": ${Json.string(Doctor.strictLine(host))}, \"place\": ${Json.string(Doctor.strictPlace(host))}, " +
+                    "\"covers\": ${Json.strings(covers)}}",
             ).append("\n")
             append("}\n")
         }

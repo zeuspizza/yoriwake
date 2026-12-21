@@ -79,6 +79,79 @@ class AbsenceAttemptsFunctionalTest {
     """.trimIndent() + "\n"
 
     @Test
+    fun `a class no test JVM loads runs no test, and every test under loadedClassesStrict`(@TempDir dir: File) {
+        val project = committed(dir)
+        capture(project).succeeded()
+        assertNotNull(union(project))
+        editOrphan(project)
+
+        val narrowed = selectLib(project)
+        assertFalse("Running dev.demo.lib.GreeterTest" in narrowed, narrowed)
+
+        git(project, "reset", "-q", "--hard", "HEAD~1")
+        val captured = capture(project, "-Dyoriwake.loadedClassesStrict").succeeded().output
+        assertContains(captured, "keeps no loaded-class union: it ran with loadedClassesStrict")
+        assertEquals(null, union(project))
+        editOrphan(project)
+
+        val everything = selectLib(project)
+        assertContains(everything, "Running dev.demo.lib.GreeterTest")
+        assertContains(everything, "Running dev.demo.lib.CounterTest")
+    }
+
+    /** A loader under a reviewed library's own class name, and a test that loads a copy of a JDK library through it. */
+    private val reviewedNative = arrayOf(
+        "lib/src/test/java/org/xerial/snappy/SnappyLoader.java" to """
+            package org.xerial.snappy;
+            public final class SnappyLoader {
+                public static boolean load(java.io.File file) {
+                    try { System.load(file.getAbsolutePath()); return true; }
+                    catch (UnsatisfiedLinkError absent) { return false; }
+                }
+            }
+        """.trimIndent() + "\n",
+        "lib/src/test/java/dev/demo/lib/ANativeTest.java" to """
+            package dev.demo.lib;
+            class ANativeTest {
+                @org.junit.jupiter.api.Test void loads() throws Exception {
+                    java.io.File home = new java.io.File(System.getProperty("java.home"));
+                    String mapped = System.mapLibraryName("prefs");
+                    java.io.File source = new java.io.File(home, "lib/" + mapped);
+                    if (!source.isFile()) source = new java.io.File(home, "bin/" + mapped);
+                    java.io.File file = new java.io.File(java.nio.file.Files.createTempDirectory("native").toFile(),
+                        "snappy-1.1.10.8-2f9b1c3a-5d4e-4f60-9a7b-0c1d2e3f4a5b-libsnappyjava.so");
+                    java.nio.file.Files.copy(source.toPath(), file.toPath());
+                    org.junit.jupiter.api.Assertions.assertTrue(org.xerial.snappy.SnappyLoader.load(file));
+                }
+            }
+        """.trimIndent() + "\n",
+    )
+
+    private fun editGreeter(project: File) {
+        File(project, "lib/src/main/java/dev/demo/lib/Greeter.java").edit { it.replace("\"Hello, \"", "\"Hello, \" + \"\"") }
+        git(project, "commit", "-q", "-am", "an edit to Greeter")
+    }
+
+    @Test
+    fun `a reviewed native library narrows, and under nativeReviewedStrict selects every later test in its JVM`(@TempDir dir: File) {
+        val project = committed(dir, "<runOrder>alphabetical</runOrder>", *reviewedNative)
+        capture(project).succeeded()
+        editGreeter(project)
+
+        val narrowed = selectLib(project)
+        assertContains(narrowed, "Running dev.demo.lib.GreeterTest")
+        assertFalse("Running dev.demo.lib.CounterTest" in narrowed, narrowed)
+
+        git(project, "reset", "-q", "--hard", "HEAD~1")
+        capture(project, "-Dyoriwake.nativeReviewedStrict").succeeded()
+        editGreeter(project)
+
+        val strict = selectLib(project)
+        assertContains(strict, "Running dev.demo.lib.GreeterTest")
+        assertContains(strict, "Running dev.demo.lib.CounterTest")
+    }
+
+    @Test
     fun `a class only one of two forks loads is in the union and runs the test that loads it`(@TempDir dir: File) {
         val project = committed(dir, "<forkCount>2</forkCount><reuseForks>false</reuseForks>", loader)
         capture(project).succeeded()

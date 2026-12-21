@@ -52,6 +52,8 @@ internal fun establish(
     unionFilter: String? = null,
     /** The name a class was recorded under: a moved file's ([ChangeDetection.Change.movedFrom]) is the old file's. */
     recordedAs: (String) -> String = { it },
+    /** Whether `editedTestClassStrict` is on: no edited test class is exempt. */
+    editedTestClassStrict: Boolean = false,
 ): Established {
     val artifacts = runCatching {
         TaskArtifacts(facts.classpathFiles(), facts.buildDirs.values, facts.testOutputFiles())
@@ -84,7 +86,7 @@ internal fun establish(
         .keys
     // A test class JUnit alone instantiates can reach another test only through a lookup, a read
     // or an execution the agent sees. One that anything else names can be reached without any.
-    val exemptTestClasses = testClasses.filterTo(mutableSetOf()) { prefix ->
+    val exemptTestClasses = if (editedTestClassStrict) mutableSetOf() else testClasses.filterTo(mutableSetOf()) { prefix ->
         val own = artifacts.classesFor(prefix)
         own?.firstOrNull { (name, _) -> name == prefix }?.let { (_, bytes) -> Recordability.declaresTestMethod(bytes) } == true &&
             !artifacts.namedOutsideItself(prefix)
@@ -1297,6 +1299,8 @@ internal fun scopedChange(
     movedFrom: Map<String, String> = emptyMap(),
     /** Where the step's log goes. */
     report: (String) -> Unit = {},
+    /** Whether `otherModulesStrict` is on: no other module's file is left out as one the task cannot reach. */
+    otherModulesStrict: Boolean = false,
 ): ScopedChange {
     // The same artifacts `establish` builds, so a path this task's classes name is kept. Lazy: most
     // change sets have no path to ask about.
@@ -1312,7 +1316,8 @@ internal fun scopedChange(
     val declared = NotRead.declared(notReadByTests)
     val ideState = paths.count(NotRead::isIdeState)
     val read = paths.filterNot { NotRead.isIdeState(it) || declared(it) }
-    val present = modulesOnClasspath(facts)
+    // No module counts as present under otherModulesStrict, so neither scope below leaves a path out.
+    val present = if (otherModulesStrict) emptySet() else modulesOnClasspath(facts)
     val rootDir = facts.rootDir
     val others = ClasspathScope.Others(
         buildFiles = facts.buildFiles,
@@ -1345,7 +1350,7 @@ internal fun scopedChange(
     val sourceSets by lazy { runCatching { facts.sourceSets() }.getOrNull() }
     val uncompiled = mutableSetOf<String>()
     val judged = ClasspathScope.judgeUnloadable(
-        restriction.kept, facts.moduleDirs, runtimeModules(facts) - facts.ownPath,
+        restriction.kept, facts.moduleDirs, if (otherModulesStrict) emptySet() else runtimeModules(facts) - facts.ownPath,
         ClasspathScope.Loadability(
             compiled = { path ->
                 val buildDir = compiledOutputOf(path, facts)

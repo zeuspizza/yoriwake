@@ -237,6 +237,20 @@ class GeneratedClasspathFilesFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `under normalizationStrict a generated resource the normalization ignores runs the test that reads it`(@TempDir dir: File) {
+        fixture(dir, "normalization { runtimeClasspath { ignore(\"info.properties\") } }\nyoriwake { normalizationStrict = true }")
+        capture(dir, "-Pinfo=a")
+        editLegacy(dir)
+
+        val output = select(dir, "-Pinfo=x")
+        val explained = runner(dir, ":app:yoriwakeExplainTest", "-Pinfo=x").build().output
+
+        assertTrue("dev.sample.AaInfoTest" in ranTests(app(dir)), output)
+        assertFalse("runtime classpath normalization left out" in output, output)
+        assertFalse("runtime classpath normalization left out" in explained, explained)
+    }
+
+    @Test
     fun `a sibling jar's manifest attribute the normalization ignores runs no test that reads it, and another still does`(@TempDir dir: File) {
         fixture(dir, "normalization { runtimeClasspath { metaInf { ignoreAttribute(\"Build-Revision\") } } }")
         capture(dir, "-Prev=r1")

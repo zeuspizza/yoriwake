@@ -56,8 +56,8 @@ class PathsNoTestReadsFunctionalTest {
             FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
         }
 
-    private fun selecting(project: File): String =
-        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD").succeeded().output
+    private fun selecting(project: File, vararg extra: String): String =
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD", *extra).succeeded().output
 
     private fun mapDir(project: File) =
         File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }
@@ -151,6 +151,29 @@ class PathsNoTestReadsFunctionalTest {
             } else {
                 assertEquals(emptySet(), ran(output), output)
                 assertContains(output, "pathIgnore left out 1 changed paths (1 by 'default:node-project'): ui/lint.js")
+            }
+        }
+    }
+
+    @Test
+    fun `strict keeps a Node project's change, and a setting the module gives leaves it out`(@TempDir dir: File) {
+        val runsNode = "lib/src/test/java/dev/demo/lib/UiScriptTest.java" to """
+            package dev.demo.lib;
+            import org.junit.jupiter.api.Test;
+            class UiScriptTest { @Test void builds() { new ProcessBuilder("node", "check.js"); } }
+        """.trimIndent()
+        val explicit = "<pathIgnoreDefaults>true</pathIgnoreDefaults><pathIgnoreNodeStrict>false</pathIgnoreNodeStrict>"
+        listOf("strict" to "", "explicit" to explicit).forEach { (case, configuration) ->
+            val project = captured(File(dir, case), configuration, "ui/package.json" to "{}\n", "ui/lint.js" to "1\n", runsNode)
+            write(project, "ui/lint.js", "2\n")
+
+            val output = selecting(project, "-Dyoriwake.strict")
+
+            if (case == "strict") {
+                assertContains(ran(output), "dev.demo.lib.UiScriptTest", "$case: $output")
+            } else {
+                assertEquals(emptySet(), ran(output), "$case: $output")
+                assertContains(output, "1 by 'default:node-project'", message = case)
             }
         }
     }

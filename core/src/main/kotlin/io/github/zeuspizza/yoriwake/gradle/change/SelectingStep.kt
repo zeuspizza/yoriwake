@@ -109,7 +109,7 @@ internal object SelectingStep {
         /** Changed paths only the working tree's drift since the capture names: no base text stands for them. */
         val moved: Set<String> = emptySet(),
         /** The digest of the build-script filter this run runs under; null when unfiltered. */
-        val unionFilter: String? = null,
+        unionFilter: String? = null,
         /** The build's `stampedFiles`: build output that changes on every build, which no test outcome depends on. */
         val stampedFiles: List<String> = emptyList(),
         /** The build's runtime classpath normalization (Gradle's); null when it declares none or it could not be read. */
@@ -120,7 +120,19 @@ internal object SelectingStep {
         val testJvmArgs: () -> List<String> = { emptyList() },
         /** Paths a query adds that git does not report changed; see [LineOnlyRule.asked]. */
         val asked: Set<String> = emptySet(),
-    )
+        /** Whether `editedTestClassStrict` is on: an edited test class opens the window its discovery does. */
+        val editedTestClassStrict: Boolean = false,
+        /** Whether `otherModulesStrict` is on: every other module's file counts as a change. */
+        val otherModulesStrict: Boolean = false,
+        /** Whether `loadedClassesStrict` is on: no loaded-class union is trusted, a map's older one included. */
+        val loadedClassesStrict: Boolean = false,
+    ) {
+        /** The union filter the map is read under: under `loadedClassesStrict`, one no recording writes. */
+        val unionFilter: String? = if (loadedClassesStrict) UNVETTED_UNION else unionFilter
+    }
+
+    /** A union filter no recording writes, so no union is trusted under it. */
+    const val UNVETTED_UNION = "unvetted"
 
     /** What [run] worked out, for an explanation of the run to report without running it again. */
     class Worked(
@@ -149,6 +161,7 @@ internal object SelectingStep {
                     scopedChange(
                         paths, classpathFacts, inputs.notReadByTests, inputs.ignore, mapDir,
                         bases = listOfNotNull(against, inputs.stamp), moved = inputs.moved, taskInputs = inputs.taskInputs,
+                        otherModulesStrict = inputs.otherModulesStrict,
                     ).change.unmappablePaths.toSet()
                 }.getOrNull()
             }
@@ -165,6 +178,7 @@ internal object SelectingStep {
             else ChangeDetection.movedKotlinSources(ChangeDetection.directRunner(rootDir), rootDir, against),
             // No colon after the task, as on the "selecting against" line: a `<task>: ` line is a reason.
             report = { message -> host.lifecycle("[yoriwake] ${host.name} $message") },
+            otherModulesStrict = inputs.otherModulesStrict,
         )
         PathIgnoreReport.lines(scoped.ignore, mapDir).forEach { host.lifecycle("[yoriwake] ${host.name}: $it") }
         if (scoped.droppedFiles.isNotEmpty()) {
@@ -177,6 +191,7 @@ internal object SelectingStep {
         val beforeWidening = establish(
             { message -> host.lifecycle("[yoriwake] ${host.name}: $message") },
             mapDir, scoped.change, classpathFacts, inputs.unionFilter, scoped.change::movedFrom,
+            editedTestClassStrict = inputs.editedTestClassStrict,
         )
 
         // A file the build generated onto the classpath from something git does not track moves

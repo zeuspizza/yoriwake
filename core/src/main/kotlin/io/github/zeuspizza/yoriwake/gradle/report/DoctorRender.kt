@@ -20,11 +20,26 @@ internal const val CLOSES_LEAD =
     "Off by default; each makes a run keep a test the default can skip, at the cost it names. Add one " +
         "where the evidence matches your tests."
 
-/** A closing setting's lines under [CLOSES_HEADING], each indented by [indent]. */
-private fun closesLines(closes: List<Finding>, indent: String, heading: String = CLOSES_HEADING): List<String> = buildList {
+/** What `strict`, set by [line], turns on: the [covers] settings offered among the rest. */
+internal fun strictSentence(line: String, covers: List<String>): String =
+    "Or set $line: it turns on ${covers.dropLast(1).joinToString { "`$it`" }} and `${covers.last()}` where the build " +
+        "does not set them itself, and every other setting that closes a known gap, each at its cost, later " +
+        "releases' included."
+
+/**
+ * A closing setting's lines under [CLOSES_HEADING], each indented by [indent], with [strict] (the
+ * line that turns on `strict`) named once after the lead when given.
+ */
+private fun closesLines(
+    closes: List<Finding>,
+    indent: String,
+    heading: String = CLOSES_HEADING,
+    strict: String? = null,
+): List<String> = buildList {
     if (closes.isEmpty()) return@buildList
     add("$indent$heading")
     add("$indent  $CLOSES_LEAD")
+    strict?.let { add("$indent  ${strictSentence(it, Doctor.strictCovers(closes))}") }
     closes.forEach { c ->
         add("$indent  ${c.sentence}")
         c.details.forEach { add("$indent      $it") }
@@ -69,7 +84,7 @@ internal fun Doctor.lines(report: Doctor.Report): List<String> = buildList {
             r.line?.let { add("      $it") }
         }
     }
-    addAll(closesLines(report.closes, "  "))
+    addAll(closesLines(report.closes, "  ", strict = report.strict))
     if (report.optIns.isNotEmpty()) {
         add("  $OPT_INS_HEADING")
         add("    $OPT_INS_LEAD")
