@@ -293,8 +293,7 @@ internal abstract class DoctorTask : DefaultTask() {
                     task.testSourceDirs = project.extensions.findByType(org.gradle.api.tasks.SourceSetContainer::class.java)
                         ?.filter { it.name != org.gradle.api.tasks.SourceSet.MAIN_SOURCE_SET_NAME }
                         ?.flatMap { it.allSource.srcDirs }
-                        ?.map { it.relativeTo(project.rootDir).invariantSeparatorsPath }
-                        ?.filter { !it.startsWith("..") }
+                        ?.let { ForcingPaths.sourceDirs(project.rootDir, it) }
                         .orEmpty()
                     // Read where the run reads it: once every plugin and afterEvaluate added its actions.
                     task.untrustedAction.set(project.provider {

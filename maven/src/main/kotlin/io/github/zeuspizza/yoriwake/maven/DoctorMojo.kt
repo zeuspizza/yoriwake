@@ -5,6 +5,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingSnapshot
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
+import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.facts.modulesOnClasspath
 import io.github.zeuspizza.yoriwake.gradle.report.CommitWindow
@@ -143,7 +144,9 @@ class DoctorMojo : AbstractMojo() {
                     captureTask = "mvn verify",
                     scopeRefusal = declined,
                     testJava = testJava(configuration),
-                    framework = facts?.framework,
+                    // As the run captures it: Surefire can run plain JUnit 4 on the Platform.
+                    framework = facts?.let { if (it.onPlatform) Audit.TaskFacts.PLATFORM else it.framework },
+                    judgesPlainRunners = facts?.judgesPlainRunners == true,
                     parallelism = facts?.parallelism,
                     settings = SettingSnapshot.of(module, Doctor.SETTINGS),
                     scan = scan.getOrNull(),
@@ -170,8 +173,7 @@ class DoctorMojo : AbstractMojo() {
                     window = memo.window,
                     moduleDirs = view.moduleDirs,
                     presentModules = runCatching { modulesOnClasspath(view) }.getOrDefault(emptySet()),
-                    testSourceDirs = project.testCompileSourceRoots.map { File(it).relativeTo(root).invariantSeparatorsPath }
-                        .filter { !it.startsWith("..") },
+                    testSourceDirs = ForcingPaths.sourceDirs(root, project.testCompileSourceRoots.map(::File)),
                 ),
                 mapDir,
             )
