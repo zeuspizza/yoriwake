@@ -105,6 +105,10 @@ internal abstract class DoctorTask : DefaultTask() {
     @get:Internal
     var buildDirs: List<String> = emptyList()
 
+    /** The tasks the test task depends on that start a process of their own; absent when they could not be read. */
+    @get:Internal
+    abstract val outsideProcesses: ListProperty<String>
+
     @get:Internal
     abstract val service: Property<DoctorBuildService>
 
@@ -152,6 +156,9 @@ internal abstract class DoctorTask : DefaultTask() {
                 namedInClasses = DoctorGaps.namedInClasses(classpath.getOrDefault(emptyList()), buildDirs, testClassesDirs.files),
                 taskInputs = taskInputs.getOrElse(emptyList()),
                 trackedDirs = if (declined) null else service.trackedDirs,
+                hostEvidence = mapOf(
+                    SettingsCatalog.loadedClassesStrict.closes!!.token to outsideProcesses.getOrElse(emptyList()),
+                ).filterValues { it.isNotEmpty() },
             ),
             mapDir,
         )
@@ -230,6 +237,7 @@ internal abstract class DoctorTask : DefaultTask() {
                         runCatching { extraTaskInputs(root, test.inputs.files.files, test.classpath.files + test.testClassesDirs.files) }.getOrNull()
                     })
                     task.testClassesDirs.from(test.testClassesDirs)
+                    task.outsideProcesses.set(project.provider { runCatching { outsideProcessTasks(test) }.getOrNull() })
                     task.buildDirs = projectFacts.buildDirs.values.toList()
                 }
             }
@@ -280,3 +288,14 @@ internal abstract class DoctorAggregateTask : DefaultTask() {
         )
     }
 }
+
+/**
+ * The tasks [test] depends on that start a process of their own, which may load the build's classes
+ * where no test JVM does: an `Exec` or `JavaExec` task, Spring Boot's `bootRun`, a Jib or Docker task.
+ */
+internal fun outsideProcessTasks(test: Test): List<String> =
+    test.taskDependencies.getDependencies(test).filter { task ->
+        task is org.gradle.api.tasks.AbstractExecTask<*> || task is org.gradle.api.tasks.JavaExec ||
+            task.name == "bootRun" || task.name.startsWith("jib") ||
+            generateSequence<Class<*>>(task.javaClass) { it.superclass }.any { "Docker" in it.simpleName }
+    }.map { "${test.path} depends on ${it.path}, which starts a process of its own" }.sorted()

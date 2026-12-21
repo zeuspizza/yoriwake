@@ -301,6 +301,22 @@ internal object SettingsCatalog {
     val environmentInclude = extensionOnly("environmentInclude", Type.Names, emptyList(), Read.ALWAYS)
     val systemPropertyIgnore = extensionOnly("systemPropertyIgnore", Type.Names, emptyList(), Read.ALWAYS)
 
+    // The settings that close a known gap and are off by default: each runs more tests than the default.
+    val loadedClassesStrict = Entry(
+        "loadedClassesStrict", Type.Flag, false, SettingNames.LOADED_CLASSES_STRICT, narrowing = false, Read.RECORDING,
+        extension = "loadedClassesStrict", mavenElement = "loadedClassesStrict", mavenProperty = SettingNames.LOADED_CLASSES_STRICT,
+        closes = Gap(
+            "outside-process-loads",
+            "a class of the build that only a process outside the test JVMs loads, such as a server the tests start " +
+                "and call, is in no test JVM's loaded classes, so a change to it runs no test",
+            true, "true",
+            "a recording keeps no list of the classes its test JVMs loaded, so a change to a class no test executes " +
+                "runs every test instead of none, from the next recording on",
+            Level.TASK,
+        ),
+    )
+
+
     /**
      * Every entry. The order up to [replay] is the replay table's and the doctor's: a reorder
      * changes what they print.
@@ -311,7 +327,7 @@ internal object SettingsCatalog {
         narrowDependencies, narrowLineOnlyChanges, measureToll, instrumentedSeconds, uninstrumentedSeconds, replay,
         fullRunBranches, fullRunEveryBuilds, fullRunEveryDays, largeChangeThreshold, pathIgnore, pathIgnoreDefaults,
         pathIgnoreNodeStrict, stampedFiles, stampedConstants, notReadByTests, dependsOn, environmentInclude,
-        systemPropertyIgnore,
+        systemPropertyIgnore, loadedClassesStrict,
     )
 
     /** The entry whose `-P` key is [property]. */

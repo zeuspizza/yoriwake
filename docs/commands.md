@@ -151,6 +151,7 @@ Every property is a Gradle project property: `-P<name>` on the command line or i
 | `yoriwake.isolatedCaptureForks=<N>` | With `yoriwake.isolatedCapture`: run up to `<N>` test JVMs at a time, or the machine's processors for `cores`, while recording in isolation; never fewer than the build's own. Off by default, and does nothing without `isolatedCapture`. See [Recording each test class in its own JVM](reference.md#recording-each-test-class-in-its-own-jvm). |
 | `yoriwake.isolatedCaptureBudget=<n>x` | Let a recording run take up to n times a shared recording, wall clock, and record the test classes the previous map ranks widest each in its own JVM. `1x` (the default) is off; `isolatedCapture` wins. See [Isolating only the widest classes, within a budget](reference.md#isolating-only-the-widest-classes-within-a-budget). |
 | `yoriwake.recordSequentially` | Record a suite that runs tests in parallel inside one JVM by running them one at a time; selecting runs keep its parallel scheduling. Overrides the extension's `recordSequentially`. |
+| `yoriwake.loadedClassesStrict` | Record no list of the classes the test JVMs loaded, so a change to a class no test executes runs every test. Overrides the build's `loadedClassesStrict`; `=false` turns it off. `-D` on Maven. See [Closing the known gaps](reference.md#closing-the-known-gaps). |
 | `yoriwake.audit.measureToll` | With the audit: answer the payback question from two supplied timings. `-D` on Maven. |
 | `yoriwake.audit.instrumentedSeconds=<s>` | With `measureToll`: a full instrumented run's duration. `-D` on Maven. |
 | `yoriwake.audit.uninstrumentedSeconds=<s>` | With `measureToll`: the same run with `yoriwake.disabled` (`-Dyoriwake.enabled=false` on Maven). |
@@ -189,6 +190,7 @@ The extension, `yoriwake { }` in the build script of each project that applies t
 | `recordSequentially` | `Boolean` | `false` | Record in-JVM parallel suites one test at a time, so they can be selected on. |
 | `narrowDependencies` | `Boolean` | `false` | Judge a changed build file by its text when the map records no test inputs. See [Dependency bumps](reference.md#dependency-bumps). |
 | `narrowLineOnlyChanges` | `Boolean` | `false` | Let a selecting run narrow an edit that changes only line information. See [Line-only changes](reference.md#line-only-changes). |
+| `loadedClassesStrict` | `Boolean` | `false` | Record no list of the classes the test JVMs loaded, for a class only a process outside them loads. See [Closing the known gaps](reference.md#closing-the-known-gaps). |
 
 For example:
 

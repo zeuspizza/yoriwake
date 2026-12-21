@@ -353,4 +353,37 @@ class DoctorGapsTest {
         SettingsCatalog.ENTRIES.filter { it.closes?.level == SettingsCatalog.Level.TASK }
             .forEach { assertTrue(it in Doctor.SETTINGS, it.name) }
     }
+
+    @Test
+    fun `a task whose build starts a process before the tests, or with Testcontainers, is offered loadedClassesStrict`() {
+        val token = SettingsCatalog.loadedClassesStrict.closes!!.token
+        val started = facts(emptyList()).copy(hostEvidence = mapOf(token to listOf(":app:test depends on :app:startServer")))
+        val offered = closes(started).single()
+        assertEquals(SettingsCatalog.loadedClassesStrict.name, offered.setting)
+        assertEquals("yoriwake { loadedClassesStrict = true }", offered.line)
+        assertTrue(":app:startServer" in offered.details.joinToString(), offered.details.toString())
+
+        val containers = facts(emptyList()).copy(scan = DoctorScan.Result(emptyList(), emptyList(), emptyList(), testcontainers = true))
+        assertTrue(closes(containers).single().details.any { "Testcontainers" in it })
+
+        assertTrue(closes(facts(emptyList())).isEmpty())
+        assertTrue(closes(started.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.loadedClassesStrict.name to true)))).isEmpty())
+    }
+
+    @Test
+    fun `the test task's own dependencies that start a process are its outside processes`() {
+        val project = org.gradle.testfixtures.ProjectBuilder.builder().withProjectDir(File(root, "p")).build()
+        project.plugins.apply("java")
+        val server = project.tasks.register("startServer", org.gradle.api.tasks.Exec::class.java)
+        val test = project.tasks.named("test", org.gradle.api.tasks.testing.Test::class.java).get()
+        assertEquals(emptyList(), io.github.zeuspizza.yoriwake.gradle.tasks.outsideProcessTasks(test))
+
+        test.dependsOn(server)
+
+        assertEquals(
+            listOf(":test depends on :startServer, which starts a process of its own"),
+            io.github.zeuspizza.yoriwake.gradle.tasks.outsideProcessTasks(test),
+        )
+    }
 }
+

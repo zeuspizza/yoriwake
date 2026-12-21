@@ -146,6 +146,9 @@ class DoctorMojo : AbstractMojo() {
                     handed = runCatching { view.handedPaths() }.getOrNull(),
                     namedInClasses = DoctorGaps.namedInClasses(view.classpathFiles(), view.buildDirs.values, view.testOutputFiles()),
                     trackedDirs = memo.trackedDirs,
+                    hostEvidence = mapOf(
+                        SettingsCatalog.loadedClassesStrict.closes!!.token to beforeIntegrationTests(project),
+                    ).filterValues { it.isNotEmpty() },
                 ),
                 mapDir,
             )
@@ -238,6 +241,17 @@ class DoctorMojo : AbstractMojo() {
         )
         else -> null
     }
+
+    /**
+     * The module's executions bound to `pre-integration-test`, where a build starts the server or
+     * container its integration tests call, a process that may load the module's classes where no
+     * test JVM does.
+     */
+    private fun beforeIntegrationTests(project: MavenProject): List<String> =
+        project.build.plugins.flatMap { plugin ->
+            plugin.executions.filter { it.phase == "pre-integration-test" }
+                .map { "${plugin.artifactId}'s execution ${it.id} runs at pre-integration-test, before the tests it may start a process for" }
+        }
 
     /** Maven's own JVM forks the tests unless the POM or the command line names another, whose version nobody read here. */
     private fun testJava(configuration: Xpp3Dom): Int? {

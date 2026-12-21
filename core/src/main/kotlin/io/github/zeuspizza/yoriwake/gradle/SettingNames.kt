@@ -22,4 +22,5 @@ internal object SettingNames {
     const val INSTRUMENTED_SECONDS = "yoriwake.audit.instrumentedSeconds"
     const val UNINSTRUMENTED_SECONDS = "yoriwake.audit.uninstrumentedSeconds"
     const val REPLAY = "yoriwake.replay"
+    const val LOADED_CLASSES_STRICT = "yoriwake.loadedClassesStrict"
 }

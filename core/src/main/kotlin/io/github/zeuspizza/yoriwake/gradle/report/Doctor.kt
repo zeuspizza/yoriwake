@@ -459,6 +459,8 @@ internal object Doctor {
         val taskInputs: List<String> = emptyList(),
         /** One tracked path per directory of the checkout, root-relative; null when the host read none. */
         val trackedDirs: List<String>? = null,
+        /** What the host's build model shows of a gap, by its token: each a line of evidence. */
+        val hostEvidence: Map<String, List<String>> = emptyMap(),
     ) {
         /** Whether a run declines this task, so that nothing is recorded or selected for it. */
         val declined: Boolean get() = scopeRefusal != null || runDecline != null

@@ -44,6 +44,7 @@ internal object DoctorGaps {
         SettingsCatalog.pathIgnoreNodeStrict to Detector.Task(::nodeProjects),
         SettingsCatalog.pathIgnoreDefaults to Detector.Task(::nestedBuilds),
         SettingsCatalog.trustedMaps to Detector.Build(::unvettedMaps),
+        SettingsCatalog.loadedClassesStrict to Detector.Task(::outsideProcesses),
     )
 
     /** A level's closes and the facts its detectors could not read, as `not-checked` findings. */
@@ -182,6 +183,20 @@ internal object DoctorGaps {
                 "on GitHub Actions, zeuspizza/yoriwake-action does this itself".takeIf { facts.host.action && ci.any { it.github } },
                 "see ${Doctor.REFERENCE}#who-can-write-the-map-you-restore",
             ),
+        )
+    }
+
+    /**
+     * A process outside the test JVMs the tests may call, which can load the build's classes where
+     * no test JVM does: a task or execution the host runs before the tests that starts one, or
+     * Testcontainers on the classpath.
+     */
+    private fun outsideProcesses(facts: Doctor.TaskFacts): Outcome? {
+        val found = facts.hostEvidence[SettingsCatalog.loadedClassesStrict.closes!!.token].orEmpty() +
+            listOfNotNull("Testcontainers is on the test runtime classpath".takeIf { facts.scan?.testcontainers == true })
+        return if (found.isEmpty()) null else Evidence(
+            "the tests may call a process outside the test JVMs, which can load a class of the build no test JVM loads",
+            found,
         )
     }
 }

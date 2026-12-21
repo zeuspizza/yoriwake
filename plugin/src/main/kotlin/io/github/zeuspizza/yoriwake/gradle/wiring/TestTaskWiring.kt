@@ -316,7 +316,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
             // Beside the selecting properties configureSelection sets, or a decline's refusal.
             test.systemProperty(OBSERVE_PROPERTY, "true")
         }
-        val recording = settings.loaded
+        val strictUnion = values[SettingsCatalog.loadedClassesStrict]
+        val recording = settings.loaded && !strictUnion
         // Why it refused, not just that it did. A build's own `test.includes`/`excludes` define
         // which classes are tests and do not refuse; `--tests` and per-run filters narrow the run
         // and do. The patterns set by now are the build script's: this runs once every build script
@@ -416,7 +417,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // lists switched off produces no union.
         val wholeTask = project.provider { filterVerdict.get().definesTheTask && recording }
         val notWholeTask = project.provider {
-            if (!recording) "it ran with -P${Settings.LOADED}=false" else "its tests were filtered by ${filterVerdict.get().detail}"
+            if (strictUnion) "it ran with loadedClassesStrict"
+            else if (!recording) "it ran with -P${Settings.LOADED}=false" else "its tests were filtered by ${filterVerdict.get().detail}"
         }
         val unionFilter = project.provider { unionFilterOf(test).orEmpty() }
         // Only a run that executed the whole suite may date the map, since unobserved records keep

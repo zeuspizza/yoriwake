@@ -610,6 +610,15 @@ public abstract class YoriwakeExtension {
      */
     public abstract val narrowLineOnlyChanges: org.gradle.api.provider.Property<Boolean>
 
+    /**
+     * Makes a recording keep no list of the classes its test JVMs loaded: `loadedClassesStrict = true`,
+     * or `-Pyoriwake.loadedClassesStrict` for one invocation. Without the list, a change to a class
+     * no test executes runs every test instead of none, which a class only a process outside the
+     * test JVMs loads (a server the tests start and call) needs. Takes effect from the next
+     * recording. Off by default.
+     */
+    public abstract val loadedClassesStrict: org.gradle.api.provider.Property<Boolean>
+
     init {
         @Suppress("LeakingThis")
         enabled.convention(true)
@@ -626,5 +635,7 @@ public abstract class YoriwakeExtension {
         pathIgnoreDefaults.convention(true)
         @Suppress("LeakingThis")
         pathIgnoreNodeStrict.convention(false)
+        @Suppress("LeakingThis")
+        loadedClassesStrict.convention(false)
     }
 }

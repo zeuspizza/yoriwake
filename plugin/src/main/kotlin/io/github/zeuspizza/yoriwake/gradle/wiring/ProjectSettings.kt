@@ -117,6 +117,9 @@ internal object ProjectSettings {
             val names = s.extension { it.systemPropertyIgnore.getOrElse(emptyList()) }.orEmpty()
             if (s.validate) validNames(names, "systemPropertyIgnore", s.project.path) else names
         },
+        SettingsCatalog.loadedClassesStrict to { s: Source ->
+            s.settings.loadedClassesStrict ?: s.extension { it.loadedClassesStrict.getOrElse(false) } ?: false
+        },
     )
 
     private const val RUN_PLAN = "read only by the run plan, which decides from it and the other run flags together what a run is"

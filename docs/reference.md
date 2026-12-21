@@ -206,8 +206,8 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   the task can read, or is a Kotlin class (except a file of nothing but `inline` functions, read
   through the classes that inlined it); when the capture left tests out for that run only
   (`--tests`, an IDE), or one of its test JVMs listed nothing or did not finish; and after
-  `-Pyoriwake.internal.loaded=false` (on Maven `-Dyoriwake.internal.loaded=false`), which records no
-  list and drops the one the map had. A capture that leaves tests out by a filter the build sets (a
+  `loadedClassesStrict` ([Closing the known gaps](#closing-the-known-gaps)), which records no
+  list and drops the one the map had, as the unsupported `-Pyoriwake.internal.loaded=false` does. A capture that leaves tests out by a filter the build sets (a
   tag, engine, category or group, or a name pattern of the build script) keeps its list for runs
   under the same filter only. A selecting run that runs everything records the list as a capture
   does; a narrowed one keeps the list it found. On Maven the filters that key it are `groups`, tags,
@@ -1103,6 +1103,8 @@ Three things differ:
     `alwaysRun` runs them every time, and
     `alwaysRun.add("@org.testcontainers.junit.jupiter.Testcontainers")` every test class carrying
     that annotation ([Properties and tasks](commands.md#properties-and-tasks)).
+  - Or set `loadedClassesStrict` ([Closing the known gaps](#closing-the-known-gaps)): a change to
+    any class no test executes then runs every test of the task.
   - A container image the test builds itself from the project's jar (Testcontainers'
     `ImageFromDockerfile().withFileFromPath(...)`) is different: the test JVM reads the jar, which
     counts as a read of each class file in it, under `BOOT-INF/classes/` or `WEB-INF/classes/`
@@ -2125,7 +2127,8 @@ The settings it suggests come in three blocks, never mixed:
   `pathIgnoreNodeStrict` for a [Node project the defaults leave out](#the-defaults) where a compiled
   class names `node` and none names another Node tool; `pathIgnoreDefaults = false` for a build
   kept beside this one that the defaults leave out, which no class names and the test task is not
-  handed; and, for the build, `trustedMaps` for a CI file that restores the map on pull requests
+  handed; `loadedClassesStrict` for a process outside the test JVMs the tests may call; and, for
+  the build, `trustedMaps` for a CI file that restores the map on pull requests
   without the action and without a trusted list ([how to write one](#who-can-write-the-map-you-restore)).
 - **Opt-ins that run fewer tests** are the settings that can skip a test the safe rule would run
   (`recordSequentially`, `narrowPlainRunners`, `narrowDependencies`, `narrowLineOnlyChanges`), each
@@ -2206,6 +2209,25 @@ prints the configuration your answers give (the same lines the printed form give
 a final yes writes them to a file you name. A gap closed outside the build script (`trustedMaps`) is
 listed with what to do. It never edits a build script, and refuses a `doctor.json` another release
 wrote. Without a terminal it prints the questions and the gaps and asks nothing.
+
+## Closing the known gaps
+
+A known gap is a case where the default skips a test that should run, documented beside the rule
+it bends. Each has a setting that closes it, off by default, which runs more tests than the
+default; `yoriwakeDoctor` offers one only where the build shows its gap ([Checking a build before
+its first run](#checking-a-build-before-its-first-run)). Each takes the extension property, the
+`-P` property of its name with `yoriwake.` before it, which overrides the extension, the Maven
+plugin's `<configuration>` element, or the `-D` property of the `-P` one's name, which overrides the
+element.
+
+- `loadedClassesStrict`: a class of the build that only a process outside the test JVMs loads, such
+  as a server the tests start and call, is in no test JVM's loaded classes, so a change to it runs
+  no test ([State kept outside the test JVM](#what-is-not-supported)). Set, a recording keeps no
+  list of the classes its test JVMs loaded, so a change to any class no test executes runs every
+  test instead of none. It takes effect from the next recording. The doctor offers it when the
+  test task depends on a task that starts a process (`Exec`, `JavaExec`, `bootRun`, Jib, Docker),
+  when an execution of the module is bound to `pre-integration-test` on Maven, or when
+  Testcontainers is on the test runtime classpath.
 
 ## Observing before you select
 
@@ -2875,7 +2897,8 @@ the Gradle plugin.
   per child element, `<variable>DB_MODE</variable>`, `<property>build.*</property>`) and
   `<recordSequentially>`, `<narrowDependencies>`, `<narrowLineOnlyChanges>` and
   `<narrowPlainRunners>` are read per module too, a module with no plugin entry of its own taking
-  the root's; the `-D` of the same name overrides each of the last four. `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
+  the root's; the `-D` of the same name overrides each of the last four. So are the settings that
+  [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, each overridden by its `-D`. `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
   `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
   (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for
   Gradle's `Test` task) are read the same way, with no `-D` form ([on Maven](#on-maven)). An

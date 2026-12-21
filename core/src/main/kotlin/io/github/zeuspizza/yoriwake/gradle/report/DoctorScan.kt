@@ -17,15 +17,22 @@ internal object DoctorScan {
 
     /**
      * [engines] by implementation class; [unread] names the entries the budget or an I/O error left
-     * unread, so an empty list of natives is a finding only when it is empty too.
+     * unread, so an empty list of natives is a finding only when it is empty too. [testcontainers]
+     * says whether Testcontainers is on the classpath.
      */
-    data class Result(val engines: List<String>, val natives: List<Native>, val unread: List<String>)
+    data class Result(
+        val engines: List<String>,
+        val natives: List<Native>,
+        val unread: List<String>,
+        val testcontainers: Boolean = false,
+    )
 
     /** About a large classpath's worth of entries; reaching it says so rather than answering "none". */
     const val ENTRY_BUDGET = 2_000_000
     const val TIME_BUDGET_MILLIS = 30_000L
 
     private const val ENGINE_SERVICE = "META-INF/services/org.junit.platform.engine.TestEngine"
+    private const val TESTCONTAINERS = "org/testcontainers/containers/GenericContainer.class"
     private val NATIVE = Regex(".*\\.(so(\\.[0-9.]+)?|dylib|jnilib|dll)")
 
     fun scan(
@@ -39,6 +46,7 @@ internal object DoctorScan {
         val present = mutableMapOf<File, MutableSet<String>>()
         val texts = mutableMapOf<File, MutableMap<String, String>>()
         val engines = linkedSetOf<String>()
+        var testcontainers = false
         val found = mutableListOf<Pair<String, File>>()
         val unread = mutableListOf<String>()
         val started = clock()
@@ -53,6 +61,7 @@ internal object DoctorScan {
                     file.isDirectory -> file.walkTopDown().filter(File::isFile).forEach { child ->
                         entries++
                         val name = child.relativeTo(file).invariantSeparatorsPath
+                        if (name == TESTCONTAINERS) testcontainers = true
                         visit(name, { child.readText() }, asked, present, texts, engines, found, file)
                     }
                     file.isFile -> ZipFile(file).use { zip ->
@@ -61,6 +70,7 @@ internal object DoctorScan {
                             val entry = all.nextElement()
                             if (entry.isDirectory) continue
                             entries++
+                            if (entry.name == TESTCONTAINERS) testcontainers = true
                             visit(
                                 entry.name, { zip.getInputStream(entry).use { it.readBytes().decodeToString() } },
                                 asked, present, texts, engines, found, file,
@@ -97,7 +107,7 @@ internal object DoctorScan {
                 }
             Native(fileName, holder.name, verdict)
         }
-        return Result(engines.toList(), natives, unread)
+        return Result(engines.toList(), natives, unread, testcontainers)
     }
 
     private fun visit(

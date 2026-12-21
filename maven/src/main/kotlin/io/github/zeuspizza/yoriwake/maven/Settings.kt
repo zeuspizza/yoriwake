@@ -180,6 +180,19 @@ internal class Settings(
                 ?: false
 
         /**
+         * [project]'s value of a switch with both forms, `-D[property]` over [element], the module's
+         * element of that name, or null when neither is given.
+         */
+        private fun switchOf(project: MavenProject, session: MavenSession, property: String, element: Xpp3Dom?): Boolean? =
+            session.userProperties.getProperty(property)?.let { parseFlag("-D$property", it) }
+                ?: element?.value?.let { parseFlag("${project.artifactId}'s <${element.name}>", it.trim()) }
+
+        /** `-Dyoriwake.loadedClassesStrict` over the module's `<loadedClassesStrict>`; null when neither is given. */
+        fun loadedClassesStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
+            project, session, SettingNames.LOADED_CLASSES_STRICT, moduleConfiguration(project, session)?.getChild("loadedClassesStrict"),
+        )
+
+        /**
          * [project]'s `<pathIgnore>` and `<stampedFiles>`, one entry per child element, and
          * `<pathIgnoreDefaults>` and `<pathIgnoreNodeStrict>`, read where `<narrowLineOnlyChanges>` is. No `-D` form, as Gradle
          * has no `-P` one: a declaration that stops a change from running tests belongs in the

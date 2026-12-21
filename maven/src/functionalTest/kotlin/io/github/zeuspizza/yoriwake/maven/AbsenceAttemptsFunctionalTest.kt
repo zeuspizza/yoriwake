@@ -79,6 +79,27 @@ class AbsenceAttemptsFunctionalTest {
     """.trimIndent() + "\n"
 
     @Test
+    fun `a class no test JVM loads runs no test, and every test under loadedClassesStrict`(@TempDir dir: File) {
+        val project = committed(dir)
+        capture(project).succeeded()
+        assertNotNull(union(project))
+        editOrphan(project)
+
+        val narrowed = selectLib(project)
+        assertFalse("Running dev.demo.lib.GreeterTest" in narrowed, narrowed)
+
+        git(project, "reset", "-q", "--hard", "HEAD~1")
+        val captured = capture(project, "-Dyoriwake.loadedClassesStrict").succeeded().output
+        assertContains(captured, "keeps no loaded-class union: it ran with loadedClassesStrict")
+        assertEquals(null, union(project))
+        editOrphan(project)
+
+        val everything = selectLib(project)
+        assertContains(everything, "Running dev.demo.lib.GreeterTest")
+        assertContains(everything, "Running dev.demo.lib.CounterTest")
+    }
+
+    @Test
     fun `a class only one of two forks loads is in the union and runs the test that loads it`(@TempDir dir: File) {
         val project = committed(dir, "<forkCount>2</forkCount><reuseForks>false</reuseForks>", loader)
         capture(project).succeeded()

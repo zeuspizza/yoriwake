@@ -44,6 +44,9 @@ internal class ModuleSettings private constructor(val project: MavenProject, val
             SettingsCatalog.stampedConstants to { m: ModuleSettings -> Settings.stampedConstantsOf(m.project, m.session) },
             SettingsCatalog.environmentInclude to { m: ModuleSettings -> m.environment.environmentInclude },
             SettingsCatalog.systemPropertyIgnore to { m: ModuleSettings -> m.environment.systemPropertyIgnore },
+            SettingsCatalog.loadedClassesStrict to { m: ModuleSettings ->
+                Settings.loadedClassesStrictOf(m.project, m.session) ?: false
+            },
         )
 
         /** The entries Maven reads that have no per-module reader here, each with where it is read instead. */

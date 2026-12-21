@@ -125,12 +125,14 @@ internal class Recording(
     private val budgets = session.projects.associate { it.id to Settings.isolatedCaptureBudgetOf(it, session) }
 
     /**
-     * Whether each module's test JVMs list the classes they load: on unless `-Dyoriwake.internal.loaded=false`.
-     * Read now, so that a value meant as `false` but not one fails the build instead of recording.
+     * Whether each module's test JVMs list the classes they load: on unless `loadedClassesStrict` or
+     * `-Dyoriwake.internal.loaded=false`. Read now, so that a value meant as `false` but not one fails
+     * the build instead of recording.
      */
     private val loaded = session.projects.associate { project ->
         project.id to (Declines.property(project, session, INTERNAL_LOADED)?.let { Settings.parseFlag("-D$INTERNAL_LOADED", it.trim()) } ?: true)
     }
+    private val strictUnion = session.projects.associate { it.id to settingsOf(it)[SettingsCatalog.loadedClassesStrict] }
 
     init {
         if (start != null && wired.isNotEmpty() && reachesTests()) startTree()
@@ -604,7 +606,7 @@ internal class Recording(
     }
 
     /** Whether this run's test JVMs list the classes they load; see [loaded]. */
-    private fun recordsLoaded(project: MavenProject): Boolean = loaded[project.id] ?: true
+    private fun recordsLoaded(project: MavenProject): Boolean = (loaded[project.id] ?: true) && strictUnion[project.id] != true
 
     /**
      * Why this run's loaded-class union may not speak for the whole execution, or null when it may:
@@ -612,6 +614,7 @@ internal class Recording(
      * instead ([unionFilterOf]). A Failsafe execution keeps none ([failsafeDoubt]).
      */
     private fun notWholeTaskOf(project: MavenProject, execution: MojoExecution, undated: String?): String? {
+        if (strictUnion[project.id] == true) return "it ran with loadedClassesStrict"
         if (!recordsLoaded(project)) return "it ran with -D$INTERNAL_LOADED=false"
         if (undated != null) return "the run could not date the map ($undated)"
         return failsafeDoubt(execution)
