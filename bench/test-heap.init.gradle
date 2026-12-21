@@ -6,7 +6,9 @@
  * build of both arms carries it and the results file records it.
  *
  * Set when the task graph is ready, after every build script's own `configureEach`, for the same
- * reason as guest-selection-off.init.gradle.
+ * reason as guest-selection-off.init.gradle. On every test task of the build, not only those in the
+ * graph, for the same reason as guest-tests.init.gradle: the heap is among the inputs a build edit
+ * is judged by.
  */
 def heap = System.getProperty('yoriwake.harness.testHeap')
 if (heap != null) {
@@ -15,10 +17,12 @@ if (heap != null) {
         def unit = units[size[-1].toLowerCase()]
         unit == null ? size as long : (size[0..-2] as long) * unit
     }
-    gradle.taskGraph.whenReady { graph ->
-        graph.allTasks.findAll { it instanceof Test }.each { task ->
-            if (task.maxHeapSize == null || bytes(task.maxHeapSize) < bytes(heap)) {
-                task.maxHeapSize = heap
+    gradle.taskGraph.whenReady {
+        gradle.rootProject.allprojects { project ->
+            project.tasks.withType(Test).configureEach { task ->
+                if (task.maxHeapSize == null || bytes(task.maxHeapSize) < bytes(heap)) {
+                    task.maxHeapSize = heap
+                }
             }
         }
     }

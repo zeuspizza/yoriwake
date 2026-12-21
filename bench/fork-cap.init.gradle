@@ -7,13 +7,17 @@
  * the results file says so (`max_parallel_forks`).
  *
  * Set when the task graph is ready, after every build script's own `configureEach`, for the same
- * reason as guest-selection-off.init.gradle.
+ * reason as guest-selection-off.init.gradle. On every test task of the build, not only those in the
+ * graph, for the same reason as guest-tests.init.gradle: the fork count is among the inputs a build
+ * edit is judged by.
  */
 def cap = System.getProperty('yoriwake.harness.forkCap')
 if (cap != null) {
-    gradle.taskGraph.whenReady { graph ->
-        graph.allTasks.findAll { it instanceof Test }.each { task ->
-            task.maxParallelForks = Math.min(task.maxParallelForks, cap as int)
+    gradle.taskGraph.whenReady {
+        gradle.rootProject.allprojects { project ->
+            project.tasks.withType(Test).configureEach { task ->
+                task.maxParallelForks = Math.min(task.maxParallelForks, cap as int)
+            }
         }
     }
 }
