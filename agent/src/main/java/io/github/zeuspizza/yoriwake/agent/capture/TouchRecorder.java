@@ -11,7 +11,6 @@ import java.nio.file.Paths;
 import java.security.ProtectionDomain;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -35,9 +34,13 @@ public final class TouchRecorder implements CaptureSession.Touches {
     public static final TouchRecorder JVM = new TouchRecorder();
 
     final Object lock = new Object();
-    private final Set<String> seen = new HashSet<>();
-    /** Reads and lookups seen since the plan started, so the first one after discovery is kept. */
-    private final Set<String> seenNamed = new HashSet<>();
+    /**
+     * Every touch seen, by kind and then value: true once a named touch was seen since the plan
+     * started, so the first one after discovery is kept. One entry per distinct touch, keyed by the
+     * caller's own value: a large suite touches hundreds of thousands of them, and the recording
+     * JVM's heap is the host's test heap.
+     */
+    private final Map<String, Map<String, Boolean>> seen = new HashMap<>();
     /** Written under {@link #lock}; volatile so the environment sink reads it without the lock. */
     private volatile boolean planStarted;
     private List<String[]> pending = new ArrayList<>();
@@ -751,7 +754,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
 
     void touch(String kind, String value) {
         synchronized (lock) {
-            if (seen.add(kind + '\t' + value)) {
+            if (seenOf(kind).putIfAbsent(value, Boolean.FALSE) == null) {
                 pending.add(new String[] {kind, value});
             }
         }
@@ -760,11 +763,22 @@ public final class TouchRecorder implements CaptureSession.Touches {
     /** Kept from the plan's start on, whether or not discovery already saw the same one. */
     void touchNamed(String kind, String value) {
         synchronized (lock) {
-            boolean fresh = seen.add(kind + '\t' + value);
-            if (planStarted ? seenNamed.add(kind + '\t' + value) : fresh) {
+            Map<String, Boolean> values = seenOf(kind);
+            Boolean before = values.get(value);
+            if (planStarted ? !Boolean.TRUE.equals(before) : before == null) {
+                values.put(value, planStarted);
                 pending.add(new String[] {kind, value});
             }
         }
+    }
+
+    private Map<String, Boolean> seenOf(String kind) {
+        Map<String, Boolean> values = seen.get(kind);
+        if (values == null) {
+            values = new HashMap<>();
+            seen.put(kind, values);
+        }
+        return values;
     }
 
     static final String MANIFEST = "META-INF/MANIFEST.MF";

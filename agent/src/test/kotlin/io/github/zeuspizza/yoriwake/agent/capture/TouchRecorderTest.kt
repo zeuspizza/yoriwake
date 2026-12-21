@@ -510,6 +510,79 @@ class TouchRecorderTest {
     }
 
     @Test
+    fun `the same value under two kinds is two touches`() {
+        val recorder = TouchRecorder()
+        recorder.touchNamed(AgentContract.TOUCH_LOOKUP, "com.acme.A")
+        recorder.touchNamed(AgentContract.TOUCH_LOADED, "com.acme.A")
+
+        assertEquals(
+            listOf(AgentContract.TOUCH_LOOKUP to "com.acme.A", AgentContract.TOUCH_LOADED to "com.acme.A"),
+            drained(recorder),
+        )
+    }
+
+    @Test
+    fun `a named touch is kept once in discovery, once more after the plan starts, then never again`() {
+        val recorder = TouchRecorder()
+        recorder.touchNamed(AgentContract.TOUCH_LOOKUP, "com.acme.A")
+        recorder.touchNamed(AgentContract.TOUCH_LOOKUP, "com.acme.A")
+        recorder.planStarted()
+        recorder.touchNamed(AgentContract.TOUCH_LOOKUP, "com.acme.A")
+        recorder.touchNamed(AgentContract.TOUCH_LOOKUP, "com.acme.A")
+
+        assertEquals(List(2) { AgentContract.TOUCH_LOOKUP to "com.acme.A" }, drained(recorder))
+    }
+
+    @Test
+    fun `a named touch first made after the plan starts is kept once`() {
+        val recorder = TouchRecorder()
+        recorder.planStarted()
+        recorder.touchNamed(AgentContract.TOUCH_LOOKUP, "com.acme.A")
+        recorder.touchNamed(AgentContract.TOUCH_LOOKUP, "com.acme.A")
+
+        assertEquals(listOf(AgentContract.TOUCH_LOOKUP to "com.acme.A"), drained(recorder))
+    }
+
+    @Test
+    fun `an unnamed touch seen in discovery is not kept again after the plan starts`() {
+        val recorder = TouchRecorder()
+        recorder.touch(AgentContract.TOUCH_JAR_REACHED, "lib.jar")
+        recorder.planStarted()
+        recorder.touch(AgentContract.TOUCH_JAR_REACHED, "lib.jar")
+
+        assertEquals(listOf(AgentContract.TOUCH_JAR_REACHED to "lib.jar"), drained(recorder))
+    }
+
+    @Test
+    fun `an unnamed touch neither hides a named one after the plan starts nor brings it back`() {
+        val recorder = TouchRecorder()
+        recorder.touch(AgentContract.TOUCH_LOOKUP, "com.acme.A")
+        recorder.touchNamed(AgentContract.TOUCH_LOOKUP, "com.acme.A")
+        recorder.planStarted()
+        recorder.touchNamed(AgentContract.TOUCH_LOOKUP, "com.acme.A")
+        recorder.touch(AgentContract.TOUCH_LOOKUP, "com.acme.A")
+        recorder.touchNamed(AgentContract.TOUCH_LOOKUP, "com.acme.A")
+
+        assertEquals(
+            listOf(AgentContract.TOUCH_LOOKUP to "com.acme.A", AgentContract.TOUCH_LOOKUP to "com.acme.A"),
+            drained(recorder),
+        )
+    }
+
+    @Test
+    fun `a touch drained once is not kept in a later drain`() {
+        val recorder = TouchRecorder()
+        recorder.planStarted()
+        recorder.touch(AgentContract.TOUCH_JAR_REACHED, "lib.jar")
+        recorder.touchNamed(AgentContract.TOUCH_LOOKUP, "com.acme.A")
+        assertEquals(2, drained(recorder).size)
+        recorder.touch(AgentContract.TOUCH_JAR_REACHED, "lib.jar")
+        recorder.touchNamed(AgentContract.TOUCH_LOOKUP, "com.acme.A")
+
+        assertEquals(emptyList(), drained(recorder))
+    }
+
+    @Test
     fun `a call that can reach any class, such as the whole loaded set, counts as a lookup of every class`() {
         val recorder = TouchRecorder()
         recorder.lookup(Any())
