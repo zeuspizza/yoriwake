@@ -251,6 +251,25 @@ class GeneratedClasspathFilesFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `under otherModulesStrict another module's test source the task cannot load runs its tests`(@TempDir dir: File) {
+        val helper = File(dir, "lib/src/test/java/dev/lib/LibHelper.java")
+        helper.apply { parentFile.mkdirs() }.writeText("package dev.lib;\nclass LibHelper { int n() { return 1; } }\n")
+        fixture(dir)
+        capture(dir)
+        helper.writeText("package dev.lib;\nclass LibHelper { int n() { return 2; } }\n")
+
+        val narrowed = select(dir)
+        val explainedNarrowed = runner(dir, ":app:yoriwakeExplainTest").build().output
+        assertEquals(emptySet(), ranTests(app(dir)), narrowed)
+        assertContains(explainedNarrowed, "are no change: lib/src/test/java/dev/lib/LibHelper.java")
+
+        val strict = select(dir, "-Pyoriwake.otherModulesStrict")
+        val explained = runner(dir, ":app:yoriwakeExplainTest", "-Pyoriwake.otherModulesStrict").build().output
+        assertTrue("dev.sample.LegacyTest" in ranTests(app(dir)), strict)
+        assertFalse("are no change: lib/" in explained, explained)
+    }
+
+    @Test
     fun `a sibling jar's manifest attribute the normalization ignores runs no test that reads it, and another still does`(@TempDir dir: File) {
         fixture(dir, "normalization { runtimeClasspath { metaInf { ignoreAttribute(\"Build-Revision\") } } }")
         capture(dir, "-Prev=r1")

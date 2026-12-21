@@ -151,6 +151,32 @@ class AbsenceAttemptsFunctionalTest {
         assertContains(strict, "Running dev.demo.lib.CounterTest")
     }
 
+    /** First by name, and touches nothing GreeterTest does: two classes before it, out of its window. */
+    private val unrelatedFirst = "lib/src/test/java/dev/demo/lib/AaUnrelatedTest.java" to """
+        package dev.demo.lib;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertEquals;
+        class AaUnrelatedTest { @Test void runs() { assertEquals(2, 1 + 1); } }
+    """.trimIndent()
+
+    @Test
+    fun `an edited test class runs the tests from its window, and under editedTestClassStrict every test of its JVM`(@TempDir dir: File) {
+        val project = committed(dir, "<runOrder>alphabetical</runOrder>", unrelatedFirst)
+        capture(project).succeeded()
+        File(project, "lib/src/test/java/dev/demo/lib/GreeterTest.java").edit { it.replace("\"Hello, Ada\"", "\"Hello, \" + \"Ada\"") }
+        git(project, "commit", "-q", "-am", "an edit to GreeterTest")
+
+        val narrowed = selectLib(project)
+        val strict = FunctionalMaven.run(
+            maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1", "-Dyoriwake.editedTestClassStrict",
+        ).succeeded().output
+
+        assertContains(narrowed, "Running dev.demo.lib.GreeterTest")
+        assertFalse("Running dev.demo.lib.AaUnrelatedTest" in narrowed, narrowed)
+        assertContains(strict, "Running dev.demo.lib.GreeterTest")
+        assertContains(strict, "Running dev.demo.lib.AaUnrelatedTest")
+    }
+
     @Test
     fun `a class only one of two forks loads is in the union and runs the test that loads it`(@TempDir dir: File) {
         val project = committed(dir, "<forkCount>2</forkCount><reuseForks>false</reuseForks>", loader)
