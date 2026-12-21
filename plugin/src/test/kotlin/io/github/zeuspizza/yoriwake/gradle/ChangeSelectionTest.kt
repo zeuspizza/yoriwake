@@ -840,6 +840,7 @@ class ChangeSelectionTest {
         // And Android is genuinely covered, so a later edit cannot quietly drop it.
         assertContains(YoriwakePlugin.HOST_PLUGINS, "com.android.application")
         assertContains(YoriwakePlugin.HOST_PLUGINS, "com.android.library")
+        assertContains(YoriwakePlugin.HOST_PLUGINS, "com.android.kotlin.multiplatform.library")
     }
 
     @Test
