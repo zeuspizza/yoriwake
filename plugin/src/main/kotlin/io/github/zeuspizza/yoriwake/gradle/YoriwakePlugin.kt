@@ -48,6 +48,7 @@ public abstract class YoriwakePlugin : Plugin<Project> {
         settings = Settings.of(project)
         wiring = TestTaskWiring(settings)
         val extension = project.extensions.create("yoriwake", YoriwakeExtension::class.java)
+        followStrict(project, extension, settings)
         // Whatever the plugin later declines: setting up the server changes nothing in the build.
         McpSetupTask.register(project, project.cacheDir())
 
@@ -652,6 +653,14 @@ public abstract class YoriwakeExtension {
      */
     public abstract val otherModulesStrict: org.gradle.api.provider.Property<Boolean>
 
+    /**
+     * Turns on every setting that closes a known gap and needs no input: `strict = true`, or
+     * `-Pyoriwake.strict` (in the root `gradle.properties`, for every project) for one invocation.
+     * Each such setting the build sets itself keeps its value; later releases add theirs. Off by
+     * default.
+     */
+    public abstract val strict: org.gradle.api.provider.Property<Boolean>
+
     init {
         @Suppress("LeakingThis")
         enabled.convention(true)
@@ -678,5 +687,23 @@ public abstract class YoriwakeExtension {
         editedTestClassStrict.convention(false)
         @Suppress("LeakingThis")
         otherModulesStrict.convention(false)
+        @Suppress("LeakingThis")
+        strict.convention(false)
+    }
+}
+
+/**
+ * Makes each setting `strict` covers that has an extension property take its closing value when
+ * not set, with `strict` on: `-Pyoriwake.strict` over the extension's own. A value the build sets,
+ * by the property or its `-P` form, wins; every reader sees the result through the property.
+ */
+internal fun followStrict(project: Project, extension: YoriwakeExtension, settings: Settings) {
+    val strict = project.provider { settings.strict ?: extension.strict.get() }
+    @Suppress("UNCHECKED_CAST")
+    SettingsCatalog.STRICT.forEach { entry ->
+        val name = entry.extension ?: return@forEach
+        val property = YoriwakeExtension::class.java.getMethod("get" + name.replaceFirstChar(Char::uppercase))
+            .invoke(extension) as org.gradle.api.provider.Property<Any>
+        property.convention(strict.map { SettingsCatalog.unset(entry as SettingsCatalog.Entry<Any?>, it)!! })
     }
 }

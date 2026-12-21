@@ -107,6 +107,8 @@ internal object Doctor {
         val optIns: List<Finding>,
         /** The settings that close a gap this task shows ([DoctorGaps]). */
         val closes: List<Finding> = emptyList(),
+        /** The line that turns on `strict`, when [closes] offers two or more settings it covers ([strictCovers]). */
+        val strict: String? = null,
     )
 
     /** What the build as a whole answers, printed once per build. */
@@ -241,6 +243,22 @@ internal object Doctor {
     }.getOrNull()
 
     private val PULL_REQUEST = Regex("""\bpull_request(_target)?\b""")
+
+    /**
+     * The line that turns `strict` on for the whole build on [host]: in the root `gradle.properties`
+     * on Gradle, since an extension is per project, and in the root POM on Maven, which every module
+     * inherits.
+     */
+    fun strictLine(host: Host): String = when (host) {
+        Host.GRADLE -> "${SettingNames.STRICT}=true  (in the root gradle.properties)"
+        Host.MAVEN -> "<strict>true</strict>  (in the root POM's yoriwake plugin <configuration>)"
+    }
+
+    /** The settings among [closes] that `strict` turns on, when there are two or more: one line then saves lines. */
+    fun strictCovers(closes: List<Finding>): List<String> {
+        val covered = SettingsCatalog.STRICT.map { it.name }
+        return closes.mapNotNull { it.setting }.filter { it in covered }.distinct().takeIf { it.size >= 2 }.orEmpty()
+    }
 
     /**
      * The line that sets [entry] to [shown] on [host]: on Gradle the extension's property where it
@@ -476,7 +494,8 @@ internal object Doctor {
         findings += map(facts, mapDir)
         val gaps = DoctorGaps.task(facts)
         findings += gaps.notChecked
-        return Report(facts.taskPath, findings, recommended(facts, findings), optIns(facts, findings), gaps.closes)
+        val strict = strictLine(facts.host).takeIf { strictCovers(gaps.closes).isNotEmpty() }
+        return Report(facts.taskPath, findings, recommended(facts, findings), optIns(facts, findings), gaps.closes, strict)
     }
 
     /** The task's declines, framework and parallelism, worded by the audit's own blockers. */

@@ -246,6 +246,53 @@ class WizardTest {
         assertFalse(output.contains("The questions"), output);
     }
 
+    private static final String NESTED = "yoriwake { pathIgnoreDefaults = false }";
+    private static final String STRICT = "yoriwake.strict=true  (in the root gradle.properties)";
+
+    /** [closesJson] with a second covered setting, and the root's `strict` covering both. */
+    private static File strictJson(File dir) throws IOException {
+        String json = new String(Files.readAllBytes(closesJson(dir, 2).toPath()), StandardCharsets.UTF_8)
+                .replace("\n  ]\n}\n", ",\n    {\"token\": \"closes-gap\", \"severity\": \"info\", \"source\": \"static\","
+                        + " \"sentence\": \"pathIgnoreDefaults closes a gap: a nested build\", \"remedy\": \"a cost\","
+                        + " \"details\": [], \"line\": \"" + NESTED.replace("\"", "\\\"") + "\","
+                        + " \"setting\": \"pathIgnoreDefaults\", \"gap\": \"nested-build-run\"}\n  ],\n"
+                        + "  \"strict\": {\"line\": \"" + STRICT + "\", \"covers\": [\"pathIgnoreNodeStrict\", \"pathIgnoreDefaults\"]}\n}\n");
+        File file = new File(dir, "doctor.json");
+        Files.write(file.toPath(), json.getBytes(StandardCharsets.UTF_8));
+        return file;
+    }
+
+    @Test
+    void strictIsAskedFirstAndAYesSkipsTheSettingsItCovers(@TempDir File dir) throws IOException {
+        Scripted console = new Scripted("y", "n");
+
+        String output = run(new Wizard(console), strictJson(dir));
+
+        assertTrue(console.prompts.get(0).startsWith("Turn on strict? It turns on pathIgnoreNodeStrict, pathIgnoreDefaults"), console.prompts.toString());
+        assertFalse(console.prompts.stream().anyMatch(p -> p.startsWith("Close this gap?")), console.prompts.toString());
+        assertTrue(output.contains("A setting that closes a gap: trustedMaps closes a gap"), output);
+        assertEquals(List.of(STRICT), printedLines(output));
+    }
+
+    @Test
+    void aNoToStrictAsksEachSettingItCovers(@TempDir File dir) throws IOException {
+        Scripted console = new Scripted("n", "y", "n", "n");
+
+        String output = run(new Wizard(console), strictJson(dir));
+
+        assertTrue(console.prompts.get(1).startsWith("Close this gap? pathIgnoreNodeStrict"), console.prompts.toString());
+        assertTrue(console.prompts.get(2).startsWith("Close this gap? pathIgnoreDefaults"), console.prompts.toString());
+        assertEquals(List.of(NODE), printedLines(output));
+    }
+
+    @Test
+    void withoutATerminalStrictIsListedFirst(@TempDir File dir) throws IOException {
+        String output = run(new Wizard(null), strictJson(dir));
+
+        int strict = output.indexOf("One line turns on pathIgnoreNodeStrict, pathIgnoreDefaults");
+        assertTrue(strict >= 0 && strict < output.indexOf("pathIgnoreNodeStrict closes a gap") && output.contains(STRICT), output);
+    }
+
     @Test
     void anotherReleasesFileIsRefused(@TempDir File dir) throws IOException {
         ByteArrayOutputStream err = new ByteArrayOutputStream();

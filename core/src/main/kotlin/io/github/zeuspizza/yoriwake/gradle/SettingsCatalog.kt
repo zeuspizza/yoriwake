@@ -371,6 +371,11 @@ internal object SettingsCatalog {
             Level.TASK,
         ),
     )
+    /** Turns on every setting in [STRICT] the build does not set itself. */
+    val strict = Entry(
+        "strict", Type.Flag, false, SettingNames.STRICT, narrowing = false, Read.ALWAYS,
+        extension = "strict", mavenElement = "strict", mavenProperty = SettingNames.STRICT,
+    )
 
     /**
      * Every entry. The order up to [replay] is the replay table's and the doctor's: a reorder
@@ -383,8 +388,18 @@ internal object SettingsCatalog {
         fullRunBranches, fullRunEveryBuilds, fullRunEveryDays, largeChangeThreshold, pathIgnore, pathIgnoreDefaults,
         pathIgnoreNodeStrict, stampedFiles, stampedConstants, notReadByTests, dependsOn, environmentInclude,
         systemPropertyIgnore, loadedClassesStrict, normalizationStrict, nativeReviewedStrict,
-        editedTestClassStrict, otherModulesStrict,
+        editedTestClassStrict, otherModulesStrict, strict,
     )
+
+    /**
+     * The settings [strict] turns on: every one that closes a known gap with a value of its own. A
+     * setting whose closing needs the user's input, such as a file, has none and is left out.
+     */
+    val STRICT: List<Entry<*>> = ENTRIES.filter { it.closes?.value != null }
+
+    /** [entry]'s value when it is not given: its closing value under [strict], else its default. */
+    fun <T> unset(entry: Entry<T>, strict: Boolean): T =
+        if (strict && entry in STRICT) entry.closes!!.value else entry.default
 
     /** The entry whose `-P` key is [property]. */
     fun of(property: String): Entry<*>? = ENTRIES.firstOrNull { it.property == property }

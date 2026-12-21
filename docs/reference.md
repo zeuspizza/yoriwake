@@ -2195,7 +2195,8 @@ and `replay` with `state` (`recommended`, `no-set`, `cannot-tell`, `stale`, `no-
 `not-checked`), `findings`, `recommended` (each with its `line`) and `questions` (`token`,
 `question`, and the lines `yes` and `no` add); and `closes`, every task's and the build's settings
 that close a gap, one per line, with the tasks that showed each (`shownBy`, also named in its last
-detail).
+detail); and `strict`, null unless `closes` offers two or more settings `strict` turns on, then its
+`line` and the settings it `covers`, which the wizard asks about first.
 
 On Maven, `mvn test-compile yoriwake:doctor -Dyoriwake.replay` runs
 [the Maven replay](#replaying-on-maven) with every setting decided (`-Dyoriwake.replay.commits=N`,
@@ -2262,6 +2263,18 @@ element.
   convention plugin or `subprojects.map {}`) is no change for that test's task when the task can
   neither load nor name it ([What is not supported](#what-is-not-supported)). Set, every other
   module's changed file counts as a change. The doctor offers it in a build with other modules.
+
+`strict` turns on every such setting that needs no input from you: today `pathIgnoreNodeStrict`,
+`pathIgnoreDefaults = false` and each of the settings above, and each such setting a later release
+adds, whose changelog entry says so. It does not turn on `trustedMaps`, whose list only your
+default-branch runs can write ([Who can write the map you restore](#who-can-write-the-map-you-restore)),
+turn off an opt-in that runs fewer tests, or change `yoriwake.mode`. A setting the build sets
+itself, in any of its forms, keeps its value, even one a convention plugin sets to its default.
+On Gradle, `yoriwake.strict=true` in the root `gradle.properties` covers every project, and the
+extension's `strict = true` its own project; `-Pyoriwake.strict` overrides the extension. On Maven,
+`<strict>true</strict>` in the root POM's plugin `<configuration>` covers every module, and
+`-Dyoriwake.strict` overrides it. When the doctor offers two or more settings `strict` covers, it
+names `strict` once, as the one line that turns them all on.
 
 ## Observing before you select
 
@@ -2933,7 +2946,7 @@ the Gradle plugin.
   `<narrowPlainRunners>` are read per module too, a module with no plugin entry of its own taking
   the root's; the `-D` of the same name overrides each of the last four. So are the settings that
   [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
-  `<editedTestClassStrict>` and `<otherModulesStrict>`, each overridden by its `-D`. `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
+  `<editedTestClassStrict>`, `<otherModulesStrict>` and `<strict>`, each overridden by its `-D`. `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
   `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
   (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for
   Gradle's `Test` task) are read the same way, with no `-D` form ([on Maven](#on-maven)). An

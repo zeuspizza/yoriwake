@@ -15,7 +15,9 @@ import org.apache.maven.project.MavenProject
 internal class ModuleSettings private constructor(val project: MavenProject, val session: MavenSession) {
 
     // One reading of each element group per module: its entries' readers share it.
-    private val ignore by lazy { Settings.pathIgnoreOf(project, session) }
+    /** Whether `strict` is on: the value each setting it covers takes when the module does not set it. */
+    private val strict by lazy { Settings.strictOf(project, session) ?: false }
+    private val ignore by lazy { Settings.pathIgnoreOf(project, session, strict) }
     private val environment by lazy { Settings.environmentOf(project, session) }
 
     companion object {
@@ -45,11 +47,12 @@ internal class ModuleSettings private constructor(val project: MavenProject, val
             SettingsCatalog.environmentInclude to { m: ModuleSettings -> m.environment.environmentInclude },
             SettingsCatalog.systemPropertyIgnore to { m: ModuleSettings -> m.environment.systemPropertyIgnore },
             SettingsCatalog.loadedClassesStrict to { m: ModuleSettings ->
-                Settings.loadedClassesStrictOf(m.project, m.session) ?: false
+                Settings.loadedClassesStrictOf(m.project, m.session) ?: SettingsCatalog.unset(SettingsCatalog.loadedClassesStrict, m.strict)
             },
-            SettingsCatalog.nativeReviewedStrict to { m: ModuleSettings -> Settings.nativeReviewedStrictOf(m.project, m.session) ?: false },
-            SettingsCatalog.editedTestClassStrict to { m: ModuleSettings -> Settings.editedTestClassStrictOf(m.project, m.session) ?: false },
-            SettingsCatalog.otherModulesStrict to { m: ModuleSettings -> Settings.otherModulesStrictOf(m.project, m.session) ?: false },
+            SettingsCatalog.nativeReviewedStrict to { m: ModuleSettings -> Settings.nativeReviewedStrictOf(m.project, m.session) ?: SettingsCatalog.unset(SettingsCatalog.nativeReviewedStrict, m.strict) },
+            SettingsCatalog.editedTestClassStrict to { m: ModuleSettings -> Settings.editedTestClassStrictOf(m.project, m.session) ?: SettingsCatalog.unset(SettingsCatalog.editedTestClassStrict, m.strict) },
+            SettingsCatalog.otherModulesStrict to { m: ModuleSettings -> Settings.otherModulesStrictOf(m.project, m.session) ?: SettingsCatalog.unset(SettingsCatalog.otherModulesStrict, m.strict) },
+            SettingsCatalog.strict to { m: ModuleSettings -> m.strict },
         )
 
         /** The entries Maven reads that have no per-module reader here, each with where it is read instead. */

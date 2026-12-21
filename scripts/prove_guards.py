@@ -258,6 +258,7 @@ MAVEN_RUN_DECLINES = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/R
 MAVEN_UNION_TRUST = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/UnionTrust.kt"
 MAVEN_SELECTION = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Selection.kt"
 MAVEN_SETTINGS = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Settings.kt"
+MAVEN_MODULE_SETTINGS = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ModuleSettings.kt"
 MAVEN_EXPLAIN = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ExplainMojo.kt"
 MAVEN_CLASSPATH_VIEWS = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ClasspathViews.kt"
 MAVEN_EXPRESSIONS = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Expressions.kt"
@@ -5395,6 +5396,18 @@ MUTATIONS = [
      "        restriction.kept, facts.moduleDirs, if (otherModulesStrict) emptySet() else runtimeModules(facts) - facts.ownPath,\n",
      "        restriction.kept, facts.moduleDirs, runtimeModules(facts) - facts.ownPath,\n",
      functional_suite, "under otherModulesStrict another module's changed test class counts for a task that cannot load it"),
+    ("strict turns on no setting it covers", YORIWAKE_PLUGIN,
+     "        followStrict(project, extension, settings)\n",
+     "",
+     functional_suite, "strict keeps a Node project's change, and a setting the build gives or strict=false leaves it out"),
+    ("Maven's strict turns on no setting it covers", MAVEN_MODULE_SETTINGS,
+     "    private val strict by lazy { Settings.strictOf(project, session) ?: false }\n",
+     "    private val strict by lazy { false }\n",
+     maven_suite, "strict keeps a Node project's change, and a setting the module gives leaves it out"),
+    ("the wizard asks strict before the settings it covers", DOCTOR_WIZARD,
+     "            if (strictOn && covers.contains(c.get(\"setting\"))) {\n",
+     "            if (false) {\n",
+     mcp_unit_suite, "strictIsAskedFirstAndAYesSkipsTheSettingsItCovers"),
     ("a Node project's files are no default", PATH_IGNORE,
      "                ?: nodeProjectRoot(path, declaration)?.let { root -> nodeRoots[path] = root; path to (NODE_PROJECT to true) }\n",
      "",

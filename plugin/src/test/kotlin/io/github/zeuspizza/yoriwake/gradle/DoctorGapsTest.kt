@@ -452,5 +452,47 @@ class DoctorGapsTest {
         assertTrue(closes(facts(emptyList())).isEmpty())
         assertTrue(closes(multi.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.otherModulesStrict.name to true)))).isEmpty())
     }
-}
 
+    @Test
+    fun `strict is named once in the block when it offers two settings it covers, on each host`() {
+        val both = nodeProject() + nestedBuild()
+        val gradle = Doctor.task(facts(both, named = setOf("node")), File(root, "map"))
+        assertEquals(Doctor.strictLine(Doctor.Host.GRADLE), gradle.strict)
+        val text = Doctor.lines(gradle).joinToString("\n")
+        assertEquals(1, Regex("Or set yoriwake.strict=true").findAll(text).count(), text)
+        assertTrue("it turns on `pathIgnoreDefaults` and `pathIgnoreNodeStrict`" in text, text)
+        assertTrue(text.indexOf(CLOSES_HEADING) < text.indexOf("Or set") && text.indexOf("Or set") < text.indexOf("closes a gap"), text)
+        val maven = Doctor.task(facts(both, named = setOf("node"), host = Doctor.Host.MAVEN), File(root, "map"))
+        assertTrue("Or set <strict>true</strict>" in Doctor.lines(maven).joinToString("\n"))
+
+        assertNull(Doctor.task(facts(nodeProject(), named = setOf("node")), File(root, "map")).strict, "one covered setting")
+        val strict = Doctor.task(
+            facts(both, named = setOf("node"), settings = mapOf("pathIgnoreNodeStrict" to true, "pathIgnoreDefaults" to false)),
+            File(root, "map"),
+        )
+        assertTrue(strict.closes.isEmpty() && strict.strict == null, strict.toString())
+    }
+
+    @Test
+    fun `the root file names strict once two tasks offer two settings it covers, and not for one`() {
+        val file = File(root, "strict.json")
+        val rootFile = DoctorReplay.RootFile(file)
+        rootFile.write(DoctorReplay.Section(DoctorReplay.State.NO_TABLE, emptyList()))
+        rootFile.add(":a:test", closes(facts(nodeProject(), named = setOf("node"))))
+        assertTrue("\"strict\": null" in file.readText(), file.readText())
+        rootFile.add(":b:test", closes(facts(nestedBuild())))
+        val text = file.readText()
+        assertTrue(
+            "\"strict\": {\"line\": \"yoriwake.strict=true  (in the root gradle.properties)\", " +
+                "\"covers\": [\"" in text && "pathIgnoreDefaults" in text.substringAfter("\"strict\""), text)
+        assertTrue("pathIgnoreNodeStrict" in text.substringAfter("\"strict\": {"),
+            text,
+        )
+        val maven = File(root, "maven.json")
+        DoctorReplay.RootFile(maven, host = Doctor.Host.MAVEN).apply {
+            write(DoctorReplay.Section(DoctorReplay.State.NO_TABLE, emptyList()))
+            add(":a:test", closes(facts(nodeProject() + nestedBuild(), named = setOf("node"), host = Doctor.Host.MAVEN)))
+        }
+        assertTrue("<strict>true</strict>" in maven.readText(), maven.readText())
+    }
+}

@@ -197,6 +197,11 @@ internal class Settings(
             project, session, SettingNames.EDITED_TEST_CLASS_STRICT, moduleConfiguration(project, session)?.getChild("editedTestClassStrict"),
         )
 
+        /** `-Dyoriwake.strict` over the module's `<strict>`; null when neither is given. */
+        fun strictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
+            project, session, SettingNames.STRICT, moduleConfiguration(project, session)?.getChild("strict"),
+        )
+
         /** `-Dyoriwake.otherModulesStrict` over the module's `<otherModulesStrict>`; null when neither is given. */
         fun otherModulesStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
             project, session, SettingNames.OTHER_MODULES_STRICT, moduleConfiguration(project, session)?.getChild("otherModulesStrict"),
@@ -213,7 +218,7 @@ internal class Settings(
          * has no `-P` one: a declaration that stops a change from running tests belongs in the
          * reviewed POM. An entry outside the grammar fails the build.
          */
-        fun pathIgnoreOf(project: MavenProject, session: MavenSession): Ignore {
+        fun pathIgnoreOf(project: MavenProject, session: MavenSession, strict: Boolean = false): Ignore {
             val configuration = moduleConfiguration(project, session)
             fun entries(setting: String) = configuration?.getChild(setting)?.children?.map { it.value.orEmpty().trim() }.orEmpty()
                 .onEach { entry ->
@@ -227,11 +232,13 @@ internal class Settings(
                     }
                 }
             val defaults = configuration?.getChild("pathIgnoreDefaults")?.value
-                ?.let { parseFlag("${project.artifactId}'s <pathIgnoreDefaults>", it.trim()) } ?: true
+                ?.let { parseFlag("${project.artifactId}'s <pathIgnoreDefaults>", it.trim()) }
+                ?: SettingsCatalog.unset(SettingsCatalog.pathIgnoreDefaults, strict)
             val notReadByTests = configuration?.getChild("notReadByTests")?.children
                 ?.map { it.value.orEmpty().trim() }?.filter(String::isNotEmpty).orEmpty()
             val nodeStrict = configuration?.getChild("pathIgnoreNodeStrict")?.value
-                ?.let { parseFlag("${project.artifactId}'s <pathIgnoreNodeStrict>", it.trim()) } ?: false
+                ?.let { parseFlag("${project.artifactId}'s <pathIgnoreNodeStrict>", it.trim()) }
+                ?: SettingsCatalog.unset(SettingsCatalog.pathIgnoreNodeStrict, strict)
             return Ignore(entries("pathIgnore"), defaults, entries("stampedFiles"), notReadByTests, nodeStrict)
         }
 
