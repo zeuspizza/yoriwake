@@ -553,14 +553,14 @@ per-build value, such as the CI-friendly `revision` set to `1.0.$BUILD`, belongs
 `<systemPropertyIgnore>`. The variables are Maven's own environment and the execution's
 `<environmentVariables>`.
 
-Property and variable values are never stored, printed or logged: each is kept as a SHA-256 digest
-salted with 32 random bytes the map's first recording created (`fingerprint-salt`). Before a value
-is digested, the root project's directory, the Gradle user home and the user's home directory are
-replaced by placeholders, so a checkout in another directory or on another runner is no change.
-So is the build JVM's OS version (`os.version`), as a User-Agent string or a banner can carry it:
-the OS is compared by name and architecture, not by version, so a runner with another kernel is no
-change either. An OS version of only two numbers, such as Windows' `10.0`, stays compared, as it
-could as well be a version of the build's own.
+This comparison never stores, prints or logs a property's or variable's value: each is kept as a
+SHA-256 digest salted with 32 random bytes the map's first recording created (`fingerprint-salt`).
+Before a value is digested, the root project's directory, the Gradle user home and the user's home
+directory are replaced by placeholders, so a checkout in another directory or on another runner is
+no change. So is the build JVM's OS version (`os.version`), as a User-Agent string or a banner can
+carry it: the OS is compared by name and architecture, not by version, so a runner with another
+kernel is no change either. An OS version of only two numbers, such as Windows' `10.0`, stays
+compared, as it could as well be a version of the build's own.
 
 What it does not compare:
 
@@ -600,8 +600,38 @@ request's capture is never saved, so every pull request build would run everythi
 secret. The salt travels with the map, so whoever restores the map can test guesses against a
 listed variable's digest; under the CI recipes that includes a pull request's build. System
 properties are compared without being listed, so a property that carries a secret (a password, a
-token) is digested the same way: leave it out with `systemPropertyIgnore`, such as
-`systemPropertyIgnore.add("*password*")`, before relying on a cache other builds restore.
+token) is digested the same way.
+
+**`systemPropertyIgnore` does not keep a secret out of the map.** It leaves the property out of this
+comparison and its digests, and out of nothing else:
+
+- On Gradle the value is still part of the digests [build file edits](#build-file-edits) are judged
+  by, which the map stores.
+- On Maven it is still part of those digests when it is in the `argLine`, in the test execution's
+  configuration (`systemPropertyVariables` included) or in that of a plugin execution before it, or
+  when it is a property Surefire reads by name. Any other `-D` of the invocation is left out of
+  them.
+- `selection.tsv`, which a selecting run that narrowed writes in the map's directory, holds an
+  unsalted digest of the task's configuration, its system properties included; on Maven, of every
+  `-D` of the invocation, whether or not the tests are given it.
+- On Gradle, a recording with `isolatedCaptureBudget` keeps the test JVM's arguments as they are in
+  `isolated-pick.jvm-args`, in the map's directory, until it ends; a build killed before that leaves
+  the file there.
+
+To keep a secret out, let the tests read it from an environment variable the CI job sets, and keep
+that variable out of the build: no build script or POM reads it, sets it or declares it as an input,
+and no name or glob in `environmentInclude` matches it. The map then holds its name at most.
+`yoriwakeExplain<Task>` lists it as read and not compared: leave it so. Do not pass the secret as a
+system property, a JVM argument or, on Maven, a `-D` or in `.mvn/maven.config`, and do not put it in
+a file in the checkout, which the map can hold a digest of too, some unsalted.
+
+Where that is not possible, treat the map and `selection.tsv` as sensitive: keep them out of caches
+and artifacts that people or builds without the secret can read, pull requests from forks included.
+
+What was recorded before such a change keeps its digests. Once every branch that saves a map has the
+change, delete the maps (`.gradle/yoriwake`, on Maven `.yoriwake/yoriwake`), any copy of them, and
+the stored caches and artifacts that hold one. Replace the secret if anyone who should not have it
+could read one of them.
 
 ## What coverage does not record
 
@@ -1854,10 +1884,13 @@ What the check cannot cover:
 - **Other build-cache entries.** The verdict keys only the selecting test task's result; compiled
   classes restored from a cache a pull request wrote are outside it.
 
-A restored map can also be read. Besides which tests reach which classes, it holds the salted
-digests of the test task's system properties and of the variables `environmentInclude` lists,
-with their salt: whoever restores it, a pull request's build included, can check a guessed value
-against them. See [The environment fingerprint](#the-environment-fingerprint).
+A restored map can also be read. Besides which tests reach which classes, it holds digests, some
+salted (with their salt) and some not, of values and files the test task runs with: its system
+properties, JVM arguments and other inputs, the variables `environmentInclude` lists and those the
+build sets for the tests, on Maven the configuration of the plugins that ran before them, and files
+git does not track. Whoever restores it, a pull request's build included, can check a guessed value
+against them, and `systemPropertyIgnore` does not prevent that. What to do about a secret is in
+[The environment fingerprint](#the-environment-fingerprint).
 
 ## Try it without editing your build
 
