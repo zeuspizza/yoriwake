@@ -699,7 +699,7 @@ public abstract class YoriwakeExtension {
  * by the property or its `-P` form, wins; every reader sees the result through the property.
  */
 internal fun followStrict(project: Project, extension: YoriwakeExtension, settings: Settings) {
-    val strict = project.provider { settings.strict ?: extension.strict.get() }
+    val strict = project.provider { settings.strict ?: extension.strict.getOrElse(false) }
     @Suppress("UNCHECKED_CAST")
     SettingsCatalog.COVERED_BY_STRICT.forEach { entry ->
         val name = entry.extension ?: return@forEach

@@ -48,6 +48,14 @@ class StrictTest {
     }
 
     @Test
+    fun `strict set from a provider with no value is off, and every setting it covers readable`() {
+        for (entry in SettingsCatalog.COVERED_BY_STRICT) {
+            val value = read(entry) { strict.set(org.gradle.testfixtures.ProjectBuilder.builder().build().provider { null }) }
+            assertEquals(SettingsCatalog.unset(entry, false), value, entry.name)
+        }
+    }
+
+    @Test
     fun `every setting strict covers has an extension property, and a Maven form or why not`() {
         val missing = SettingsCatalog.COVERED_BY_STRICT.flatMap { entry ->
             listOfNotNull(
