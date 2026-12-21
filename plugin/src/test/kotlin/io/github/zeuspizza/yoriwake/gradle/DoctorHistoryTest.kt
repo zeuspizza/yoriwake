@@ -176,6 +176,8 @@ class DoctorHistoryTest {
         val on = DoctorHistory.selectionOn(root, Doctor.Host.GRADLE)
         assertEquals("gradle.properties", on)
         assertTrue(DoctorHistory.safetyNet(listOf(nightly), on).endsWith("but selection is on in gradle.properties: not a safety net"))
+        val polled = ci("pipeline {\n  triggers { pollSCM('H/5 * * * *') }\n  stages { stage('t') { steps { sh './gradlew test' } } }\n}\n", "Jenkinsfile.yml")
+        assertFalse(polled.scheduled)
         File(root, ".gitlab-ci.yml").writeText("test:\n  rules:\n    - if: '\$CI_PIPELINE_SOURCE == \"schedule\"'\n  script: ./gradlew test\n")
         assertTrue(Doctor.ciFiles(root, Doctor.Host.GRADLE)!!.single { it.path == ".gitlab-ci.yml" }.scheduled)
     }
@@ -195,12 +197,28 @@ class DoctorHistoryTest {
         assertEquals(9L, steps.single().tasks.getValue(":app:test").selected["walk/pathIgnoreNodeStrict"])
         assertEquals(true, steps.single().tasks.getValue(":app:test").failures.single()["walk/pathIgnoreNodeStrict"])
         assertNull(DoctorHistory.steps(File(root, "none")))
+        // Rows of another chain than replay.json's, as a fresh replay that stopped leaves them, are not read.
+        assertNull(DoctorHistory.steps(root, "c9" to 2))
+    }
+
+    @Test
+    fun `the replay's window is its key's last commit and count, only for this plugin version and a commit in history`() {
+        File(root, "replay.json").writeText("""{"key": {"chainLast": "c2", "commits": 2, "pluginVersion": "1.0"}}""")
+        assertEquals("c2" to 2, DoctorReplay.window(root, "1.0") { true })
+        assertNull(DoctorReplay.window(root, "1.1") { true })
+        assertNull(DoctorReplay.window(root, "1.0") { false })
+        File(root, "replay.json").writeText("""{"key": {"chainLast": "c2", "commits": 0, "pluginVersion": "1.0"}}""")
+        assertNull(DoctorReplay.window(root, "1.0") { true })
+        File(root, "replay.json").writeText("{not json")
+        assertNull(DoctorReplay.window(root, "1.0") { true })
     }
 
     @Test
     fun `strict's history sums the counts of the gaps it covers, and the history is the close's last json key`() {
         val a = close(node).copy(history = history())
         val b = close(SettingsCatalog.editedTestClassStrict).copy(history = history(entry = SettingsCatalog.editedTestClassStrict, roots = listOf("web-ui/src")))
+        val unchecked = close(SettingsCatalog.loadedClassesStrict).copy(history = history(entry = SettingsCatalog.loadedClassesStrict, roots = null))
+        assertTrue(DoctorHistory.strictLine(listOf(a, unchecked))!!.endsWith("counts twice); 1 of them not checked per commit"))
         val line = DoctorHistory.strictLine(listOf(a, b))!!
         assertTrue(line.startsWith("history: the gaps it closes came up 4 times in 6 commits (last 6 commits; fewer than 50 in history; the sum"), line)
         val json = json(a)

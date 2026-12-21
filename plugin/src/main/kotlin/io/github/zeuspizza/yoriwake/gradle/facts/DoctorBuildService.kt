@@ -195,11 +195,21 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
     }
 
     /** Each task's report and map directory, as its `yoriwakeDoctor<Task>` wrote them, for `--gap-history`. */
-    private val reports = Collections.synchronizedList(mutableListOf<Pair<Doctor.Report, File>>())
+    private val reports = mutableListOf<Pair<Doctor.Report, File>>()
 
-    /** Keeps [report], written to [mapDir], for the history `yoriwakeDoctor --gap-history` adds once every task ran. */
-    fun offer(report: Doctor.Report, mapDir: File) {
+    /** Each task's evidence roots by gap token, for the root file's union. */
+    private val evidence = HashMap<String, Map<String, List<String>>>()
+
+    /** Set once `--gap-history` read its inputs: then a task that reports later gets its history at once. */
+    private var history: Pair<DoctorHistory.Inputs, Logger>? = null
+
+    /**
+     * Keeps [report], written to [mapDir], for `--gap-history`; a task of another project can run
+     * after the aggregate that read the history, so it gets its history here.
+     */
+    fun offer(report: Doctor.Report, mapDir: File) = synchronized(reports) {
         reports += report to mapDir
+        history?.let { (inputs, logger) -> historyOf(report, mapDir, inputs, logger) }
     }
 
     /**
@@ -218,15 +228,21 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
             logger.lifecycle("[yoriwake] --gap-history: the recent commits could not be read from a checkout with full history, so no history is given")
             return
         }
-        val evidence = HashMap<String, MutableMap<String, MutableList<String>>>()
-        val buildCloses = DoctorHistory.closes(build.closes, emptyMap(), emptySet(), inputs)
-        historyLines("Build", buildCloses, strict = false).forEach { logger.lifecycle("[yoriwake] $it") }
-        synchronized(reports) { reports.sortedBy { it.first.task } }.forEach { (report, mapDir) ->
-            report.evidence.forEach { (gap, e) -> evidence.getOrPut(report.task) { mutableMapOf() }.getOrPut(gap) { mutableListOf() } += e.roots }
-            val updated = report.copy(closes = DoctorHistory.closes(report.closes, report.evidence, setOf(report.task), inputs))
-            runCatching { Doctor.write(mapDir, build.copy(closes = buildCloses), updated) }
-            historyLines(report.task, updated.closes, strict = updated.strict != null).forEach { logger.lifecycle("[yoriwake] $it") }
+        historyLines("Build", buildCloses(inputs), strict = false).forEach { logger.lifecycle("[yoriwake] $it") }
+        synchronized(reports) {
+            history = inputs to logger
+            reports.sortedBy { it.first.task }.forEach { (report, mapDir) -> historyOf(report, mapDir, inputs, logger) }
         }
+    }
+
+    private fun buildCloses(inputs: DoctorHistory.Inputs) = DoctorHistory.closes(build.closes, emptyMap(), emptySet(), inputs)
+
+    /** [report]'s closes with their history: written to its `doctor.json`, printed, and the root file's histories redone. */
+    private fun historyOf(report: Doctor.Report, mapDir: File, inputs: DoctorHistory.Inputs, logger: Logger) {
+        evidence[report.task] = report.evidence.mapValues { it.value.roots }
+        val updated = report.copy(closes = DoctorHistory.closes(report.closes, report.evidence, setOf(report.task), inputs))
+        runCatching { Doctor.write(mapDir, build.copy(closes = buildCloses(inputs)), updated) }
+        historyLines(report.task, updated.closes, strict = updated.strict != null).forEach { logger.lifecycle("[yoriwake] $it") }
         // The root file's closes: the union of the tasks that offered each, its cost summed over them.
         rootFile.shownCloses.forEach { (close, by) ->
             val roots = by.flatMap { task -> evidence[task]?.get(close.gap).orEmpty() }.distinct()

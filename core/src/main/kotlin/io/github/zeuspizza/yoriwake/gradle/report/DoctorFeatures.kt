@@ -24,7 +24,10 @@ internal object DoctorFeatures {
      */
     fun build(window: CommitWindow.Window?, unread: String?, declaration: PathIgnore.Declaration?): List<Finding> {
         unread?.let { return listOf(Doctor.notChecked("The recent commits' changed files", it)) }
-        if (window == null || window.size < 2 || declaration == null) return emptyList()
+        if (window == null || window.size < 2) return emptyList()
+        if (declaration == null) {
+            return listOf(Doctor.notChecked("The recent commits' changed files outside the build", "the first test task's pathIgnore could not be read"))
+        }
         val byGroup = LinkedHashMap<String, MutableSet<String>>()
         val shasTouching = mutableSetOf<String>()
         window.commits.forEach { commit ->

@@ -89,10 +89,11 @@ class DoctorFeaturesTest {
     }
 
     @Test
-    fun `one commit, no window or no declaration gives nothing, a window git could not list one not-checked`() {
+    fun `one commit or no window gives nothing, a window git could not list or no declaration one not-checked`() {
         assertEquals(emptyList(), DoctorFeatures.build(window(listOf("ci/run.sh")), null, declaration()))
         assertEquals(emptyList(), DoctorFeatures.build(null, null, declaration()))
-        assertEquals(emptyList(), DoctorFeatures.build(window(listOf("ci/run.sh"), listOf("ci/a.sh")), null, null))
+        val undeclared = DoctorFeatures.build(window(listOf("ci/run.sh"), listOf("ci/a.sh")), null, null).single()
+        assertEquals(Doctor.Token.NOT_CHECKED.token, undeclared.token)
         val unread = DoctorFeatures.build(null, "git could not list them", declaration()).single()
         assertEquals(Doctor.Token.NOT_CHECKED.token, unread.token)
     }
@@ -157,11 +158,15 @@ class DoctorFeaturesTest {
         run("checkout", "-q", "main"); file("c.txt", "1"); run("add", "."); run("commit", "-qm", "two")
         run("merge", "-q", "--no-ff", "-m", "merge", "side")
         run("mv", "a.txt", "d.txt"); run("commit", "-qm", "rename")
+        file("docs/\u00e9t\u00e9.md", "1"); run("add", "."); run("commit", "-qm", "accented")
         val w = CommitWindow.read(git)!!
-        assertEquals(4, w.size)
-        assertEquals(listOf(listOf("a.txt", "d.txt"), listOf("b.txt"), listOf("c.txt"), listOf("a.txt")), w.commits.map { it.paths.sorted() })
-        assertEquals("last 4 commits; fewer than 50 in history", w.label)
-        val head = git.run(listOf("rev-parse", "HEAD~1"))!!.single()
+        assertEquals(5, w.size)
+        assertEquals(
+            listOf(listOf("docs/\u00e9t\u00e9.md"), listOf("a.txt", "d.txt"), listOf("b.txt"), listOf("c.txt"), listOf("a.txt")),
+            w.commits.map { it.paths.sorted() },
+        )
+        assertEquals("last 5 commits; fewer than 50 in history", w.label)
+        val head = git.run(listOf("rev-parse", "HEAD~2"))!!.single()
         val replay = CommitWindow.read(git, head, 2)!!
         assertEquals(listOf(listOf("b.txt"), listOf("c.txt")), replay.commits.map { it.paths })
         assertEquals("replay window", replay.label)

@@ -484,7 +484,7 @@ different things in two categories. A test checks this table against the code, b
 must match: `rootCommit`, `chainFirst`, `chainLast`, `commits`, `pluginVersion`, `jdk`,
 `gradleWrapper` (on Maven, `maven` and `mavenSettings` in its place), `settings` (with
 `--per-setting`, each setting's `name`, `kind`: `selection`,
-`recording` or `listed`, and `reason` when it is not measured; else empty). Every later line is one step, written when it finishes; a later line for the same
+`recording`, `closing` (a setting that closes a known gap, a row of its own, never combined) or `listed`, and `reason` when it is not measured; else empty). Every later line is one step, written when it finishes; a later line for the same
 `step` replaces an earlier one:
 
 | Field | Value |

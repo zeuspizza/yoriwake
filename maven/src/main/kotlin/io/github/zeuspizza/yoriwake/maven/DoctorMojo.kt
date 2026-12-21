@@ -205,8 +205,8 @@ class DoctorMojo : AbstractMojo() {
      * The replay section, once per invocation: with `-Dyoriwake.replay`, the replay of the last
      * commits runs first with every setting decided (`mvn yoriwake:replay -Dyoriwake.replay.perSetting`);
      * then the recommendation is read from its table and written to the root `doctor.json`.
+     * Answers the directory the replay was read from.
      */
-    /** The replay section, once per invocation; answers the directory the replay was read from. */
     private fun replaySection(root: File, home: File, git: ChangeDetection.Runner, rootFile: DoctorReplay.RootFile): File {
         val asked = ReplayMojo.Asked.of(session)
         val replay = session.userProperties.getProperty(SettingNames.REPLAY) != null

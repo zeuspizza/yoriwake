@@ -300,7 +300,11 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
 
     @Test
     fun `the doctor's replay and gap history in one invocation give the cost from that replay`(@TempDir dir: File) {
-        val repo = repository(dir, *contextSources, "web-ui/package.json" to "{}\n", "web-ui/index.js" to "x\n")
+        // A test that names a Node id, so the doctor offers pathIgnoreNodeStrict for web-ui/.
+        val nodeTest = "src/test/java/dev/sample/NodeTest.java" to
+            "package dev.sample;\nimport org.junit.jupiter.api.Test;\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n" +
+            "class NodeTest {\n    static final String nodeId = \"n-1\";\n    @Test void named() { assertEquals(\"n-1\", nodeId); }\n}\n"
+        val repo = repository(dir, *contextSources, nodeTest, "web-ui/package.json" to "{}\n", "web-ui/index.js" to "x\n")
         edit(repo, "web-ui/index.js", "y\n", "script changed")
         edit(repo, "src/main/java/dev/sample/Other.java", "package dev.sample;\n// one\npublic class Other { public int one() { return 1; } }\n", "other commented")
         val init = arrayOf("-I", publishedInitScript(dir).absolutePath, "-Dyoriwake.initScriptVersion=$version")
@@ -308,6 +312,7 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
         val output = replayRunner(repo, *init, "yoriwakeDoctor", "--replay", "--commits", "2", "--yes", "--gap-history").build().output
 
         val node = output.substringAfter("pathIgnoreNodeStrict (node-script-reads)", "")
+        assertTrue(node.isNotEmpty(), output)
         assertContains(node, "came up in 1 of 2 commits (replay window)")
         assertContains(node, "judged commits")
         assertFalse("cost not measured" in node.substringBefore("advice:"), node)

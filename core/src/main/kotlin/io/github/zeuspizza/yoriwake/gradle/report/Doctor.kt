@@ -257,7 +257,7 @@ internal object Doctor {
 
     private val PULL_REQUEST = Regex("""\bpull_request(_target)?\b""")
 
-    private val SCHEDULED = Regex("""(?m)^\s*schedule\s*:|["']schedule["']|\bcron\s*\(|\btriggers\s*\{""")
+    private val SCHEDULED = Regex("""(?m)^\s*schedule\s*:|CI_PIPELINE_SOURCE\s*==\s*["']schedule["']|\bcron\s*\(""")
 
     /**
      * The line that turns `strict` on for the whole build on [host], pasted as it is into [strictPlace]:

@@ -2050,6 +2050,10 @@ judge. `--settings a,b` measures only those; the rest are listed "not requested"
   commit is decided from that one map over every change since, so the row runs more than real use
   would and its misses are a lower bound; the default rules decided from the default's map of the
   first commit stand beside it for comparison.
+- **Settings that close a known gap** (`pathIgnoreNodeStrict`, `pathIgnoreDefaults = false`) are
+  decided from each commit's map at their closing value, each a row of its own: the tests they run
+  beyond the default are their cost. They are never in a combined row nor recommended; [`yoriwakeDoctor
+  --gap-history`](#how-often-a-gap-came-up-in-your-history) reads their cost.
 - A setting that cannot change this build's selection is listed with why: `narrowPlainRunners`
   without a plain JUnit 4 task, the isolated recordings when the build records isolated already, a
   setting the build already turns on in `gradle.properties` or its `yoriwake {}` block (the

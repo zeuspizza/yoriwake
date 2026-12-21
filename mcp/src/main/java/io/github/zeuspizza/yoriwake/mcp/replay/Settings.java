@@ -61,7 +61,7 @@ final class Settings {
     }
 
     /**
-     * The catalog in {@code catalog} ({@code name \t selection|recording|listed \t judged \t reason}
+     * The catalog in {@code catalog} ({@code name \t selection|recording|closing|listed \t judged \t reason}
      * per line), narrowed to {@code request} ({@code a,b,isolatedCaptureBudget=3x}; null for every
      * setting, the budget at 2x). A name the catalog does not hold is refused.
      */

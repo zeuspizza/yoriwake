@@ -122,7 +122,7 @@ internal object DoctorHistory {
                 host: Doctor.Host,
             ): Inputs? {
                 val window = CommitWindow.read(git, replay?.first, replay?.second) ?: return null
-                val steps = if (window.replay) steps(replayDir) else null
+                val steps = if (window.replay) steps(replayDir, replay) else null
                 val unread = when {
                     !window.replay -> "no usable replay in $replayDir"
                     steps == null -> "the replay in $replayDir kept no decision per commit"
@@ -241,11 +241,17 @@ internal object DoctorHistory {
         return name.takeIf { file.isFile && runCatching { pattern.containsMatchIn(file.readText()) }.getOrDefault(false) }
     }
 
-    /** The judged steps of the replay's rows (`replay.jsonl`) in [dir]; null when it holds none. */
-    fun steps(dir: File): List<Step>? = runCatching {
+    /** The judged steps of the replay's rows (`replay.jsonl`) in [dir]; null when it holds none, or rows of another chain than [replay]. */
+    fun steps(dir: File, replay: Pair<String, Int>? = null): List<Step>? = runCatching {
         val file = File(dir, "replay.jsonl")
         if (!file.isFile) return null
-        file.readLines().drop(1).filter(String::isNotBlank).mapNotNull { line ->
+        val lines = file.readLines()
+        // A replay that started afresh and stopped leaves rows of another chain than replay.json's.
+        if (replay != null) {
+            val key = (lines.firstOrNull()?.let(Json::parse) as? Map<*, *>)?.get("key") as? Map<*, *> ?: return null
+            if (key["chainLast"] != replay.first || (key["commits"] as? Number)?.toInt() != replay.second) return null
+        }
+        lines.drop(1).filter(String::isNotBlank).mapNotNull { line ->
             val row = Json.parse(line) as? Map<*, *> ?: return@mapNotNull null
             if ((row["step"] as? Number)?.toLong() == 0L || row["state"] != "judged") return@mapNotNull null
             val commit = row["commit"] as? String ?: return@mapNotNull null

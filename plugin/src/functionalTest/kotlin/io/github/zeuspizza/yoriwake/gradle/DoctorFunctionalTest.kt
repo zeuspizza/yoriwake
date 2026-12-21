@@ -378,4 +378,33 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
         assertContains(doctorJson(dir), "\"history\": {\"window\": \"last 3 commits; fewer than 50 in history\"")
         assertContains(File(dir, ".gradle/yoriwake/doctor.json").readText(), "\"advice\": \"enable\"")
     }
+
+    @Test
+    fun `with gap history every project's task gets its history, whichever project's doctor runs first`(@TempDir dir: File) {
+        build(
+            dir,
+            "settings.gradle.kts" to "include(\"a\", \"b\")",
+            "a/build.gradle.kts" to minimalBuild,
+            "b/build.gradle.kts" to minimalBuild,
+            "a/" + oneClass.first to oneClass.second, "a/" + nodeIdTest.first to nodeIdTest.second,
+            "b/" + oneClass.first to oneClass.second, "b/" + nodeIdTest.first to nodeIdTest.second,
+            "web-ui/package.json" to "{}\n", "web-ui/index.js" to "x\n",
+        )
+        ignoreBuildOutputs(dir)
+        git(dir, "init")
+        git(dir, "add", ".")
+        git(dir, "-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-m", "base")
+        File(dir, "web-ui/index.js").appendText("y\n")
+        git(dir, "add", ".")
+        git(dir, "-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-m", "script")
+
+        val output = runner(dir, "yoriwakeDoctor", "--gap-history").build().output
+
+        assertContains(output, ":a:test: how often each gap's case came up recently")
+        assertContains(output, ":b:test: how often each gap's case came up recently")
+        val root = File(dir, ".gradle/yoriwake")
+        val perTask = root.walkTopDown().filter { it.name == "doctor.json" && it.parentFile != root }.toList()
+        assertEquals(2, perTask.size, perTask.toString())
+        perTask.forEach { assertContains(it.readText(), "\"history\": {\"window\": \"last 2 commits; fewer than 50 in history\"") }
+    }
 }
