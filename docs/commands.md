@@ -272,8 +272,8 @@ its glob matches runs the tests whose names a pattern matches (a class, `Class.m
 over names, as `alwaysRun` takes them; not an annotation), with the same reason, while the rest of
 the task is selected as usual. That reaches generated, third-party and plain JUnit 4 tests, which
 carry no tag. A pattern that names no test of the task is named after a selecting run, once
-however many test JVMs ran it; an empty pattern or one naming every test fails the build. Gradle
-only for now: Maven's `<dependsOn>` takes the plain form. A declaration can only cause more tests to
+however many test JVMs ran it; an empty pattern or one naming every test fails the build. Maven's
+`<dependsOn>` takes the same `{pattern,...}` after its glob. A declaration can only cause more tests to
 run. An entry that matches every path, or names no `Test` task of its project, fails the
 build. One or a tag whose glob matches no file the repository tracks or holds untracked (and not
 ignored) protects nothing, so a selecting run and `yoriwakeExplain<Task>` (`yoriwake:explain` on

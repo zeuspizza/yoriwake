@@ -150,7 +150,7 @@ internal object DoctorGaps {
 
     /** One tracked path per directory below the directory [git] runs in, or null when git could not list them. */
     fun trackedDirs(git: io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection.Runner): List<String>? =
-        git.run(listOf("ls-files"))?.let(::perDirectory)
+        git.run(listOf("-c", "core.quotePath=false", "ls-files"))?.let(::perDirectory)
 
     /** One path per directory of [tracked], root-relative paths: the defaults are matched by directory. */
     fun perDirectory(tracked: List<String>): List<String> =

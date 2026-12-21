@@ -49,9 +49,10 @@ internal object CommitWindow {
         val replay = replayLast != null && replayCommits != null && replayCommits > 0
         val count = if (replay) replayCommits!! else FALLBACK
         val lines = git.run(
-            // Unquoted, so a path with non-ASCII characters matches a root or a group as written.
+            // Unquoted, so a path with non-ASCII characters matches a root or a group as written; and
+            // without the lines `log.showSignature` adds, which would read as paths.
             listOf(
-                "-c", "core.quotePath=false", "log", "--first-parent", "--diff-merges=first-parent", "--no-renames", "--relative", "--name-only",
+                "-c", "core.quotePath=false", "log", "--no-show-signature", "--first-parent", "--diff-merges=first-parent", "--no-renames", "--relative", "--name-only",
                 "--format=$MARK%H", "-n", count.toString(), if (replay) replayLast!! else "HEAD", "--",
             ),
         ) ?: return null
