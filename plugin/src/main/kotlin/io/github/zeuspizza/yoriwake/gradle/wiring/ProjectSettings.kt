@@ -129,6 +129,9 @@ internal object ProjectSettings {
         SettingsCatalog.editedTestClassStrict to { s: Source ->
             s.settings.editedTestClassStrict ?: s.extension { it.editedTestClassStrict.getOrElse(false) } ?: false
         },
+        SettingsCatalog.otherModulesStrict to { s: Source ->
+            s.settings.otherModulesStrict ?: s.extension { it.otherModulesStrict.getOrElse(false) } ?: false
+        },
     )
 
     private const val RUN_PLAN = "read only by the run plan, which decides from it and the other run flags together what a run is"

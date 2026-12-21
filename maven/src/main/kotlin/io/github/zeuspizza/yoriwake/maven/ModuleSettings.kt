@@ -49,6 +49,7 @@ internal class ModuleSettings private constructor(val project: MavenProject, val
             },
             SettingsCatalog.nativeReviewedStrict to { m: ModuleSettings -> Settings.nativeReviewedStrictOf(m.project, m.session) ?: false },
             SettingsCatalog.editedTestClassStrict to { m: ModuleSettings -> Settings.editedTestClassStrictOf(m.project, m.session) ?: false },
+            SettingsCatalog.otherModulesStrict to { m: ModuleSettings -> Settings.otherModulesStrictOf(m.project, m.session) ?: false },
         )
 
         /** The entries Maven reads that have no per-module reader here, each with where it is read instead. */

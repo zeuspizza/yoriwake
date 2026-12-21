@@ -106,6 +106,17 @@ class UnloadableChangeFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `under otherModulesStrict another module's changed test class counts for a task that cannot load it`(@TempDir dir: File) {
+        twoModules(dir, extra = "yoriwake { otherModulesStrict = true }")
+        write(dir, "a/src/test/java/dev/a/ThingTest.java", test("dev.a", "ThingTest", "assertEquals(2, new Thing().n() + 1);"))
+
+        val output = selectB(dir)
+
+        assertEquals(setOf("dev.b.UserTest"), ranInB(dir), output)
+        assertFalse("compiled to classes no entry of this task's classpath carries" in output, output)
+    }
+
+    @Test
     fun `another module's changed test class a path handed to the test JVM reaches still forces`(@TempDir dir: File) {
         twoModules(dir, extra = "tasks.test { systemProperty(\"a.tests\", rootDir.resolve(\"a/build/classes/java/test\").path) }")
         write(dir, "a/src/test/java/dev/a/ThingTest.java", test("dev.a", "ThingTest", "assertEquals(2, new Thing().n() + 1);"))

@@ -48,6 +48,7 @@ internal object DoctorGaps {
         SettingsCatalog.normalizationStrict to Detector.Task(::normalized),
         SettingsCatalog.nativeReviewedStrict to Detector.Task(::reviewedNatives),
         SettingsCatalog.editedTestClassStrict to Detector.Task(::discoveryHooks),
+        SettingsCatalog.otherModulesStrict to Detector.Task(::otherModules),
     )
 
     /** A level's closes and the facts its detectors could not read, as `not-checked` findings. */
@@ -231,6 +232,16 @@ internal object DoctorGaps {
             "a jar on the test runtime classpath registers code JUnit hands every test class during discovery, which " +
                 "an edited test class can reach unseen",
             hooks,
+        )
+    }
+
+    /** Other modules in the build, whose files a selecting run leaves out where the task cannot reach them. */
+    private fun otherModules(facts: Doctor.TaskFacts): Outcome? {
+        val modules = facts.hostEvidence[SettingsCatalog.otherModulesStrict.closes!!.token].orEmpty()
+        return if (modules.isEmpty()) null else Evidence(
+            "the build has other modules, whose changed files a selecting run leaves out where this task's tests can " +
+                "neither load nor name them",
+            listOf(modules.take(5).joinToString() + if (modules.size > 5) ", and ${modules.size - 5} more" else ""),
         )
     }
 }

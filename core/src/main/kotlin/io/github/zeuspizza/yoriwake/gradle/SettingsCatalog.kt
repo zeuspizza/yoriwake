@@ -358,6 +358,19 @@ internal object SettingsCatalog {
             Level.TASK,
         ),
     )
+    val otherModulesStrict = Entry(
+        "otherModulesStrict", Type.Flag, false, SettingNames.OTHER_MODULES_STRICT, narrowing = false, Read.SELECTING,
+        extension = "otherModulesStrict", mavenElement = "otherModulesStrict", mavenProperty = SettingNames.OTHER_MODULES_STRICT,
+        closes = Gap(
+            "other-module-reads",
+            "a test that reaches another module's source, build script or file under `src/` without naming its path " +
+                "(by joined names, a tree walk or the repository root) is skipped when only that file changed",
+            true, "true",
+            "a change to another module's file counts for this task's tests even where none of them can load or name " +
+                "it, so a change in one module runs the tests of every module that judges it",
+            Level.TASK,
+        ),
+    )
 
     /**
      * Every entry. The order up to [replay] is the replay table's and the doctor's: a reorder
@@ -370,7 +383,7 @@ internal object SettingsCatalog {
         fullRunBranches, fullRunEveryBuilds, fullRunEveryDays, largeChangeThreshold, pathIgnore, pathIgnoreDefaults,
         pathIgnoreNodeStrict, stampedFiles, stampedConstants, notReadByTests, dependsOn, environmentInclude,
         systemPropertyIgnore, loadedClassesStrict, normalizationStrict, nativeReviewedStrict,
-        editedTestClassStrict,
+        editedTestClassStrict, otherModulesStrict,
     )
 
     /** The entry whose `-P` key is [property]. */

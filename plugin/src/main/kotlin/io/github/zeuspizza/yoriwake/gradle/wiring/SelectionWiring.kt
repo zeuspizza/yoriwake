@@ -318,6 +318,7 @@ internal fun TestTaskWiring.configureSelection(
                 notReadByTests, ignore, declared, observing, dependencies = dependencies,
                 narrowLineOnlyChanges = narrowLineOnlyChanges, stamp = stamp, moved = moved,
                 editedTestClassStrict = editedTestClassStrict,
+                otherModulesStrict = values[SettingsCatalog.otherModulesStrict],
                 unionFilter = unionFilterOf(test),
                 stampedFiles = stampedFiles,
                 normalization = filters,

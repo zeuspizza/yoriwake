@@ -104,6 +104,7 @@ doctor-gap	native-reviewed-reads
 doctor-gap	nested-build-run
 doctor-gap	node-script-reads
 doctor-gap	normalization-ignored
+doctor-gap	other-module-reads
 doctor-gap	outside-process-loads
 doctor-gap	restored-map-unvetted
 doctor-gap	test-class-handed-out

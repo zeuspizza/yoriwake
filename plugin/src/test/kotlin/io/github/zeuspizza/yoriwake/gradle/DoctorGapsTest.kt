@@ -441,5 +441,16 @@ class DoctorGapsTest {
         assertEquals("yoriwake { editedTestClassStrict = true }", offered.line)
         assertTrue(closes(facts(emptyList())).isEmpty())
     }
+
+    @Test
+    fun `a build with other modules is offered otherModulesStrict, and one of a single module is not`() {
+        val token = SettingsCatalog.otherModulesStrict.closes!!.token
+        val multi = facts(emptyList()).copy(hostEvidence = mapOf(token to listOf(":a", ":b", ":c", ":d", ":e", ":f")))
+        val offered = closes(multi).single()
+        assertEquals("yoriwake { otherModulesStrict = true }", offered.line)
+        assertTrue(":a, :b, :c, :d, :e, and 1 more" in offered.details, offered.details.toString())
+        assertTrue(closes(facts(emptyList())).isEmpty())
+        assertTrue(closes(multi.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.otherModulesStrict.name to true)))).isEmpty())
+    }
 }
 

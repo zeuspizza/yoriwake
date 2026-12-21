@@ -122,6 +122,8 @@ internal object SelectingStep {
         val asked: Set<String> = emptySet(),
         /** Whether `editedTestClassStrict` is on: an edited test class opens the window its discovery does. */
         val editedTestClassStrict: Boolean = false,
+        /** Whether `otherModulesStrict` is on: every other module's file counts as a change. */
+        val otherModulesStrict: Boolean = false,
     )
 
     /** What [run] worked out, for an explanation of the run to report without running it again. */
@@ -151,6 +153,7 @@ internal object SelectingStep {
                     scopedChange(
                         paths, classpathFacts, inputs.notReadByTests, inputs.ignore, mapDir,
                         bases = listOfNotNull(against, inputs.stamp), moved = inputs.moved, taskInputs = inputs.taskInputs,
+                        otherModulesStrict = inputs.otherModulesStrict,
                     ).change.unmappablePaths.toSet()
                 }.getOrNull()
             }
@@ -167,6 +170,7 @@ internal object SelectingStep {
             else ChangeDetection.movedKotlinSources(ChangeDetection.directRunner(rootDir), rootDir, against),
             // No colon after the task, as on the "selecting against" line: a `<task>: ` line is a reason.
             report = { message -> host.lifecycle("[yoriwake] ${host.name} $message") },
+            otherModulesStrict = inputs.otherModulesStrict,
         )
         PathIgnoreReport.lines(scoped.ignore, mapDir).forEach { host.lifecycle("[yoriwake] ${host.name}: $it") }
         if (scoped.droppedFiles.isNotEmpty()) {

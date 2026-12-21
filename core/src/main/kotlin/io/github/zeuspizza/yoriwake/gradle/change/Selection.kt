@@ -1299,6 +1299,8 @@ internal fun scopedChange(
     movedFrom: Map<String, String> = emptyMap(),
     /** Where the step's log goes. */
     report: (String) -> Unit = {},
+    /** Whether `otherModulesStrict` is on: no other module's file is left out as one the task cannot reach. */
+    otherModulesStrict: Boolean = false,
 ): ScopedChange {
     // The same artifacts `establish` builds, so a path this task's classes name is kept. Lazy: most
     // change sets have no path to ask about.
@@ -1314,7 +1316,8 @@ internal fun scopedChange(
     val declared = NotRead.declared(notReadByTests)
     val ideState = paths.count(NotRead::isIdeState)
     val read = paths.filterNot { NotRead.isIdeState(it) || declared(it) }
-    val present = modulesOnClasspath(facts)
+    // No module counts as present under otherModulesStrict, so neither scope below leaves a path out.
+    val present = if (otherModulesStrict) emptySet() else modulesOnClasspath(facts)
     val rootDir = facts.rootDir
     val others = ClasspathScope.Others(
         buildFiles = facts.buildFiles,
@@ -1347,7 +1350,7 @@ internal fun scopedChange(
     val sourceSets by lazy { runCatching { facts.sourceSets() }.getOrNull() }
     val uncompiled = mutableSetOf<String>()
     val judged = ClasspathScope.judgeUnloadable(
-        restriction.kept, facts.moduleDirs, runtimeModules(facts) - facts.ownPath,
+        restriction.kept, facts.moduleDirs, if (otherModulesStrict) emptySet() else runtimeModules(facts) - facts.ownPath,
         ClasspathScope.Loadability(
             compiled = { path ->
                 val buildDir = compiledOutputOf(path, facts)

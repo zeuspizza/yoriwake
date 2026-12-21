@@ -197,6 +197,11 @@ internal class Settings(
             project, session, SettingNames.EDITED_TEST_CLASS_STRICT, moduleConfiguration(project, session)?.getChild("editedTestClassStrict"),
         )
 
+        /** `-Dyoriwake.otherModulesStrict` over the module's `<otherModulesStrict>`; null when neither is given. */
+        fun otherModulesStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
+            project, session, SettingNames.OTHER_MODULES_STRICT, moduleConfiguration(project, session)?.getChild("otherModulesStrict"),
+        )
+
         /** `-Dyoriwake.loadedClassesStrict` over the module's `<loadedClassesStrict>`; null when neither is given. */
         fun loadedClassesStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
             project, session, SettingNames.LOADED_CLASSES_STRICT, moduleConfiguration(project, session)?.getChild("loadedClassesStrict"),

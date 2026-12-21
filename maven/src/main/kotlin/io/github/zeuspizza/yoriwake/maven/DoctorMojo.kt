@@ -148,6 +148,8 @@ class DoctorMojo : AbstractMojo() {
                     trackedDirs = memo.trackedDirs,
                     hostEvidence = mapOf(
                         SettingsCatalog.loadedClassesStrict.closes!!.token to beforeIntegrationTests(project),
+                        SettingsCatalog.otherModulesStrict.closes!!.token to
+                            session.allProjects.filter { it.id != project.id && it.packaging != "pom" }.map { it.artifactId }.sorted(),
                     ).filterValues { it.isNotEmpty() },
                 ),
                 mapDir,

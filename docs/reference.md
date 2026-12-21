@@ -1172,7 +1172,8 @@ Three things differ:
   one above it or the root that reads every project without naming one
   (`subprojects.map { it.version }`), and a `buildSrc` or `build-logic` class that reads the
   module's file. A `dependsOn` entry, or a test's
-  `yoriwake-depends-on:` tag, naming the path keeps such a test running.
+  `yoriwake-depends-on:` tag, naming the path keeps such a test running, and `otherModulesStrict`
+  ([Closing the known gaps](#closing-the-known-gaps)) every such test.
 - **Build output a test reads by path.** A file under a build directory that is not on the test
   runtime classpath, such as a fixture under `build/` a test opens with `File`, is build state and
   never a change, so one generated from git state, the clock or the environment can change while
@@ -2135,7 +2136,7 @@ The settings it suggests come in three blocks, never mixed:
   handed; `loadedClassesStrict` for a process outside the test JVMs the tests may call;
   `normalizationStrict` for a runtime classpath normalization; `nativeReviewedStrict` for a reviewed
   native library on the classpath; `editedTestClassStrict` for a jar's discovery listener, filter or
-  class orderer; and, for
+  class orderer; `otherModulesStrict` in a build with other modules; and, for
   the build, `trustedMaps` for a CI file that restores the map on pull requests
   without the action and without a trusted list ([how to write one](#who-can-write-the-map-you-restore)).
 - **Opt-ins that run fewer tests** are the settings that can skip a test the safe rule would run
@@ -2256,6 +2257,11 @@ element.
   doctor offers it when a jar on the test runtime classpath registers a JUnit Platform launcher
   session or discovery listener or a post-discovery filter, or its `junit-platform.properties`
   sets a class orderer.
+- `otherModulesStrict`: a module's source, build script or file under `src/` that a test of another
+  module reaches without naming its path (by joined names, a tree walk, the repository root, a
+  convention plugin or `subprojects.map {}`) is no change for that test's task when the task can
+  neither load nor name it ([What is not supported](#what-is-not-supported)). Set, every other
+  module's changed file counts as a change. The doctor offers it in a build with other modules.
 
 ## Observing before you select
 
@@ -2926,8 +2932,8 @@ the Gradle plugin.
   `<recordSequentially>`, `<narrowDependencies>`, `<narrowLineOnlyChanges>` and
   `<narrowPlainRunners>` are read per module too, a module with no plugin entry of its own taking
   the root's; the `-D` of the same name overrides each of the last four. So are the settings that
-  [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`
-  and `<editedTestClassStrict>`, each overridden by its `-D`. `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
+  [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
+  `<editedTestClassStrict>` and `<otherModulesStrict>`, each overridden by its `-D`. `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
   `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
   (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for
   Gradle's `Test` task) are read the same way, with no `-D` form ([on Maven](#on-maven)). An

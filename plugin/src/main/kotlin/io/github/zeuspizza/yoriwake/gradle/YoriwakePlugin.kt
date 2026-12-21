@@ -643,6 +643,15 @@ public abstract class YoriwakeExtension {
      */
     public abstract val editedTestClassStrict: org.gradle.api.provider.Property<Boolean>
 
+    /**
+     * Counts every other module's changed file as a change for this project's tests:
+     * `otherModulesStrict = true`, or `-Pyoriwake.otherModulesStrict` for one invocation. A source,
+     * build script or `src` file of a module the test task neither loads nor names is then no longer
+     * left out, for a test that reaches it by joined names, a tree walk or the repository root. Off
+     * by default.
+     */
+    public abstract val otherModulesStrict: org.gradle.api.provider.Property<Boolean>
+
     init {
         @Suppress("LeakingThis")
         enabled.convention(true)
@@ -667,5 +676,7 @@ public abstract class YoriwakeExtension {
         nativeReviewedStrict.convention(false)
         @Suppress("LeakingThis")
         editedTestClassStrict.convention(false)
+        @Suppress("LeakingThis")
+        otherModulesStrict.convention(false)
     }
 }

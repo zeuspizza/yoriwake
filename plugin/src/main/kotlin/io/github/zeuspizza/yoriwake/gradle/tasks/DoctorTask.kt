@@ -109,6 +109,10 @@ internal abstract class DoctorTask : DefaultTask() {
     @get:Internal
     abstract val outsideProcesses: ListProperty<String>
 
+    /** The other projects of the build but the root, by path. */
+    @get:Internal
+    var otherModules: List<String> = emptyList()
+
     /** What the build's runtime classpath normalization ignores, one line each. */
     @get:Internal
     var normalizationIgnores: List<String> = emptyList()
@@ -163,6 +167,7 @@ internal abstract class DoctorTask : DefaultTask() {
                 hostEvidence = mapOf(
                     SettingsCatalog.loadedClassesStrict.closes!!.token to outsideProcesses.getOrElse(emptyList()),
                     SettingsCatalog.normalizationStrict.closes!!.token to normalizationIgnores,
+                    SettingsCatalog.otherModulesStrict.closes!!.token to otherModules,
                 ).filterValues { it.isNotEmpty() },
             ),
             mapDir,
@@ -244,6 +249,7 @@ internal abstract class DoctorTask : DefaultTask() {
                     task.testClassesDirs.from(test.testClassesDirs)
                     task.outsideProcesses.set(project.provider { runCatching { outsideProcessTasks(test) }.getOrNull() })
                     task.normalizationIgnores = normalizationIgnores(project)
+                    task.otherModules = projectFacts.moduleDirs.values.filter { it != project.path && it != ":" }.sorted()
                     task.buildDirs = projectFacts.buildDirs.values.toList()
                 }
             }
