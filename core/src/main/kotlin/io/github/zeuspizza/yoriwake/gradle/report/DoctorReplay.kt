@@ -584,7 +584,8 @@ internal object DoctorReplay {
             ).append(",\n")
             append("  \"strict\": ").append(
                 if (covers.isEmpty()) "null"
-                else "{\"line\": ${Json.string(Doctor.strictLine(host))}, \"covers\": ${Json.strings(covers)}}",
+                else "{\"line\": ${Json.string(Doctor.strictLine(host))}, \"place\": ${Json.string(Doctor.strictPlace(host))}, " +
+                    "\"covers\": ${Json.strings(covers)}}",
             ).append("\n")
             append("}\n")
         }

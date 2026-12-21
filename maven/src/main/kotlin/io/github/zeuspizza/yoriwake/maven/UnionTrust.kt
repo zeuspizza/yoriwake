@@ -17,7 +17,7 @@ internal object UnionTrust {
      * The union filter of a Failsafe run, whose union is never trusted: no capture writes it, so
      * no union matches it.
      */
-    const val UNVETTED = "unvetted"
+    const val UNVETTED = io.github.zeuspizza.yoriwake.gradle.change.SelectingStep.UNVETTED_UNION
 
     /**
      * The digest of an execution's own test filter: `groups`, `excludedGroups`, the JUnit Platform's

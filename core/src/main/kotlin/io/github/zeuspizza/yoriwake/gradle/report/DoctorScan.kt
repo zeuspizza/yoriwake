@@ -73,6 +73,7 @@ internal object DoctorScan {
                         entries++
                         val name = child.relativeTo(file).invariantSeparatorsPath
                         if (name == TESTCONTAINERS) testcontainers = true
+                        hooks(name, { child.readText() }, file.name).forEach(discoveryHooks::add)
                         visit(name, { child.readText() }, asked, present, texts, engines, found, file)
                     }
                     file.isFile -> ZipFile(file).use { zip ->
@@ -123,10 +124,13 @@ internal object DoctorScan {
         return Result(engines.toList(), natives, unread, testcontainers, discoveryHooks.toList())
     }
 
-    /** The discovery hooks [name], an entry of the jar [jar], registers: none for any other entry, or yoriwake's own. */
-    private fun hooks(name: String, read: () -> String, jar: String): List<String> {
+    /**
+     * The discovery hooks [name], an entry of the classpath entry [jar], registers: none for any other
+     * entry, or yoriwake's own. A file it cannot parse names none, leaving the entry's other findings.
+     */
+    private fun hooks(name: String, read: () -> String, jar: String): List<String> = runCatching {
         val service = DISCOVERY_SERVICES[name]
-        return when {
+        when {
             service != null -> read().lineSequence().map { it.substringBefore('#').trim() }
                 .filter { it.isNotEmpty() && !it.startsWith("io.github.zeuspizza.yoriwake.") }
                 .map { "$jar registers $it as a ${service.substringAfterLast('.')}" }.toList()
@@ -134,7 +138,7 @@ internal object DoctorScan {
                 ?.trim()?.takeIf { it.isNotEmpty() }?.let { listOf("$jar sets $it as the class orderer") }.orEmpty()
             else -> emptyList()
         }
-    }
+    }.getOrDefault(emptyList())
 
     private fun visit(
         name: String,

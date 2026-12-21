@@ -500,15 +500,17 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
 
     @Test
     fun `under otherModulesStrict a change in a module this execution cannot see runs its tests`(@TempDir dir: File) {
-        val project = captured(dir)
-        editGreeter(project)
+        // The setting itself, and strict, which turns it on.
+        listOf("-Dyoriwake.otherModulesStrict", "-Dyoriwake.strict").forEach { flag ->
+            val project = captured(File(dir, flag.substringAfter('.')))
+            editGreeter(project)
 
-        val output = FunctionalMaven.run(
-            maven, project, "verify", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1", "-Dyoriwake.otherModulesStrict",
-        ).succeeded().output
+            val output = FunctionalMaven.run(maven, project, "verify", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1", flag)
+                .succeeded().output
 
-        assertFalse("not on this task's classpath" in selectingLine(output, "modp"), output)
-        assertContains(output, "Running dev.demo.modp.ModTest")
+            assertFalse("not on this task's classpath" in selectingLine(output, "modp"), "$flag: $output")
+            assertContains(output, "Running dev.demo.modp.ModTest", message = flag)
+        }
     }
 
     @Test

@@ -235,13 +235,20 @@ internal object DoctorGaps {
         )
     }
 
-    /** Other modules in the build, whose files a selecting run leaves out where the task cannot reach them. */
+    /**
+     * Other modules whose directory a compiled class of the task names, as a test does that joins a
+     * module's path from single names: their changed files a selecting run leaves out where the
+     * task can neither load nor name the file itself.
+     */
     private fun otherModules(facts: Doctor.TaskFacts): Outcome? {
         val modules = facts.hostEvidence[SettingsCatalog.otherModulesStrict.closes!!.token].orEmpty()
-        return if (modules.isEmpty()) null else Evidence(
-            "the build has other modules, whose changed files a selecting run leaves out where this task's tests can " +
-                "neither load nor name them",
-            listOf(modules.take(5).joinToString() + if (modules.size > 5) ", and ${modules.size - 5} more" else ""),
+        if (modules.isEmpty()) return null
+        val named = facts.namedInClasses(modules)?.sorted()
+            ?: return Unread("Whether a class names another module's directory", "the task's classes could not be read")
+        return if (named.isEmpty()) null else Evidence(
+            "a compiled class of this task names the directory of another module, whose changed files a " +
+                "selecting run leaves out where the task can neither load nor name the file itself",
+            listOf(named.take(5).joinToString() + if (named.size > 5) ", and ${named.size - 5} more" else ""),
         )
     }
 }

@@ -152,6 +152,9 @@ class DoctorFunctionalTest {
     fun `the settings that close a gap the reactor shows are offered as Maven lines, and only until set`(@TempDir dir: File) {
         val project = committed(
             dir, "", nodeIdTest, "web-ui/package.json" to "{}\n", "web-ui/index.js" to "x\n",
+            // Names another module's directory, as a test joining a path to it from single names does.
+            "lib/src/test/java/dev/demo/lib/ModpPathTest.java" to
+                "package dev.demo.lib;\nclass ModpPathTest { static final String DIR = \"modp\"; }\n",
             ".github/workflows/ci.yml" to "on: [push, pull_request]\njobs:\n  test:\n    steps:\n      - uses: actions/cache@v4\n" +
                 "        with:\n          path: .yoriwake\n      - run: mvn verify\n",
         )
@@ -162,6 +165,9 @@ class DoctorFunctionalTest {
         assertContains(lib, "Settings that close a known gap")
         assertContains(lib, "web-ui/ is a Node project the defaults leave out")
         assertContains(lib, "<pathIgnoreNodeStrict>true</pathIgnoreNodeStrict>")
+        assertContains(lib, "<otherModulesStrict>true</otherModulesStrict>")
+        assertContains(lib, "Or set <strict>true</strict> in the yoriwake plugin's <configuration> in the parent POM")
+        assertContains(File(project, ".yoriwake/doctor.json").readText(), "\"line\": \"<strict>true</strict>\"")
         assertContains(output, "trustedMaps closes a gap")
         assertContains(File(libMap(project), "doctor.json").readText(), "\"gap\": \"node-script-reads\"")
         assertContains(File(project, ".yoriwake/doctor.json").readText(), "\"gap\": \"restored-map-unvetted\"")

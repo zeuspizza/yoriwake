@@ -206,8 +206,9 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   the task can read, or is a Kotlin class (except a file of nothing but `inline` functions, read
   through the classes that inlined it); when the capture left tests out for that run only
   (`--tests`, an IDE), or one of its test JVMs listed nothing or did not finish; and after
-  `loadedClassesStrict` ([Closing the known gaps](#closing-the-known-gaps)), which records no
-  list and drops the one the map had, as the unsupported `-Pyoriwake.internal.loaded=false` does. A capture that leaves tests out by a filter the build sets (a
+  `loadedClassesStrict` ([Closing the known gaps](#closing-the-known-gaps)), which trusts no list
+  and records none, as the unsupported `-Pyoriwake.internal.loaded=false` does. A capture that
+  leaves tests out by a filter the build sets (a
   tag, engine, category or group, or a name pattern of the build script) keeps its list for runs
   under the same filter only. A selecting run that runs everything records the list as a capture
   does; a narrowed one keeps the list it found. On Maven the filters that key it are `groups`, tags,
@@ -2196,7 +2197,7 @@ and `replay` with `state` (`recommended`, `no-set`, `cannot-tell`, `stale`, `no-
 `question`, and the lines `yes` and `no` add); and `closes`, every task's and the build's settings
 that close a gap, one per line, with the tasks that showed each (`shownBy`, also named in its last
 detail); and `strict`, null unless `closes` offers two or more settings `strict` turns on, then its
-`line` and the settings it `covers`, which the wizard asks about first.
+`line`, the `place` it goes and the settings it `covers`, which the wizard asks about first.
 
 On Maven, `mvn test-compile yoriwake:doctor -Dyoriwake.replay` runs
 [the Maven replay](#replaying-on-maven) with every setting decided (`-Dyoriwake.replay.commits=N`,
@@ -2232,12 +2233,12 @@ element.
 
 - `loadedClassesStrict`: a class of the build that only a process outside the test JVMs loads, such
   as a server the tests start and call, is in no test JVM's loaded classes, so a change to it runs
-  no test ([State kept outside the test JVM](#what-is-not-supported)). Set, a recording keeps no
-  list of the classes its test JVMs loaded, so a change to any class no test executes runs every
-  test instead of none. It takes effect from the next recording. The doctor offers it when the
-  test task depends on a task that starts a process (`Exec`, `JavaExec`, `bootRun`, Jib, Docker),
-  when an execution of the module is bound to `pre-integration-test` on Maven, or when
-  Testcontainers is on the test runtime classpath.
+  no test ([State kept outside the test JVM](#what-is-not-supported)). Set, no list of the classes
+  the test JVMs loaded is trusted or recorded, so a change to any class no test executes runs every
+  test instead of none, from the run that sets it. The doctor offers it when the test task depends
+  on a task that starts a process (`Exec`, `JavaExec`, `bootRun`, Jib, Docker, Compose), or when
+  Testcontainers is on the test runtime classpath. Maven's Failsafe executions trust no such list
+  already.
 - `normalizationStrict` (Gradle only: Maven has no such normalization): a classpath file or jar
   manifest attribute the build's `normalization { runtimeClasspath { ... } }` ignores is no change,
   so a test that reads and asserts on it is skipped when only it changed ([Generated files on the
@@ -2254,27 +2255,30 @@ element.
 - `editedTestClassStrict`: an edited test class nothing else names runs only its own tests and
   those after them, so a test is skipped when a dependency's class names the edited class, or a
   dependency's class orderer, listener or filter is handed it during discovery ([What is not
-  supported](#what-is-not-supported)). Set, an edit to a test class runs every test of its JVM. The
-  doctor offers it when a jar on the test runtime classpath registers a JUnit Platform launcher
+  supported](#what-is-not-supported)). Set, an edit to a test class runs every test of its JVM; a
+  new test class still runs its own tests only. The doctor offers it when a jar on the test runtime classpath registers a JUnit Platform launcher
   session or discovery listener or a post-discovery filter, or its `junit-platform.properties`
   sets a class orderer.
 - `otherModulesStrict`: a module's source, build script or file under `src/` that a test of another
   module reaches without naming its path (by joined names, a tree walk, the repository root, a
   convention plugin or `subprojects.map {}`) is no change for that test's task when the task can
   neither load nor name it ([What is not supported](#what-is-not-supported)). Set, every other
-  module's changed file counts as a change. The doctor offers it in a build with other modules.
+  module's changed file counts as a change. The doctor offers it when a compiled class of the task
+  names another module's directory.
 
 `strict` turns on every such setting that needs no input from you: today `pathIgnoreNodeStrict`,
 `pathIgnoreDefaults = false` and each of the settings above, and each such setting a later release
 adds, whose changelog entry says so. It does not turn on `trustedMaps`, whose list only your
-default-branch runs can write ([Who can write the map you restore](#who-can-write-the-map-you-restore)),
-turn off an opt-in that runs fewer tests, or change `yoriwake.mode`. A setting the build sets
+default-branch runs can write
+([Who can write the map you restore](#who-can-write-the-map-you-restore)), turn off an opt-in that runs fewer tests, or change `yoriwake.mode`. A setting the build sets
 itself, in any of its forms, keeps its value, even one a convention plugin sets to its default.
-On Gradle, `yoriwake.strict=true` in the root `gradle.properties` covers every project, and the
-extension's `strict = true` its own project; `-Pyoriwake.strict` overrides the extension. On Maven,
-`<strict>true</strict>` in the root POM's plugin `<configuration>` covers every module, and
-`-Dyoriwake.strict` overrides it. When the doctor offers two or more settings `strict` covers, it
-names `strict` once, as the one line that turns them all on.
+On Gradle, `yoriwake.strict=true` in the root `gradle.properties` covers every project of the
+build (an included build reads its own), and the extension's `strict = true` its own project;
+`-Pyoriwake.strict` overrides the extension. On Maven, `<strict>` is read per module like the
+settings it turns on: `<strict>true</strict>` in the plugin's `<configuration>` of the parent POM
+every module inherits covers them all, and `-Dyoriwake.strict` overrides it. When the doctor
+offers two or more settings `strict` covers, it names `strict` once, as the one line that turns
+them all on, where the build does not set them itself.
 
 ## Observing before you select
 
@@ -2946,7 +2950,8 @@ the Gradle plugin.
   `<narrowPlainRunners>` are read per module too, a module with no plugin entry of its own taking
   the root's; the `-D` of the same name overrides each of the last four. So are the settings that
   [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
-  `<editedTestClassStrict>`, `<otherModulesStrict>` and `<strict>`, each overridden by its `-D`. `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
+  `<editedTestClassStrict>`, `<otherModulesStrict>` and `<strict>`, each overridden by its `-D`.
+  `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
   `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
   (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for
   Gradle's `Test` task) are read the same way, with no `-D` form ([on Maven](#on-maven)). An

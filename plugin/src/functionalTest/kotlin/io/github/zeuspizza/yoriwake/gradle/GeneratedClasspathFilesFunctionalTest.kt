@@ -243,9 +243,11 @@ class GeneratedClasspathFilesFunctionalTest : FunctionalTestSupport() {
         editLegacy(dir)
 
         val output = select(dir, "-Pinfo=x")
+        val explained = runner(dir, ":app:yoriwakeExplainTest", "-Pinfo=x").build().output
 
         assertTrue("dev.sample.AaInfoTest" in ranTests(app(dir)), output)
         assertFalse("runtime classpath normalization left out" in output, output)
+        assertFalse("runtime classpath normalization left out" in explained, explained)
     }
 
     @Test

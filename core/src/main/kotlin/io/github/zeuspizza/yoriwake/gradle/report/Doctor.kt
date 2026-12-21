@@ -107,7 +107,7 @@ internal object Doctor {
         val optIns: List<Finding>,
         /** The settings that close a gap this task shows ([DoctorGaps]). */
         val closes: List<Finding> = emptyList(),
-        /** The line that turns on `strict`, when [closes] offers two or more settings it covers ([strictCovers]). */
+        /** The line that turns on `strict` and where it goes, when [closes] offers two or more settings it covers ([strictCovers]). */
         val strict: String? = null,
     )
 
@@ -245,18 +245,24 @@ internal object Doctor {
     private val PULL_REQUEST = Regex("""\bpull_request(_target)?\b""")
 
     /**
-     * The line that turns `strict` on for the whole build on [host]: in the root `gradle.properties`
-     * on Gradle, since an extension is per project, and in the root POM on Maven, which every module
+     * The line that turns `strict` on for the whole build on [host], pasted as it is into [strictPlace]:
+     * a Gradle property, since an extension is per project, and on Maven an element every module
      * inherits.
      */
     fun strictLine(host: Host): String = when (host) {
-        Host.GRADLE -> "${SettingNames.STRICT}=true  (in the root gradle.properties)"
-        Host.MAVEN -> "<strict>true</strict>  (in the root POM's yoriwake plugin <configuration>)"
+        Host.GRADLE -> "${SettingNames.STRICT}=true"
+        Host.MAVEN -> "<strict>true</strict>"
+    }
+
+    /** Where [strictLine] goes on [host]. */
+    fun strictPlace(host: Host): String = when (host) {
+        Host.GRADLE -> "the root gradle.properties (an included build reads its own)"
+        Host.MAVEN -> "the yoriwake plugin's <configuration> in the parent POM every module inherits"
     }
 
     /** The settings among [closes] that `strict` turns on, when there are two or more: one line then saves lines. */
     fun strictCovers(closes: List<Finding>): List<String> {
-        val covered = SettingsCatalog.STRICT.map { it.name }
+        val covered = SettingsCatalog.COVERED_BY_STRICT.map { it.name }
         return closes.mapNotNull { it.setting }.filter { it in covered }.distinct().takeIf { it.size >= 2 }.orEmpty()
     }
 
@@ -494,7 +500,7 @@ internal object Doctor {
         findings += map(facts, mapDir)
         val gaps = DoctorGaps.task(facts)
         findings += gaps.notChecked
-        val strict = strictLine(facts.host).takeIf { strictCovers(gaps.closes).isNotEmpty() }
+        val strict = "${strictLine(facts.host)} in ${strictPlace(facts.host)}".takeIf { strictCovers(gaps.closes).isNotEmpty() }
         return Report(facts.taskPath, findings, recommended(facts, findings), optIns(facts, findings), gaps.closes, strict)
     }
 

@@ -109,7 +109,7 @@ internal abstract class DoctorTask : DefaultTask() {
     @get:Internal
     abstract val outsideProcesses: ListProperty<String>
 
-    /** The other projects of the build but the root, by path. */
+    /** The directories of the build's other projects but the root, relative to the root. */
     @get:Internal
     var otherModules: List<String> = emptyList()
 
@@ -249,7 +249,7 @@ internal abstract class DoctorTask : DefaultTask() {
                     task.testClassesDirs.from(test.testClassesDirs)
                     task.outsideProcesses.set(project.provider { runCatching { outsideProcessTasks(test) }.getOrNull() })
                     task.normalizationIgnores = normalizationIgnores(project)
-                    task.otherModules = projectFacts.moduleDirs.values.filter { it != project.path && it != ":" }.sorted()
+                    task.otherModules = projectFacts.moduleDirs.filter { (dir, path) -> dir.isNotEmpty() && path != project.path }.keys.sorted()
                     task.buildDirs = projectFacts.buildDirs.values.toList()
                 }
             }
@@ -305,12 +305,21 @@ internal abstract class DoctorAggregateTask : DefaultTask() {
  * The tasks [test] depends on that start a process of their own, which may load the build's classes
  * where no test JVM does: an `Exec` or `JavaExec` task, Spring Boot's `bootRun`, a Jib or Docker task.
  */
-internal fun outsideProcessTasks(test: Test): List<String> =
-    test.taskDependencies.getDependencies(test).filter { task ->
+internal fun outsideProcessTasks(test: Test): List<String> {
+    // Every task the test task depends on, directly or not: a server is often started by a task a
+    // dependency of the test task needs.
+    val seen = linkedSetOf<org.gradle.api.Task>()
+    val queue = ArrayDeque(test.taskDependencies.getDependencies(test))
+    while (queue.isNotEmpty()) {
+        val task = queue.removeFirst()
+        if (seen.add(task)) queue += task.taskDependencies.getDependencies(task)
+    }
+    return seen.filter { task ->
         task is org.gradle.api.tasks.AbstractExecTask<*> || task is org.gradle.api.tasks.JavaExec ||
-            task.name == "bootRun" || task.name.startsWith("jib") ||
-            generateSequence<Class<*>>(task.javaClass) { it.superclass }.any { "Docker" in it.simpleName }
+            task.name == "bootRun" || task.name.startsWith("jib") || task.name == "composeUp" ||
+            generateSequence<Class<*>>(task.javaClass) { it.superclass }.any { "Docker" in it.simpleName || "Compose" in it.simpleName }
     }.map { "${test.path} depends on ${it.path}, which starts a process of its own" }.sorted()
+}
 
 /** What [project]'s runtime classpath normalization ignores, as far as it is declared by now, one line each. */
 internal fun normalizationIgnores(project: Project): List<String> =

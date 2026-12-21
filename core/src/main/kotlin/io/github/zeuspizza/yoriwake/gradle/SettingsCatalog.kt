@@ -305,7 +305,7 @@ internal object SettingsCatalog {
 
     // The settings that close a known gap and are off by default: each runs more tests than the default.
     val loadedClassesStrict = Entry(
-        "loadedClassesStrict", Type.Flag, false, SettingNames.LOADED_CLASSES_STRICT, narrowing = false, Read.RECORDING,
+        "loadedClassesStrict", Type.Flag, false, SettingNames.LOADED_CLASSES_STRICT, narrowing = false, Read.ALWAYS,
         extension = "loadedClassesStrict", mavenElement = "loadedClassesStrict", mavenProperty = SettingNames.LOADED_CLASSES_STRICT,
         closes = Gap(
             "outside-process-loads",
@@ -371,7 +371,7 @@ internal object SettingsCatalog {
             Level.TASK,
         ),
     )
-    /** Turns on every setting in [STRICT] the build does not set itself. */
+    /** Turns on every setting in [COVERED_BY_STRICT] the build does not set itself. */
     val strict = Entry(
         "strict", Type.Flag, false, SettingNames.STRICT, narrowing = false, Read.ALWAYS,
         extension = "strict", mavenElement = "strict", mavenProperty = SettingNames.STRICT,
@@ -395,11 +395,11 @@ internal object SettingsCatalog {
      * The settings [strict] turns on: every one that closes a known gap with a value of its own. A
      * setting whose closing needs the user's input, such as a file, has none and is left out.
      */
-    val STRICT: List<Entry<*>> = ENTRIES.filter { it.closes?.value != null }
+    val COVERED_BY_STRICT: List<Entry<*>> = ENTRIES.filter { it.closes?.value != null }
 
     /** [entry]'s value when it is not given: its closing value under [strict], else its default. */
     fun <T> unset(entry: Entry<T>, strict: Boolean): T =
-        if (strict && entry in STRICT) entry.closes!!.value else entry.default
+        if (strict && entry in COVERED_BY_STRICT) entry.closes!!.value else entry.default
 
     /** The entry whose `-P` key is [property]. */
     fun of(property: String): Entry<*>? = ENTRIES.firstOrNull { it.property == property }

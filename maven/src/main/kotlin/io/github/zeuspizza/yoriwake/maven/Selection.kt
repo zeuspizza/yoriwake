@@ -331,6 +331,7 @@ internal class Selection(
                 narrowLineOnlyChanges = narrowLineOnlyChanges, stamp = selected.stamp, moved = selected.moved,
                 editedTestClassStrict = module[SettingsCatalog.editedTestClassStrict],
                 otherModulesStrict = module[SettingsCatalog.otherModulesStrict],
+                loadedClassesStrict = module[SettingsCatalog.loadedClassesStrict],
                 unionFilter = unionFilter,
                 stampedFiles = ignore.stampedFiles,
                 stampedConstants = stampedConstants,

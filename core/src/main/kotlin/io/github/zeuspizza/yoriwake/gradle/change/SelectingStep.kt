@@ -109,7 +109,7 @@ internal object SelectingStep {
         /** Changed paths only the working tree's drift since the capture names: no base text stands for them. */
         val moved: Set<String> = emptySet(),
         /** The digest of the build-script filter this run runs under; null when unfiltered. */
-        val unionFilter: String? = null,
+        unionFilter: String? = null,
         /** The build's `stampedFiles`: build output that changes on every build, which no test outcome depends on. */
         val stampedFiles: List<String> = emptyList(),
         /** The build's runtime classpath normalization (Gradle's); null when it declares none or it could not be read. */
@@ -124,7 +124,15 @@ internal object SelectingStep {
         val editedTestClassStrict: Boolean = false,
         /** Whether `otherModulesStrict` is on: every other module's file counts as a change. */
         val otherModulesStrict: Boolean = false,
-    )
+        /** Whether `loadedClassesStrict` is on: no loaded-class union is trusted, a map's older one included. */
+        val loadedClassesStrict: Boolean = false,
+    ) {
+        /** The union filter the map is read under: under `loadedClassesStrict`, one no recording writes. */
+        val unionFilter: String? = if (loadedClassesStrict) UNVETTED_UNION else unionFilter
+    }
+
+    /** A union filter no recording writes, so no union is trusted under it. */
+    const val UNVETTED_UNION = "unvetted"
 
     /** What [run] worked out, for an explanation of the run to report without running it again. */
     class Worked(

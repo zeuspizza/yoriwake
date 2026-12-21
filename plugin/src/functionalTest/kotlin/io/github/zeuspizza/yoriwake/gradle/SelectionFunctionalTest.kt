@@ -538,6 +538,9 @@ class SelectionFunctionalTest : FunctionalTestSupport() {
         changeOrphan(dir, 2)
 
         assertContains(runner(dir, "test", "-Pyoriwake.select").build().output, "[yoriwake] of 1 tests discovered: skipped=1")
+        // Set on a selecting run, the map's union recorded without it is not trusted either.
+        val selecting = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.loadedClassesStrict").build().output
+        assertContains(selecting, "[yoriwake] of 1 tests discovered: full-run=1")
 
         changeOrphan(dir, 1)
         File(dir, "build.gradle.kts").appendText("\nyoriwake { loadedClassesStrict = true }\n")

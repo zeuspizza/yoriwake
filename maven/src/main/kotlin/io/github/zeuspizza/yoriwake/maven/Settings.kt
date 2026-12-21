@@ -218,7 +218,7 @@ internal class Settings(
          * has no `-P` one: a declaration that stops a change from running tests belongs in the
          * reviewed POM. An entry outside the grammar fails the build.
          */
-        fun pathIgnoreOf(project: MavenProject, session: MavenSession, strict: Boolean = false): Ignore {
+        fun pathIgnoreOf(project: MavenProject, session: MavenSession, strict: Boolean): Ignore {
             val configuration = moduleConfiguration(project, session)
             fun entries(setting: String) = configuration?.getChild(setting)?.children?.map { it.value.orEmpty().trim() }.orEmpty()
                 .onEach { entry ->

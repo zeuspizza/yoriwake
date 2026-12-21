@@ -98,6 +98,9 @@ public final class Wizard implements Entry {
         Map<?, ?> strict = root.get("strict") instanceof Map ? (Map<?, ?>) root.get("strict") : null;
         String strictLine = strict != null && strict.get("line") instanceof String ? (String) strict.get("line") : null;
         List<String> covers = strictLine == null ? new ArrayList<>() : strings(strict.get("covers"));
+        String strictPlace = strict != null && strict.get("place") instanceof String ? (String) strict.get("place") : "the build";
+        String strictTurnsOn = "It turns on " + String.join(", ", covers) + " where the build does not set them itself, and"
+                + " every other setting that closes a known gap, each at its cost, later releases' included";
         boolean closable = closes.stream().anyMatch(c -> c.get("line") instanceof String);
         if (questions.isEmpty() && !closable) {
             out.println("Nothing to ask.");
@@ -115,7 +118,8 @@ public final class Wizard implements Entry {
                 out.println("    no: " + joined(strings(question.get("no"))));
             }
             if (strictLine != null) {
-                out.println("One line turns on " + String.join(", ", covers) + " and every such setting later releases add: " + strictLine);
+                out.println("One line, in " + strictPlace + ", turns on every setting that closes a known gap: " + strictLine);
+                out.println("  " + strictTurnsOn + ".");
             }
             closes.forEach(c -> listed(out, c));
             print(out, recommended);
@@ -133,7 +137,8 @@ public final class Wizard implements Entry {
         }
         boolean strictOn = false;
         if (strictLine != null) {
-            Boolean yes = ask("Turn on strict? It turns on " + String.join(", ", covers) + " and every such setting later releases add [y/n] ", out);
+            out.println(strictTurnsOn + ". Its line goes in " + strictPlace + ".");
+            Boolean yes = ask("Turn on strict? [y/n] ", out);
             if (yes == null) {
                 out.println("No answer; nothing written.");
                 return 0;
@@ -145,6 +150,8 @@ public final class Wizard implements Entry {
         }
         for (Map<?, ?> c : closes) {
             if (strictOn && covers.contains(c.get("setting"))) {
+                // strict leaves a value the build sets itself alone: say so rather than ask again.
+                out.println("strict turns on " + c.get("setting") + " unless the build sets it itself; if it does, remove that.");
                 continue;
             }
             if (!(c.get("line") instanceof String)) {

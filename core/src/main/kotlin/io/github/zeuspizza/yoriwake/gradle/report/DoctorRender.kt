@@ -20,10 +20,11 @@ internal const val CLOSES_LEAD =
     "Off by default; each makes a run keep a test the default can skip, at the cost it names. Add one " +
         "where the evidence matches your tests."
 
-/** What `strict` set by [line] turns on, of the [covers] settings offered. */
+/** What `strict`, set by [line], turns on: the [covers] settings offered among the rest. */
 internal fun strictSentence(line: String, covers: List<String>): String =
-    "Or set $line: it turns on ${covers.dropLast(1).joinToString { "`$it`" }} and `${covers.last()}`, " +
-        "and every such setting later releases add."
+    "Or set $line: it turns on ${covers.dropLast(1).joinToString { "`$it`" }} and `${covers.last()}` where the build " +
+        "does not set them itself, and every other setting that closes a known gap, each at its cost, later " +
+        "releases' included."
 
 /**
  * A closing setting's lines under [CLOSES_HEADING], each indented by [indent], with [strict] (the

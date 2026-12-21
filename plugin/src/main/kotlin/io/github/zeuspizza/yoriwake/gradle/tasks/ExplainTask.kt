@@ -608,6 +608,7 @@ internal abstract class ExplainTask : DefaultTask() {
                     narrowLineOnlyChanges = narrowLineOnly,
                     editedTestClassStrict = values[SettingsCatalog.editedTestClassStrict],
                     otherModulesStrict = values[SettingsCatalog.otherModulesStrict],
+                    loadedClassesStrict = values[SettingsCatalog.loadedClassesStrict],
                     taskInputs = { extraTaskInputs(rootDir, testInputs?.files.orEmpty(), testOwned?.files.orEmpty()) },
                     testJvmArgs = { environmentView.orNull?.jvmArgs.orEmpty() },
                     stamp = stamp,

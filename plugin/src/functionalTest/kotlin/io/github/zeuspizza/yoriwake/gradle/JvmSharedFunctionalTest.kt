@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -284,8 +285,11 @@ class JvmSharedFunctionalTest : FunctionalTestSupport() {
             first("F"), unrelated("F1MiddleTest"), unrelated("F2EditedTest"), unrelated("F3LaterTest"),
             buildScript = orderedBuild + "\nyoriwake { editedTestClassStrict = true }\n",
         )
+        runner(dir, "yoriwakeExplainTest", "-Pyoriwake.base=HEAD").build()
+        val explained = File(File(dir, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory), "explain.json").readText()
 
         assertEquals(names("F0UnrelatedTest", "F1MiddleTest", "F2EditedTest", "F3LaterTest"), ran)
+        assertContains(explained, "\"selected\": 4", message = explained)
     }
 
     @Test

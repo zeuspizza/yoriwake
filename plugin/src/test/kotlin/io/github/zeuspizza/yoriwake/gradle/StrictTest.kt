@@ -36,20 +36,20 @@ class StrictTest {
 
     @Test
     fun `strict covers every setting that closes a gap with a value, and only those`() {
-        assertTrue(SettingsCatalog.pathIgnoreNodeStrict in SettingsCatalog.STRICT)
-        assertTrue(SettingsCatalog.pathIgnoreDefaults in SettingsCatalog.STRICT)
-        assertTrue(SettingsCatalog.strict !in SettingsCatalog.STRICT)
+        assertTrue(SettingsCatalog.pathIgnoreNodeStrict in SettingsCatalog.COVERED_BY_STRICT)
+        assertTrue(SettingsCatalog.pathIgnoreDefaults in SettingsCatalog.COVERED_BY_STRICT)
+        assertTrue(SettingsCatalog.strict !in SettingsCatalog.COVERED_BY_STRICT)
         // A closing setting with no value of its own needs the user's input; a new one is a decision this list records.
         assertEquals(
             listOf(SettingsCatalog.trustedMaps.name),
-            SettingsCatalog.ENTRIES.filter { it.closes != null && it !in SettingsCatalog.STRICT }.map { it.name },
+            SettingsCatalog.ENTRIES.filter { it.closes != null && it !in SettingsCatalog.COVERED_BY_STRICT }.map { it.name },
         )
         assertTrue(!SettingsCatalog.strict.narrowing && !SettingsCatalog.strict.bypass && SettingsCatalog.strict.closes == null)
     }
 
     @Test
     fun `every setting strict covers has an extension property, and a Maven form or why not`() {
-        val missing = SettingsCatalog.STRICT.flatMap { entry ->
+        val missing = SettingsCatalog.COVERED_BY_STRICT.flatMap { entry ->
             listOfNotNull(
                 "${entry.name}: no extension property".takeIf { entry.extension == null },
                 "${entry.name}: no Maven form and no reason".takeIf { !entry.onMaven && entry.notOnMaven == null },
@@ -60,7 +60,7 @@ class StrictTest {
 
     @Test
     fun `on Gradle each covered setting follows strict unless set, and its own value wins`() {
-        SettingsCatalog.STRICT.forEach { entry ->
+        SettingsCatalog.COVERED_BY_STRICT.forEach { entry ->
             val closing = entry.closes!!.value
             val name = entry.name
             assertEquals(entry.default, read(entry), "$name unset, strict off")
@@ -79,7 +79,7 @@ class StrictTest {
         val maven = File(root, "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven").let { dir ->
             File(dir, "ModuleSettings.kt").readText() + File(dir, "Settings.kt").readText()
         }
-        val skipping = SettingsCatalog.STRICT.filter { it.onMaven }.filterNot { entry ->
+        val skipping = SettingsCatalog.COVERED_BY_STRICT.filter { it.onMaven }.filterNot { entry ->
             "SettingsCatalog.unset(SettingsCatalog.${entry.name}, " in maven
         }
         assertEquals(emptyList(), skipping.map { it.name })

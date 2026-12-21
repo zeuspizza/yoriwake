@@ -612,11 +612,11 @@ public abstract class YoriwakeExtension {
     public abstract val narrowLineOnlyChanges: org.gradle.api.provider.Property<Boolean>
 
     /**
-     * Makes a recording keep no list of the classes its test JVMs loaded: `loadedClassesStrict = true`,
-     * or `-Pyoriwake.loadedClassesStrict` for one invocation. Without the list, a change to a class
-     * no test executes runs every test instead of none, which a class only a process outside the
-     * test JVMs loads (a server the tests start and call) needs. Takes effect from the next
-     * recording. Off by default.
+     * Trusts no list of the classes the test JVMs loaded, and makes a recording keep none:
+     * `loadedClassesStrict = true`, or `-Pyoriwake.loadedClassesStrict` for one invocation. Without
+     * the list, a change to a class no test executes runs every test instead of none, which a class
+     * only a process outside the test JVMs loads (a server the tests start and call) needs. Off by
+     * default.
      */
     public abstract val loadedClassesStrict: org.gradle.api.provider.Property<Boolean>
 
@@ -630,8 +630,8 @@ public abstract class YoriwakeExtension {
 
     /**
      * Judges every native library a test JVM loads as unreviewed: `nativeReviewedStrict = true`, or
-     * `-Pyoriwake.nativeReviewedStrict` for one invocation. Each load then runs every later test in
-     * its JVM after any change, for a reviewed library handed a class file or jar as data, or reached
+     * `-Pyoriwake.nativeReviewedStrict` on a recording. Each load then runs every later test in its
+     * JVM after any change, for a reviewed library handed a class file or jar as data, or reached
      * past what its review covers. Takes effect from the next recording. Off by default.
      */
     public abstract val nativeReviewedStrict: org.gradle.api.provider.Property<Boolean>
@@ -700,7 +700,7 @@ public abstract class YoriwakeExtension {
 internal fun followStrict(project: Project, extension: YoriwakeExtension, settings: Settings) {
     val strict = project.provider { settings.strict ?: extension.strict.get() }
     @Suppress("UNCHECKED_CAST")
-    SettingsCatalog.STRICT.forEach { entry ->
+    SettingsCatalog.COVERED_BY_STRICT.forEach { entry ->
         val name = entry.extension ?: return@forEach
         val property = YoriwakeExtension::class.java.getMethod("get" + name.replaceFirstChar(Char::uppercase))
             .invoke(extension) as org.gradle.api.provider.Property<Any>

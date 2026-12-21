@@ -107,13 +107,18 @@ class UnloadableChangeFunctionalTest : FunctionalTestSupport() {
 
     @Test
     fun `under otherModulesStrict another module's changed test class counts for a task that cannot load it`(@TempDir dir: File) {
-        twoModules(dir, extra = "yoriwake { otherModulesStrict = true }")
+        twoModules(dir)
         write(dir, "a/src/test/java/dev/a/ThingTest.java", test("dev.a", "ThingTest", "assertEquals(2, new Thing().n() + 1);"))
+        assertEquals(emptySet(), ranInB(dir), selectB(dir))
 
-        val output = selectB(dir)
+        // The same change set again, with the setting on: the default's result must not be reused.
+        val output = runner(dir, ":b:test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-Pyoriwake.otherModulesStrict").build().output
+        val explained = runner(dir, ":b:yoriwakeExplainTest", "-Pyoriwake.base=HEAD", "-Pyoriwake.otherModulesStrict").build().output
 
+        assertFalse(":b:test UP-TO-DATE" in output, output)
         assertEquals(setOf("dev.b.UserTest"), ranInB(dir), output)
         assertFalse("compiled to classes no entry of this task's classpath carries" in output, output)
+        assertFalse("no entry of this task's classpath carries" in explained, explained)
     }
 
     @Test
