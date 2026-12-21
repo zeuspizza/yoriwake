@@ -1,10 +1,12 @@
 package io.github.zeuspizza.yoriwake.agent.platform;
 
 import java.lang.annotation.Annotation;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.junit.platform.engine.TestDescriptor;
 import org.junit.platform.engine.TestSource;
+import org.junit.platform.engine.UniqueId;
 import org.junit.platform.engine.support.descriptor.ClassSource;
 import org.junit.platform.engine.support.descriptor.MethodSource;
 
@@ -25,7 +27,8 @@ import org.junit.platform.engine.support.descriptor.MethodSource;
  */
 final class VintageRunners {
 
-    private static final String SUITE_RUNNER = "org.junit.runners.AllTests";
+    /** The runner of a {@code suite()} method; {@code AllTests} extends it. */
+    private static final String SUITE_RUNNER = "org.junit.internal.runners.SuiteMethod";
     private static final String FILTERABLE = "org.junit.runner.manipulation.Filterable";
     private static final String TEST_CASE = "junit.framework.TestCase";
 
@@ -48,14 +51,16 @@ final class VintageRunners {
     /** Whether vintage runs this leaf though the filter leaves it out. Never throws. */
     boolean runsWhole(TestDescriptor leaf) {
         try {
-            if (!"junit-vintage".equals(leaf.getUniqueId().getSegments().get(0).getValue())) {
+            int engineDepth = vintageDepth(leaf.getUniqueId());
+            if (engineDepth == 0) {
                 return false;
             }
             ClassLoader loader = null;
             boolean classless = false;
+            boolean aboveClass = false;
             for (TestDescriptor at = leaf.getParent().orElse(null); at != null; at = at.getParent().orElse(null)) {
-                if (!at.getParent().isPresent()) {
-                    break; // the engine
+                if (at.getUniqueId().getSegments().size() <= engineDepth) {
+                    break; // the engine; above it, a Platform suite drops nothing itself
                 }
                 TestSource source = at.getSource().orElse(null);
                 if (source instanceof ClassSource) {
@@ -64,6 +69,11 @@ final class VintageRunners {
                     if (kinds.computeIfAbsent(type.getName(), name -> kindOf(type)) != Kind.FILTERS) {
                         return true;
                     }
+                    aboveClass = true;
+                } else if (aboveClass) {
+                    // Only a JUnit 3 suite lists classes in a container without one: an adapted
+                    // JUnit 4 class in a suite() that is itself a member of a Suite.
+                    return true;
                 } else {
                     classless = true;
                 }
@@ -77,6 +87,21 @@ final class VintageRunners {
         } catch (Throwable unreadable) {
             return false;
         }
+    }
+
+    /**
+     * How many segments the vintage engine's own id has when that engine runs this test, else 0. The
+     * innermost engine runs a test: a Platform {@code @Suite} puts its own engine and class before it.
+     */
+    private static int vintageDepth(UniqueId id) {
+        List<UniqueId.Segment> segments = id.getSegments();
+        for (int depth = segments.size(); depth > 0; depth--) {
+            UniqueId.Segment segment = segments.get(depth - 1);
+            if ("engine".equals(segment.getType())) {
+                return "junit-vintage".equals(segment.getValue()) ? depth : 0;
+            }
+        }
+        return 0;
     }
 
     /** In JUnit 4's builder order: ignored, then {@code @RunWith}, then a {@code suite()} method. */

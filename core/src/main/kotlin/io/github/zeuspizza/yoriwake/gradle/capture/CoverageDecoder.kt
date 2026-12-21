@@ -1037,8 +1037,16 @@ internal object CoverageDecoder {
         "spock", "kotest", "archunit", "jqwik",
     )
 
-    private fun engineOf(testId: String): String? =
-        if (testId.startsWith("[engine:")) testId.substring("[engine:".length).substringBefore(']') else null
+    private val ENGINE = Regex("""\[engine:([^\]]*)]""")
+
+    /**
+     * Whether every engine [testId] names is one of them, and it names one. A Platform `@Suite` puts
+     * its own engine before the one that builds and runs the test.
+     */
+    private fun engineOwnsItsClasses(testId: String): Boolean {
+        val engines = ENGINE.findAll(testId).map { it.groupValues[1] }.toList()
+        return engines.isNotEmpty() && engines.all { it in ENGINES_THAT_OWN_THEIR_CLASSES }
+    }
 
     /** The binary names of the test classes that own a record: none for startup coverage. */
     internal fun ownersOf(testId: String): List<String> {
@@ -1121,7 +1129,7 @@ internal object CoverageDecoder {
                 // From its first test on, a test class's own code may have handed its Class to any
                 // later test. A named touch, unlike a position, outlives a recapture of its tests.
                 owners.firstOrNull()?.let { if (inScope(it)) touchNamed(it, sequence) }
-                if (engineOf(testId) !in ENGINES_THAT_OWN_THEIR_CLASSES) unknownEngine = true
+                if (!engineOwnsItsClasses(testId)) unknownEngine = true
             }
             val outcome = if (inScopeClasses.isEmpty() && attributable) OUTCOME_UNKNOWN else parts[3]
             Tsv.join(outcome, parts[1], inScopeClasses.sorted().joinToString(","), testId)

@@ -175,7 +175,8 @@ public final class QueryAnswer {
      * names it: the class in the parentheses, not the runner's, which under a suite is the suite's.
      */
     private static String vintageSourced(String id) {
-        if (!id.startsWith("[engine:junit-vintage]")) {
+        // At any depth: a Platform @Suite puts its own engine and class before the vintage engine.
+        if (!id.contains("[engine:junit-vintage]")) {
             return null;
         }
         String found = null;

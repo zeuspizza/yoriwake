@@ -667,7 +667,7 @@ these are the rules that keep them selected:
   stay skipped. It falls back to the wider rule, so that every test in its JVM runs on an edit to
   it, when:
   - a test in that JVM ran on an engine other than JUnit Jupiter, JUnit Vintage, the JUnit Platform
-    Suite, JUnit 4, TestNG, Spock, Kotest, ArchUnit or jqwik;
+    Suite, JUnit 4, TestNG, Spock, Kotest, ArchUnit or jqwik, on its own or inside a `@Suite`;
   - your own code ran in that JVM during discovery: a class or method orderer, a display-name
     generator, a post-discovery filter, a discovery or launcher session listener, a runner or engine
     that runs test code while it builds the tests. Discovery hands such code every test class;
@@ -1329,11 +1329,12 @@ applies the same change: `./gradlew -I scripts/junit-vintage.init.gradle.kts tes
   even one the map has never seen.
   `decisions.tsv` records its listed tests as `CLASS_RUNS_WHOLE`. A runner whose first such test
   appears after the map was recorded is judged by its listed tests until the next capture.
-- A class with a JUnit 3 `suite()` method (or `@RunWith(AllTests.class)`), and one whose runner is
-  not `Filterable`, alone or as a member of a `Suite`, runs its tests under vintage whatever
-  selection leaves out: its runner cannot drop a test in a sub-suite, under a `TestSetup` or in an
-  adapted JUnit 4 class. Its tests are never left out, and are recorded `CLASS_RUNS_WHOLE` and
-  counted `class-runs-whole`. A plain JUnit 3 `TestCase`, alone or in a `Suite`, is still narrowed.
+- A class with a JUnit 3 `suite()` method (or `@RunWith` of `AllTests` or `SuiteMethod`), and one
+  whose runner is not `Filterable`, alone or as a member of a `Suite`, runs its tests under vintage
+  whatever selection leaves out: its runner cannot drop a test in a sub-suite, under a `TestSetup`
+  or in an adapted JUnit 4 class. Its tests are never left out, and are recorded `CLASS_RUNS_WHOLE`
+  and counted `class-runs-whole`, also when a JUnit Platform `@Suite` runs the vintage engine. A
+  plain JUnit 3 `TestCase`, alone or in a `Suite`, is still narrowed.
 - A vintage test's id names no class, so its class's `@BeforeClass` and `@AfterClass` run in a
   window no test owns (as a Kotest spec's do), with the setup of the class that runs next: a
   change only they reach runs every test of their JVM, and every test (`startup-coverage`) when
