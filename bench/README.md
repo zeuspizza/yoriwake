@@ -28,7 +28,8 @@ measure each other.
 
 1. Apply one mutation to one source file.
 2. Run the suite **selected** (`-Pyoriwake.select`) and record what ran.
-3. Run the suite **in full**, with the plugin absent, and record what genuinely failed.
+3. Run the suite **in full**, and record what genuinely failed. The plugin is applied but selects
+   nothing, so both arms carry its cost, and the map is put back after the run.
 4. Compare: every genuine failure must appear in the selected run.
 
 Ground truth comes from step 3 and never from the coverage map, because the map is the artefact under

@@ -519,7 +519,9 @@ the others that differ too), and records the map again. A map with no fingerprin
 (`environment-unrecorded`). A map recorded with a fresh test JVM per test class is left as it is,
 as on every other refusal: selecting runs run everything until a run without `-Pyoriwake.select`
 records it again. Both are read from the test task as it starts, before its own
-`doFirst` actions from the build script.
+`doFirst` actions from the build script. A property the build sets in a `gradle.taskGraph.whenReady`
+hook only on the graph's tasks is missing from `yoriwakeExplain<Task>` and `yoriwakeQuery<Task>`,
+whose test task is not in the graph: they answer that everything runs, while the test run narrows.
 
 What it compares:
 

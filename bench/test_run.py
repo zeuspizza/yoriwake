@@ -16,6 +16,7 @@ The single test_* entry point below asserts.
 
 import argparse
 import contextlib
+import glob
 import io
 import json
 import os
@@ -6411,7 +6412,37 @@ def case_a_family_is_redrawn_only_until_it_is_refused_whatever_follows():
     return failures
 
 
+def case_an_init_script_sets_a_test_input_on_every_test_task():
+    """The explain task a commit replay asks reads a test task that is not in the task graph: a value
+    set only on the graph's tasks is missing there, and the answer is that the inputs changed. The
+    shape is pinned, not the effect: no Gradle runs here."""
+    # full-recompile and test-outcomes set nothing an explain task reads; isolated-forks goes only on
+    # a recording, whose test task is in the graph.
+    graph_only = {"full-recompile", "isolated-forks", "test-outcomes"}
+    every_task = re.compile(r"gradle\.taskGraph\.whenReady \{\s*"
+                            r"gradle\.rootProject\.allprojects \{ project ->\s*"
+                            r"project\.tasks\.withType\(Test\)\.configureEach \{")
+    failures, checked = 0, set()
+    for path in sorted(glob.glob(os.path.join(run.HERE, "*.init.gradle"))):
+        name = os.path.basename(path)[:-len(".init.gradle")]
+        with open(path, encoding="utf-8") as handle:
+            code = re.sub(r"/\*.*?\*/|//[^\n]*", "", handle.read(), flags=re.S)
+        if name in graph_only or "whenReady" not in code:
+            continue
+        checked.add(name)
+        if re.search(r"[aA]llTasks|hasTask", code):
+            failures += fail(f"{name}: sets its value only on the test tasks in the task graph")
+        elif not every_task.search(code):
+            failures += fail(f"{name}: its whenReady hook does not have the form that sets every test "
+                             f"task of the build")
+    expected = {"fork-cap", "guest-selection-off", "guest-tests", "test-heap"}
+    if not expected <= checked:
+        failures += fail(f"no whenReady hook found in {sorted(expected - checked)}")
+    return failures
+
+
 CASES = (case_every_case_in_this_file_is_registered,
+         case_an_init_script_sets_a_test_input_on_every_test_task,
          case_a_build_given_a_timeout_hands_it_to_process_run_and_others_keep_its_own,
          case_the_isolated_recording_lifts_the_guests_own_test_timeout,
          case_rows_under_another_fork_cap_are_not_resumed_or_paired,

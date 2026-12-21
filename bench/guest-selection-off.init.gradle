@@ -8,12 +8,18 @@
  * Set when the task graph is ready, after every build script's own `configureEach`, because each
  * guest sets the property in its own way. Not in scripts/yoriwake.init.gradle.kts, which is what a user
  * applies: what a user's build does with its own selector is the user's business.
+ *
+ * On every test task of the build, not only those in the graph, for the same reason as
+ * guest-tests.init.gradle: left on there, yoriwakeExplain<Task> answers that yoriwake declines, while
+ * the test run has it off.
  */
-gradle.taskGraph.whenReady { graph ->
-    graph.allTasks.findAll { it instanceof Test }.each { task ->
-        def develocity = task.extensions.findByName('develocity')
-        if (develocity != null && develocity.hasProperty('predictiveTestSelection')) {
-            develocity.predictiveTestSelection.enabled.set(false)
+gradle.taskGraph.whenReady {
+    gradle.rootProject.allprojects { project ->
+        project.tasks.withType(Test).configureEach { task ->
+            def develocity = task.extensions.findByName('develocity')
+            if (develocity != null && develocity.hasProperty('predictiveTestSelection')) {
+                develocity.predictiveTestSelection.enabled.set(false)
+            }
         }
     }
 }
