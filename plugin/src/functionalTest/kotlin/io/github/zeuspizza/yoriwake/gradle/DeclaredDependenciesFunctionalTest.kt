@@ -117,6 +117,18 @@ class DeclaredDependenciesFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a second edit of a path a scoped dependsOn entry matches runs its tests again`(@TempDir dir: File) {
+        val declaring = minimalBuild + System.lineSeparator() + """yoriwake { dependsOn("test", "/other/**", "*.BetaTest") }"""
+        fixtureChangedAfterCapture(dir, declaring, secondTest, fixture = "other/fixture.json")
+        fun select() = runner(dir, ":app:test", "-Pyoriwake.select").build()
+            .task(":app:test")!!.outcome
+
+        assertEquals(org.gradle.testkit.runner.TaskOutcome.SUCCESS, select())
+        File(dir, "other/fixture.json").writeText("{\"rows\": 3}\n")
+        assertEquals(org.gradle.testkit.runner.TaskOutcome.SUCCESS, select())
+    }
+
+    @Test
     fun `a dependsOn entry scoped to tests matches a changed path with a comma in its name`(@TempDir dir: File) {
         val declaring = minimalBuild + System.lineSeparator() + """yoriwake { dependsOn("test", "/docker/*.json", "dev.sample.BetaTest") }"""
         fixtureChangedAfterCapture(dir, declaring, secondTest, fixture = "docker/users,v2.json")

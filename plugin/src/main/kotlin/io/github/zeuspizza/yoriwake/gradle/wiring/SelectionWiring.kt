@@ -260,6 +260,7 @@ internal fun TestTaskWiring.configureSelection(
     test.inputs.property(
         "yoriwake.changeSet",
         changeSetDigest(ChangeDetection.split(paths, project.rootDir)) + strictKey +
+            contentKey(project, paths, declarations, everyPath = otherModulesStrict || !pathIgnoreDefaults) +
             (ignore?.let { ":" + ignoredContentDigest(project, it, paths) } ?: ""),
     )
     test.systemProperty(SELECT_PROPERTY, "true")
@@ -980,6 +981,33 @@ internal fun ignoredContentDigest(project: Project, declaration: PathIgnore.Decl
         digest.update(0)
     }
     return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+/**
+ * The content of each changed path a `dependsOn` entry matches, or of [everyPath], as a suffix of the
+ * change set's key: the settings that ask for these paths' tests to run ask it of a second edit too,
+ * and nothing else of the task's inputs may hold them. Empty when there is none, so a build without
+ * those settings keeps the key it had. Read through a provider, as [ignoredContentDigest] is.
+ */
+private fun contentKey(
+    project: Project,
+    paths: List<String>,
+    declarations: List<Declarations.Declaration>,
+    everyPath: Boolean,
+): String {
+    val asked = paths.filter { path -> everyPath || declarations.any { PathGlob.matches(it.resolved, path) } }
+    if (asked.isEmpty()) return ""
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    asked.sorted().forEach { path ->
+        val file = File(project.rootDir, path)
+        val content = if (!file.isFile) null else
+            project.providers.fileContents(project.objects.fileProperty().fileValue(file)).asBytes.orNull
+        digest.update(path.toByteArray(Charsets.UTF_8))
+        digest.update(0)
+        digest.update(content?.let { java.security.MessageDigest.getInstance("SHA-256").digest(it) } ?: ByteArray(0))
+        digest.update(0)
+    }
+    return ":content-" + digest.digest().joinToString("") { "%02x".format(it) }
 }
 
 /** The configuration-time change set as one short value, standing in for it as a task input. */
