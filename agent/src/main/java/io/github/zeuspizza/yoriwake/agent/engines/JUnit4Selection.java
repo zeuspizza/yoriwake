@@ -145,6 +145,8 @@ public final class JUnit4Selection {
         boolean counted = run.daemonRefusal() == null && run.selectionRequested();
         // As the Platform's filter: a run that did not ask to select reads no map.
         Selector.Decision decision = counted || run.daemonRefusal() != null ? run.decide() : null;
+        // The decision itself can refuse: its tests then belong in no tally, as every later class's.
+        counted = counted && run.daemonRefusal() == null;
         AlwaysRun pins = run.alwaysRun();
         // Every test, before a pin short-circuits it: a pattern naming only a pinned test still names one.
         Map<String, Boolean> declared = new LinkedHashMap<>();

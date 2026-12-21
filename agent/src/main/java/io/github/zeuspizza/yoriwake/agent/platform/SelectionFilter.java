@@ -299,6 +299,11 @@ public class SelectionFilter implements PostDiscoveryFilter {
         Selector.Decision current = run.decide();
         String id = descriptor.getUniqueId().toString();
         Verdict verdict = FilterRule.verdictFor(run.inputs(), current, id, descriptor.isTest());
+        // The decision itself can refuse: this test then belongs in no tally, as every later one.
+        if (verdict == Verdict.DAEMON_REFUSED) {
+            record(descriptor, verdict);
+            return FilterResult.included("this test JVM refused the change set");
+        }
         if (verdict == Verdict.ENGINE_RUNS_EVERYTHING) {
             run.countEngineRunsEverything();
             record(descriptor, verdict);

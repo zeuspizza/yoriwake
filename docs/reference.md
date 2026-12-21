@@ -257,6 +257,10 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   test task's own `doFirst` actions from the build script, since Gradle runs yoriwake's actions
   first, so a file such an action writes into the source tree is not compared. Untracked files
   under build output and Gradle's own state are never a change, by design;
+- the map was replaced after the change set was computed for it: another build in the checkout
+  recorded one meanwhile, or, on Gradle, a task or a `doFirst` action restored one
+  (`change-set-stale`). Each test JVM compares the map it reads, so one started after that runs all
+  its tests. Restore a map before the build starts;
 - a changed class declaring a compile-time constant another class could reference, when the
   compiled classes could not be compared with the map's digests and the value differs from the
   map's (`constant-changed`) or the map never recorded the constant (`constant-unrecorded`). When

@@ -58,6 +58,7 @@ refuses the run as `change-set-unreadable`.
 | `CHANGE_SET_FILE_PROPERTY` | `yoriwake.change.file` | plugin → agent | The file holding the list-valued change-set properties. Set means that file alone answers for them |
 | `HOST_PROPERTY` | `yoriwake.host` | plugin → agent | Which build forked the test JVM: `maven`, or Gradle when absent. Read once when the agent starts |
 | `HOST_MAVEN` | `maven` | plugin → agent | The value of `yoriwake.host` under Maven |
+| `CHANGE_SET_MAP_PROPERTY` | `yoriwake.change.map` | plugin → agent | On a selecting run, the map the change set was computed for: its `capture-commit`, `schema-version` and `map-digest`, joined by commas, each `-` when absent. A test JVM that reads another map refuses as `change-set-stale` |
 | `RUN_FILE_PROPERTY` | `yoriwake.run.file` | plugin → agent | Under Maven, the file holding every contract property; one that cannot be read whole refuses the run as `change-set-unreadable` |
 | `REFUSED_PROPERTY` | `yoriwake.refused` | plugin → agent | Why the plugin refused to select, as prose. Present means run everything, whatever `yoriwake.select` says |
 | `REFUSED_KIND_PROPERTY` | `yoriwake.refused.kind` | plugin → agent | Which refusal, as a token |
@@ -68,6 +69,7 @@ refuses the run as `change-set-unreadable`.
 | `RUN_TOKEN_PROPERTY` | `yoriwake.run.token` | plugin → agent | A fresh value per selecting run of the task. Each decision record notes it, so the plugin merges only this run's |
 | `ALWAYS_RUN_PROPERTY` | `yoriwake.alwaysRun` | plugin → agent | Test-id globs that are never skipped |
 | `CHANGE_SET_UNREADABLE_KIND` | `change-set-unreadable` | plugin, agent | The refusal token of a run whose change-set file could not be written or read |
+| `CHANGE_SET_STALE_KIND` | `change-set-stale` | plugin, agent | The refusal token of a run whose working tree or map changed after its change set was computed. The agent raises it when its test JVM reads another map |
 | `COMPLEMENT_RECORD_PROPERTY` | `yoriwake.complement.record` | plugin → agent | On a complement run whose selection record's stamp matched: the path of its copy, `complement.record`. The agent leaves out each test it lists as ran, unless the record's `jvm.` notes differ from this JVM |
 | `COMPLEMENT_RECORD_MISMATCH_KIND` | `complement-record-mismatch` | plugin, agent | The refusal token of a complement run whose selection record does not match it. The agent writes it as `refusal-kind` when the record's test JVM is not this one |
 | `TEST_JVM_UNSUPPORTED_KIND` | `test-jvm-unsupported` | plugin, agent | The token of a test JVM newer than the agent's ASM reads: the plugin's refusal kind when its launcher says so, the agent's full-run kind when only the test JVM can tell |

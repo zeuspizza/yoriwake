@@ -28,6 +28,7 @@ class SelectionFilterTest {
 
     private val properties = listOf(
         AgentContract.MAP_DIR_PROPERTY,
+        AgentContract.CHANGE_SET_MAP_PROPERTY,
         AgentContract.CHANGED_CLASSES_PROPERTY,
         AgentContract.UNMAPPABLE_PATHS_PROPERTY,
         AgentContract.SELECT_PROPERTY,
@@ -424,6 +425,21 @@ class SelectionFilterTest {
         selectingAgainst(dir, "com.acme.A")
 
         assertTrue(SelectionFilter(false).apply(Descriptor(testId("Beta"), test = true)).excluded())
+    }
+
+    @Test
+    fun `a map the change set was not computed for runs every test and tallies none`(@TempDir dir: File) {
+        writeMap(dir, record("Alpha", "com.acme.A"), record("Beta", "com.acme.B"))
+        selectingAgainst(dir, "com.acme.A")
+        System.setProperty(AgentContract.CHANGE_SET_MAP_PROPERTY, "another,7,sha256:a")
+        val filter = SelectionFilter(false)
+
+        assertTrue(filter.apply(Descriptor(testId("Beta"), test = true)).included())
+        assertTrue(filter.apply(Descriptor(testId("Alpha"), test = true)).included())
+
+        val run = SelectionFilter::class.java.getDeclaredField("run").apply { isAccessible = true }
+            .get(filter) as io.github.zeuspizza.yoriwake.agent.select.SelectionRun
+        kotlin.test.assertNull(run.javaClass.getDeclaredMethod("tallyLine").apply { isAccessible = true }.invoke(run))
     }
 
     @Test

@@ -2249,6 +2249,34 @@ MUTATIONS = [
      "    refuseAStaleChangeSet(project, test, mapDir, against, stamp, paths, jacoco, changeSetFile, buildMemo, observing, notReadByTests)",
      "    if (false) refuseAStaleChangeSet(project, test, mapDir, against, stamp, paths, jacoco, changeSetFile, buildMemo, observing, notReadByTests)",
      functional_suite, "a file edited after configuration runs the whole suite"),
+    # The capture commit is read while configuring. A map restored by a task, or recorded by another
+    # build, after that was selected from without the diff from its own capture commit.
+    ("a map that appeared after configuration narrows", SELECTION_WIRING,
+     "        val otherMap = found != stamp ||\n            (stamp == null &&",
+     "        val otherMap = false &&\n            (stamp == null &&",
+     functional_suite, "a map restored after configuration is not selected from"),
+    ("a map that names no commit and appeared after configuration narrows", SELECTION_WIRING,
+     "            (stamp == null && File(mapDir, AgentContract.MAP_SCHEMA_VERSION_FILE).isFile)",
+     "            (stamp == null && false)",
+     functional_suite, "a map without a capture commit restored after configuration is not selected from"),
+    ("a run refused over another map passes that map for current", SELECTION_WIRING,
+     "                ageKnown = !otherMap,",
+     "                ageKnown = true,",
+     functional_suite, "a run refused over another map records its own"),
+    # Every test JVM reads the map for itself, after the build's checks: with a JVM per test class,
+    # as long after them as the suite runs.
+    ("a test JVM selects from a map its change set was not computed for", SELECTION_RUN,
+     "                if (checked != inputs()) {",
+     "                if (false) {",
+     functional_suite, "a map restored by the test task's own first action is not selected from"),
+    ("a Maven run names no map to its test JVMs", MAVEN_SELECTION,
+     "        host.property(AgentContract.CHANGE_SET_MAP_PROPERTY, map)\n",
+     "",
+     maven_suite, "a map replaced while the forks run is not selected from by the later ones"),
+    ("a map being rewritten keeps the old map's digest", COVERAGE_DECODER,
+     "        File(mapDir, AgentContract.MAP_DIGEST_FILE).delete()\n",
+     "",
+     decoder_suite, "a decode removes the digest of the map it rewrites"),
     # The configuration-time listing is shared by every task of a build; the staleness check's is
     # not. An ignored file a task writes between two `Test` tasks is seen only by the later task's
     # own fresh listing, which `git diff` cannot stand in for.

@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.maven
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.select.DependsOn
+import io.github.zeuspizza.yoriwake.agent.select.FilterRule
 import io.github.zeuspizza.yoriwake.agent.select.Strictness
 import io.github.zeuspizza.yoriwake.gradle.RunPlan
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
@@ -191,6 +192,8 @@ internal class Selection(
         )
         val stampedConstants = module[SettingsCatalog.stampedConstants]
         val host = Host(name, properties)
+        // Before anything here reads the map: another build can replace it until the fork has read it.
+        val map = FilterRule.mapIdentity(mapDir)
         // Whatever the run kind, as on Gradle: an observing or complement run reports the pin too.
         if (alwaysRun.isNotEmpty()) host.property(AgentContract.ALWAYS_RUN_PROPERTY, alwaysRun.joinToString(","))
         val plan = try {
@@ -306,6 +309,7 @@ internal class Selection(
         // Written by the selecting step; a file it could not write reads as a refusal in the test JVM.
         host.property(AgentContract.CHANGE_SET_FILE_PROPERTY, File(mapDir, AgentContract.CHANGE_SET_FILE).absolutePath)
         host.property(AgentContract.SELECT_PROPERTY, "true")
+        host.property(AgentContract.CHANGE_SET_MAP_PROPERTY, map)
         // A test's declared-dependency tag is relative to its module; the agent resolves it against this.
         host.property(AgentContract.PROJECT_DIR_PROPERTY, projectDir)
         // An entry scoped to tests selects them in the test JVM; only a plain one runs the execution in full.

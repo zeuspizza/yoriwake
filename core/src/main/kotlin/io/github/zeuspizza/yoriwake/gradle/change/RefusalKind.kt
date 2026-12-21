@@ -98,10 +98,11 @@ internal enum class RefusalKind(val token: String, val requested: Boolean = fals
     CHANGE_SET_UNREADABLE(io.github.zeuspizza.yoriwake.agent.contract.AgentContract.CHANGE_SET_UNREADABLE_KIND),
 
     /**
-     * The working tree changed between configuration and the task's execution, or could not be
-     * listed again then: the change set no longer describes the tree the tests see.
+     * The working tree or the map changed between configuration and the task's execution, or the tree
+     * could not be listed again then: the change set no longer describes what the tests see. A test
+     * JVM that finds another map than the change set was computed for refuses with it too.
      */
-    CHANGE_SET_STALE("change-set-stale"),
+    CHANGE_SET_STALE(io.github.zeuspizza.yoriwake.agent.contract.AgentContract.CHANGE_SET_STALE_KIND),
 
     /**
      * A run given a trusted-map list found the map not named there: no trusted run vouched for it.

@@ -132,6 +132,45 @@ public final class FilterRule {
     }
 
     /**
+     * Which map {@code mapDir} holds: its capture commit, schema version and digest, each {@code -}
+     * when absent. A recording removes the last two before it writes anything else, so a map being
+     * rewritten has another identity too.
+     */
+    public static String mapIdentity(File mapDir) {
+        List<String> parts = new ArrayList<>();
+        for (String name : Arrays.asList(AgentContract.CAPTURE_COMMIT_FILE,
+                AgentContract.MAP_SCHEMA_VERSION_FILE, AgentContract.MAP_DIGEST_FILE)) {
+            String part = "-";
+            try {
+                part = new String(Files.readAllBytes(new File(mapDir, name).toPath()), StandardCharsets.UTF_8)
+                        .trim().replaceAll("\\s+", ":");
+            } catch (Exception absent) {
+                // Absent or unreadable: a map that has it differs.
+            }
+            parts.add(part);
+        }
+        return String.join(",", parts);
+    }
+
+    /**
+     * {@code inputs} refusing when {@code mapDir} no longer holds the map its change set was computed
+     * for, as after another build recorded one there; else {@code inputs} itself. Asked after the map
+     * was read, so a map replaced before or during that read is seen.
+     */
+    public static UnaryOperator<String> refuseAnotherMap(UnaryOperator<String> inputs, File mapDir) {
+        String expected = orEmpty(inputs, AgentContract.CHANGE_SET_MAP_PROPERTY);
+        if (expected.isEmpty() || refusalFrom(inputs) != null
+                || (mapDir != null && expected.equals(mapIdentity(mapDir)))) {
+            return inputs;
+        }
+        return name -> AgentContract.REFUSED_PROPERTY.equals(name)
+                ? "the map changed after the change set was computed for it"
+                : AgentContract.REFUSED_KIND_PROPERTY.equals(name)
+                        ? AgentContract.CHANGE_SET_STALE_KIND
+                        : inputs.apply(name);
+    }
+
+    /**
      * Engines that run nothing once any test they discovered is excluded, so selection never
      * excludes one of their tests. Kotest 5 executes its own list of the specs it discovered, not
      * the filtered plan: with one spec left out the task runs no test at all and still passes.
