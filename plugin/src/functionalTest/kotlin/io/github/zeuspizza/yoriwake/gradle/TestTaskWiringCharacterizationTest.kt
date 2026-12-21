@@ -172,6 +172,7 @@ class TestTaskWiringCharacterizationTest {
         result = result.replace(Regex("""(?<![<>\w])/[^\s,=:;\]]*/([^/\s,=:;\]]+)"""), "<path>/$1")
         // Commit ids, process ids, identity hashes and worker numbers differ per run; a TestKit
         // daemon numbers its workers across every build it has run.
+        result = result.replace(Regex("[0-9a-f]{64}"), "<sha256>")
         result = result.replace(Regex("[0-9a-f]{40}"), "<sha>")
         result = result.replace(Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"), "<token>")
         result = result.replace(Regex("""worker-\d+"""), "worker-<n>")
@@ -290,6 +291,7 @@ class TestTaskWiringCharacterizationTest {
               log [yoriwake] :test map=<project>/.gradle/yoriwake/test-7f007aca scope=derived(dev.sample.*) includes=[dev.sample.*] nolocation=true exclloaders=[sun.reflect.DelegatingClassLoader, jdk.internal.reflect.DelegatingClassLoader] agent=true forks=1 unfiltered=yes (task includes=[] excludes=[])
             #4 Execute yoriwake
             #5 Execute yoriwake
+              prop yoriwake.change.map=<sha>,7,sha256:<sha256>
             #6 Execute yoriwake
             #7 Execute yoriwake
               prop yoriwake.change.accountedFor=false
@@ -366,6 +368,7 @@ class TestTaskWiringCharacterizationTest {
         val expected = """
             prop yoriwake.change.accountedFor=false
             prop yoriwake.change.file=<project>/.gradle/yoriwake/test-7f007aca/change-set
+            prop yoriwake.change.map=<sha>,7,sha256:<sha256>
             prop yoriwake.internal.capture.outputDir=
             prop yoriwake.internal.capture.root=<project>
             prop yoriwake.jars.modules=<project>/.gradle/yoriwake/test-7f007aca/jar-modules.tsv
@@ -377,6 +380,7 @@ class TestTaskWiringCharacterizationTest {
             prop yoriwake.select.classGranularity=false
             arg -Dyoriwake.change.accountedFor=false
             arg -Dyoriwake.change.file=<project>/.gradle/yoriwake/test-7f007aca/change-set
+            arg -Dyoriwake.change.map=<sha>,7,sha256:<sha256>
             arg -Dyoriwake.internal.capture.outputDir
             arg -Dyoriwake.internal.capture.root=<project>
             arg -Dyoriwake.jars.modules=<project>/.gradle/yoriwake/test-7f007aca/jar-modules.tsv

@@ -194,6 +194,13 @@ public final class AgentContract {
     public static final String UNION_FILTER_PROPERTY = "yoriwake.change.unionFilter";
 
     /**
+     * The identity of the map the change set was computed for, as {@code FilterRule.mapIdentity} gives
+     * it. A test JVM that reads another map refuses as {@link #CHANGE_SET_STALE_KIND}: the change set
+     * lacks what changed since that map's capture. Unset, nothing is compared.
+     */
+    public static final String CHANGE_SET_MAP_PROPERTY = "yoriwake.change.map";
+
+    /**
      * The file holding every list-valued change-set property, {@link #CHANGE_SET_FILE} in the map
      * directory. A change set can name tens of thousands of paths, more than one command line
      * carries, so those properties are never passed to the test JVM directly. Set means the file
@@ -262,6 +269,12 @@ public final class AgentContract {
      * whose run file could not be read. Defined here because the agent raises it too.
      */
     public static final String CHANGE_SET_UNREADABLE_KIND = "change-set-unreadable";
+
+    /**
+     * The refusal kind of a run whose change set no longer describes the working tree or the map.
+     * Defined here because the agent raises it too.
+     */
+    public static final String CHANGE_SET_STALE_KIND = "change-set-stale";
 
     /**
      * The refusal and full-run kind of a test JVM newer than the agent's ASM reads. Defined here

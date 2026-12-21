@@ -18,6 +18,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.RECORDS_DIR_PRO
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.REFUSED_KIND_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.SELECT_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.UNMAPPABLE_PATHS_PROPERTY
+import io.github.zeuspizza.yoriwake.agent.select.FilterRule
 import io.github.zeuspizza.yoriwake.agent.select.DependsOn
 import io.github.zeuspizza.yoriwake.agent.select.PathGlob
 import io.github.zeuspizza.yoriwake.agent.select.Strictness
@@ -36,6 +37,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.MapProvenance
 import io.github.zeuspizza.yoriwake.gradle.capture.MapProvenanceSource
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
 import io.github.zeuspizza.yoriwake.gradle.capture.decideCapture
+import io.github.zeuspizza.yoriwake.gradle.capture.readCaptureStamp
 import io.github.zeuspizza.yoriwake.gradle.capture.validCaptureStamp
 import io.github.zeuspizza.yoriwake.gradle.capture.widenToMapAge
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
@@ -741,10 +743,11 @@ private fun TestTaskWiring.refuseAChangedEnvironment(
 }
 
 /**
- * Runs the whole suite when the tree the tests will see is not the one the change set was computed
- * from: a task earlier in this build, or a continuous build's later cycle, may have edited it after
- * configuration. Registered after the other selection actions, so it runs before them; only the
- * provenance check, registered after it, runs earlier.
+ * Runs the whole suite when the tree the tests will see, or the map, is not the one the change set
+ * was computed from: a task earlier in this build, another build in the same checkout, or a
+ * continuous build's later cycle, may have changed either after configuration. Registered after the
+ * other selection actions, so it runs before them; only the provenance check, registered after it,
+ * runs earlier.
  */
 private fun TestTaskWiring.refuseAStaleChangeSet(
     project: Project,
@@ -775,6 +778,15 @@ private fun TestTaskWiring.refuseAStaleChangeSet(
             return@doFirst
         }
         val git = ChangeDetection.directRunner(rootDir)
+        // Before anything here or in a later action reads the map: each test JVM compares it with the
+        // map it reads. Set by an action, so it is no input of the task.
+        test.systemProperty(AgentContract.CHANGE_SET_MAP_PROPERTY, FilterRule.mapIdentity(mapDir))
+        // The change set holds the diff from the capture commit of the map this build was configured
+        // from. Another commit's map lacks its own; the same commit's is judged by the drift below.
+        val found = readCaptureStamp(mapDir)
+        // With no map then, one that names no commit is another map as well.
+        val otherMap = found != stamp ||
+            (stamp == null && File(mapDir, AgentContract.MAP_SCHEMA_VERSION_FILE).isFile)
         // The same union as at configuration: the diffs from the widened base and the capture
         // commit, and the drift.
         val listed = runCatching {
@@ -799,14 +811,16 @@ private fun TestTaskWiring.refuseAStaleChangeSet(
             (path !in tracked && buildState(path)) || NotRead.isIdeState(path) || declared(path)
         }
         val configured = paths.filterNot(isNoise).toSet()
-        val now = listed?.second?.filterNot(isNoise)?.toSet()
+        // Another map's own diff is not in either set, so equal sets would say nothing.
+        val now = listed?.second?.takeUnless { otherMap }?.filterNot(isNoise)?.toSet()
         if (now == configured) {
             return@doFirst
         }
-        val reason = if (now == null) {
-            "the change set could not be computed again when the task ran"
-        } else {
-            "the working tree changed after this build was configured " +
+        val reason = when {
+            otherMap -> "the map changed after this build was configured (captured at " +
+                "${stamp?.take(12) ?: "no commit"} then, ${found?.take(12) ?: "no commit"} now)"
+            now == null -> "the change set could not be computed again when the task ran"
+            else -> "the working tree changed after this build was configured " +
                 "(${(now - configured).size + (configured - now).size} paths)"
         }
         test.logger.lifecycle("[yoriwake] ${test.path}: $reason, so the whole suite runs.")
@@ -826,6 +840,8 @@ private fun TestTaskWiring.refuseAStaleChangeSet(
                 }.getOrDefault(false),
                 fullRun = true,
                 learnable = ChangeDetection.split(now ?: configured, rootDir).classPrefixes,
+                // The change set says nothing of what moved since another map's capture.
+                ageKnown = !otherMap,
             ),
         )
     }

@@ -495,17 +495,30 @@ public final class SelectionRun {
         }
         if (decision == null) {
             reportTallyOnExit();
-            for (String input : FilterRule.INPUTS) {
-                decisions.note(AgentContract.INPUT_NOTE_PREFIX + input, orEmpty(inputs().apply(input)));
-            }
             try {
-                decision = decider.get();
+                Selector.Decision made = decider.get();
+                UnaryOperator<String> checked = FilterRule.refuseAnotherMap(inputs(), mapDir());
+                if (checked != inputs()) {
+                    inputs = checked;
+                    made = decider.get();
+                    // The build prints its own refusals; this one only the test JVM knows.
+                    reportOnce("running everything: " + daemonRefusal());
+                }
+                noteInputs();
+                decision = made;
             } catch (Throwable failure) {
+                noteInputs();
                 decisionFailure = failure;
                 throw failure;
             }
         }
         return decision;
+    }
+
+    private void noteInputs() {
+        for (String input : FilterRule.INPUTS) {
+            decisions.note(AgentContract.INPUT_NOTE_PREFIX + input, orEmpty(inputs().apply(input)));
+        }
     }
 
     /** Whether the run asked to select. A capture-only run must not, or the map would only describe tests it already knew. */

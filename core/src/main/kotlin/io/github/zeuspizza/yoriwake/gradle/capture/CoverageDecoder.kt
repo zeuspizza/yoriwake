@@ -377,7 +377,9 @@ internal object CoverageDecoder {
         val recordedJacoco = readJacocoVersion(mapDir)
         mapDir.mkdirs()
         // Version marker off first, back on last: each write is atomic but the set is not, and
-        // MapReader refuses an unversioned map, so an interrupted decode forces a full run.
+        // MapReader refuses an unversioned map, so an interrupted decode forces a full run. The digest
+        // goes with it: until the new one is written, these files must not pass for the old map.
+        File(mapDir, AgentContract.MAP_DIGEST_FILE).delete()
         File(mapDir, MAP_SCHEMA_VERSION_FILE).delete()
         writeAtomically(File(mapDir, COVERAGE_FILE), merged.joinToString("\n", postfix = "\n"))
         writeAtomically(File(mapDir, POSITIONS_FILE), positions.joinToString("") { "$it\n" })

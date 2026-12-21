@@ -62,6 +62,21 @@ class CoverageDecoderTest {
     }
 
     @Test
+    fun `a decode removes the digest of the map it rewrites`(@TempDir dir: File) {
+        // Written again once the whole map is: until then a reader must not take these files for the
+        // map the digest names.
+        records(
+            dir, "1",
+            Triple("[class:A]/[method:a()]", "SUCCESSFUL", execData("com.acme.A" to booleanArrayOf(true))),
+        )
+        val digest = File(dir, AgentContract.MAP_DIGEST_FILE).apply { writeText("sha256 old\n") }
+
+        assertEquals(1, CoverageDecoder.decode(dir, listOf("com.acme"))?.captured)
+
+        assertFalse(digest.exists())
+    }
+
+    @Test
     fun `a test id with a tab, newline, backslash and carriage return reaches the selector intact`(
         @TempDir dir: File,
     ) {
