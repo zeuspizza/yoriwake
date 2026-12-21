@@ -5279,14 +5279,14 @@ MUTATIONS = [
      "            \"\",",
      functional_suite, "editing the same declared file twice runs the task both times"),
     ("yoriwakeExplain applies no pathIgnore", EXPLAIN_TASK,
-     "                    values[SettingsCatalog.notReadByTests], ignore, declared, observing = false,",
+     "                    values[SettingsCatalog.notReadByTests], declaration, declared, observing = false,",
      "                    values[SettingsCatalog.notReadByTests], null, declared, observing = false,",
      functional_suite, "a change to declared paths only runs nothing extra and names each path"),
     # The selecting run refuses when a path the build declares for the whole task changed; an
     # explanation handed no declaration predicts a narrowing the run never makes.
     ("yoriwakeExplain is handed no path the build declares for the task", EXPLAIN_TASK,
-     "                    values[SettingsCatalog.notReadByTests], ignore, declared, observing = false,",
-     "                    values[SettingsCatalog.notReadByTests], ignore, emptyList(), observing = false,",
+     "                    values[SettingsCatalog.notReadByTests], declaration, declared, observing = false,",
+     "                    values[SettingsCatalog.notReadByTests], declaration, emptyList(), observing = false,",
      functional_suite, "yoriwakeExplain names a path the build declares for a task, as the run does"),
     # The defaults: documentation and CI configuration leave the change set with nothing set,
     # after the build's own entries, and only on the map's word and with no task input of the
@@ -5670,7 +5670,7 @@ MUTATIONS = [
      '            false -> "the map was not captured under stampedConstants; a capture records what it needs"',
      unit_suite, "nothing is left out when an undeclared constant moved too, or a class cannot qualify"),
     ("the Maven explanation applies no pathIgnore", MAVEN_EXPLAIN,
-     "                module = module,",
+     "                module = settings,",
      "",
      maven_suite, "with nothing set a change to documentation and CI configuration only runs nothing extra"),
     ("pathIgnore leaves out a Maven build file", PATH_IGNORE,
