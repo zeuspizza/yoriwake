@@ -473,4 +473,74 @@ class PathsNoTestReadsFunctionalTest {
         assertNotEquals(0, result.exitCode, result.output)
         assertContains(result.output, "dependsOn holds 'default-test=**', which has a glob that matches every path")
     }
+
+    /** The reason column of [test]'s row across every test JVM's decision record. */
+    private fun rowReason(project: File, test: String): String =
+        mapDir(project).listFiles { file -> file.name.startsWith("decisions.tsv") }.orEmpty()
+            .flatMap { it.readLines() }.filter { it.isNotBlank() && !it.startsWith("#") }
+            .single { test in it }.split("\t")[2]
+
+    @Test
+    fun `a changed path a scoped dependsOn entry matches selects only the tests it names on Maven`(@TempDir dir: File) {
+        // In the root POM, so the module-relative glob resolves against lib, the module that inherits it.
+        val project = captured(
+            // Beside a plain entry the change does not reach, which leaves the execution narrowed.
+            dir,
+            "<dependsOn><entry>default-test=/docker/**</entry><entry>default-test=fixtures/**{dev.demo.lib.CounterTest}</entry></dependsOn>",
+            "lib/fixtures/data.json" to "{}\n", "docker/compose.yaml" to "services: {}\n",
+        )
+        write(project, "lib/fixtures/data.json", "{ \"a\": 1 }\n")
+
+        val output = selecting(project)
+
+        assertEquals(setOf("dev.demo.lib.CounterTest"), ran(output), output)
+        assertEquals("DECLARES_CHANGED_PATH", rowReason(project, "CounterTest"), output)
+        assertEquals(null, notes(project)["refusal-kind"], output)
+        assertFalse("matched NO test" in output, output)
+
+        val explained = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:explain", "-pl", "lib", "-Dyoriwake.base=HEAD")
+            .succeeded().output
+        assertFalse("declared-path-changed" in File(mapDir(project), "explain.json").readText(), explained)
+
+        val queried = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:query", "-pl", "lib", "-Dyoriwake.base=HEAD")
+            .succeeded().output
+        assertContains(
+            File(mapDir(project), "query.json").readText(), """"scopedDependsOn": ["fixtures/**{dev.demo.lib.CounterTest}"]""",
+            message = queried,
+        )
+    }
+
+    @Test
+    fun `a scoped test pattern that names no test is reported once, across Surefire forks`(@TempDir dir: File) {
+        val project = captured(
+            dir,
+            // A space before the braces, as an XML entry is easily written, is no part of the glob.
+            "<dependsOn><entry>default-test=fixtures/** {dev.demo.lib.CounterTest, dev.demo.lib.GreeterTest, dev.demo.lib.Typoo}</entry></dependsOn>",
+            "lib/fixtures/data.json" to "{}\n",
+        )
+        write(project, "lib/fixtures/data.json", "{ \"a\": 1 }\n")
+
+        val output = selecting(project, "-DforkCount=2", "-DreuseForks=false")
+
+        assertEquals(setOf("dev.demo.lib.GreeterTest", "dev.demo.lib.CounterTest"), ran(output), output)
+        val warnings = output.lines().filter { "matched NO test" in it && "dependsOn test pattern" in it }
+        assertEquals(1, warnings.size, output)
+        assertContains(warnings.single(), "'dev.demo.lib.Typoo'")
+    }
+
+    @Test
+    fun `a scoped dependsOn entry with an empty or match-everything pattern fails the Maven build naming it`(@TempDir dir: File) {
+        for ((index, case) in listOf(
+            "default-test=fixtures/**{}" to "has an empty test pattern",
+            "default-test=fixtures/**{*}" to "would run every test of the task: use `id=glob` for that",
+        ).withIndex()) {
+            val (entry, why) = case
+            val project = configured(File(dir, "case$index"), "<dependsOn><entry>$entry</entry></dependsOn>")
+
+            val result = FunctionalMaven.run(maven, project, "verify", "-pl", "lib")
+
+            assertNotEquals(0, result.exitCode, result.output)
+            assertContains(result.output, "dependsOn holds '$entry', which $why")
+        }
+    }
 }

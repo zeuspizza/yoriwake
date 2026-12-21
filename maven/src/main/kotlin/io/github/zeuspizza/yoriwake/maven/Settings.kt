@@ -12,6 +12,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.Schedule
 import io.github.zeuspizza.yoriwake.gradle.change.LargeChange
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
+import io.github.zeuspizza.yoriwake.gradle.change.ScopedEntry
 import org.apache.maven.MavenExecutionException
 import org.apache.maven.execution.MavenSession
 import org.apache.maven.project.MavenProject
@@ -54,8 +55,12 @@ internal class Settings(
         val defaultEntries: List<String> get() = if (defaults) PathIgnore.DEFAULTS else emptyList()
     }
 
-    /** One `<dependsOn>` entry: the execution id it names, its glob as written, and the glob over root-relative paths. */
-    class DependsOn(val execution: String, val glob: String, val resolved: String)
+    /**
+     * One `<dependsOn>` entry: the execution id it names, its glob as written, the glob over
+     * root-relative paths, and the test patterns it is scoped to, null for one that runs the
+     * execution in full.
+     */
+    class DependsOn(val execution: String, val glob: String, val resolved: String, val tests: List<String>? = null)
 
     companion object {
         const val PLUGIN_KEY = "io.github.zeuspizza:yoriwake-maven-plugin"
@@ -249,7 +254,8 @@ internal class Settings(
                 "a path forcing when it is a build file, a source, named in compiled classes or read by a test."
 
         /**
-         * [project]'s `<dependsOn>` entries, `<execution id>=<glob>` per child element, read where
+         * [project]'s `<dependsOn>` entries, `<execution id>=<glob>` per child element, optionally
+         * followed by `{pattern,...}`, the tests a matching change runs instead, read where
          * `<pathIgnore>` is, with globs resolved against the module (the reactor root with a leading
          * `/`). [executionIds] are the ids of every Surefire and Failsafe execution of the reactor:
          * a parent's entries reach modules without that execution, which leave them unused. An id
@@ -270,12 +276,15 @@ internal class Settings(
                 ?.map { it.value.orEmpty().trim() }?.filter(String::isNotEmpty).orEmpty()
                 .map { entry ->
                     val id = entry.substringBefore('=', "").trim()
-                    val glob = entry.substringAfter('=', "").trim()
+                    val (written, inside) = ScopedEntry.split(entry.substringAfter('=', "").trim())
+                    // Trimmed as the whole entry is, so a space before `{` does not end up in the glob.
+                    val glob = written.trim()
                     fun refuse(why: String): Nothing = throw MavenExecutionException(
                         "[yoriwake] ${project.artifactId}: dependsOn holds '$entry', which $why. An entry is a Surefire " +
                             "or Failsafe execution's id, `=`, and an Ant-style glob relative to this module, or to the " +
                             "reactor root with a leading `/`: `*` and `?` within a directory, `**` as a whole segment " +
-                            "for any number of directories.",
+                            "for any number of directories; optionally followed by `{pattern,...}`, the tests a " +
+                            "matching change runs, as `alwaysRun` names them.",
                         null as Throwable?,
                     )
                     if (id.isEmpty() || '=' !in entry) refuse("is not `id=glob`")
@@ -286,11 +295,9 @@ internal class Settings(
                                 "so it declares nothing here."
                         )
                     }
-                    if (glob.endsWith("}") && '{' in glob) {
-                        refuse("names tests in `{...}`, which only the Gradle plugin reads so far; on Maven an entry runs its execution in full")
-                    }
                     PathGlob.problem(glob)?.let { refuse("has a glob that $it") }
-                    DependsOn(id, glob, PathGlob.resolve(glob, moduleDir))
+                    val tests = inside?.let { ScopedEntry.problem(it, "id=glob")?.let(::refuse); ScopedEntry.patterns(it) }
+                    DependsOn(id, glob, PathGlob.resolve(glob, moduleDir), tests)
                 }
         }
 

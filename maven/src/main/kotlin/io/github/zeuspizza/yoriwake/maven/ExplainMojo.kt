@@ -236,7 +236,7 @@ internal class Explaining(private val session: MavenSession, private val project
                 }
                 val answer = QueryAnswer.of(FilterRule.resolveInputs { properties.getProperty(it) }, decision,
                     MapReader.read(copy, unionFilter).entries().map { it.testId() })
-                answer(mapDir, decided(name, base, asked, strictness, step.scoped, answer, classpath, properties, unedited, facts.framework == Audit.TaskFacts.PLATFORM))
+                answer(mapDir, decided(name, base, asked, strictness, step.scoped, answer, classpath, properties, unedited, facts.framework == Audit.TaskFacts.PLATFORM, scopedDependsOn(dependsOn).map { it.second }))
                 return
             }
             val safe = decision.safe()
@@ -244,7 +244,7 @@ internal class Explaining(private val session: MavenSession, private val project
             val loosened = if (safe == null) emptyList() else loosenedTests(map, safe, decision, decision.rules())
             // Tags only a test JVM sees, so the last test run's; entries as the build declares them now.
             val unmatched = UnmatchedDeclarations.explain(
-                name, dependsOn.map { it.resolved to it.glob }, mapDir, project.basedir.relativeTo(root).invariantSeparatorsPath,
+                name, dependsOn.filter { it.tests == null }.map { it.resolved to it.glob } + scopedDependsOn(dependsOn), mapDir, project.basedir.relativeTo(root).invariantSeparatorsPath,
                 { ChangeDetection.rawGit(root, it) }, { consoleLog.warn(it) }, { consoleLog.info(it) },
             )
             writeExplanation(
@@ -351,6 +351,8 @@ internal class Explaining(private val session: MavenSession, private val project
         properties: Properties,
         unedited: Set<String>,
         platform: Boolean,
+        /** The execution's `dependsOn` entries scoped to tests, as written: judged when the tests run. */
+        scopedDependsOn: List<String>,
     ): QueryReport.Answer {
         val everything = everything(name, base, null, "", null)
         val common = QueryReport.Answer(
@@ -363,9 +365,13 @@ internal class Explaining(private val session: MavenSession, private val project
             { it.name.startsWith("yoriwake-agent") },
             properties.getProperty(AgentContract.ALWAYS_RUN_PROPERTY)?.split(",")?.filter(String::isNotBlank).orEmpty(),
             platform = platform,
-            classGranularity = false, limit = asked.limit,
+            classGranularity = false, limit = asked.limit, scopedDependsOn = scopedDependsOn,
         )
     }
+
+    /** Each entry scoped to tests, its root-relative glob and its glob with its patterns as Gradle names it. */
+    private fun scopedDependsOn(dependsOn: List<Settings.DependsOn>): List<Pair<String, String>> =
+        dependsOn.filter { it.tests != null }.map { it.resolved to "${it.glob}{${it.tests!!.joinToString(",")}}" }
 
     private fun answer(mapDir: File, answer: QueryReport.Answer) {
         val file = QueryReport.fileFor(mapDir, query?.outputDir, mapDir.name)
