@@ -40,12 +40,15 @@ decision, not a run, so it says nothing about recall.
 The first form runs after `run.py` has captured the project's map, in the same checkout, or on
 the checkout a record job archived, with `--publish` on a runner that has not published the plugin
 under test. The second sums the files of a sweep's replay jobs, found as
-`DIR/replay-<project>/**/<project>/commit-replay.json`, into one figure.
+`DIR/replay-<project>/**/<project>/commit-replay.json`, into one figure, and keeps each project's
+rows: a commit that ran everything with the explanation's reason (`full_run_reason`, capped) and,
+for a build-edit or environment refusal, what that reason names (`detail`).
 """
 
 import argparse
 import json
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -70,6 +73,12 @@ NOT_ASKED_REASONS = ("duplicate", "empty-diff", "does-not-apply", "does-not-comp
                      "build-stalled", "unanswered", "budget")
 # How many of an explanation's unmappable paths a row keeps.
 SAMPLE = 5
+# How much of an explanation's reason a row keeps: enough for a release's forced commits to be
+# grouped by trigger, little enough that the merged file stays small.
+REASON_CHARS = 500
+# What each row keeps in the merged file, and in its second ask.
+MERGED_ROW = ("sha", "outcome", "cause", "reason", "full_run_reason", "detail",
+              "unmappable_paths", "unmappable_sample", "version_only")
 
 CAVEATS = (
     "A share of commits, not of seconds.",
@@ -364,7 +373,45 @@ def _asked(explanation):
            "unmappable_sample": list(explanation.get("unmappablePathsSample") or [])[:SAMPLE]}
     if detail:
         row["cause"] = detail
+    reason = explanation.get("reason")
+    if isinstance(reason, str) and reason:
+        row["full_run_reason"] = _capped(reason)
+        named = named_detail(detail, reason)
+        if named:
+            row["detail"] = named
     return row
+
+
+def named_detail(cause, reason):
+    """What a build-edit or environment refusal's reason names, read from the whole reason so a
+    capped one keeps it: the input, dependency output or task action that differs, what was left
+    unrecorded, or the environment component and how it changed. None for any other cause, or a
+    reason in another wording."""
+    found = None
+    if cause == "refusal:build-edit-inputs-unrecorded":
+        found = re.search(r"(?: changed, and | leave the test task's inputs as recorded, but )"
+                          r"(.+?)(?:, so the whole suite runs)?$", reason, re.S)
+    elif cause and cause.startswith("refusal:build-edit-"):
+        # The component is the reason's last parenthesis, and may hold parentheses itself.
+        found = re.search(r"(?:map's record|a plugin's) \((.*)\)(?:, whose code no record shows)?"
+                          r"(?:, so the whole suite runs)?$", reason, re.S)
+    elif cause == "refusal:environment-changed":
+        found = re.search(r"recorded in: (.+?)(?: \([^()]*systemPropertyIgnore leaves out[^()]*\))?"
+                          r"(?:, so the whole suite runs)?$", reason, re.S)
+    return _capped(found.group(1)) if found else None
+
+
+def _capped(text):
+    return text if len(text) <= REASON_CHARS else text[:REASON_CHARS - 1] + "\u2026"
+
+
+def merged_row(row):
+    """A row as the merged file keeps it: what it was, why, and the paths behind it."""
+    kept = {key: row[key] for key in MERGED_ROW if key in row}
+    second = row.get("with_narrow_dependencies")
+    if isinstance(second, dict):
+        kept["with_narrow_dependencies"] = {key: second[key] for key in MERGED_ROW if key in second}
+    return kept
 
 
 def at_pin(checkout, head):
@@ -514,6 +561,9 @@ def merge(directory, planned, previous=None):
                                "untracked_reset", "tree_restored", "seconds")}
             # Counted again from the rows, so the figure never rests on a file's own arithmetic.
             projects[name]["distribution"] = distribution(data["rows"])
+            # Each commit's outcome and reason, so the draft release keeps why it ran everything
+            # after the replay jobs' own files have expired.
+            projects[name]["rows"] = [merged_row(row) for row in data["rows"]]
             block = narrow_dependencies_block(data["rows"])
             if block is not None:
                 projects[name]["narrow_dependencies"] = block
