@@ -9,10 +9,15 @@ import io.github.zeuspizza.yoriwake.agent.select.AlwaysRun;
 import io.github.zeuspizza.yoriwake.agent.select.DependsOn;
 import io.github.zeuspizza.yoriwake.agent.select.FilterRule;
 import io.github.zeuspizza.yoriwake.agent.select.PathGlob;
+import io.github.zeuspizza.yoriwake.agent.select.QueryAnswer;
 import io.github.zeuspizza.yoriwake.agent.select.SelectionRun;
 import io.github.zeuspizza.yoriwake.agent.select.Selector;
 import io.github.zeuspizza.yoriwake.agent.select.Verdict;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.platform.engine.FilterResult;
 import org.junit.platform.engine.TestDescriptor;
 import org.junit.platform.engine.TestSource;
@@ -125,9 +130,17 @@ public class SelectionFilter implements PostDiscoveryFilter {
     /** Whether a build-declared {@code dependsOn} entry scoped to tests selects this one. */
     private boolean declaredSelects(TestDescriptor descriptor) {
         String sourced = sourcedNameOf(descriptor);
-        String named = FilterRule.nameOf(descriptor.getUniqueId().toString());
-        return sourced == null ? run.declaredSelects(named)
-                : run.declaredSelects(named, sourced, sourced.replace('$', '.'));
+        String id = descriptor.getUniqueId().toString();
+        String named = FilterRule.nameOf(id);
+        String ran = QueryAnswer.ranAs(id);
+        List<String> names = new ArrayList<>();
+        for (String name : new String[] {named, sourced, ran}) {
+            if (name != null) {
+                names.add(name);
+                names.add(name.replace('$', '.'));
+            }
+        }
+        return run.declaredSelects(names.toArray(new String[0]));
     }
 
     /**
@@ -167,8 +180,11 @@ public class SelectionFilter implements PostDiscoveryFilter {
     }
 
     /**
-     * Whether the test's class carries an annotation an entry names. One that cannot be evaluated
-     * pins the test: an annotation entry only ever adds, so doubt runs it.
+     * Whether a class the test runs under carries an annotation an entry names: its own, and every
+     * one above it in the plan. A {@code @Nested} class inherited from a supertype is declared there,
+     * so only the class above it leads to the annotation on the subclass; a {@code @Suite}'s members
+     * run under the suite's. One that cannot be evaluated pins the test: an annotation entry only
+     * ever adds, so doubt runs it.
      */
     private boolean isPinnedByAnnotation(TestDescriptor descriptor) {
         AlwaysRun alwaysRun = run.alwaysRun();
@@ -176,15 +192,21 @@ public class SelectionFilter implements PostDiscoveryFilter {
             return false;
         }
         try {
-            // A dynamic test has no source of its own: its factory's names the class.
-            String className = null;
-            for (TestDescriptor at = descriptor; at != null && className == null; at = at.getParent().orElse(null)) {
+            Set<String> classes = new LinkedHashSet<>();
+            for (TestDescriptor at = descriptor; at != null; at = at.getParent().orElse(null)) {
                 TestSource source = at.getSource().orElse(null);
-                className = source instanceof MethodSource ? ((MethodSource) source).getClassName()
-                        : source instanceof ClassSource ? ((ClassSource) source).getClassName()
-                        : null;
+                if (source instanceof MethodSource) {
+                    classes.add(((MethodSource) source).getClassName());
+                } else if (source instanceof ClassSource) {
+                    classes.add(((ClassSource) source).getClassName());
+                }
             }
-            return alwaysRun.matchesClass(className, ClassAnnotations.JVM::of);
+            // Every class is asked, not only until one hits, so each entry that matches counts.
+            boolean pinned = false;
+            for (String className : classes) {
+                pinned |= alwaysRun.matchesClass(className, ClassAnnotations.JVM::of);
+            }
+            return pinned;
         } catch (Throwable unreadable) {
             return true;
         }
@@ -198,7 +220,13 @@ public class SelectionFilter implements PostDiscoveryFilter {
                 }
             }
             AlwaysRun alwaysRun = run.alwaysRun();
-            boolean pinned = alwaysRun.matches(FilterRule.nameOf(descriptor.getUniqueId().toString()));
+            String id = descriptor.getUniqueId().toString();
+            boolean pinned = alwaysRun.matches(FilterRule.nameOf(id));
+            String ran = QueryAnswer.ranAs(id);
+            if (ran != null) {
+                pinned |= alwaysRun.matches(ran);
+                pinned |= alwaysRun.matches(ran.replace('$', '.'));
+            }
             // Every name is matched, not only until one hits, so each pattern that matches counts.
             String sourced = sourcedNameOf(descriptor);
             if (sourced != null) {

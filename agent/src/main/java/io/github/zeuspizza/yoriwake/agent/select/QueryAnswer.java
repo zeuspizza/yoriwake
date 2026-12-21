@@ -171,6 +171,18 @@ public final class QueryAnswer {
     }
 
     /**
+     * {@code com.acme.Sub$Inner.method}, from the classes {@code id} runs a nested class's test under;
+     * null for any other test, whose source names its class. A {@code @Nested} class inherited from
+     * a supertype is declared there, so its test's source names the supertype, and only its id the
+     * class that runs it.
+     */
+    public static String ranAs(String id) {
+        String className = id.contains("/[nested-class:") ? classOf(id) : null;
+        String method = className == null ? null : methodOf(id);
+        return method == null ? className : className + "." + method;
+    }
+
+    /**
      * {@code Class.name} for a vintage test, {@code [test:name(Class)]}, as its engine's method source
      * names it: the class in the parentheses, not the runner's, which under a suite is the suite's.
      */
