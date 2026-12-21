@@ -1618,6 +1618,18 @@ class SelectorTest {
     }
 
     @Test
+    fun `a read inside an ignored clone git lists with a trailing slash reads it`(@TempDir dir: File) {
+        val decision = decide(
+            stampMap(dir, listOf(recorded("j"), recorded("k"), read("j", 4, "vendor/clone/a.txt"))),
+            accounted = true,
+            ignored = listOf("vendor/clone/"),
+        )
+
+        assertFalse(decision.includes(placed("com.acme.EarlierTest")))
+        assertTrue(decision.includes(placed("com.acme.ReaderTest")))
+    }
+
+    @Test
     fun `a read beside an ignored path does not read it`(@TempDir dir: File) {
         val decision = decide(
             stampMap(dir, listOf(recorded("j"), recorded("k"), read("j", 4, "docs/linkage.txt"))),

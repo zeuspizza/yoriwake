@@ -371,7 +371,8 @@ internal class Selection(
     /**
      * The files among [paths] a resource directory that is a module's own directory copies onto a
      * classpath, as commons-parent copies `NOTICE.txt` from the module's root: every file below it
-     * when the resource lists no include, or one of its includes this grammar cannot read.
+     * when the resource lists no include, or one of its includes this grammar cannot read. A directory
+     * git lists as one path, such as a submodule, counts when an include reaches below it, gone or not.
      */
     private fun resourceFiles(paths: List<String>): Set<String> {
         val absoluteRoot = root.absoluteFile.normalize()
@@ -388,7 +389,8 @@ internal class Selection(
                 relative != null && (
                     includes.isEmpty() || includes.any { include ->
                         val pattern = include.trim().removePrefix("./")
-                        PathIgnore.problem(pattern) != null || PathIgnore.matches(pattern, relative)
+                        PathIgnore.problem(pattern) != null || PathIgnore.matches(pattern, relative) ||
+                            !File(root, path).isFile && PathIgnore.reachesBelow(pattern, relative)
                     }
                 )
             }

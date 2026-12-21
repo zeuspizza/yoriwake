@@ -335,6 +335,24 @@ class PathIgnoreFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `changing a declared submodule twice runs the task both times under the configuration cache`(@TempDir dir: File) {
+        val data = File(dir, "vendor/data/a.txt").apply { parentFile.mkdirs() }
+        data.writeText("one\n")
+        git(data.parentFile, "init")
+        commit(data.parentFile, "data")
+        captured(dir, declaring("vendor/"))
+
+        data.writeText("two\n")
+        val first = selecting(dir, "--configuration-cache")
+        data.writeText("three, longer\n")
+        val second = selecting(dir, "--configuration-cache")
+
+        val leftOut = "pathIgnore left out 1 changed paths (1 by 'vendor/'): vendor/data"
+        assertContains(first, leftOut)
+        assertContains(second, leftOut, message = "the second change left the task up to date")
+    }
+
+    @Test
     fun `a declared path outside a build below the repository root stays in the change set`(@TempDir dir: File) {
         val backend = File(dir, "backend").also { it.mkdirs() }
         build(backend, "build.gradle.kts" to declaring("docs/**"), oneClass, oneTest, secondClass, secondTest)

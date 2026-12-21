@@ -347,6 +347,26 @@ class PathsNoTestReadsFunctionalTest {
     }
 
     @Test
+    fun `a declared clone a module copies files of onto the classpath stays`(@TempDir dir: File) {
+        val pom = File(FunctionalMaven.demo, "lib/pom.xml").readText().replace(
+            "<artifactId>lib</artifactId>",
+            "<artifactId>lib</artifactId>\n  <build><resources><resource><directory>\${project.basedir}</directory>" +
+                "<includes><include>conf/*.txt</include></includes></resource></resources></build>",
+        )
+        val project = captured(dir, "<pathIgnore><entry>lib/conf/</entry><entry>lib/data/</entry></pathIgnore>", "lib/pom.xml" to pom)
+        // git lists a repository inside this one as its directory.
+        for (clone in listOf("lib/conf", "lib/data")) {
+            write(project, "$clone/mode.txt", "strict\n")
+            git(File(project, clone), "init")
+        }
+
+        val output = selecting(project)
+
+        assertContains(output, "matches lib/conf/, which stays in the change set (source-set)")
+        assertContains(output, "pathIgnore left out 1 changed paths (1 by 'lib/data/'): lib/data/")
+    }
+
+    @Test
     fun `paths pathIgnore takes out are not counted towards largeChangeThreshold`(@TempDir dir: File) {
         val project = captured(dir, "<largeChangeThreshold>2</largeChangeThreshold>")
         write(project, "README.md", "# Demo, again\n")

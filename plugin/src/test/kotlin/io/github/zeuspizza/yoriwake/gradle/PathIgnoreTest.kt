@@ -6,6 +6,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore.Protection
 import io.github.zeuspizza.yoriwake.gradle.change.validated
 import io.github.zeuspizza.yoriwake.gradle.report.PathIgnoreReport
 import java.io.File
+import java.nio.file.Files
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -15,6 +16,8 @@ import org.gradle.api.InvalidUserDataException
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 
 class PathIgnoreTest {
@@ -192,6 +195,177 @@ class PathIgnoreTest {
 
         assertEquals(kept.toSet(), applied.notIgnored.filter { it.protection == Protection.BUILD_FILE }.map { it.path }.toSet())
         assertEquals(listOf("lib/README.md"), applied.ignored.map { it.path })
+    }
+
+    @Test
+    fun `a submodule that is or holds build logic, a module or a source directory stays`(@TempDir root: File) {
+        // git lists a changed submodule as its directory, which `vendor/` matches as it matches a file below it.
+        listOf("logic", "plugins", "lib/core", "sources/java", "data", "other").forEach { File(root, "vendor/$it").mkdirs() }
+        File(root, "vendor/other/settings.gradle.kts").writeText("")
+        listOf("buildSrc", "gradle").forEach { File(root, it).mkdirs() }
+        val declaration = PathIgnore.Declaration(
+            listOf("vendor/", "buildSrc/", "gradle/"), root,
+            sourceDirs = listOf("vendor/sources/java"), buildLogicDirs = listOf("vendor/logic"), outsideRoot = emptySet(),
+            moduleDirs = listOf("", "vendor/lib/core"), includedBuildDirs = listOf("vendor/plugins/conventions"),
+        )
+        val kept = mapOf(
+            "vendor/logic" to Protection.BUILD_FILE,
+            "vendor/plugins" to Protection.BUILD_FILE,
+            "vendor/lib" to Protection.BUILD_FILE,
+            "vendor/lib/core" to Protection.BUILD_FILE,
+            // An untracked clone, as git lists it.
+            "vendor/lib/core/" to Protection.BUILD_FILE,
+            "vendor/other" to Protection.BUILD_FILE,
+            "buildSrc" to Protection.BUILD_FILE,
+            "gradle" to Protection.BUILD_FILE,
+            "vendor/sources" to Protection.SOURCE_SET,
+            "vendor/sources/java" to Protection.SOURCE_SET,
+        )
+
+        val applied = PathIgnore.apply(kept.keys.toList() + "vendor/data", declaration, handsUnknown, namesNothing)
+
+        assertEquals(kept, applied.notIgnored.associate { it.path to it.protection })
+        assertEquals(listOf("vendor/data"), applied.ignored.map { it.path })
+    }
+
+    @Test
+    fun `a submodule holding a build file anywhere stays, and one holding data does not`(@TempDir root: File) {
+        listOf(
+            "vendor/scripts/ci/common.gradle", "vendor/plugins/conventions/settings.gradle.kts", "vendor/catalog/gradle/deps.toml",
+            "vendor/parents/bom/pom.xml", "vendor/data/a/b.json", "vendor/data/.git/hooks/x.gradle",
+        ).forEach { File(root, it).apply { parentFile.mkdirs() }.writeText("") }
+        val paths = listOf("vendor/scripts", "vendor/plugins", "vendor/catalog", "vendor/parents", "vendor/data", "vendor/data/")
+        fun kept(maven: Boolean) = PathIgnore.apply(
+            // No included build is known, as with the defaults off or an includeBuild by a computed name.
+            paths,
+            PathIgnore.Declaration(listOf("vendor/"), root, emptyList(), emptyList(), emptySet(), maven = maven, includedBuildDirs = null),
+            handsUnknown, namesNothing,
+        ).notIgnored.associate { it.path to it.protection }
+
+        val gradle = listOf("vendor/scripts", "vendor/plugins", "vendor/catalog").associateWith { Protection.BUILD_FILE }
+        assertEquals(gradle, kept(maven = false))
+        assertEquals(gradle + ("vendor/parents" to Protection.BUILD_FILE), kept(maven = true))
+    }
+
+    @Test
+    fun `a default keeps a submodule holding a src directory, as it keeps the files below one`(@TempDir root: File) {
+        listOf("docs/spec/src/main/openapi/api.yaml", "docs/site/index.html").forEach {
+            File(root, it).apply { parentFile.mkdirs() }.writeText("")
+        }
+        val applied = PathIgnore.apply(listOf("docs/spec", "docs/site"), withDefaults(root), handsUnknown, namesNothing)
+        assertEquals(mapOf("docs/spec" to Protection.SOURCE_SET), applied.notIgnored.associate { it.path to it.protection })
+
+        val declared = PathIgnore.apply(listOf("docs/spec"), withDefaults(root, "docs/"), handsUnknown, namesNothing)
+        assertEquals(listOf("docs/spec"), declared.ignored.map { it.path })
+    }
+
+    @Test
+    fun `a submodule that cannot be read through stays`(@TempDir root: File) {
+        val closed = File(root, "vendor/data/closed").apply { mkdirs(); setReadable(false, false) }
+        try {
+            org.junit.jupiter.api.Assumptions.assumeFalse(closed.canRead(), "this user reads every directory")
+            val applied = PathIgnore.apply(listOf("vendor/data"), declaration(root, "vendor/"), handsUnknown, namesNothing)
+            assertEquals(listOf(Protection.BUILD_FILE), applied.notIgnored.map { it.protection })
+        } finally {
+            closed.setReadable(true, false)
+        }
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "making a link needs a privilege there")
+    fun `a link to a directory is judged by what that directory holds`(@TempDir root: File) {
+        File(root, "shared/scripts/common.gradle").apply { parentFile.mkdirs() }.writeText("")
+        File(root, "shared/data/a.json").apply { parentFile.mkdirs() }.writeText("")
+        File(root, "links").mkdirs()
+        listOf("scripts", "data").forEach { Files.createSymbolicLink(File(root, "links/$it").toPath(), File(root, "shared/$it").toPath()) }
+
+        val applied = PathIgnore.apply(listOf("links/scripts", "links/data"), declaration(root, "links/"), handsUnknown, namesNothing)
+
+        assertEquals(listOf("links/scripts"), applied.notIgnored.map { it.path })
+        assertEquals(listOf("links/data"), applied.ignored.map { it.path })
+    }
+
+    private fun gitIn(clone: File, vararg args: String) {
+        val command = listOf("git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false") + args
+        val process = ProcessBuilder(command).directory(clone).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        check(process.waitFor() == 0) { output }
+    }
+
+    /** The digest of `vendor/data`, asked of a project of its own each time, as each build has: one build asks git once. */
+    private fun submoduleDigest(dir: File) = io.github.zeuspizza.yoriwake.gradle.wiring.ignoredContentDigest(
+        ProjectBuilder.builder().withProjectDir(dir).build(), declaration(dir, "vendor/"), listOf("vendor/data"),
+    )
+
+    @Test
+    fun `each change git sees in a listed submodule moves the declared-path digest, its ignored outputs do not`(@TempDir dir: File) {
+        val clone = File(dir, "vendor/data").apply { mkdirs() }
+        fun git(vararg args: String) = gitIn(clone, *args)
+        fun digest() = submoduleDigest(dir)
+        File(clone, ".gitignore").writeText("build/\n")
+        File(clone, "a.json").writeText("one")
+        git("init"); git("add", "."); git("commit", "-m", "one")
+        val first = digest()
+        File(clone, "build/out.txt").apply { parentFile.mkdirs() }.writeText("output")
+        assertEquals(first, digest())
+
+        File(clone, "a.json").writeText("two, edited")
+        val edited = digest()
+        File(clone, "a.json").writeText("three, edited again")
+        val editedAgain = digest()
+        git("commit", "-am", "two")
+        val bumped = digest()
+        File(clone, "a.json").writeText("four")
+        git("commit", "-am", "three")
+
+        assertEquals(5, setOf(first, edited, editedAgain, bumped, digest()).size)
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "making a link needs a privilege there")
+    fun `a link in a listed submodule is not followed, and Kotlin's session marker moves nothing`(@TempDir dir: File) {
+        val clone = File(dir, "vendor/data").apply { mkdirs() }
+        gitIn(clone, "init")
+        File(dir, "outside/a.json").apply { parentFile.mkdirs() }.writeText("one")
+        Files.createSymbolicLink(File(clone, "self").toPath(), File(".").toPath())
+        Files.createSymbolicLink(File(clone, "up").toPath(), File(dir, "outside").toPath())
+        val first = submoduleDigest(dir)
+
+        File(dir, "outside/a.json").writeText("two, longer")
+        File(clone, ".kotlin/sessions/a.salive").apply { parentFile.mkdirs() }.writeText("")
+
+        assertEquals(first, submoduleDigest(dir))
+    }
+
+    @Test
+    fun `an include reaches below a directory when a file there can match it`() {
+        listOf("conf/*.txt", "conf/", "**/*.txt", "c*/a/b.txt", "conf/a/b/c.txt").forEach { assertTrue(PathIgnore.reachesBelow(it, "conf/"), it) }
+        listOf("NOTICE.txt", "conf", "*.txt", "*", "other/*.txt").forEach { assertFalse(PathIgnore.reachesBelow(it, "conf"), it) }
+        assertTrue(PathIgnore.reachesBelow("conf/a/*.txt", "conf/a"))
+        assertFalse(PathIgnore.reachesBelow("conf/*.txt", "conf/a"))
+    }
+
+    @Test
+    fun `a clone git lists with a trailing slash is looked up in the classes without it`(@TempDir root: File) {
+        File(root, "vendor/clone").mkdirs()
+        val asked = mutableListOf<String>()
+        val applied = PathIgnore.apply(listOf("vendor/clone/"), declaration(root, "vendor/"), handsUnknown) { paths -> asked += paths; paths.toSet() }
+        assertEquals(listOf("vendor/clone"), asked)
+        assertEquals(listOf("vendor/clone/" to Protection.NAMED_IN_CLASSES), applied.notIgnored.map { it.path to it.protection })
+    }
+
+    @Test
+    fun `on Maven a submodule that is a module, or another build, stays`(@TempDir root: File) {
+        listOf("vendor/lib", "vendor/other", "vendor/data").forEach { File(root, it).mkdirs() }
+        listOf("vendor/lib/pom.xml", "vendor/other/pom.xml").forEach { File(root, it).writeText("<project/>") }
+        val declaration = PathIgnore.Declaration(
+            listOf("vendor/"), root, emptyList(), emptyList(), emptySet(), maven = true, moduleDirs = listOf("", "vendor/lib"),
+        )
+
+        val applied = PathIgnore.apply(listOf("vendor/lib", "vendor/other", "vendor/data"), declaration, handsUnknown, namesNothing)
+
+        assertEquals(setOf("vendor/lib", "vendor/other"), applied.notIgnored.filter { it.protection == Protection.BUILD_FILE }.map { it.path }.toSet())
+        assertEquals(listOf("vendor/data"), applied.ignored.map { it.path })
     }
 
     @Test

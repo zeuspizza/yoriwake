@@ -2693,7 +2693,11 @@ compiles or what the build reads. The run names each, with the protection that k
   catalog, anything under a `gradle` directory, the wrapper, and build logic: `buildSrc`, a build
   this one includes, and any directory below the root that holds its own settings file. On Maven:
   any `pom.xml` (or polyglot `pom.*`), anything under a `.mvn` directory, `mvnw`, `mvnw.cmd`, and anything under a
-  directory below the reactor root that holds a `pom.xml` and is no module of the reactor;
+  directory below the reactor root that holds a `pom.xml` and is no module of the reactor. Git
+  lists a changed submodule as its directory, not saying which of its files changed, so it stays
+  when it is or holds a project of the build or, as checked out now, any of these files, or when it
+  cannot be read through (as `source-set`, when it is or holds a source directory; under a default
+  entry, any `src` directory);
 - `outside-root`: a path in the repository outside the root project's directory, when the build
   lives in a subdirectory;
 - `named-in-classes`: a path whose full path or file name a compiled class of the task holds as a
