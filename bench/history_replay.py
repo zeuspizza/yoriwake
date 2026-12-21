@@ -272,7 +272,7 @@ def measure(selected, full, parent, rerun_alone, explanations=None, unanswered=N
 
 
 def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain=None,
-         isolated=None, clock=time.monotonic, progress=None, changed=None):
+         query=None, isolated=None, clock=time.monotonic, progress=None, changed=None):
     """`(initial, rows)`: the recording at the window's first parent and one row per pair, in
     order.
 
@@ -281,6 +281,9 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
     `record()` and `select(base)` run the full recording and the selecting run as `Arm`s;
     `explain(base)` returns the optimistic explanations, or None or a dict of why (`cause`,
     `cause_detail`, `log`) when none answered;
+    `query(base)`, asked after `explain`, returns `{"answers": {map directory name: answer}}`, or
+    a dict of why (`cause`, `cause_detail`, `log`) when none answered; each measured row then
+    compares each map's answer with what the selecting run included (`compare_queries`);
     `rerun_alone(test, module)` says whether a test passed in any of its lone re-runs.
     `isolated`, when given, is `{"record", "select"}` for the isolated map beside the shared one;
     its `select(base)` runs against that map and its `record()` re-records it at the commit.
@@ -332,6 +335,8 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
             asked = explain(base) if explain is not None else None
             unanswered = asked if isinstance(asked, dict) else None
             explanations = None if explain is None else [] if unanswered else asked or []
+            # Default mode, on the same map and base: what the selecting run is about to do.
+            answered = query(base) if query is not None else None
             selected = select(base)
             full = record()
             row["seconds_by_run"] = {"select": selected.seconds, "full": full.seconds}
@@ -356,6 +361,8 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
                 row.update(cause_fields(selected.records, row["selected_executions"],
                                         row["full_executions"], selected.declines,
                                         selected.floor))
+                if query is not None:
+                    row["query"] = compare_queries(answered, selected.records, selected.declines)
             if isolated is not None and full.status == OK:
                 row["isolated"] = _isolated(isolated, base, iso_ready, row, full, truth,
                                             rerun_alone)
@@ -394,6 +401,137 @@ def cause_fields(records, selected, full, declines=None, floor=None):
     if per_map is not None or named_declines:
         fields["causes"] = {**(per_map or {}), **named_declines}
     return fields
+
+
+QUERY_FILE = "query.json"
+QUERY_KINDS = ("full-run", "unannounced", "unannounced-tagged", "incomplete-unsaid", "not-run")
+# Test ids kept per divergence kind on a row; its count stays whole.
+QUERY_IDS = 20
+# The selecting run's reason for including a test, as `decisions.tsv` writes it, and the answer's
+# `alsoRuns` entries any one of which announces such a test; a test not in the map is announced
+# only by its own class (`NOT_IN_MAP_BY`).
+NOT_IN_MAP_BY = ("notInMapClasses", "changedTestClasses")
+ANNOUNCED_BY = {"ALWAYS_RUN": ("alwaysRunPatterns", "tags"),
+                "DECLARES_CHANGED_PATH": ("tags", "scopedDependsOn")}
+# Reasons a tag can stand behind: an unfinished tag scan is filed apart from a silent answer.
+TAGGED = ("ALWAYS_RUN", "DECLARES_CHANGED_PATH")
+# Rounding to whole classes is announced only in the answer's `incompleteReasons`.
+WHOLE_CLASS = ("CLASS_GRANULARITY", "CLASS_RUNS_WHOLE")
+WHOLE_CLASS_REASON = "whole classes"
+
+
+# The id segments that name a test's class, as the product's `QueryAnswer.classOf` reads them.
+CLASS_SEGMENTS = ("class", "runner", "spec")
+SEGMENT = re.compile(r"\[([^:\]]+):([^\]]*)\]")
+
+
+def class_of(test_id):
+    """The binary name of the class an engine id names (`p.Outer$Inner`), or None: the engine's
+    own row, which a decision record may carry, names no test."""
+    found = None
+    for kind, value in SEGMENT.findall(test_id):
+        if kind in CLASS_SEGMENTS:
+            found = value
+        elif kind == "nested-class" and found is not None:
+            found = f"{found}${value}"
+    return found
+
+
+def _ids(tests):
+    return {"count": len(tests), "tests": sorted(tests)[:QUERY_IDS]}
+
+
+def compare_query(answer, record, declined=False):
+    """One map's query answer against its selecting run: `answer` the map's `query.json` (None:
+    none written), `record` the run's decision record (None: none), `declined` whether the plugin
+    declined the run. `{"answer": "selected" | "everything" | "unanswered"}`, with `not_compared`
+    when the run left nothing to compare against, else `kinds`: each divergence found (empty when
+    the two agree), `full-run` naming what the run did, the others their tests' count and ids; and
+    `not_discovered`, how many listed tests the run never decided (deleted or renamed at the
+    commit), which is no divergence."""
+    if answer is None:
+        return {"answer": "unanswered"}
+    said = "everything" if answer.get("run") == "everything" else "selected"
+    if record is None and not declined:
+        return {"answer": said, "not_compared": "no-decision-record"}
+    ran = "declined" if record is None else (record.get("notes") or {}).get("outcome")
+    if ran not in ("declined", "narrowed", "full-run"):
+        # Parts that disagree, or a run that decided nothing: neither side to file it under.
+        return {"answer": said, "not_compared": "outcome-unknown"}
+    said_all, ran_all = said == "everything", ran != "narrowed"
+    if said_all or ran_all:
+        return {"answer": said, "kinds": {} if said_all == ran_all else {"full-run": {"run": ran}}}
+    listed = {test.get("id") for test in answer.get("tests") or []} - {None}
+    decided = {test: verdict.partition("/") for test, verdict in record.get("decided") or []
+               if class_of(test) is not None}
+    included = {test: why for test, (verdict, _, why) in decided.items() if verdict == "included"}
+    also = answer.get("alsoRuns") or {}
+    new_classes = {cls for key in NOT_IN_MAP_BY for cls in also.get(key) or []}
+    whole = any(WHOLE_CLASS_REASON in why for why in answer.get("incompleteReasons") or [])
+    extra = [test for test in included if test not in listed]
+    found = {"unannounced": [], "unannounced-tagged": []}
+    for test in extra:
+        reason = included[test]
+        if reason == "NOT_IN_MAP":
+            announced = class_of(test) in new_classes
+        elif reason in WHOLE_CLASS:
+            announced = whole
+        else:
+            announced = any(also.get(k) for k in ANNOUNCED_BY.get(reason, ()))
+        if announced:
+            continue
+        tagged = reason in TAGGED and also.get("tagScanIncomplete")
+        found["unannounced-tagged" if tagged else "unannounced"].append(test)
+    if answer.get("complete") is True:
+        found["incomplete-unsaid"] = extra
+    found["not-run"] = [test for test in listed if test in decided and test not in included]
+    result = {"answer": said,
+              "kinds": {kind: _ids(tests) for kind, tests in found.items() if tests}}
+    undiscovered = sum(1 for test in listed if test not in decided)
+    if undiscovered:
+        result["not_discovered"] = undiscovered
+    return result
+
+
+def compare_queries(asked, records, declines=None):
+    """A measured row's `query`: per map directory the comparison of its answer with the selecting
+    run's record (`compare_query`), over every map either side names. A map with no record is
+    declined when the plugin declined the whole build, or declined anything of a walk's one map
+    (its declines are already the measured task's); in a reactor a module's decline says nothing
+    of the others. When the ask answered nothing, its `cause`, `cause_detail` and `log` too."""
+    answers = (asked or {}).get("answers") or {}
+    records = records or {}
+    names = sorted(set(answers) | set(records))
+    declines = declines or {}
+    declined = "*" in declines or (bool(declines) and len(names) == 1)
+    result = {"maps": {name: compare_query(answers.get(name), records.get(name), declined)
+                       for name in names}}
+    if asked is None or "answers" not in asked:
+        result.update({k: (asked or {}).get(k) for k in ("cause", "cause_detail", "log")})
+        result["cause"] = result["cause"] or "no-answer"
+    return result
+
+
+def query_sums(rows):
+    """Over measured rows that asked the query, per map: `pairs`, those `compared` and `agreeing`,
+    `kinds` (pairs per divergence kind), `unanswered`, `not_compared`; `asks_unanswered`, the rows
+    whose ask answered nothing, per cause."""
+    asked = [row["query"] for row in rows if row.get("outcome") == MEASURED and row.get("query")]
+    maps = [entry for query in asked for entry in query["maps"].values()]
+    compared = [entry for entry in maps if "kinds" in entry]
+    kinds = Counter(kind for entry in compared for kind in entry["kinds"])
+    causes = Counter(query["cause"] for query in asked if query.get("cause"))
+    return {"pairs": len(maps), "compared": len(compared),
+            "agreeing": sum(1 for entry in compared if not entry["kinds"]),
+            "kinds": {kind: kinds[kind] for kind in QUERY_KINDS if kinds[kind]},
+            "unanswered": sum(1 for entry in maps if entry["answer"] == "unanswered"),
+            "not_compared": sum(1 for entry in maps if "not_compared" in entry),
+            "asks_unanswered": dict(sorted(causes.items(), key=lambda e: (-e[1], e[0])))}
+
+
+def query_task(task_path):
+    """`:m:test` as `:m:yoriwakeQueryTest`, the test task's own query."""
+    return commit_replay.plugin_task("yoriwakeQuery", task_path)
 
 
 def _after(full, staged):
@@ -475,6 +613,8 @@ def sums(rows):
             "full_executions": sum(r["full_executions"] for r in answered),
             "missed": sum(len(r["optimistic"]["missed"]) for r in answered),
             "at_risk": sum(len(r["at_risk"]) for r in answered)}
+    if any(r.get("query") is not None for r in measured):
+        result["query"] = query_sums(rows)
     paired = [r for r in measured if "selected_executions" in (r.get("isolated") or {})]
     if any("isolated" in r for r in rows):
         result["isolated"] = {
@@ -787,35 +927,56 @@ class Builds:
                          [*(self._maven_test() if self.maven else []), "-Dyoriwake.select",
                           f"-Dyoriwake.base={base}"], select=True)
 
-    def explain(self, base):
-        """The optimistic explanations written by this ask, or, when none was, why:
-        `{"cause": "explain-failed" | "no-explanation", "cause_detail", "log"}`."""
-        log = self._log("explain-optimistic")
+    def _ask(self, stem, goal, gradle_task, flags):
+        """Runs one ask of the map, Maven's `goal` or Gradle's `gradle_task(test task path)`, with
+        `flags`; its status, log and the time it began."""
+        log = self._log(stem)
         since = time.time()
         if self.maven:
             plugin = (f"{maven_build.PLUGIN_GROUP}:{maven_build.PLUGIN_ARTIFACT}:"
-                      f"{self.run.MAVEN_PLUGIN_VERSION}:explain")
+                      f"{self.run.MAVEN_PLUGIN_VERSION}:{goal}")
             # The map was recorded with the flag: without it the ask refuses on a changed
             # environment.
             status, _ = self._maven([*self._scope_args(), "test-compile", plugin,
-                                     "-Dmaven.test.failure.ignore=true", f"-Dyoriwake.base={base}",
-                                     "-Dyoriwake.mode=optimistic"], log)
+                                     "-Dmaven.test.failure.ignore=true", *flags], log)
         else:
             code, _ = self.run.gradle(self.checkout, self.project,
-                                      [*self.run.INIT_SCRIPT_ARGS,
-                                       commit_replay.explain_task(self.task),
-                                       f"-Pyoriwake.base={base}", "-Pyoriwake.mode=optimistic",
+                                      [*self.run.INIT_SCRIPT_ARGS, gradle_task(self.task),
+                                       *(f"-P{flag[2:]}" for flag in flags),
                                        *self.run.TIMING_ARM_FLAGS], log)
             status = OK if code == 0 else TIMED_OUT if code == STALLED else BUILD_FAILED
+        return status, log, since
+
+    def _unanswered(self, status, log, failed, none):
+        if status == OK:
+            return {"cause": none, "cause_detail": None, "log": os.path.basename(log)}
+        return {"cause": failed, "cause_detail": failure_line(log), "log": os.path.basename(log)}
+
+    def explain(self, base):
+        """The optimistic explanations written by this ask, or, when none was, why:
+        `{"cause": "explain-failed" | "no-explanation", "cause_detail", "log"}`."""
+        status, log, since = self._ask("explain-optimistic", "explain",
+                                       commit_replay.explain_task,
+                                       [f"-Dyoriwake.base={base}", "-Dyoriwake.mode=optimistic"])
         paths = [os.path.join(d, "explain.json") for d in self.map_dirs()]
         found = [e for e in (commit_replay.read_explanation(p, since) for p in paths)
                  if isinstance(e, dict)]
         if found:
             return found
-        if status == OK:
-            return {"cause": "no-explanation", "cause_detail": None, "log": os.path.basename(log)}
-        return {"cause": "explain-failed", "cause_detail": failure_line(log),
-                "log": os.path.basename(log)}
+        return self._unanswered(status, log, "explain-failed", "no-explanation")
+
+    def query(self, base):
+        """`{"answers": {map directory name: query.json}}` for the maps this default-mode ask
+        answered, or, when it answered none, why: `{"cause": "query-failed" | "no-answer",
+        "cause_detail", "log"}`."""
+        status, log, since = self._ask("query", "query", query_task,
+                                       [f"-Dyoriwake.base={base}"])
+        found = {os.path.basename(d): commit_replay.read_explanation(
+            os.path.join(d, QUERY_FILE), since) for d in self.map_dirs()}
+        found = {name: answer for name, answer in found.items() if isinstance(answer, dict)}
+        if found:
+            return {"answers": found}
+        return self._unanswered(status, log, "query-failed", "no-answer")
 
     def rerun_alone(self, test, module):
         """Whether `test` passed in any of up to `RERUNS` runs of its class alone, without the
@@ -1031,8 +1192,8 @@ def commit_lines(name, total, budget_minutes, **bar):
     return hook
 
 
-def replay_project(project, checkout, pairs, budget_minutes, logs, *, explain=True, isolated=False,
-                   publish=False, write=None):
+def replay_project(project, checkout, pairs, budget_minutes, logs, *, explain=True, query=True,
+                   isolated=False, publish=False, write=None):
     """The shard's file: the initial recording, its rows and their sums. `write(result)`, when
     given, receives it after every row, the pairs not yet walked filed `budget`, so a job stopped
     mid-shard still leaves a file whose sums hold."""
@@ -1067,6 +1228,7 @@ def replay_project(project, checkout, pairs, budget_minutes, logs, *, explain=Tr
     initial, rows = walk(pairs, prepare=prepare, record=builds.record, select=builds.select,
                          rerun_alone=builds.rerun_alone, budget_seconds=budget_minutes * 60,
                          explain=builds.explain if explain else None,
+                         query=builds.query if query else None,
                          isolated={"record": swap.record, "select": swap.select} if swap else None,
                          progress=progress,
                          changed=lambda pair: changed_paths(checkout, pair["parent"], pair["sha"]))
@@ -1398,6 +1560,36 @@ def cause_lines(projects):
             *lines]
 
 
+def query_lines(projects):
+    """The "Query against the run" table, one row per project whose walk asked the query, and a
+    line per map whose answer and selecting run diverged, for the release check to triage."""
+    rows, diverged = [], []
+    for name, project in projects.items():
+        q = project["sums"].get("query")
+        if not q:
+            continue
+        unanswered = str(q["unanswered"]) + "".join(
+            f", {n} `{why}`" for why, n in q["asks_unanswered"].items())
+        rows.append(f"| {name} | {q['pairs']} | {q['agreeing']} of {q['compared']} | "
+                    + " | ".join(str(q["kinds"].get(kind, 0)) for kind in QUERY_KINDS)
+                    + f" | {unanswered} | {q['not_compared']} |")
+        for row in project.get("rows") or []:
+            for map_name, entry in ((row.get("query") or {}).get("maps") or {}).items():
+                if row.get("outcome") == MEASURED and entry.get("kinds"):
+                    kinds = ", ".join(
+                        f"`{kind}` {found['run'] if kind == 'full-run' else found['count']}"
+                        for kind, found in entry["kinds"].items())
+                    diverged.append(f"- {name} {row['sha'][:12]} `{map_name}`: {kinds}")
+    if not rows:
+        return []
+    return ["", "### Query against the run", "",
+            "Each pair is one map's default-mode query answer, asked before the selecting run, "
+            "against what that run included.", "",
+            "| Project | Pairs | Agreeing (of compared) | "
+            + " | ".join(f"`{kind}`" for kind in QUERY_KINDS) + " | Unanswered | Not compared |",
+            "|---|--:|--:|" + "--:|" * len(QUERY_KINDS) + "--:|--:|", *rows, *diverged]
+
+
 def not_measured_lines(merged):
     """The "Not measured" section, one line per project and arm, skips by design left off; and the
     shards that walked different windows, which are no arm's."""
@@ -1538,6 +1730,7 @@ def page(merged):
                     lines.append(f"| {name} | {arm} | {count} | "
                                  f"{_share(block[key_selected], block['full_executions'])} | "
                                  f"{block['missed']} of {block['at_risk']} |")
+    lines += query_lines(merged["projects"])
     lines += cause_lines(merged["projects"])
     if "not_measured" in merged:
         lines += not_measured_lines(merged)
@@ -1656,6 +1849,8 @@ def main(argv=None):
     parser.add_argument("--isolated", action="store_true",
                         help="also walk a map recorded with a fresh test JVM per class")
     parser.add_argument("--no-explain", action="store_true", help="skip the optimistic ask")
+    parser.add_argument("--no-query", action="store_true",
+                        help="skip the query ask and its comparison with the selecting run")
     parser.add_argument("--publish", action="store_true",
                         help="publish the plugin under test first")
     parser.add_argument("--logs", help="where the runs' logs go (default: bench/logs/<name>/history)")
@@ -1678,7 +1873,8 @@ def main(argv=None):
         _write(args.out, result)
 
     result = replay_project(project, checkout, pairs, args.budget_minutes, logs,
-                            explain=not args.no_explain, isolated=args.isolated,
+                            explain=not args.no_explain, query=not args.no_query,
+                            isolated=args.isolated,
                             publish=args.publish, write=write)
     write(result)
     s = result["sums"]
