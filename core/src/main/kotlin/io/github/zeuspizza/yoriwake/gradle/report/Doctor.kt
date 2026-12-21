@@ -79,6 +79,9 @@ internal object Doctor {
         REPLAY_OPTIMISTIC("replay-optimistic"),
         REPLAY_RECORDING("replay-recording"),
         NOT_CHECKED("not-checked"),
+        OUTSIDE_BUILD_PATHS("outside-build-paths"),
+        COMMITS_OUTSIDE_CLASSPATH("commits-outside-classpath"),
+        UNTRUSTED_TEST_ACTION("untrusted-test-action"),
     }
 
     /**
@@ -97,6 +100,8 @@ internal object Doctor {
         val line: String? = null,
         val setting: String? = null,
         val gap: String? = null,
+        /** How often a `closes-gap` entry's case came up recently and what closing it cost, with `--gap-history`. */
+        val history: DoctorHistory.History? = null,
     )
 
     /** A task's findings, and the three blocks a user adds lines from, kept apart. */
@@ -109,6 +114,8 @@ internal object Doctor {
         val closes: List<Finding> = emptyList(),
         /** The line that turns on `strict` and where it goes, when [closes] offers two or more settings it covers ([strictCovers]). */
         val strict: String? = null,
+        /** Each close's evidence by gap token, which `--gap-history` reads; not written. */
+        val evidence: Map<String, DoctorGaps.Evidence> = emptyMap(),
     )
 
     /** What the build as a whole answers, printed once per build. */
@@ -150,6 +157,10 @@ internal object Doctor {
         val pullRequests: Boolean? = false,
         val viaAction: Boolean = false,
         val trustsMaps: Boolean = false,
+        /** Whether it runs on a schedule (GitHub `schedule:`, GitLab's `schedule` pipeline source, Jenkins `cron`). */
+        val scheduled: Boolean = false,
+        /** Whether it names `yoriwake.select`, so a build it runs selects. */
+        val selects: Boolean = false,
     )
 
     /** What differs between the two build tools in what the doctor says. */
@@ -238,11 +249,15 @@ internal object Doctor {
                 },
                 viaAction = host.action && text.contains("yoriwake-action"),
                 trustsMaps = text.contains("trustedMaps"),
+                scheduled = SCHEDULED.containsMatchIn(text),
+                selects = text.contains(SettingNames.SELECT),
             )
         }
     }.getOrNull()
 
     private val PULL_REQUEST = Regex("""\bpull_request(_target)?\b""")
+
+    private val SCHEDULED = Regex("""(?m)^\s*schedule\s*:|CI_PIPELINE_SOURCE\s*==\s*["']schedule["']|\bcron\s*\(""")
 
     /**
      * The line that turns `strict` on for the whole build on [host], pasted as it is into [strictPlace]:
@@ -291,6 +306,8 @@ internal object Doctor {
         released: Boolean = true,
         /** Why yoriwake does not join this build at all, when it does not. */
         notAttached: Finding? = null,
+        /** What the recent commits tell of the repository ([DoctorFeatures.build]). */
+        features: List<Finding> = emptyList(),
     ): Build {
         val cacheDir = host.cacheDir
         val baseFlag = "${host.flag}${SettingNames.BASE}"
@@ -382,6 +399,7 @@ internal object Doctor {
             }
         }
         findings += cacheSize(mapRoot, cacheDir)
+        findings += features
         val gaps = DoctorGaps.build(DoctorGaps.BuildGapFacts(ci, host))
         return Build(findings + gaps.notChecked, recommended, gaps.closes)
     }
@@ -485,6 +503,16 @@ internal object Doctor {
         val trackedDirs: List<String>? = null,
         /** What the host's build model shows of a gap, by its token: each a line of evidence. */
         val hostEvidence: Map<String, List<String>> = emptyMap(),
+        /** The recent commits ([CommitWindow]); null when they were not read. */
+        val window: CommitWindow.Window? = null,
+        /** Each module's root-relative directory to its module path, the root's `""` among them. */
+        val moduleDirs: Map<String, String> = emptyMap(),
+        /** The module paths whose output is on the task's classpath; empty when that could not be told. */
+        val presentModules: Set<String> = emptySet(),
+        /** The first action of the test task no rule trusts, as a selecting run reads it (Gradle only). */
+        val untrustedAction: String? = null,
+        /** The root-relative directories of the task's test sources, where an edited test class lies. */
+        val testSourceDirs: List<String> = emptyList(),
     ) {
         /** Whether a run declines this task, so that nothing is recorded or selected for it. */
         val declined: Boolean get() = scopeRefusal != null || runDecline != null
@@ -498,10 +526,11 @@ internal object Doctor {
         findings += forcing(facts)
         findings += recorded(facts, Audit.TaskFacts.read(mapDir))
         findings += map(facts, mapDir)
+        findings += DoctorFeatures.task(facts)
         val gaps = DoctorGaps.task(facts)
         findings += gaps.notChecked
         val strict = "${strictLine(facts.host)} in ${strictPlace(facts.host)}".takeIf { strictCovers(gaps.closes).isNotEmpty() }
-        return Report(facts.taskPath, findings, recommended(facts, findings), optIns(facts, findings), gaps.closes, strict)
+        return Report(facts.taskPath, findings, recommended(facts, findings), optIns(facts, findings), gaps.closes, strict, gaps.evidence)
     }
 
     /** The task's declines, framework and parallelism, worded by the audit's own blockers. */

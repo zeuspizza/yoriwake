@@ -174,7 +174,12 @@ internal class Explaining(private val session: MavenSession, private val project
             )
         }
         // The selecting run's steps on [copy], under [selection]'s mode: the properties they set and what they worked out.
-        fun select(copy: File, selection: Selection, narrowLineOnlyChanges: Boolean): Pair<Properties, Triple<SelectingStep.Worked, String, Set<String>>?> {
+        fun select(
+            copy: File,
+            selection: Selection,
+            narrowLineOnlyChanges: Boolean,
+            settings: io.github.zeuspizza.yoriwake.gradle.SettingValues = module,
+        ): Pair<Properties, Triple<SelectingStep.Worked, String, Set<String>>?> {
             if (mapDir.isDirectory) mapDir.copyRecursively(copy, overwrite = true)
             val properties = Properties().apply { setProperty(AgentContract.MAP_DIR_PROPERTY, copy.path) }
             var worked: Triple<SelectingStep.Worked, String, Set<String>>? = null
@@ -189,7 +194,7 @@ internal class Explaining(private val session: MavenSession, private val project
                 worked = { done, base, unedited -> worked = Triple(done, base, unedited) },
                 narrowLineOnlyChanges = narrowLineOnlyChanges,
                 unionFilter = unionFilter,
-                module = module,
+                module = settings,
                 dependsOn = dependsOn,
                 extraPaths = query?.asked?.paths.orEmpty(),
             )
@@ -201,7 +206,11 @@ internal class Explaining(private val session: MavenSession, private val project
         try {
             val (properties, worked) = select(copy, selection, narrowLineOnly)
             variants = query?.variants?.associate { variant ->
-                variant.name to decideVariant(variant, { c, s, n -> select(c, s, n) }, selection, root, narrowLineOnly, unionFilter, facts.framework == Audit.TaskFacts.PLATFORM)
+                // A closing variant's settings over the module's: its pathIgnore is the run's at that value.
+                variant.name to decideVariant(
+                    variant, { c, s, n -> select(c, s, n, variant.values(module)) }, selection, root, narrowLineOnly, unionFilter,
+                    facts.framework == Audit.TaskFacts.PLATFORM,
+                )
             }
             val refused = properties.getProperty(AgentContract.REFUSED_PROPERTY)
             val done = worked

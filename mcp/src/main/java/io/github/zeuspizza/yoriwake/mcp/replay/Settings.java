@@ -19,8 +19,11 @@ import java.util.TreeSet;
  */
 final class Settings {
 
-    /** How a setting is measured: decided from the walk's maps, from a map of its own, or listed only. */
-    enum Kind { SELECTION, RECORDING, LISTED }
+    /**
+     * How a setting is measured: decided from the walk's maps, from a map of its own, or listed only;
+     * a setting that closes a gap is decided from the walk's maps at its closing value, alone.
+     */
+    enum Kind { SELECTION, RECORDING, LISTED, CLOSING }
 
     static final String OPTIMISTIC = "optimistic";
     static final String BUDGET = "isolatedCaptureBudget";
@@ -58,7 +61,7 @@ final class Settings {
     }
 
     /**
-     * The catalog in {@code catalog} ({@code name \t selection|recording|listed \t judged \t reason}
+     * The catalog in {@code catalog} ({@code name \t selection|recording|closing|listed \t judged \t reason}
      * per line), narrowed to {@code request} ({@code a,b,isolatedCaptureBudget=3x}; null for every
      * setting, the budget at 2x). A name the catalog does not hold is refused.
      */
@@ -142,13 +145,15 @@ final class Settings {
 
     /**
      * What the walk's query decides at every commit: the default, each measured selection-time
-     * setting, and every set of the combinable ones, so a combined row can be picked at the end.
+     * setting, and every set of the combinable ones, so a combined row can be picked at the end;
+     * then each setting that closes a gap, alone.
      */
     List<String> walkVariants() {
         List<String> variants = mapVariants();
         if (measured(Kind.SELECTION).stream().anyMatch(s -> OPTIMISTIC.equals(s.name))) {
             variants.add(1, OPTIMISTIC);
         }
+        measured(Kind.CLOSING).forEach(s -> variants.add(s.name));
         return variants;
     }
 

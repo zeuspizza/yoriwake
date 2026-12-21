@@ -305,4 +305,49 @@ class WizardTest {
         assertEquals(1, exit);
         assertTrue(err.toString(StandardCharsets.UTF_8).contains("run the doctor of this release again"));
     }
+
+    @Test
+    void aGapsHistoryIsPrintedBeforeItsQuestion(@TempDir File dir) throws IOException {
+        File file = closesJson(dir, 2);
+        String json = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).replace(
+                "\"gap\": \"node-script-reads\"}",
+                "\"gap\": \"node-script-reads\", \"history\": {\"advice\": \"enable\","
+                        + " \"lines\": [\"came up in 2 of 6 commits (last 6 commits)\", \"advice: enable: it came up\"]}}");
+        Files.write(file.toPath(), json.getBytes(StandardCharsets.UTF_8));
+        Scripted console = new Scripted("n");
+
+        String output = run(new Wizard(console), file);
+
+        int history = output.indexOf("  history: came up in 2 of 6 commits (last 6 commits)");
+        assertTrue(history >= 0, output);
+        assertTrue(output.contains("  history: advice: enable: it came up"), output);
+        assertTrue(console.prompts.get(0).startsWith("Close this gap?"), console.prompts.toString());
+    }
+
+    @Test
+    void aListedGapsHistoryIsPrintedWithoutATerminal(@TempDir File dir) throws IOException {
+        File file = closesJson(dir, 2);
+        String json = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).replace(
+                "\"gap\": \"restored-map-unvetted\"}",
+                "\"gap\": \"restored-map-unvetted\", \"history\": {\"lines\": [\"not checked per commit: restored maps\"]}}");
+        Files.write(file.toPath(), json.getBytes(StandardCharsets.UTF_8));
+
+        String output = run(new Wizard(null), file);
+
+        assertTrue(output.contains("  history: not checked per commit: restored maps"), output);
+    }
+
+    @Test
+    void strictsHistoryIsPrintedBeforeItsQuestion(@TempDir File dir) throws IOException {
+        File file = strictJson(dir);
+        String json = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8)
+                .replace("\"place\": ", "\"history\": \"history: the gaps it closes came up 3 times in 6 commits\", \"place\": ");
+        Files.write(file.toPath(), json.getBytes(StandardCharsets.UTF_8));
+        Scripted console = new Scripted("y", "n");
+
+        String output = run(new Wizard(console), file);
+
+        assertTrue(output.contains("  history: the gaps it closes came up 3 times in 6 commits"), output);
+        assertTrue(console.prompts.get(0).startsWith("Turn on strict?"), console.prompts.toString());
+    }
 }

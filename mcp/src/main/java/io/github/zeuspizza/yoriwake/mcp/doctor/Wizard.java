@@ -138,6 +138,9 @@ public final class Wizard implements Entry {
         boolean strictOn = false;
         if (strictLine != null) {
             out.println(strictTurnsOn + ". Its line goes in " + strictPlace + ".");
+            if (strict.get("history") instanceof String) {
+                out.println("  " + strict.get("history"));
+            }
             Boolean yes = ask("Turn on strict? [y/n] ", out);
             if (yes == null) {
                 out.println("No answer; nothing written.");
@@ -164,6 +167,7 @@ public final class Wizard implements Entry {
             if (c.get("remedy") instanceof String) {
                 out.println("  costs: " + c.get("remedy"));
             }
+            history(out, c);
             Boolean yes = ask("Close this gap? " + c.get("sentence") + " [y/n] ", out);
             if (yes == null) {
                 out.println("No answer; nothing written.");
@@ -229,8 +233,18 @@ public final class Wizard implements Entry {
         if (c.get("remedy") instanceof String) {
             out.println("  costs: " + c.get("remedy"));
         }
+        history(out, c);
         if (c.get("line") instanceof String) {
             out.println("  line: " + c.get("line"));
+        }
+    }
+
+    /** A close's history from {@code --gap-history}, when the doctor gave one: how often its case came up, what it costs. */
+    private static void history(PrintStream out, Map<?, ?> c) {
+        if (c.get("history") instanceof Map) {
+            for (String line : strings(((Map<?, ?>) c.get("history")).get("lines"))) {
+                out.println("  history: " + line);
+            }
         }
     }
 

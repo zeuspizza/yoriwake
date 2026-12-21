@@ -233,20 +233,24 @@ class QueryReportTest {
 
     @Test
     fun `the flags are optimistic mode then each setting judged from the maps, and each sets its own field`() {
-        assertEquals(listOf("optimistic", "narrowDependencies", "narrowLineOnlyChanges", "narrowPlainRunners"), QueryReport.Variant.FLAGS)
+        assertEquals(
+            listOf("optimistic", "narrowDependencies", "narrowLineOnlyChanges", "narrowPlainRunners", "pathIgnoreDefaults", "pathIgnoreNodeStrict"),
+            QueryReport.Variant.FLAGS,
+        )
         QueryReport.Variant.FLAGS.forEach { flag ->
             val variant = QueryReport.Variant.parse(flag).single()
             val fields = mapOf(
                 "optimistic" to variant.optimistic, "narrowDependencies" to variant.narrowDependencies,
                 "narrowLineOnlyChanges" to variant.narrowLineOnlyChanges, "narrowPlainRunners" to variant.narrowPlainRunners,
             )
-            assertEquals(listOf(flag), fields.filterValues { it }.keys.toList(), "the fields $flag sets")
+            val set = fields.filterValues { it }.keys.toList() + variant.closing
+            assertEquals(listOf(flag), set, "the fields $flag sets")
         }
         val swapped = QueryReport.Variant.parse("narrowPlainRunners+optimistic").single()
         assertEquals("optimistic+narrowPlainRunners", swapped.name)
         assertTrue(swapped.optimistic && swapped.narrowPlainRunners && !swapped.narrowDependencies && !swapped.narrowLineOnlyChanges)
         assertEquals(
-            "isolatedCapture is not a setting a query decides; these are: optimistic, narrowDependencies, narrowLineOnlyChanges, narrowPlainRunners",
+            "isolatedCapture is not a setting a query decides; these are: optimistic, narrowDependencies, narrowLineOnlyChanges, narrowPlainRunners, pathIgnoreDefaults, pathIgnoreNodeStrict",
             runCatching { QueryReport.Variant.parse("isolatedCapture") }.exceptionOrNull()?.message,
         )
     }

@@ -4,10 +4,16 @@ import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.Settings
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
+import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
+import io.github.zeuspizza.yoriwake.gradle.report.CommitWindow
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
+import io.github.zeuspizza.yoriwake.gradle.report.DoctorFeatures
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
+import io.github.zeuspizza.yoriwake.gradle.report.DoctorHistory
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorReplay
 import io.github.zeuspizza.yoriwake.gradle.report.buildLines
+import io.github.zeuspizza.yoriwake.gradle.report.historyLines
+import io.github.zeuspizza.yoriwake.gradle.report.write
 import io.github.zeuspizza.yoriwake.gradle.tasks.ReplayTask
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import io.github.zeuspizza.yoriwake.gradle.wiring.cacheDir
@@ -74,6 +80,24 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
         ChangeSet(base, base?.let { runCatching { ChangeDetection.changedPaths(git, parameters.rootDir.get().asFile, it) }.getOrNull() })
     }
 
+    /**
+     * The recent commits ([CommitWindow]), read once per build from a checkout with full history, and
+     * why git could not list them when it did not.
+     */
+    val window: Pair<CommitWindow.Window?, String?> by lazy {
+        val checkout = gitFacts as? Doctor.Git.Checkout
+        if (checkout?.shallow != false) return@lazy null to null
+        val replay = DoctorReplay.window(parameters.replayDir.get().asFile, McpJar.bundledVersion()) {
+            git.run(listOf("merge-base", "--is-ancestor", it, "HEAD")) != null
+        }
+        val read = CommitWindow.read(git, replay?.first, replay?.second)
+        read to (if (read == null) "git could not list them" else null)
+    }
+
+    /** The `pathIgnore` declaration the build's findings judge recent commits by: the first task's to print the build section. */
+    @Volatile
+    private var declaration: PathIgnore.Declaration? = null
+
     /** One tracked path per directory, listed once per build, for every task's gap detectors. */
     val trackedDirs: List<String>? by lazy { DoctorGaps.trackedDirs(git) }
 
@@ -103,11 +127,16 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
             git = gitFacts,
             ci = Doctor.ciFiles(root, Doctor.Host.GRADLE),
             mapRoot = parameters.mapRoot.get().asFile,
+            features = DoctorFeatures.build(window.first, window.second, declaration),
         ).also { rootFile.add(null, it.closes) }
     }
 
-    /** Prints the build section the first time any task asks; later calls print nothing. */
-    fun printOnce(logger: Logger) {
+    /**
+     * Prints the build section the first time any task asks, judging recent commits by that task's
+     * [pathIgnore]; later calls print nothing.
+     */
+    fun printOnce(logger: Logger, pathIgnore: PathIgnore.Declaration?) {
+        synchronized(this) { if (declaration == null) declaration = pathIgnore }
         if (printed.compareAndSet(false, true)) {
             Doctor.buildLines(build).forEach { logger.lifecycle("[yoriwake] $it") }
         }
@@ -119,7 +148,7 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
      * checks having run already); then the recommendation is read from its table and written to the
      * root `doctor.json`.
      */
-    fun replayOnce(logger: Logger, replay: Boolean, commits: String?, yes: Boolean, resume: Boolean) {
+    fun replayOnce(logger: Logger, replay: Boolean, commits: String?, yes: Boolean, resume: Boolean, gapHistory: Boolean = false) {
         if (!replayed.compareAndSet(false, true)) return
         val root = parameters.rootDir.get().asFile
         val dir = parameters.replayDir.get().asFile
@@ -162,6 +191,66 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
         }
         val wizard = if (named) wizardCommand() else null
         DoctorReplay.lines(section, wizard, rootFile.closes.isNotEmpty()).forEach { logger.lifecycle("[yoriwake] $it") }
+        if (gapHistory) histories(logger)
+    }
+
+    /** Each task's report and map directory, as its `yoriwakeDoctor<Task>` wrote them, for `--gap-history`. */
+    private val reports = mutableListOf<Pair<Doctor.Report, File>>()
+
+    /** Each task's evidence roots by gap token, for the root file's union. */
+    private val evidence = HashMap<String, Map<String, List<String>>>()
+
+    /** Set once `--gap-history` read its inputs: then a task that reports later gets its history at once. */
+    private var history: Pair<DoctorHistory.Inputs, Logger>? = null
+
+    /**
+     * Keeps [report], written to [mapDir], for `--gap-history`; a task of another project can run
+     * after the aggregate that read the history, so it gets its history here.
+     */
+    fun offer(report: Doctor.Report, mapDir: File) = synchronized(reports) {
+        reports += report to mapDir
+        history?.let { (inputs, logger) -> historyOf(report, mapDir, inputs, logger) }
+    }
+
+    /**
+     * `--gap-history`: each offered setting's history, after the replay of this invocation ran or
+     * was read; added to each task's `doctor.json` and the root one, and printed per task.
+     */
+    private fun histories(logger: Logger) {
+        val root = parameters.rootDir.get().asFile
+        val dir = parameters.replayDir.get().asFile
+        val inHistory = { sha: String -> git.run(listOf("merge-base", "--is-ancestor", sha, "HEAD")) != null }
+        val checkout = gitFacts as? Doctor.Git.Checkout
+        val inputs = if (checkout?.shallow != false) null else runCatching {
+            DoctorHistory.Inputs.read(git, dir, DoctorReplay.window(dir, McpJar.bundledVersion(), inHistory), root, Doctor.Host.GRADLE)
+        }.getOrNull()
+        if (inputs == null) {
+            logger.lifecycle("[yoriwake] --gap-history: the recent commits could not be read from a checkout with full history, so no history is given")
+            return
+        }
+        historyLines("Build", buildCloses(inputs), strict = false).forEach { logger.lifecycle("[yoriwake] $it") }
+        synchronized(reports) {
+            history = inputs to logger
+            reports.sortedBy { it.first.task }.forEach { (report, mapDir) -> historyOf(report, mapDir, inputs, logger) }
+        }
+    }
+
+    private fun buildCloses(inputs: DoctorHistory.Inputs) = DoctorHistory.closes(build.closes, emptyMap(), emptySet(), inputs)
+
+    /** [report]'s closes with their history: written to its `doctor.json`, printed, and the root file's histories redone. */
+    private fun historyOf(report: Doctor.Report, mapDir: File, inputs: DoctorHistory.Inputs, logger: Logger) {
+        evidence[report.task] = report.evidence.mapValues { it.value.roots }
+        val updated = report.copy(closes = DoctorHistory.closes(report.closes, report.evidence, setOf(report.task), inputs))
+        runCatching { Doctor.write(mapDir, build.copy(closes = buildCloses(inputs)), updated) }
+        historyLines(report.task, updated.closes, strict = updated.strict != null).forEach { logger.lifecycle("[yoriwake] $it") }
+        // The root file's closes: the union of the tasks that offered each, its cost summed over them.
+        rootFile.shownCloses.forEach { (close, by) ->
+            val roots = by.flatMap { task -> evidence[task]?.get(close.gap).orEmpty() }.distinct()
+            val history = DoctorHistory.of(
+                close, roots.takeIf { by.isNotEmpty() }, inputs.window, inputs.steps, inputs.replayUnread, by, inputs.safetyNet, inputs.host,
+            )
+            runCatching { rootFile.history(close, history) }
+        }
     }
 
     /**

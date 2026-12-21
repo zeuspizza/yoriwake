@@ -2050,6 +2050,10 @@ judge. `--settings a,b` measures only those; the rest are listed "not requested"
   commit is decided from that one map over every change since, so the row runs more than real use
   would and its misses are a lower bound; the default rules decided from the default's map of the
   first commit stand beside it for comparison.
+- **Settings that close a known gap** (`pathIgnoreNodeStrict`, `pathIgnoreDefaults = false`) are
+  decided from each commit's map at their closing value, each a row of its own: the tests they run
+  beyond the default are their cost. They are never in a combined row nor recommended; [`yoriwakeDoctor
+  --gap-history`](#how-often-a-gap-came-up-in-your-history) reads their cost.
 - A setting that cannot change this build's selection is listed with why: `narrowPlainRunners`
   without a plain JUnit 4 task, the isolated recordings when the build records isolated already, a
   setting the build already turns on in `gradle.properties` or its `yoriwake {}` block (the
@@ -2159,6 +2163,65 @@ build-wide findings), `findings`, `recommended`, `closes` and `optIns`. Each ent
 `severity`, `source` (`static`, `recorded` or `map`), `sentence`, `remedy`, `details`, `line` (the
 setting to add), `setting` and `gap` (the setting a `closes-gap` entry offers and the gap it closes,
 otherwise null).
+
+### What recent commits tell
+
+From a checkout with full history, the doctor reads the paths each recent commit changed: the
+commits of the newest replay it can read (see below), otherwise the last 50 first-parent commits up
+to HEAD. It runs no build and no test for this, and states the sample beside each share ("3 of 50
+commits (last 50 commits)"). A shallow clone, or a history of one commit, gives none of these
+findings; one git could not list gives a `not-checked` finding.
+
+- `outside-build-paths` (`widens`, once per build): trees outside every source set and build file
+  that no [default](#the-defaults) leaves out, such as a Python project of system tests or a
+  `scripts/` directory, with the share of commits that changed each (the five widest are named).
+  A change there may run every test; a map that records a test reading the file runs that test
+  instead. List a tree no test reads in `pathIgnore`.
+- `commits-outside-classpath` (`ok`, per test task): the share of commits whose every kept path
+  lies in modules not on the task's classpath, where selection can skip the task. It is an upper
+  bound ("up to"): a compiled class that names such a file, or a build script that reaches across,
+  keeps it, which shows only in a run. Not given with `otherModulesStrict` on.
+- `untrusted-test-action` (`widens`, Gradle): the test task runs an action no rule trusts, so a
+  commit that changes a build file may run every test of the task (`build-edit-task-actions`, under
+  [Build file edits](#build-file-edits)); with the share of commits that changed one, up to which
+  this happened. Move the action's work into a task of its own, or into an input the run reads.
+
+### How often a gap came up in your history
+
+```sh
+./gradlew yoriwakeDoctor --gap-history           # Maven: mvn test-compile yoriwake:doctor -Dyoriwake.doctor.gapHistory
+```
+
+With `--gap-history`, each [setting that closes a known gap](#closing-the-known-gaps) the doctor
+offers gets a history, printed per task after the replay section and written to `doctor.json` as a
+`history` object, the last key of its `closes-gap` entry (and the wizard prints it before asking):
+
+- **Came up:** how many commits of the window changed a path where the build shows the gap (under
+  the Node project, the other build, a test source directory, or the other module the evidence
+  names), with the sample ("came up in 2 of 47 commits (replay window)"). The window is the newest
+  usable replay's commits (with `--replay`, the one this invocation ran), otherwise the last 50
+  first-parent commits. It reads git only: no build and no test runs for it. "Came up" means the
+  changed files matched the case, not that a failure was caught. A gap whose case a commit's paths
+  cannot show (`trustedMaps`, `loadedClassesStrict`, `normalizationStrict`, `nativeReviewedStrict`)
+  says "not checked per commit" and why.
+- **Cost:** from the replay alone, which decides `pathIgnoreNodeStrict` and `pathIgnoreDefaults =
+  false` at every commit as rows of their own (never in a combined row or a recommendation): the
+  tests the setting runs beyond the default's over every judged commit (`pathIgnoreDefaults = false`
+  also costs on commits that only change documentation), and on the commits the case came up in,
+  with an estimate of the time from each step's time per test. Without such a replay, or for any
+  other setting, it says "cost not measured" and why. A failure the default skipped and the setting
+  would have run is named only where the replay shows one.
+- **Safety net:** a CI file that runs the build on a schedule without selecting (GitHub
+  `schedule:`, GitLab's `schedule` pipeline source, Jenkins `cron`), unless the root
+  `gradle.properties` (Maven: `.mvn/maven.config`) turns selection on for every build. It is stated
+  beside the advice, and does not change it.
+- **Advice:** `enable` when the case came up at least once; `optional` when it came up in none of
+  the window's commits and the window is 50 commits or the whole history; `cannot tell` when it is
+  not checked per commit, or when a replay window shorter than 50 commits saw none while the history
+  is longer (replay more commits).
+
+Where the doctor offers `strict`, its history is the sum of the came-up counts of the gaps it
+closes (a commit two gaps share counts twice). Without the flag nothing of this is read or printed.
 
 ### Settings measured on your history
 

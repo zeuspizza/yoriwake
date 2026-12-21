@@ -560,10 +560,11 @@ internal abstract class ExplainTask : DefaultTask() {
             }
         }
         // As the run applies it, with the same diffs to place paths outside the root.
-        val ignore = ignoreDeclaration(paths) {
+        val outsideRoot by lazy {
             val outside = listOfNotNull(base, stamp).map { ChangeDetection.outsideRoot(git, rootDir, it) }
             if (null in outside) paths.toSet() else outside.flatMap { it.orEmpty() }.toSet()
         }
+        val ignore = ignoreDeclaration(paths) { outsideRoot }
         val strictness = Strictness.of(values[SettingsCatalog.mode])
         // The selecting run's own step, on a copy: it writes the change set and the capture markers
         // beside the map it reads, and this task must leave the map as it was. A query's variants
@@ -575,6 +576,7 @@ internal abstract class ExplainTask : DefaultTask() {
             narrowDependencies: Boolean,
             narrowLineOnly: Boolean,
             host: ExplainingHost,
+            declaration: PathIgnore.Declaration? = ignore,
         ): SelectingStep.Worked {
             mapDir.copyRecursively(copy, overwrite = true)
             properties.setProperty(AgentContract.CHANGE_SET_FILE_PROPERTY, File(copy, AgentContract.CHANGE_SET_FILE).absolutePath)
@@ -603,7 +605,7 @@ internal abstract class ExplainTask : DefaultTask() {
             return SelectingStep.run(
                 SelectingStep.Inputs(
                     copy, rootDir, paths, base, baseOrigin, sourceDirs, facts,
-                    values[SettingsCatalog.notReadByTests], ignore, declared, observing = false,
+                    values[SettingsCatalog.notReadByTests], declaration, declared, observing = false,
                     dependencies = dependencyContext,
                     narrowLineOnlyChanges = narrowLineOnly,
                     editedTestClassStrict = values[SettingsCatalog.editedTestClassStrict],
@@ -647,6 +649,8 @@ internal abstract class ExplainTask : DefaultTask() {
                         variant.narrowDependencies || dependencies?.narrowDependencies == true,
                         variant.narrowLineOnlyChanges || values[SettingsCatalog.narrowLineOnlyChanges],
                         ExplainingHost(taskPath, variantProperties) {},
+                        // A closing variant's own pathIgnore: its value in place of the build's.
+                        if (variant.closing.isEmpty()) ignore else ignoreDeclaration(paths, variant.values(values)) { outsideRoot },
                     )
                     val variantRefused = variantProperties.getProperty(AgentContract.REFUSED_PROPERTY)
                     variant.name to if (variantRefused != null && !variantStep.widening.forces) {
@@ -859,7 +863,11 @@ internal abstract class ExplainTask : DefaultTask() {
      * The declaration as the run builds it (`pathIgnoreDeclaration`): null when no path in [paths]
      * matches an entry or a default; [outsideRoot] only asked otherwise.
      */
-    private fun ignoreDeclaration(paths: List<String>, outsideRoot: () -> Set<String>): PathIgnore.Declaration? {
+    private fun ignoreDeclaration(
+        paths: List<String>,
+        values: SettingValues = this.values,
+        outsideRoot: () -> Set<String>,
+    ): PathIgnore.Declaration? {
         val entries = values[SettingsCatalog.pathIgnore]
         val defaults = values[SettingsCatalog.pathIgnoreDefaults]
         val pathIgnoreNodeStrict = values[SettingsCatalog.pathIgnoreNodeStrict]

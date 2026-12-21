@@ -76,7 +76,8 @@ internal object DoctorReplay {
 
     private fun entry(name: String): SettingsCatalog.Entry<*>? =
         SettingsCatalog.ENTRIES.firstOrNull {
-            it.replay != null && it.replay != SettingsCatalog.Replay.LISTED && it.replayName == name.substringBefore('=')
+            it.replay != null && it.replay != SettingsCatalog.Replay.LISTED && it.replay != SettingsCatalog.Replay.CLOSING &&
+                it.replayName == name.substringBefore('=')
         }
 
     /**
@@ -144,6 +145,21 @@ internal object DoctorReplay {
             Section(State.NOT_CHECKED, listOf(Doctor.notChecked("The replay in $dir", it.message ?: it.toString(), Doctor.Source.REPLAY)))
         }
     }
+
+    /**
+     * The last commit and the commit count of the replay in [dir], when [read] would not judge it
+     * stale (same plugin version, its last commit in HEAD's history); null otherwise, or when there
+     * is none.
+     */
+    fun window(dir: File, pluginVersion: String, inHistory: (String) -> Boolean): Pair<String, Int>? = runCatching {
+        val file = File(dir, "replay.json")
+        if (!file.isFile) return null
+        val key = (Json.parse(file.readText()) as? Map<*, *>)?.get("key") as? Map<*, *> ?: return null
+        val last = key["chainLast"] as? String ?: return null
+        val commits = (key["commits"] as? Number)?.toInt()?.takeIf { it > 0 } ?: return null
+        if (key["pluginVersion"] != pluginVersion || !inHistory(last)) return null
+        last to commits
+    }.getOrNull()
 
     private fun fromTable(
         file: File,
@@ -289,7 +305,9 @@ internal object DoctorReplay {
                 ),
             )
         }
-        val judged = catalog.filter { it.judged }
+        // A closing setting's row tells what closing a gap costs, which `--gap-history` reads: no setting to decide.
+        val listed = catalog.filter { it.replay != SettingsCatalog.Replay.CLOSING }
+        val judged = listed.filter { it.judged }
         val recordings = judged.count { it.replay == SettingsCatalog.Replay.RECORDING }
         val cost = "the last $DEFAULT_COMMITS commits: ${DEFAULT_COMMITS + 1} full runs plus re-runs, and " +
             "$recordings recording${if (recordings == 1) "" else "s"}; it prints its own estimate after the first full run"
@@ -300,7 +318,7 @@ internal object DoctorReplay {
                     Doctor.Token.REPLAY_NONE.token, Severity.INFO,
                     "$found; a replay would decide ${judged.joinToString(", ") { it.name }.ifEmpty { "no setting" }} for this build",
                     remedy = "${command(host)}  ($cost)",
-                    details = catalog.filter { !it.judged }.map { "${it.name}: ${it.reason}" } +
+                    details = listed.filter { !it.judged }.map { "${it.name}: ${it.reason}" } +
                         listOfNotNull(
                             if (!defaultOutput) null
                             else if (host == Doctor.Host.MAVEN) "the replay writes to target/yoriwake-replay, which mvn clean deletes"
@@ -405,6 +423,7 @@ internal object DoctorReplay {
         private var wizardNamed = false
         private val merged = LinkedHashMap<Triple<String?, String?, String?>, Pair<Finding, MutableSet<String>>>()
         private val tasks = HashMap<Triple<String?, String?, String?>, MutableSet<String>>()
+        private val histories = HashMap<Triple<String?, String?, String?>, DoctorHistory.History>()
 
         /** The closes collected so far, one per setting, gap and line, the tasks that showed each in its details. */
         val closes: List<Finding>
@@ -413,7 +432,18 @@ internal object DoctorReplay {
         private fun shown(): List<Pair<Finding, Set<String>>> = merged.map { (key, value) ->
             val (first, details) = value
             val by = tasks[key].orEmpty()
-            first.copy(details = details.toList() + listOfNotNull(shownBy(by))) to by
+            first.copy(details = details.toList() + listOfNotNull(shownBy(by)), history = histories[key] ?: first.history) to by
+        }
+
+        /** The closes collected so far, each with the tasks that showed it. */
+        val shownCloses: List<Pair<Finding, Set<String>>>
+            @Synchronized get() = shown()
+
+        /** Sets [history] on the collected close [close] names; rewrites the file once the section is known. */
+        @Synchronized
+        fun history(close: Finding, history: DoctorHistory.History) {
+            histories[Triple(close.setting, close.gap, close.line)] = history
+            section?.let(::flush)
         }
 
         /**
@@ -585,7 +615,8 @@ internal object DoctorReplay {
             append("  \"strict\": ").append(
                 if (covers.isEmpty()) "null"
                 else "{\"line\": ${Json.string(Doctor.strictLine(host))}, \"place\": ${Json.string(Doctor.strictPlace(host))}, " +
-                    "\"covers\": ${Json.strings(covers)}}",
+                    "\"covers\": ${Json.strings(covers)}" +
+                    (DoctorHistory.strictLine(closes.map { it.first })?.let { ", \"history\": ${Json.string(it)}" } ?: "") + "}",
             ).append("\n")
             append("}\n")
         }

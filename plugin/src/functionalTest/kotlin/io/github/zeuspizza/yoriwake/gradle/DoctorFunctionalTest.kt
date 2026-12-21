@@ -325,4 +325,86 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
         assertContains(refused.output, "[yoriwake] :test")
         assertTrue(!File(dir, "build/yoriwake-replay").exists(), "a refused replay wrote its output")
     }
+
+    @Test
+    fun `recent commits name a tree outside the build and an action no rule trusts, alike from the configuration cache`(@TempDir dir: File) {
+        committed(
+            dir, "build.gradle.kts" to minimalBuild + "\ntasks.test { doFirst { println(\"x\") } }\n", oneClass, oneTest,
+            "system-tests/pyproject.toml" to "", "system-tests/test_api.py" to "",
+        )
+        fun commit(path: String, text: String) {
+            File(dir, path).appendText(text)
+            git(dir, "add", ".")
+            git(dir, "-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-m", "edit")
+        }
+        commit("system-tests/test_api.py", "a = 1\n")
+        commit("system-tests/test_api.py", "b = 2\n")
+        commit("build.gradle.kts", "// edited\n")
+
+        val first = runner(dir, "yoriwakeDoctor").build().output
+        val second = runner(dir, "yoriwakeDoctor").build().output
+
+        for (output in listOf(first, second)) {
+            assertContains(output, "`system-tests/` (a Python project): changed in 3 of 4 commits (last 4 commits; fewer than 50 in history)")
+            assertContains(output, "(`Execute doFirst {} action`)")
+            assertContains(output, "up to 2 of 4 commits (last 4 commits; fewer than 50 in history) changed one")
+        }
+        assertContains(second, "Reusing configuration cache")
+        assertContains(doctorJson(dir), "\"token\": \"untrusted-test-action\"")
+    }
+
+    @Test
+    fun `with gap history each offered setting says how often its case came up and what is not measured, and only then`(@TempDir dir: File) {
+        committed(dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest, nodeIdTest, *gaps)
+        fun commit(path: String) {
+            File(dir, path).appendText("// edited\n")
+            git(dir, "add", ".")
+            git(dir, "-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-m", "edit")
+        }
+        commit("web-ui/index.js")
+        commit(oneClass.first)
+
+        val plain = runner(dir, "yoriwakeDoctor").build().output
+        assertFalse("came up in" in plain, plain)
+        assertFalse("\"history\"" in File(dir, ".gradle/yoriwake/doctor.json").readText())
+        val history = runner(dir, "yoriwakeDoctor", "--gap-history").build().output
+
+        val node = history.substringAfter("pathIgnoreNodeStrict (node-script-reads)")
+        assertContains(node, "came up in 2 of 3 commits (last 3 commits; fewer than 50 in history)")
+        assertContains(node, "cost not measured: no usable replay")
+        assertContains(node, "advice: enable")
+        assertContains(history, "trustedMaps (restored-map-unvetted)")
+        assertContains(history, "not checked per commit: every pull-request run restores the map")
+        assertContains(doctorJson(dir), "\"history\": {\"window\": \"last 3 commits; fewer than 50 in history\"")
+        assertContains(File(dir, ".gradle/yoriwake/doctor.json").readText(), "\"advice\": \"enable\"")
+    }
+
+    @Test
+    fun `with gap history every project's task gets its history, whichever project's doctor runs first`(@TempDir dir: File) {
+        build(
+            dir,
+            "settings.gradle.kts" to "include(\"a\", \"b\")",
+            "a/build.gradle.kts" to minimalBuild,
+            "b/build.gradle.kts" to minimalBuild,
+            "a/" + oneClass.first to oneClass.second, "a/" + nodeIdTest.first to nodeIdTest.second,
+            "b/" + oneClass.first to oneClass.second, "b/" + nodeIdTest.first to nodeIdTest.second,
+            "web-ui/package.json" to "{}\n", "web-ui/index.js" to "x\n",
+        )
+        ignoreBuildOutputs(dir)
+        git(dir, "init")
+        git(dir, "add", ".")
+        git(dir, "-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-m", "base")
+        File(dir, "web-ui/index.js").appendText("y\n")
+        git(dir, "add", ".")
+        git(dir, "-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-m", "script")
+
+        val output = runner(dir, "yoriwakeDoctor", "--gap-history").build().output
+
+        assertContains(output, ":a:test: how often each gap's case came up recently")
+        assertContains(output, ":b:test: how often each gap's case came up recently")
+        val root = File(dir, ".gradle/yoriwake")
+        val perTask = root.walkTopDown().filter { it.name == "doctor.json" && it.parentFile != root }.toList()
+        assertEquals(2, perTask.size, perTask.toString())
+        perTask.forEach { assertContains(it.readText(), "\"history\": {\"window\": \"last 2 commits; fewer than 50 in history\"") }
+    }
 }

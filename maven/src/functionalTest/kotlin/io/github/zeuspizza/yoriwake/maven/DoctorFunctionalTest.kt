@@ -197,4 +197,41 @@ class DoctorFunctionalTest {
         assertEquals(3, Regex("\"token\": \"closes-gap\"").findAll(root).count(), root)
         assertContains(root, "\"gap\": \"other-module-reads\"")
     }
+
+    @Test
+    fun `commits that change only a module off an execution's classpath are counted for it, not for the module's own`(@TempDir dir: File) {
+        val project = committed(dir)
+        repeat(2) { n ->
+            File(project, "app/src/main/java/dev/demo/app/Extra$n.java").apply { parentFile.mkdirs() }
+                .writeText("package dev.demo.app;\nclass Extra$n {}\n")
+            git(project, "add", ".")
+            git(project, "commit", "-q", "-m", "app $n")
+        }
+
+        val output = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib,app").succeeded().output
+
+        val lib = output.substringAfter("[yoriwake] lib surefire:test (default-test)").substringBefore("[yoriwake] app ")
+        assertContains(lib, "up to 2 of 3 commits (last 3 commits; fewer than 50 in history) change only modules lib surefire:test (default-test) does not run with")
+        val app = output.substringAfter("[yoriwake] app surefire:test (default-test)")
+        assertFalse("does not run with" in app, app)
+    }
+
+    @Test
+    fun `with gap history an offered setting says how often its case came up, and the root file carries it`(@TempDir dir: File) {
+        val project = committed(dir, "", nodeIdTest, "web-ui/package.json" to "{}\n", "web-ui/index.js" to "x\n")
+        File(project, "web-ui/index.js").appendText("y\n")
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "web-ui")
+
+        val output = FunctionalMaven.run(
+            maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib", "-Dyoriwake.doctor.gapHistory",
+        ).succeeded().output
+
+        val lib = output.substringAfter("[yoriwake] lib surefire:test (default-test)")
+        assertContains(lib, "history: came up in 2 of 2 commits (last 2 commits; fewer than 50 in history)")
+        assertContains(lib, "history: advice: enable")
+        assertContains(File(project, ".yoriwake/doctor.json").readText(), "\"advice\": \"enable\"")
+        val plain = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib").succeeded().output
+        assertFalse("came up in" in plain, plain)
+    }
 }
