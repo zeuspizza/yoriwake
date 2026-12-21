@@ -3482,8 +3482,15 @@ format versioning.
   unchanged.
 - **What waits for the next recording:** a map recorded on Java 24 or later with Spring 7 keeps
   counting the scan's reads as uses, and tests an engine yoriwake does not know runs through a
-  `@Suite` (Cucumber) keep the narrower test-class rule, until each is recorded again. A budgeted
+  `@Suite` (Cucumber) keep the narrower test-class rule, and tests after a load of a native
+  library reviewed since 0.10.0 keep running on every change, until each is recorded again. A budgeted
   recording picks its classes anew once.
+- **A Gradle build that restores its map in a task, or in the test task's `doFirst`,** now runs
+  every test each time (`change-set-stale`): the change set was computed before that map was there.
+  What you do: restore the map before the build starts, as a cache step does.
+- **A submodule `pathIgnore` lists that holds a build file** (its own `pom.xml` or `build.gradle`
+  counts) now runs every test on each bump of it, since git does not say which of its files
+  changed. A submodule that holds only data stays ignored.
 - **What runs changes without a new flag:** an untracked `.kotlin/` session file no longer forces a
   full run. An edit to a module's own `gradle.properties`, a version bump that renames a sibling
   project's jar, and a build edit where the Develocity plugin is applied are judged by their effect

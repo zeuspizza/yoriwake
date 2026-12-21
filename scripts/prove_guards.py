@@ -5411,7 +5411,7 @@ MUTATIONS = [
      "everyPath = false)",
      functional_suite, "under otherModulesStrict a second edit of another module's test class runs the task again"),
     ("a second class loader's copy of the plugin takes the first one's build service for its own", BUILD_MEMO,
-     ".takeIf { shared.orNull is BuildMemo }", "",
+     "                .takeIf { BuildMemo::class.java.isInstance(anyOf(it)) }\n", "",
      functional_suite, "sibling projects that each load the plugin themselves both record"),
     ("yoriwakeExplain applies no pathIgnore", EXPLAIN_TASK,
      "                    values[SettingsCatalog.notReadByTests], declaration, declared, observing = false,",
