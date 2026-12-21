@@ -5,6 +5,11 @@ import io.github.zeuspizza.yoriwake.agent.select.MapReader
 import io.github.zeuspizza.yoriwake.agent.select.Selector
 import io.github.zeuspizza.yoriwake.gradle.facts.pathOf
 import java.io.File
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 
 /**
  * The build's `pathIgnore`: changed paths its owner declares no test reads, taken out of the change
@@ -218,6 +223,18 @@ internal object PathIgnore {
     fun matches(entry: String, path: String): Boolean =
         matchFrom(normalized(entry).split('/'), 0, path.split('/'), 0)
 
+    /** Whether [entry] can match a path below the directory [directory]. */
+    fun reachesBelow(entry: String, directory: String): Boolean {
+        val pattern = normalized(entry).split('/')
+        directory.removeSuffix("/").split('/').forEachIndexed { at, segment ->
+            if (at >= pattern.size) return false
+            if (pattern[at] == "**") return true
+            if (!segmentMatches(pattern[at], segment)) return false
+            if (at == pattern.lastIndex) return false
+        }
+        return true
+    }
+
     private fun normalized(entry: String) = if (entry.endsWith("/")) "$entry**" else entry
 
     private fun matchFrom(pattern: List<String>, p: Int, segments: List<String>, s: Int): Boolean {
@@ -312,12 +329,14 @@ internal object PathIgnore {
                 }
             }
         }
-        val candidates = matched.keys - protectedBy.keys
+        // An untracked clone is listed with a trailing `/`, which no class names it by.
+        val listed = (matched.keys - protectedBy.keys).groupBy { it.removeSuffix("/") }
+        val candidates = listed.keys
         if (candidates.isNotEmpty()) {
             // A file a test names can be read without the read being seen: handed to a process,
             // or checked for and never opened.
             val named = runCatching { namedInClasses(candidates) }.getOrNull() ?: candidates
-            candidates.filter { it in named }.forEach { protectedBy[it] = Protection.NAMED_IN_CLASSES }
+            listed.filterKeys { it in named }.values.flatten().forEach { protectedBy[it] = Protection.NAMED_IN_CLASSES }
         }
         val ignored = matched.filterKeys { it !in protectedBy }
         return Applied(
@@ -506,8 +525,13 @@ internal object PathIgnore {
      * when a default entry matched it rather than the build's own, [entry] the entry that did.
      */
     fun protection(path: String, declaration: Declaration, default: Boolean = true, entry: String? = null): Protection? {
-        val segments = path.split('/')
-        val directories = segments.dropLast(1)
+        // git lists a submodule, a link to a directory, or an untracked clone (with a trailing `/`) as
+        // one path: the rules then judge that directory itself and what it holds.
+        val whole = path.removeSuffix("/")
+        val segments = whole.split('/')
+        val isDirectory = File(declaration.rootDir, whole).isDirectory
+        val directories = if (isDirectory) segments else segments.dropLast(1)
+        fun holds(dirs: List<String>) = dirs.any { it == whole || it.startsWith("$whole/") }
         return when {
             path in declaration.outsideRoot -> Protection.OUTSIDE_ROOT
             path.startsWith("\"") -> Protection.GIT_QUOTED
@@ -517,6 +541,8 @@ internal object PathIgnore {
             isBuildFile(segments.last(), directories) ||
                 declaration.buildLogicDirs.any { path.startsWith("$it/") } ||
                 inNestedBuild(declaration.rootDir, directories) -> Protection.BUILD_FILE
+            holds(declaration.buildLogicDirs + declaration.includedBuildDirs.orEmpty() + declaration.moduleDirs) -> Protection.BUILD_FILE
+            holds(declaration.sourceDirs) -> Protection.SOURCE_SET
             // A default keeps out of any `src` directory, not only the layouts the build reports:
             // Android and multiplatform test resources, assets and generator inputs live under one
             // too. The build's own entry may name a file there no module declares as a root, such
@@ -525,6 +551,7 @@ internal object PathIgnore {
             // that name is no source tree (`src/docs/asciidoc`), so documentation there may go.
             (default && srcProtects(directories, declaration, entry)) || declaration.sourceDirs.any { path.startsWith("$it/") } -> Protection.SOURCE_SET
             path in declaration.sourceFiles -> Protection.SOURCE_SET
+            isDirectory -> heldProtection(whole, declaration, default, entry)
             else -> null
         }
     }
@@ -549,6 +576,39 @@ internal object PathIgnore {
         name.endsWith(".gradle") || name.endsWith(".gradle.kts") || name.endsWith(".versions.toml") ||
             name in BUILD_FILE_NAMES || "gradle" in directories || "buildSrc" in directories
 
+    /**
+     * What the files below the directory [dir] keep it as, each judged as [protection] judges a file
+     * of the repository, since git does not say which of them changed; null when none keeps it. A
+     * directory that cannot be read, or holds more than [MAX_HELD_FILES], is kept as a build file.
+     */
+    private fun heldProtection(dir: String, declaration: Declaration, default: Boolean, entry: String?): Protection? {
+        val above = dir.split('/')
+        var held: Protection? = null
+        var files = 0
+        runCatching {
+            // From the directory a link names; a link below it is not followed, so none is a cycle.
+            val top = File(declaration.rootDir, dir).toPath().toRealPath()
+            Files.walkFileTree(top, object : SimpleFileVisitor<Path>() {
+                override fun preVisitDirectory(directory: Path, attributes: BasicFileAttributes) =
+                    if (directory.fileName?.toString() == ".git") FileVisitResult.SKIP_SUBTREE else FileVisitResult.CONTINUE
+
+                override fun visitFile(file: Path, attributes: BasicFileAttributes): FileVisitResult {
+                    val name = file.fileName.toString()
+                    val directories = above + top.relativize(file).map(Path::toString).dropLast(1)
+                    if (++files > MAX_HELD_FILES || isBuildFile(name, directories) ||
+                        declaration.maven && isMavenBuildFileName(name, directories)
+                    ) {
+                        held = Protection.BUILD_FILE
+                        return FileVisitResult.TERMINATE
+                    }
+                    if (default && srcProtects(directories, declaration, entry)) held = Protection.SOURCE_SET
+                    return FileVisitResult.CONTINUE
+                }
+            })
+        }.onFailure { held = Protection.BUILD_FILE }
+        return held
+    }
+
     /** Under a directory below the root that holds its own settings file: another build. */
     private fun inNestedBuild(rootDir: File, directories: List<String>): Boolean =
         directories.indices.any { depth ->
@@ -557,11 +617,14 @@ internal object PathIgnore {
         }
 
     private fun isMavenBuildFile(name: String, directories: List<String>, declaration: Declaration): Boolean =
-        name in MAVEN_BUILD_FILE_NAMES || name.startsWith("pom.") || ".mvn" in directories ||
+        isMavenBuildFileName(name, directories) ||
             directories.indices.any { depth ->
                 val dir = directories.subList(0, depth + 1).joinToString("/")
                 dir !in declaration.moduleDirs && File(declaration.rootDir, "$dir/pom.xml").isFile
             }
+
+    private fun isMavenBuildFileName(name: String, directories: List<String>): Boolean =
+        name in MAVEN_BUILD_FILE_NAMES || name.startsWith("pom.") || ".mvn" in directories
 
     // `pom.*` covers the polyglot POMs (`pom.yml`, `pom.kts`) an extension in `.mvn` enables.
     private val MAVEN_BUILD_FILE_NAMES = setOf("mvnw", "mvnw.cmd")
@@ -569,6 +632,9 @@ internal object PathIgnore {
     private val BUILD_FILE_NAMES = setOf("gradle.properties", "gradlew", "gradlew.bat")
 
     private val SETTINGS_FILES = listOf("settings.gradle", "settings.gradle.kts")
+
+    /** How many files a directory git lists as one path may hold before it is kept unread. */
+    private const val MAX_HELD_FILES = 200_000
 
     private val DRIVE = Regex("^[A-Za-z]:")
 

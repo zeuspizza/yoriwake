@@ -49,6 +49,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.DependencyRule
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.change.LargeChange
 import io.github.zeuspizza.yoriwake.gradle.change.NotRead
+import io.github.zeuspizza.yoriwake.gradle.change.IgnoredDirectorySource
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.SelectingStep
@@ -938,15 +939,24 @@ internal fun buildLogicDirs(project: Project): List<String> =
  */
 internal fun ignoredContentDigest(project: Project, declaration: PathIgnore.Declaration, paths: List<String>): String {
     val digest = java.security.MessageDigest.getInstance("SHA-256")
+    val memo = BuildMemo.of(project)
     // The strict switch only when on, so a build without it keeps the key it had.
     (declaration.entries + "\u0000" + declaration.defaults + "\u0000" + listOfNotNull("node-strict".takeIf { declaration.nodeStrict }))
         .forEach { digest.update(it.toByteArray(Charsets.UTF_8)); digest.update(0) }
     paths.filter(declaration::matches).sorted().forEach { path ->
         val file = File(project.rootDir, path)
-        val content = if (file.isFile) {
-            project.providers.fileContents(project.objects.fileProperty().fileValue(file)).asBytes.orNull
-        } else {
-            null
+        val content = when {
+            file.isFile -> project.providers.fileContents(project.objects.fileProperty().fileValue(file)).asBytes.orNull
+            file.isDirectory -> {
+                val state = {
+                    project.providers.of(IgnoredDirectorySource::class.java) {
+                        it.parameters.rootDir.set(project.rootDir.path)
+                        it.parameters.path.set(path)
+                    }
+                }
+                (memo?.provider("ignored-directory\u0000${project.rootDir.path}\u0000$path", state) ?: state()).get().toByteArray(Charsets.UTF_8)
+            }
+            else -> null
         }
         digest.update(path.toByteArray(Charsets.UTF_8))
         digest.update(0)

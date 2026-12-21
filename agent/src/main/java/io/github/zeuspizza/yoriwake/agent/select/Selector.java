@@ -1458,7 +1458,9 @@ public final class Selector {
         if (AgentContract.FIRST_TOUCH_ANY.equals(path)) {
             return true;
         }
-        for (String file : ignored) {
+        for (String listed : ignored) {
+            // git lists an untracked clone as its directory with a trailing slash.
+            String file = listed.endsWith("/") ? listed.substring(0, listed.length() - 1) : listed;
             if (file.equals(path) || file.startsWith(path + "/")) {
                 return true;
             }
