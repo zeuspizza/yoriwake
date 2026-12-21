@@ -261,7 +261,7 @@ internal fun TestTaskWiring.configureSelection(
     test.inputs.property(
         "yoriwake.changeSet",
         changeSetDigest(ChangeDetection.split(paths, project.rootDir)) + strictKey +
-            contentKey(project, paths, declarations, everyPath = otherModulesStrict || !pathIgnoreDefaults) +
+            contentKey(project, paths.filterNot { ignore?.matches(it) == true }, declarations, everyPath = otherModulesStrict || !pathIgnoreDefaults) +
             (ignore?.let { ":" + ignoredContentDigest(project, it, paths) } ?: ""),
     )
     test.systemProperty(SELECT_PROPERTY, "true")
@@ -995,7 +995,8 @@ private fun java.security.MessageDigest.addContents(project: Project, paths: Lis
 }
 
 /**
- * The content of each changed path a `dependsOn` entry matches, or of [everyPath], as a suffix of the
+ * The content of each of [paths], those no `pathIgnore` entry matches ([ignoredContentDigest] holds the
+ * others), that a `dependsOn` entry matches, or of [everyPath], as a suffix of the
  * change set's key: the settings that ask for these paths' tests to run ask it of a second edit too,
  * and nothing else of the task's inputs may hold them. Empty when there is none, so a build without
  * those settings keeps the key it had. Read through a provider, as [ignoredContentDigest] is.
