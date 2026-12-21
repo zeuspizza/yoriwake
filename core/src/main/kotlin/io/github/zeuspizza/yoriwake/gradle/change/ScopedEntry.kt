@@ -7,7 +7,7 @@ import io.github.zeuspizza.yoriwake.agent.select.AlwaysRun
  * Maven extension so both accept and refuse the same entries. Each build wraps a refusal in its own
  * failure, naming its owner.
  */
-object ScopedEntry {
+internal object ScopedEntry {
 
     /**
      * The part of an entry after `=`, split into its glob and the text inside its trailing `{...}`,
