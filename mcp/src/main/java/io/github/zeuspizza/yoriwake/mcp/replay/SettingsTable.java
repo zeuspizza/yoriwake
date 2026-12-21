@@ -112,7 +112,7 @@ final class SettingsTable {
                 continue;
             }
             String name = (String) setting.get("name");
-            if (kind(setting) == Settings.Kind.SELECTION) {
+            if (kind(setting) == Settings.Kind.SELECTION || kind(setting) == Settings.Kind.CLOSING) {
                 Row row = measure(name, WALK + "/" + name, byDefault);
                 if (row.sameAsDefault && !row.testsRun.isEmpty()) {
                     row.notes.add(SAME_AS_DEFAULT);

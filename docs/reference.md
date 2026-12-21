@@ -2182,6 +2182,43 @@ findings; one git could not list gives a `not-checked` finding.
   [Build file edits](#build-file-edits)); with the share of commits that changed one, up to which
   this happened. Move the action's work into a task of its own, or into an input the run reads.
 
+### How often a gap came up in your history
+
+```sh
+./gradlew yoriwakeDoctor --gap-history           # Maven: mvn test-compile yoriwake:doctor -Dyoriwake.doctor.gapHistory
+```
+
+With `--gap-history`, each [setting that closes a known gap](#closing-the-known-gaps) the doctor
+offers gets a history, printed per task after the replay section and written to `doctor.json` as a
+`history` object, the last key of its `closes-gap` entry (and the wizard prints it before asking):
+
+- **Came up:** how many commits of the window changed a path where the build shows the gap (under
+  the Node project, the other build, a test source directory, or the other module the evidence
+  names), with the sample ("came up in 2 of 47 commits (replay window)"). The window is the newest
+  usable replay's commits (with `--replay`, the one this invocation ran), otherwise the last 50
+  first-parent commits. It reads git only: no build and no test runs for it. "Came up" means the
+  changed files matched the case, not that a failure was caught. A gap whose case a commit's paths
+  cannot show (`trustedMaps`, `loadedClassesStrict`, `normalizationStrict`, `nativeReviewedStrict`)
+  says "not checked per commit" and why.
+- **Cost:** from the replay alone, which decides `pathIgnoreNodeStrict` and `pathIgnoreDefaults =
+  false` at every commit as rows of their own (never in a combined row or a recommendation): the
+  tests the setting runs beyond the default's over every judged commit (`pathIgnoreDefaults = false`
+  also costs on commits that only change documentation), and on the commits the case came up in,
+  with an estimate of the time from each step's time per test. Without such a replay, or for any
+  other setting, it says "cost not measured" and why. A failure the default skipped and the setting
+  would have run is named only where the replay shows one.
+- **Safety net:** a CI file that runs the build on a schedule without selecting (GitHub
+  `schedule:`, GitLab's `schedule` pipeline source, Jenkins `cron`), unless the root
+  `gradle.properties` (Maven: `.mvn/maven.config`) turns selection on for every build. It is stated
+  beside the advice, and does not change it.
+- **Advice:** `enable` when the case came up at least once; `optional` when it came up in none of
+  the window's commits and the window is 50 commits or the whole history; `cannot tell` when it is
+  not checked per commit, or when a replay window shorter than 50 commits saw none while the history
+  is longer (replay more commits).
+
+Where the doctor offers `strict`, its history is the sum of the came-up counts of the gaps it
+closes (a commit two gaps share counts twice). Without the flag nothing of this is read or printed.
+
 ### Settings measured on your history
 
 ```sh

@@ -299,6 +299,22 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `the doctor's replay and gap history in one invocation give the cost from that replay`(@TempDir dir: File) {
+        val repo = repository(dir, *contextSources, "web-ui/package.json" to "{}\n", "web-ui/index.js" to "x\n")
+        edit(repo, "web-ui/index.js", "y\n", "script changed")
+        edit(repo, "src/main/java/dev/sample/Other.java", "package dev.sample;\n// one\npublic class Other { public int one() { return 1; } }\n", "other commented")
+        val init = arrayOf("-I", publishedInitScript(dir).absolutePath, "-Dyoriwake.initScriptVersion=$version")
+
+        val output = replayRunner(repo, *init, "yoriwakeDoctor", "--replay", "--commits", "2", "--yes", "--gap-history").build().output
+
+        val node = output.substringAfter("pathIgnoreNodeStrict (node-script-reads)", "")
+        assertContains(node, "came up in 1 of 2 commits (replay window)")
+        assertContains(node, "judged commits")
+        assertFalse("cost not measured" in node.substringBefore("advice:"), node)
+        assertContains(File(repo, "build/yoriwake-replay/replay.jsonl").readText(), "\"walk/pathIgnoreNodeStrict\"")
+    }
+
+    @Test
     fun `a replay asked for two chains at once, or for more history than the clone holds, is refused before any build`(@TempDir dir: File) {
         val repo = repository(dir)
 

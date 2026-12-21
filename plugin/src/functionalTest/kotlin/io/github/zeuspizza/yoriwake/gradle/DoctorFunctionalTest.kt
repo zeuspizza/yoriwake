@@ -352,4 +352,30 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
         assertContains(second, "Reusing configuration cache")
         assertContains(doctorJson(dir), "\"token\": \"untrusted-test-action\"")
     }
+
+    @Test
+    fun `with gap history each offered setting says how often its case came up and what is not measured, and only then`(@TempDir dir: File) {
+        committed(dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest, nodeIdTest, *gaps)
+        fun commit(path: String) {
+            File(dir, path).appendText("// edited\n")
+            git(dir, "add", ".")
+            git(dir, "-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-m", "edit")
+        }
+        commit("web-ui/index.js")
+        commit(oneClass.first)
+
+        val plain = runner(dir, "yoriwakeDoctor").build().output
+        assertFalse("came up in" in plain, plain)
+        assertFalse("\"history\"" in File(dir, ".gradle/yoriwake/doctor.json").readText())
+        val history = runner(dir, "yoriwakeDoctor", "--gap-history").build().output
+
+        val node = history.substringAfter("pathIgnoreNodeStrict (node-script-reads)")
+        assertContains(node, "came up in 2 of 3 commits (last 3 commits; fewer than 50 in history)")
+        assertContains(node, "cost not measured: no usable replay")
+        assertContains(node, "advice: enable")
+        assertContains(history, "trustedMaps (restored-map-unvetted)")
+        assertContains(history, "not checked per commit: every pull-request run restores the map")
+        assertContains(doctorJson(dir), "\"history\": {\"window\": \"last 3 commits; fewer than 50 in history\"")
+        assertContains(File(dir, ".gradle/yoriwake/doctor.json").readText(), "\"advice\": \"enable\"")
+    }
 }

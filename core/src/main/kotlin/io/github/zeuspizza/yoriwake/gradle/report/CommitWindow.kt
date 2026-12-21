@@ -19,7 +19,13 @@ internal object CommitWindow {
      * The commits read, newest first. [replay] when they are a replay's; else [asked] is how many
      * were asked for, more than were read when the history is shorter.
      */
-    class Window(val commits: List<Commit>, val replay: Boolean, val asked: Int) {
+    class Window(
+        val commits: List<Commit>,
+        val replay: Boolean,
+        val asked: Int,
+        /** How many first-parent commits the history holds up to the window's newest, when read. */
+        val history: Int? = null,
+    ) {
         val size: Int get() = commits.size
 
         /** How the window is named beside a count: "replay window", "last 50 commits". */
@@ -48,7 +54,8 @@ internal object CommitWindow {
                 "--format=$MARK%H", "-n", count.toString(), if (replay) replayLast!! else "HEAD", "--",
             ),
         ) ?: return null
-        return Window(parse(lines), replay, count)
+        val history = if (replay) git.run(listOf("rev-list", "--first-parent", "--count", replayLast!!))?.firstOrNull()?.trim()?.toIntOrNull() else null
+        return Window(parse(lines), replay, count, history)
     }
 
     /** The commits in `git log --format=<MARK>%H --name-only` output, in its order. */

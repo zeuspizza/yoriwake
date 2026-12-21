@@ -39,12 +39,16 @@ private fun closesLines(
     if (closes.isEmpty()) return@buildList
     add("$indent$heading")
     add("$indent  $CLOSES_LEAD")
-    strict?.let { add("$indent  ${strictSentence(it, Doctor.strictCovers(closes))}") }
+    strict?.let {
+        add("$indent  ${strictSentence(it, Doctor.strictCovers(closes))}")
+        DoctorHistory.strictLine(closes)?.let { h -> add("$indent    $h") }
+    }
     closes.forEach { c ->
         add("$indent  ${c.sentence}")
         c.details.forEach { add("$indent      $it") }
         c.remedy?.let { add("$indent      costs: $it") }
         c.line?.let { add("$indent    $it") }
+        c.history?.let { h -> h.lines().forEach { add("$indent      history: $it") } }
     }
 }
 
@@ -95,6 +99,21 @@ internal fun Doctor.lines(report: Doctor.Report): List<String> = buildList {
     }
 }
 
+/**
+ * `--gap-history`'s lines for [title] (a task, or the build): each offered setting and its history,
+ * and under `strict` the sum of the gaps it closes, when the doctor offers it.
+ */
+internal fun historyLines(title: String, closes: List<Finding>, strict: Boolean): List<String> = buildList {
+    if (closes.none { it.history != null }) return@buildList
+    add("$title: how often each gap's case came up recently, and what closing it costs")
+    if (strict) DoctorHistory.strictLine(closes)?.let { add("  strict: $it") }
+    closes.forEach { c ->
+        val h = c.history ?: return@forEach
+        add("  ${c.setting} (${c.gap})")
+        h.lines().forEach { add("    $it") }
+    }
+}
+
 /** One finding as a `doctor.json` object. */
 /** [f] as JSON; [shownBy], when given, the tasks that showed a close in the map root's file. */
 internal fun json(f: Finding, shownBy: Collection<String>? = null) = buildString {
@@ -108,6 +127,7 @@ internal fun json(f: Finding, shownBy: Collection<String>? = null) = buildString
     append(", \"setting\": ").append(Json.string(f.setting))
     append(", \"gap\": ").append(Json.string(f.gap))
     shownBy?.let { append(", \"shownBy\": ").append(Json.strings(it)) }
+    f.history?.let { append(", \"history\": ").append(it.json()) }
     append("}")
 }
 

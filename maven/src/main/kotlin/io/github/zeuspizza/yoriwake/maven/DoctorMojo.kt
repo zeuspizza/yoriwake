@@ -11,12 +11,14 @@ import io.github.zeuspizza.yoriwake.gradle.report.CommitWindow
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorFeatures
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
+import io.github.zeuspizza.yoriwake.gradle.report.DoctorHistory
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorReplay
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorScan
 import io.github.zeuspizza.yoriwake.gradle.report.TrialReport
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import io.github.zeuspizza.yoriwake.gradle.report.buildLines
+import io.github.zeuspizza.yoriwake.gradle.report.historyLines
 import io.github.zeuspizza.yoriwake.gradle.report.lines
 import io.github.zeuspizza.yoriwake.gradle.report.write
 import org.apache.maven.execution.MavenExecutionRequest
@@ -87,8 +89,15 @@ class DoctorMojo : AbstractMojo() {
             )
             Doctor.buildLines(build).forEach { line -> log.info("[yoriwake] $line") }
             rootFile.add(null, build.closes)
-            replaySection(root, home, git, rootFile)
-            Memo(build, rootFile, tracked, window?.first)
+            val replayDir = replaySection(root, home, git, rootFile)
+            // Read after the replay of this invocation ran, which the history reads.
+            val history = if (session.userProperties.getProperty(DoctorHistory.MAVEN_PROPERTY) == null) null else historyInputs(root, git, gitFacts, replayDir)
+            val withHistory = if (history == null) build else build.copy(closes = DoctorHistory.closes(build.closes, emptyMap(), emptySet(), history))
+            if (history != null) {
+                withHistory.closes.forEach { close -> close.history?.let { runCatching { rootFile.history(close, it) } } }
+                historyLines("Build", withHistory.closes, strict = false).forEach { line -> log.info("[yoriwake] $line") }
+            }
+            Memo(withHistory, rootFile, tracked, window?.first, history)
         }
         val build = memo.build
         val base = (gitFacts as? Doctor.Git.Checkout)?.base
@@ -128,7 +137,7 @@ class DoctorMojo : AbstractMojo() {
             val forcing = if (declined != null || runDecline != null || base == null || changed == null) null else runCatching {
                 Doctor.forcing(root, mapDir, changed, sourceDirs, base)
             }
-            val report = Doctor.task(
+            val found = Doctor.task(
                 Doctor.TaskFacts(
                     taskPath = each.name,
                     captureTask = "mvn verify",
@@ -161,8 +170,14 @@ class DoctorMojo : AbstractMojo() {
                     window = memo.window,
                     moduleDirs = view.moduleDirs,
                     presentModules = runCatching { modulesOnClasspath(view) }.getOrDefault(emptySet()),
+                    testSourceDirs = project.testCompileSourceRoots.map { File(it).relativeTo(root).invariantSeparatorsPath }
+                        .filter { !it.startsWith("..") },
                 ),
                 mapDir,
+            )
+            val history = memo.history
+            val report = if (history == null) found else found.copy(
+                closes = DoctorHistory.closes(found.closes, found.evidence, setOf(each.key), history),
             )
             // Written before anything is logged, as the audit does.
             Doctor.write(mapDir, build, report)
@@ -180,6 +195,7 @@ class DoctorMojo : AbstractMojo() {
                 log.info("[yoriwake] could not write the root doctor.json: $it")
                 false
             }
+            if (history != null) rootHistories(memo, report, each.key, history)
             Doctor.lines(report).forEach { log.info("[yoriwake] $it") }
             if (nameWizard) wizardCommand(home)?.let { log.info("[yoriwake] ${DoctorReplay.CLOSES_WIZARD}$it") }
         }
@@ -190,7 +206,8 @@ class DoctorMojo : AbstractMojo() {
      * commits runs first with every setting decided (`mvn yoriwake:replay -Dyoriwake.replay.perSetting`);
      * then the recommendation is read from its table and written to the root `doctor.json`.
      */
-    private fun replaySection(root: File, home: File, git: ChangeDetection.Runner, rootFile: DoctorReplay.RootFile) {
+    /** The replay section, once per invocation; answers the directory the replay was read from. */
+    private fun replaySection(root: File, home: File, git: ChangeDetection.Runner, rootFile: DoctorReplay.RootFile): File {
         val asked = ReplayMojo.Asked.of(session)
         val replay = session.userProperties.getProperty(SettingNames.REPLAY) != null
         val dir = ReplayMojo.output(root, asked)
@@ -230,6 +247,20 @@ class DoctorMojo : AbstractMojo() {
         }
         val wizard = if (named) wizardCommand(home) else null
         DoctorReplay.lines(section, wizard, rootFile.closes.isNotEmpty()).forEach { log.info("[yoriwake] $it") }
+        return dir
+    }
+
+    /**
+     * `-Dyoriwake.doctor.gapHistory`'s inputs, read after the replay of this invocation: null, said
+     * once, when the recent commits cannot be read from a checkout with full history.
+     */
+    private fun historyInputs(root: File, git: ChangeDetection.Runner, gitFacts: Doctor.Git, replayDir: File): DoctorHistory.Inputs? {
+        val inputs = if ((gitFacts as? Doctor.Git.Checkout)?.shallow != false) null else runCatching {
+            val replay = DoctorReplay.window(replayDir, McpJar.bundledVersion()) { git.run(listOf("merge-base", "--is-ancestor", it, "HEAD")) != null }
+            DoctorHistory.Inputs.read(git, replayDir, replay, root, Doctor.Host.MAVEN)
+        }.getOrNull()
+        if (inputs == null) log.info("[yoriwake] -D${DoctorHistory.MAVEN_PROPERTY}: the recent commits could not be read from a checkout with full history, so no history is given")
+        return inputs
     }
 
     /** The command that runs the wizard over [home]'s `doctor.json`, or null when its jar could not be extracted. */
@@ -262,6 +293,23 @@ class DoctorMojo : AbstractMojo() {
         return if (otherJdk) null else Runtime.version().feature()
     }
 
+    /**
+     * The root file's histories of [report]'s closes, over every execution that offered each so far:
+     * the union of their evidence, the cost summed over them.
+     */
+    private fun rootHistories(memo: Memo, report: Doctor.Report, replayTask: String, inputs: DoctorHistory.Inputs) = synchronized(memo) {
+        report.closes.forEach { close ->
+            val gap = close.gap ?: return@forEach
+            memo.offeredBy.getOrPut(gap) { sortedSetOf() } += replayTask
+            report.evidence[gap]?.let { memo.roots.getOrPut(gap) { sortedSetOf() } += it.roots }
+            val history = DoctorHistory.of(
+                close, memo.roots[gap]?.toList(), inputs.window, inputs.steps, inputs.replayUnread, memo.offeredBy.getValue(gap),
+                inputs.safetyNet, inputs.host,
+            )
+            runCatching { memo.rootFile.history(close, history) }
+        }
+    }
+
     /** What one invocation works out once: the build's answers, the root file and the tracked paths. */
     private fun buildId(): String {
         val data = session.repositorySession.data
@@ -274,7 +322,12 @@ class DoctorMojo : AbstractMojo() {
         val rootFile: DoctorReplay.RootFile,
         val trackedDirs: List<String>?,
         val window: CommitWindow.Window?,
-    )
+        val history: DoctorHistory.Inputs?,
+    ) {
+        /** Each gap token's evidence roots and the replay's names of the executions that offered it, for the root file's union. */
+        val roots = HashMap<String, MutableSet<String>>()
+        val offeredBy = HashMap<String, MutableSet<String>>()
+    }
 
     /**
      * The recent commits ([CommitWindow]) from a checkout with full history, and why git could not

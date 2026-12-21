@@ -19,9 +19,11 @@ internal object SettingsCatalog {
     /**
      * How `yoriwakeReplay --per-setting` measures the setting: decided from the walk's maps
      * ([SELECTION]), from a map it records once at the start ([RECORDING]), or listed only, with
-     * [Entry.replayNote] as the reason it is no row ([LISTED]).
+     * [Entry.replayNote] as the reason it is no row ([LISTED]). A setting that closes a gap at
+     * selection time is decided from the walk's maps too ([CLOSING]), at its closing value: a row of
+     * its own, for what closing the gap costs, never in a combined row or a recommendation.
      */
-    enum class Replay { SELECTION, RECORDING, LISTED }
+    enum class Replay { SELECTION, RECORDING, LISTED, CLOSING }
 
     /** What a build must have for the setting to change its selection, so the replay judges it. */
     enum class Applies { ANY_BUILD, PLAIN_JUNIT4, NOT_ISOLATED }
@@ -272,7 +274,7 @@ internal object SettingsCatalog {
     val largeChangeThreshold = extensionOnly("largeChangeThreshold", Type.Count, LargeChange.DEFAULT_THRESHOLD, Read.SELECTING)
     val pathIgnore = extensionOnly("pathIgnore", Type.Names, emptyList(), Read.SELECTING, keysDigest = true)
     val pathIgnoreDefaults = extensionOnly(
-        "pathIgnoreDefaults", Type.Flag, true, Read.SELECTING, keysDigest = true,
+        "pathIgnoreDefaults", Type.Flag, true, Read.SELECTING, keysDigest = true, replay = Replay.CLOSING,
         closes = Gap(
             "nested-build-run",
             "a test that runs a build kept beside this one in a process of its own, as a plugin's functional test " +
@@ -284,7 +286,7 @@ internal object SettingsCatalog {
         ),
     )
     val pathIgnoreNodeStrict = extensionOnly(
-        "pathIgnoreNodeStrict", Type.Flag, false, Read.SELECTING, keysDigest = true,
+        "pathIgnoreNodeStrict", Type.Flag, false, Read.SELECTING, keysDigest = true, replay = Replay.CLOSING,
         closes = Gap(
             "node-script-reads",
             "a test that runs `node` on a script of a Node project kept beside the build, which then reads a " +
@@ -406,9 +408,10 @@ internal object SettingsCatalog {
 
     private fun <T> extensionOnly(
         name: String, type: Type<T>, default: T, read: Read, keysDigest: Boolean = false, closes: Gap<T>? = null,
+        replay: Replay? = null,
     ) = Entry(
         name, type, default, property = null, narrowing = false, read, extension = name, mavenElement = name,
-        keysDigest = keysDigest, closes = closes,
+        keysDigest = keysDigest, closes = closes, replay = replay,
     )
 
     // The settings whose names live in the plugin's own `Settings` rather than in [SettingNames].

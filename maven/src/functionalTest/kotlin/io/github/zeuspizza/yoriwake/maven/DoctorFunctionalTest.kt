@@ -215,4 +215,23 @@ class DoctorFunctionalTest {
         val app = output.substringAfter("[yoriwake] app surefire:test (default-test)")
         assertFalse("does not run with" in app, app)
     }
+
+    @Test
+    fun `with gap history an offered setting says how often its case came up, and the root file carries it`(@TempDir dir: File) {
+        val project = committed(dir, "", nodeIdTest, "web-ui/package.json" to "{}\n", "web-ui/index.js" to "x\n")
+        File(project, "web-ui/index.js").appendText("y\n")
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "web-ui")
+
+        val output = FunctionalMaven.run(
+            maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib", "-Dyoriwake.doctor.gapHistory",
+        ).succeeded().output
+
+        val lib = output.substringAfter("[yoriwake] lib surefire:test (default-test)")
+        assertContains(lib, "history: came up in 2 of 2 commits (last 2 commits; fewer than 50 in history)")
+        assertContains(lib, "history: advice: enable")
+        assertContains(File(project, ".yoriwake/doctor.json").readText(), "\"advice\": \"enable\"")
+        val plain = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib").succeeded().output
+        assertFalse("came up in" in plain, plain)
+    }
 }

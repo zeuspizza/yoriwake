@@ -179,4 +179,27 @@ class SettingsTableTest {
 
         assertEquals(written, Json.write(new SettingsTable(settings, reread).json()));
     }
+
+    @Test
+    void aClosingSettingIsARowOfItsOwnAndNeverInACombinedRow() {
+        List<Map<String, Object>> settings = new ArrayList<>(SETTINGS);
+        settings.add(map("name", "pathIgnoreNodeStrict", "kind", "closing", "reason", null));
+        List<Map<String, Object>> rows = history(true);
+        for (Map<String, Object> step : rows.subList(1, 3)) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> task = ((List<Map<String, Object>>) step.get("tasks")).get(0);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> decisions = (Map<String, Object>) task.get("decisions");
+            decisions.put("walk/pathIgnoreNodeStrict", decision(4, 4));
+        }
+        SettingsTable with = new SettingsTable(settings, rows);
+        SettingsTable without = new SettingsTable(SETTINGS, history(true));
+
+        assertEquals(4L, row(with.rows(), "pathIgnoreNodeStrict").medianTestsRun());
+        List<SettingsTable.Combined> combined = with.combined(with.rows());
+        List<SettingsTable.Combined> before = without.combined(without.rows());
+        assertEquals(before.get(0).settings, combined.get(0).settings);
+        assertEquals(before.get(1).settings, combined.get(1).settings);
+        assertEquals(without.rows().size() + 1, with.rows().size());
+    }
 }

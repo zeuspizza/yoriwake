@@ -305,4 +305,22 @@ class WizardTest {
         assertEquals(1, exit);
         assertTrue(err.toString(StandardCharsets.UTF_8).contains("run the doctor of this release again"));
     }
+
+    @Test
+    void aGapsHistoryIsPrintedBeforeItsQuestion(@TempDir File dir) throws IOException {
+        File file = closesJson(dir, 2);
+        String json = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).replace(
+                "\"gap\": \"node-script-reads\"}",
+                "\"gap\": \"node-script-reads\", \"history\": {\"advice\": \"enable\","
+                        + " \"lines\": [\"came up in 2 of 6 commits (last 6 commits)\", \"advice: enable: it came up\"]}}");
+        Files.write(file.toPath(), json.getBytes(StandardCharsets.UTF_8));
+        Scripted console = new Scripted("n");
+
+        String output = run(new Wizard(console), file);
+
+        int history = output.indexOf("  history: came up in 2 of 6 commits (last 6 commits)");
+        assertTrue(history >= 0, output);
+        assertTrue(output.contains("  history: advice: enable: it came up"), output);
+        assertTrue(console.prompts.get(0).startsWith("Close this gap?"), console.prompts.toString());
+    }
 }

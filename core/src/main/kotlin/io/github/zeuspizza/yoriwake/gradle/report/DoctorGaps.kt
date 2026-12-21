@@ -17,8 +17,11 @@ internal object DoctorGaps {
     /** What a detector found: the evidence the gap applies here, or why it could not tell. */
     sealed interface Outcome
 
-    /** [sentence] says where the build shows the gap, [details] lists what it found. */
-    data class Evidence(val sentence: String, val details: List<String> = emptyList()) : Outcome
+    /**
+     * [sentence] says where the build shows the gap, [details] lists what it found, [roots] the
+     * root-relative directories it found it in, which its per-commit [Condition] reads.
+     */
+    data class Evidence(val sentence: String, val details: List<String> = emptyList(), val roots: List<String> = emptyList()) : Outcome
 
     /** The facts a detector needs could not be read: [what] could not be checked, because of [cause]. */
     data class Unread(val what: String, val cause: String) : Outcome
@@ -51,8 +54,46 @@ internal object DoctorGaps {
         SettingsCatalog.otherModulesStrict to Detector.Task(::otherModules),
     )
 
-    /** A level's closes and the facts its detectors could not read, as `not-checked` findings. */
-    class Found(val closes: List<Finding>, val notChecked: List<Finding>)
+    /**
+     * Whether a gap's case came up in one commit: the paths of [changed] that lie under a root the
+     * detector found ([Evidence.roots]), none when it did not come up.
+     */
+    fun interface Condition {
+        fun matched(evidence: Evidence, changed: List<String>): List<String>
+    }
+
+    private val UNDER_A_ROOT = Condition { evidence, changed ->
+        changed.filter { path -> evidence.roots.any { root -> path.startsWith("${root.trimEnd('/')}/") } }
+    }
+
+    /**
+     * The per-commit condition of each gap whose case a commit's changed paths show, by gap token;
+     * `--gap-history` counts the commits that meet it. A test holds every closing token to one of
+     * these or to [NOT_PER_COMMIT].
+     */
+    val CONDITIONS: Map<String, Condition> = mapOf(
+        SettingsCatalog.pathIgnoreNodeStrict.closes!!.token to UNDER_A_ROOT,
+        SettingsCatalog.pathIgnoreDefaults.closes!!.token to UNDER_A_ROOT,
+        SettingsCatalog.editedTestClassStrict.closes!!.token to UNDER_A_ROOT,
+        SettingsCatalog.otherModulesStrict.closes!!.token to UNDER_A_ROOT,
+    )
+
+    /** Why a gap's case cannot be told from a commit's changed paths, by gap token. */
+    val NOT_PER_COMMIT: Map<String, String> = mapOf(
+        SettingsCatalog.trustedMaps.closes!!.token to "every pull-request run restores the map",
+        SettingsCatalog.loadedClassesStrict.closes!!.token to
+            "a commit's paths do not show whether a process outside the test JVMs loads a changed class",
+        SettingsCatalog.normalizationStrict.closes!!.token to
+            "a commit's paths do not show whether a changed file is one the normalization ignores and a test asserts on",
+        SettingsCatalog.nativeReviewedStrict.closes!!.token to
+            "a commit's paths do not show whether a reviewed native library reads a changed class",
+    )
+
+    /**
+     * A level's closes and the facts its detectors could not read, as `not-checked` findings, with
+     * each close's evidence by gap token.
+     */
+    class Found(val closes: List<Finding>, val notChecked: List<Finding>, val evidence: Map<String, Evidence> = emptyMap())
 
     /** The task-level gaps [facts] shows, none for a task a run declines. */
     fun task(facts: Doctor.TaskFacts): Found {
@@ -76,6 +117,7 @@ internal object DoctorGaps {
     ): Found {
         val closes = mutableListOf<Finding>()
         val unread = mutableListOf<Finding>()
+        val evidence = LinkedHashMap<String, Evidence>()
         SettingsCatalog.ENTRIES.forEach { entry ->
             val gap = entry.closes ?: return@forEach
             if (gap.level != level) return@forEach
@@ -91,10 +133,10 @@ internal object DoctorGaps {
                     line = if (level == SettingsCatalog.Level.TASK) Doctor.settingLine(entry, gap.shown, host) else null,
                     setting = entry.name,
                     gap = gap.token,
-                )
+                ).also { evidence[gap.token] = outcome }
             }
         }
-        return Found(closes, unread.distinct())
+        return Found(closes, unread.distinct(), evidence)
     }
 
     /**
@@ -148,6 +190,7 @@ internal object DoctorGaps {
         if (roots.isEmpty()) null else Evidence(
             "${roots.joinToString(", ") { "$it/" }} ${if (roots.size == 1) "is a Node project" else "are Node projects"} " +
                 "the defaults leave out, and a compiled class of this task names `node`",
+            roots = roots.toList(),
         )
     }
 
@@ -160,6 +203,7 @@ internal object DoctorGaps {
             "${roots.joinToString(", ") { "$it/" }} ${if (roots.size == 1) "is a build" else "are builds"} this one " +
                 "neither includes nor builds, which no compiled class names and the test task is not handed; until " +
                 "a map records every test JVM's reads, a run keeps its files anyway",
+            roots = roots.toList(),
         )
     }
 
@@ -232,6 +276,7 @@ internal object DoctorGaps {
             "a jar on the test runtime classpath registers code JUnit hands every test class during discovery, which " +
                 "an edited test class can reach unseen",
             hooks,
+            roots = facts.testSourceDirs,
         )
     }
 
@@ -249,6 +294,7 @@ internal object DoctorGaps {
             "a compiled class of this task names the directory of another module, whose changed files a " +
                 "selecting run leaves out where the task can neither load nor name the file itself",
             listOf(named.take(5).joinToString() + if (named.size > 5) ", and ${named.size - 5} more" else ""),
+            roots = named,
         )
     }
 }

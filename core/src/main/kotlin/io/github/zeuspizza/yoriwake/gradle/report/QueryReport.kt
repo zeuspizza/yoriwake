@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.report
 
 import io.github.zeuspizza.yoriwake.agent.select.QueryAnswer
+import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import java.io.File
 
@@ -43,8 +44,9 @@ internal object QueryReport {
     )
 
     /**
-     * A setting the query decides besides the build's own: the build's settings with these flags on.
-     * Named by its flags in [FLAGS] order, joined by `+`, or [DEFAULT] for none.
+     * A setting the query decides besides the build's own: the build's settings with these flags on,
+     * and each setting of [closing] at the value that closes its gap. Named by its flags in [FLAGS]
+     * order, joined by `+`, or [DEFAULT] for none.
      */
     class Variant(
         val name: String,
@@ -52,7 +54,16 @@ internal object QueryReport {
         val narrowDependencies: Boolean,
         val narrowLineOnlyChanges: Boolean,
         val narrowPlainRunners: Boolean,
+        /** The closing settings ([SettingsCatalog.Replay.CLOSING]) this variant sets, by name. */
+        val closing: Set<String> = emptySet(),
     ) {
+        /** [base] with each setting of [closing] at its closing value. */
+        fun values(base: SettingValues): SettingValues = if (closing.isEmpty()) base else object : SettingValues {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T> get(entry: SettingsCatalog.Entry<T>): T =
+                if (entry.name in closing) entry.closes!!.value else base[entry]
+        }
+
         companion object {
             const val DEFAULT = "default"
 
@@ -62,7 +73,11 @@ internal object QueryReport {
              */
             val FLAGS: List<String> = listOf(SettingsCatalog.OPTIMISTIC) +
                 SettingsCatalog.ENTRIES.filter { it.replay == SettingsCatalog.Replay.SELECTION && it != SettingsCatalog.mode }
-                    .map { it.replayName }.sorted()
+                    .map { it.replayName }.sorted() +
+                SettingsCatalog.ENTRIES.filter { it.replay == SettingsCatalog.Replay.CLOSING }.map { it.replayName }.sorted()
+
+            private val CLOSING: Set<String> =
+                SettingsCatalog.ENTRIES.filter { it.replay == SettingsCatalog.Replay.CLOSING }.mapTo(mutableSetOf()) { it.replayName }
 
             /** `default,optimistic,narrowDependencies+narrowLineOnlyChanges`; refuses a flag it does not know. */
             fun parse(text: String): List<Variant> =
@@ -77,6 +92,7 @@ internal object QueryReport {
                         narrowDependencies = SettingsCatalog.narrowDependencies.replayName in flags,
                         narrowLineOnlyChanges = SettingsCatalog.narrowLineOnlyChanges.replayName in flags,
                         narrowPlainRunners = SettingsCatalog.narrowPlainRunners.replayName in flags,
+                        closing = flags.filterTo(mutableSetOf()) { it in CLOSING },
                     )
                 }.distinctBy { it.name }
         }

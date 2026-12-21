@@ -9,8 +9,11 @@ import io.github.zeuspizza.yoriwake.gradle.report.CommitWindow
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorFeatures
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
+import io.github.zeuspizza.yoriwake.gradle.report.DoctorHistory
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorReplay
 import io.github.zeuspizza.yoriwake.gradle.report.buildLines
+import io.github.zeuspizza.yoriwake.gradle.report.historyLines
+import io.github.zeuspizza.yoriwake.gradle.report.write
 import io.github.zeuspizza.yoriwake.gradle.tasks.ReplayTask
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import io.github.zeuspizza.yoriwake.gradle.wiring.cacheDir
@@ -145,7 +148,7 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
      * checks having run already); then the recommendation is read from its table and written to the
      * root `doctor.json`.
      */
-    fun replayOnce(logger: Logger, replay: Boolean, commits: String?, yes: Boolean, resume: Boolean) {
+    fun replayOnce(logger: Logger, replay: Boolean, commits: String?, yes: Boolean, resume: Boolean, gapHistory: Boolean = false) {
         if (!replayed.compareAndSet(false, true)) return
         val root = parameters.rootDir.get().asFile
         val dir = parameters.replayDir.get().asFile
@@ -188,6 +191,50 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
         }
         val wizard = if (named) wizardCommand() else null
         DoctorReplay.lines(section, wizard, rootFile.closes.isNotEmpty()).forEach { logger.lifecycle("[yoriwake] $it") }
+        if (gapHistory) histories(logger)
+    }
+
+    /** Each task's report and map directory, as its `yoriwakeDoctor<Task>` wrote them, for `--gap-history`. */
+    private val reports = Collections.synchronizedList(mutableListOf<Pair<Doctor.Report, File>>())
+
+    /** Keeps [report], written to [mapDir], for the history `yoriwakeDoctor --gap-history` adds once every task ran. */
+    fun offer(report: Doctor.Report, mapDir: File) {
+        reports += report to mapDir
+    }
+
+    /**
+     * `--gap-history`: each offered setting's history, after the replay of this invocation ran or
+     * was read; added to each task's `doctor.json` and the root one, and printed per task.
+     */
+    private fun histories(logger: Logger) {
+        val root = parameters.rootDir.get().asFile
+        val dir = parameters.replayDir.get().asFile
+        val inHistory = { sha: String -> git.run(listOf("merge-base", "--is-ancestor", sha, "HEAD")) != null }
+        val checkout = gitFacts as? Doctor.Git.Checkout
+        val inputs = if (checkout?.shallow != false) null else runCatching {
+            DoctorHistory.Inputs.read(git, dir, DoctorReplay.window(dir, McpJar.bundledVersion(), inHistory), root, Doctor.Host.GRADLE)
+        }.getOrNull()
+        if (inputs == null) {
+            logger.lifecycle("[yoriwake] --gap-history: the recent commits could not be read from a checkout with full history, so no history is given")
+            return
+        }
+        val evidence = HashMap<String, MutableMap<String, MutableList<String>>>()
+        val buildCloses = DoctorHistory.closes(build.closes, emptyMap(), emptySet(), inputs)
+        historyLines("Build", buildCloses, strict = false).forEach { logger.lifecycle("[yoriwake] $it") }
+        synchronized(reports) { reports.sortedBy { it.first.task } }.forEach { (report, mapDir) ->
+            report.evidence.forEach { (gap, e) -> evidence.getOrPut(report.task) { mutableMapOf() }.getOrPut(gap) { mutableListOf() } += e.roots }
+            val updated = report.copy(closes = DoctorHistory.closes(report.closes, report.evidence, setOf(report.task), inputs))
+            runCatching { Doctor.write(mapDir, build.copy(closes = buildCloses), updated) }
+            historyLines(report.task, updated.closes, strict = updated.strict != null).forEach { logger.lifecycle("[yoriwake] $it") }
+        }
+        // The root file's closes: the union of the tasks that offered each, its cost summed over them.
+        rootFile.shownCloses.forEach { (close, by) ->
+            val roots = by.flatMap { task -> evidence[task]?.get(close.gap).orEmpty() }.distinct()
+            val history = DoctorHistory.of(
+                close, roots.takeIf { by.isNotEmpty() }, inputs.window, inputs.steps, inputs.replayUnread, by, inputs.safetyNet, inputs.host,
+            )
+            runCatching { rootFile.history(close, history) }
+        }
     }
 
     /**

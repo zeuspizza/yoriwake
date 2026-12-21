@@ -128,6 +128,10 @@ internal abstract class DoctorTask : DefaultTask() {
     @get:Internal
     var ownPath: String = ""
 
+    /** The root-relative source directories of the project's source sets but `main`: where its test classes are edited. */
+    @get:Internal
+    var testSourceDirs: List<String> = emptyList()
+
     /** The test task's first action no rule trusts, read once the task graph is ready, as a selecting run reads it. */
     @get:Internal
     abstract val untrustedAction: Property<String>
@@ -188,6 +192,7 @@ internal abstract class DoctorTask : DefaultTask() {
                 moduleDirs = moduleDirs,
                 presentModules = presentModules(classpath.getOrDefault(emptyList())),
                 untrustedAction = untrustedAction.orNull,
+                testSourceDirs = testSourceDirs,
             ),
             mapDir,
         )
@@ -195,6 +200,7 @@ internal abstract class DoctorTask : DefaultTask() {
         Doctor.write(mapDir, service.build, report)
         Doctor.lines(report).forEach { logger.lifecycle("[yoriwake] $it") }
         service.addCloses(logger, report.task, report.closes)
+        service.offer(report, mapDir)
     }
 
     /**
@@ -284,6 +290,12 @@ internal abstract class DoctorTask : DefaultTask() {
                     task.moduleDirs = projectFacts.moduleDirs
                     task.moduleBuildDirs = projectFacts.buildDirs
                     task.ownPath = project.path
+                    task.testSourceDirs = project.extensions.findByType(org.gradle.api.tasks.SourceSetContainer::class.java)
+                        ?.filter { it.name != org.gradle.api.tasks.SourceSet.MAIN_SOURCE_SET_NAME }
+                        ?.flatMap { it.allSource.srcDirs }
+                        ?.map { it.relativeTo(project.rootDir).invariantSeparatorsPath }
+                        ?.filter { !it.startsWith("..") }
+                        .orEmpty()
                     // Read where the run reads it: once every plugin and afterEvaluate added its actions.
                     task.untrustedAction.set(project.provider {
                         val jacoco = test.extensions.findByName("jacoco") as? org.gradle.testing.jacoco.plugins.JacocoTaskExtension
@@ -329,12 +341,20 @@ internal abstract class DoctorAggregateTask : DefaultTask() {
     abstract val resume: Property<Boolean>
 
     @get:Internal
+    @get:Option(
+        option = "gap-history",
+        description = "Also says, for each setting that closes a gap, how often its case came up in recent commits and what closing it costs",
+    )
+    abstract val gapHistory: Property<Boolean>
+
+    @get:Internal
     abstract val service: Property<DoctorBuildService>
 
     @TaskAction
     fun doctor() {
         service.get().replayOnce(
             logger, replay.getOrElse(false), commits.orNull, yes.getOrElse(false), resume.getOrElse(false),
+            gapHistory.getOrElse(false),
         )
     }
 }

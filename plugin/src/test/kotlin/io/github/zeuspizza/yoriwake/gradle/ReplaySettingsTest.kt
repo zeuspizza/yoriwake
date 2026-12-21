@@ -24,12 +24,16 @@ class ReplaySettingsTest {
 
         assertEquals(
             listOf("optimistic", "isolatedCapture", "isolatedCaptureBudget", "recordSequentially", "narrowPlainRunners",
-                "narrowDependencies", "narrowLineOnlyChanges"),
+                "narrowDependencies", "narrowLineOnlyChanges", "pathIgnoreDefaults", "pathIgnoreNodeStrict"),
             named.keys.toList(),
         )
         assertEquals(SettingsCatalog.ENTRIES.count { it.replay != null }, named.size)
-        assertEquals(listOf("optimistic", "isolatedCapture", "isolatedCaptureBudget", "narrowDependencies", "narrowLineOnlyChanges"),
-            named.values.filter { it.judged }.map { it.name })
+        assertEquals(
+            listOf("optimistic", "isolatedCapture", "isolatedCaptureBudget", "narrowDependencies", "narrowLineOnlyChanges",
+                "pathIgnoreDefaults", "pathIgnoreNodeStrict"),
+            named.values.filter { it.judged }.map { it.name },
+        )
+        assertEquals(SettingsCatalog.Replay.CLOSING, named.getValue("pathIgnoreNodeStrict").replay)
         assertEquals("no test task runs plain JUnit 4, so it cannot change which tests run", named.getValue("narrowPlainRunners").reason)
         assertEquals(SettingsCatalog.Replay.LISTED, named.getValue("recordSequentially").replay)
     }

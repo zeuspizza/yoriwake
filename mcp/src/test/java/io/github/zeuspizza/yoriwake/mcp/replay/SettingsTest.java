@@ -80,4 +80,14 @@ class SettingsTest {
                 "narrowDependencies+narrowLineOnlyChanges"), settings.mapVariants());
         assertEquals("narrowDependencies+narrowLineOnlyChanges", Settings.normalized("narrowLineOnlyChanges+narrowDependencies"));
     }
+
+    @Test
+    void aClosingSettingIsDecidedByTheWalkAloneNeverCombined() throws IOException {
+        Settings settings = read(CATALOG + "pathIgnoreNodeStrict\tclosing\ttrue\t\n", null);
+
+        assertEquals(List.of("default", "optimistic", "narrowDependencies", "narrowLineOnlyChanges",
+                "narrowDependencies+narrowLineOnlyChanges", "pathIgnoreNodeStrict"), settings.walkVariants());
+        assertEquals(List.of("default", "narrowDependencies", "narrowLineOnlyChanges",
+                "narrowDependencies+narrowLineOnlyChanges"), settings.mapVariants());
+    }
 }
