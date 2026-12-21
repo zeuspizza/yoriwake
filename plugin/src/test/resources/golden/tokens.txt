@@ -106,6 +106,7 @@ doctor-gap	node-script-reads
 doctor-gap	normalization-ignored
 doctor-gap	outside-process-loads
 doctor-gap	restored-map-unvetted
+doctor-gap	test-class-handed-out
 doctor-replay-state	cannot-tell
 doctor-replay-state	no-set
 doctor-replay-state	no-table

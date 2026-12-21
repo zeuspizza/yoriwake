@@ -276,6 +276,19 @@ class JvmSharedFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `under editedTestClassStrict an edit to a test class nothing else names selects every test of its JVM`(
+        @TempDir dir: File,
+    ) {
+        val ran = selectedAfter(
+            dir, "src/test/java/dev/sample/F2EditedTest.java", editTest,
+            first("F"), unrelated("F1MiddleTest"), unrelated("F2EditedTest"), unrelated("F3LaterTest"),
+            buildScript = orderedBuild + "\nyoriwake { editedTestClassStrict = true }\n",
+        )
+
+        assertEquals(names("F0UnrelatedTest", "F1MiddleTest", "F2EditedTest", "F3LaterTest"), ran)
+    }
+
+    @Test
     fun `a test that reads an edited test class's annotation from shared state runs`(@TempDir dir: File) {
         val level = "src/test/java/dev/sample/Level.java" to """
             package dev.sample;

@@ -47,6 +47,7 @@ internal object DoctorGaps {
         SettingsCatalog.loadedClassesStrict to Detector.Task(::outsideProcesses),
         SettingsCatalog.normalizationStrict to Detector.Task(::normalized),
         SettingsCatalog.nativeReviewedStrict to Detector.Task(::reviewedNatives),
+        SettingsCatalog.editedTestClassStrict to Detector.Task(::discoveryHooks),
     )
 
     /** A level's closes and the facts its detectors could not read, as `not-checked` findings. */
@@ -220,6 +221,16 @@ internal object DoctorGaps {
             "the test runtime classpath ships ${if (reviewed.size == 1) "a reviewed native library" else "reviewed native libraries"}, " +
                 "whose loads narrow as the review allows",
             reviewed,
+        )
+    }
+
+    /** A dependency jar's code JUnit hands every test class at discovery: a launcher listener, a filter or a class orderer. */
+    private fun discoveryHooks(facts: Doctor.TaskFacts): Outcome? {
+        val hooks = facts.scan?.discoveryHooks.orEmpty()
+        return if (hooks.isEmpty()) null else Evidence(
+            "a jar on the test runtime classpath registers code JUnit hands every test class during discovery, which " +
+                "an edited test class can reach unseen",
+            hooks,
         )
     }
 }

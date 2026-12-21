@@ -420,5 +420,26 @@ class DoctorGapsTest {
         assertTrue(closes(reviewed.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.nativeReviewedStrict.name to true)))).isEmpty())
         assertTrue(closes(withNative(io.github.zeuspizza.yoriwake.agent.capture.ReviewedLibraries.Standing.UNREVIEWED)).isEmpty())
     }
+
+    @Test
+    fun `a jar that registers a discovery listener or class orderer is offered editedTestClassStrict, and yoriwake's own filter is not`() {
+        val jar = File(root, "hooks.jar")
+        java.util.zip.ZipOutputStream(jar.outputStream()).use { zip ->
+            zip.putNextEntry(java.util.zip.ZipEntry("META-INF/services/org.junit.platform.launcher.LauncherSessionListener"))
+            zip.write("# a comment\ncom.acme.Session\n".toByteArray())
+            zip.putNextEntry(java.util.zip.ZipEntry("META-INF/services/org.junit.platform.launcher.PostDiscoveryFilter"))
+            zip.write("io.github.zeuspizza.yoriwake.agent.platform.SelectionFilter\n".toByteArray())
+            zip.putNextEntry(java.util.zip.ZipEntry("junit-platform.properties"))
+            zip.write("junit.jupiter.testclass.order.default=com.acme.Orderer\n".toByteArray())
+        }
+        val scan = DoctorScan.scan(listOf(jar))
+        assertEquals(
+            listOf("hooks.jar registers com.acme.Session as a LauncherSessionListener", "hooks.jar sets com.acme.Orderer as the class orderer"),
+            scan.discoveryHooks,
+        )
+        val offered = closes(facts(emptyList()).copy(scan = scan)).single()
+        assertEquals("yoriwake { editedTestClassStrict = true }", offered.line)
+        assertTrue(closes(facts(emptyList())).isEmpty())
+    }
 }
 

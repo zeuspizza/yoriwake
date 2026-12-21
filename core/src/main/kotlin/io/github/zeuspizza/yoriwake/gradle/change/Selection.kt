@@ -52,6 +52,8 @@ internal fun establish(
     unionFilter: String? = null,
     /** The name a class was recorded under: a moved file's ([ChangeDetection.Change.movedFrom]) is the old file's. */
     recordedAs: (String) -> String = { it },
+    /** Whether `editedTestClassStrict` is on: no edited test class is exempt. */
+    editedTestClassStrict: Boolean = false,
 ): Established {
     val artifacts = runCatching {
         TaskArtifacts(facts.classpathFiles(), facts.buildDirs.values, facts.testOutputFiles())
@@ -84,7 +86,7 @@ internal fun establish(
         .keys
     // A test class JUnit alone instantiates can reach another test only through a lookup, a read
     // or an execution the agent sees. One that anything else names can be reached without any.
-    val exemptTestClasses = testClasses.filterTo(mutableSetOf()) { prefix ->
+    val exemptTestClasses = if (editedTestClassStrict) mutableSetOf() else testClasses.filterTo(mutableSetOf()) { prefix ->
         val own = artifacts.classesFor(prefix)
         own?.firstOrNull { (name, _) -> name == prefix }?.let { (_, bytes) -> Recordability.declaresTestMethod(bytes) } == true &&
             !artifacts.namedOutsideItself(prefix)

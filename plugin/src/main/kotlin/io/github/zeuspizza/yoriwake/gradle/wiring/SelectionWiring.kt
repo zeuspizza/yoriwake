@@ -156,6 +156,7 @@ internal fun TestTaskWiring.configureSelection(
     val largeChange = values[SettingsCatalog.largeChangeThreshold]
     val narrowDependencies = values[SettingsCatalog.narrowDependencies]
     val narrowLineOnlyChanges = values[SettingsCatalog.narrowLineOnlyChanges]
+    val editedTestClassStrict = values[SettingsCatalog.editedTestClassStrict]
     if (!runPlan.selecting && !runPlan.observing) {
         return
     }
@@ -316,6 +317,7 @@ internal fun TestTaskWiring.configureSelection(
                 mapDir, rootDir, paths, against, widened.origin, sourceDirs, classpathFacts,
                 notReadByTests, ignore, declared, observing, dependencies = dependencies,
                 narrowLineOnlyChanges = narrowLineOnlyChanges, stamp = stamp, moved = moved,
+                editedTestClassStrict = editedTestClassStrict,
                 unionFilter = unionFilterOf(test),
                 stampedFiles = stampedFiles,
                 normalization = filters,

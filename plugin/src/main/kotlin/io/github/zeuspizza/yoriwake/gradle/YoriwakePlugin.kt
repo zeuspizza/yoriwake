@@ -635,6 +635,14 @@ public abstract class YoriwakeExtension {
      */
     public abstract val nativeReviewedStrict: org.gradle.api.provider.Property<Boolean>
 
+    /**
+     * Drops the exemption an edited test class nothing else names has: `editedTestClassStrict = true`,
+     * or `-Pyoriwake.editedTestClassStrict` for one invocation. Such an edit then runs every test of
+     * its JVM, for a test class a dependency's listener, filter or class orderer is handed during
+     * discovery, or that a dependency's class names. Off by default.
+     */
+    public abstract val editedTestClassStrict: org.gradle.api.provider.Property<Boolean>
+
     init {
         @Suppress("LeakingThis")
         enabled.convention(true)
@@ -657,5 +665,7 @@ public abstract class YoriwakeExtension {
         normalizationStrict.convention(false)
         @Suppress("LeakingThis")
         nativeReviewedStrict.convention(false)
+        @Suppress("LeakingThis")
+        editedTestClassStrict.convention(false)
     }
 }

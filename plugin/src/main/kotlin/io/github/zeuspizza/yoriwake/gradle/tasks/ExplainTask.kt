@@ -606,6 +606,7 @@ internal abstract class ExplainTask : DefaultTask() {
                     values[SettingsCatalog.notReadByTests], ignore, declared, observing = false,
                     dependencies = dependencyContext,
                     narrowLineOnlyChanges = narrowLineOnly,
+                    editedTestClassStrict = values[SettingsCatalog.editedTestClassStrict],
                     taskInputs = { extraTaskInputs(rootDir, testInputs?.files.orEmpty(), testOwned?.files.orEmpty()) },
                     testJvmArgs = { environmentView.orNull?.jvmArgs.orEmpty() },
                     stamp = stamp,

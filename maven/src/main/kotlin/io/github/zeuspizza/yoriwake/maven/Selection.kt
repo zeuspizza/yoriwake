@@ -329,6 +329,7 @@ internal class Selection(
                 declared = dependsOn.map { it.resolved to it.glob }, observing = observing, text = text,
                 dependencies = dependencies,
                 narrowLineOnlyChanges = narrowLineOnlyChanges, stamp = selected.stamp, moved = selected.moved,
+                editedTestClassStrict = module[SettingsCatalog.editedTestClassStrict],
                 unionFilter = unionFilter,
                 stampedFiles = ignore.stampedFiles,
                 stampedConstants = stampedConstants,

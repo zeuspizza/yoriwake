@@ -346,6 +346,18 @@ internal object SettingsCatalog {
             Level.TASK,
         ),
     )
+    val editedTestClassStrict = Entry(
+        "editedTestClassStrict", Type.Flag, false, SettingNames.EDITED_TEST_CLASS_STRICT, narrowing = false, Read.SELECTING,
+        extension = "editedTestClassStrict", mavenElement = "editedTestClassStrict", mavenProperty = SettingNames.EDITED_TEST_CLASS_STRICT,
+        closes = Gap(
+            "test-class-handed-out",
+            "an edited test class that a dependency's listener, filter or class orderer is handed during discovery, " +
+                "or that a dependency's class names, can change another test with no call the capture sees",
+            true, "true",
+            "an edit to a test class runs every test of its JVM, not only its own tests and those after them",
+            Level.TASK,
+        ),
+    )
 
     /**
      * Every entry. The order up to [replay] is the replay table's and the doctor's: a reorder
@@ -358,6 +370,7 @@ internal object SettingsCatalog {
         fullRunBranches, fullRunEveryBuilds, fullRunEveryDays, largeChangeThreshold, pathIgnore, pathIgnoreDefaults,
         pathIgnoreNodeStrict, stampedFiles, stampedConstants, notReadByTests, dependsOn, environmentInclude,
         systemPropertyIgnore, loadedClassesStrict, normalizationStrict, nativeReviewedStrict,
+        editedTestClassStrict,
     )
 
     /** The entry whose `-P` key is [property]. */

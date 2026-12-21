@@ -120,6 +120,8 @@ internal object SelectingStep {
         val testJvmArgs: () -> List<String> = { emptyList() },
         /** Paths a query adds that git does not report changed; see [LineOnlyRule.asked]. */
         val asked: Set<String> = emptySet(),
+        /** Whether `editedTestClassStrict` is on: an edited test class opens the window its discovery does. */
+        val editedTestClassStrict: Boolean = false,
     )
 
     /** What [run] worked out, for an explanation of the run to report without running it again. */
@@ -177,6 +179,7 @@ internal object SelectingStep {
         val beforeWidening = establish(
             { message -> host.lifecycle("[yoriwake] ${host.name}: $message") },
             mapDir, scoped.change, classpathFacts, inputs.unionFilter, scoped.change::movedFrom,
+            editedTestClassStrict = inputs.editedTestClassStrict,
         )
 
         // A file the build generated onto the classpath from something git does not track moves

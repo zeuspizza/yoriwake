@@ -152,6 +152,31 @@ class AbsenceAttemptsFunctionalTest {
     }
 
     @Test
+    fun `an edited test class runs its own tests, and under editedTestClassStrict every test of its JVM`(@TempDir dir: File) {
+        val project = committed(dir, "<runOrder>alphabetical</runOrder>")
+        fun editGreeterTest() {
+            File(project, "lib/src/test/java/dev/demo/lib/GreeterTest.java").edit { it.replace("\"Hello, Ada\"", "\"Hello, \" + \"Ada\"") }
+            git(project, "commit", "-q", "-am", "an edit to GreeterTest")
+        }
+        capture(project).succeeded()
+        editGreeterTest()
+
+        val narrowed = selectLib(project)
+        assertContains(narrowed, "Running dev.demo.lib.GreeterTest")
+        assertFalse("Running dev.demo.lib.CounterTest" in narrowed, narrowed)
+
+        git(project, "reset", "-q", "--hard", "HEAD~1")
+        capture(project).succeeded()
+        editGreeterTest()
+
+        val strict = FunctionalMaven.run(
+            maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1", "-Dyoriwake.editedTestClassStrict",
+        ).succeeded().output
+        assertContains(strict, "Running dev.demo.lib.GreeterTest")
+        assertContains(strict, "Running dev.demo.lib.CounterTest")
+    }
+
+    @Test
     fun `a class only one of two forks loads is in the union and runs the test that loads it`(@TempDir dir: File) {
         val project = committed(dir, "<forkCount>2</forkCount><reuseForks>false</reuseForks>", loader)
         capture(project).succeeded()

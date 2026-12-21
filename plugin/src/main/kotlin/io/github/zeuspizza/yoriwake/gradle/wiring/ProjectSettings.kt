@@ -126,6 +126,9 @@ internal object ProjectSettings {
         SettingsCatalog.nativeReviewedStrict to { s: Source ->
             s.settings.nativeReviewedStrict ?: s.extension { it.nativeReviewedStrict.getOrElse(false) } ?: false
         },
+        SettingsCatalog.editedTestClassStrict to { s: Source ->
+            s.settings.editedTestClassStrict ?: s.extension { it.editedTestClassStrict.getOrElse(false) } ?: false
+        },
     )
 
     private const val RUN_PLAN = "read only by the run plan, which decides from it and the other run flags together what a run is"

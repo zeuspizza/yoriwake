@@ -18,13 +18,16 @@ internal object DoctorScan {
     /**
      * [engines] by implementation class; [unread] names the entries the budget or an I/O error left
      * unread, so an empty list of natives is a finding only when it is empty too. [testcontainers]
-     * says whether Testcontainers is on the classpath.
+     * says whether Testcontainers is on the classpath. [discoveryHooks] names each JUnit Platform
+     * launcher listener or filter a jar registers, and each class orderer a jar's
+     * `junit-platform.properties` sets, with the jar: code handed every test class at discovery.
      */
     data class Result(
         val engines: List<String>,
         val natives: List<Native>,
         val unread: List<String>,
         val testcontainers: Boolean = false,
+        val discoveryHooks: List<String> = emptyList(),
     )
 
     /** About a large classpath's worth of entries; reaching it says so rather than answering "none". */
@@ -33,6 +36,13 @@ internal object DoctorScan {
 
     private const val ENGINE_SERVICE = "META-INF/services/org.junit.platform.engine.TestEngine"
     private const val TESTCONTAINERS = "org/testcontainers/containers/GenericContainer.class"
+    private val DISCOVERY_SERVICES = listOf(
+        "org.junit.platform.launcher.LauncherSessionListener",
+        "org.junit.platform.launcher.LauncherDiscoveryListener",
+        "org.junit.platform.launcher.PostDiscoveryFilter",
+    ).associateBy { "META-INF/services/$it" }
+    private const val PLATFORM_PROPERTIES = "junit-platform.properties"
+    private const val CLASS_ORDER = "junit.jupiter.testclass.order.default"
     private val NATIVE = Regex(".*\\.(so(\\.[0-9.]+)?|dylib|jnilib|dll)")
 
     fun scan(
@@ -47,6 +57,7 @@ internal object DoctorScan {
         val texts = mutableMapOf<File, MutableMap<String, String>>()
         val engines = linkedSetOf<String>()
         var testcontainers = false
+        val discoveryHooks = linkedSetOf<String>()
         val found = mutableListOf<Pair<String, File>>()
         val unread = mutableListOf<String>()
         val started = clock()
@@ -71,6 +82,8 @@ internal object DoctorScan {
                             if (entry.isDirectory) continue
                             entries++
                             if (entry.name == TESTCONTAINERS) testcontainers = true
+                            hooks(entry.name, { zip.getInputStream(entry).use { it.readBytes().decodeToString() } }, file.name)
+                                .forEach(discoveryHooks::add)
                             visit(
                                 entry.name, { zip.getInputStream(entry).use { it.readBytes().decodeToString() } },
                                 asked, present, texts, engines, found, file,
@@ -107,7 +120,20 @@ internal object DoctorScan {
                 }
             Native(fileName, holder.name, verdict)
         }
-        return Result(engines.toList(), natives, unread, testcontainers)
+        return Result(engines.toList(), natives, unread, testcontainers, discoveryHooks.toList())
+    }
+
+    /** The discovery hooks [name], an entry of the jar [jar], registers: none for any other entry, or yoriwake's own. */
+    private fun hooks(name: String, read: () -> String, jar: String): List<String> {
+        val service = DISCOVERY_SERVICES[name]
+        return when {
+            service != null -> read().lineSequence().map { it.substringBefore('#').trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("io.github.zeuspizza.yoriwake.") }
+                .map { "$jar registers $it as a ${service.substringAfterLast('.')}" }.toList()
+            name == PLATFORM_PROPERTIES -> java.util.Properties().apply { load(read().reader()) }.getProperty(CLASS_ORDER)
+                ?.trim()?.takeIf { it.isNotEmpty() }?.let { listOf("$jar sets $it as the class orderer") }.orEmpty()
+            else -> emptyList()
+        }
     }
 
     private fun visit(

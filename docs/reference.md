@@ -1150,7 +1150,8 @@ Three things differ:
   - an edited test class nothing else names, through code that is handed the class without a lookup
     before the class's first test, but is not your build's own code run during discovery: a class
     orderer or listener from a dependency jar, or a test execution listener whose plan-start
-    callback runs after yoriwake's own;
+    callback runs after yoriwake's own. `editedTestClassStrict` ([Closing the known
+    gaps](#closing-the-known-gaps)) closes this case and the one above;
   - a class or source file's size, time or existence, asked without opening the file
     (`Files.size`, `File.length`, `Files.exists`), such as a test that keeps a class file under a
     byte budget. The agent sees a file opened, not its attributes read; a test that also opens or
@@ -2133,7 +2134,8 @@ The settings it suggests come in three blocks, never mixed:
   kept beside this one that the defaults leave out, which no class names and the test task is not
   handed; `loadedClassesStrict` for a process outside the test JVMs the tests may call;
   `normalizationStrict` for a runtime classpath normalization; `nativeReviewedStrict` for a reviewed
-  native library on the classpath; and, for
+  native library on the classpath; `editedTestClassStrict` for a jar's discovery listener, filter or
+  class orderer; and, for
   the build, `trustedMaps` for a CI file that restores the map on pull requests
   without the action and without a trusted list ([how to write one](#who-can-write-the-map-you-restore)).
 - **Opt-ins that run fewer tests** are the settings that can skip a test the safe rule would run
@@ -2247,6 +2249,13 @@ element.
   unreviewed, so each test JVM that loads one runs every test after that load whenever anything
   changes. It takes effect from the next recording. The doctor offers it when the test runtime
   classpath ships a reviewed native library.
+- `editedTestClassStrict`: an edited test class nothing else names runs only its own tests and
+  those after them, so a test is skipped when a dependency's class names the edited class, or a
+  dependency's class orderer, listener or filter is handed it during discovery ([What is not
+  supported](#what-is-not-supported)). Set, an edit to a test class runs every test of its JVM. The
+  doctor offers it when a jar on the test runtime classpath registers a JUnit Platform launcher
+  session or discovery listener or a post-discovery filter, or its `junit-platform.properties`
+  sets a class orderer.
 
 ## Observing before you select
 
@@ -2917,8 +2926,8 @@ the Gradle plugin.
   `<recordSequentially>`, `<narrowDependencies>`, `<narrowLineOnlyChanges>` and
   `<narrowPlainRunners>` are read per module too, a module with no plugin entry of its own taking
   the root's; the `-D` of the same name overrides each of the last four. So are the settings that
-  [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>` and `<nativeReviewedStrict>`,
-  each overridden by its `-D`. `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
+  [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`
+  and `<editedTestClassStrict>`, each overridden by its `-D`. `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
   `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
   (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for
   Gradle's `Test` task) are read the same way, with no `-D` form ([on Maven](#on-maven)). An
