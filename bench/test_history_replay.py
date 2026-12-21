@@ -36,9 +36,11 @@ class Stubs:
     """Runs per commit: `full[sha]` is `(status, failed)`, `selected[sha]` the tests the selecting
     run ran (the whole suite when absent); `flaky` passes alone; `staging` refuses commits."""
 
-    def __init__(self, full=None, selected=None, flaky=(), staging=(), explain=None, clock=None):
+    def __init__(self, full=None, selected=None, flaky=(), staging=(), explain=None, clock=None,
+                 query=None, records=None):
         self.full, self.selected = full or {}, selected or {}
         self.flaky, self.staging, self.explained = set(flaky), set(staging), explain
+        self.queried, self.records = query, records or {}
         self.at, self.calls, self.clock = None, [], clock
 
     def prepare(self, sha):
@@ -60,11 +62,16 @@ class Stubs:
         status, failed = self.full.get(self.at, (hr.OK, ()))
         ran = self.selected.get(self.at, SUITE)
         return hr.Arm(hr.OK if status == hr.OK else status,
-                      report(ran, [t for t in failed if t in ran]), 1.0)
+                      report(ran, [t for t in failed if t in ran]), 1.0,
+                      records=self.records.get(self.at))
 
     def explain(self, base):
         self.calls.append(("explain", self.at, base))
         return (self.explained or {}).get(self.at)
+
+    def query(self, base):
+        self.calls.append(("query", self.at, base))
+        return (self.queried or {}).get(self.at)
 
     def rerun_alone(self, test, module):
         self.calls.append(("alone", f"{test[0]}::{test[1]}"))
@@ -84,10 +91,11 @@ def pairs(*names):
     return [{"sha": sha, "parent": shas[i]} for i, sha in enumerate(names)]
 
 
-def walk(stubs, window, budget=1e9, clock=None, explain=False):
+def walk(stubs, window, budget=1e9, clock=None, explain=False, query=False):
     return hr.walk(window, prepare=stubs.prepare, record=stubs.record, select=stubs.select,
                    rerun_alone=stubs.rerun_alone, budget_seconds=budget,
                    explain=stubs.explain if explain else None,
+                   query=stubs.query if query else None,
                    clock=clock or Clock())
 
 
@@ -543,6 +551,243 @@ def case_the_reactor_explain_asks_in_the_environment_of_the_map():
     if not calls or "-Dmaven.test.failure.ignore=true" not in calls[0]:
         return fail(f"the reactor explain command: {calls}")
     return 0
+
+
+# Engine ids as the map, the query and the decision record name a test.
+A, B, C, D = (f"[engine:junit-jupiter]/[class:p.T]/[method:{m}()]" for m in "abcd")
+
+
+def answer(tests=(), run="selected", complete=False, **also):
+    """A `query.json` listing `tests`, its `alsoRuns` from `also`."""
+    found = {"run": run, "complete": complete, "incompleteReasons": also.pop("reasons", []),
+             "alsoRuns": {"notInMapClasses": [], "changedTestClasses": [], "alwaysRunPatterns": [],
+                          "tags": [], "tagScanIncomplete": None, "scopedDependsOn": [], **also}}
+    if run == "selected":
+        found["tests"] = [{"id": test} for test in tests]
+    return found
+
+
+def record(outcome="narrowed", **included):
+    """A decision record including each test of `included` (test: reason), excluding `D`."""
+    decided = [(test, f"included/{reason}") for test, reason in included.items()]
+    return {"notes": {"outcome": outcome}, "included": list(included),
+            "decided": decided + [(D, "excluded/SKIPPED")], "verdicts": Counter(), "rules": None}
+
+
+def case_a_query_answer_is_compared_with_what_its_selecting_run_included():
+    """Each row of the comparison table, on literal inputs."""
+    failures = 0
+    reach = {A: "REACHES_CHANGE", B: "REACHES_CHANGE"}
+    cases = [
+        ("the same tests", answer([A, B]), record(**reach), False, {}),
+        ("everything against a narrowed run", answer(run="everything"), record(**reach), False,
+         {"full-run": {"run": "narrowed"}}),
+        ("a list against a decline", answer([A]), None, True, {"full-run": {"run": "declined"}}),
+        ("a list against a full run", answer([A]), record("full-run", **reach), False,
+         {"full-run": {"run": "full-run"}}),
+        ("everything against a decline", answer(run="everything"), None, True, {}),
+        ("everything against a full run", answer(run="everything"), record("full-run"), False, {}),
+        ("a new test announced by its class", answer([A], notInMapClasses=["p.T"]),
+         record(**{A: "REACHES_CHANGE", C: "NOT_IN_MAP"}), False, {}),
+        ("a new test in a changed test class", answer([A], changedTestClasses=["p.T"]),
+         record(**{A: "REACHES_CHANGE", C: "NOT_IN_MAP"}), False, {}),
+        ("a new test whose class the answer does not name", answer([A], notInMapClasses=["p.N"]),
+         record(**{A: "REACHES_CHANGE", C: "NOT_IN_MAP"}), False,
+         {"unannounced": {"count": 1, "tests": [C]}}),
+        ("a pinned test announced by pattern", answer([A], alwaysRunPatterns=["*T"]),
+         record(**{A: "REACHES_CHANGE", C: "ALWAYS_RUN"}), False, {}),
+        ("a pinned test announced by tag", answer([A], tags=["slow"]),
+         record(**{A: "REACHES_CHANGE", C: "ALWAYS_RUN"}), False, {}),
+        ("a declared dependency announced by tag", answer([A], tags=["dependsOn:x"]),
+         record(**{A: "REACHES_CHANGE", C: "DECLARES_CHANGED_PATH"}), False, {}),
+        ("a declared dependency announced by its entry", answer([A], scopedDependsOn=["glob{x}"]),
+         record(**{A: "REACHES_CHANGE", C: "DECLARES_CHANGED_PATH"}), False, {}),
+        ("a whole-class runner announced", answer([A], reasons=[
+            "the task does not run on the JUnit Platform, so its runner decides whole classes "
+            "when the tests run"]),
+         record(**{A: "REACHES_CHANGE", C: "CLASS_RUNS_WHOLE"}), False, {}),
+        ("the engine's own row", answer([A]),
+         record(**{A: "REACHES_CHANGE", "[engine:junit-jupiter]": "SELECTION_NOT_REQUESTED"}),
+         False, {}),
+        ("a pinned test unannounced", answer([A]),
+         record(**{A: "REACHES_CHANGE", C: "ALWAYS_RUN"}), False,
+         {"unannounced": {"count": 1, "tests": [C]}}),
+        ("a tagged test behind an unfinished scan", answer([A], tagScanIncomplete="timeout"),
+         record(**{A: "REACHES_CHANGE", C: "ALWAYS_RUN"}), False,
+         {"unannounced-tagged": {"count": 1, "tests": [C]}}),
+        ("a new test behind a complete answer", answer([A], complete=True),
+         record(**{A: "REACHES_CHANGE", C: "NOT_IN_MAP"}), False,
+         {"unannounced": {"count": 1, "tests": [C]},
+          "incomplete-unsaid": {"count": 1, "tests": [C]}}),
+        ("a listed test the run left out", answer([A, D]), record(**{A: "REACHES_CHANGE"}), False,
+         {"not-run": {"count": 1, "tests": [D]}}),
+        ("class rounding announced", answer([A], reasons=[
+            "selection is rounded up to whole classes when the tests run"]),
+         record(**{A: "REACHES_CHANGE", C: "CLASS_GRANULARITY"}), False, {}),
+        ("a test the rules reach yet the answer left out", answer([A]),
+         record(**{A: "REACHES_CHANGE", C: "SHARES_JVM_WITH_CHANGE"}), False,
+         {"unannounced": {"count": 1, "tests": [C]}}),
+    ]
+    for label, given, run, declined, wanted in cases:
+        got = hr.compare_query(given, run, declined)
+        if got.get("kinds") != wanted:
+            failures += fail(f"{label}: {got}")
+    many = {f"[engine:junit-jupiter]/[class:p.T]/[method:m{i:02d}()]": "ALWAYS_RUN"
+            for i in range(25)}
+    got = hr.compare_query(answer([]), record(**many), False)["kinds"]["unannounced"]
+    if got["count"] != 25 or len(got["tests"]) != hr.QUERY_IDS:
+        failures += fail(f"25 unannounced tests: {got}")
+    if hr.compare_query(answer([A]), None) != {"answer": "selected",
+                                               "not_compared": "no-decision-record"}:
+        failures += fail("a map with no record and no decline was compared")
+    if hr.compare_query(None, record(**reach)) != {"answer": "unanswered"}:
+        failures += fail("a map with no answer was compared")
+    got = hr.compare_query(answer([A, B, D]), {**record(**{A: "REACHES_CHANGE"}),
+                                               "decided": [(A, "included/REACHES_CHANGE")]})
+    if got != {"answer": "selected", "kinds": {}, "not_discovered": 2}:
+        failures += fail(f"listed tests the run never discovered: {got}")
+    for outcome in (None, "not-decided"):
+        got = hr.compare_query(answer([A]), record(outcome, **reach))
+        if got != {"answer": "selected", "not_compared": "outcome-unknown"}:
+            failures += fail(f"a record whose outcome is {outcome}: {got}")
+    return failures
+
+
+def case_a_map_without_a_record_is_declined_only_by_its_own_decline():
+    failures = 0
+    listed = {"answers": {"m1": answer([A]), "m2": answer([A])}}
+    for label, asked, declines, wanted in (
+            ("one map, its task declined", {"answers": {"m1": answer([A])}},
+             {":core:test": "jvm-version"}, {"m1"}),
+            ("a reactor, one module declined", listed, {"a surefire (default-test)": "x"}, set()),
+            ("a reactor, the whole build declined", listed, {"*": "maven-version"}, {"m1", "m2"})):
+        got = hr.compare_queries(asked, {}, declines)["maps"]
+        declined = {name for name, entry in got.items()
+                    if entry.get("kinds") == {"full-run": {"run": "declined"}}}
+        if declined != wanted or any(e.get("not_compared") != "no-decision-record"
+                                     for n, e in got.items() if n not in wanted):
+            failures += fail(f"{label}: {got}")
+    return failures
+
+
+def case_a_walk_asks_the_query_before_each_selecting_run_and_compares_it():
+    failures = 0
+    name = "core-test-1"
+    stubs = Stubs(full={"c2": (hr.BUILD_FAILED, ())}, explain={"c1": [{"loosened": []}]},
+                  query={"c1": {"answers": {name: answer([A])}},
+                         "c3": {"cause": "query-failed", "cause_detail": "boom", "log": "q.log"}},
+                  records={"c1": {name: record(**{A: "REACHES_CHANGE"})},
+                           "c3": {name: record(**{A: "REACHES_CHANGE"})}})
+    _, rows = walk(stubs, pairs("c1", "c2", "c3", "c4"), explain=True, query=True)
+    asks = [c for c in stubs.calls if c[0] in ("explain", "query", "select")]
+    if asks[:3] != [("explain", "c1", "staged-p0"), ("query", "c1", "staged-p0"),
+                    ("select", "c1", "staged-p0")]:
+        failures += fail(f"the asks at c1: {asks}")
+    # c2 does not build, so c3's parent is no map: it records and asks nothing.
+    if [c[1] for c in asks if c[0] == "query"] != ["c1", "c2", "c4"]:
+        failures += fail(f"the commits the query was asked at: {asks}")
+    if rows[0]["query"] != {"maps": {name: {"answer": "selected", "kinds": {}}}}:
+        failures += fail(f"an agreeing row: {rows[0].get('query')}")
+    if "query" in rows[1] or "query" in rows[2]:
+        failures += fail(f"an excluded row carries a query: {rows[1:3]}")
+    if rows[3]["query"] != {"maps": {}, "cause": "no-answer", "cause_detail": None, "log": None}:
+        failures += fail(f"a row whose ask returned nothing: {rows[3].get('query')}")
+    stubs = Stubs(query={"c1": {"cause": "query-failed", "cause_detail": "boom", "log": "q.log"}},
+                  records={"c1": {name: record(**{A: "REACHES_CHANGE"})}})
+    _, rows = walk(stubs, pairs("c1"), query=True)
+    if rows[0]["query"] != {"maps": {name: {"answer": "unanswered"}}, "cause": "query-failed",
+                            "cause_detail": "boom", "log": "q.log"}:
+        failures += fail(f"an unanswered ask's row: {rows[0]['query']}")
+    _, rows = walk(Stubs(), pairs("c1", "c2"))
+    if any("query" in row for row in rows) or "query" in hr.sums(rows):
+        failures += fail(f"a walk without the ask wrote a query: {rows}")
+    stubs = Stubs(query={})
+    _, rows = walk(stubs, pairs("c1", "c2"), budget=0, query=True)
+    if any(c[0] == "query" for c in stubs.calls) or \
+            [row.get("reason") for row in rows] != ["budget", "budget"]:
+        failures += fail(f"a walk out of budget asked the query: {stubs.calls}")
+    return failures
+
+
+def case_the_query_sums_and_page_count_each_pair_once():
+    failures = 0
+    measured = {"outcome": hr.MEASURED, "selected_executions": 1, "full_executions": 2,
+                "at_risk": [], "missed": [], "flaky": [], "failing_both": 0}
+    agree = {"answer": "selected", "kinds": {}}
+    full = {"answer": "everything", "kinds": {"full-run": {"run": "narrowed"}}}
+    gone = {"answer": "selected", "kinds": {"not-run": {"count": 2, "tests": [A, B]}}}
+    rows = [{"sha": "c1" * 6, "parent": "c0", **measured,
+             "query": {"maps": {"m": agree, "n": gone}}},
+            {"sha": "c2" * 6, "parent": "c1", **measured, "query": {"maps": {"m": full}}},
+            {"sha": "c3" * 6, "parent": "c2", **measured,
+             "query": {"maps": {"m": {"answer": "unanswered"}}, "cause": "query-failed",
+                       "cause_detail": "boom", "log": "q.log"}}]
+    got = hr.sums(rows)["query"]
+    wanted = {"pairs": 4, "compared": 3, "agreeing": 1, "kinds": {"full-run": 1, "not-run": 1},
+              "unanswered": 1, "not_compared": 0, "asks_unanswered": {"query-failed": 1}}
+    if got != wanted:
+        failures += fail(f"the query sums: {got}")
+    merged = {"projects": {"demo": {"sums": hr.sums(rows), "first": "c1", "last": "c3",
+                                    "rows": rows}}, "missing": [], "caveats": []}
+    text = hr.page(merged)
+    if "### Query against the run" not in text \
+            or "| demo | 4 | 1 of 3 | 1 | 0 | 0 | 0 | 1 | 1, 1 `query-failed` | 0 |" not in text \
+            or "- demo c2c2c2c2c2c2 `m`: `full-run` narrowed" not in text \
+            or "- demo c1c1c1c1c1c1 `n`: `not-run` 2" not in text:
+        failures += fail(f"the page's query table:\n{text}")
+    for row in rows:
+        del row["query"]
+    if "Query against the run" in hr.page({**merged, "projects": {"demo": {
+            **merged["projects"]["demo"], "sums": hr.sums(rows)}}}):
+        failures += fail("a file written before the query ask shows its table")
+    return failures
+
+
+def case_the_query_ask_reads_each_maps_fresh_answer_or_says_why():
+    failures = 0
+    if (hr.query_task(":core:test"), hr.query_task("jvmTest")) != \
+            (":core:yoriwakeQueryTest", "yoriwakeQueryJvmTest"):
+        failures += fail("the test task's query name")
+    directory = tempfile.mkdtemp(prefix="history-query-")
+    TMP.append(directory)
+    maps = [os.path.join(directory, name) for name in ("m1", "m2")]
+    for path in maps:
+        os.makedirs(path)
+    builds = hr.Builds.__new__(hr.Builds)
+    builds.reactor, builds.maven, builds.counter, builds.logs = False, False, 0, directory
+    builds.checkout, builds.project, builds.task = directory, {}, ":core:test"
+    builds.map_dirs = lambda: maps
+    calls = []
+    for code, written, wanted in ((0, True, None), (1, False, "query-failed"),
+                                  (0, False, "no-answer")):
+        def gradle(checkout, project, args, log_path, code=code, written=written):
+            calls.append(args)
+            with open(log_path, "w") as handle:
+                handle.write(GRADLE_REFUSAL if code else "")
+            if written:
+                with open(os.path.join(maps[0], "query.json"), "w") as handle:
+                    json.dump(answer([A]), handle)
+            return code, 1.0
+        builds.run = type("Run", (), {"INIT_SCRIPT_ARGS": [], "TIMING_ARM_FLAGS": [],
+                                      "gradle": staticmethod(gradle)})
+        if not written:
+            # The earlier ask's answer, which this ask must not read as its own.
+            os.utime(os.path.join(maps[0], "query.json"), (0, 0))
+        got = builds.query("base")
+        if wanted is None and got != {"answers": {"m1": answer([A])}}:
+            failures += fail(f"a fresh answer: {got}")
+        if wanted is not None and (got.get("cause") != wanted
+                                   or not str(got.get("log")).endswith("-query.log")):
+            failures += fail(f"an ask that answered nothing (exit {code}): {got}")
+    if calls[0] != [":core:yoriwakeQueryTest", "-Pyoriwake.base=base"]:
+        failures += fail(f"the Gradle query command: {calls[0]}")
+    module, calls = _module_builds({"name": "camel", "build": "maven", "module": "core/camel-util"})
+    module.query("base")
+    if calls[0][:4] != ["-pl", "core/camel-util", "-am", "test-compile"] \
+            or not calls[0][4].endswith(":query") or "-Dyoriwake.base=base" not in calls[0] \
+            or any("mode" in argument for argument in calls[0]):
+        failures += fail(f"the module walk's query: {calls}")
+    return failures
 
 
 GRADLE_REFUSAL = """FAILURE: Build failed with an exception.

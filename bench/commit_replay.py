@@ -380,9 +380,14 @@ def not_replayed(project, reason):
 
 def explain_task(task_path):
     """`:m:test` as `:m:yoriwakeExplainTest`."""
+    return plugin_task("yoriwakeExplain", task_path)
+
+
+def plugin_task(prefix, task_path):
+    """The plugin's own task for a test task: `:m:test` with `prefix` as `:m:<prefix>Test`."""
     head, _, name = task_path.rpartition(":")
-    return f"{head}:yoriwakeExplain{name[:1].upper()}{name[1:]}" if head else \
-        f"yoriwakeExplain{name[:1].upper()}{name[1:]}"
+    own = f"{prefix}{name[:1].upper()}{name[1:]}"
+    return f"{head}:{own}" if head else own
 
 
 def replay_project(project, checkout, commits, budget_minutes, scratch=None, publish=False):

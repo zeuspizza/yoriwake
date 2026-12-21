@@ -556,6 +556,7 @@ A row:
 | `flaky` | tests the selecting run missed that passed in one of three runs of their class alone, without the plugin |
 | `failing_both` | tests failing at the parent and the commit, never at risk |
 | `optimistic` | the explain task's answer under `yoriwake.mode=optimistic`: `executions` (the selecting run's, less the tests it loosens), `loosened`, `missed`, `flaky` (re-run tests only this mode would have missed); `{"unanswered": true, "cause", "cause_detail", "log"}` when no explanation came back: `explain-failed` (the build failed; the detail is the log's innermost cause line) or `no-explanation` (it passed and wrote none), `log` the ask's log; absent when not asked |
+| `query` | on a measured row, unless `--no-query`: the default-mode query, asked before the selecting run on the same map and base, against what that run included. `maps`, per map directory: `answer` (`selected`, `everything`, or `unanswered` when this map has no fresh `query.json`), then either `not_compared` (`no-decision-record`: the run left no record and the plugin declined neither the build nor a one-map walk's task; `outcome-unknown`: the record's outcome is neither `narrowed` nor `full-run`, as when its parts disagree) or `kinds`, each divergence found, empty when the two agree: `full-run` (`run`: `narrowed`, `full-run` or `declined`; one side ran everything and the other did not), `unannounced` (the run included a test the answer neither lists nor announces: a `NOT_IN_MAP` test whose class is in neither `notInMapClasses` nor `changedTestClasses`, an `ALWAYS_RUN` one with `alwaysRunPatterns` and `tags` empty, a `DECLARES_CHANGED_PATH` one with `tags` and `scopedDependsOn` empty, a whole-class one with no `incompleteReasons` line naming whole classes, or one included for any other reason; record rows naming no test class, such as an engine's own, are left out), `unannounced-tagged` (likewise for a pin or declared-dependency tag while `tagScanIncomplete` is set), `incomplete-unsaid` (the answer says `complete: true` and the run included a test outside its list; filed beside `unannounced`), `not-run` (the answer lists a test the run did not include), each with `count` and up to 20 `tests` (engine ids); and `not_discovered`, how many listed tests the run never decided (deleted or renamed at the commit), counted apart from any divergence. When the ask answered no map, also `cause` (`query-failed`: the build failed, `cause_detail` the log's innermost cause line; `no-answer`: it passed and wrote none) and `log` |
 | `isolated` | with `--isolated`: the selecting run against the isolated map, `selected_executions`, `narrowed`, `missed`, `flaky`, measured against the shared full run, and `recorded` (whether the isolated map was re-recorded here) |
 | `seconds`, `seconds_by_run` | the pair, and its selecting and full runs |
 | `kind` | in a `window=set` run, the kind of change the history set's entry is labelled with; absent in other runs |
@@ -567,8 +568,10 @@ reason), `selected_executions` and `full_executions` over the measured pairs, `s
 `missed_narrowed` over the narrowed ones, `at_risk_unchanged` and `at_risk_unchanged_narrowed`
 likewise (null when a measured row predates them), `flaky`, `failing_both`, the `optimistic` and `isolated`
 blocks over the pairs that answered (`optimistic` also counts the pairs `asked` and the
-`unanswered` ones by cause), and `sums` (measured and excluded make up the drawn, and every
-reason is one of the table's).
+`unanswered` ones by cause), `query` over the measured rows that asked it, per map: `pairs`,
+`compared`, `agreeing`, `kinds` (pairs per divergence kind), `unanswered`, `not_compared`, and
+`asks_unanswered` (rows whose ask answered no map, by cause), and `sums` (measured and excluded
+make up the drawn, and every reason is one of the table's).
 
 The merged file: `projects`, each with `scope`, `first`, `last`, `plugin_commits`, `shards`,
 `initial` per shard, `sums`, `rows` and `blastradius` (its published window, pairs and full-suite
