@@ -1,0 +1,17 @@
+# WHY THIS ONE: spring-petclinic built by its own `pom.xml` instead of its Gradle build, at the same
+# commit: the same application and tests (`@WebMvcTest` and `@DataJpaTest` slices over Spring Data
+# JPA, in-memory H2), the build tool the only difference. A control for spring-petclinic's rows,
+# and the first Maven Spring Boot application here. WebGoat was the first choice and is out: its
+# JaCoCo agent is only in a profile that also replaces Surefire's excludes (its UI tests then need
+# a running server), and its Surefire `argLine` leaves no room for an agent outside that profile.
+# Qualify before sweeping: bench/README.md, "Adding a project".
+name = "spring-petclinic-maven"
+url = "https://github.com/spring-projects/spring-petclinic.git"
+commit = "500158f732419217507c7656904b8e6aa1bcc0d6"
+build = "maven"
+module = ""
+test_plugin = "surefire"
+# Its format and checkstyle checks run at `validate`, before any test: a mutated source fails them
+# on formatting alone. Neither is part of what is measured.
+flags = ["-Dspring-javaformat.skip=true", "-Dcheckstyle.skip=true"]
+sources = ["src/main/java"]

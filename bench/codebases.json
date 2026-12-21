@@ -47,6 +47,7 @@
  "okio": "okio",
  "opentelemetry-java": "opentelemetry-java",
  "order-dependent": "order-dependent",
+ "realworld-springboot-java": "realworld-springboot-java",
  "resilience4j": "resilience4j",
  "rxjava": "rxjava",
  "shenyu": "shenyu",
@@ -54,6 +55,7 @@
  "spring-boot-webmvc-test": "spring",
  "spring-framework": "spring",
  "spring-petclinic": "spring-petclinic",
+ "spring-petclinic-maven": "spring-petclinic",
  "spring-security": "spring",
  "spring-test": "spring"
 }
