@@ -3976,6 +3976,41 @@ def case_every_harness_build_recompiles_in_full_what_it_compiles():
     return failures
 
 
+def case_every_harness_gradle_build_turns_file_system_watching_off():
+    """On macOS the daemon's watcher missed the harness's source edits: a compile task stayed
+    UP-TO-DATE after a mutation and the row ran unmutated code."""
+    import recall_check
+    failures = 0
+    seen = []
+    original = (run.run, run.test_progress_paths, run.yoriwake_checkout.commit, run.selector_digest,
+                run.PUBLISHED_SELECTOR_DIGEST, run.PUBLISHED_MAVEN_DIGEST, run.PUBLISHED_COMMIT,
+                recall_check.subprocess.run)
+    stamp = os.environ.pop(run.PUBLISHED_STAMP_VARIABLE, None)
+    run.run = lambda argv, *args, **kwargs: seen.append(argv) or (0, 0.0)
+    run.test_progress_paths = lambda checkout, project: []
+    run.yoriwake_checkout.commit, run.selector_digest = (lambda short=False: "abc"), (lambda: "digest")
+    try:
+        run.gradle(run.ROOT, {}, [":m:test"], os.devnull)
+        run.publish_plugin_under_test()
+        # Only around this call: subprocess.run is process-wide, and run.gradle's JVM sampler
+        # thread uses it too.
+        recall_check.subprocess.run = (
+            lambda argv, **kwargs: seen.append(argv) or subprocess.CompletedProcess(argv, 0))
+        recall_check.gradle(run.ROOT, [":m:test"], os.devnull)
+    finally:
+        (run.run, run.test_progress_paths, run.yoriwake_checkout.commit, run.selector_digest,
+         run.PUBLISHED_SELECTOR_DIGEST, run.PUBLISHED_MAVEN_DIGEST, run.PUBLISHED_COMMIT,
+         recall_check.subprocess.run) = original
+        if stamp is not None:
+            os.environ[run.PUBLISHED_STAMP_VARIABLE] = stamp
+    if len(seen) != 3:
+        failures += fail(f"expected a test build, a publish and a recall-check build, saw {len(seen)}")
+    for argv in seen:
+        if "--no-watch-fs" not in argv:
+            failures += fail(f"a harness Gradle build does not pass --no-watch-fs: {argv}")
+    return failures
+
+
 def case_a_build_given_a_timeout_hands_it_to_process_run_and_others_keep_its_own():
     """The isolated recording is bounded by its job's time left, not by every build's fixed limit:
     spring-security's took 3,000 s on one runner and was killed at 3,600 s on a slower one."""
@@ -6446,6 +6481,7 @@ CASES = (case_every_case_in_this_file_is_registered,
          case_a_harness_property_in_a_project_s_flags_is_read_by_a_script_they_pass,
          case_every_harness_build_turns_off_the_guests_own_test_selection,
          case_every_harness_build_recompiles_in_full_what_it_compiles,
+         case_every_harness_gradle_build_turns_file_system_watching_off,
          case_a_killed_build_stops_its_daemons_before_the_harness_goes_on,
          case_a_stop_that_fails_is_said_and_does_not_raise,
          case_every_harness_build_retries_a_failed_download_longer,

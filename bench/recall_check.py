@@ -238,7 +238,8 @@ def gradle(repo, args, log_path):
     started = time.time()
     with open(log_path, "w", encoding="utf-8", errors="replace") as log:
         process = subprocess.run(
-            [wrapper(repo)] + args + ["--console=plain"],
+            # The watcher missed source edits on macOS; see `run.NO_WATCH_FS`.
+            [wrapper(repo), "--no-watch-fs"] + args + ["--console=plain"],
             cwd=repo, stdout=log, stderr=subprocess.STDOUT, shell=False,
         )
     return process.returncode, round(time.time() - started, 1)

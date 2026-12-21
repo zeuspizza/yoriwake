@@ -367,7 +367,8 @@ def qualify(project, keep=False):
                              harness.build_dir(project))
     started = time.time()
     code, seconds = run(
-        [harness.wrapper(checkout), *harness.INIT_SCRIPT_ARGS, "-I", harness.GUEST_SELECTION_OFF]
+        [harness.wrapper(checkout), harness.NO_WATCH_FS, *harness.INIT_SCRIPT_ARGS,
+         "-I", harness.GUEST_SELECTION_OFF]
         + harness.daemon_jvm_flags(project)
         + harness.guest_flags(project) + [task, "--no-build-cache", "--console=plain"],
         checkout, log, timeout=QUALIFY_TIMEOUT, stall_seconds=QUALIFY_STALL,

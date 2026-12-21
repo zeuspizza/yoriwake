@@ -682,6 +682,27 @@ def _maven_qualify(log_text, tests=None, failures=0):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def case_the_qualifying_build_turns_file_system_watching_off():
+    """Every Gradle build the benchmark starts passes --no-watch-fs; see `run.NO_WATCH_FS`."""
+    seen = []
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, "m"), exist_ok=True)
+        with open(os.path.join(tmp, "settings.gradle"), "w", encoding="utf-8") as handle:
+            handle.write("")
+        saved = qualify.run, qualify.harness.checkout_project, qualify.harness.stage_checkout
+        qualify.run = lambda argv, *a, **k: seen.append(argv) or (1, 1.0)
+        qualify.harness.checkout_project = lambda project: tmp
+        qualify.harness.stage_checkout = lambda checkout, project: (None, [])
+        try:
+            qualify.qualify({"name": "p", "url": "u", "commit": "a" * 40, "module": "m"})
+        finally:
+            qualify.run, qualify.harness.checkout_project, qualify.harness.stage_checkout = saved
+    if len(seen) != 1 or "--no-watch-fs" not in seen[0]:
+        print(f"  FAIL: the qualifying build does not pass --no-watch-fs: {seen}")
+        return 1
+    return 0
+
+
 def case_a_declined_maven_execution_is_not_qualified_and_names_its_token():
     verdict = _maven_qualify(
         "[WARNING] [yoriwake] app surefire:test (default-test) declined, no-jacoco-plugin: app has "
@@ -770,6 +791,7 @@ def case_a_maven_fixture_copy_commits_no_target_and_target_survives_restore():
 
 
 CASES = (case_a_maven_root_is_screened_only_when_the_project_file_says_maven,
+         case_the_qualifying_build_turns_file_system_watching_off,
          case_a_declined_maven_execution_is_not_qualified_and_names_its_token,
          case_a_maven_build_that_fails_after_its_tests_is_not_qualified,
          case_a_maven_run_that_ran_no_tests_does_not_read_an_earlier_runs_reports,
