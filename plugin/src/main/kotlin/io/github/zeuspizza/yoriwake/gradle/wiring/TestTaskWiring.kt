@@ -1427,9 +1427,9 @@ private const val UNNAMED_DO_FIRST = "Execute doFirst {} action"
 /**
  * The first action of [test] whose code no record shows, or null when there is none: anything but
  * Gradle's own test execution, yoriwake's actions, the two actions of the `org.gradle.test-retry`
- * plugin, and the one unnamed action JaCoCo adds when it is on for the task ([jacocoOn]). A build's
- * or a plugin's action can change what the tests run with in ways no input names; most are told
- * apart only by names and counts.
+ * plugin, the actions the Develocity plugin adds to every test task, and the one unnamed action
+ * JaCoCo adds when it is on for the task ([jacocoOn]). A build's or a plugin's action can change what
+ * the tests run with in ways no input names; most are told apart only by names and counts.
  */
 internal fun untrustedAction(test: Test, jacocoOn: Boolean): String? {
     var jacoco = if (jacocoOn) 1 else 0
@@ -1437,7 +1437,7 @@ internal fun untrustedAction(test: Test, jacocoOn: Boolean): String? {
         val name = (action as? org.gradle.api.Describable)?.displayName ?: return "an action Gradle names no way"
         when {
             name == "Execute executeTests" || name == "Execute $YORIWAKE_ACTION" || name == "Execute ${LastLook.NAME}" -> Unit
-            isTestRetryAction(action) -> Unit
+            isTrustedPluginAction(action) -> Unit
             name == UNNAMED_DO_FIRST && jacoco > 0 -> jacoco--
             else -> return name
         }
@@ -1456,19 +1456,56 @@ private val TEST_RETRY_ACTIONS = setOf("InitTaskAction", "FinalizeTaskAction")
 private const val TEST_RETRY_CONFIGURER = "org.gradle.testretry.internal.config.TestTaskConfigurer\$"
 
 /**
- * Whether [action] is one of [TEST_RETRY_ACTIONS], read through Gradle's internal action wrapper
- * and test-retry's own conditional one; false, so the action is untrusted, when either cannot be
- * read.
+ * Whether [action] is one of [TEST_RETRY_ACTIONS] or a [isDevelocityAction], read through Gradle's
+ * internal action wrapper and test-retry's own conditional one; false, so the action is untrusted,
+ * when either cannot be read.
  */
-private fun isTestRetryAction(action: Any): Boolean = runCatching {
+private fun isTrustedPluginAction(action: Any): Boolean = runCatching {
     fun Any.field(name: String): Any =
         javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)
     var inner = action.field("action")
     if (inner.javaClass.name == TEST_RETRY_CONFIGURER + "ConditionalTaskAction") {
         inner = inner.field("delegate")
     }
-    inner.javaClass.name in TEST_RETRY_ACTIONS
+    inner.javaClass.name in TEST_RETRY_ACTIONS || isDevelocityAction(inner.javaClass)
 }.getOrDefault(false)
+
+private const val DEVELOCITY_TEST = "com.gradle.enterprise.gradleplugin.testacceleration.internal."
+
+/**
+ * The actions the Develocity plugin adds to every test task, under obfuscated names that held from
+ * 4.0.2 to 4.6.1. Its built-in test retry adds the same pair as test-retry (`f.a$b`, `f.a$c`): the
+ * first swaps in its bundled copy of test-retry's executer, the second reports the rounds.
+ * Develocity's retry settings are not task inputs, so a build edit changing them goes unseen; they
+ * only change the outcome of a test that passed or was skipped after a retry, which is recorded flaky
+ * and runs on every later change. The other four serve Test Distribution and Predictive Test
+ * Selection (`task.b`, `task.c$b`, `task.c$c`) and the build scan (`task.a$a`); with either feature on,
+ * yoriwake declines the task and every test runs, so they are trusted only where both are off.
+ */
+private val DEVELOCITY_ACTIONS = setOf("f.a\$b", "f.a\$c", "task.b", "task.c\$b", "task.c\$c", "task.a\$a")
+    .mapTo(HashSet()) { DEVELOCITY_TEST + it }
+
+private const val DEVELOCITY_RETRY_ACTION = DEVELOCITY_TEST + "f.a\$a"
+
+internal const val DEVELOCITY_RETRY_EXECUTER =
+    "com.gradle.scan.plugin.internal.dep.org.gradle.testretry.internal.executer.RetryTestExecuter"
+
+/**
+ * Whether [type] is one of [DEVELOCITY_ACTIONS], or the subclass Gradle generates for one it
+ * instantiates (`_Decorated`), anchored to the Develocity plugin's own jar: both come from the jar
+ * that holds Develocity's bundled retry executer, and a retry action extends the pair's common
+ * superclass. A class of the build's under one of these names is not trusted, nor a retry name a later
+ * release reuses for a class outside the retry code; the other four are trusted by name within that
+ * jar, so a later release reusing one of them for something else would be.
+ */
+internal fun isDevelocityAction(type: Class<*>): Boolean {
+    val declared = type.superclass?.takeIf { type.name == it.name + "_Decorated" } ?: type
+    if (declared.name !in DEVELOCITY_ACTIONS) return false
+    if (declared.name.startsWith(DEVELOCITY_TEST + "f.") && declared.superclass?.name != DEVELOCITY_RETRY_ACTION) return false
+    val executer = runCatching { Class.forName(DEVELOCITY_RETRY_EXECUTER, false, type.classLoader) }.getOrNull() ?: return false
+    val jar = executer.protectionDomain?.codeSource?.location ?: return false
+    return listOf(type, declared).all { jar == it.protectionDomain?.codeSource?.location }
+}
 
 /**
  * The files the tasks [test] depends on write, those of a task any of whose outputs is on its
