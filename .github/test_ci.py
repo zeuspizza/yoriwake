@@ -4058,6 +4058,54 @@ def case_the_gradle_seed_resolves_each_listed_module_but_not_the_fixtures_own():
     return problems
 
 
+def case_the_gradle_seed_resolves_again_what_it_already_holds():
+    """Without it, a repository added to the seed build is asked by every fixture for every module
+    seeded before."""
+    with tempfile.TemporaryDirectory() as root:
+        for path in ("org.a/b/1/ab12/b-1.jar", "org.a/b/1/cd34/b-1.pom", "dev/x/1/aa02/x-1.jar"):
+            held = os.path.join(root, "seed", "caches", "modules-2", "files-2.1", *path.split("/"))
+            os.makedirs(os.path.dirname(held))
+            open(held, "w").close()
+        listing = os.path.join(root, "test-kit-homes.txt")
+        with open(listing, "w", encoding="utf-8") as handle:
+            handle.write("  caches/modules-2/files-2.1/org.c/d/2/ef56/d-2.jar\t7\t2026-11-21T00:00:00Z\n")
+        ran = []
+        ci.gradle_seed(os.path.join(root, "seed"), [listing], "9.8.0", run=lambda command, cwd, env: ran.append(
+            open(os.path.join(cwd, "coordinates.tsv"), encoding="utf-8").read()) or 0)
+    if ran != ["org.a:b:1\tb-1.jar\torg.a:b:1@jar\norg.c:d:2\td-2.jar\torg.c:d:2@jar\n"]:
+        return fail(f"the seed build does not resolve what the seed holds beside what is listed: {ran}")
+    return 0
+
+
+def case_the_gradle_seed_asks_the_fixtures_repositories_in_their_order():
+    """A module of a repository the seed build lacks is only printed as not seeded, and every run
+    downloads it again; one a repository is asked after is not recorded as missing there, and every
+    fixture asks that repository for it."""
+    # `google()` and the like, and a remote repository by its URL.
+    shorthand = re.compile(r"""\b(google|mavenCentral|gradlePluginPortal)\(\)""")
+    remote = re.compile(r"""\bmaven\b[\s({]*(?:url\s*=\s*)?(?:uri\()?\\?["'](https?://[^"'\\]+)""")
+    block = re.search(r"^repositories \{\n(.*?)^\}", ci.SEED_BUILD, re.M | re.S)
+    body = re.sub(r"(?m)^\s*//.*", "", block.group(1)) if block else ""
+    asked = shorthand.findall(body)
+    known = set(asked + remote.findall(body))
+    declared = {}
+    for dirpath, _, names in os.walk(os.path.join(REPOSITORY, "plugin", "src", "functionalTest")):
+        for name in sorted(names):
+            if name.endswith(".kt"):
+                with open(os.path.join(dirpath, name), encoding="utf-8") as handle:
+                    text = handle.read()
+                for repository in shorthand.findall(text) + remote.findall(text):
+                    declared.setdefault(repository, name)
+    if not any(name.startswith("https://") for name in declared) or "google" not in declared:
+        return fail("no fixture declares Google's repository or one by its URL: the search no longer applies")
+    problems = 0
+    for repository in sorted(set(declared) - known):
+        problems += fail(f"{declared[repository]} declares {repository}, which the seed build does not ask")
+    if asked != ["google", "mavenCentral", "gradlePluginPortal"]:
+        problems += fail(f"the seed build asks {asked}, not in the order the Android fixtures do")
+    return problems
+
+
 def case_the_seed_size_counts_metadata_and_files():
     """An index that grew while no file was downloaded still counts as growth."""
     with tempfile.TemporaryDirectory() as root:
@@ -4095,7 +4143,10 @@ def gradle_seed_problems(text, versions=None):
             condition = re.search(r"^    if: (.*)$", block, re.M)
             if not condition or "github.event_name == 'push'" not in condition.group(1):
                 problems.append("job gradle-seed saves a seed from more than a push to main")
-            check = block.find("the seed stays under 500 MB")
+            check = block.find("the seed stays under ")
+            limit = re.search(r"the seed stays under (\d+) MB.*?-le (\d+) \].*?over (\d+) MB", block, re.S)
+            if limit and not int(limit.group(1)) * 1024 * 1024 == int(limit.group(2)) == int(limit.group(3)) * 1024 * 1024:
+                problems.append(f"job gradle-seed names another size limit than it checks: {limit.groups()}")
             save = block.find("actions/cache/save@")
             if save < 0 or check < 0 or save < check:
                 problems.append("job gradle-seed saves the seed before its size check, or never")
@@ -4177,6 +4228,7 @@ def case_a_gradle_suite_job_without_the_seed_is_reported():
     for edited, expected in (
         (text.replace(block, block.replace("github.event_name == 'push' && ", "")), "more than a push"),
         (text.replace(block, block.replace(check, "") + check), "before its size check"),
+        (text.replace(block, block.replace("-le 734003200", "-le 524288000")), "another size limit"),
         (text.replace(block, block.replace("for version in 8.14 9.8.0", "for version in 8.14")),
          "not the suites' Gradle versions"),
     ):
@@ -7321,6 +7373,8 @@ CASES = (
     case_no_test_kit_home_is_said_rather_than_silent,
     case_a_tooling_api_home_is_listed_too,
     case_the_gradle_seed_resolves_each_listed_module_but_not_the_fixtures_own,
+    case_the_gradle_seed_resolves_again_what_it_already_holds,
+    case_the_gradle_seed_asks_the_fixtures_repositories_in_their_order,
     case_the_seed_size_counts_metadata_and_files,
     case_every_job_running_the_gradle_suite_reads_the_seed,
     case_a_gradle_suite_job_without_the_seed_is_reported,

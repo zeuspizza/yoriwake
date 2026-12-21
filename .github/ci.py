@@ -1011,6 +1011,23 @@ TEST_KIT_HOMES = (TEST_KIT_HOME, ".gradle-tooling-api-")
 DOWNLOADED = os.path.join("caches", "modules-2", "files-2.1")
 
 
+def home_listing(root):
+    """Every file the Gradle user home `root` downloaded, as `test_kit_listing` lists it."""
+    lines = []
+    unreadable = lambda error: lines.append(f"  {os.path.relpath(error.filename, root)}\tERROR {error}")
+    for files_dir, _, names in sorted(os.walk(os.path.join(root, DOWNLOADED), onerror=unreadable)):
+        for name in sorted(names):
+            path = os.path.join(files_dir, name)
+            try:
+                found = os.stat(path)
+            except OSError as error:
+                lines.append(f"  {os.path.relpath(path, root)}\tERROR {error}")
+                continue
+            modified = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(found.st_mtime))
+            lines.append(f"  {os.path.relpath(path, root)}\t{found.st_size}\t{modified}")
+    return lines
+
+
 def test_kit_listing(build_tmp):
     """Every file each TestKit home under `build_tmp` downloaded, with its size and modification
     time, one per line; an entry that cannot be read is listed with the error instead.
@@ -1023,17 +1040,7 @@ def test_kit_listing(build_tmp):
         for home in sorted(name for name in dirnames if name.startswith(TEST_KIT_HOMES)):
             root = os.path.join(dirpath, home)
             lines.append(root)
-            unreadable = lambda error: lines.append(f"  {os.path.relpath(error.filename, root)}\tERROR {error}")
-            for files_dir, _, names in sorted(os.walk(os.path.join(root, DOWNLOADED), onerror=unreadable)):
-                for name in sorted(names):
-                    path = os.path.join(files_dir, name)
-                    try:
-                        found = os.stat(path)
-                    except OSError as error:
-                        lines.append(f"  {os.path.relpath(path, root)}\tERROR {error}")
-                        continue
-                    modified = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(found.st_mtime))
-                    lines.append(f"  {os.path.relpath(path, root)}\t{found.st_size}\t{modified}")
+            lines += home_listing(root)
     return lines
 
 
@@ -1108,15 +1115,21 @@ def seed_coordinates(listings):
 # Each coordinate as its own detached, non-transitive configuration with a Java runtime
 # classpath's attributes: Gradle picks the variant from the module's metadata as a fixture does
 # and files it under the same index entries. A platform (a BOM) resolves as one. A coordinate that
-# does not resolve is printed and the rest go on. Central first, then the plugin portal, as the
-# fixtures declare them: Gradle files what it found per repository.
+# does not resolve is printed and the rest go on. Google's repository (the Android Gradle plugin),
+# Central, then the plugin portal, in the fixtures' order: Gradle files what it found, or did not,
+# per repository. Last, the one repository a single fixture declares, for the two groups it takes.
 SEED_BUILD = """
 plugins {
     id 'java'
 }
 repositories {
+    google()
     mavenCentral()
     gradlePluginPortal()
+    maven {
+        url = 'https://repo.gradle.org/gradle/libs-releases'
+        content { includeGroup('net.rubygrapefruit'); includeGroup('org.gradle.fileevents') }
+    }
 }
 def resolve(String notation, boolean platform) {
     def runtime = configurations.runtimeClasspath.attributes
@@ -1149,10 +1162,16 @@ file('coordinates.tsv').eachLine { line ->
 
 def gradle_seed(home, listings, version, run=subprocess.call):
     """Resolves into the Gradle user home `home`, under Gradle `version`, every module the listings
-    name; the build's exit code. The distribution is kept beside the build, not in `home`."""
-    coordinates = seed_coordinates(listings)
+    name; the build's exit code. The distribution is kept beside the build, not in `home`.
+
+    What `home` already holds is resolved again, from its cache: a repository added to the seed
+    build since is then recorded as lacking it, and no fixture build asks that repository for it."""
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     with tempfile.TemporaryDirectory() as build:
+        held = os.path.join(build, "held.txt")
+        with open(held, "w", encoding="utf-8") as handle:
+            handle.write("".join(line + "\n" for line in home_listing(home)))
+        coordinates = seed_coordinates([*listings, held])
         os.makedirs(os.path.join(build, "gradle", "wrapper"))
         shutil.copy2(os.path.join(root, "gradlew"), os.path.join(build, "gradlew"))
         shutil.copy2(os.path.join(root, "gradle", "wrapper", "gradle-wrapper.jar"),
