@@ -223,6 +223,7 @@ class ReferenceTest {
     /** Names the docs quote that are not this project's, each with why it is quoted. */
     private val foreignNames = mapOf(
         "java-library" to "Gradle's own plugin, which applies java",
+        "native-maven-plugin" to "GraalVM's Maven plugin, whose test goal builds an image from the tests that ran",
         "gradle-git-properties" to "a third-party plugin that writes git.properties onto the classpath",
     )
 
