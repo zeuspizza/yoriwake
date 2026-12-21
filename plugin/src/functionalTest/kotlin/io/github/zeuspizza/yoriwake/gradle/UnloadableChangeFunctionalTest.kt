@@ -123,6 +123,31 @@ class UnloadableChangeFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `under otherModulesStrict a second edit of another module's test class runs the task again`(@TempDir dir: File) {
+        twoModules(dir)
+        val strict = arrayOf(":b:test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-Pyoriwake.otherModulesStrict")
+        write(dir, "a/src/test/java/dev/a/ThingTest.java", test("dev.a", "ThingTest", "assertEquals(2, new Thing().n() + 1);"))
+        runner(dir, *strict).build()
+        write(dir, "a/src/test/java/dev/a/ThingTest.java", test("dev.a", "ThingTest", "assertEquals(3, new Thing().n() + 2);"))
+
+        val output = runner(dir, *strict).build().output
+
+        assertFalse(":b:test UP-TO-DATE" in output, output)
+    }
+
+    @Test
+    fun `under otherModulesStrict an untracked file that cannot be read does not fail the build`(@TempDir dir: File) {
+        twoModules(dir)
+        val file = File(dir, "docker-data/owned-by-root").apply { parentFile.mkdirs(); writeText("x") }
+        org.junit.jupiter.api.Assumptions.assumeTrue(makeUnreadable(file))
+        try {
+            runner(dir, ":b:test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-Pyoriwake.otherModulesStrict").build()
+        } finally {
+            makeReadable(file)
+        }
+    }
+
+    @Test
     fun `another module's changed test class a path handed to the test JVM reaches still forces`(@TempDir dir: File) {
         twoModules(dir, extra = "tasks.test { systemProperty(\"a.tests\", rootDir.resolve(\"a/build/classes/java/test\").path) }")
         write(dir, "a/src/test/java/dev/a/ThingTest.java", test("dev.a", "ThingTest", "assertEquals(2, new Thing().n() + 1);"))

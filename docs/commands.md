@@ -148,7 +148,7 @@ Every property is a Gradle project property: `-P<name>` on the command line or i
 | `yoriwake.narrowDependencies` | Judge a changed build file by its text when the map records no test inputs. Overrides the build's `narrowDependencies`; `=false` turns it off. See [Dependency bumps](reference.md#dependency-bumps). |
 | `yoriwake.narrowLineOnlyChanges` | Let a selecting run narrow an edit that changes only comments, blank lines or line breaks. Overrides the build's `narrowLineOnlyChanges`; `=false` turns it off. See [Line-only changes](reference.md#line-only-changes). |
 | `yoriwake.isolatedCapture` | Record the map with a fresh test JVM per test class. Slower to record, narrower to select; a selecting run is unchanged. See [Recording each test class in its own JVM](reference.md#recording-each-test-class-in-its-own-jvm). |
-| `yoriwake.isolatedCaptureForks=<N>` | With `yoriwake.isolatedCapture`: run up to `<N>` test JVMs at a time, or the machine's processors for `cores`, while recording in isolation; never fewer than the build's own. Off by default, and does nothing without `isolatedCapture`. See [Recording each test class in its own JVM](reference.md#recording-each-test-class-in-its-own-jvm). |
+| `yoriwake.isolatedCaptureForks=<N>` | With `yoriwake.isolatedCapture`: run up to `<N>` test JVMs at a time, or the machine's processors for `cores`, while recording in isolation; never fewer than the build's own. With `yoriwake.isolatedCaptureBudget`: on how many the picked classes run, 4 by default. Off by default, and does nothing without one of the two. See [Recording each test class in its own JVM](reference.md#recording-each-test-class-in-its-own-jvm). |
 | `yoriwake.isolatedCaptureBudget=<n>x` | Let a recording run take up to n times a shared recording, wall clock, and record the test classes the previous map ranks widest each in its own JVM. `1x` (the default) is off; `isolatedCapture` wins. See [Isolating only the widest classes, within a budget](reference.md#isolating-only-the-widest-classes-within-a-budget). |
 | `yoriwake.recordSequentially` | Record a suite that runs tests in parallel inside one JVM by running them one at a time; selecting runs keep its parallel scheduling. Overrides the extension's `recordSequentially`. |
 | `yoriwake.loadedClassesStrict` | Record no list of the classes the test JVMs loaded, so a change to a class no test executes runs every test. Overrides the build's `loadedClassesStrict`; `=false` turns it off. `-D` on Maven. See [Closing the known gaps](reference.md#closing-the-known-gaps). |
@@ -217,7 +217,7 @@ yoriwake {
     environmentInclude.add("DB_MODE")      // a variable compared besides TZ, LANG and LC_ALL
     systemPropertyIgnore.add("build.number") // a property left out of that comparison
     dependsOn("integrationTest", "/docker/**") // a changed compose file runs integrationTest in full
-    dependsOn("test", "src/main/resources/db/migration/**", "*MigrationTest") // a changed migration runs those tests
+    dependsOn("test", "src/main/**", "*ContainerIT") // a changed class also runs those tests
     largeChangeThreshold = 20000           // more changed paths than this run everything
 }
 ```
@@ -266,16 +266,19 @@ changed path an entry matches runs that task in full, whatever else the change h
 or class declares the same with `@Tag("yoriwake-depends-on:<glob>")`, which selects it when such a
 path changes; such a test is left out of the console's `of N tests discovered` count, and
 `decisions.tsv` gives it the reason `DECLARES_CHANGED_PATH`. An entry can name those tests from the
-build instead, without a tag in each: `dependsOn("test", "src/main/resources/db/migration/**",
-"*MigrationTest")` adds `test=src/main/resources/db/migration/**{*MigrationTest}`, and a changed path
+build instead, without a tag in each: `dependsOn("test", "src/main/**", "*ContainerIT")` adds
+`test=src/main/**{*ContainerIT}`, and a changed path
 its glob matches runs the tests whose names a pattern matches (a class, `Class.method`, or a glob
 over names, as `alwaysRun` takes them; not an annotation), with the same reason, while the rest of
 the task is selected as usual. That reaches generated, third-party and plain JUnit 4 tests, which
 carry no tag. A pattern that names no test of the task is named after a selecting run, once
-however many test JVMs ran it; an empty pattern or one naming every test fails the build. Gradle
-only for now: Maven's `<dependsOn>` takes the plain form. A declaration can only cause more tests to
-run. An entry that matches every path, or names no `Test` task of its project, fails the
-build. One or a tag whose glob matches no file the repository tracks or holds untracked (and not
+however many test JVMs ran it; an empty pattern or one naming every test fails the build. Maven's
+`<dependsOn>` takes the same form by execution id,
+`<entry>default-test=src/main/**{*ContainerIT}</entry>`. It narrows only a change that would not run
+everything anyway: a path no class is compiled from (a fixture, a migration) still runs every test
+unless `pathIgnore` leaves it out. A declaration can
+only cause more tests to run. An entry that matches every path, or names no `Test` task of its
+project, fails the build. One or a tag whose glob matches no file the repository tracks or holds untracked (and not
 ignored) protects nothing, so a selecting run and `yoriwakeExplain<Task>` (`yoriwake:explain` on
 Maven) warn about it, naming the
 entry and its task, or the tag, a test class carrying it and how many do; they never fail the

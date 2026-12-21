@@ -374,6 +374,46 @@ class SelectionFilterTest {
         assertTrue(filter.apply(unreadable).included())
     }
 
+    /** The test of a `@Nested` class [declaring] declares, run under its subclass [ran]. */
+    private fun inheritedNested(ran: String, declaring: String): TestDescriptor {
+        val outer = Sourced("[engine:junit-jupiter]/[class:$ran]", false, ClassSource.from(ran))
+        val nested = Sourced("${outer.uniqueId}/[nested-class:Save]", false, ClassSource.from("$declaring\$Save"))
+        val test = Sourced("${nested.uniqueId}/[method:saves()]", true, MethodSource.from("$declaring\$Save", "saves", ""))
+        outer.addChild(nested)
+        nested.addChild(test)
+        return test
+    }
+
+    @Test
+    fun `an annotation on a class pins the nested tests it inherits`(@TempDir dir: File) {
+        val test = inheritedNested("annotated.Fixtures\$Direct", "annotated.Fixtures\$Inheritable")
+        assertTrue(pins(dir, "@annotated.Fixtures\$Container", test))
+    }
+
+    @Test
+    fun `an annotation on a suite pins its members' tests`(@TempDir dir: File) {
+        val suite = Sourced(
+            "[engine:junit-platform-suite]/[suite:annotated.Fixtures\$Direct]", false, ClassSource.from("annotated.Fixtures\$Direct"),
+        )
+        val member = Sourced(
+            "${suite.uniqueId}/[engine:junit-jupiter]/[class:annotated.Fixtures\$Plain]/[method:t()]", true,
+            MethodSource.from("annotated.Fixtures\$Plain", "t", ""),
+        )
+        suite.addChild(member)
+        assertTrue(pins(dir, "@annotated.Fixtures\$Container", member))
+    }
+
+    @Test
+    fun `a class's name reaches the nested tests it inherits, in a pin and in a scoped build entry`(@TempDir dir: File) {
+        val test = inheritedNested("com.acme.PgRepoTest", "com.acme.RepoContract")
+        assertTrue(pins(File(dir, "pin"), "*PgRepoTest", test))
+
+        System.clearProperty(AgentContract.ALWAYS_RUN_PROPERTY)
+        System.setProperty(AgentContract.CHANGED_PATHS_PROPERTY, "server/Main.java")
+        System.setProperty(AgentContract.DEPENDS_ON_TESTS_PROPERTY, entry("server/**", "*PgRepoTest"))
+        assertTrue(SelectionFilter(false).apply(test).included())
+    }
+
     @Test
     fun `build entries that cannot be read select the test`(@TempDir dir: File) {
         assertTrue(scoped(dir, "no-equals-sign", "src/A.java"))

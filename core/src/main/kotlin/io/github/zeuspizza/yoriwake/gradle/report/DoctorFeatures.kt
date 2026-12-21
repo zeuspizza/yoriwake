@@ -48,8 +48,7 @@ internal object DoctorFeatures {
             Finding(
                 Doctor.Token.OUTSIDE_BUILD_PATHS.token, Doctor.Severity.WIDENS,
                 "${window.share(shasTouching.size)} changed files outside every source set and build file that no " +
-                    "pathIgnore default leaves out: a change there may run every test, unless the map records the tests " +
-                    "that read the file, which then run instead",
+                    "pathIgnore default leaves out: a change there runs every test",
                 remedy = "list a tree no test reads in pathIgnore; see ${Doctor.REFERENCE}#what-recent-commits-tell",
                 details = details,
             ),

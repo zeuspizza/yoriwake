@@ -255,29 +255,6 @@ failure would save more hours and keep fewer of those rows.
 | `induced_rules` | every induced failure (`class::name`) -> union of rule tokens of the decided tests with that name (a per-method key through its first segment, the template, factory or feature); None = the record never saw it | **optimistic-mode per-rule analysis**: which failures a rule set without X would miss |
 | `shares_jvm_included` | `selected_verdicts["included/SHARES_JVM_WITH_CHANGE"]` | how much the shared-JVM rule widens; shared vs isolated |
 | `decision_write_failures` | count of the agent's `could not write decisions.tsv` lines in the selected arm's log; > 0 makes the record absent | item 2 below: a lost record never reads as the task's answer |
-
-The cause tokens (`narrowing_cause` on a sweep row, `cause` on a history row), one per row:
-
-- `narrowed`: the selected arm skipped at least 5 % of the full arm's tests.
-- `refused:<refusal-kind>`, `forced:<full-run-kind>`: the record's refusal or forcing kind; the
-  detail is its reason, up to 300 characters.
-- `wide:<rule>`: the record narrowed and the arm still skipped under 5 % of the tests; the rule is
-  the `#+` rule the most included tests carry, else the included reason with the most tests; the
-  detail `<n> of <included>` tests.
-- `not-applied`: the record excluded tests and the build ran them all; the detail `<included> of
-  <decided> included`.
-- `not-requested`, `not-decided`, `complemented`: the record's outcome `selection-not-requested`,
-  `not-decided`, `complemented`.
-- `writers-disagree`: the record's parts named different outcomes; the detail lists them.
-- `unknown`: a record with no outcome note.
-- `no-record`: no fresh decision record after the selecting run, and no decline line in its log.
-- `declined:<kind>` (history rows): no decision record because the plugin declined (it writes none
-  then), `<kind>` the token of its console line: `maven-version` for a whole Maven build, else the
-  kind most declined names carry; the detail is the build-wide line or the declined names. On a
-  row that has records, each declined name joins `causes` instead.
-
-The sweep page counts only rows that carry decision fields; a row set apart before its record was
-read (`invalid`, `stalled`, a failed build) is not in its cause table.
 | `decision_rows`, `decision_covers_arm` | rows decided vs `selected_distinct`; False = the record describes fewer tests than ran | a silently overwritten record (the case the log line cannot see) |
 | `missed`, `order_dependent`, `nondeterministic`, `undetermined`, `container_failed`, `fails_unmutated`, `ran_but_passed`, `induced` | existing recall pipeline; `class::name` on the row's `result_keys` scheme -- per method, `name` is the template, factory or feature above the test, then its display name, joined by ` > ` (escaped inside a name), and equals the XML key where nothing sits between class and test | **recall / missed failures with cause** |
 | `shared_key` | induced failures the selected arm ran only under a key that may stand for another test (`run.shares_a_key`: no single method named, a class the record did not keep whole, a row that could have narrowed), or in a class the record excluded whole. The baseline, the re-runs and the control arm ask the same rule | neither missed nor clean, like `undetermined`; still in `full_failures` |
@@ -307,6 +284,29 @@ read (`invalid`, `stalled`, a failed build) is not in its cause table.
 | `timed` | whether the row's two arms are a paired time: false under `--recall-only`, past the timing cap and on a paired arm; None in older files | chart 2's sample |
 | `untracked_reset` | the untracked and ignored files removed before the row (often `[]`); false with the reset off; None in older files | a 0.1 row that forced on a file an earlier run wrote may narrow from 0.2 |
 | existing: `replay`, `full_run_reason`, `map_capture_commit`, `map_records`, `map_attributable`, `*_conditions`, `reachability`, `sweep_limit` | unchanged | replay, freshness, machine load |
+
+The cause tokens (`narrowing_cause` on a sweep row, `cause` on a history row), one per row:
+
+- `narrowed`: the selected arm skipped at least 5 % of the full arm's tests.
+- `refused:<refusal-kind>`, `forced:<full-run-kind>`: the record's refusal or forcing kind; the
+  detail is its reason, up to 300 characters.
+- `wide:<rule>`: the record narrowed and the arm still skipped under 5 % of the tests; the rule is
+  the `#+` rule the most included tests carry, else the included reason with the most tests; the
+  detail `<n> of <included>` tests.
+- `not-applied`: the record excluded tests and the build ran them all; the detail `<included> of
+  <decided> included`.
+- `not-requested`, `not-decided`, `complemented`: the record's outcome `selection-not-requested`,
+  `not-decided`, `complemented`.
+- `writers-disagree`: the record's parts named different outcomes; the detail lists them.
+- `unknown`: a record with no outcome note.
+- `no-record`: no fresh decision record after the selecting run, and no decline line in its log.
+- `declined:<kind>` (history rows): no decision record because the plugin declined (it writes none
+  then), `<kind>` the token of its console line: `maven-version` for a whole Maven build, else the
+  kind most declined names carry; the detail is the build-wide line or the declined names. On a
+  row that has records, each declined name joins `causes` instead.
+
+The sweep page counts only rows that carry decision fields; a row set apart before its record was
+read (`invalid`, `stalled`, a failed build) is not in its cause table.
 
 ## Arm record (`capture_arm`, `baseline_arm`, `selected_arm`, `full_arm`)
 
@@ -487,6 +487,8 @@ A row:
 | `outcome` | `narrowed`, `forced`, `unrecorded` (it would run everything and the explanation names no kind) or `not-asked` |
 | `cause` | of a forced commit: `refusal:<kind>` from the explanation's `refusalKind`, else `full-run:<kind>` from its `fullRunKind` |
 | `reason` | of a commit not asked: `duplicate` (the patch of a newer drawn commit), `empty-diff`, `does-not-apply`, `does-not-compile`, `build-stalled` (the compile was stopped for writing nothing), `unanswered` (the explain task wrote no explanation) or `budget` |
+| `full_run_reason` | of a commit that ran everything: the explanation's reason, at most 500 characters |
+| `detail` | of a build-edit or environment refusal: what that reason names, at most 500 characters |
 | `selected`, `known` | the explanation's counts: tests it would run, tests the map knows |
 | `unmappable_paths`, `unmappable_sample` | how many changed paths no build input explains, and up to five of them |
 | `version_only` | on a commit that got an answer: whether the harness classifies it version-only (a version catalog, or build-script lines that only move a version, `forcing_mutations._version_only`); absent in files written before the paired ask |
@@ -508,7 +510,9 @@ A distribution (`distribution` per project, `figure` in the merged file):
 The merged file (`commit_replay.py --merge`; in a sweep's tarball beside `merged/`, as the
 `commit-replay` artifact, and alone in the draft release of a `replay_only` run): `figure`, the
 distributions summed; `projects`, each replayed project's `pin`, `plugin_commit`, `commits`,
-`budget_reached`, `tree_restored`, `seconds` and `distribution` (counted again from its rows);
+`budget_reached`, `tree_restored`, `seconds`, `distribution` (counted again from its rows) and `rows`
+(each row's `sha`, `outcome`, `cause`, `reason`, `full_run_reason`, `detail`, unmappable paths and `version_only`, and the
+same of its second ask);
 `missing`, planned projects with no readable file; `not_replayed`, project to reason; `cut_short`,
 projects the budget stopped; `commits` and `plugin_commits`, the distinct values over the projects;
 `caveats`, what the figure may claim. The share of real commits that narrowed is
@@ -667,7 +671,7 @@ at the commit; any Gradle daemon, test worker, Kotlin daemon, `run.py` or `sweep
 alive. It then runs the sweep under `caffeinate -dims` (macOS) or
 `systemd-inhibit` (Linux).
 
-## Known product defect: lost `decisions.tsv` on spring modules
+## Fixed product defect: lost `decisions.tsv` on spring modules
 
 **Cause.** spring-core-test's `@CompileWithForkedClassLoader` (`CompileWithForkedClassLoaderClassLoader`)
 re-defines classes from the test classpath and runs the test method in a nested JUnit launcher.
@@ -687,9 +691,8 @@ Capture looked intact in that run (one record per test in `index.tsv`, no duplic
 
 **Harness mitigation.** A logged lost write makes the row's record absent
 (`decision_write_failures`); `decision_covers_arm` flags a record shorter than the arm. Rules and
-outcomes on those projects are then missing, not wrong. **The fix is product-side** (the agent
-should not act from a copy defined by another loader, or should name its writer uniquely per
-class copy), and was not made here.
+outcomes on those projects are then missing, not wrong. **Fixed in the agent:** only the copy the
+JVM attached selects, captures or writes a record (`AttachedLoader`).
 
 ## Corpus coverage of the new rules
 
@@ -705,5 +708,4 @@ confirmation is `capture_touch_all_reasons` on the dry run.
 | child processes | kafka `clients` (UtilsTest), kestra `core` (RunContextTest), okio (ZipBuilder runs `zip`), junit5 (TempDirectoryCleanupTests) | none |
 | TestKit-style (`GradleRunner`) | none | proposed, not added: detekt `detekt-gradle-plugin` at `6aa07c067e`, same checkout; its suite has not been run locally and TestKit suites are long |
 
-Both added project files are `NOT YET QUALIFIED`: run `qualify.py` on each and record the verdict
-in `qualification.txt` before the dry run, or they are not swept.
+Both added project files are `QUALIFIED` in `bench/qualification.txt`.

@@ -96,7 +96,7 @@ Beside JaCoCo's `prepare-agent` (`prepare-agent-integration` for Failsafe). The 
 properties with the Gradle names ([Maven](docs/reference.md#maven)).
 
 ```bash
-mvn yoriwake:doctor                 # 1. doctor
+mvn test-compile yoriwake:doctor    # 1. doctor
 mvn verify                          # 2. record
 mvn verify -Dyoriwake.observe       # 3. observe
 mvn verify -Dyoriwake.select        # 4. select
@@ -106,7 +106,8 @@ mvn verify -Dyoriwake.select        # 4. select
 
 - **Gradle:** 8.14+, JDK 21+ for the build (11+ for tests), `git` on `PATH`, and `java`, an Android
   plugin or Kotlin Multiplatform with a JVM target.
-- **Maven:** 3.9.0+, Surefire or Failsafe 3.0.0+ on the JUnit Platform, `git` on `PATH`.
+- **Maven:** 3.9.0+, Surefire or Failsafe 3.0.0+ on the JUnit Platform or plain JUnit 4, `git` on
+  `PATH`.
 
 Details: [supported matrix](docs/reference.md#supported-matrix),
 [hosts](docs/reference.md#supported-hosts).
@@ -195,8 +196,8 @@ feature, with five other tools.
 ## Features
 
 - **Opt-in.** Without the select flag nothing is ever skipped; runs only record.
-- **Refuses rather than guesses.** A change coverage cannot see, such as a build script or a
-  resource, runs everything, and the run says which.
+- **Refuses rather than guesses.** A change coverage cannot see, such as an edited resource or the
+  Gradle wrapper, runs everything, and the run says which.
 - **New tests always run.** A test the map has never seen, or never saw pass, is never skipped.
 - **An old map costs speed, never safety.** Selection widens the diff back to the commit the map
   was recorded at.
@@ -216,7 +217,7 @@ flowchart LR
     M --> S
     S -->|"change reaches test,<br>or cannot be proven not to"| R["runs"]
     S -->|"recorded coverage cannot reach the change"| K["skipped"]
-    S -->|"build script, resource, unknown class"| F["full run, which re-records"]
+    S -->|"Gradle wrapper, resource, unknown class"| F["full run, which re-records"]
 ```
 
 1. **Record.** A run of the whole suite records which classes each test executed, plus what its

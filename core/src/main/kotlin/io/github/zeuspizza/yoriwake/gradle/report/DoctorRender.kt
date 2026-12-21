@@ -114,8 +114,7 @@ internal fun historyLines(title: String, closes: List<Finding>, strict: Boolean)
     }
 }
 
-/** One finding as a `doctor.json` object. */
-/** [f] as JSON; [shownBy], when given, the tasks that showed a close in the map root's file. */
+/** [f] as a `doctor.json` object; [shownBy], when given, the tasks that showed a close in the map root's file. */
 internal fun json(f: Finding, shownBy: Collection<String>? = null) = buildString {
     append("{\"token\": ").append(Json.string(f.token))
     append(", \"severity\": ").append(Json.string(f.severity.token))

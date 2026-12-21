@@ -77,7 +77,10 @@ internal sealed class ScopeOutcome(val detail: String) {
             /** Develocity is loaded and whether it acts on the execution could not be read. */
             DEVELOCITY_UNDETERMINED("develocity-undetermined"),
 
-            /** A Surefire provider other than the JUnit Platform's, where no filter can select. */
+            /**
+             * A Surefire JUnit 3 or TestNG provider, or a JUnit 4 one named beside the JUnit Platform:
+             * nothing is captured or selected under it.
+             */
             SUREFIRE_LEGACY_PROVIDER("surefire-legacy-provider"),
 
             /**

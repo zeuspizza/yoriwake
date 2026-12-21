@@ -3,8 +3,9 @@ package io.github.zeuspizza.yoriwake.gradle.change
 import io.github.zeuspizza.yoriwake.agent.select.Glob
 
 /**
- * Changed paths that are no change to selection: an IDE's own state, and what the build declares
- * in `notReadByTests` that neither its tests nor the build read. Every other changed file a
+ * Changed paths that are no change to selection: an IDE's own state, the Kotlin Gradle plugin's
+ * untracked state, and what the build declares in `notReadByTests` that neither its tests nor the
+ * build read. Every other changed file a
  * coverage map cannot see forces a full run.
  */
 internal object NotRead {

@@ -20,8 +20,8 @@ public interface HostBuild {
 
     /**
      * Whether plain JUnit 4's own end of run, {@code RunNotifier.fireTestRunFinished}, ends this
-     * JVM's run. Only where the host's runner calls it once its last class ran; a host that ends
-     * the run its own way says no, so a per-class end of run never dates a map early.
+     * JVM's run. Only where the host's runner calls it after its last class, an earlier call being taken
+     * back by the next test's start; a host that ends the run its own way says no.
      */
     boolean junit4RunFinishedEndsRun();
 

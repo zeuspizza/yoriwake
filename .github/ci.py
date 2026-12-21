@@ -175,8 +175,8 @@ def discard_results(project_dir, drop_map=False):
 
 
 # Docs the checks read: the agent's tests compare their constants with the contract, the plugin's
-# compare the names, flags, tokens and printed lines those docs and the getting-started page quote
-# with the code, test_ci.py
+# compare the names, flags, tokens and printed lines the contract, the reference, the commands, the
+# getting-started page and llms.txt quote with the code, test_ci.py
 # compares the reference's supported matrix with matrix.yml and SECURITY.md's key fingerprint with
 # RELEASE-KEY.asc. All of those run in the unit build; no functional suite reads them.
 CHECKED_DOCS = {"docs/contract.md", "docs/commands.md", "docs/getting-started.md", "docs/reference.md", "llms.txt", "SECURITY.md"}

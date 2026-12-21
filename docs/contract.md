@@ -15,7 +15,7 @@ tokens not listed here are internal and can change in any release.
 
 All set by the plugin on the test task and read by the agent in the test JVM. Under Maven the test
 JVM gets only `yoriwake.host` and `yoriwake.run.file` as system properties, and every other one
-below from `RUN_FILE`. List values are comma-separated. The twelve list-valued `yoriwake.change.*`
+below from `RUN_FILE`. List values are comma-separated. The fourteen list-valued `yoriwake.change.*`
 properties below and `yoriwake.change.baseFlag` are not passed as system properties: a change set
 can name more paths than a command line carries, so the plugin writes them to `CHANGE_SET_FILE` and
 sets `yoriwake.change.file`. The agent reads them from there, and a file it cannot read whole
@@ -26,8 +26,8 @@ refuses the run as `change-set-unreadable`.
 | `MAP_DIR_PROPERTY` | `yoriwake.map.dir` | plugin → agent | The map directory to read |
 | `RECORDS_DIR_PROPERTY` | `yoriwake.internal.capture.outputDir` | plugin → agent | Where to write raw records. Capture is off when unset or empty |
 | `CAPTURE_ROOT_PROPERTY` | `yoriwake.internal.capture.root` | plugin → agent | The root project's directory. A capturing JVM records the non-class files it reads beneath it |
-| `LOADED_DIR_PROPERTY` | `yoriwake.loaded.out` | plugin → agent | Where to write loaded-class lists. On Gradle, set on every run unless `-Pyoriwake.internal.loaded=false`, and blank on a run declined under Develocity; on Maven, in the run file, on every wired run unless `-Dyoriwake.internal.loaded=false`, and blank on a declined run |
-| `JUNIT4_HOOK_PROPERTY` | `yoriwake.junit4.hook` | plugin → agent | `true` on a plain JUnit 4 (`useJUnit()`) task: capture through JUnit 4's `RunNotifier` |
+| `LOADED_DIR_PROPERTY` | `yoriwake.loaded.out` | plugin → agent | Where to write loaded-class lists. On Gradle, set on every run unless `-Pyoriwake.internal.loaded=false` or `loadedClassesStrict`, and blank on a run declined under Develocity; on Maven, in the run file, on every wired run unless `-Dyoriwake.internal.loaded=false` or `loadedClassesStrict`, and blank on a declined run |
+| `JUNIT4_HOOK_PROPERTY` | `yoriwake.junit4.hook` | plugin → agent | `true` on a plain JUnit 4 (`useJUnit()`) task, or on Maven an execution on Surefire's JUnit 4 providers: capture through JUnit 4's `RunNotifier` |
 | `SELECT_PROPERTY` | `yoriwake.select` | plugin → agent | `true` to narrow; anything else runs everything |
 | `MODE_PROPERTY` | `yoriwake.mode` | plugin → agent | `optimistic` on a selecting run in optimistic mode, which drops the `shares-jvm-changed-class` and `shares-jvm-changed-bytes` windows; set only then. Absent or anything else is the safe rule |
 | `OBSERVE_PROPERTY` | `yoriwake.observe` | plugin → agent | `true` on an observing run: every test runs, and each row's selecting verdict is recorded as an observation line. Set beside `yoriwake.select`, which still decides that verdict |
@@ -48,13 +48,13 @@ refuses the run as `change-set-unreadable`.
 | `METADATA_UNCHANGED_PROPERTY` | `yoriwake.change.metadataUnchanged` | plugin → agent | Changed classes, and classes of `yoriwake.change.bytes`, whose metadata digest (header, annotations, method signatures) is the capture's. A metadata read of one dates nothing, unless it is a changed class no test recorded |
 | `METADATA_ABSENCE_PROVABLE_PROPERTY` | `yoriwake.change.metadataAbsenceProvable` | plugin → agent | Of those, classes of `yoriwake.change.bytes` whose absence the plugin proved but for the class-level annotation. One no test recorded does not force when the loaded-class union speaks for it and lacks it and nothing but a metadata read touched it; ignored in a JVM with `spring.aot.enabled` set |
 | `MOVED_FILES_PROPERTY` | `yoriwake.change.movedFiles` | plugin → agent | Build-produced non-class files on the classpath whose content differs from the capture's, and the build files a dependency bump accepted, by their `resource-touch.tsv` path, comma-separated, untrimmed, with `%` and `,` written `%25` and `%2C`. Each runs the tests from its first read on in every JVM that read it; a JVM whose reads were not recorded runs whole |
-| `CHANGED_JARS_PROPERTY` | `yoriwake.change.jars` | plugin → agent | With `narrowDependencies`, the library modules a dependency bump moved or removed, by identity (`group:name`, then `:classifier` and `@extension` when not a plain jar), escaped as `MOVED_FILES_PROPERTY`'s. Each runs the tests from their JVM's first touch of its jar on (`jar-touch.tsv`) |
+| `CHANGED_JARS_PROPERTY` | `yoriwake.change.jars` | plugin → agent | When a changed build file was accepted, by its effect or with `narrowDependencies` by its text, the library modules it moved or removed, by identity (`group:name`, then `:classifier` and `@extension` when not a plain jar), escaped as `MOVED_FILES_PROPERTY`'s. Each runs the tests from their JVM's first touch of its jar on (`jar-touch.tsv`) |
 | `LINES_ONLY_PROPERTY` | `yoriwake.change.linesOnly` | plugin → agent | With `narrowLineOnlyChanges`, the changed classes whose compiled form moved in line information only, comma-separated: class prefixes, matched as `yoriwake.change.classes`' are. While the map records debug touches, each forces nothing and runs the tests from their JVM's first debug touch of it on (`debug-touch.tsv`), and in a JVM whose stack traces were not recorded, what a changed class runs there; a map without them judges each as a changed class. Set only with the flag on, empty when nothing was line-only; the agent copies the count into `decisions.tsv` as the `lines-only` note |
 | `MISS_DIRECTORIES_PROPERTY` | `yoriwake.change.missDirs` | plugin → agent | With it, the directories (`a/b/`, `/` for a jar's root) whose entry names a bumped module changed, escaped alike. Each runs the tests from their JVM's first lookup of an absent name in it on (`miss-touch.tsv`) |
 | `JAR_MODULES_PROPERTY` | `yoriwake.jars.modules` | plugin → agent | A file of the library module jars on the test JVM's classpath, `path \t identity` per row, written before a capturing run's test JVM starts. The agent records which it reaches and the absent names looked up in them |
 | `IGNORED_PATHS_PROPERTY` | `yoriwake.change.ignored` | plugin → agent | Changed paths `pathIgnore` took out of the change set, comma-separated, each as `<path>` tab `<entry>` with `%` and `,` written `%25` and `%2C`; a default entry is written `default:<entry>`. Each runs the tests from its first read on in every JVM whose reads the map recorded; the agent copies the count into `decisions.tsv` as the `paths-ignored` note |
 | `BASE_FLAG_PROPERTY` | `yoriwake.change.baseFlag` | plugin → agent | The base flag as the build's command line spells it (`-Dyoriwake.base` on Maven), in the change-set file, for the advice an empty change set gives. Unset, it is `-Pyoriwake.base` |
-| `UNION_FILTER_PROPERTY` | `yoriwake.change.unionFilter` | plugin → agent | The digest of the build script's own test filter on a selecting run under one; unset otherwise. The loaded-class union is trusted only when `loaded-provenance` names the same filter |
+| `UNION_FILTER_PROPERTY` | `yoriwake.change.unionFilter` | plugin → agent | The digest of the build script's own test filter on a selecting run under one, or `unvetted`, which no recording writes, under `loadedClassesStrict`; unset otherwise. The loaded-class union is trusted only when `loaded-provenance` names the same filter |
 | `CHANGE_SET_FILE_PROPERTY` | `yoriwake.change.file` | plugin → agent | The file holding the list-valued change-set properties. Set means that file alone answers for them |
 | `HOST_PROPERTY` | `yoriwake.host` | plugin → agent | Which build forked the test JVM: `maven`, or Gradle when absent. Read once when the agent starts |
 | `HOST_MAVEN` | `maven` | plugin → agent | The value of `yoriwake.host` under Maven |
@@ -67,7 +67,7 @@ refuses the run as `change-set-unreadable`.
 | `PARALLELISM_PROPERTY` | `yoriwake.parallelism` | plugin → agent | How the run treats in-JVM parallelism, one of the `PARALLELISM_` values; unset otherwise |
 | `FINGERPRINT_IGNORED_PROPERTY` | `yoriwake.fingerprint.ignored` | plugin → agent | The system properties `systemPropertyIgnore` left out of a selecting run's environment comparison, comma-separated. Set only when it left one out; the agent copies it into `decisions.tsv` as the `fingerprint-ignored` note |
 | `RUN_TOKEN_PROPERTY` | `yoriwake.run.token` | plugin → agent | A fresh value per selecting run of the task. Each decision record notes it, so the plugin merges only this run's |
-| `ALWAYS_RUN_PROPERTY` | `yoriwake.alwaysRun` | plugin → agent | Test-id globs that are never skipped |
+| `ALWAYS_RUN_PROPERTY` | `yoriwake.alwaysRun` | plugin → agent | Test-name globs, and `@` with an annotation's full name, whose tests are never skipped |
 | `CHANGE_SET_UNREADABLE_KIND` | `change-set-unreadable` | plugin, agent | The refusal token of a run whose change-set file could not be written or read |
 | `CHANGE_SET_STALE_KIND` | `change-set-stale` | plugin, agent | The refusal token of a run whose working tree or map changed after its change set was computed. The agent raises it when its test JVM reads another map |
 | `COMPLEMENT_RECORD_PROPERTY` | `yoriwake.complement.record` | plugin → agent | On a complement run whose selection record's stamp matched: the path of its copy, `complement.record`. The agent leaves out each test it lists as ran, unless the record's `jvm.` notes differ from this JVM |
@@ -343,7 +343,7 @@ row whose line names a rule outside the `shares-jvm-*` family, `class-granularit
 | `RULE_NOT_KNOWN_TO_PASS` | `not-known-to-pass` | The map does not record it as having passed |
 | `RULE_NOT_IN_MAP` | `not-in-map` | The map has never seen it |
 | `RULE_ALWAYS_RUN` | `always-run` | It is pinned by pattern or tag |
-| `RULE_DECLARES_CHANGED_PATH` | `declares-changed-path` | Its `yoriwake-depends-on:` tag matches a changed path |
+| `RULE_DECLARES_CHANGED_PATH` | `declares-changed-path` | Its `yoriwake-depends-on:` tag, or a scoped `dependsOn` entry that names it, matches a changed path |
 | `RULE_ENGINE_RUNS_EVERYTHING` | `engine-runs-everything` | Its engine runs every test it discovered or none (Kotest), so selection never leaves it out |
 | `RULE_CLASS_GRANULARITY` | `class-granularity` | Another test in its class is selected, and selection rounds up to classes |
 | `RULE_CLASS_RUNS_WHOLE` | `class-runs-whole` | Its class uses a runner or construct selection does not leave out, so the whole class runs |

@@ -87,8 +87,8 @@ class ReplayMojo : AbstractMojo() {
 
         /**
          * Every setting the replay names, with whether this reactor lets it change selection, one
-         * `name \t selection|recording|listed \t judged \t reason` line each, as on Gradle; the
-         * settings Maven does not have are listed with why.
+         * `name \t selection|recording|listed|closing \t judged \t reason` line each, as on Gradle; the
+         * settings it cannot judge on Maven are not judged, with why.
          */
         fun catalogLines(session: MavenSession): List<String> {
             val projects = TestExecutions.of(session, session.allProjects).map { it.project }.distinct()

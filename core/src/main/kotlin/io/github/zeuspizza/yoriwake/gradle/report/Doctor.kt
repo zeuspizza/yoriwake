@@ -17,6 +17,8 @@ import java.util.zip.GZIPOutputStream
  * Every answer is a finding the rest of the plugin already computes (the audit's blockers and its
  * map statistics, the run's parallelism detector, the reviewed native libraries, the forcing-path
  * origins), formatted, never recomputed, so the doctor cannot disagree with the run that acts on it.
+ * What it adds of its own, the gaps the build shows ([DoctorGaps]) and what the recent commits tell
+ * ([DoctorFeatures], [DoctorHistory]), is judged by the run's own path rules where a path is judged.
  *
  * A setting that makes a run select fewer tests than the safe rule is never a plain recommendation:
  * it is listed apart, with what it can skip, and with severity `narrows`.
@@ -178,22 +180,20 @@ internal object Doctor {
         /** Why the test JVM's Java version was not read. */
         val javaUnread: String,
         val alwaysRunLine: String,
-        /** Whether plain JUnit 4 classes can be narrowed rather than declined. */
-        val narrowsPlainRunners: Boolean,
         /** Whether settings have a build-script form beside the command-line property. */
         val extensionDsl: Boolean,
     ) {
         GRADLE(
             "Gradle", Token.GRADLE_VERSION, "-P", ".gradle/yoriwake", Regex("gradlew|gradle "), true,
             "the test task's javaLauncher", "the test task's launcher did not say",
-            "yoriwake { alwaysRun.add(\"<test class or glob>\") }", narrowsPlainRunners = true, extensionDsl = true,
+            "yoriwake { alwaysRun.add(\"<test class or glob>\") }", extensionDsl = true,
         ),
         MAVEN(
             "Maven", Token.MAVEN_VERSION, "-D", ".yoriwake", Regex("mvnw|mvn "), false,
             "Surefire's or Failsafe's jvm, or a toolchain",
             "the POM or the command line names another JDK (Surefire's or Failsafe's jvm, or a toolchain), whose version is not read here",
             "-D${SettingsCatalog.ALWAYS_RUN}=<test class or glob>  (or the module's <alwaysRun>)",
-            narrowsPlainRunners = false, extensionDsl = false,
+            extensionDsl = false,
         ),
     }
 
@@ -483,6 +483,8 @@ internal object Doctor {
         val trackedEdits: Int?,
         val forcingFailure: String?,
         val host: Host = Host.GRADLE,
+        /** Whether `narrowPlainRunners` can leave out this task's plain JUnit 4 classes; Surefire's JUnit 4.7 provider cannot. */
+        val judgesPlainRunners: Boolean = true,
         /** A run's own decline beyond [scopeRefusal], read from the configuration: its token and sentence. */
         val runDecline: Pair<String, String>? = null,
         /** Why in-JVM parallelism could not be read, when it could not. */
@@ -549,12 +551,13 @@ internal object Doctor {
             )
         } ?: add(notChecked("The test JVM's Java version", facts.host.javaUnread))
         val platform = facts.framework == Audit.TaskFacts.PLATFORM
-        val junit4 = facts.framework == Audit.TaskFacts.JUNIT4
+        val plainNarrowed = facts.framework == Audit.TaskFacts.JUNIT4 && facts.judgesPlainRunners &&
+            facts.settings[SettingsCatalog.narrowPlainRunners]
         // The run's own facts, as the audit reads them after a run, so its blockers word each one.
         val asRun = Audit.TaskFacts(
             framework = facts.framework,
             parallelism = facts.parallelism,
-            plainNarrowed = if (junit4 && facts.settings[SettingsCatalog.narrowPlainRunners]) true else null,
+            plainNarrowed = if (plainNarrowed) true else null,
             parallelismOverride = if (platform && facts.settings[SettingsCatalog.recordSequentially] && facts.parallelism != null) "recordSequentially" else null,
         )
         val blockers = Audit.blockers(asRun, facts.scopeRefusal, maven = facts.host == Host.MAVEN).filter {
@@ -580,7 +583,7 @@ internal object Doctor {
                 ),
             )
         }
-        if (junit4 && facts.settings[SettingsCatalog.narrowPlainRunners]) {
+        if (plainNarrowed) {
             add(Finding(Token.FRAMEWORK.token, Severity.INFO, "narrowPlainRunners is on: selection leaves out whole plain JUnit 4 classes"))
         }
     }
@@ -802,8 +805,7 @@ internal object Doctor {
         val applies = mapOf(
             SettingNames.RECORD_SEQUENTIALLY to (selects && facts.framework == Audit.TaskFacts.PLATFORM &&
                 Audit.BlockerKind.IN_JVM_PARALLELISM.token in blocked),
-            // Maven runs only on the JUnit Platform: plain JUnit 4 is declined there, not narrowed.
-            SettingsCatalog.NARROW_PLAIN_RUNNERS to (selects && facts.host.narrowsPlainRunners &&
+            SettingsCatalog.NARROW_PLAIN_RUNNERS to (selects && facts.judgesPlainRunners &&
                 facts.framework == Audit.TaskFacts.JUNIT4 && !facts.settings[SettingsCatalog.narrowPlainRunners]),
             SettingNames.NARROW_DEPENDENCIES to (selects && !facts.settings[SettingsCatalog.narrowDependencies]),
             SettingNames.NARROW_LINE_ONLY_CHANGES to (selects && !facts.settings[SettingsCatalog.narrowLineOnlyChanges]),

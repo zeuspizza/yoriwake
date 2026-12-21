@@ -43,6 +43,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.widenToMapAge
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.change.BuildFileReach
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
+import io.github.zeuspizza.yoriwake.gradle.change.ChangedFileSource
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFilesVerdict
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
@@ -260,6 +261,7 @@ internal fun TestTaskWiring.configureSelection(
     test.inputs.property(
         "yoriwake.changeSet",
         changeSetDigest(ChangeDetection.split(paths, project.rootDir)) + strictKey +
+            contentKey(project, paths.filterNot { ignore?.matches(it) == true }, declarations, everyPath = otherModulesStrict || !pathIgnoreDefaults) +
             (ignore?.let { ":" + ignoredContentDigest(project, it, paths) } ?: ""),
     )
     test.systemProperty(SELECT_PROPERTY, "true")
@@ -955,14 +957,25 @@ internal fun buildLogicDirs(project: Project): List<String> =
  */
 internal fun ignoredContentDigest(project: Project, declaration: PathIgnore.Declaration, paths: List<String>): String {
     val digest = java.security.MessageDigest.getInstance("SHA-256")
-    val memo = BuildMemo.of(project)
     // The strict switch only when on, so a build without it keeps the key it had.
     (declaration.entries + "\u0000" + declaration.defaults + "\u0000" + listOfNotNull("node-strict".takeIf { declaration.nodeStrict }))
         .forEach { digest.update(it.toByteArray(Charsets.UTF_8)); digest.update(0) }
-    paths.filter(declaration::matches).sorted().forEach { path ->
+    digest.addContents(project, paths.filter(declaration::matches))
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+/** Adds each of [paths] with its content or, for a directory git lists as one path, that directory's state. */
+private fun java.security.MessageDigest.addContents(project: Project, paths: List<String>) {
+    val memo = BuildMemo.of(project)
+    paths.sorted().forEach { path ->
         val file = File(project.rootDir, path)
         val content = when {
-            file.isFile -> project.providers.fileContents(project.objects.fileProperty().fileValue(file)).asBytes.orNull
+            file.isFile -> {
+                val state = {
+                    project.providers.of(ChangedFileSource::class.java) { it.parameters.file.set(file.path) }
+                }
+                (memo?.provider("changed-file\u0000${file.path}", state) ?: state()).get().toByteArray(Charsets.UTF_8)
+            }
             file.isDirectory -> {
                 val state = {
                     project.providers.of(IgnoredDirectorySource::class.java) {
@@ -974,12 +987,31 @@ internal fun ignoredContentDigest(project: Project, declaration: PathIgnore.Decl
             }
             else -> null
         }
-        digest.update(path.toByteArray(Charsets.UTF_8))
-        digest.update(0)
-        digest.update(content?.let { java.security.MessageDigest.getInstance("SHA-256").digest(it) } ?: ByteArray(0))
-        digest.update(0)
+        update(path.toByteArray(Charsets.UTF_8))
+        update(0)
+        update(content?.let { java.security.MessageDigest.getInstance("SHA-256").digest(it) } ?: ByteArray(0))
+        update(0)
     }
-    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+/**
+ * The content of each of [paths], those no `pathIgnore` entry matches ([ignoredContentDigest] holds the
+ * others), that a `dependsOn` entry matches, or of [everyPath], as a suffix of the
+ * change set's key: the settings that ask for these paths' tests to run ask it of a second edit too,
+ * and nothing else of the task's inputs may hold them. Empty when there is none, so a build without
+ * those settings keeps the key it had. Read through a provider, as [ignoredContentDigest] is.
+ */
+private fun contentKey(
+    project: Project,
+    paths: List<String>,
+    declarations: List<Declarations.Declaration>,
+    everyPath: Boolean,
+): String {
+    val asked = paths.filter { path -> everyPath || declarations.any { PathGlob.matches(it.resolved, path) } }
+    if (asked.isEmpty()) return ""
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    digest.addContents(project, asked)
+    return ":content-" + digest.digest().joinToString("") { "%02x".format(it) }
 }
 
 /** The configuration-time change set as one short value, standing in for it as a task input. */

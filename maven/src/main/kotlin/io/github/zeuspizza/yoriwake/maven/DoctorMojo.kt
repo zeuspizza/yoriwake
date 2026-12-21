@@ -5,6 +5,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingSnapshot
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
+import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.facts.modulesOnClasspath
 import io.github.zeuspizza.yoriwake.gradle.report.CommitWindow
@@ -144,6 +145,7 @@ class DoctorMojo : AbstractMojo() {
                     scopeRefusal = declined,
                     testJava = testJava(configuration),
                     framework = facts?.framework,
+                    judgesPlainRunners = facts?.judgesPlainRunners == true,
                     parallelism = facts?.parallelism,
                     settings = SettingSnapshot.of(module, Doctor.SETTINGS),
                     scan = scan.getOrNull(),
@@ -170,8 +172,7 @@ class DoctorMojo : AbstractMojo() {
                     window = memo.window,
                     moduleDirs = view.moduleDirs,
                     presentModules = runCatching { modulesOnClasspath(view) }.getOrDefault(emptySet()),
-                    testSourceDirs = project.testCompileSourceRoots.map { File(it).relativeTo(root).invariantSeparatorsPath }
-                        .filter { !it.startsWith("..") },
+                    testSourceDirs = ForcingPaths.sourceDirs(root, project.testCompileSourceRoots.map(::File)),
                 ),
                 mapDir,
             )
@@ -310,13 +311,20 @@ class DoctorMojo : AbstractMojo() {
         }
     }
 
-    /** What one invocation works out once: the build's answers, the root file and the tracked paths. */
+    /**
+     * This build's id, the same for every copy of the plugin in it: the first to ask sets it on the
+     * repository session.
+     */
     private fun buildId(): String {
         val data = session.repositorySession.data
         data.set(BUILD_ID, null, UUID.randomUUID().toString())
         return data.get(BUILD_ID) as String
     }
 
+    /**
+     * What one invocation works out once: the build's answers, the root file, the tracked paths, the
+     * recent commits and the history's inputs.
+     */
     private class Memo(
         val build: Doctor.Build,
         val rootFile: DoctorReplay.RootFile,

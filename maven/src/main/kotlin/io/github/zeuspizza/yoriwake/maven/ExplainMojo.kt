@@ -201,6 +201,10 @@ internal class Explaining(private val session: MavenSession, private val project
             return properties to worked
         }
         val narrowLineOnly = module[SettingsCatalog.narrowLineOnlyChanges]
+        // Off the Platform only plain JUnit 4's own runners leave anything out, under `narrowPlainRunners`.
+        val narrowsPlain = facts.judgesPlainRunners && module[SettingsCatalog.narrowPlainRunners]
+        val runsEverything = "$name does not run on the JUnit Platform, so a selecting run runs every test"
+            .takeUnless { facts.onPlatform || narrowsPlain }
         // The selecting steps write the change set and the capture markers beside the map they read.
         val copy = Files.createTempDirectory("yoriwake-explain").toFile()
         try {
@@ -209,7 +213,7 @@ internal class Explaining(private val session: MavenSession, private val project
                 // A closing variant's settings over the module's: its pathIgnore is the run's at that value.
                 variant.name to decideVariant(
                     variant, { c, s, n -> select(c, s, n, variant.values(module)) }, selection, root, narrowLineOnly, unionFilter,
-                    facts.framework == Audit.TaskFacts.PLATFORM,
+                    facts,
                 )
             }
             val refused = properties.getProperty(AgentContract.REFUSED_PROPERTY)
@@ -229,14 +233,13 @@ internal class Explaining(private val session: MavenSession, private val project
             val decision = FilterRule.decisionFrom(FilterRule.resolveInputs { properties.getProperty(it) }, copy)
             val strictness = Strictness.of(properties.getProperty(AgentContract.MODE_PROPERTY))
             query?.let { asked ->
-                if (facts.framework != Audit.TaskFacts.PLATFORM) {
-                    // Only the Platform's filter deselects: off it, the selecting run runs every test.
-                    answer(mapDir, everything(name, base, null, "$name does not run on the JUnit Platform, so a selecting run runs every test", null))
+                if (runsEverything != null) {
+                    answer(mapDir, everything(name, base, null, runsEverything, null))
                     return
                 }
                 val answer = QueryAnswer.of(FilterRule.resolveInputs { properties.getProperty(it) }, decision,
                     MapReader.read(copy, unionFilter).entries().map { it.testId() })
-                answer(mapDir, decided(name, base, asked, strictness, step.scoped, answer, classpath, properties, unedited, facts.framework == Audit.TaskFacts.PLATFORM, scopedDependsOn(dependsOn).map { it.second }))
+                answer(mapDir, decided(name, base, asked, strictness, step.scoped, answer, classpath, properties, unedited, facts.onPlatform, scopedDependsOn(dependsOn).map { it.second }))
                 return
             }
             val safe = decision.safe()
@@ -258,10 +261,18 @@ internal class Explaining(private val session: MavenSession, private val project
             )
             if (decision.isFullRun) {
                 consoleLog.info("[yoriwake] $name would run everything: ${decision.fullRunReason()}")
+            } else if (runsEverything != null) {
+                consoleLog.info("[yoriwake] $name would run everything: $runsEverything")
             } else {
                 val known = decision.knownTests()
                 val selected = decision.selectedCount()
                 consoleLog.info("[yoriwake] $name would run $selected of $known known tests ${selectionShare(selected, known)}")
+                if (narrowsPlain) {
+                    consoleLog.info(
+                        "[yoriwake] $name runs plain JUnit 4, which leaves out whole classes: every test of a class kept " +
+                            "runs, so the run runs more than the count above"
+                    )
+                }
                 if (strictness != Strictness.SAFE) {
                     consoleLog.info(
                         "[yoriwake] $name in optimistic mode leaves out ${loosened.size} tests the safe rule runs " +
@@ -279,8 +290,7 @@ internal class Explaining(private val session: MavenSession, private val project
      * One variant's decision: the selecting steps again on a copy of their own, under the variant's
      * mode and flags, decided as a run with those flags would decide it. `narrowDependencies` is not
      * decided here: an explanation judges no dependency bump, so a build file's change forces as it
-     * does without the setting. An explanation leaves out no plain JUnit 4 class, so
-     * `narrowPlainRunners` changes nothing here.
+     * does without the setting.
      */
     private fun decideVariant(
         variant: QueryReport.Variant,
@@ -289,7 +299,7 @@ internal class Explaining(private val session: MavenSession, private val project
         root: File,
         narrowLineOnly: Boolean,
         unionFilter: String?,
-        platform: Boolean,
+        facts: RunDeclines.Facts,
     ): QueryReport.VariantAnswer {
         val copy = Files.createTempDirectory("yoriwake-variant").toFile()
         try {
@@ -302,13 +312,15 @@ internal class Explaining(private val session: MavenSession, private val project
                     Selector.Decision.FullRunKind.DAEMON_REFUSED.token(), refused ?: "selection decided nothing for it", ids.size,
                 )
             }
-            if (!platform) return QueryReport.VariantAnswer.everything(null, "the execution does not run on the JUnit Platform", ids.size)
+            val narrowsPlain = facts.judgesPlainRunners &&
+                (variant.narrowPlainRunners || ModuleSettings.of(project, session)[SettingsCatalog.narrowPlainRunners])
+            if (!facts.onPlatform && !narrowsPlain) return QueryReport.VariantAnswer.everything(null, "the execution does not run on the JUnit Platform", ids.size)
             val decision = FilterRule.decisionFrom(FilterRule.resolveInputs { properties.getProperty(it) }, copy)
             return QueryReport.VariantAnswer.of(
                 QueryAnswer.of(FilterRule.resolveInputs { properties.getProperty(it) }, decision, ids),
                 worked.first.scoped,
                 QueryScan.testClasses(listOfNotNull(project.build?.testOutputDirectory?.let(::File))),
-                mapIds = ids,
+                wholeClasses = !facts.onPlatform, mapIds = ids,
             )
         } finally {
             copy.deleteRecursively()

@@ -386,7 +386,7 @@ internal class Recording(
         val provider = facts.junit4Provider ?: return
         if (settingsOf(project)[SettingsCatalog.narrowPlainRunners] != true) return
         val selecting = kind == RunPlan.Kind.SELECT && properties.getProperty(AgentContract.REFUSED_PROPERTY) == null
-        if (provider != "surefire-junit4") {
+        if (!facts.judgesPlainRunners) {
             if (selecting) {
                 log.info(
                     "[yoriwake] $name runs plain JUnit 4 on Surefire's $provider provider, which narrowPlainRunners " +

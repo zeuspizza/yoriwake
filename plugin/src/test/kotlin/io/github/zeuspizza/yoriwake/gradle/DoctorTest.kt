@@ -43,7 +43,9 @@ class DoctorTest {
         host: Doctor.Host = Doctor.Host.GRADLE,
         runDecline: Pair<String, String>? = null,
         parallelismUnread: String? = null,
+        judgesPlainRunners: Boolean = true,
     ) = Doctor.TaskFacts(
+        judgesPlainRunners = judgesPlainRunners,
         taskPath = ":app:test", captureTask = "test", scopeRefusal = refusal, testJava = 21,
         framework = framework, parallelism = parallelism,
         settings = SettingSnapshot(
@@ -119,12 +121,27 @@ class DoctorTest {
     }
 
     @Test
-    fun `on Maven plain JUnit 4 is declined, never narrowed, and opt-ins are command-line properties`(@TempDir dir: File) {
+    fun `on Maven plain JUnit 4 is offered narrowPlainRunners, as a command-line property like every opt-in`(@TempDir dir: File) {
         val report = report(facts(framework = Audit.TaskFacts.JUNIT4, host = Doctor.Host.MAVEN), dir)
         assertNotNull(report.findings.singleOrNull { it.token == Audit.BlockerKind.NOT_ON_JUNIT_PLATFORM.token })
-        assertTrue("narrowPlainRunners" !in report.text(), report.text())
+        assertTrue(report.optIns.any { it.line == "-Dyoriwake.narrowPlainRunners" }, report.text())
         assertTrue(report.optIns.isNotEmpty())
         assertTrue(report.optIns.all { it.line!!.startsWith("-Dyoriwake.") }, report.optIns.joinToString { "${it.line}" })
+    }
+
+    @Test
+    fun `plain JUnit 4 on a provider that judges no runner stays blocked under narrowPlainRunners, and is not offered it`(@TempDir dir: File) {
+        for (on in listOf(false, true)) {
+            val report = report(
+                facts(
+                    framework = Audit.TaskFacts.JUNIT4, host = Doctor.Host.MAVEN, narrowPlainRunners = on, judgesPlainRunners = false,
+                ),
+                dir,
+            )
+            assertNotNull(report.findings.singleOrNull { it.token == Audit.BlockerKind.NOT_ON_JUNIT_PLATFORM.token })
+            assertTrue("leaves out whole plain JUnit 4 classes" !in report.text(), report.text())
+            assertTrue(report.optIns.none { "narrowPlainRunners" in it.line!! }, report.text())
+        }
     }
 
     @Test

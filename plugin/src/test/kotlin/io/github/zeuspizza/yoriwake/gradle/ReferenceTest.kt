@@ -14,9 +14,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Keeps docs/reference.md, docs/contract.md and docs/getting-started.md true about the names a build script, a command line
- * or a script reading the map uses: properties, flags, the extension, quoted tokens, files, tasks
- * and printed lines. Meanings are not checked, only that each name the docs quote is the code's.
+ * Keeps docs/reference.md, docs/commands.md, docs/contract.md, docs/getting-started.md and llms.txt
+ * true about the names a build script, a command line or a script reading the map uses: properties,
+ * flags, the extension, quoted tokens, files, tasks and printed lines. Meanings are not checked,
+ * only that each name the docs quote is the code's.
  *
  * Names come from the classes where they can; source text is read only where the claim is about
  * text, such as a printed line or which code reads a property.
@@ -222,6 +223,7 @@ class ReferenceTest {
     /** Names the docs quote that are not this project's, each with why it is quoted. */
     private val foreignNames = mapOf(
         "java-library" to "Gradle's own plugin, which applies java",
+        "native-maven-plugin" to "GraalVM's Maven plugin, whose test goal builds an image from the tests that ran",
         "gradle-git-properties" to "a third-party plugin that writes git.properties onto the classpath",
     )
 

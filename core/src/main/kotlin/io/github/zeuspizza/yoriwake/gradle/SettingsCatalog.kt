@@ -19,9 +19,10 @@ internal object SettingsCatalog {
     /**
      * How `yoriwakeReplay --per-setting` measures the setting: decided from the walk's maps
      * ([SELECTION]), from a map it records once at the start ([RECORDING]), or listed only, with
-     * [Entry.replayNote] as the reason it is no row ([LISTED]). A setting that closes a gap at
-     * selection time is decided from the walk's maps too ([CLOSING]), at its closing value: a row of
-     * its own, for what closing the gap costs, never in a combined row or a recommendation.
+     * [Entry.replayNote] as the reason it is no row ([LISTED]). A setting that closes a gap by
+     * leaving less out through `pathIgnore` is decided from the walk's maps too ([CLOSING]), at its
+     * closing value: a row of its own, for what closing the gap costs, never in a combined row or a
+     * recommendation.
      */
     enum class Replay { SELECTION, RECORDING, LISTED, CLOSING }
 
@@ -91,7 +92,7 @@ internal object SettingsCatalog {
         val keysMap: Boolean = false,
         val cost: String? = null,
         val bypass: Boolean = false,
-        /** Null for a setting the replay neither judges nor lists: an action, not a choice of selection. */
+        /** Null for a setting the replay neither judges nor lists. */
         val replay: Replay? = null,
         val applies: Applies = Applies.ANY_BUILD,
         val replayNote: String? = null,
@@ -103,7 +104,10 @@ internal object SettingsCatalog {
         val replayName: String
             get() = if (property == SettingNames.MODE) OPTIMISTIC else name
 
-        /** Whether `yoriwakeReplay --per-setting` can judge the setting: it is a row, not only listed. */
+        /**
+         * Whether `yoriwakeReplay --per-setting` can recommend the setting: neither only listed nor
+         * a [Replay.CLOSING] row.
+         */
         val judged: Boolean get() = replay == Replay.SELECTION || replay == Replay.RECORDING
 
         /** Whether the Maven plugin reads the setting at all. */
@@ -314,8 +318,8 @@ internal object SettingsCatalog {
             "a class of the build that only a process outside the test JVMs loads, such as a server the tests start " +
                 "and call, is in no test JVM's loaded classes, so a change to it runs no test",
             true, "true",
-            "a recording keeps no list of the classes its test JVMs loaded, so a change to a class no test executes " +
-                "runs every test instead of none, from the next recording on",
+            "no run trusts the list of the classes the test JVMs loaded, so a change to a class no test executes " +
+                "runs every test instead of none",
             Level.TASK,
         ),
     )
@@ -380,8 +384,8 @@ internal object SettingsCatalog {
     )
 
     /**
-     * Every entry. The order up to [replay] is the replay table's and the doctor's: a reorder
-     * changes what they print.
+     * Every entry, in the order the replay table and the doctor list them: a reorder changes what
+     * they print.
      */
     val ENTRIES: List<Entry<*>> = listOf(
         select, observe, complement, fullRun, base, mode, enabled, trial, alwaysRun, trustedMaps,

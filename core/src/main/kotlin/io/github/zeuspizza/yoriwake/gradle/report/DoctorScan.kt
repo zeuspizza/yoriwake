@@ -6,9 +6,10 @@ import java.util.zip.ZipFile
 
 /**
  * What a test runtime classpath holds that decides how a run treats it, read from each jar's
- * central directory and each directory's listing: the JUnit Platform engines it registers and the
- * native libraries it ships. No class is loaded; only a service file and a version file are read,
- * each a few lines.
+ * central directory and each directory's listing: the JUnit Platform engines it registers, the
+ * native libraries it ships, Testcontainers and the code it hands JUnit's discovery. No class is
+ * loaded; only service files, version files and `junit-platform.properties` are read, each a few
+ * lines.
  */
 internal object DoctorScan {
 

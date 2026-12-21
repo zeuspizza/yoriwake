@@ -284,6 +284,10 @@ def dependency_reverts_line(stamp):
             f"rejected {reverts['rejected'] or 'none'}")
 
 
+# THE `forcing/v1` FAMILIES A RUN WITHOUT A NARROWING FLAG MAY NARROW.
+JUDGED_BY_EFFECT = ("dependency-revert",)
+
+
 def established_nothing(finding):
     """Whether a checked row answered no recall question at all.
 
@@ -687,7 +691,12 @@ def main(path, summary_path=None):
                   f"do not make the rows; a measured row carries neither outcome. Do not quote "
                   f"the figure.")
             return 1
-        narrowed = [f for f in findings if forcing_row_narrowed(f)]
+        # A DEPENDENCY REVERT MAY NARROW WITHOUT A FLAG: a build file's edit is judged by its effect
+        # on the test task, and the moved jars decide. It is counted, never failed; a miss still is.
+        effect = [f for f in findings if forcing_row_narrowed(f) and f.get("kind") in JUDGED_BY_EFFECT]
+        if effect and population == "flag-off":
+            print(f"    {len(effect)} {'/'.join(JUDGED_BY_EFFECT)} row(s) narrowed, judged by their effect")
+        narrowed = [f for f in findings if forcing_row_narrowed(f) and f not in effect]
         if narrowed and population == "flag-off":
             for f in narrowed:
                 print(f"  NARROWED with the narrowing flags off: {f['target']} ({f.get('kind')}): "

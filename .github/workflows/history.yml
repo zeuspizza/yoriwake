@@ -25,7 +25,8 @@ name: history
 # a Gradle project's red commits always do. `carry_map` walks each window shard as a CI restoring a
 # cached map does: one map recorded at the shard's first parent, carried through its commits and
 # changed only by a selecting run that runs in full; truth is the same full run per commit, and the
-# page adds a table by map age. It names no `isolated` project.
+# page adds a table by map age. It names no `isolated` project, and
+# `window` set does not take it.
 #
 # Dispatched in a release check on the gate commit, back to back with the sweep, never on a
 # schedule.

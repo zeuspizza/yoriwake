@@ -46,6 +46,11 @@ public final class Fixtures {
     @Container
     public static class Direct {}
 
+    /** Declares a nested test class its subclasses inherit; neither is annotated. */
+    public abstract static class Inheritable {
+        public class Save {}
+    }
+
     @IntegrationTest
     public static class MetaTwoDeep {}
 

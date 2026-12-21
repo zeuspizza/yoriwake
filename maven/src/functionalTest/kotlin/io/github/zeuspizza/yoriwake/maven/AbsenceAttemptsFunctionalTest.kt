@@ -243,5 +243,17 @@ class AbsenceAttemptsFunctionalTest {
         assertContains(narrowed, "runs plain JUnit 4, so selection leaves out whole classes")
         assertContains(narrowed, "Tests run: 0, Failures: 0, Errors: 0, Skipped: 0")
         assertFalse(Regex("""Tests run: [1-9]""").containsMatchIn(narrowed), narrowed)
+
+        // Explain and the query answer what each of those two runs did.
+        fun ask(goal: String, vararg flags: String): String =
+            FunctionalMaven.run(maven, project, "test-compile", "yoriwake:$goal", "-pl", "lib", "-Dyoriwake.base=HEAD~1", *flags)
+                .succeeded().output
+        assertContains(ask("explain"), "does not run on the JUnit Platform, so a selecting run runs every test")
+        assertContains(ask("explain", "-Dyoriwake.narrowPlainRunners"), "would run 0 of")
+        ask("query")
+        val query = File(libMap(project), "query.json")
+        assertContains(query.readText(), "\"run\": \"everything\"")
+        ask("query", "-Dyoriwake.narrowPlainRunners")
+        assertFalse("\"run\": \"everything\"" in query.readText(), query.readText())
     }
 }

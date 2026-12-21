@@ -34,8 +34,8 @@ import java.io.File
 /**
  * `yoriwakeDoctor<Task>`: whether yoriwake can help this test task and how to set it up, without
  * running a test. It compiles what the test task compiles, so its classpath is the run's, and
- * writes nothing but `doctor.json` beside the map (and, in a trial, the count of test class files):
- * it never decodes, dates or prunes the map.
+ * writes nothing but `doctor.json` beside the map, its closing settings in the map root's
+ * `doctor.json` and, in a trial, the count of test class files: it never decodes, dates or prunes the map.
  */
 @UntrackedTask(because = "it reads git, the map and the test classpath, which change between runs")
 internal abstract class DoctorTask : DefaultTask() {
@@ -293,8 +293,7 @@ internal abstract class DoctorTask : DefaultTask() {
                     task.testSourceDirs = project.extensions.findByType(org.gradle.api.tasks.SourceSetContainer::class.java)
                         ?.filter { it.name != org.gradle.api.tasks.SourceSet.MAIN_SOURCE_SET_NAME }
                         ?.flatMap { it.allSource.srcDirs }
-                        ?.map { it.relativeTo(project.rootDir).invariantSeparatorsPath }
-                        ?.filter { !it.startsWith("..") }
+                        ?.let { ForcingPaths.sourceDirs(project.rootDir, it) }
                         .orEmpty()
                     // Read where the run reads it: once every plugin and afterEvaluate added its actions.
                     task.untrustedAction.set(project.provider {
@@ -361,7 +360,8 @@ internal abstract class DoctorAggregateTask : DefaultTask() {
 
 /**
  * The tasks [test] depends on that start a process of their own, which may load the build's classes
- * where no test JVM does: an `Exec` or `JavaExec` task, Spring Boot's `bootRun`, a Jib or Docker task.
+ * where no test JVM does: an `Exec` or `JavaExec` task, Spring Boot's `bootRun`, a Jib, Docker or
+ * Compose task.
  */
 internal fun outsideProcessTasks(test: Test): List<String> {
     // Every task the test task depends on, directly or not: a server is often started by a task a

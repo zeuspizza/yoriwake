@@ -391,8 +391,8 @@ internal object IsolatedPick {
      * test left out.
      *
      * A [last] stamp from before picks ran one JVM per test class ([Stamp.version]) carries only its
-     * classes' scores: its measurements, and the map's of the classes it ran alone, counted a JVM
-     * per class file.
+     * classes' scores, their shared seconds and the time outside the JVMs: its other measurements,
+     * and the map's of the classes it ran alone, counted a JVM per class file.
      *
      * The budget allows (budget - 1) times the shared recording: its test task's wall time when
      * [wall] has it, else its JVMs' measured time, else its tests' recorded time, over [hostForks].
@@ -417,6 +417,8 @@ internal object IsolatedPick {
         val scores = HashMap(ranking.scores)
         last?.classes?.forEach { (name, score) -> if (name in ranking.isolated) scores[name] = score }
         val carried = previous?.classes?.keys.orEmpty().filter { it in ranking.isolated }.toSet()
+        // The classes an older stamp ran alone: the map's shared JVMs lack them as well.
+        val older = last?.takeIf { previous == null && it.classes.keys.any { name -> name in ranking.isolated } }
         val sameBudget = previous != null && previous.budget == budget
         // What each class's own JVMs took wherever a recording under this budget ran it alone.
         val measuredAlone = (previous?.measuredSeconds?.takeIf { sameBudget }.orEmpty() + ranking.isolatedSeconds).filterKeys(runnable)
@@ -434,6 +436,7 @@ internal object IsolatedPick {
         // A class's tests in a shared JVM: as the stamp kept them while it ran alone, else as the map recorded them shared.
         val warmOf = { name: String ->
             previous?.warmSeconds?.get(name)?.takeIf { name in carried }
+                ?: older?.warmSeconds?.get(name)?.takeIf { name in ranking.isolated }
                 ?: ranking.seconds[name]?.takeIf { name !in ranking.isolated }
         }
         val estimate = { name: String ->
@@ -447,7 +450,9 @@ internal object IsolatedPick {
             ?: ((ranking.sharedJvmSeconds ?: ranking.seconds.values.sum()) / maxOf(1, hostForks))
         // Outside the JVMs: what the shared recording's wall time holds beyond its JVMs' time, read
         // off the map it recorded, and kept while classes stay picked, since the map then holds fewer.
-        val overhead = if (carried.isNotEmpty()) previous?.overheadSeconds ?: 0.0 else {
+        val overhead = if (carried.isNotEmpty()) previous?.overheadSeconds ?: 0.0
+        else if (older != null) older.overheadSeconds ?: 0.0
+        else {
             val jvms = ranking.sharedJvmSeconds
             if (wall.sharedSeconds != null && jvms != null) maxOf(0.0, wall.sharedSeconds - jvms / maxOf(1, hostForks)) else 0.0
         }

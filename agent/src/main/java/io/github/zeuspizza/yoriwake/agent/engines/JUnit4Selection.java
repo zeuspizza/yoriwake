@@ -91,8 +91,8 @@ public final class JUnit4Selection {
     }
 
     /**
-     * Called by Gradle's rewritten executor with a class's runner: true leaves the class out, as
-     * Gradle leaves out a class its own filters emptied. Never throws.
+     * Called by the host's rewritten executor with a class's runner: true leaves the class out, as
+     * the host leaves out a class its own filters emptied. Never throws.
      */
     public static boolean leaveOut(Object runner) {
         JUnit4Selection current = active;
