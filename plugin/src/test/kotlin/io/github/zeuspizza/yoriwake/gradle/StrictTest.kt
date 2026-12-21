@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
  */
 class StrictTest {
 
-    private val root = listOf(File(".."), File(".")).first { File(it, "docs/reference.md").isFile }
+    private val root = listOf(File(".."), File(".")).first { File(it, "maven/src/main").isDirectory }
 
     /** [entry]'s value as a project reads it, with [flags] passed and [configure] run on its extension. */
     private fun read(
