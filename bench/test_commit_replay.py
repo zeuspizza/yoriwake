@@ -652,6 +652,107 @@ def case_the_explain_task_is_named_after_the_measured_task():
     return failures
 
 
+ENVIRONMENT = ("the test JVM's environment differs from the one the map was recorded in: "
+               "sys:skipTests is set now and was not when the map was recorded "
+               "(systemPropertyIgnore leaves out a property that differs between builds or "
+               "checkouts), so the whole suite runs")
+
+
+def build_edit(kind, tail):
+    """A build-edit refusal whose named build files push what it names past the cap."""
+    files = ", ".join(f"module{index}/build.gradle.kts" for index in range(40))
+    return {"fullRun": True, "fullRunKind": "refused", "refusalKind": kind, "selected": 9,
+            "known": 9, "unmappablePaths": 40, "unmappablePathsSample": ["a", "b", "c", "d", "e", "f"],
+            "reason": f"{files} changed, and {tail}, so the whole suite runs"}
+
+
+def case_a_full_run_keeps_its_reason_capped_and_what_a_build_edit_or_environment_names():
+    failures = 0
+    for explanation, cause, want in (
+            (build_edit("build-edit-inputs-changed", "what the test task runs its tests with "
+                        "differs from the map's record (systemProperty:junit.jupiter.x)"),
+             "refusal:build-edit-inputs-changed", "systemProperty:junit.jupiter.x"),
+            (build_edit("build-edit-task-actions", "the test task or a task it depends on runs an "
+                        "action of the build's or a plugin's (:core:test doFirst), whose code no "
+                        "record shows"),
+             "refusal:build-edit-task-actions", ":core:test doFirst"),
+            (build_edit("build-edit-inputs-unrecorded", "the map records no test inputs"),
+             "refusal:build-edit-inputs-unrecorded", "the map records no test inputs"),
+            (build_edit("build-edit-inputs-changed", "what the test task runs its tests with "
+                        "differs from the map's record (file:src/test/resources/a (1).txt)"),
+             "refusal:build-edit-inputs-changed", "file:src/test/resources/a (1).txt"),
+            (dict(build_edit("build-edit-inputs-unrecorded", ""),
+                  reason="a.gradle leave the test task's inputs as recorded, but the map does not "
+                         "record which files every test JVM read"),
+             "refusal:build-edit-inputs-unrecorded",
+             "the map does not record which files every test JVM read"),
+            ({"fullRun": True, "refusalKind": "environment-changed", "reason": ENVIRONMENT},
+             "refusal:environment-changed",
+             "sys:skipTests is set now and was not when the map was recorded"),
+            ({"fullRun": True, "refusalKind": "environment-changed",
+              "reason": "the test JVM's environment differs from the one the map was recorded in: "
+                        "java.vendor was A (B) when the map was recorded and is C now"},
+             "refusal:environment-changed",
+             "java.vendor was A (B) when the map was recorded and is C now"),
+            ({"fullRun": True, "refusalKind": "build-edit-task-actions", "reason": "reworded"},
+             "refusal:build-edit-task-actions", None),
+            ({"fullRun": True, "refusalKind": "environment-changed", "reason": "reworded"},
+             "refusal:environment-changed", None),
+            (dict(UNMAPPABLE, reason="changed paths the coverage map cannot see: README.md"),
+             "full-run:unmappable-paths", None)):
+        row = commit_replay._asked(explanation)
+        kept = row.get("full_run_reason") or ""
+        if row.get("cause") != cause or not kept \
+                or not explanation["reason"].startswith(kept.rstrip("\u2026")):
+            failures += fail(f"{cause} kept {row}")
+        if len(kept) > commit_replay.REASON_CHARS:
+            failures += fail(f"{cause} kept {len(kept)} characters of its reason")
+        if row.get("detail") != want:
+            failures += fail(f"{cause} names {row.get('detail')!r}, not {want!r}")
+    if "full_run_reason" in commit_replay._asked(NARROW):
+        failures += fail("a narrowed commit kept a full-run reason")
+    if commit_replay._asked({"fullRun": True, "reason": "no kind"}).get("full_run_reason") != "no kind":
+        failures += fail("a commit that ran everything for no named kind dropped its reason")
+    return failures
+
+
+def case_the_merged_file_keeps_each_commit_s_reason_and_stays_small():
+    failures = 0
+    directory = downloads()
+    forced = commit_replay._asked(build_edit(
+        "build-edit-inputs-changed", "what the test task runs its tests with differs from the "
+        "map's record (systemProperty:junit.jupiter.x)"))
+    rows = [dict(forced, sha=f"{index:040x}", seconds=3.0) for index in range(61)]
+    rows[0]["version_only"] = True
+    rows[0]["with_narrow_dependencies"] = dict(forced, selected=1)
+    rows[2]["with_narrow_dependencies"] = "not a row"
+    rows[3] = {"sha": "n" * 40, "outcome": "not-asked", "reason": "does-not-apply"}
+    for name in ("alpha", "beta", "gamma", "delta"):
+        record(directory, name, rows=rows)
+    out = os.path.join(directory, "out", commit_replay.FILE)
+    if commit_replay.main(["--merge", directory, "--planned", "alpha", "beta", "gamma", "delta",
+                           "--out", out]) != 0:
+        failures += fail("the merge over forced rows exited non-zero")
+    with open(out, encoding="utf-8") as handle:
+        merged = json.load(handle)
+    kept = merged["projects"]["alpha"]["rows"]
+    want = {"sha": f"{1:040x}", "outcome": "forced", "cause": "refusal:build-edit-inputs-changed",
+            "full_run_reason": forced["full_run_reason"], "detail": "systemProperty:junit.jupiter.x",
+            "unmappable_paths": 40, "unmappable_sample": ["a", "b", "c", "d", "e"]}
+    if len(kept) != 61 or kept[1] != want or len(want["full_run_reason"]) != commit_replay.REASON_CHARS:
+        failures += fail(f"the merged rows read {kept[:2]}")
+    if kept[3] != {"sha": "n" * 40, "outcome": "not-asked", "reason": "does-not-apply"} \
+            or "with_narrow_dependencies" in kept[2]:
+        failures += fail(f"a not-asked row or a malformed second ask merged as {kept[2:4]}")
+    if kept[0]["with_narrow_dependencies"].get("detail") != "systemProperty:junit.jupiter.x" \
+            or "selected" in kept[0]["with_narrow_dependencies"]:
+        failures += fail(f"the second ask reads {kept[0].get('with_narrow_dependencies')}")
+    size = os.path.getsize(out)
+    if merged["figure"]["drawn"] != 244 or size >= 1_000_000:
+        failures += fail(f"{merged['figure']['drawn']} commits merged into {size} bytes")
+    return failures
+
+
 def record(directory, name, rows=None, **over):
     """A record job's download: `replay-<name>/<name>/commit-replay.json`."""
     data = {"schema": commit_replay.SCHEMA, "project": name, "replayed": True, "pin": "p" * 40,
