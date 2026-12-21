@@ -365,9 +365,13 @@ class TestRetryFunctionalTest : FunctionalTestSupport() {
         assertEquals(listOf(flaky, flaky), outcomes(dir, "FlipTest", "flips"))
     }
 
-    @Test
-    fun `a build edit that leaves the retried test task as recorded runs nothing extra`(@TempDir dir: File) {
-        sample(dir)
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = [TEST_RETRY, DEVELOCITY])
+    fun `a build edit that leaves the retried test task as recorded runs nothing extra`(
+        retrying: String,
+        @TempDir dir: File,
+    ) {
+        sampleRetriedBy(retrying, dir)
         run(dir)
         File(dir, "build.gradle.kts").appendText("\n// a comment the build ignores\n")
 
@@ -377,9 +381,13 @@ class TestRetryFunctionalTest : FunctionalTestSupport() {
         assertEquals(0, executions(dir, "AlphaTest", "passes"), output)
     }
 
-    @Test
-    fun `a build edit that adds its own action beside the retry plugin's runs every test`(@TempDir dir: File) {
-        sample(dir)
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = [TEST_RETRY, DEVELOCITY])
+    fun `a build edit that adds its own action beside the retry's runs every test`(
+        retrying: String,
+        @TempDir dir: File,
+    ) {
+        sampleRetriedBy(retrying, dir)
         run(dir)
         File(dir, "build.gradle.kts").appendText("\ntasks.test { doLast { println(\"after the tests\") } }\n")
 

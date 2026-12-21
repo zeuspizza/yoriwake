@@ -213,7 +213,7 @@ jobs:
     # shard's projection and the largest shortfall of a projection on a measured pull-request run:
     # `python3 scripts/guard_costs.py report <shards-dir> --job fast-shard` prints both for a run's
     # artifacts, and `prove_guards.py --shard I/N --changed --list-selection FILE` projects one.
-    timeout-minutes: 90
+    timeout-minutes: 95
     strategy:
       fail-fast: false
       matrix:

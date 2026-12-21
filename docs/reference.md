@@ -1741,6 +1741,9 @@ Every round is recorded:
   selecting run whatever changed, until a capture sees it pass every time. A test that failed every
   round stays `FAILED`.
 - A retry round does not stop a capture of the whole suite dating the map.
+- A build edit leaves either retry's own test task actions trusted. Develocity's retry settings are
+  not task inputs, so a build edit changing only them can narrow; they change only the outcome of a
+  test that passed or was skipped after a retry, and such a test is `FLAKY`.
 - On a selecting run, a retry round decides as the first round did, so every test that round ran
   and saw fail runs again, one its class alone selected included. `decisions.tsv` lists each test
   once. A test that flipped there is kept as failed, as any failure on a selecting run is.
@@ -2445,7 +2448,10 @@ Otherwise every test runs, naming why:
 - A component differs (`build-edit-inputs-changed`); the console names it, never its value.
 - The test task runs an action of the build's or a plugin's, whose code no record shows
   (`build-edit-task-actions`): anything but Gradle's own test execution, yoriwake's actions, the
-  two actions of the `org.gradle.test-retry` plugin and the one action JaCoCo adds. So does a
+  two actions of the `org.gradle.test-retry` plugin, the six the Develocity plugin adds to every
+  test task (its built-in test retry, Test Distribution, Predictive Test Selection and build scan;
+  checked with the Develocity plugin 4.0.2 to 4.6.1, and a later version that renames them runs
+  every test) and the one action JaCoCo adds. So does a
   task the test task depends on that runs actions but declares no outputs: nothing shows what it
   writes.
 - What a task the test task depends on wrote off its classpath differs
