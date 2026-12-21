@@ -88,6 +88,10 @@ public final class ReviewedLibraries {
                 + "6f2b8059d26491bb262815fb44547f418c8258d5d0a14091d1a14ff26d0373f0"},
         // Its file-watching library, which only watches directories it is given.
         {"org.gradle.fileevents.FileEvents", "libgradle-fileevents\\.(so|dylib)"},
+        // JavaFX's software renderer, its CPU effects, its printing and Swing glue, and its JPEG decoder.
+        {"com.sun.glass.utils.NativeLibLoader", "lib(prism_sw|decora_sse|prism_common|javafx_iio)\\.(so|dylib)"},
+        // Its text library on macOS, which asks CoreText for fonts; its Linux build is left off.
+        {"com.sun.glass.utils.NativeLibLoader", "libjavafx_font\\.dylib"},
         // Robolectric's native runtime up to SDK 34.
         {"org.robolectric.nativeruntime.DefaultNativeRuntimeLoader", "librobolectric-nativeruntime\\.(so|dylib)"},
         // From SDK 35 the android-all jar's libandroid_runtime: every SDK ships a different build of
@@ -138,6 +142,14 @@ public final class ReviewedLibraries {
      */
     private static final String[][] LEFT_OFF = {
         {"(lib)?jnidispatch\\.(so|dylib|jnilib|dll)", "JNA: calls any native function a test names"},
+        {"libjavafx_font(_pango)?\\.so",
+            "JavaFX's text on Linux: fontconfig reads its configuration and fonts from paths the environment names"},
+        {"libglass(gtk3)?\\.so",
+            "JavaFX's windows on Linux: GTK loads modules from paths the environment names"},
+        {"libglass\\.dylib",
+            "JavaFX's windows on macOS: opens an icon file at a path the environment names"},
+        {"osxkeychain[0-9]*\\.so",
+            "jkeychain: opens the keychain files that a preferences file under the environment's HOME names"},
     };
 
     private static final Pattern[] LEFT_OFF_PATTERNS = new Pattern[LEFT_OFF.length];

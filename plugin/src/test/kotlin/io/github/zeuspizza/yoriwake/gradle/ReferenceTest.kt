@@ -112,10 +112,12 @@ class ReferenceTest {
         assertTrue(elsewhere.isEmpty(), "Gradle properties read outside Settings: $elsewhere")
     }
 
-    /** -D properties the reference names that belong to the JDK, each with why it is named. */
+    /** -D properties the reference names that belong to the JDK or to JavaFX, each with why it is named. */
     private val jdkProperties = mapOf(
         "user.timezone" to "the test JVM's time zone, which the environment fingerprint compares only when set",
         "jdk.attach.allowAttachSelf" to "the JDK's own switch that lets a JVM attach to itself, named where the reviewed child processes are",
+        "glass.platform" to "JavaFX's own choice of window toolkit, headless for the tests the reference speaks of",
+        "prism.order" to "JavaFX's own choice of renderer, in software for the tests the reference speaks of",
     )
 
     @Test

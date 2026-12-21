@@ -821,6 +821,11 @@ class TouchRecorderTest {
             "org.gradle.fileevents.FileEvents" to listOf(
                 "libgradle-fileevents.dylib", "libgradle-fileevents.so",
             ),
+            "com.sun.glass.utils.NativeLibLoader" to listOf(
+                "libprism_sw.so", "libprism_sw.dylib", "libdecora_sse.so", "libdecora_sse.dylib",
+                "libprism_common.so", "libprism_common.dylib", "libjavafx_iio.so", "libjavafx_iio.dylib",
+                "libjavafx_font.dylib",
+            ),
             "org.robolectric.nativeruntime.DefaultNativeRuntimeLoader" to listOf(
                 "librobolectric-nativeruntime.so", "librobolectric-nativeruntime.dylib",
                 // Conditional: its bytes and the classes it registers then decide.
@@ -857,6 +862,16 @@ class TouchRecorderTest {
         assertFalse(ReviewedLibraries.reviewed("net.rubygrapefruit.platform.internal.NativeLibraryLoader",
             "libgradle-fileevents.dylib"))
         assertFalse(ReviewedLibraries.reviewed("org.gradle.fileevents.FileEvents", "gradle-fileevents.dll"))
+        // JavaFX's text library on Linux, its windows and its GPU renderers can read or load what the
+        // environment names, or were not reviewed; neither was any Windows build.
+        for (file in listOf("libjavafx_font.so", "libjavafx_font_pango.so", "libjavafx_font_freetype.so",
+            "libglass.so", "libglassgtk3.so", "libglass.dylib", "libprism_es2.so", "libprism_es2.dylib",
+            "libprism_mtl.dylib", "libjfxwebkit.dylib", "libjfxmedia.dylib", "prism_sw.dll", "javafx_font.dll",
+            "libprism_sw2.dylib", "libshaded_prism_sw.so", "libjavafx_fontXdylib",
+            "libprism_swXso", "libjavafx_iioXdylib", "prism_sw.so", "decora_sse.dylib")) {
+            assertFalse(ReviewedLibraries.reviewed("com.sun.glass.utils.NativeLibLoader", file), file)
+        }
+        assertFalse(ReviewedLibraries.reviewed("pt.davidafsilva.apple.OSXKeychain", "osxkeychain123456.so"))
         // Neither runtime's Windows build was reviewed, and a renamed copy is not the library.
         for (file in listOf("robolectric-nativeruntime.dll", "librobolectric-nativeruntime123.so",
             "libshaded_robolectric-nativeruntime.so", "libandroid_runtime.dll", "android_runtime.dll",
