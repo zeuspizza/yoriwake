@@ -193,6 +193,8 @@ class DoctorFunctionalTest {
         assertContains(root, "\"gap\": \"node-script-reads\"")
         assertContains(root, "\"gap\": \"nested-build-run\"")
         assertContains(root, "app surefire:test (default-test), ")
-        assertEquals(2, Regex("\"token\": \"closes-gap\"").findAll(root).count(), root)
+        // The Node project, the nested build, and another module whose name a class holds.
+        assertEquals(3, Regex("\"token\": \"closes-gap\"").findAll(root).count(), root)
+        assertContains(root, "\"gap\": \"other-module-reads\"")
     }
 }
