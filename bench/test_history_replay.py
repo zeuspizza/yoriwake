@@ -1564,6 +1564,311 @@ def case_a_commit_stages_whatever_its_empty_sources_named_for_the_sweep():
     return failures
 
 
+class Carried(Stubs):
+    """A fake map: a full run writes `record-<sha>` and captures the staged commit; a selecting
+    run reads it, then writes `select-<sha>`, and refreshes the capture only at `refresh`."""
+
+    def __init__(self, refresh=(), **kw):
+        super().__init__(**kw)
+        self.map, self.capture, self.refresh, self.read, self.kept = None, None, set(refresh), [], 0
+
+    def record(self):
+        arm = super().record()
+        self.map, self.capture = f"record-{self.at}", f"staged-{self.at}"
+        return arm
+
+    def select(self, base):
+        self.read.append((self.at, self.map))
+        self.map = f"select-{self.at}"
+        if self.at in self.refresh:
+            self.capture = f"staged-{self.at}"
+        return super().select(base)
+
+    def keep(self, action):
+        self.kept += 1
+        saved = (self.map, self.capture)
+        try:
+            return action()
+        finally:
+            self.map, self.capture = saved
+
+    def captures(self):
+        return {"m": self.capture}
+
+
+def carried_walk(stubs, window, budget=1e9):
+    return hr.walk(window, prepare=stubs.prepare, record=stubs.record, select=stubs.select,
+                   rerun_alone=stubs.rerun_alone, budget_seconds=budget, clock=Clock(),
+                   keep=stubs.keep, captures=stubs.captures)
+
+
+TRUTH = ("full_executions", "full_skipped", "failed_at_parent", "failed_at_commit", "at_risk",
+         "failing_both")
+
+
+def case_a_carried_map_is_the_one_the_selecting_runs_left_never_a_full_runs():
+    failures = 0
+    full = {"c2": (hr.OK, ["T::b"])}
+    carried, parent = Carried(full=dict(full)), Carried(full=dict(full))
+    _, rows = carried_walk(carried, pairs("c1", "c2", "c3"))
+    _, per_parent = walk(parent, pairs("c1", "c2", "c3"))
+    if carried.read != [("c1", "record-p0"), ("c2", "select-c1"), ("c3", "select-c2")]:
+        failures += fail(f"the carried walk's selecting runs read {carried.read}")
+    if parent.read != [("c1", "record-p0"), ("c2", "record-c1"), ("c3", "record-c2")]:
+        failures += fail(f"the per-parent walk's selecting runs read {parent.read}")
+    if carried.kept != 3 or parent.kept:
+        failures += fail(f"full runs kept: carried {carried.kept}, per-parent {parent.kept}")
+    selects = [c for c in carried.calls if c[0] == "select"]
+    if selects != [("select", "c1", "staged-p0"), ("select", "c2", "staged-p0"),
+                   ("select", "c3", "staged-p0")] or {r["base"] for r in rows} != {"capture"}:
+        failures += fail(f"the carried bases were not the map's capture: {selects}")
+    for mine, theirs in zip(rows, per_parent):
+        if {k: mine.get(k) for k in TRUTH} != {k: theirs.get(k) for k in TRUTH}:
+            failures += fail(f"truth differs between the walks: {mine} against {theirs}")
+    if any("map" in row or "age" in row for row in per_parent):
+        failures += fail(f"a per-parent row carries a map age: {per_parent}")
+    return failures
+
+
+def case_a_carried_walk_selects_through_a_commit_without_truth():
+    failures = 0
+    stubs = Carried(full={"c2": (hr.BUILD_FAILED, ())})
+    _, rows = carried_walk(stubs, pairs("c1", "c2", "c3", "c4"))
+    got = [(row["outcome"], row.get("reason")) for row in rows]
+    want = [(hr.MEASURED, None), (hr.EXCLUDED, "does-not-build"),
+            (hr.EXCLUDED, "parent-did-not-build"), (hr.MEASURED, None)]
+    if got != want:
+        failures += fail(f"outcomes after an unbuildable commit: {got}")
+    if ("select", "c3", "staged-p0") not in stubs.calls or rows[2].get("age") != 3:
+        failures += fail(f"the commit after it did not select on the carried map: {rows[2]}")
+    if stubs.read[-1] != ("c4", "select-c3") or stubs.kept != 4:
+        failures += fail(f"the map did not carry through: {stubs.read}, kept {stubs.kept}")
+    return failures
+
+
+def case_a_carried_walk_runs_nothing_at_an_unstaged_commit_and_keeps_its_map():
+    failures = 0
+    stubs = Carried(staging=["c1"])
+    _, rows = carried_walk(stubs, pairs("c1", "c2", "c3"))
+    if [row.get("reason") for row in rows] != ["not-staged", "parent-not-staged", None]:
+        failures += fail(f"an unstaged commit: {rows}")
+    if [c for c in stubs.calls if c[1:2] == ("c1",) and c[0] != "prepare"]:
+        failures += fail(f"something ran at the unstaged commit: {stubs.calls}")
+    if stubs.read != [("c2", "record-p0"), ("c3", "select-c2")]:
+        failures += fail(f"the map did not carry past the unstaged commit: {stubs.read}")
+    return failures
+
+
+def case_a_carried_walk_whose_first_recording_failed_carries_the_next_one():
+    failures = 0
+    stubs = Carried(full={"p0": (hr.BUILD_FAILED, ())})
+    _, rows = carried_walk(stubs, pairs("c1", "c2", "c3"))
+    if [row.get("reason") for row in rows] != ["parent-did-not-build", None, None]:
+        failures += fail(f"after a failed first recording: {rows}")
+    if stubs.read != [("c2", "record-c1"), ("c3", "select-c2")] or stubs.kept != 2:
+        failures += fail(f"the first map was not c1's: {stubs.read}, kept {stubs.kept}")
+    if [row.get("age") for row in rows[1:]] != [1, 2] \
+            or [c[2] for c in stubs.calls if c[0] == "select"] != ["staged-c1", "staged-c1"]:
+        failures += fail(f"ages and bases from the first map that recorded: {rows}")
+    budget = Carried()
+    _, rows = carried_walk(budget, pairs("c1"), budget=0)
+    if rows[0].get("reason") != "budget" or budget.read or budget.kept:
+        failures += fail(f"a carried walk out of budget ran: {rows}")
+    return failures
+
+
+def case_a_carried_row_says_how_old_its_map_was():
+    failures = 0
+    stubs = Carried()
+    _, rows = carried_walk(stubs, pairs("c1", "c2", "c3"))
+    if [(r["age"], r["map"]["m"]["age"], r["map"]["m"]["refreshed"]) for r in rows] != \
+            [(1, 1, False), (2, 2, False), (3, 3, False)]:
+        failures += fail(f"ages over an unchanged capture: {rows}")
+    stubs = Carried(refresh=["c2"])
+    _, rows = carried_walk(stubs, pairs("c1", "c2", "c3"))
+    got = [(r["age"], r["map"]["m"]["age"], r["map"]["m"]["refreshed"]) for r in rows]
+    if got != [(1, 1, False), (2, 0, True), (1, 1, False)]:
+        failures += fail(f"ages over a refresh at the second commit: {got}")
+    if [c[2] for c in stubs.calls if c[0] == "select"] != ["staged-p0", "staged-p0", "staged-c2"]:
+        failures += fail(f"the base did not follow the refreshed capture: {stubs.calls}")
+    row = {}
+    if hr._carried_base(row, {"a": "s0", "b": "s3"}, "parent") != "parent" \
+            or row["base"] != "parent":
+        failures += fail(f"maps of two captures did not base on the parent: {row}")
+    if hr._carried_base(row, {"a": None}, "parent") != "parent":
+        failures += fail("a map without a capture did not base on the parent")
+    index = {"s0": 0, "s3": 3}
+    row = {}
+    hr._map_fields(row, {"a": "s0", "b": "s3"}, {"a": "s0", "b": "s3"}, index, 4)
+    if row["age"] != 4 or row["map"]["b"]["age"] != 1:
+        failures += fail(f"a reactor's row is not aged by its oldest map: {row}")
+    hr._map_fields(row, {"a": "s0", "b": None}, {"a": "s0", "b": None}, index, 4)
+    if row["age"] is not None or row["map"]["b"]["age"] is not None:
+        failures += fail(f"a map without a capture made the row's age known: {row}")
+    hr._map_fields(row, {"a": "elsewhere"}, {"a": "elsewhere"}, index, 4)
+    if row["age"] is not None:
+        failures += fail(f"a capture outside the walk was given an age: {row}")
+    return failures
+
+
+def case_the_map_keep_puts_the_carried_map_back_whole_even_when_the_run_raises():
+    import run  # noqa: PLC0415
+    failures = 0
+    root = tempfile.mkdtemp(prefix="history-keep-")
+    TMP.append(root)
+    directory = os.path.join(root, "map")
+    os.makedirs(directory)
+    with open(os.path.join(directory, "capture-commit"), "w") as handle:
+        handle.write("s0\n")
+
+    class Builds:
+        reactor = False
+
+        def __init__(self):
+            self.run = run
+
+        def map_dirs(self):
+            return [directory]
+
+    def recording():
+        with open(os.path.join(directory, "capture-commit"), "w") as handle:
+            handle.write("s1\n")
+        with open(os.path.join(directory, "added"), "w") as handle:
+            handle.write("x")
+        raise RuntimeError("the build died")
+
+    try:
+        hr.MapKeep(Builds(), os.path.join(root, "scratch")).around(recording)
+        failures += fail("the run's failure was swallowed")
+    except RuntimeError:
+        pass
+    with open(os.path.join(directory, "capture-commit")) as handle:
+        if handle.read().strip() != "s0":
+            failures += fail("the carried map's capture was not restored")
+    if os.path.exists(os.path.join(directory, "added")):
+        failures += fail("a file of the full run's capture survived the restore")
+    return failures
+
+
+def case_a_carried_file_says_its_mode_and_buckets_its_pairs_by_age():
+    failures = 0
+    measured = {"outcome": hr.MEASURED, "selected_executions": 1, "full_executions": 4,
+                "at_risk": [], "missed": [], "flaky": [], "failing_both": 0, "map": {}}
+    rows = [{**measured, "age": age} for age in (1, 3, 12, None)]
+    by_age = hr.sums(rows)["by_age"]
+    if list(by_age) != ["1", "2-5", "11+", "unknown"] or any(
+            b["measured"] != 1 for b in by_age.values()):
+        failures += fail(f"the age buckets: {by_age}")
+    if "by_age" in hr.sums([{k: v for k, v in measured.items() if k != "map"}]):
+        failures += fail("a per-parent walk's sums have age buckets")
+    directory = tempfile.mkdtemp(prefix="history-modes-")
+    TMP.append(directory)
+    rows = [{**r, "sha": f"c{i}", "parent": f"c{i - 1}"} for i, r in enumerate(rows, 1)]
+    _shard(directory, "a", rows, map_mode=hr.CARRIED)
+    _shard(directory, "b", rows, map_mode=hr.CARRIED)
+    _shard(directory, "c", [{k: v for k, v in r.items() if k not in ("map", "age")} for r in rows])
+    both = [{"project": "a", "shard": 1, "of": 1}, {"project": "b", "shard": 1, "of": 1}]
+    merged = hr.merge(directory, both)
+    if merged["map_mode"] != hr.CARRIED:
+        failures += fail(f"two carried shards merged as {merged['map_mode']}")
+    text = hr.page(merged)
+    if not text.startswith("Map: carried.") or "| a | 2-5 | 1 | 1 / 4 | 75.0% | 0 of 0 |" \
+            not in text:
+        failures += fail(f"the carried page:\n{text}")
+    if hr.merge(directory, [{"project": "c", "shard": 1, "of": 1}])["map_mode"] != hr.PER_PARENT:
+        failures += fail("a shard without the key did not merge as per-parent")
+    try:
+        hr.merge(directory, [*both, {"project": "c", "shard": 1, "of": 1}])
+        failures += fail("a merge mixed a carried walk with a per-parent one")
+    except SystemExit:
+        pass
+    plain = hr.page(hr.merge(directory, [{"project": "c", "shard": 1, "of": 1}]))
+    if "Map:" in plain or "By map age" in plain:
+        failures += fail(f"a per-parent page changed:\n{plain}")
+    return failures
+
+
+def case_the_plan_carries_only_window_shards_and_never_an_isolated_map():
+    import contextlib  # noqa: PLC0415
+    import io  # noqa: PLC0415
+    failures = 0
+    entries = hr.plan(["commons-io"], "latest", tip=lambda url: "tip", carry=True)
+    window = [e for e in entries if not e.get("red")]
+    red = [e for e in entries if e.get("red")]
+    if not window or any("--carry-map" not in e["args"] for e in window):
+        failures += fail(f"a window shard was planned without --carry-map: {window}")
+    if not red or any("--carry-map" in e["args"] for e in red):
+        failures += fail(f"a red commit's shard carries the map: {red}")
+    if any("--carry-map" in e["args"] for e in hr.plan(["moshi"], "latest", tip=lambda u: "tip")):
+        failures += fail("a per-parent plan carries the map")
+    for refused_plan in (lambda: hr.plan(["moshi"], "latest", {"moshi"}, tip=lambda u: "tip",
+                                         carry=True),
+                         lambda: hr.plan(["moshi"], "set", carry=True)):
+        try:
+            refused_plan()
+            failures += fail("a carried plan with an isolated map or a set was not refused")
+        except SystemExit:
+            pass
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            hr.main(["x.toml", "--out", "x.json", "--isolated", "--carry-map"])
+        failures += fail("--isolated --carry-map was not refused")
+    except SystemExit as refused:
+        if refused.code != 2:
+            failures += fail(f"--isolated --carry-map ended {refused.code}, not an argument error")
+    directory = tempfile.mkdtemp(prefix="history-carried-plan-")
+    TMP.append(directory)
+    merged = hr.merge(directory, [{"project": "a", "shard": 1, "of": 1, "args": ["--carry-map"]}])
+    if merged["map_mode"] != hr.CARRIED:
+        failures += fail("a carried run whose every shard failed did not say it was carried")
+    return failures
+
+
+def case_a_project_reads_its_maps_captures_and_walks_carried_only_when_asked():
+    failures = 0
+    root = tempfile.mkdtemp(prefix="history-captures-")
+    TMP.append(root)
+    for name, text in (("a", "s0\n"), ("b", None), ("c", "")):
+        os.makedirs(os.path.join(root, name))
+        if text is not None:
+            with open(os.path.join(root, name, "capture-commit"), "w") as handle:
+                handle.write(text)
+    builds = hr.Builds.__new__(hr.Builds)
+    builds.map_dirs = lambda: [os.path.join(root, n) for n in ("a", "b", "c")]
+    if builds.captures() != {"a": "s0", "b": None, "c": None}:
+        failures += fail(f"the captures read: {builds.captures()}")
+
+    class Fake:
+        reactor, module = False, ""
+
+        def __init__(self, *args, **kwargs):
+            self.record = self.select = self.rerun_alone = self.explain = self.query = None
+
+        def captures(self):
+            return {}
+
+    seen = []
+
+    def fake_walk(pairs, **kwargs):
+        seen.append(kwargs)
+        return {}, []
+
+    import run  # noqa: PLC0415
+    saved = hr.Builds, hr.walk, run.plugin_commit
+    hr.Builds, hr.walk, run.plugin_commit = Fake, fake_walk, lambda: "abc"
+    try:
+        files = [hr.replay_project({"name": "demo"}, root, pairs("c1"), 10, root, carry=carry)
+                 for carry in (True, False)]
+    finally:
+        hr.Builds, hr.walk, run.plugin_commit = saved
+    if [f["map_mode"] for f in files] != [hr.CARRIED, hr.PER_PARENT]:
+        failures += fail(f"the files' modes: {[f['map_mode'] for f in files]}")
+    if seen[0]["keep"] is None or seen[0]["captures"] is None \
+            or seen[1]["keep"] is not None or seen[1]["captures"] is not None:
+        failures += fail(f"the walk was not handed the carry only when asked: {seen}")
+    return failures
+
+
 def test_history_replay():
     failures = 0
     try:

@@ -529,10 +529,17 @@ never zero. The headline `figure` stays the answer without the flag.
 commits walked commit by commit, each selected against the map recorded at its parent and checked
 against its own recording full run. One file per shard (`history-<project>-<i>of<n>.json`), and the
 merged `history.json` in the run's draft release `history-<run>` with its page `history.md`.
+With `--carry-map` (`history.yml`'s `carry_map`) each shard instead carries the map recorded at its
+first commit's parent through its commits, as a CI restoring a cached map does: each selecting run
+reads the map as the previous one left it, with the map's capture commit as base (where the
+plugin widens a parent base to on a CI), and each commit's full run,
+its truth, runs with that map set aside and put back after; a commit without truth at its parent
+still runs its selecting run and is excluded as before.
 
 A shard's file: `schema` (`history-replay/v1`), `project`, `plugin_commit`, `scope` (`reactor`
 or the measured module), `first` and `last` (its commits), `shard` and `of`, `budget_minutes`,
-`isolated`, `seconds`, `initial` (the recording at its first commit's parent: `sha`, `status`,
+`isolated`, `map_mode` (`per-parent`, or `carried` with `--carry-map`; absent in older files,
+which are `per-parent`), `seconds`, `initial` (the recording at its first commit's parent: `sha`, `status`,
 `executions`, `seconds`), `rows` and `sums`. The file is rewritten after every commit, the commits not yet walked filed
 `budget`, so a job stopped mid-shard leaves one whose sums hold.
 
@@ -558,6 +565,9 @@ A row:
 | `optimistic` | the explain task's answer under `yoriwake.mode=optimistic`: `executions` (the selecting run's, less the tests it loosens), `loosened`, `missed`, `flaky` (re-run tests only this mode would have missed); `{"unanswered": true, "cause", "cause_detail", "log"}` when no explanation came back: `explain-failed` (the build failed; the detail is the log's innermost cause line) or `no-explanation` (it passed and wrote none), `log` the ask's log; absent when not asked |
 | `query` | on a measured row, unless `--no-query`: the default-mode query, asked before the selecting run on the same map and base, against what that run included. `maps`, per map directory: `answer` (`selected`, `everything`, or `unanswered` when this map has no fresh `query.json`), then either `not_compared` (`no-decision-record`: the run left no record and the plugin declined neither the build nor a one-map walk's task; `outcome-unknown`: the record's outcome is neither `narrowed` nor `full-run`, as when its parts disagree) or `kinds`, each divergence found, empty when the two agree: `full-run` (`run`: `narrowed`, `full-run` or `declined`; one side ran everything and the other did not), `unannounced` (the run included a test the answer neither lists nor announces: a `NOT_IN_MAP` test whose class is in neither `notInMapClasses` nor `changedTestClasses`, an `ALWAYS_RUN` one with `alwaysRunPatterns` and `tags` empty, a `DECLARES_CHANGED_PATH` one with `tags` and `scopedDependsOn` empty, a whole-class one with no `incompleteReasons` line naming whole classes, or one included for any other reason; record rows naming no test class, such as an engine's own, are left out), `unannounced-tagged` (likewise for a pin or declared-dependency tag while `tagScanIncomplete` is set), `incomplete-unsaid` (the answer says `complete: true` and the run included a test outside its list; filed beside `unannounced`), `not-run` (the answer lists a test the run did not include), each with `count` and up to 20 `tests` (engine ids); and `not_discovered`, how many listed tests the run never decided (deleted or renamed at the commit), counted apart from any divergence. When the ask answered no map, also `cause` (`query-failed`: the build failed, `cause_detail` the log's innermost cause line; `no-answer`: it passed and wrote none) and `log` |
 | `isolated` | with `--isolated`: the selecting run against the isolated map, `selected_executions`, `narrowed`, `missed`, `flaky`, measured against the shared full run, and `recorded` (whether the isolated map was re-recorded here) |
+| `map` | in a carried walk, on every row whose selecting run ran (measured, or excluded for any reason but `budget`, `not-staged` and the first recording's): per map directory, `capture` (the commit its `capture-commit` names after the selecting run, null when absent), `age` (commits of the shard's window since that capture, 0 when the selecting run refreshed it, null when the capture is no commit the shard staged) and `refreshed` (the selecting run changed the capture); absent in a per-parent walk |
+| `base` | beside `map`: `capture` when the selecting run's base was the capture commit its maps share, `parent` (the parent as staged) when they name different ones or none |
+| `age` | beside `map`: the age of the oldest map the selecting run read, before any refresh; null when any is unknown. A reactor selects only as narrowly as its oldest map allows |
 | `seconds`, `seconds_by_run` | the pair, and its selecting and full runs |
 | `kind` | in a `window=set` run, the kind of change the history set's entry is labelled with; absent in other runs |
 | `outside_draw` | in a `window=set` run, true on an entry added outside the draw; its rows are summed in the per-kind table's own row, in no kind and not in the total; absent otherwise |
@@ -570,10 +580,14 @@ likewise (null when a measured row predates them), `flaky`, `failing_both`, the 
 blocks over the pairs that answered (`optimistic` also counts the pairs `asked` and the
 `unanswered` ones by cause), `query` over the measured rows that asked it, per map: `pairs`,
 `compared`, `agreeing`, `kinds` (pairs per divergence kind), `unanswered`, `not_compared`, and
-`asks_unanswered` (rows whose ask answered no map, by cause), and `sums` (measured and excluded
+`asks_unanswered` (rows whose ask answered no map, by cause), `by_age` in a carried walk (the
+measured pairs per row `age` bucket, `1`, `2-5`, `6-10`, `11+` and `unknown`, each with
+`measured`, `selected_executions`, `full_executions`, `at_risk` and `missed`), and `sums` (measured and excluded
 make up the drawn, and every reason is one of the table's).
 
-The merged file: `projects`, each with `scope`, `first`, `last`, `plugin_commits`, `shards`,
+The merged file: `map_mode`, its shards' (a merge of shards in both modes stops with an error;
+red commits' shards are one-commit walks, the same in both modes, and are not compared);
+`projects`, each with `scope`, `first`, `last`, `plugin_commits`, `shards`,
 `initial` per shard, `sums`, `rows` and `blastradius` (its published window, pairs and full-suite
 executions, for the four projects it measured); `red`, per project and commit, each commit its
 file's `history_red` lists, walked alone (shard `red-<sha12>`, its file
@@ -585,7 +599,8 @@ never counted as zero, and any row that does not follow the one before it (two s
 walk starts from), `verdict` (`attached`, `declined`, or `undecided`, which takes nothing out),
 `kind`, `detail`, `log` and `seconds`.
 
-`history.md` counts the measured pairs that did not narrow per project and `cause`, a row without
+In a carried walk `history.md` opens with a line naming the mode and adds "By map age", per
+project its measured pairs by bucket. `history.md` counts the measured pairs that did not narrow per project and `cause`, a row without
 one as `unrecorded`, and lists `not_measured` under "Not measured (n)"; a file without the field
 prints `missing` instead.
 
