@@ -581,7 +581,7 @@ jobs:
       # Only what the merge reads: each project's `deps-*` alone outgrows the runner's disk.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: '@(record|shard|isolated|budget|replay|arms)-*'
+          pattern: '@(record|shard|isolated|budget|replay|arms|doctor)-*'
           path: downloaded
       - name: merge, and attach to a draft release
         env:
@@ -648,6 +648,12 @@ jobs:
               [ -f "$kept" ] || continue
               mkdir -p "art/$name/arms"
               cp "$kept" "art/$name/arms/"
+            done
+            # What its doctor printed, its check file, answer and log, kept with the release.
+            for kept in downloaded/doctor-"$name"/"$name"/*; do
+              [ -f "$kept" ] || continue
+              mkdir -p "art/$name/doctor"
+              cp "$kept" "art/$name/doctor/"
             done
             # Read from the artifacts: a matrix of called workflows hands no per-project output back.
             list=""
@@ -793,6 +799,14 @@ jobs:
             mapfile -t partial < <(jq -r '.missing | to_entries[] | "\(.key)=\(.value)"' \
               "$(find merged -name sweep.json)")
           fi
+          # What the doctor said of each project against what its recording saw, from the files beside
+          # each project's rows, so after a completed run's projects joined them. Reported on the run
+          # page and in the tarball, never a reason to fail: not even a project without a file.
+          doctored=("${planned[@]}")
+          for kept in art/*/; do [ ! -d "$kept" ] || doctored+=("$(basename "$kept")"); done
+          python3 bench/doctor_check.py --merge art --planned "${doctored[@]}" --out doctor-check.json \
+            || echo "::warning::the doctor's findings were not compared with the recordings"
+          [ ! -f doctor-check.json ] || extra+=(doctor-check.json)
           # What optimistic mode would have cost, from the shared recordings' decision records:
           # they are whole on this disk alone, the release holds them in parts. After the
           # completion's evidence joined this run's, before the split. Its outcome never decides
@@ -879,7 +893,7 @@ jobs:
         continue-on-error: true
         run: |
           python3 bench/sweep_page.py merged unpacked --commit-replay commit-replay.json \
-            >> "$GITHUB_STEP_SUMMARY"
+            --doctor-check doctor-check.json >> "$GITHUB_STEP_SUMMARY"
       # The real-commit figure by itself, also of a run that measured no row.
       - if: ${{ !cancelled() && hashFiles('commit-replay.json') != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -5855,6 +5855,75 @@ def case_an_arm_that_measured_nothing_makes_the_sweep_partial_and_red_after_its_
     return problems
 
 
+def case_the_doctor_is_asked_after_the_record_s_upload_and_never_decides_the_sweep():
+    """The doctor runs on the shared map, so before the budget recording replaces it, and after the
+    record's upload, so nothing it writes reaches a slice; neither its step nor its comparison can
+    fail a job, and what it printed is in the release beside its project's rows."""
+    problems = 0
+    with open(os.path.join(WORKFLOWS, "sweep-project.yml"), encoding="utf-8") as handle:
+        record = _job(handle.read(), "record")
+    steps = _steps(record)
+
+    def place(marker):
+        found = [i for i, step in enumerate(steps) if marker in step]
+        return found[0] if len(found) == 1 else fail(f"{len(found)} record steps hold {marker!r}") - 2
+
+    asked, kept = place("bench/doctor_check.py"), place("name: doctor-${{ fromJSON(inputs.project).project }}")
+    order = [place("name: record-${{ fromJSON(inputs.project).project }}"), asked, kept,
+             place("name: pack the dependencies"), place("name: record the budget map")]
+    if -1 in order or order != sorted(order):
+        problems += fail(f"the doctor's place among the record job's steps is {order}")
+    for i in (asked, kept):
+        if "continue-on-error: true" not in steps[i] or "!inputs.replay_only" not in steps[i]:
+            problems += fail(f"a doctor step can fail the record job, or runs with no row: {steps[i]}")
+    for i, wanted in ((asked, ("timeout-minutes: 10", "unset GITHUB_STEP_SUMMARY",
+                               """bench/doctor_check.py "$(jq -r '.[0]' <<< "$ARGS")" """,
+                               '--results "bench/results/$NAME.json"', '--out "$RUNNER_TEMP/doctor/$NAME"')),
+                      (kept, ("overwrite: true", "if-no-files-found: ignore", "path: ${{ runner.temp }}/doctor/"))):
+        for needed in wanted:
+            if needed not in steps[i]:
+                problems += fail(f"a doctor step lacks {needed!r}")
+    with open(os.path.join(WORKFLOWS, "sweep.yml"), encoding="utf-8") as handle:
+        merge = _job_block(handle.read(), "merge")
+    if "|doctor)-*'" not in merge or "--doctor-check doctor-check.json" not in merge:
+        problems += fail("the merge does not download the doctor's files, or its page leaves them out")
+    # `doctor_check.py` is absent beside the stubbed merge, as a fault in it: warned, not failed.
+    for present in (False, True):
+        with tempfile.TemporaryDirectory() as root:
+            _recorded(root, "okio", 1, (1,))
+            for artifact, project in (("doctor-okio", "okio"), ("doctor-okio-extra", "okio-extra")):
+                os.makedirs(os.path.join(root, "downloaded", artifact, project))
+                open(os.path.join(root, "downloaded", artifact, project, "check.json"), "w").close()
+            if present:
+                os.makedirs(os.path.join(root, "bench"))
+                for name in ("doctor_check.py", "sweep_data.py", "process.py"):
+                    shutil.copy(os.path.join(os.path.dirname(WORKFLOWS), "..", "bench", name),
+                                os.path.join(root, "bench"))
+            done = _sweep_merge(root, ("okio",))
+            held = subprocess.run(["tar", "-tzf", os.path.join(root, "sweep-7.tar.gz")],
+                                  capture_output=True, text=True).stdout.splitlines()
+        if done.returncode != 0:
+            problems += fail(f"the doctor's comparison decided the sweep: {done.stdout[-500:]}{done.stderr[-500:]}")
+        if "art/okio/doctor/check.json" not in held or ("doctor-check.json" in held) is not present:
+            problems += fail(f"the release holds {held}")
+        if ("were not compared" in done.stdout) is present:
+            problems += fail("a failed comparison is not warned about, or one that ran is")
+    # A completed run's projects are compared from the files beside their rows, and the comparison
+    # comes after those joined this run's.
+    joined, compared = merge.find("for kept in previous/art/*/; do"), merge.find("doctor_check.py --merge art")
+    if not 0 < joined < compared < merge.find('tar -czf "sweep-$RUN.tar.gz"'):
+        problems += fail("a completed run's projects are not among those compared")
+    script = re.search(r"          doctored=\(.*?\n          python3 bench/doctor_check.py [^\n]*\n", merge, re.S)
+    with tempfile.TemporaryDirectory() as root:
+        os.makedirs(os.path.join(root, "art", "earlier"))
+        done = subprocess.run(["bash", "-c", "set -eu; planned=(okio); python3() { echo \"$@\"; }\n"
+                               + (script.group(0) if script else "") + "true\n"],
+                              cwd=root, capture_output=True, text=True)
+    if "--planned okio earlier --out" not in done.stdout:
+        problems += fail(f"the comparison names {done.stdout!r}{done.stderr!r}")
+    return problems
+
+
 def case_each_release_asset_of_a_sweep_stays_under_github_s_limit():
     """GitHub refuses a release asset of 2 GiB or more, and the 0.5.0 sweep's single tarball
     outgrew it: the evidence goes up in parts under the limit, which put together in name order
@@ -6848,7 +6917,8 @@ def case_every_arm_of_a_sweep_project_says_how_it_ended():
          "writes no outcome"),
         (text.replace("          outcome isolated ran\n", "", 1), "does not say so"),
         (text.replace("--arg cause slice-failed", "--arg cause other", 1), "shard job names no arm"),
-        (text.replace("          overwrite: true\n", "", 1), "lacks 'overwrite: true'"),
+        (re.sub(r"(/arms/\n          if-no-files-found: ignore\n)          overwrite: true\n", r"\1", text, count=1),
+         "lacks 'overwrite: true'"),
         (re.sub(r"(      - name: record the budget map\n(?:        .*\n)*?)        continue-on-error: true\n",
                 r"\1", text, count=1), "stops the arms after it"),
     ):
@@ -7477,6 +7547,7 @@ CASES = (
     case_a_change_to_the_maven_plugin_alone_sweeps_the_maven_projects,
     case_a_completion_publishes_both_runs_from_the_earlier_runs_newest_draft,
     case_a_completion_of_a_run_with_no_draft_is_refused_and_publishes_nothing,
+    case_the_doctor_is_asked_after_the_record_s_upload_and_never_decides_the_sweep,
     case_each_release_asset_of_a_sweep_stays_under_github_s_limit,
     case_a_re_run_merge_uploads_its_tarball_to_the_draft_it_created,
     case_the_merge_runs_the_optimistic_replay_over_the_shared_recordings_whatever_it_finds,

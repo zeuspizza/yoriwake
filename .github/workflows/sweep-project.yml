@@ -231,6 +231,33 @@ jobs:
           name: record-${{ fromJSON(inputs.project).project }}
           retention-days: 3
           path: ${{ runner.temp }}/record/
+      # What `yoriwakeDoctor` says of the task just recorded, for the merge to compare with what the
+      # recording saw (bench/doctor_check.py). No test runs. Here, while the checkout still holds
+      # the shared map and the daemons are warm; after the record's upload, so nothing it writes
+      # reaches a slice. A fault or its timeout costs the project its line of that comparison.
+      - name: ask the doctor about the recorded task
+        if: ${{ !inputs.replay_only }}
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          NAME: ${{ fromJSON(inputs.project).project }}
+          ARGS: ${{ toJSON(fromJSON(inputs.project).args) }}
+          GITHUB_TOKEN: ${{ fromJSON(inputs.project).project == 'bitwarden-android' && github.token || '' }}
+        run: |
+          set -eu
+          unset GITHUB_STEP_SUMMARY
+          python3 bench/doctor_check.py "$(jq -r '.[0]' <<< "$ARGS")" \
+            --results "bench/results/$NAME.json" --out "$RUNNER_TEMP/doctor/$NAME"
+      # The merge reads it; a re-run replaces the failed attempt's.
+      - if: ${{ !cancelled() && !inputs.replay_only }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: doctor-${{ fromJSON(inputs.project).project }}
+          retention-days: 3
+          path: ${{ runner.temp }}/doctor/
+          if-no-files-found: ignore
+          overwrite: true
       # What the builds above resolved, for this project's other jobs and the next sweep at this
       # pin. Before the isolated recording, which resolves the same tree and may use the job to its
       # last minutes. The guests leave their daemons running, and a daemon writes the cache's index

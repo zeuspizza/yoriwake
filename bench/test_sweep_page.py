@@ -569,7 +569,45 @@ def case_a_run_that_only_replayed_commits_has_that_section_alone():
     return problems
 
 
+def case_the_doctor_s_disagreements_are_said_in_full_and_every_project_has_a_line():
+    problems = 0
+    agree, other = {"verdict": "agree", "why": "x"}, {"verdict": "not-compared", "why": "a|b"}
+    differs = {"verdict": "disagree", "why": "the doctor lists no native library"}
+    merged = {"projects": {
+        "alpha": {"status": "ran", "seconds": 60.0, "disagreements": ["natives"],
+                  "notes": ["jna#.tmp was loaded"], "checks": {"framework": agree, "natives": differs}},
+        "beta": {"status": "ran", "seconds": 30.0, "disagreements": [], "notes": [],
+                 "checks": {"framework": other, "natives": agree}},
+        "delta": {"status": "failed", "cause": "exit 1: x", "seconds": 6.0, "disagreements": [],
+                  "notes": [], "checks": {}}},
+        "missing": ["gamma"], "checked": 2, "disagreeing": ["alpha"], "seconds": 96.0,
+        "budget_runner_hours": 0.5, "verdicts": {"framework": {}, "natives": {}}}
+    with tempfile.TemporaryDirectory() as root:
+        path = os.path.join(root, "doctor-check.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(merged, handle)
+        text = sweep_page.doctor_section(path)
+        for needed in ("on 2 of 4 projects: **1 disagree**", "took 1.6 runner minutes, of a budget of 30",
+                       "- **alpha**, natives: the doctor lists no native library", "- **alpha**: jna#.tmp was loaded",
+                       "| alpha | agree | **disagree** | 60 |", "| beta | not compared: a\\|b | agree | 30 |",
+                       "| delta | failed: exit 1: x |  | 6 |", "record job (1): gamma"):
+            if needed not in text:
+                problems += fail(f"the doctor's section lacks {needed!r}: {text}")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = sweep_page.main([root, root, "--doctor-check", path])
+            sweep_page.main([root, root, "--doctor-check", path + ".absent"])
+        if code != 0 or out.getvalue().count("## Doctor against the recordings") != 1:
+            problems += fail("the page does not show the section exactly where its file exists")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("{}")
+        if "could not be read" not in sweep_page.doctor_section(path):
+            problems += fail("an unreadable file is not said")
+    return problems
+
+
 CASES = (
+    case_the_doctor_s_disagreements_are_said_in_full_and_every_project_has_a_line,
     case_the_real_commit_share_is_over_the_replayed_never_the_drawn,
     case_a_project_with_no_replay_file_is_named_not_counted_as_zero,
     case_a_run_that_only_replayed_commits_has_that_section_alone,

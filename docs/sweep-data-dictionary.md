@@ -523,6 +523,42 @@ of the narrowed answers), `forced` and `causes` with the flag, `unrecorded`, `no
 `sums`, and at the top `projects`. Absent (None at the top) when no file carries `version_only`,
 never zero. The headline `figure` stays the answer without the flag.
 
+## The doctor against the recordings (`doctor-check.json`)
+
+`bench/doctor_check.py`: per project, the measured task's own `yoriwakeDoctor<Task>`, run in the
+record job right after the shared recording, its findings compared with what that recording saw. No
+test runs. Reported, never a reason for a sweep to fail. Not run under `replay_only`.
+
+One file per project, `check.json` in its record job's `doctor-<project>` artifact beside the
+doctor's `doctor.json` and the build's `doctor.log`, all three in the tarball under
+`art/<project>/doctor/`: `schema` (`doctor-check/v1`), `project`, `task`, `seconds` (the doctor
+build's wall time), `doctor` (its `doctor.json`), `recorded`, and `status` with its `cause`: `ran`,
+`failed`, `out-of-time` (300 s) or `no-map`. `recorded`:
+
+| Field | Meaning |
+|---|---|
+| `engines` | tests per engine id over the map's `positions.tsv`; a test a suite ran counts for the suite's engine and for the one below it |
+| `task_facts` | the map's `task-facts` |
+| `touch_all_reasons` | the recording's `capture_touch_all_reasons` |
+| `native_loads` | the libraries whose load touched every class: `file` (each run of digits as `#`), `from` (the loading class) and `count`, from the archived raw records |
+
+The merged file (`--merge`; in a sweep's tarball beside `merged/`, and a section of the run page):
+`projects`, each with `status`, `cause`, `seconds`, `task`, `said` (what was read of the doctor's
+lines), `recorded`, `checks`, `disagreements` (the checks that disagree) and `notes`; `missing`,
+projects of the sweep with no file (one that cannot be read is in `projects`, `status` `unreadable`); `checked`, how many ran; `disagreeing`, their names;
+`verdicts`, the count per check and verdict; `seconds`, summed, and `budget_runner_hours`. A
+check's `verdict` is `agree`, `disagree` or `not-compared`, with `why`:
+
+| Check | Disagrees when |
+|---|---|
+| `framework` | the framework line names another framework than the recorded engine ids: `junit4` and `testng` are the agent's own ids off the JUnit Platform |
+| `engines` | an engine ran that the doctor does not name; one whose id the doctor does not know is taken for one it calls unknown, and `why` says so |
+| `parallelism` | the in-JVM parallelism line and `task_facts.parallelism` differ; the map holds no other sign of it |
+| `natives` | native code touched every class (a library's load, a guarded call of a reviewed one, the foreign-function API) and the doctor lists no native library |
+
+A note names a loaded file that no listed library is named like; it is not a disagreement, since a
+loader may extract its library under any name. A listed library that nothing loaded is neither.
+
 ## Consecutive real commits (`history.json`)
 
 `bench/history_replay.py`, dispatched by `history.yml`: per project, a window of first-parent
