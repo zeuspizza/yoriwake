@@ -1217,7 +1217,9 @@ Three things differ:
   (`subprojects.map { it.version }`), and a `buildSrc` or `build-logic` class that reads the
   module's file. A `dependsOn` entry, or a test's
   `yoriwake-depends-on:` tag, naming the path keeps such a test running, and `otherModulesStrict`
-  ([Closing the known gaps](#closing-the-known-gaps)) every such test.
+  ([Closing the known gaps](#closing-the-known-gaps)) every such test. On Gradle a second edit of
+  a path only a tag declares, after a run that passed, leaves the task up to date, since the tag is
+  read in the test JVM; a `dependsOn` entry's paths count by their content.
 - **Build output a test reads by path.** A file under a build directory that is not on the test
   runtime classpath, such as a fixture under `build/` a test opens with `File`, is build state and
   never a change, so one generated from git state, the clock or the environment can change while

@@ -43,6 +43,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.widenToMapAge
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.change.BuildFileReach
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
+import io.github.zeuspizza.yoriwake.gradle.change.ChangedFileSource
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFilesVerdict
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
@@ -969,7 +970,12 @@ private fun java.security.MessageDigest.addContents(project: Project, paths: Lis
     paths.sorted().forEach { path ->
         val file = File(project.rootDir, path)
         val content = when {
-            file.isFile -> project.providers.fileContents(project.objects.fileProperty().fileValue(file)).asBytes.orNull
+            file.isFile -> {
+                val state = {
+                    project.providers.of(ChangedFileSource::class.java) { it.parameters.file.set(file.path) }
+                }
+                (memo?.provider("changed-file\u0000${file.path}", state) ?: state()).get().toByteArray(Charsets.UTF_8)
+            }
             file.isDirectory -> {
                 val state = {
                     project.providers.of(IgnoredDirectorySource::class.java) {
