@@ -188,7 +188,7 @@ The extension, `yoriwake { }` in the build script of each project that applies t
 | `stampedFiles` | `List<String>` | empty | Globs of build output on the test classpath stamped on every build that no test depends on: a changed one is no change. See [Generated files on the test classpath](reference.md#generated-files-on-the-test-classpath). |
 | `stampedConstants` | `List<String>` | empty | `<class>#<field>` compile-time constants stamped on every build that no test depends on: a class whose only change is their values is no change. See [Constants stamped on every build](reference.md#constants-stamped-on-every-build). |
 | `environmentInclude` | `List<String>` | empty | Environment variables compared besides `TZ`, `LANG` and `LC_ALL`. See [The environment fingerprint](reference.md#the-environment-fingerprint). |
-| `systemPropertyIgnore` | `List<String>` | empty | System properties left out of that comparison. |
+| `systemPropertyIgnore` | `List<String>` | empty | System properties left out of that comparison. Does not keep a secret out of the map: see [The environment fingerprint](reference.md#the-environment-fingerprint). |
 | `dependsOn` | `List<String>` | empty | `task=glob` entries: paths a `Test` task's tests depend on where coverage cannot see; a changed one runs that task in full, or with `task=glob{pattern,...}` only the tests the patterns name. |
 | `largeChangeThreshold` | `Int` | `5000` | Above this many changed paths, run every test without analysing the change. |
 | `narrowPlainRunners` | `Boolean` | `false` | Let a selecting run of a plain JUnit 4 task (`useJUnit()`) leave out whole test classes. |
