@@ -579,9 +579,11 @@ public final class TouchRecorder implements CaptureSession.Touches {
             } else if (entry != null) {
                 touch(AgentContract.TOUCH_ALL, "a reviewed native library was loaded without its condition: " + file
                         + ", since " + unmet);
+            } else if (reviewedStrict) {
+                touch(AgentContract.TOUCH_ALL, "a native library was loaded under nativeReviewedStrict: " + file
+                        + (caller != null ? " from " + caller.getName() : ""));
             } else {
-                touch(AgentContract.TOUCH_ALL, (reviewedStrict ? "a native library was loaded under nativeReviewedStrict: "
-                        : "a native library that is not on the reviewed list was loaded: ") + file
+                touch(AgentContract.TOUCH_ALL, "a native library that is not on the reviewed list was loaded: " + file
                         + (caller != null ? " from " + caller.getName() : ""));
             }
         } catch (Throwable t) {
