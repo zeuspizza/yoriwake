@@ -340,6 +340,7 @@ public abstract class YoriwakePlugin : Plugin<Project> {
             "com.android.library",
             "com.android.test",
             "com.android.dynamic-feature",
+            "com.android.kotlin.multiplatform.library",
         )
 
         /** Attached through [attachWhenMultiplatform], not [HOST_PLUGINS]: it needs a condition. */

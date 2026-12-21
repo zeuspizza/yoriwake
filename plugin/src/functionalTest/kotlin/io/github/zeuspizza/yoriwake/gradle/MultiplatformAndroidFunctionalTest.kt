@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.fail
 
 /**
@@ -14,6 +15,9 @@ import kotlin.test.fail
  * On Gradle 8 with AGP 8, `jacoco` applied before `com.android.library` fails storing the entry,
  * and the init script used to apply it at the first host plugin it saw, which for a module that
  * lists `kotlin("multiplatform")` first is before AGP.
+ *
+ * The Android target comes from `com.android.library`, or from its replacement
+ * `com.android.kotlin.multiplatform.library`, which a module may use with no JVM target at all.
  */
 class MultiplatformAndroidFunctionalTest : FunctionalTestSupport() {
 
@@ -34,15 +38,21 @@ class MultiplatformAndroidFunctionalTest : FunctionalTestSupport() {
         return sdk!!
     }
 
-    /** One module; [plugins] is its `plugins {}` block in the order a scenario needs. */
-    private fun droid(dir: File, vararg plugins: String): File {
-        val sdk = requireSdk()
-        fun test(sourceSet: String, name: String) = "src/$sourceSet/kotlin/dev/droid/$name.kt" to """
+    private fun testOf(sourceSet: String, name: String, assertion: String) =
+        "src/$sourceSet/kotlin/dev/droid/$name.kt" to """
             package dev.droid
             import kotlin.test.Test
             import kotlin.test.assertEquals
-            class $name { @Test fun passes() { assertEquals(4, twice(2)) } }
+            class $name { @Test fun passes() { $assertion } }
         """.trimIndent()
+
+    private val twice = "src/commonMain/kotlin/dev/droid/Shared.kt" to """
+        package dev.droid
+        fun twice(n: Int) = listOf(n).map { it * 2 }.single()
+    """.trimIndent()
+
+    /** A module on `com.android.library`; [plugins] is its `plugins {}` block in the order a scenario needs. */
+    private fun droid(dir: File, vararg plugins: String): File {
         build(
             dir,
             "build.gradle.kts" to """
@@ -63,15 +73,68 @@ class MultiplatformAndroidFunctionalTest : FunctionalTestSupport() {
                     defaultConfig { minSdk = 24 }
                 }
             """.trimIndent(),
-            "src/commonMain/kotlin/dev/droid/Shared.kt" to """
-                package dev.droid
-                fun twice(n: Int) = listOf(n).map { it * 2 }.single()
-            """.trimIndent(),
-            test("jvmTest", "JvmTwiceTest"),
-            test("androidUnitTest", "AndroidTwiceTest"),
-            "local.properties" to "sdk.dir=${sdk.absolutePath.replace("\\", "\\\\")}\n",
+            twice,
+            testOf("jvmTest", "JvmTwiceTest", "assertEquals(4, twice(2))"),
+            testOf("androidUnitTest", "AndroidTwiceTest", "assertEquals(4, twice(2))"),
             "gradle.properties" to if (gradle9) "android.builtInKotlin=false\nandroid.newDsl=false\n" else "",
         )
+        return finishModule(dir)
+    }
+
+    /**
+     * A module on `com.android.kotlin.multiplatform.library`, which needs no AGP 9 opt-out. Its test
+     * tasks run on the JUnit Platform, in class-name order: `ATwiceTest`, then `BThriceTest`, the
+     * only one that reaches `thrice`. The order matters: a change selects every test that ran after
+     * its class was first loaded in the same JVM.
+     */
+    private fun droidOnMultiplatformLibrary(dir: File, vararg plugins: String, jvm: Boolean): File {
+        val (androidBlock, hostTests) =
+            if (gradle9) "android" to "withHostTest {}" else "androidLibrary" to "withHostTestBuilder {}"
+        val jvmTarget = if (jvm) "jvm()" else ""
+        val order = "\"junit.jupiter.testclass.order.default\", \"org.junit.jupiter.api.ClassOrderer\\\$ClassName\""
+        fun tests(sourceSet: String) = arrayOf(
+            testOf(sourceSet, "ATwiceTest", "assertEquals(4, twice(2))"),
+            testOf(sourceSet, "BThriceTest", "assertEquals(6, thrice(2))"),
+        )
+        build(
+            dir,
+            "build.gradle.kts" to """
+                plugins {
+                    ${plugins.joinToString("\n                    ")}
+                }
+                repositories { google(); mavenCentral() }
+                kotlin {
+                    jvmToolchain(21)
+                    $jvmTarget
+                    $androidBlock {
+                        namespace = "dev.droid"
+                        compileSdk = 35
+                        minSdk = 24
+                        $hostTests
+                    }
+                    sourceSets {
+                        commonTest.dependencies { implementation(kotlin("test")) }
+                        getByName("androidHostTest").dependencies {
+                            implementation(kotlin("test-junit5"))
+                            runtimeOnly("org.junit.platform:junit-platform-launcher")
+                        }
+                    }
+                }
+                tasks.withType<Test>().configureEach {
+                    useJUnitPlatform()
+                    systemProperty($order)
+                }
+            """.trimIndent(),
+            twice,
+            "src/commonMain/kotlin/dev/droid/Thrice.kt" to THRICE,
+            *(if (jvm) tests("jvmTest") else emptyArray()),
+            *tests("androidHostTest"),
+        )
+        return finishModule(dir)
+    }
+
+    private fun finishModule(dir: File): File {
+        File(dir, "local.properties").writeText("sdk.dir=${requireSdk().absolutePath.replace("\\", "\\\\")}\n")
         File(dir, "settings.gradle.kts").writeText(
             """
             pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
@@ -89,6 +152,7 @@ class MultiplatformAndroidFunctionalTest : FunctionalTestSupport() {
 
     private val kmp get() = "kotlin(\"multiplatform\") version \"$kgp\""
     private val android get() = "id(\"com.android.library\") version \"$agp\""
+    private val multiplatformLibrary get() = "id(\"com.android.kotlin.multiplatform.library\") version \"$agp\""
     private val yoriwake = "id(\"io.github.zeuspizza.yoriwake\")"
 
     /**
@@ -101,16 +165,33 @@ class MultiplatformAndroidFunctionalTest : FunctionalTestSupport() {
             System.getenv() + ("ANDROID_USER_HOME" to File(dir, "build/android-user-home").absolutePath),
         )
 
-    /** Stores the entry with both tasks attached, then reuses it. */
-    private fun assertStoresAndReuses(dir: File, vararg extra: String) {
+    /** Stores the entry with every one of [tasks] attached, then reuses it. */
+    private fun assertStoresAndReuses(
+        dir: File,
+        vararg extra: String,
+        tasks: List<String> = listOf("jvmTest", "testDebugUnitTest"),
+    ) {
         File(dir, "build/android-user-home/cache").mkdirs()
-        val first = androidRunner(dir, "jvmTest", "testDebugUnitTest", *extra).build().output
+        val first = androidRunner(dir, *tasks.toTypedArray(), *extra).build().output
         assertContains(first, "Configuration cache entry stored")
-        assertContains(first, ":jvmTest map updated")
-        assertContains(first, ":testDebugUnitTest map updated")
+        tasks.forEach { assertContains(first, ":$it map updated") }
 
-        val second = androidRunner(dir, "jvmTest", "testDebugUnitTest", *extra).build().output
+        val second = androidRunner(dir, *tasks.toTypedArray(), *extra).build().output
         assertContains(second, "Configuration cache entry reused")
+    }
+
+    /** A change to `thrice` runs `BThriceTest` in each of [tasks], and leaves `ATwiceTest` out. */
+    private fun assertNarrows(dir: File, vararg extra: String, tasks: List<String>) {
+        File(dir, "src/commonMain/kotlin/dev/droid/Thrice.kt").writeText(THRICE.replace("n * 3", "n + n + n"))
+        File(dir, "build/test-results").deleteRecursively()
+        val output = androidRunner(
+            dir, *tasks.toTypedArray(), *extra, "-Pyoriwake.select", "-Pyoriwake.base=HEAD",
+        ).build().output
+        tasks.forEach { task ->
+            val ran = File(dir, "build/test-results/$task").listFiles { f: File -> f.name.endsWith(".xml") }
+                .orEmpty().map { it.name }.toSet()
+            assertEquals(setOf("TEST-dev.droid.BThriceTest.xml"), ran, "$task: $output")
+        }
     }
 
     @Test
@@ -146,5 +227,44 @@ class MultiplatformAndroidFunctionalTest : FunctionalTestSupport() {
         droid(dir, kmp, android, yoriwake, "jacoco")
 
         assertStoresAndReuses(dir)
+    }
+
+    @Test
+    fun `the plugin attaches to a multiplatform library module with no JVM target`(@TempDir dir: File) {
+        droidOnMultiplatformLibrary(dir, kmp, yoriwake, multiplatformLibrary, "jacoco", jvm = false)
+        val tasks = listOf("testAndroidHostTest")
+
+        assertStoresAndReuses(dir, tasks = tasks)
+        assertNarrows(dir, tasks = tasks)
+    }
+
+    @Test
+    fun `the init script attaches to a multiplatform library module with no JVM target`(
+        @TempDir dir: File,
+        @TempDir scripts: File,
+    ) {
+        droidOnMultiplatformLibrary(dir, kmp, multiplatformLibrary, jvm = false)
+        val script = initScriptUnderTest(scripts).absolutePath
+        val tasks = listOf("testAndroidHostTest")
+
+        assertStoresAndReuses(dir, "-I", script, tasks = tasks)
+        assertNarrows(dir, "-I", script, tasks = tasks)
+    }
+
+    @Test
+    fun `the init script attaches to a multiplatform library module beside a JVM target`(
+        @TempDir dir: File,
+        @TempDir scripts: File,
+    ) {
+        droidOnMultiplatformLibrary(dir, kmp, multiplatformLibrary, jvm = true)
+        val script = initScriptUnderTest(scripts).absolutePath
+        val tasks = listOf("jvmTest", "testAndroidHostTest")
+
+        assertStoresAndReuses(dir, "-I", script, tasks = tasks)
+        assertNarrows(dir, "-I", script, tasks = tasks)
+    }
+
+    private companion object {
+        const val THRICE = "package dev.droid\nfun thrice(n: Int) = n * 3\n"
     }
 }

@@ -3459,6 +3459,15 @@ MUTATIONS = [
      "            applyThisCopy(reason, jacocoOnceEvaluated = multiplatform && !state.executed)",
      "            applyThisCopy(reason, jacocoOnceEvaluated = false)",
      functional_suite, "the init script attaches to a multiplatform module that lists Kotlin before AGP"),
+    # A module on it with no JVM target passes no other gate: the plugin would decline it, and the
+    # init script would skip it without a word.
+    ("the Android multiplatform library plugin leaves the host plugins", YORIWAKE_PLUGIN,
+     '            "com.android.kotlin.multiplatform.library",\n', "",
+     unit_suite, "the init script reads the plugin's host-plugin list rather than copying it"),
+    # The same list, through a real build of such a module.
+    ("a multiplatform library module with no JVM target is not attached to", YORIWAKE_PLUGIN,
+     '            "com.android.kotlin.multiplatform.library",\n', "",
+     functional_suite, "the plugin attaches to a multiplatform library module with no JVM target"),
     # A capture that cannot date the map leaves it as it was: merged undated, its records would
     # describe a commit no diff covers, and a revert would hide the difference.
     ("a capture that cannot date the map still merges its records", DECODE_RUN,

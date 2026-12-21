@@ -946,9 +946,9 @@ jacoco-maven-plugin `<version>` is always the agent.
 The plugin attaches to a project that applies one of these:
 
 - `java`, and the plugins that apply it, such as `java-library` and `org.jetbrains.kotlin.jvm`;
-- `com.android.application`, `com.android.library`, `com.android.test` or
-  `com.android.dynamic-feature`, for their unit-test tasks (Robolectric suites: [Android and
-  Robolectric](#android-and-robolectric));
+- `com.android.application`, `com.android.library`, `com.android.test`,
+  `com.android.dynamic-feature` or `com.android.kotlin.multiplatform.library`, for their unit-test
+  tasks (Robolectric suites: [Android and Robolectric](#android-and-robolectric));
 - `org.jetbrains.kotlin.multiplatform`, for a module with a JVM target: a `src/jvmMain` or
   `src/jvmTest` directory beside at least one `<target>Main` source directory.
 
@@ -971,8 +971,9 @@ reads a multiplatform module by that directory layout, not through the Kotlin pl
   nothing a test runs but something besides `inline` functions, or that no class inlined, since its
   own class has no coverage; a change in a non-JVM source set (`jsMain`, `nativeMain`) of a module
   the task tests.
-- **Declined** (`kotlin-multiplatform`): a JVM target with its own name, such as `jvm("desktop")`,
-  whose sources are not under a `jvm*` directory.
+- **Declined** (`kotlin-multiplatform`), in a module that applies none of the Android plugins above:
+  a JVM target with its own name, such as `jvm("desktop")`, whose sources are not under a `jvm*`
+  directory.
 - **Not covered:** `withJava()` on a Kotlin Gradle plugin before 2.1.20, where the module also
   applies `java`, its own packages leave the scope, and every change runs everything; source
   directories moved out of `src/<set>/kotlin`, or JVM sources in an intermediate source set, which
@@ -984,6 +985,11 @@ reads a multiplatform module by that directory layout, not through the Kotlin pl
   Android unit tests always run in full. On Gradle 8 with AGP 8, a build that applies `jacoco`
   before `com.android.library` fails storing the configuration cache, with or without this plugin;
   apply it after.
+- **Android target on `com.android.kotlin.multiplatform.library`:** with or without `jvm()`, through
+  the plugin or the init script, with the configuration cache on (tested with AGP 8.13.2 on Gradle
+  8.14, and AGP 9.5.2 on Gradle 9.8, no opt-out properties): `jvmTest` and the Android host tests
+  (`testAndroidHostTest`) narrow on the JUnit Platform. On JUnit 4's own runner they run in full,
+  unless [`narrowPlainRunners`](#narrowing-plain-junit-4-by-class) is set.
 
 On any other project with test tasks it declines by name. Nothing is captured or selected there,
 every run is a full run, the console says `[yoriwake] <project> declined, <token>: ...`, as every
