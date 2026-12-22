@@ -1,16 +1,35 @@
 package io.github.zeuspizza.yoriwake.agent.platform;
 
+import java.util.Collections;
+import java.util.List;
 import junit.framework.JUnit4TestAdapter;
 import junit.framework.Test;
 import junit.framework.TestCase;
 import junit.framework.TestSuite;
+import org.junit.experimental.runners.Enclosed;
+import org.junit.internal.runners.JUnit38ClassRunner;
 import org.junit.internal.runners.SuiteMethod;
 import org.junit.runner.Description;
 import org.junit.runner.RunWith;
 import org.junit.runner.Runner;
+import org.junit.runner.manipulation.Filter;
+import org.junit.runner.manipulation.NoTestsRemainException;
 import org.junit.runner.notification.RunNotifier;
 import org.junit.runners.AllTests;
+import org.junit.runners.BlockJUnit4ClassRunner;
+import org.junit.runners.Parameterized;
+import org.junit.runners.ParentRunner;
 import org.junit.runners.Suite;
+import org.junit.runners.model.FrameworkMethod;
+import org.junit.runners.model.InitializationError;
+import org.junit.runners.model.Statement;
+import org.junit.runners.parameterized.BlockJUnit4ClassRunnerWithParametersFactory;
+import org.junit.runners.parameterized.ParametersRunnerFactory;
+import org.junit.runners.parameterized.TestWithParameters;
+import org.powermock.core.classloader.annotations.PrepareForTest;
+import org.powermock.modules.junit4.PowerMockRunner;
+import org.powermock.modules.junit4.PowerMockRunnerDelegate;
+import org.springframework.test.context.junit4.SpringJUnit4ClassRunner;
 
 /** Test classes of each runner shape the vintage engine meets, for the selection filter's tests. */
 public final class VintageSuites {
@@ -110,5 +129,157 @@ public final class VintageSuites {
     @RunWith(Suite.class)
     @Suite.SuiteClasses({Nested.class, AdapterInSuite.class, NotFilterable.class, JUnit4Case.class})
     public static class Members {
+    }
+
+    /** JUnit 3's class runner handed a suite with no name, whose description counts its tests. */
+    public static class UnnamedRunner extends JUnit38ClassRunner {
+        public UnnamedRunner(Class<?> type) {
+            super(new TestSuite());
+        }
+    }
+
+    @RunWith(UnnamedRunner.class)
+    public static class Unnamed {
+    }
+
+    public static class OwnFilterRunner extends BlockJUnit4ClassRunner {
+        public OwnFilterRunner(Class<?> type) throws InitializationError {
+            super(type);
+        }
+
+        @Override
+        public void filter(Filter filter) throws NoTestsRemainException {
+            super.filter(filter);
+        }
+    }
+
+    @RunWith(OwnFilterRunner.class)
+    public static class OwnFilter {
+    }
+
+    /** A suite whose members its constructor chooses. */
+    public static class OwnSuiteRunner extends Suite {
+        public OwnSuiteRunner(Class<?> type) throws InitializationError {
+            super(type, Collections.<Runner>emptyList());
+        }
+    }
+
+    @RunWith(OwnSuiteRunner.class)
+    public static class OwnSuite {
+    }
+
+    /** A runner of children that are not methods. */
+    public static class OwnParentRunner extends ParentRunner<String> {
+        public OwnParentRunner(Class<?> type) throws InitializationError {
+            super(type);
+        }
+
+        @Override
+        protected List<String> getChildren() {
+            return Collections.singletonList("one");
+        }
+
+        @Override
+        protected Description describeChild(String child) {
+            return Description.createTestDescription(getTestClass().getJavaClass(), child);
+        }
+
+        @Override
+        protected void runChild(String child, RunNotifier notifier) {
+        }
+    }
+
+    @RunWith(OwnParentRunner.class)
+    public static class OwnParent {
+    }
+
+    public static class OwnFactory implements ParametersRunnerFactory {
+        @Override
+        public Runner createRunnerForTestWithParameters(TestWithParameters test) throws InitializationError {
+            return new BlockJUnit4ClassRunnerWithParametersFactory().createRunnerForTestWithParameters(test);
+        }
+    }
+
+    @RunWith(Parameterized.class)
+    @Parameterized.UseParametersRunnerFactory(OwnFactory.class)
+    public static class OwnParameters {
+    }
+
+    @RunWith(Parameterized.class)
+    public static class Parameters {
+    }
+
+    @RunWith(Parameterized.class)
+    @Parameterized.UseParametersRunnerFactory(BlockJUnit4ClassRunnerWithParametersFactory.class)
+    public static class DefaultFactory {
+    }
+
+    @org.junit.FixMethodOrder
+    public static class Ordered {
+    }
+
+    @RunWith(Enclosed.class)
+    public static class Enclosing {
+    }
+
+    /** Changes how a test runs, not which: still a runner no one knows. */
+    public static class OwnStatementRunner extends BlockJUnit4ClassRunner {
+        public OwnStatementRunner(Class<?> type) throws InitializationError {
+            super(type);
+        }
+
+        @Override
+        protected List<FrameworkMethod> getChildren() {
+            return super.getChildren();
+        }
+
+        @Override
+        protected Statement methodInvoker(FrameworkMethod method, Object test) {
+            return super.methodInvoker(method, test);
+        }
+    }
+
+    @RunWith(OwnStatementRunner.class)
+    public static class OwnStatement {
+    }
+
+    @RunWith(SpringJUnit4ClassRunner.class)
+    public static class Spring {
+    }
+
+    /** A project's own subclass of a runner that is known. */
+    public static class SpringLikeRunner extends SpringJUnit4ClassRunner {
+        public SpringLikeRunner(Class<?> type) throws InitializationError {
+            super(type);
+        }
+    }
+
+    @RunWith(SpringLikeRunner.class)
+    public static class SpringLike {
+    }
+
+    @RunWith(PowerMockRunner.class)
+    @PrepareForTest
+    public static class PowerMocked {
+        public void one() {
+        }
+    }
+
+    /** PowerMock runs such a method in a part of its own. */
+    @RunWith(PowerMockRunner.class)
+    public static class PowerMockedInParts {
+        @PrepareForTest
+        public void one() {
+        }
+    }
+
+    @RunWith(PowerMockRunner.class)
+    @PowerMockRunnerDelegate(SpringJUnit4ClassRunner.class)
+    public static class PowerMockedSpring {
+    }
+
+    @RunWith(PowerMockRunner.class)
+    @PowerMockRunnerDelegate(OwnFilterRunner.class)
+    public static class PowerMockedOwnFilter {
     }
 }
