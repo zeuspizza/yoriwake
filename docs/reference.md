@@ -1109,72 +1109,84 @@ Three things differ:
 
 ## What is not supported
 
-- **Known in 0.6.0 to 0.11.0, not fixed yet.** It can leave out a test that should run. Until it is,
-  pin the tests concerned with `alwaysRun`.
-  - A file of another module that only a resource of the tested module names, when that resource is
-    written in an encoding that does not keep ASCII bytes as they are and is not UTF-16, or is
-    compressed: the name is not found, and an edit to the file is dropped when nothing else keeps it.
-- **Known in 0.10.0 and 0.11.0, not fixed yet: a new version of a library, where your tests run on
-  the module path** (your tests or, on Maven, your main code have a `module-info.java`). When the new
-  version changes only its own module descriptor, such as a service it now provides, a test that sees the
-  difference without using a class of that library can be left out. Until this is fixed, run every
-  test on a change that bumps a library (`-Pyoriwake.fullRun`, on Maven `-Dyoriwake.fullRun`).
-- **Known in 0.10.0 and 0.11.0, not fixed yet: a library jar that gains entries for its folders** (a
-  jar replaced at the same path outside your project, such as a `files(...)` dependency, or a new
-  version of a library, packaged by another tool). A test that asks for a folder in it, as Spring's
-  classpath scan or `getResource("templates/")` does, may find it now where it found nothing before,
-  and can be left out. Until this is fixed, run every test when you replace or bump such a jar
-  (`-Pyoriwake.fullRun`, on Maven `-Dyoriwake.fullRun`).
-- **Known in 0.11.0, not fixed yet: a teardown that is first to read a moved file.** Where an
-  `@AfterAll`, an `@AfterClass` or a JUnit 3 suite's `tearDown` is the first code of its test JVM to
-  read a changed [file on the test classpath](#generated-files-on-the-test-classpath) or to use a
-  changed dependency jar, its class can be left out. A changed class of your build runs it, except
-  in the last class of a test JVM. Pin such a class with `alwaysRun`.
-- **Known in 0.10.0 and 0.11.0, not fixed yet: a second edit of a file that forces a full run, on
-  Gradle.** The first edit of a file the test task has no input for (a compose file, a script, a
-  root `config/`) runs every test. A second edit of the same file, after that run passed, leaves the
-  task up to date, as it does without yoriwake. A `dependsOn` entry naming the file makes each edit
-  count.
-- **Known in 0.10.0 and 0.11.0, not fixed yet: a link a test makes where it read before.** When a
-  test opens a path, then puts a link to a file of the project there and reads through it, the file
-  really read may not be recorded, so a later change to it may not run the test. Seen in what the agent
-  records; no lost test was seen in a build. Name the file with `dependsOn` for that test.
-- **Known in 0.11.0, not fixed yet: GraalVM's native tests after a narrowed run.** `nativeTest` (on
-  Maven, `native-maven-plugin`'s `test` goal) builds its image from the ids of the tests that ran on
-  the JVM, so after a narrowed `test` it holds only those. Run the build that makes the image without
-  `-Pyoriwake.select`.
-- **Known in 0.10.0 and 0.11.0, not fixed yet: the Maven coverage check.** A recording run fails the
-  project's own `jacoco:check` ([Your JaCoCo report](#your-jacoco-report)).
-- **Known in 0.11.0, not fixed yet: a `@Suite` whose tests are all left out fails the build** with
-  `NoTestsDiscoveredException`. No test is lost. `@Suite(failIfNoTests = false)` avoids it.
-- **Known in 0.10.0 and 0.11.0, not fixed yet: a pin that names an inherited nested class.** An
-  `alwaysRun` pattern or a scoped `dependsOn` naming a `@Nested` class through the subclass that
-  inherits it (`ASubTest$Inner`) matches nothing on JUnit 5.14.5 and 6.2.0-M1, so the test can be
-  left out; in 0.10.0 on earlier versions too. Name the subclass (`ASubTest`) instead.
-- **Known in 0.10.0 and 0.11.0, not fixed yet: an opt-in turned off again over the same change, on
-  Gradle.** After a selecting run with [`narrowDependencies`](#dependency-bumps) or
-  [`narrowLineOnlyChanges`](#line-only-changes), a selecting run without it over the same change is
-  up to date, or comes from the build cache, and keeps the narrower result. When you turn one off,
-  run the test task once with `--rerun --no-build-cache`.
-- **Known in 0.10.0 and 0.11.0, not fixed yet: a jar a `doFirst` rewrites before a [complement
-  run](#running-what-a-selection-skipped), on Gradle.** With `yoriwake.complement`, when the test
-  task's `doFirst` writes a jar outside the build and writes it differently in the complement run than
-  in the selecting run, the complement does not notice. It leaves out the tests the selecting run ran,
-  so those never run with the new jar. Write the jar in a task of its own before the tests, or do not
-  use the complement there.
-- **Known in 0.10.0 and 0.11.0, not fixed yet: test retry with `narrowPlainRunners`, on Gradle.** A
-  retry round can leave out the failed plain JUnit 4 test it was started for, when the first round
-  ran it only because of another test of its class. The retry plugin then fails the build. No
-  failing test ends green.
-- **Known in 0.10.0 and 0.11.0, not fixed yet: the doctor's measured set does not count possible
-  misses.** A setting joins the set the doctor recommends from a replay when it missed none of the failures the
-  replayed commits caused ("0 of m"). A possible miss, a test the setting left out that failed only
-  inside the suite and passes alone (an [order-dependent](#what-is-not-supported) failure), does not
-  keep it out. Before taking the set, read the possible misses in the replay's `settings.md`.
-- **Known in 0.7.0 to 0.11.0, not fixed yet: a killed build can leave the test JVM's arguments on
-  disk, on Gradle.** With `isolatedCaptureBudget`, a build killed between the two steps of a recording
-  leaves `isolated-pick.jvm-args` in the map directory, with every argument of the test JVM and its
-  value. Delete that file after such a kill, before the directory is cached or uploaded.
+### Known in 0.11.0, not fixed yet
+
+What a default setup can meet comes first. The [changelog](../CHANGELOG.md) marks those known to be
+in 0.10.0 too.
+
+**Can leave out a test, on default settings:**
+
+- **You update or replace a library jar.** Two changes in it can go unnoticed. Until this is fixed,
+  run every test on such a change (`-Pyoriwake.fullRun`, on Maven `-Dyoriwake.fullRun`).
+  - *Your tests run on the module path* (your tests or, on Maven, your main code have a
+    `module-info.java`), and the new version declares something else in its own module descriptor,
+    such as a service it now provides, or adds a package. A test that notices without using a class
+    of that library (it asks `ServiceLoader`, or tries `Class.forName`) can be left out.
+  - *The jar gains entries for its folders:* a jar you replace at the same path outside your project,
+    such as a `files(...)` dependency, or a new version packaged by another tool. A test that asks
+    for a folder in it, as Spring's classpath scan or `getResource("templates/")` does, may now find
+    it where it found nothing before, and can be left out.
+- **A teardown is the first to read a changed file.** Where an `@AfterAll`, an `@AfterClass` or a
+  JUnit 3 suite's `tearDown` is the first code of its test JVM to read a changed [file on the test
+  classpath](#generated-files-on-the-test-classpath) or to use a changed dependency jar, its class
+  can be left out. A changed class of your build runs it, except in the last class of a test JVM. Pin
+  such a class with `alwaysRun`.
+- **You edit a file twice that the test task has no input for, on Gradle:** a compose file, a script,
+  a root `config/`. The first edit runs every test. A second edit, after that run passed, leaves the
+  task up to date, as it does without yoriwake. So does a second edit of a path only a
+  `yoriwake-depends-on:` tag names, since the tag is read in the test JVM. Name the file in a
+  `dependsOn` entry: its content then counts on each edit.
+- **GraalVM native tests are built after a run that left tests out.** `nativeTest` (on Maven,
+  `native-maven-plugin`'s `test` goal) builds its image from the ids of the tests that ran on the JVM,
+  so the image holds only those. Run the build that makes the image without `-Pyoriwake.select`.
+- **A resource names another module's file in an unusual form** (since 0.6.0). When the only thing
+  that names the file is a resource of the tested module that is compressed, or in an encoding that
+  does not keep ASCII bytes as they are and is not UTF-16, the name is not found, and an edit to the
+  file is dropped when nothing else keeps it. Pin the tests concerned with `alwaysRun`.
+- **A test puts a link where it read before.** When a test opens a path, then puts a link to a file of
+  the project there and reads through it, the file really read may not be recorded, so a later change
+  to it may not run the test. Seen in what the agent records; no lost test was seen in a build. Name
+  the file with `dependsOn` for that test.
+
+**Can leave out a test, only with a setting you turned on:**
+
+- **`alwaysRun` or a scoped `dependsOn` names a nested class through the subclass that inherits it**
+  (`ASubTest$Inner`), on JUnit 5.14.5 or 6.2.0-M1; in 0.10.0 on earlier versions too. The entry matches
+  nothing. Name the subclass (`ASubTest`) instead.
+- **You turn [`narrowDependencies`](#dependency-bumps) or
+  [`narrowLineOnlyChanges`](#line-only-changes) off again, on Gradle.** Over the same change, the next
+  selecting run is up to date, or comes from the build cache, and keeps the narrower result. Run the
+  test task once with `--rerun --no-build-cache`.
+- **You use the [complement run](#running-what-a-selection-skipped), and the test task's `doFirst`
+  writes a jar outside the build, on Gradle.** When it writes the jar differently in the complement
+  run, the tests the selecting run ran do not run again with the new jar. Write the jar in a task of
+  its own before the tests, or do not use the complement there.
+- **You take the settings the doctor recommends from a replay.** It counts a setting as safe when it
+  missed none of the failures the replayed commits caused ("0 of m"). A possible miss, a test the
+  setting left out that failed only inside the suite and passes alone (an order-dependent failure),
+  does not keep it out. Read the possible misses in the replay's `settings.md` first.
+
+**Can fail a build; no test is lost:**
+
+- **Maven, with a coverage check:** a recording run fails the project's own `jacoco:check`. Run the
+  check in a build of its own ([Your JaCoCo report](#your-jacoco-report)).
+- **Maven, trying yoriwake with the `trial` goal:** a licence or coverage check of the project fails
+  it. Turn that check off for the trial ([The Maven trial](#the-maven-trial)).
+- **A JUnit Platform `@Suite` whose tests are all left out** fails with
+  `NoTestsDiscoveredException`. `@Suite(failIfNoTests = false)` avoids it.
+- **Gradle, a test retry plugin together with `narrowPlainRunners`:** a retry round can leave out the
+  failed plain JUnit 4 test it was started for, when the first round ran it only because of another
+  test of its class. The plugin then fails the build. No failing test ends green. Leave
+  `narrowPlainRunners` off where you retry.
+
+**Can leave a secret on disk:**
+
+- **Gradle, with `isolatedCaptureBudget`** (since 0.7.0): a build killed between the two steps of a
+  recording leaves `isolated-pick.jvm-args` in the map directory, with every argument of the test JVM
+  and its value. Delete that file after such a kill, before the directory is cached or uploaded.
+
+### Other limits
+
 - **Large multi-project builds with many untracked or ignored files, at execution.** While
   configuring, a selecting run lists the working tree once per build. Every `Test` task that a
   selecting or recording run then executes lists it again with git, ignored files included, so it
@@ -1287,9 +1299,7 @@ Three things differ:
   (`subprojects.map { it.version }`), and a `buildSrc` or `build-logic` class that reads the
   module's file. A `dependsOn` entry, or a test's
   `yoriwake-depends-on:` tag, naming the path keeps such a test running, and `otherModulesStrict`
-  ([Closing the known gaps](#closing-the-known-gaps)) every such test. On Gradle a second edit of
-  a path only a tag declares, after a run that passed, leaves the task up to date, since the tag is
-  read in the test JVM; a `dependsOn` entry's paths count by their content.
+  ([Closing the known gaps](#closing-the-known-gaps)) every such test.
 - **Build output a test reads by path.** A file under a build directory that is not on the test
   runtime classpath, such as a fixture under `build/` a test opens with `File`, is build state and
   never a change, so one generated from git state, the clock or the environment can change while

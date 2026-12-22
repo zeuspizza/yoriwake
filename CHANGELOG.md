@@ -17,7 +17,7 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [0.11.0] - GAP(date of the tag)
 
-**0.10.0 can leave out a test that should run,** with the build green, in the cases the first seven entries under Fixed name. Upgrade, or run without `-Pyoriwake.select` until you do; for a file a `dependsOn` entry names on Gradle, add `--rerun` as well.
+**0.10.0 can leave out a test that should run,** with the build green, in the cases the first eight entries under Fixed name. Upgrade, or run without `-Pyoriwake.select` until you do. Two cases on Gradle need `--rerun` instead: a second edit of a file a `dependsOn` entry names, and the build after a recording with `isolatedCaptureBudget` in which a test JVM died.
 
 **0.6.0 to 0.10.0 can print or store a secret you pass to a test JVM in the same argument as an agent or a jar.** If you do, replace it, and delete old caches, artifacts and logs. A secret in an argument of its own is not affected.
 - With `-agentpath:` or `-agentlib:`, a recording run writes the whole argument to `raw/` in yoriwake's directory, on Gradle and Maven. yoriwake-action and the reference's CI recipe leave `raw/` out of the cache; a cache of all of `.gradle/yoriwake` or `.yoriwake/` holds it.
@@ -29,31 +29,31 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 Not fixed in this release ([What is not supported](https://github.com/zeuspizza/yoriwake/blob/v0.11.0/docs/reference.md#what-is-not-supported)).
 
-Can leave out a test:
+Can leave out a test, on default settings:
 
-- Since 0.6.0: another module's file named only by a resource in an encoding that does not keep ASCII bytes as they are (other than UTF-16), or compressed.
-- Tests on the module path: a new version of a library that changes only its own `module-info` (such as a service it now provides) can leave out a test that sees the difference without using a class of the library. Until this is fixed, run every test on a library bump (`-Pyoriwake.fullRun`, on Maven `-Dyoriwake.fullRun`). 0.10.0 does the same.
-- A library jar that gains entries for its folders, replaced at the same path outside the project or in a new version, can leave out a test that asks for a folder in it (Spring's classpath scan, `getResource("templates/")`). Until this is fixed, run every test when you replace or bump such a jar. 0.10.0 does the same.
+- You update or replace a library jar, and the new one (tests on the module path) declares something else in its own `module-info` or adds a package, or gains entries for its folders. A test that notices without using a class of it (`ServiceLoader`, `Class.forName`, Spring's classpath scan, `getResource("templates/")`) can be left out. Until this is fixed, run every test on such a change: `-Pyoriwake.fullRun`, on Maven `-Dyoriwake.fullRun`. 0.10.0 does the same.
 - A teardown (`@AfterAll`, `@AfterClass`) that is the first code of its JVM to read a changed file or use a changed jar. Pin its class with `alwaysRun`.
-- Gradle: a second edit of a file that forces a full run, or that only a `yoriwake-depends-on:` tag names, leaves the test task up to date. 0.10.0 does the same.
-- A test that opens a path, then puts a link to a project file there and reads through it: a later change to that file may not run the test. Seen in the recorder; no lost test seen in a build. Name the file with `dependsOn` for that test.
-- GraalVM's `nativeTest`, or Maven's native `test` goal, after a narrowed `test`: the image holds only the tests that ran.
-- A pin or a scoped `dependsOn` that names a nested class a subclass inherits (`ASubTest$Inner`), on JUnit 5.14.5 and 6.2.0-M1, matches nothing. Name the subclass (`ASubTest`). 0.10.0 does the same, on 5.14.4 too.
+- Gradle: a second edit of a file the test task has no input for, or that only a `yoriwake-depends-on:` tag names, leaves the task up to date. Name the file in `dependsOn`. 0.10.0 does the same.
+- GraalVM's `nativeTest`, or Maven's native `test` goal, after a narrowed `test`: the image holds only the tests that ran. Build it in a run without selection.
+- Since 0.6.0: another module's file named only by a resource that is compressed, or in an encoding that does not keep ASCII bytes as they are (other than UTF-16). Pin the test with `alwaysRun`.
+- A test that opens a path, then puts a link to a project file there and reads through it: a later change to that file may not run the test. Seen in the recorder, not in a build. Name the file with `dependsOn` for that test. 0.10.0 does the same.
+
+Can leave out a test, only with a setting you turned on:
+
+- An `alwaysRun` or scoped `dependsOn` entry that names a nested class through the subclass that inherits it (`ASubTest$Inner`) matches nothing on JUnit 5.14.5 and 6.2.0-M1. Name the subclass (`ASubTest`). 0.10.0 does the same, on 5.14.4 too.
 - Gradle: `narrowDependencies` or `narrowLineOnlyChanges` turned off again over the same change keeps the narrower result. Run the test task once with `--rerun --no-build-cache`. 0.10.0 does the same.
-- Gradle, with `yoriwake.complement`: when the test task's `doFirst` writes a jar outside the build differently than in the selecting run, the complement does not run that run's tests again with the new jar. Write the jar in a task of its own before the tests, or do not use the complement there. 0.10.0 does the same.
+- Gradle, with `yoriwake.complement`: when the test task's `doFirst` writes a jar outside the build differently than in the selecting run, that run's tests do not run again with the new jar. Write the jar in a task of its own before the tests, or do not use the complement there. 0.10.0 does the same.
+- The settings the doctor recommends from a replay do not count possible (order-dependent) misses. Read them in the replay's `settings.md` first. 0.10.0 does the same.
 
 Can fail a build; no test is lost:
 
-- Maven: a build that records fails the project's own `jacoco:check`. Run the check in a build with `-Dyoriwake.enabled=false`. 0.10.0 does the same.
-- Maven: the trial fails where the project's own licence check (Apache RAT) or coverage check runs. Turn that check off for the trial.
+- Maven: a build that records fails the project's own `jacoco:check`; run the check in a build with `-Dyoriwake.enabled=false`. 0.10.0 does the same. The new trial fails on it too, and on a licence check (Apache RAT): turn that check off for the trial.
 - A JUnit Platform `@Suite` whose tests are all left out. `@Suite(failIfNoTests = false)` avoids it.
-- Gradle: test retry together with `narrowPlainRunners`.
+- Gradle: a test retry plugin together with `narrowPlainRunners`. Leave `narrowPlainRunners` off where you retry.
 
 Can leave a secret on disk:
 
-- Gradle: with `isolatedCaptureBudget`, a build killed between the two steps of a recording leaves `isolated-pick.jvm-args` in the map directory, with every test JVM argument and its value. Delete that file after such a kill, before the directory is cached or uploaded. Since 0.7.0.
-
-Also: the settings the doctor recommends from a replay do not count possible (order-dependent) misses.
+- Gradle, with `isolatedCaptureBudget`, since 0.7.0: a build killed between the two steps of a recording leaves `isolated-pick.jvm-args` in the map directory, with every test JVM argument and its value. Delete that file after such a kill, before the directory is cached or uploaded.
 
 ### Added
 
@@ -140,6 +140,9 @@ Also: the settings the doctor recommends from a replay do not count possible (or
 - A second edit of a path `dependsOn`, `otherModulesStrict` or `strict` watches runs the test task again, not from up to date or the build cache. Map: left alone.
   0.10.0 leaves the task up to date, so no test runs, on a second edit of a `dependsOn` path after a run
   that passed with the first.
+- Gradle: when a test JVM of a recording with `isolatedCaptureBudget` died, the build was red once and
+  the next ones were green without running that class, since 0.7.0. Such a recording now always runs
+  again. Map: left alone.
 - Maven: tests on the module path start with yoriwake applied. Map: left alone.
 - A budgeted recording's isolated task runs only the picked classes, one JVM per test class. Map:
   left alone; an older pick is re-made.
@@ -169,9 +172,6 @@ Also: the settings the doctor recommends from a replay do not count possible (or
   rule. Map: applies from the next recording.
 - Vintage tests a JUnit 3 `suite()` runs anyway are counted `class-runs-whole`, not skipped. Map:
   left alone.
-- Gradle: when a test JVM of a recording with `isolatedCaptureBudget` died, the build was red once and
-  the next ones were green without running that class, since 0.7.0. Such a recording now always runs
-  again. Map: left alone.
 
 ### Security
 
