@@ -168,7 +168,8 @@ public final class TouchRecorder implements CaptureSession.Touches {
         try {
             for (String argument : java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments()) {
                 if (argument.startsWith("-agentlib:") || argument.startsWith("-agentpath:")) {
-                    return "a native agent is attached: " + argument;
+                    // Its options can hold a password, and this is written to the raw records.
+                    return "a native agent is attached: " + argument.split("=", 2)[0];
                 }
             }
             return null;

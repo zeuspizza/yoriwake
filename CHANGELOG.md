@@ -19,7 +19,9 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 **0.10.0 can leave out a test that should run,** with the build green, in the cases the first seven entries under Fixed name. Upgrade, or run without `-Pyoriwake.select` until you do; for a file a `dependsOn` entry names on Gradle, add `--rerun` as well.
 
-**0.6.0 to 0.10.0 can print a secret you pass to a test JVM in an argument that also names a jar,** such as `-javaagent:x-1.2.jar=token=...`. When a dependency update changes that library's version on the test classpath, a selecting run, explain or query can print the whole argument, on Gradle and Maven (0.6.0 and 0.7.0 only with `narrowDependencies`). It is then in the build log and in yoriwake's directory (`decisions.tsv`, `explain.json`, `query.json`, on Maven also `run.properties`), so also in a CI cache or artifact that holds the directory. A secret in an argument of its own is not printed. If you pass one that way, replace it, and delete old caches, artifacts and logs; the line to look for says `is named in the test JVM's arguments`.
+**0.6.0 to 0.10.0 can print or store a secret you pass to a test JVM in the same argument as an agent or a jar.** If you do, replace it, and delete old caches, artifacts and logs. A secret in an argument of its own is not affected.
+- With `-agentpath:` or `-agentlib:`, a recording run writes the whole argument to `raw/` in yoriwake's directory, on Gradle and Maven. yoriwake-action and the reference's CI recipe leave `raw/` out of the cache; a cache of all of `.gradle/yoriwake` or `.yoriwake/` holds it.
+- With a jar's name, such as `-javaagent:x-1.2.jar=token=...`, a selecting run, explain or query can print the whole argument after a dependency update changes that library's version on the test classpath, on Gradle and Maven (0.6.0 and 0.7.0 only with `narrowDependencies`). It is then in the build log, in `decisions.tsv`, `explain.json` and `query.json`, and on Maven in `run.properties`. The line to look for says `is named in the test JVM's arguments`.
 
 **Your map:** left alone. Some narrowing starts only once the map is recorded again: Spring 7 scans on Java 24 or later, and the native libraries reviewed in this release ([From 0.10.0 to 0.11.0](docs/reference.md#from-0100-to-0110)).
 
@@ -41,6 +43,10 @@ Can fail a build; no test is lost:
 - Maven: the trial fails where the project's own licence check (Apache RAT) or coverage check runs. Turn that check off for the trial.
 - A JUnit Platform `@Suite` whose tests are all left out. `@Suite(failIfNoTests = false)` avoids it.
 - Gradle: test retry together with `narrowPlainRunners`.
+
+Can leave a secret on disk:
+
+- Gradle: with `isolatedCaptureBudget`, a build killed between the two steps of a recording leaves `isolated-pick.jvm-args` in the map directory, with every test JVM argument and its value. Delete that file after such a kill, before the directory is cached or uploaded. Since 0.7.0.
 
 Also: the settings the doctor recommends from a replay do not count possible (order-dependent) misses.
 
@@ -163,6 +169,7 @@ Also: the settings the doctor recommends from a replay do not count possible (or
 
 - The refusal for a bumped jar named in the test JVM's arguments (`dependency-in-jvm-arguments`) no
   longer prints or records the argument's value, only its name. Map: left alone.
+- The raw records name a native agent (`-agentpath:`, `-agentlib:`) without its options. Map: left alone.
 
 ## [0.10.0] - 2026-12-13
 

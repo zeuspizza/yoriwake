@@ -8,7 +8,7 @@
 ## What it does
 
 - **Records** a coverage map per test task on a full run (`.gradle/yoriwake/`, on Maven
-  `.yoriwake/`; local state, not source, cached in CI).
+  `.yoriwake/`; local state, not source, cached in CI without `raw/`).
 - **Selects** on a later run: only tests whose recorded coverage reaches the change run, plus
   every test it cannot place. Nothing is skipped unless the run carries the select flag.
 - **Refuses** when it cannot prove skipping safe: the run executes every test and the console

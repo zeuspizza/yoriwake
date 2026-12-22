@@ -1139,6 +1139,10 @@ Three things differ:
   retry round can leave out the failed plain JUnit 4 test it was started for, when the first round
   ran it only because of another test of its class. The retry plugin then fails the build. No
   failing test ends green.
+- **Known in 0.7.0 to 0.11.0, not fixed yet: a killed build can leave the test JVM's arguments on
+  disk, on Gradle.** With `isolatedCaptureBudget`, a build killed between the two steps of a recording
+  leaves `isolated-pick.jvm-args` in the map directory, with every argument of the test JVM and its
+  value. Delete that file after such a kill, before the directory is cached or uploaded.
 - **Known in 0.10.0 and 0.11.0, not fixed yet: the Maven coverage check.** A recording run fails the
   project's own `jacoco:check` ([Your JaCoCo report](#your-jacoco-report)).
 - **Large multi-project builds with many untracked or ignored files, at execution.** While
