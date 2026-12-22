@@ -87,6 +87,8 @@ internal class Recording(
         val notWholeTask: String?,
         /** The digest of the execution's own test filter, or null when it has none; see [unionFilterOf]. */
         val unionFilter: String?,
+        /** The build's own JaCoCo file, which this run's coverage is added to. */
+        val hostCoverage: HostCoverage,
     )
 
     private val selection = Selection(session, root, log).also { it.validate() }
@@ -198,6 +200,8 @@ internal class Recording(
         }
         val key = keyOf(event.project, execution)
         val run = running.remove(key) ?: return
+        // Before any goal that reads the file starts, whatever the decode then makes of the run.
+        run.hostCoverage.restore(nameOf(event.project, execution), run.mapDir, log::info, log::warn)
         decode(event.project, execution, key, run)
     }
 
@@ -374,6 +378,8 @@ internal class Recording(
         if (recordsSequentially) recordOneAtATime(name, mapDir, configuration, properties, inJvm)
         keepsParallelism?.let { keepParallelism(name, mapDir, parallelMarker, properties, it) }
         execution.configuration = configuration
+        // Before the run file, which switches the capture on: should this fail, nothing is captured.
+        val hostCoverage = HostCoverage.of(session, project, configuration, host, mapDir)
         writeAtomically(runFile, buildString {
             properties.stringPropertyNames().sorted().forEach { append(escape(it)).append('=').append(escape(properties.getProperty(it))).append('\n') }
             append(AgentContract.RUN_FILE_END).append('\n')
@@ -383,7 +389,10 @@ internal class Recording(
             hostArguments + arguments(resolved(project, toolOptionsOf(configuration)).orEmpty()) +
                 arguments(resolved(project, launcherOptionsOf(configuration)).orEmpty())
         )
-        running[key] = Run(mapDir, undated, classpath, reports, isolated, kind, scope?.serialize(), notWholeTaskOf(project, execution, undated), unionFilter)
+        running[key] = Run(
+            mapDir, undated, classpath, reports, isolated, kind, scope?.serialize(), notWholeTaskOf(project, execution, undated), unionFilter,
+            hostCoverage,
+        )
     }
 
     /**

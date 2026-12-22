@@ -102,10 +102,19 @@ class EffectiveScopeTest {
     }
 
     @Test
+    fun `a comma inside an option's value splits nothing`() {
+        // As JaCoCo's agent reads its options.
+        val arguments = listOf("$agent=destfile=/a,b/jacoco.exec,includes=dev.demo.*")
+
+        assertEquals(EffectiveScope(listOf("dev.demo.*"), emptyList()), EffectiveScope.fromAgentArguments(arguments))
+        assertEquals("/a,b/jacoco.exec", EffectiveScope.agentOptions(arguments)?.get("destfile"))
+    }
+
+    @Test
     fun `no agent, two agents or an option that does not read is no scope`() {
         assertNull(EffectiveScope.fromAgentArguments(listOf("-Xmx1g", "-javaagent:/x/other-agent.jar=includes=a.*")))
         assertNull(EffectiveScope.fromAgentArguments(listOf("$agent=includes=a.*", "$agent=includes=b.*")))
-        assertNull(EffectiveScope.fromAgentArguments(listOf("$agent=destfile=/t/jacoco.exec,dumponexit")))
+        assertNull(EffectiveScope.fromAgentArguments(listOf("$agent=dumponexit,destfile=/t/jacoco.exec")))
     }
 
     @Test

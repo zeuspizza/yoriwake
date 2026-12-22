@@ -920,33 +920,46 @@ same.
 
 ## Your JaCoCo report
 
-- **On Gradle, a run yoriwake instruments** leaves the test task's JaCoCo destination file holding what the
-  run executed, as it would without yoriwake. The agent takes JaCoCo's data and resets it around
-  every test, so after the tests yoriwake appends each test's record to what JaCoCo wrote. A run
-  whose tests failed has its file completed before the project's JaCoCo report and verification
-  tasks run. JaCoCo's Sessions page then lists one session per test, and the file is about as
-  large as the run's own records under `.gradle/yoriwake`: it grows with tests times instrumented
-  classes, and it is part of the test task's build cache entry.
-- **A run yoriwake does not instrument** leaves no execution file: Gradle removes the previous
-  run's, so `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data.
-  A skipped verification has checked nothing. These runs are:
+- **On Gradle, a run yoriwake instruments** leaves the test task's JaCoCo destination file holding
+  what the run executed, as it would without yoriwake. The agent takes JaCoCo's data and resets it
+  around every test, so after the tests yoriwake appends each test's record to what JaCoCo wrote. A
+  run whose tests failed has its file completed before the project's JaCoCo report and verification
+  tasks run. JaCoCo's Sessions page then lists one session per test, and the file is about as large
+  as the run's own records under `.gradle/yoriwake`: it grows with tests times instrumented classes,
+  and it is part of the test task's build cache entry.
+- **On Gradle, a run yoriwake does not instrument** leaves no execution file: Gradle removes the
+  previous run's, so `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of
+  data. A skipped verification has checked nothing. These runs are:
   - selecting runs that narrow;
   - selecting runs that run everything while the map already covers the commit;
   - selecting runs that run everything over a map recorded with a test JVM per class;
   - runs declined over in-JVM parallelism.
-- **A job whose coverage report matters** runs without `-Pyoriwake.select`. It records, so it
-  reports everything it ran.
+- **On Maven, a run yoriwake instruments** adds its tests' coverage to the file JaCoCo's agent
+  writes (`prepare-agent`'s `destFile`, `target/jacoco.exec` by default) as soon as the Surefire or
+  Failsafe execution ends, its tests passed or not. `jacoco:check`, `report` and `report-aggregate`
+  then read what they would without yoriwake, for the packages JaCoCo's agent instruments. The
+  coverage goes in as one session per execution.
+  - A `destFile` with `${surefire.forkNumber}` gets the whole run's coverage in one fork's file; the
+    others hold only what JaCoCo wrote. Merge them, as without yoriwake.
+  - With `append=false` and several test JVMs on one file, JaCoCo alone keeps the last JVM's
+    coverage. The added session holds every JVM's.
+  - An agent that writes no file as its JVM exits (`output` other than `file`, `dumpOnExit=false`)
+    gets none. A recording run then warns, since what is dumped from it lacks the tests' coverage.
+  - Without `<includes>` on `prepare-agent`, yoriwake scopes that agent to the packages found in the
+    reactor's sources before anything is generated. A package only generated sources declare is not
+    among them, so its classes count as uncovered: name all your packages in `<includes>` there.
+- **On Maven, a run that leaves tests out** adds only the coverage of the tests it ran, and says so
+  when a module declares a JaCoCo goal that reads it. JaCoCo appends, so without `clean` the file
+  also holds earlier builds'. `jacoco:check` still runs and can fail a rule the whole suite meets:
+  run it in a build that does not select.
+- **On Maven, a run that captures nothing and runs every test** (a selecting run whose map already
+  covers the commit, or one declined over in-JVM parallelism) leaves the file as JaCoCo wrote it,
+  complete.
+- **A job whose coverage report matters** runs without the select flag (`-Pyoriwake.select`, on
+  Maven `-Dyoriwake.select`). It records, so it reports everything it ran.
 - **A test JVM newer than Gradle's default JaCoCo** (see [New JDKs](#new-jdks)) gets the plugin's
   bundled JaCoCo agent. `jacocoTestReport` keeps `jacoco.toolVersion` and reads that agent's
   execution file as it reads its own.
-- **Known in 0.10.0 and 0.11.0, not fixed yet: on Maven a recording run leaves `jacoco.exec` without
-  its tests' coverage.** The agent takes JaCoCo's data around every test and does not write it back,
-  so `jacoco:check` fails a rule the suite meets, and `jacoco:report` shows almost nothing covered. A
-  run that narrows holds only what it ran. Run the coverage check in a build of its own with
-  `-Dyoriwake.enabled=false`: the check then reads the whole suite, and the map stays as it was.
-  `mvn test` records, and `mvn verify -Dyoriwake.enabled=false` checks. Turning
-  off JaCoCo's `haltOnFailure` lets the recording build pass, but its check has then checked
-  nothing. Tested on one module with Surefire; Failsafe and a reactor's aggregated report were not.
 
 ## GraalVM native tests
 
@@ -1255,14 +1268,12 @@ in 0.10.0 too.
 
 **Can fail a build; no test is lost:**
 
-- **Maven, with a coverage check:** a recording run fails the project's own `jacoco:check`. Run the
-  check in a build of its own ([Your JaCoCo report](#your-jacoco-report)).
 - **Maven, with Apache RAT 0.13 to 0.16** (`org.apache.rat:apache-rat-plugin`): its `check` refuses the files
   yoriwake writes in `.yoriwake/`, so a recording build fails. Add
   `<excludes><exclude>.yoriwake/**</exclude></excludes>` to its `<configuration>`. RAT 0.16.1, 0.17
   and 0.18 pass without it.
-- **Maven, trying yoriwake with the `trial` goal:** a licence or coverage check of the project fails
-  it. Turn that check off for the trial ([The Maven trial](#the-maven-trial)).
+- **Maven, trying yoriwake with the `trial` goal:** a licence check of the project fails it. Turn
+  that check off for the trial ([The Maven trial](#the-maven-trial)).
 
 **Answers wrongly; no test is lost:**
 
@@ -2295,10 +2306,9 @@ and fails the trial through the executions it leaves `not-run`.
   writes into your checkout by absolute path shows up here.
 - **A POM that declares yoriwake.** The trial's version runs in its place, under the POM's
   `<configuration>`, and the output says so.
-- **Known in 0.11.0, not fixed yet: a check of the project's own can fail the trial.** A licence check
-  such as Apache RAT refuses the `.mvn/extensions.xml` the trial adds, before any test runs, and a
-  coverage check fails for the reason in [Your JaCoCo report](#your-jacoco-report). Turn that check
-  off for the trial with its own property (`rat.skip`, `jacoco.haltOnFailure`).
+- **Known in 0.11.0, not fixed yet: a licence check of the project's own can fail the trial.** One
+  such as Apache RAT refuses the `.mvn/extensions.xml` the trial adds, before any test runs. Turn it
+  off for the trial with its own property (`rat.skip`).
 - **Options.** `-Dyoriwake.trial.keep` keeps the worktree and prints its path.
 - **The plugin's integrity.** Maven resolves the plugin from your plugin repositories, so a mirror
   must carry it; `--strict-checksums` (`-C`) makes Maven fail rather than warn on a checksum

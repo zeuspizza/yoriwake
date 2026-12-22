@@ -282,6 +282,7 @@ MAVEN_DECLINES = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Decli
 MAVEN_LISTENER = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ChainedListener.kt"
 MAVEN_DOCTOR = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/DoctorMojo.kt"
 MAVEN_RECORDING = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Recording.kt"
+MAVEN_HOST_COVERAGE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/HostCoverage.kt"
 MAVEN_AGENT_JAR = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/AgentJarLocation.kt"
 MAVEN_RUN_DECLINES = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/RunDeclines.kt"
 MAVEN_UNION_TRUST = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/UnionTrust.kt"
@@ -836,10 +837,10 @@ def decoder_suite():
 def maven_unit_suite():
     """The Maven plugin's unit tests of the classpath digest a Maven build stamps its record with,
     of the entry jar it nests, of the test results a replayed build reports, of what the trial
-    refuses before any build, of where the agent jar is extracted, and of the framework an
-    execution is reported on."""
+    refuses before any build, of where the agent jar is extracted, of the framework an execution is
+    reported on, and of the build's own JaCoCo file."""
     done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--tests", "*McpJarBundleTest*", "--tests", "*ReplayTrialTest*", "--tests", "*TrialChecksTest*", "--tests", "*AgentJarLocationTest*",
-                   "--tests", "*RunDeclinesTest*", "--rerun"])
+                   "--tests", "*RunDeclinesTest*", "--tests", "*HostCoverageTest*", "--rerun"])
     if done.returncode == 0:
         return []
     lines = (done.stdout + done.stderr).splitlines()
@@ -8764,6 +8765,58 @@ MUTATIONS = [
      "                    view.componentFilter { it is ModuleComponentIdentifier }\n",
      "",
      functional_suite, "a later suite's classpath is not resolved as an earlier one starts"),
+    # The build's own coverage check read a file the agent had emptied, and failed a build that passes without the plugin.
+    ("a Maven recording run leaves the build's JaCoCo file without its tests", MAVEN_RECORDING,
+     "        run.hostCoverage.restore(nameOf(event.project, execution), run.mapDir, log::info, log::warn)\n",
+     "",
+     maven_suite, "a recording build meets its coverage check, and every report is the one without the plugin"),
+    # Surefire's own placeholder: Maven knows no such name, and an unknown one names no file.
+    ("a JaCoCo file per fork is not recognised", MAVEN_HOST_COVERAGE,
+     "if (name in FORK_NUMBER_NAMES) FORK_NUMBER else lookup(name) ?: UNKNOWN",
+     "lookup(name) ?: UNKNOWN",
+     maven_suite, "a file per fork, and a JVM per test class, lose nothing"),
+    ("a narrowed Maven run says nothing of its partial coverage", MAVEN_HOST_COVERAGE,
+     "        if (read && runCatching",
+     "        if (false && runCatching",
+     maven_suite, "a narrowed run's file holds only what ran, and says so"),
+    ("a selecting run that ran every test calls its coverage partial", MAVEN_HOST_COVERAGE,
+     'Tsv.split(it).getOrNull(1) == "excluded"',
+     'Tsv.split(it).getOrNull(1) != null',
+     maven_unit_suite, "only an excluded test counts as left out"),
+    # Raw records would grow a file no clean removes by tests times classes on every build.
+    ("each test's record is a session of its own in the build's JaCoCo file", MAVEN_HOST_COVERAGE,
+     "        ByteArrayOutputStream().also { out ->\n",
+     "        ByteArrayOutputStream().also { out ->\n            records.forEach { out.write(it.readBytes()) }\n",
+     maven_unit_suite, "the records join what the file holds, as one session"),
+    ("a JaCoCo agent that writes no file is given one", MAVEN_HOST_COVERAGE,
+     '|| options["dumponexit"] == "false") return null',
+     ") return null",
+     maven_unit_suite, "an agent that writes no file at exit gets none"),
+    ("modules built side by side write one JaCoCo file at once", MAVEN_HOST_COVERAGE,
+     "    synchronized(APPENDING) {\n",
+     "    synchronized(Any()) {\n",
+     maven_unit_suite, "modules built side by side add to one file whole"),
+    ("a comma in a JaCoCo option's value ends it", "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/EffectiveScope.kt",
+     "options.split(OPTION_SEPARATOR)",
+     "options.split(',')",
+     maven_unit_suite, "a comma in the agent's path is part of it"),
+    ("half a write is left in the build's JaCoCo file", MAVEN_HOST_COVERAGE,
+     "                    runCatching { out.channel.truncate(end) }.onFailure(failure::addSuppressed)\n",
+     "",
+     maven_unit_suite, "a write that fails half way leaves the file as JaCoCo wrote it"),
+    # Under `append=false` no test JVM would ever replace it, and a later build's check would read it.
+    ("a run's coverage goes into the first fork's file whatever fork ran", MAVEN_HOST_COVERAGE,
+     ".maxByOrNull(File::lastModified) ?: numbered(1)",
+     ".minByOrNull(File::lastModified) ?: numbered(1)",
+     maven_unit_suite, "a file per fork is the one a test JVM of this run wrote"),
+    ("an expression nobody can resolve is dropped from the JaCoCo file's path", MAVEN_HOST_COVERAGE,
+     "FORK_NUMBER else lookup(name) ?: UNKNOWN",
+     "FORK_NUMBER else lookup(name)",
+     maven_unit_suite, "an expression in the agent's path is kept apart until it is known"),
+    ("records an earlier run left behind count as this run's coverage", MAVEN_HOST_COVERAGE,
+     ".filter { it.parentFile.name !in stale }",
+     "",
+     maven_unit_suite, "a run's records are added, and an earlier run's that could not be cleared are not"),
 ]
 # THE TESTS EACH SUITE RUNS, so a change to a test selects the guards that test is what proves.
 SUITE_TESTS = {

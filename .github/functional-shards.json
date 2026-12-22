@@ -15,6 +15,7 @@
    "io.github.zeuspizza.yoriwake.maven.EnvironmentFingerprintFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.maven.FailsafeFunctionalTest": 4,
    "io.github.zeuspizza.yoriwake.maven.ForkingFunctionalTest": 3,
+   "io.github.zeuspizza.yoriwake.maven.HostCoverageFunctionalTest": 1,
    "io.github.zeuspizza.yoriwake.maven.LicenceGoalFunctionalTest": 2,
    "io.github.zeuspizza.yoriwake.maven.LineOnlyChangeFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.maven.MapProvenanceFunctionalTest": 4,

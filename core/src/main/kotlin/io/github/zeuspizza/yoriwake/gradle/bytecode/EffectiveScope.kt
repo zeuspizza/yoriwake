@@ -96,19 +96,31 @@ internal data class EffectiveScope(val includes: List<String>, val excludes: Lis
          * argument loads JaCoCo's agent, more than one does, or its options do not read.
          */
         fun fromAgentArguments(arguments: List<String>): EffectiveScope? {
+            val values = agentOptions(arguments) ?: return null
+            fun list(key: String) = values[key]?.split(':')?.filter(String::isNotEmpty).orEmpty()
+            return EffectiveScope(list("includes"), list("excludes"))
+        }
+
+        /**
+         * The options of the one JaCoCo agent among [arguments], by name. Null when no argument loads
+         * JaCoCo's agent, more than one does, or its options do not read.
+         */
+        fun agentOptions(arguments: List<String>): Map<String, String>? {
             val agent = arguments.filter { it.startsWith("-javaagent:") && JACOCO_AGENT.containsMatchIn(it) }
                 .singleOrNull() ?: return null
             val options = agent.substring(JACOCO_AGENT.find(agent)!!.range.last + 1).substringAfter('=', "")
             val values = mutableMapOf<String, String>()
             if (options.isNotEmpty()) {
-                for (option in options.split(',')) {
+                for (option in options.split(OPTION_SEPARATOR)) {
                     val (key, value) = option.split('=', limit = 2).takeIf { it.size == 2 } ?: return null
                     values[key] = value
                 }
             }
-            fun list(key: String) = values[key]?.split(':')?.filter(String::isNotEmpty).orEmpty()
-            return EffectiveScope(list("includes"), list("excludes"))
+            return values
         }
+
+        /** Where JaCoCo's agent splits its options: a value, such as a path, may hold a comma of its own. */
+        private val OPTION_SEPARATOR = Regex(""",(?=[a-zA-Z0-9_\-]+=)""")
 
         /** JaCoCo's agent jar, by its file name as `prepare-agent` resolves it. */
         private val JACOCO_AGENT = Regex("""(?:jacocoagent|org\.jacoco\.agent)[^/\\=]*\.jar""")
