@@ -59,6 +59,9 @@ internal object ProjectSettings {
         SettingsCatalog.narrowLineOnlyChanges to { s: Source ->
             s.settings.narrowLineOnlyChanges ?: s.extension { it.narrowLineOnlyChanges.getOrElse(false) } ?: false
         },
+        SettingsCatalog.testWrittenPathsUnread to { s: Source ->
+            s.settings.testWrittenPathsUnread ?: s.extension { it.testWrittenPathsUnread.getOrElse(false) } ?: false
+        },
         SettingsCatalog.measureToll to { s: Source -> s.settings.measureToll },
         SettingsCatalog.instrumentedSeconds to { s: Source -> s.settings.instrumentedSeconds },
         SettingsCatalog.uninstrumentedSeconds to { s: Source -> s.settings.uninstrumentedSeconds },

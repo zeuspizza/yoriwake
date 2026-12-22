@@ -156,6 +156,62 @@ class PathsNoTestReadsFunctionalTest {
     }
 
     @Test
+    fun `with testWrittenPathsUnread a log another module's tests append to runs only the changed class's tests`(@TempDir dir: File) {
+        // The log's name comes from a resource: a literal in a test class would keep the file.
+        val writer = """
+            package dev.demo.app;
+            import java.io.File;
+            import java.io.FileOutputStream;
+            import java.io.InputStream;
+            import java.util.Properties;
+            import org.junit.jupiter.api.Test;
+            class WritesLogTest {
+                @Test void logs() throws Exception {
+                    Properties names = new Properties();
+                    try (InputStream in = getClass().getResourceAsStream("/log.properties")) { names.load(in); }
+                    File file = new File(names.getProperty("file"));
+                    file.getParentFile().mkdirs();
+                    try (FileOutputStream out = new FileOutputStream(file, true)) { out.write('x'); }
+                }
+            }
+        """.trimIndent()
+        val project = captured(
+            dir, "<testWrittenPathsUnread>true</testWrittenPathsUnread>",
+            "app/logs/.gitignore" to "*\n",
+            "app/src/test/resources/log.properties" to "file=logs/app.log\n",
+            "app/src/test/java/dev/demo/app/WritesLogTest.java" to writer,
+            "lib/src/main/java/dev/demo/lib/Zed.java" to "package dev.demo.lib;\npublic class Zed { public int one() { return 1; } }\n",
+            "lib/src/test/java/dev/demo/lib/ZedTest.java" to
+                "package dev.demo.lib;\nclass ZedTest { @org.junit.jupiter.api.Test void one() { org.junit.jupiter.api.Assertions.assertEquals(1, new Zed().one()); } }\n",
+        )
+        // Alphabetical, so ZedTest runs last and nothing before it sees Zed change.
+        val reactor = arrayOf("verify", "-pl", "lib,app", "-Dsurefire.runOrder=alphabetical")
+        // Twice, so lib, tested before app writes the log, has seen it too.
+        repeat(2) { FunctionalMaven.run(maven, project, *reactor).succeeded() }
+        write(project, "lib/src/main/java/dev/demo/lib/Zed.java", "package dev.demo.lib;\npublic class Zed { public int one() { return 2 - 1; } }\n")
+        val doctor = FunctionalMaven.run(
+            maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib,app", "-Dyoriwake.base=HEAD", "-Dyoriwake.testWrittenPathsUnread=false",
+        ).succeeded().output
+        assertContains(doctor, "testWrittenPathsUnread narrows: ")
+        assertContains(doctor, "app/logs/app.log")
+        fun select(vararg extra: String): Pair<Set<String>, String> {
+            val output = FunctionalMaven.run(maven, project, *reactor, "-Dyoriwake.select", "-Dyoriwake.base=HEAD", *extra).succeeded().output
+            return Regex("Running dev\\.demo\\.(\\w+\\.\\w+)").findAll(output).map { it.groupValues[1] }.toSet() to output
+        }
+
+        val (ran, output) = select()
+        assertEquals(setOf("lib.ZedTest"), ran, output)
+        assertContains(output, "pathIgnore left out 1 changed paths (1 by 'default:untracked-unread'): app/logs/app.log")
+
+        File(project, "app/logs/app.log").delete()
+        val (withoutTheLog, fresh) = select()
+        assertEquals(setOf("lib.ZedTest"), withoutTheLog, fresh)
+
+        val (all, off) = select("-Dyoriwake.testWrittenPathsUnread=false")
+        assertEquals(setOf("lib.CounterTest", "lib.GreeterTest", "lib.ZedTest", "app.AppTest", "app.WritesLogTest"), all, off)
+    }
+
+    @Test
     fun `strict keeps a Node project's change, and a setting the module gives leaves it out`(@TempDir dir: File) {
         val runsNode = "lib/src/test/java/dev/demo/lib/UiScriptTest.java" to """
             package dev.demo.lib;

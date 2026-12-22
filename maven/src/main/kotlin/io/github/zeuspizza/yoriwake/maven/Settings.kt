@@ -50,6 +50,8 @@ internal class Settings(
         val notReadByTests: List<String> = emptyList(),
         /** `<pathIgnoreNodeStrict>`: a compiled class naming `node` keeps a Node project's files. */
         val nodeStrict: Boolean = false,
+        /** `testWrittenPathsUnread`: untracked files the recording saw and no test read are left out. */
+        val untrackedUnread: Boolean = false,
     ) {
         /** The default entries this module matches, none when `<pathIgnoreDefaults>` is false. */
         val defaultEntries: List<String> get() = if (defaults) PathIgnore.DEFAULTS else emptyList()
@@ -183,6 +185,11 @@ internal class Settings(
                 ?: moduleConfiguration(project, session)?.getChild("narrowLineOnlyChanges")?.value
                     ?.let { parseFlag("${project.artifactId}'s <narrowLineOnlyChanges>", it.trim()) }
                 ?: false
+
+        /** `-Dyoriwake.testWrittenPathsUnread` over the module's `<testWrittenPathsUnread>`; off when neither is given. */
+        fun testWrittenPathsUnreadOf(project: MavenProject, session: MavenSession): Boolean = switchOf(
+            project, session, SettingNames.TEST_WRITTEN_PATHS_UNREAD, moduleConfiguration(project, session)?.getChild("testWrittenPathsUnread"),
+        ) ?: false
 
         /**
          * [project]'s value of a switch with both forms, `-D[property]` over [element], the module's

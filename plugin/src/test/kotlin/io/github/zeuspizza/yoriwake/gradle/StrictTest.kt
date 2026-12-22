@@ -83,6 +83,13 @@ class StrictTest {
     }
 
     @Test
+    fun `strict leaves a narrowing setting as it is, on or off`() {
+        val entry = SettingsCatalog.testWrittenPathsUnread
+        assertEquals(false, read(entry) { strict.set(true) })
+        assertEquals(true, read(entry) { strict.set(true); testWrittenPathsUnread.set(true) })
+    }
+
+    @Test
     fun `on Maven each covered setting with a form follows strict where it is read`() {
         val maven = File(root, "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven").let { dir ->
             File(dir, "ModuleSettings.kt").readText() + File(dir, "Settings.kt").readText()

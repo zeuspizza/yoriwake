@@ -221,7 +221,10 @@ internal fun TestTaskWiring.configureSelection(
     // the configuration cache.
     val classpathFacts = classpathFacts(project, test, paths)
     val rootDir = project.rootDir
-    val ignore = pathIgnoreDeclaration(project, pathIgnore, pathIgnoreDefaults, sourceDirs, listOfNotNull(against, stamp), paths, buildMemo)
+    val ignore = pathIgnoreDeclaration(
+        project, pathIgnore, pathIgnoreDefaults, sourceDirs, listOfNotNull(against, stamp), paths, buildMemo,
+        untrackedUnread = values[SettingsCatalog.testWrittenPathsUnread],
+    )
     // Without the entries, so it exists on a build that has none and reads no settings file.
     val protections = pathIgnoreProbe(project, emptyList(), false, sourceDirs, buildMemo)
     // Held from configuration time: a task action may not reach Task.extensions under the
@@ -256,10 +259,16 @@ internal fun TestTaskWiring.configureSelection(
     // would leave the task up to date after a second edit to the same file, unlogged.
     // The settings that judge the same change set more widely, each only when on, so a build
     // without them keeps the key it had.
+    // A path `untracked-unread` left out stays once git tracks it, with the change set's names as they
+    // were: which of them git tracks is in the key too, only where the setting is on.
+    val trackedKey = if (ignore?.untrackedUnread != true) null else listOfNotNull(against, stamp)
+        .flatMap { ChangeDetection.trackedPaths(project.providers, rootDir, it, buildMemo) ?: listOf("unread") }
+        .let { ":tracked-" + changeSetDigest(ChangeDetection.split(it.distinct(), project.rootDir)) }
     val strictKey = listOfNotNull(
         ":edited-test-class-strict".takeIf { editedTestClassStrict },
         ":other-modules-strict".takeIf { otherModulesStrict },
         ":loaded-classes-strict".takeIf { loadedClassesStrict },
+        trackedKey,
     ).joinToString("")
     test.inputs.property(
         "yoriwake.changeSet",
@@ -856,7 +865,8 @@ private fun TestTaskWiring.refuseAStaleChangeSet(
  * The declaration a selecting run applies, or null when no changed path matches [entries] or,
  * with [defaults] on, [PathIgnore.DEFAULTS]: a build with nothing to leave out asks git nothing
  * more. Plain values, read at configuration: a task action may not touch Project. A path outside
- * the root that git could not place is treated as outside, so it is kept.
+ * the root that git could not place is treated as outside, so it is kept. With [untrackedUnread] on,
+ * any changed path may match, which only the run's action can tell.
  */
 internal fun pathIgnoreDeclaration(
     project: Project,
@@ -866,9 +876,10 @@ internal fun pathIgnoreDeclaration(
     against: List<String>,
     paths: List<String>,
     buildMemo: BuildMemo?,
+    untrackedUnread: Boolean = false,
 ): PathIgnore.Declaration? {
-    val probe = pathIgnoreProbe(project, entries, defaults, sourceDirs, buildMemo)
-    if (paths.none(probe::matches)) return null
+    val probe = pathIgnoreProbe(project, entries, defaults, sourceDirs, buildMemo).let { if (untrackedUnread) it.withUntrackedUnread() else it }
+    if (paths.none { untrackedUnread || probe.matches(it) }) return null
     val outside = against.map { ChangeDetection.outsideRoot(project.providers, project.rootDir, it, buildMemo) }
     return probe.withOutsideRoot(if (null in outside) paths.toSet() else outside.flatMap { it.orEmpty() }.toSet())
 }
@@ -969,8 +980,10 @@ internal fun buildLogicDirs(project: Project): List<String> =
  */
 internal fun ignoredContentDigest(project: Project, declaration: PathIgnore.Declaration, paths: List<String>): String {
     val digest = java.security.MessageDigest.getInstance("SHA-256")
-    // The strict switch only when on, so a build without it keeps the key it had.
-    (declaration.entries + "\u0000" + declaration.defaults + "\u0000" + listOfNotNull("node-strict".takeIf { declaration.nodeStrict }))
+    // Each switch only when on, so a build without it keeps the key it had. What `untracked-unread`
+    // leaves out is not in by content: a log that only grew must not run the task again.
+    (declaration.entries + "\u0000" + declaration.defaults + "\u0000" +
+        listOfNotNull("node-strict".takeIf { declaration.nodeStrict }, "untracked-unread".takeIf { declaration.untrackedUnread }))
         .forEach { digest.update(it.toByteArray(Charsets.UTF_8)); digest.update(0) }
     digest.addContents(project, paths.filter(declaration::matches))
     return digest.digest().joinToString("") { "%02x".format(it) }

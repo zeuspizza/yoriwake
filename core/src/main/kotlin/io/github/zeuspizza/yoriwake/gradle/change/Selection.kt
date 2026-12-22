@@ -1308,7 +1308,10 @@ internal fun scopedChange(
         TaskArtifacts(facts.classpathFiles(), facts.buildDirs.values, facts.testOutputFiles(), moduleBuildDir = moduleBuildDirs(facts))
     }
     val applied = PathIgnore.gated(
-        PathIgnore.apply(changed, ignore, facts::handedPaths) { candidates -> artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.FILE_NAME) },
+        PathIgnore.apply(
+            changed, ignore, facts::handedPaths,
+            judged = { candidates -> mapDir?.let { UntrackedUnread.judge(facts.rootDir, it, bases, changed, candidates) } },
+        ) { candidates -> artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.FILE_NAME) },
         { mapDir?.let { PathIgnore.recordsEveryJvm(it) } ?: false },
         taskInputs,
     )

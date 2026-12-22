@@ -697,4 +697,110 @@ class TestWrittenFilesFunctionalTest : FunctionalTestSupport() {
     }
 
     private val both = setOf("dev.sample.AlphaTest", "dev.sample.BetaTest")
+
+    private val unread = "-Pyoriwake.testWrittenPathsUnread"
+
+    /** Its name from a resource, since a literal in a test class keeps the file (`named-in-classes`). */
+    private val logName = "src/test/resources/log.properties" to "file=logs/app.log\n"
+
+    /** A test class [name] that runs [body] on `file`, the log [logName] names. */
+    private fun onLog(name: String, body: String) = "src/test/java/dev/sample/$name.java" to """
+        package dev.sample;
+        import java.io.File;
+        import java.io.FileInputStream;
+        import java.io.FileOutputStream;
+        import java.io.InputStream;
+        import java.nio.file.Files;
+        import java.util.Properties;
+        import org.junit.jupiter.api.Test;
+        class $name {
+            @Test void runs() throws Exception {
+                Properties names = new Properties();
+                try (InputStream in = getClass().getResourceAsStream("/log.properties")) { names.load(in); }
+                File file = new File(names.getProperty("file"));
+                file.getParentFile().mkdirs();
+                $body
+            }
+        }
+    """.trimIndent()
+
+    private val appends = "try (FileOutputStream out = new FileOutputStream(file, true)) { out.write('x'); }"
+
+    private val leftOut = "pathIgnore left out 1 changed paths (1 by 'default:untracked-unread'): app/logs/app.log"
+
+    @Test
+    fun `with testWrittenPathsUnread a log the tests append to and never read runs only the changed class's tests`(@TempDir dir: File) {
+        fixture(dir, extra = arrayOf(logName, onLog("AaWritesLogTest", appends)))
+        capture(dir)
+        capture(dir, "--rerun")
+        changeBeta(app(dir))
+
+        val doctor = runner(dir, ":app:yoriwakeDoctorTest", "-Pyoriwake.base=HEAD").build().output
+        assertContains(doctor, "testWrittenPathsUnread narrows: ")
+        assertContains(doctor, "app/logs/app.log")
+        explain(dir, unread)
+        assertContains(
+            File(mapDir(dir), "explain.json").readText(),
+            """{ "path": "app/logs/app.log", "entry": "untracked-unread", "evidence": "not-read", "default": true }""",
+        )
+        val output = select(dir, unread)
+        assertEquals(setOf("dev.sample.BetaTest"), ranTests(app(dir)), output)
+        assertContains(output, leftOut)
+
+        // Once git tracks the log it stays, though the change set's names are the same.
+        git(dir, "add", "-f", "app/logs/app.log")
+        val tracked = runner(dir, ":app:test", "-Pyoriwake.select", unread).build().output
+        assertEquals(withLogWriter, ranTests(app(dir)), tracked)
+    }
+
+    @Test
+    fun `testWrittenPathsUnread off after a narrowed run on the same tree runs every test`(@TempDir dir: File) {
+        fixture(dir, extra = arrayOf(logName, onLog("AaWritesLogTest", appends)))
+        capture(dir)
+        changeBeta(app(dir))
+        val query = File(dir.parentFile, "query-${dir.name}")
+        runner(dir, ":app:yoriwakeQuery", "--output-dir=${query.absolutePath}", "--variants=default,testWrittenPathsUnread").build()
+        // Beside the task's answer lies the project's list of them.
+        val answer = query.listFiles()!!.single { it.extension == "json" && !it.name.startsWith("project-") }.readText()
+        assertEquals(setOf("dev.sample.BetaTest"), listedClasses(answer, "testWrittenPathsUnread"), answer)
+        assertContains(answer.substringAfter("\"variants\"").substringAfter("\"default\": "), "\"fullRun\": true")
+        val output = select(dir, unread)
+        assertEquals(setOf("dev.sample.BetaTest"), ranTests(app(dir)), output)
+
+        // The same tree without the setting: the task is not up to date with the narrowed result.
+        val without = runner(dir, ":app:test", "-Pyoriwake.select").build().output
+        assertEquals(withLogWriter, ranTests(app(dir)), without)
+        assertEquals("unmappable-paths", decisionNotes(dir)[AgentContract.FULL_RUN_KIND_NOTE], without)
+    }
+
+    @Test
+    fun `with testWrittenPathsUnread a log the capture created is left out once deleted, as in a fresh checkout`(@TempDir dir: File) {
+        fixture(dir, "yoriwake { testWrittenPathsUnread = true }", logName, onLog("AaWritesLogTest", appends))
+        capture(dir)
+        File(app(dir), "logs").deleteRecursively()
+        changeBeta(app(dir))
+
+        val output = select(dir)
+
+        assertEquals(setOf("dev.sample.BetaTest"), ranTests(app(dir)), output)
+        assertContains(output, leftOut)
+    }
+
+    @Test
+    fun `testWrittenPathsUnread keeps a log a test read, one a class names and one written through java nio`(@TempDir dir: File) {
+        val reads = onLog("AbReadsLogTest", "try (FileInputStream in = new FileInputStream(file)) { in.read(); }")
+        val names = onLog("AbNamesLogTest", "new File(\"logs/app.log\").exists();")
+        val nio = onLog("AbWritesLogTest", "Files.writeString(file.toPath(), \"y\");")
+        listOf(reads to "read-at-capture", names to "named-in-classes", nio to "read-at-capture").forEachIndexed { i, (second, protection) ->
+            val project = File(dir, "case$i").apply { mkdirs() }
+            fixture(project, extra = arrayOf(logName, onLog("AaWritesLogTest", appends), second))
+            capture(project)
+            changeBeta(app(project))
+
+            val output = select(project, unread)
+
+            assertEquals(withLogWriter + second.first.substringAfterLast('/').removeSuffix(".java").let { "dev.sample.$it" }, ranTests(app(project)), output)
+            assertContains(output, "pathIgnore entry 'default:untracked-unread' matches app/logs/app.log, which stays in the change set ($protection)")
+        }
+    }
 }

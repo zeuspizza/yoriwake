@@ -254,7 +254,8 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   it hold every test, or when no JVM's first touches name it;
 - more changed paths than `largeChangeThreshold` (5,000 by default) against the base the run was
   asked about, with untracked files and the working tree's drift, less the paths `pathIgnore` takes
-  out and those `notReadByTests` lists (`large-change`). A change that
+  out ([`testWrittenPathsUnread`](#files-the-tests-write-and-never-read)'s aside) and those
+  `notReadByTests` lists (`large-change`). A change that
   size selects almost everything or forces anyway, so the run skips the analysis and records the
   map. The count does not grow with the map's age. The default is Datadog's published bound;
   whether the analysis saved is worth it at that size is unmeasured;
@@ -357,6 +358,9 @@ full runs.
   classpath](#generated-files-on-the-test-classpath)). `pathIgnore` keeps it, as everything under a
   source directory; generating it under the build directory stops the full runs.
 - **Untracked** (`untracked`): any other untracked or ignored file; it counts by content.
+
+Where the tests write files none of them reads, such as logs,
+[`testWrittenPathsUnread`](#files-the-tests-write-and-never-read) stops them forcing, at a cost.
 
 A file HEAD tracks gets none of these origins: the run cannot tell a test's write from your edit. One
 line names up to five such files, and which of them `pathIgnore` could leave out. When git cannot
@@ -2297,7 +2301,8 @@ whole suite), the cost of its own recording against the default's, and the commi
 judge. `--settings a,b` measures only those; the rest are listed "not requested".
 
 - **Settings read when selecting** (optimistic mode, `narrowDependencies`, `narrowLineOnlyChanges`,
-  `narrowPlainRunners`) are decided from each commit's map, a decision only: they cost no test run.
+  `narrowPlainRunners`, `testWrittenPathsUnread`) are decided from each commit's map, a decision only:
+  they cost no test run.
 - **Settings that change what is recorded** (`isolatedCapture`, `isolatedCaptureBudget`, at 2x
   unless `--settings isolatedCaptureBudget=<n>x` names values) record once, at the first commit,
   each a full run of its own; `-Pyoriwake.isolatedCaptureForks` is passed on to them. Each later
@@ -2349,11 +2354,11 @@ holds; only how each commit is built differs:
   report's conditions say so, and a resume with another configuration is refused.
 - A reactor where any module fails to build is listed as not built, with Maven's first `[ERROR]`
   line, and the maps are put back as they were before it.
-- Per setting: optimistic mode, `narrowLineOnlyChanges`, `pathIgnoreNodeStrict` and
-  `pathIgnoreDefaults = false` are decided; `narrowPlainRunners` is listed "not judged on Maven",
-  `isolatedCaptureBudget` "records shared on Maven", and `narrowDependencies` as not judged on Maven
-  (the replay's query judges no dependency bump). `isolatedCapture` records once at the first
-  commit, as on Gradle.
+- Per setting: optimistic mode, `narrowLineOnlyChanges`, `testWrittenPathsUnread`,
+  `pathIgnoreNodeStrict` and `pathIgnoreDefaults = false` are decided; `narrowPlainRunners` is
+  listed "not judged on Maven", `isolatedCaptureBudget` "records shared on Maven", and
+  `narrowDependencies` as not judged on Maven (the replay's query judges no dependency bump).
+  `isolatedCapture` records once at the first commit, as on Gradle.
 
 The report is `target/yoriwake-replay/` of the reactor root, which `mvn clean` deletes
 (`-Dyoriwake.replay.output` moves it). The cost is Gradle's: one full `verify` per commit plus one at
@@ -2400,8 +2405,8 @@ The settings it suggests come in three blocks, never mixed:
   the build, `trustedMaps` for a CI file that restores the map on pull requests
   without the action and without a trusted list ([how to write one](#who-can-write-the-map-you-restore)).
 - **Opt-ins that run fewer tests** are the settings that can skip a test the safe rule would run
-  (`recordSequentially`, `narrowPlainRunners`, `narrowDependencies`,
-  `narrowLineOnlyChanges`), each offered only where it applies and stated with what it can skip.
+  (`recordSequentially`, `narrowPlainRunners`, `narrowDependencies`, `narrowLineOnlyChanges`,
+  `testWrittenPathsUnread`), each offered only where it applies and stated with what it can skip.
   They are off by default, and the doctor never turns one on for you or offers turning yoriwake off.
 
 What it cannot see:
@@ -2927,6 +2932,8 @@ compiles or what the build reads. The run names each, with the protection that k
   task hands its test JVM the other build's or the Node project's directory, or a directory above
   it below the root (a JVM argument, a system property, an environment value), or when what it
   hands over cannot be read;
+- `read-at-capture`: a file [`testWrittenPathsUnread`](#files-the-tests-write-and-never-read) would
+  leave out, when a test JVM read it while the map was recorded;
 - `git-quoted`: a path git printed in quotes, as it does a name with bytes it escapes, which no
   rule above can be judged on.
 
@@ -3015,6 +3022,59 @@ yoriwake {
     pathIgnoreDefaults = false
 }
 ```
+
+### Files the tests write and never read
+
+A log the tests write into the source tree is an untracked file that changes on every run, so it
+[runs every test](#files-written-into-the-source-tree) each time. `testWrittenPathsUnread = true` (or
+`-Pyoriwake.testWrittenPathsUnread` for one invocation; on Maven `-Dyoriwake.testWrittenPathsUnread` or
+`<testWrittenPathsUnread>`) leaves such a file out without naming it in `pathIgnore`:
+
+```kotlin
+yoriwake {
+    testWrittenPathsUnread = true
+}
+```
+
+A changed or missing file is left out, as `default:untracked-unread`, when all of these hold:
+
+- git tracks it neither in the index nor at any commit the change is taken against;
+- the task's own map saw it: the file was there, or appeared, while the map was recorded. The task
+  of a module tested before another module first writes the file sees it from its next recording on
+  that checkout; until then, and always where CI records from a fresh checkout, it runs every test;
+- no test JVM of the map read it, a directory above it, or every file (from a child process or an
+  unreviewed native library on). One that did keeps it, as `read-at-capture`;
+- it is no link, and no source file, class file or archive, whose reads the map holds by class name,
+  and its outermost untracked directory holds no sources;
+- no [protection of a default entry](#the-defaults) keeps it: `source-set` (any `src` directory),
+  `build-file` (here also any `.env*` file and `local.properties`), `outside-root`, `git-quoted`,
+  `named-in-classes`, `task-input` or `no-read-evidence`.
+
+The setting covers any such file, whoever wrote it. The build's own entries and the defaults are
+matched first, and it applies with `pathIgnoreDefaults = false` too. `strict` neither turns it on
+nor off. A path it leaves out still counts towards `largeChangeThreshold`.
+
+It is mostly for what a logging framework writes. A file whose name a compiled class holds (`new
+File("logs/app.log")` in a test) stays, as does one written through `java.nio.file` or
+`RandomAccessFile`, whose opening the map records as a read.
+
+Off by default, because the map shows that no test read the file, not that none would. With it on,
+a change to the file, or its absence, can skip:
+
+- a test that only asks whether the file exists or how big it is, or lists its directory: that
+  leaves no read;
+- a test that reads the file only once it is there, such as a golden file recorded when missing: the
+  recording that created it holds no read;
+- a test of another module that reads the file this module's tests write. That module's own task
+  runs, but the writer may be left out, and on a fresh checkout the reader then finds no file;
+- a test the file reaches from outside its JVM's view: a container or a server the test talks to, or
+  the build reading the file and passing it on.
+
+On Gradle, a file that changes between the build's configuration and its test task still runs
+every test when the map recorded its content.
+
+[`yoriwakeDoctor`](#checking-a-build-before-its-first-run) offers the setting where a run would leave
+a file out, and names each one: twenty on the console, all of them in `doctor.json`.
 
 ### On Maven
 
@@ -3274,7 +3334,8 @@ the Gradle plugin.
   `-Dyoriwake.isolatedCapture`, `-Dyoriwake.isolatedCaptureForks=<N>` (or `cores`, with
   `isolatedCapture` only), `-Dyoriwake.isolatedCaptureBudget` (accepted; records shared),
   `-Dyoriwake.recordSequentially`, `-Dyoriwake.narrowDependencies`,
-  `-Dyoriwake.narrowLineOnlyChanges`, `-Dyoriwake.narrowPlainRunners`, the audit's
+  `-Dyoriwake.narrowLineOnlyChanges`, `-Dyoriwake.testWrittenPathsUnread`,
+  `-Dyoriwake.narrowPlainRunners`, the audit's
   `-Dyoriwake.audit.measureToll` with its two timings, and `-Dyoriwake.alwaysRun=<glob>[,<glob>…]`
   for one run, annotation entries (`@com.acme.Slow`) included. The off switch is
   `-Dyoriwake.enabled=false`; Gradle's `yoriwake.disabled` is not read here.
@@ -3285,9 +3346,10 @@ the Gradle plugin.
   per module, beside `-Dyoriwake.alwaysRun`; a pattern that pins every test fails the build, as on
   Gradle. `<environmentInclude>` and `<systemPropertyIgnore>` (one name
   per child element, `<variable>DB_MODE</variable>`, `<property>build.*</property>`) and
-  `<recordSequentially>`, `<narrowDependencies>`, `<narrowLineOnlyChanges>` and
-  `<narrowPlainRunners>` are read per module too, a module with no plugin entry of its own taking
-  the root's; the `-D` of the same name overrides each of the last four. So are the settings that
+  `<recordSequentially>`, `<narrowDependencies>`, `<narrowLineOnlyChanges>`,
+  `<testWrittenPathsUnread>` and `<narrowPlainRunners>` are read per module too, a module with no
+  plugin entry of its own taking the root's; the `-D` of the same name overrides each of the last
+  five. So are the settings that
   [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
   `<editedTestClassStrict>`, `<otherModulesStrict>` and `<strict>`, each overridden by its `-D`.
   `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,

@@ -234,7 +234,10 @@ class QueryReportTest {
     @Test
     fun `the flags are optimistic mode then each setting judged from the maps, and each sets its own field`() {
         assertEquals(
-            listOf("optimistic", "narrowDependencies", "narrowLineOnlyChanges", "narrowPlainRunners", "pathIgnoreDefaults", "pathIgnoreNodeStrict"),
+            listOf(
+                "optimistic", "narrowDependencies", "narrowLineOnlyChanges", "narrowPlainRunners", "testWrittenPathsUnread",
+                "pathIgnoreDefaults", "pathIgnoreNodeStrict",
+            ),
             QueryReport.Variant.FLAGS,
         )
         QueryReport.Variant.FLAGS.forEach { flag ->
@@ -242,15 +245,20 @@ class QueryReportTest {
             val fields = mapOf(
                 "optimistic" to variant.optimistic, "narrowDependencies" to variant.narrowDependencies,
                 "narrowLineOnlyChanges" to variant.narrowLineOnlyChanges, "narrowPlainRunners" to variant.narrowPlainRunners,
+                "testWrittenPathsUnread" to variant.testWrittenPathsUnread,
             )
             val set = fields.filterValues { it }.keys.toList() + variant.closing
             assertEquals(listOf(flag), set, "the fields $flag sets")
         }
+        val base = SettingSnapshot.DEFAULTS
+        val unread = QueryReport.Variant.parse("testWrittenPathsUnread").single()
+        assertTrue(unread.setsPathIgnore && unread.values(base)[SettingsCatalog.testWrittenPathsUnread])
+        assertTrue(unread.values(base)[SettingsCatalog.pathIgnoreDefaults])
         val swapped = QueryReport.Variant.parse("narrowPlainRunners+optimistic").single()
         assertEquals("optimistic+narrowPlainRunners", swapped.name)
         assertTrue(swapped.optimistic && swapped.narrowPlainRunners && !swapped.narrowDependencies && !swapped.narrowLineOnlyChanges)
         assertEquals(
-            "isolatedCapture is not a setting a query decides; these are: optimistic, narrowDependencies, narrowLineOnlyChanges, narrowPlainRunners, pathIgnoreDefaults, pathIgnoreNodeStrict",
+            "isolatedCapture is not a setting a query decides; these are: optimistic, narrowDependencies, narrowLineOnlyChanges, narrowPlainRunners, testWrittenPathsUnread, pathIgnoreDefaults, pathIgnoreNodeStrict",
             runCatching { QueryReport.Variant.parse("isolatedCapture") }.exceptionOrNull()?.message,
         )
     }

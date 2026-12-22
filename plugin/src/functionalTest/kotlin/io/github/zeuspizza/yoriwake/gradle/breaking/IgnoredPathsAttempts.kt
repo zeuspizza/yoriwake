@@ -1108,6 +1108,86 @@ class IgnoredPathsAttempts : BreakAttempt() {
         assertKept(dir, "node-project", "named-in-classes")
     }
 
+    /** `logs/`, whole and ignored by git, holding [log] when given. */
+    private fun ignoredLogs(log: String? = null) =
+        listOfNotNull("logs/.gitignore" to "*\n", log?.let { "logs/app.log" to it })
+
+    /** Runs last and alone uses `Last`, so an edit to `Last` selects it and nothing before it. */
+    private val last = listOf(
+        source("src/main/java/dev/sample/Last.java", "package dev.sample;\npublic class Last { public int one() { return 1; } }"),
+        source(
+            "src/test/java/dev/sample/B1LastTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class B1LastTest { @Test void one() { assertEquals(1, new Last().one()); } }
+            """,
+        ),
+    )
+
+    /** Rewrites the ignored log, with an edit git reports beside it. */
+    private fun rewriteLog(dir: File, text: String) {
+        File(dir, "logs/app.log").writeText(text)
+        File(dir, "src/main/java/dev/sample/Last.java").apply { writeText(readText().replace("return 1;", "return 2 - 1;")) }
+    }
+
+    private fun unreadWrites(on: Boolean) = minimalBuild + "\nyoriwake { testWrittenPathsUnread.set($on) }\n"
+
+    // Track: code reading. Boundary: `testWrittenPathsUnread` leaves out an untracked file no test JVM
+    // opened. This test asks only for its size, which opens nothing, so its change skips it. A limit
+    // of the setting; without it the file runs every test.
+    @Test
+    fun `an ignored file a test only asks the size of is skipped under testWrittenPathsUnread, and forces without it`(@TempDir dir: File) {
+        listOf(true to Outcome.GAP, false to Outcome.HELD_BY_FORCE).forEach { (on, expected) ->
+            val result = attempt(
+                File(dir, "$on").apply { mkdirs() }, "dev.sample.A1SizeTest", Aim.Forced("unmappable-paths"),
+                last + ignoredLogs("one") + sizeChecker("logs/app.log", 3) + classOrderByName, buildScript = unreadWrites(on),
+            ) { rewriteLog(it, "three") }
+
+            assertOutcome(expected, result)
+        }
+    }
+
+    // Track: code reading. Boundary: the capture's reads are all `testWrittenPathsUnread` knows. This
+    // test records its golden file when it is missing and compares with it from then on, so the
+    // capture that created the file holds no read of it. A limit of the setting; without it the file
+    // runs every test.
+    @Test
+    fun `a golden file a test wrote at capture and reads from then on is skipped under testWrittenPathsUnread, and forces without it`(
+        @TempDir dir: File,
+    ) {
+        val golden = source(
+            "src/test/java/dev/sample/A1GoldenTest.java",
+            """
+            package dev.sample;
+            import java.io.File;
+            import java.io.FileInputStream;
+            import java.io.FileOutputStream;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A1GoldenTest {
+                @Test void matches() throws Exception {
+                    File golden = new File(${builtAtRunTime("logs/app.log")});
+                    if (!golden.exists()) {
+                        try (FileOutputStream out = new FileOutputStream(golden)) { out.write('1'); }
+                        return;
+                    }
+                    try (FileInputStream in = new FileInputStream(golden)) { assertEquals('1', in.read()); }
+                }
+            }
+            """,
+        )
+        listOf(true to Outcome.GAP, false to Outcome.HELD_BY_FORCE).forEach { (on, expected) ->
+            val result = attempt(
+                File(dir, "$on").apply { mkdirs() }, "dev.sample.A1GoldenTest", Aim.Forced("unmappable-paths"),
+                last + ignoredLogs() + golden + classOrderByName, buildScript = unreadWrites(on),
+            ) { rewriteLog(it, "2") }
+
+            assertOutcome(expected, result)
+        }
+    }
+
     // Track: code reading. Boundary: a Node project's build output a task the tests depend on
     // writes into the project, ignored by git, and read by a test. The change to the project's
     // source is left out, but the output counts by content: written after the capture's snapshot,

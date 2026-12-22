@@ -616,6 +616,15 @@ public abstract class YoriwakeExtension {
     public abstract val narrowLineOnlyChanges: org.gradle.api.provider.Property<Boolean>
 
     /**
+     * Lets a selecting run leave out an untracked file the recording saw and no test JVM read, such as
+     * a log the tests write into the source tree: `testWrittenPathsUnread = true`, or
+     * `-Pyoriwake.testWrittenPathsUnread` for one invocation. Without it such a file runs every test
+     * whenever it changed. A test that only asks whether the file exists, or that reads it only once
+     * it is there, can be skipped. Off by default.
+     */
+    public abstract val testWrittenPathsUnread: org.gradle.api.provider.Property<Boolean>
+
+    /**
      * Trusts no list of the classes the test JVMs loaded, and makes a recording keep none:
      * `loadedClassesStrict = true`, or `-Pyoriwake.loadedClassesStrict` for one invocation. Without
      * the list, a change to a class no test executes runs every test instead of none, which a class
@@ -677,6 +686,8 @@ public abstract class YoriwakeExtension {
         narrowDependencies.convention(false)
         @Suppress("LeakingThis")
         narrowLineOnlyChanges.convention(false)
+        @Suppress("LeakingThis")
+        testWrittenPathsUnread.convention(false)
         @Suppress("LeakingThis")
         pathIgnoreDefaults.convention(true)
         @Suppress("LeakingThis")

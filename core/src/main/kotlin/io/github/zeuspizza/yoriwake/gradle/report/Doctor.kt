@@ -8,6 +8,8 @@ import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
+import io.github.zeuspizza.yoriwake.gradle.change.UntrackedUnread
+import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import java.io.File
 import java.util.zip.GZIPOutputStream
@@ -460,7 +462,7 @@ internal object Doctor {
      */
     val SETTINGS: List<SettingsCatalog.Entry<*>> = listOf(
         SettingsCatalog.recordSequentially, SettingsCatalog.narrowPlainRunners, SettingsCatalog.narrowDependencies,
-        SettingsCatalog.narrowLineOnlyChanges,
+        SettingsCatalog.narrowLineOnlyChanges, SettingsCatalog.testWrittenPathsUnread,
     ) + SettingsCatalog.ENTRIES.filter { it.closes?.level == SettingsCatalog.Level.TASK }
 
     /** What the task's configuration settled, read once configuration is finished. */
@@ -515,6 +517,8 @@ internal object Doctor {
         val untrustedAction: String? = null,
         /** The root-relative directories of the task's test sources, where an edited test class lies. */
         val testSourceDirs: List<String> = emptyList(),
+        /** The base a selecting run diffs against and the paths changed since; null when they were not read. */
+        val change: Pair<String, List<String>>? = null,
     ) {
         /** Whether a run declines this task, so that nothing is recorded or selected for it. */
         val declined: Boolean get() = scopeRefusal != null || runDecline != null
@@ -532,7 +536,7 @@ internal object Doctor {
         val gaps = DoctorGaps.task(facts)
         findings += gaps.notChecked
         val strict = "${strictLine(facts.host)} in ${strictPlace(facts.host)}".takeIf { strictCovers(gaps.closes).isNotEmpty() }
-        return Report(facts.taskPath, findings, recommended(facts, findings), optIns(facts, findings), gaps.closes, strict, gaps.evidence)
+        return Report(facts.taskPath, findings, recommended(facts, findings), optIns(facts, findings, unreadWrites(facts, mapDir)), gaps.closes, strict, gaps.evidence)
     }
 
     /** The task's declines, framework and parallelism, worded by the audit's own blockers. */
@@ -781,6 +785,31 @@ internal object Doctor {
         )
     }
 
+    /**
+     * The changed files a selecting run of this task would leave out with `testWrittenPathsUnread` on,
+     * by the run's own judgement; none where it is on already, or the map or git cannot say.
+     */
+    private fun unreadWrites(facts: TaskFacts, mapDir: File): List<String> = runCatching {
+        val declaration = facts.pathIgnore
+        val (base, changed) = facts.change ?: return emptyList()
+        if (facts.declined || declaration == null || facts.pathIgnoreUnread != null || facts.settings[SettingsCatalog.testWrittenPathsUnread]) {
+            return emptyList()
+        }
+        val snapshot = WorkingTree.parse(File(mapDir, WorkingTree.SNAPSHOT_FILE).readText()) ?: return emptyList()
+        val stamp = File(mapDir, AgentContract.CAPTURE_COMMIT_FILE).readText().trim()
+        // As a run takes them: the diff, and what moved since the capture.
+        val paths = (changed + WorkingTree.moved(declaration.rootDir, snapshot, emptyList())).distinct()
+        PathIgnore.gated(
+            PathIgnore.apply(
+                paths, declaration.withUntrackedUnread(), { facts.handed },
+                judged = { UntrackedUnread.judge(declaration.rootDir, mapDir, listOf(base, stamp), paths, it) },
+                namedInClasses = facts.namedInClasses,
+            ),
+            { PathIgnore.recordsEveryJvm(mapDir) },
+            { facts.taskInputs },
+        ).ignored.filter { it.default && it.entry == PathIgnore.UNTRACKED_UNREAD }.map { it.path }
+    }.getOrDefault(emptyList())
+
     /** Settings that change which tests run on no build: never one the catalog marks narrowing. */
     private fun recommended(facts: TaskFacts, findings: List<Finding>): List<Finding> = buildList {
         if (findings.any { it.token == Token.SUPPORTED.token }) {
@@ -797,9 +826,9 @@ internal object Doctor {
 
     /**
      * The narrowing settings that apply to this task, from the catalog, each with what it can skip.
-     * Bypass modes are never offered.
+     * Bypass modes are never offered. [unreadWrites] are the files `testWrittenPathsUnread` would leave out.
      */
-    private fun optIns(facts: TaskFacts, findings: List<Finding>): List<Finding> {
+    private fun optIns(facts: TaskFacts, findings: List<Finding>, unreadWrites: List<String>): List<Finding> {
         val blocked = findings.map { it.token }.toSet()
         val selects = !facts.declined
         val applies = mapOf(
@@ -809,6 +838,7 @@ internal object Doctor {
                 facts.framework == Audit.TaskFacts.JUNIT4 && !facts.settings[SettingsCatalog.narrowPlainRunners]),
             SettingNames.NARROW_DEPENDENCIES to (selects && !facts.settings[SettingsCatalog.narrowDependencies]),
             SettingNames.NARROW_LINE_ONLY_CHANGES to (selects && !facts.settings[SettingsCatalog.narrowLineOnlyChanges]),
+            SettingNames.TEST_WRITTEN_PATHS_UNREAD to unreadWrites.isNotEmpty(),
         )
         return SettingsCatalog.ENTRIES
             .filter { it.narrowing && !it.bypass && it.property?.let { p -> applies[p] } == true }
@@ -816,6 +846,7 @@ internal object Doctor {
                 Finding(
                     Token.OPT_IN.token, Severity.NARROWS,
                     "${entry.extension ?: entry.property} narrows: ${entry.cost}",
+                    details = if (entry == SettingsCatalog.testWrittenPathsUnread) unreadWrites else emptyList(),
                     line = if (entry.extension != null && facts.host.extensionDsl) {
                         "yoriwake { ${entry.extension} = true }  (or ${facts.host.flag}${entry.property})"
                     } else {

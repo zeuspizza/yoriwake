@@ -49,6 +49,13 @@ internal object PathIgnore {
     const val NODE_PROJECT = "node-project"
 
     /**
+     * The entry `testWrittenPathsUnread` turns on, for an untracked file the capture saw and no test
+     * JVM read ([UntrackedUnread]). Judged after every other entry, on by itself whether or not
+     * [DEFAULTS] are, and held to a default's protections.
+     */
+    const val UNTRACKED_UNREAD = "untracked-unread"
+
+    /**
      * What a test that starts a Node tool names: the tool's process reads files the map does not
      * see. `node` itself is searched only under [Declaration.nodeStrict], being part of too many
      * names (`nodes`, `nodeId`).
@@ -105,6 +112,12 @@ internal object PathIgnore {
          * classpath and test classes: what a build task derived from the path may reach the test there.
          */
         TASK_INPUT("task-input"),
+
+        /**
+         * [UNTRACKED_UNREAD] alone: a test JVM read the path at capture. Running the tests from that
+         * read on would not do, as what they read may be what an earlier test wrote.
+         */
+        READ_AT_CAPTURE("read-at-capture"),
     }
 
     /** What the map says about whether a test read an ignored path. */
@@ -175,22 +188,30 @@ internal object PathIgnore {
         val sourceSetNames: Map<String, Set<String>> = emptyMap(),
         /** Whether a compiled class naming `node` keeps every [NODE_PROJECT] path too. */
         val nodeStrict: Boolean = false,
+        /** Whether [UNTRACKED_UNREAD] is matched. */
+        val untrackedUnread: Boolean = false,
     ) : java.io.Serializable {
-        /** Whether [path] matches an entry or a default. */
+        /** Whether [path] matches an entry or a default, [UNTRACKED_UNREAD] aside, which only the map can tell. */
         fun matches(path: String): Boolean =
             (entries + defaults).any { PathIgnore.matches(it, path) } || nestedBuildRoot(path, this) != null ||
                 nodeProjectRoot(path, this) != null
 
         /** This declaration with [outside] as [outsideRoot]. */
-        fun withOutsideRoot(outside: Set<String>) = Declaration(
-            entries, rootDir, sourceDirs, buildLogicDirs, outside, defaults, maven, moduleDirs, sourceFiles,
-            includedBuildDirs, sourceSetNames, nodeStrict,
-        )
+        fun withOutsideRoot(outside: Set<String>) = copy(outsideRoot = outside)
 
         /** This declaration with [strict] as [nodeStrict]. */
-        fun withNodeStrict(strict: Boolean) = Declaration(
+        fun withNodeStrict(strict: Boolean) = copy(nodeStrict = strict)
+
+        /** This declaration with [UNTRACKED_UNREAD] matched. */
+        fun withUntrackedUnread() = copy(untrackedUnread = true)
+
+        private fun copy(
+            outsideRoot: Set<String> = this.outsideRoot,
+            nodeStrict: Boolean = this.nodeStrict,
+            untrackedUnread: Boolean = this.untrackedUnread,
+        ) = Declaration(
             entries, rootDir, sourceDirs, buildLogicDirs, outsideRoot, defaults, maven, moduleDirs, sourceFiles,
-            includedBuildDirs, sourceSetNames, strict,
+            includedBuildDirs, sourceSetNames, nodeStrict, untrackedUnread,
         )
     }
 
@@ -265,27 +286,32 @@ internal object PathIgnore {
      * answers which candidates a compiled class of the task names; null or a throw keeps them all.
      * [handed] answers the paths the test task hands its test JVM, which keep another build's
      * directory they lie in or above; null or a throw keeps every path inside another build or a
-     * Node project.
+     * Node project. [judged] answers what [UNTRACKED_UNREAD] matches among the paths no other entry
+     * does; null or a throw matches none.
      */
     fun apply(
         paths: List<String>,
         declaration: Declaration?,
         handed: () -> Collection<File>?,
+        judged: (Collection<String>) -> UntrackedUnread.Judged?,
         namedInClasses: (Collection<String>) -> Set<String>?,
     ): Applied {
         if (declaration == null ||
-            (declaration.entries.isEmpty() && declaration.defaults.isEmpty() && declaration.includedBuildDirs == null)
+            (declaration.entries.isEmpty() && declaration.defaults.isEmpty() && declaration.includedBuildDirs == null &&
+                !declaration.untrackedUnread)
         ) {
             return Applied.none(paths)
         }
         val nestedRoots = mutableMapOf<String, String>()
         val nodeRoots = mutableMapOf<String, String>()
-        val matched = paths.distinct().mapNotNull { path ->
+        val byEntry = paths.distinct().mapNotNull { path ->
             declaration.entries.firstOrNull { matches(it, path) }?.let { path to (it to false) }
                 ?: nestedBuildRoot(path, declaration)?.let { root -> nestedRoots[path] = root; path to (NESTED_BUILD to true) }
                 ?: nodeProjectRoot(path, declaration)?.let { root -> nodeRoots[path] = root; path to (NODE_PROJECT to true) }
                 ?: declaration.defaults.firstOrNull { matches(it, path) }?.let { path to (it to true) }
         }.toMap()
+        val untracked = if (!declaration.untrackedUnread) null else runCatching { judged(paths.distinct() - byEntry.keys) }.getOrNull()
+        val matched = byEntry + untracked?.seen.orEmpty().associateWith { UNTRACKED_UNREAD to true }
         if (matched.isEmpty()) return Applied.none(paths)
         val protectedBy = mutableMapOf<String, Protection>()
         matched.forEach { (path, entry) ->
@@ -329,6 +355,7 @@ internal object PathIgnore {
                 }
             }
         }
+        untracked?.read.orEmpty().forEach { protectedBy.putIfAbsent(it, Protection.READ_AT_CAPTURE) }
         // An untracked clone is listed with a trailing `/`, which no class names it by.
         val listed = (matched.keys - protectedBy.keys).groupBy { it.removeSuffix("/") }
         val candidates = listed.keys
@@ -345,6 +372,14 @@ internal object PathIgnore {
             protectedBy.map { (path, why) -> matched.getValue(path).let { Kept(path, it.first, why, it.second) } }.sortedBy { it.path },
         )
     }
+
+    /** [apply] with [UNTRACKED_UNREAD] matching nothing, where no map is there to judge it. */
+    fun apply(
+        paths: List<String>,
+        declaration: Declaration?,
+        handed: () -> Collection<File>?,
+        namedInClasses: (Collection<String>) -> Set<String>?,
+    ): Applied = apply(paths, declaration, handed, { null }, namedInClasses)
 
     /**
      * [applied] with every path a default entry left out put back when [taskInputs] answers any
@@ -538,6 +573,9 @@ internal object PathIgnore {
             // Gradle's names stay build files on Maven too, so a repository that builds both ways
             // keeps either build's files; a Gradle build treats a pom.xml as any other file.
             declaration.maven && isMavenBuildFile(segments.last(), directories, declaration) -> Protection.BUILD_FILE
+            // Untracked settings a build or a container the tests start reads, which no test JVM opens.
+            entry == UNTRACKED_UNREAD && (segments.last().startsWith(".env") || segments.last() == "local.properties") ->
+                Protection.BUILD_FILE
             isBuildFile(segments.last(), directories) ||
                 declaration.buildLogicDirs.any { path.startsWith("$it/") } ||
                 inNestedBuild(declaration.rootDir, directories) -> Protection.BUILD_FILE

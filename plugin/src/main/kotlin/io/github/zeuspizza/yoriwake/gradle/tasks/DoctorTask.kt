@@ -193,6 +193,7 @@ internal abstract class DoctorTask : DefaultTask() {
                 presentModules = presentModules(classpath.getOrDefault(emptyList())),
                 untrustedAction = untrustedAction.orNull,
                 testSourceDirs = testSourceDirs,
+                change = change.base?.let { base -> change.changed?.let { base to it } },
             ),
             mapDir,
         )
