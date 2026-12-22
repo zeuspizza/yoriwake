@@ -1238,10 +1238,6 @@ in 0.10.0 too.
   it. Turn that check off for the trial ([The Maven trial](#the-maven-trial)).
 - **A JUnit Platform `@Suite` whose tests are all left out** fails with
   `NoTestsDiscoveredException`. `@Suite(failIfNoTests = false)` avoids it.
-- **Gradle, a test retry plugin together with `narrowPlainRunners`:** a retry round can leave out the
-  failed plain JUnit 4 test it was started for, when the first round ran it only because of another
-  test of its class. The plugin then fails the build. No failing test ends green. Leave
-  `narrowPlainRunners` off where you retry.
 
 **Answers wrongly; no test is lost:**
 
@@ -1497,6 +1493,10 @@ Gradle's own filters, with the runner JUnit picked for it:
 - A class is left out only when its runner is on the list below, it holds at least one test, and
   every test it holds now is one selection would skip. A class with one test that can reach the change, one the map has never
   seen or one not known to pass runs whole; its other tests are recorded `CLASS_GRANULARITY`.
+- The tests a filter took out of the class count too, though they do not run: a
+  [retry](#retrying-failed-tests) runs a failed test again when its class was kept for another one.
+  So a class with a test the build's filter or categories always exclude, which the map has never
+  seen, runs whole, its tests recorded `CLASS_GRANULARITY` though no row names the one behind it.
 - Runners on the list run exactly the class's own methods, one test each: JUnit 4's own
   (`BlockJUnit4ClassRunner`, `JUnit4`), Mockito's `MockitoJUnitRunner` and its `Silent`, `Strict`
   and `StrictStubs` variants, and JUnit 3's runner for a `TestCase`. Any other runner, a subclass

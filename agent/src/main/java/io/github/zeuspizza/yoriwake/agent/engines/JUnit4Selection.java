@@ -10,11 +10,14 @@ import io.github.zeuspizza.yoriwake.agent.select.SelectionSummary;
 import io.github.zeuspizza.yoriwake.agent.select.Selector;
 import io.github.zeuspizza.yoriwake.agent.select.Verdict;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -48,6 +51,7 @@ public final class JUnit4Selection {
             "org.junit.internal.runners.JUnit38ClassRunner"));
 
     private static final String IGNORE = "org.junit.Ignore";
+    private static final String TEST = "org.junit.Test";
     /** JUnit 3's runner, which runs a method whatever {@code @Ignore} it carries. */
     private static final String JUNIT3_RUNNER = "org.junit.internal.runners.JUnit38ClassRunner";
     private static final String FILTERABLE = "org.junit.runner.manipulation.Filterable";
@@ -143,6 +147,19 @@ public final class JUnit4Selection {
                 classes.put(id, leafClass != null && BINARY_NAME.matcher(leafClass).matches() ? leafClass : null);
             }
         }
+        // A retry's round holds only the tests to run again, in a new test JVM. Judged alone, one the
+        // first round ran for its class's sake would be left out, and the retry plugin fails the build.
+        // Their patterns are marked as an ignored test's are: they name tests that exist.
+        Set<String> heldBack = new HashSet<>();
+        if (keepReason == null && !ids.isEmpty()) {
+            for (String method : heldBack(description, leaves, JUNIT3_RUNNER.equals(runner.getClass().getName()))) {
+                String id = JUnit4Events.idOf(className, method);
+                heldBack.add(id);
+                ids.add(id);
+                names.put(id, className + "." + method);
+                classes.put(id, className);
+            }
+        }
         boolean counted = run.daemonRefusal() == null && run.selectionRequested();
         // As the Platform's filter: a run that did not ask to select reads no map.
         Selector.Decision decision = counted || run.daemonRefusal() != null ? run.decide() : null;
@@ -159,6 +176,9 @@ public final class JUnit4Selection {
                         | pins.matchesClass(classes.get(id), ClassAnnotations.JVM::of),
                 declared::get, ids, keepReason);
         for (Map.Entry<String, Verdict> row : judged.verdicts().entrySet()) {
+            if (heldBack.contains(row.getKey())) {
+                continue;
+            }
             if (row.getValue() == Verdict.ALWAYS_RUN) {
                 run.countPinned();
             } else if (counted && row.getValue() != Verdict.DECLARES_CHANGED_PATH) {
@@ -201,6 +221,44 @@ public final class JUnit4Selection {
             }
         }
         return null;
+    }
+
+    /**
+     * The class's own tests the host's filters took out of its runner, by method name: those it
+     * declares or inherits and {@code leaves} do not hold, but for ignored ones, which never run.
+     */
+    static Set<String> heldBack(Object description, List<Object> leaves, boolean junit3) throws Exception {
+        Set<String> held = new HashSet<>();
+        for (Object leaf : leaves) {
+            held.add((String) invoke(leaf, "getMethodName"));
+        }
+        Set<String> heldBack = new LinkedHashSet<>();
+        Set<String> seen = new HashSet<>();
+        for (Class<?> at = (Class<?>) invoke(description, "getTestClass"); at != null; at = at.getSuperclass()) {
+            for (Method method : at.getDeclaredMethods()) {
+                boolean test = method.getParameterCount() == 0 && !method.isBridge() && (junit3
+                        ? method.getName().startsWith("test") && method.getReturnType() == void.class
+                                && Modifier.isPublic(method.getModifiers())
+                        : carries(method, TEST));
+                // As JUnit lists them: only a test hides the one it overrides, so an override without
+                // `@Test` leaves the inherited test in place, and an ignored one takes it out.
+                if (test && seen.add(method.getName()) && (junit3 || !carries(method, IGNORE))
+                        && !held.contains(method.getName())) {
+                    heldBack.add(method.getName());
+                }
+            }
+        }
+        // A TestCase may name its tests otherwise than its methods: which are missing is then unknown.
+        return seen.containsAll(held) ? heldBack : Collections.<String>emptySet();
+    }
+
+    private static boolean carries(Method method, String annotation) {
+        for (java.lang.annotation.Annotation each : method.getAnnotations()) {
+            if (annotation.equals(each.annotationType().getName())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The descriptions beneath {@code description} that have no children, in order. */
