@@ -121,6 +121,28 @@ class FailsafeFunctionalTest {
         assertFalse("in dev.demo.app.AppIT" in integration, output)
     }
 
+    @Test
+    fun `a capture of only the last failed integration tests leaves their map as it was`(@TempDir dir: File) {
+        val project = withIntegrationTests(dir)
+        File(project, "pom.xml").edit { it.replace("maven-failsafe-plugin</artifactId><version>3.5.6<", "maven-failsafe-plugin</artifactId><version>3.7.0<") }
+        val counterIt = File(project, "app/src/test/java/dev/demo/app/CounterIT.java")
+        counterIt.edit { it.replace("assertEquals(6,", "assertEquals(7,") }
+        git(project, "commit", "-q", "-am", "a failing integration test")
+        assertContains(FunctionalMaven.run(maven, project, "verify").output, "[yoriwake] $name map updated: ")
+        val stamp = File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-app-maven-failsafe-plugin-") }
+            .let { File(it, "capture-commit") }
+        val dated = stamp.readText()
+        counterIt.edit { it.replace("assertEquals(7,", "assertEquals(6,") }
+        git(project, "commit", "-q", "-am", "the integration test fixed")
+
+        val output = FunctionalMaven.run(maven, project, "verify", "-Dfailsafe.runLastFailed").succeeded().output
+
+        assertContains(output, "[yoriwake] $name: runLastFailed is set, so the run may hold only the tests that failed last time, so this run's")
+        assertEquals(dated, stamp.readText())
+        // Failsafe's property says nothing about Surefire's execution.
+        assertContains(output, "[yoriwake] app surefire:test (default-test) map updated")
+    }
+
     /**
      * modp, which does not depend on lib, has an integration test that takes lib's source directory from
      * a JUnit Platform configuration parameter in Failsafe's `<properties>` and loads no class of lib:

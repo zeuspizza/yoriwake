@@ -143,6 +143,57 @@ class CaptureFunctionalTest {
     }
 
     @Test
+    fun `a capture of only the last failures keeps the map of every test`(@TempDir dir: File) {
+        val project = FunctionalMaven.copy(FunctionalMaven.demo, dir)
+        File(project, ".gitignore").writeText("target/\n")
+        File(project, "pom.xml").edit { it.replace("maven-surefire-plugin</artifactId><version>3.5.6<", "maven-surefire-plugin</artifactId><version>3.7.0<") }
+        // Set by a profile: no property reaches the test JVM to tell the runs apart.
+        File(project, "lib/pom.xml").edit {
+            it.replace(
+                "<artifactId>lib</artifactId>",
+                "<artifactId>lib</artifactId><build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId>" +
+                    "<configuration><reportsDirectory>target/unit-reports</reportsDirectory></configuration></plugin></plugins></build>" +
+                    "<profiles><profile><id>again</id><build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId>" +
+                    "<configuration><runLastFailed>true</runLastFailed></configuration></plugin></plugins></build></profile></profiles>",
+            )
+        }
+        val greeter = File(project, "lib/src/main/java/dev/demo/lib/Greeter.java")
+        greeter.edit { it.replace("\"Hello, \"", "\"Goodbye, \"") }
+        git(project, "init", "-q")
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "a failing test")
+        // With no earlier run's reports every test runs, so this run dates the map although the profile is on.
+        assertContains(FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Pagain").output, "Tests run: 2, Failures: 1")
+        val dated = assertNotNull(captureCommit(project))
+        greeter.edit { it.replace("\"Goodbye, \"", "\"Hello, \"") }
+        git(project, "commit", "-q", "-am", "the greeting fixed")
+
+        val again = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Pagain").succeeded().output
+
+        assertContains(again, "Tests run: 1, Failures: 0")
+        assertContains(
+            again,
+            "[yoriwake] lib surefire:test (default-test): runLastFailed is set, so the run may hold only the tests that failed last time, so this run's coverage was not kept",
+        )
+        assertEquals(dated, captureCommit(project))
+        greeter.edit { it.replace("\"Hello, \"", "\"Hello,\" + \" \"") }
+        git(project, "commit", "-q", "-am", "an edit")
+        // CounterTest, which the last run did not hold, is still in the map, so it is left out.
+        val selecting = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1").succeeded().output
+        assertContains(selecting, "Running dev.demo.lib.GreeterTest")
+        assertFalse("Running dev.demo.lib.CounterTest" in selecting, File(assertNotNull(libMap(project)), "decisions.tsv").readText() + selecting)
+
+        // Under the profile it would hold none of what the selecting run left out.
+        val complement = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.complement", "-Pagain").succeeded().output
+        assertContains(complement, "differs from this run in")
+
+        // A run killed before its first report leaves only this marker, by which Surefire narrows too.
+        File(project, "lib/target/unit-reports").deleteRecursively()
+        File(project, "lib/target/.unit-reports-run-in-progress").writeText("dev.demo.lib.GreeterTest\n")
+        assertContains(FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Pagain").output, "runLastFailed is set, so")
+    }
+
+    @Test
     fun `a test that exits the JVM leaves the map undated`(@TempDir dir: File) {
         val project = committed(dir)
         File(project, "lib/src/test/java/dev/demo/lib/ZExitTest.java").writeText(
