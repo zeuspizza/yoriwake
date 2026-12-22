@@ -571,8 +571,10 @@ public final class AgentContract {
 
     /**
      * Before the plan's number in a record directory for a JVM's second and later test plans,
-     * {@code worker-<id>-p<n>}: Surefire can run several plans in one JVM, and each plan's records
-     * are complete or not on their own.
+     * {@code worker-<id>-p<n>}: Surefire can run several plans in one JVM. A touch is
+     * recorded once per JVM, in the plan that ran when it was drained, so the decoder reads a JVM's
+     * directories as one sequence. A plan whose records are incomplete counts as having touched
+     * every class from its start.
      */
     public static final String PLAN_DIR_SUFFIX = "-p";
 

@@ -3537,7 +3537,11 @@ the Gradle plugin.
   ([Narrowing plain JUnit 4 by class](#narrowing-plain-junit-4-by-class)); without it, or on the
   `surefire-junit47` provider (named in the POM, or picked for `parallel`, `groups` or
   `excludedGroups` with JUnit 4.7 or later), every test runs. Surefire's `parallel` on plain JUnit
-  4 runs tests concurrently in one JVM, which declines (`in-jvm-parallelism`).
+  4 runs tests concurrently in one JVM, which declines (`in-jvm-parallelism`). Surefire 3.6.1
+  runs JUnit 4 classes one after another, each as a run of its own in the same JVM; every version
+  does so on any engine with `forkCount` above 1 and `reuseForks`, its default. Such a JVM is read as
+  one: an edit runs the tests at or after the first touch of what changed. When a setup or a teardown
+  touched it first, the class whose tests ran just before that runs too.
 - **JaCoCo's agent** may reach the test JVM through `JAVA_TOOL_OPTIONS` or `JDK_JAVA_OPTIONS`
   instead of the `argLine`, set in the execution's `<environmentVariables>` or in Maven's own
   environment: the execution captures, and its map records the scope that agent was given. A

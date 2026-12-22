@@ -140,7 +140,7 @@ is written as it is.
 | Constant | Name | Format |
 |---|---|---|
 | `WORKER_DIR_PREFIX` | `worker-` | Ends in the worker id: Gradle's, or under Maven `<pid>-<JVM start in epoch millis>` |
-| `PLAN_DIR_SUFFIX` | `-p` | A JVM's second and later test plans record into `worker-<id>-p<n>`; the JVMs behind a run are its directory names without it |
+| `PLAN_DIR_SUFFIX` | `-p` | A JVM's second and later test plans record into `worker-<id>-p<n>`; the JVMs behind a run are its directory names without it. A touch is written once per JVM, so its directories are read together, in order |
 | `INDEX_FILE` | `index.tsv` | `sequence \t durationNanos \t byteCount \t outcome \t record-id` |
 | `EXEC_FILE_FORMAT` | `%06d.exec` | One JaCoCo execution-data blob per record, named by its sequence |
 | `TOUCHES_FILE` | `touches.tsv` | `sequence \t kind \t value`: what the JVM loaded or read for the first time before the record with that sequence was taken. Ends with `#complete` when observation ended normally |

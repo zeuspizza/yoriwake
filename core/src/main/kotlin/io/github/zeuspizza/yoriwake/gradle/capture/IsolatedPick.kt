@@ -147,7 +147,8 @@ internal object IsolatedPick {
             val own = covered[row[2]]?.size ?: 0
             scores[owner] = (scores[owner] ?: 0L) + maxOf(before - own, 0)
         }
-        // Measured JVM time, a JVM's later test plans folded into the JVM that ran them.
+        // Measured JVM time. A map recorded before a JVM's test plans were read as one has a row per
+        // plan, folded here into the JVM that ran them.
         val testNanos = HashMap<String, Long>()
         rows(AgentContract.COVERAGE_FILE).filter { it.size >= 4 }.forEach { testNanos.merge(it[3], it[1].toLongOrNull() ?: 0L, Long::plus) }
         val jvmOf = { id: String -> id.replace(LATER_PLAN, "") }
@@ -185,7 +186,7 @@ internal object IsolatedPick {
         )
     }
 
-    /** Ends the id of a JVM's second and later test plans; see [AgentContract.PLAN_DIR_SUFFIX]. */
+    /** Ends the id an older map gives a JVM's second and later test plans; see [AgentContract.PLAN_DIR_SUFFIX]. */
     private val LATER_PLAN = Regex("${Regex.escape(AgentContract.PLAN_DIR_SUFFIX)}\\d+$")
 
     /** How many of the sorted [sequences] are at or before [sequence]. */
