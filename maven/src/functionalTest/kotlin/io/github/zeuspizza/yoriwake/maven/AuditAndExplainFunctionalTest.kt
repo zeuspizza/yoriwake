@@ -101,8 +101,8 @@ class AuditAndExplainFunctionalTest {
         }
     }
 
-    @Test
-    fun `an execution on JUnit 4 alone audits as off the Platform with a Maven remedy`(@TempDir dir: File) {
+    /** The demo on plain JUnit 4, with no JUnit Platform on its classpath, committed. */
+    private fun onJUnit4(dir: File): File {
         val project = committed(dir)
         File(project, "pom.xml").edit {
             it.replace(
@@ -119,6 +119,29 @@ class AuditAndExplainFunctionalTest {
             }
         }
         git(project, "commit", "-q", "-am", "JUnit 4 alone")
+        return project
+    }
+
+    @Test
+    fun `plain JUnit 4 on a Surefire that runs it on the Platform is named so by the doctor and the audit`(@TempDir dir: File) {
+        val project = onJUnit4(dir)
+        val surefire = "<artifactId>maven-surefire-plugin</artifactId><version>3.6.1</version>"
+        File(project, "pom.xml").edit {
+            it.replace(Regex("""<artifactId>maven-surefire-plugin</artifactId>\s*<version>[^<]+</version>"""), surefire)
+        }
+        assertContains(File(project, "pom.xml").readText(), surefire)
+
+        val doctor = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib").succeeded().output
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
+        val audit = FunctionalMaven.run(maven, project, "yoriwake:audit", "-pl", "lib").succeeded().output
+
+        assertContains(doctor, "framework: junit-platform")
+        for (output in listOf(doctor, audit)) assertFalse("not-on-junit-platform" in output, output)
+    }
+
+    @Test
+    fun `an execution on JUnit 4 alone audits as off the Platform with a Maven remedy`(@TempDir dir: File) {
+        val project = onJUnit4(dir)
         FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
 
         val output = FunctionalMaven.run(maven, project, "yoriwake:audit", "-pl", "lib").succeeded().output

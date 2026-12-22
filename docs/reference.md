@@ -19,7 +19,9 @@ guess.
   commit the map was captured at. Uncommitted, untracked and gitignored files count too, by content,
   so an edited ignored fixture runs every test, as a tracked one does. A changed git submodule counts as its
   path whatever its `ignore` setting, or that of a submodule nested in it, untracked files in it
-  included, its own build output too. Build state does not: `.gradle/`, `.kotlin/` (a file tracked
+  included, its own build output too; a `dependsOn` glob or `yoriwake-depends-on:` tag below a
+  submodule (`/specs/*.yaml`) therefore matches nothing, and the warning says to name the
+  submodule's path instead (`/specs`). Build state does not: `.gradle/`, `.kotlin/` (a file tracked
   there still counts), `.intellijPlatform/`, the build directories of this build's projects, and a `build/` directory
   beside any other Gradle build script (`buildSrc`, an included build, a project a TestKit test
   wrote). A change reaches a test

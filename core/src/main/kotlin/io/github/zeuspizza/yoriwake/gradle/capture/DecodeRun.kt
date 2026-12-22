@@ -110,7 +110,7 @@ internal class DecodeRun(
             val tags = UnmatchedDeclarations.tags(mapDir, projectDir).orEmpty()
             if (tags.isEmpty()) return
             val unmatched = UnmatchedDeclarations.unmatched(tags.map { it.resolved }) { ChangeDetection.rawGit(rootDir, it) }
-            tags.filter { it.resolved in unmatched }.forEach { logger.warn(UnmatchedDeclarations.tagLine(taskPath, it)) }
+            tags.filter { it.resolved in unmatched }.forEach { logger.warn(UnmatchedDeclarations.tagLine(taskPath, it, unmatched[it.resolved])) }
         }
     }
 

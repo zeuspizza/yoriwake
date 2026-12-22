@@ -266,6 +266,11 @@ class PlainRunnerSelectionFunctionalTest : FunctionalTestSupport() {
     fun `explain names the classes it predicts left out and says their runners are judged later`(@TempDir dir: File) {
         captured(dir)
 
+        val whole = runner(dir, "yoriwakeExplainTest").build().output
+
+        assertContains(whole, ":test would run everything: :test does not run on the JUnit Platform")
+        assertFalse("known tests" in whole, whole)
+
         val output = runner(dir, "yoriwakeExplainTest", "-Pyoriwake.narrowPlainRunners").build().output
 
         assertContains(output, "leaves out whole classes: 4 of 6 known classes")

@@ -46,6 +46,8 @@ dependencies {
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testImplementation(kotlin("test"))
+    // A test that names a class holding Maven's types compiles against them; none is loaded.
+    testCompileOnly("org.apache.maven:maven-core:$mavenFloor")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

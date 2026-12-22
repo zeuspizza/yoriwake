@@ -91,6 +91,8 @@ final class Runner {
     /** Every build this replay made, so a stop reaches a recording or a query as well as the step's run; guarded by this runner. */
     private final List<Build> builds = new ArrayList<>();
     private volatile Checkpoint checkpoint;
+    /** What the worktree's submodules put in the user's config; set before the first checkout. */
+    private SubmoduleKeys submodules;
     private volatile int current = -1;
     /** Set once the replay is stopping; guarded by this runner, so no row is written after the stop's own. */
     private boolean stopping;
@@ -153,6 +155,7 @@ final class Runner {
             Properties saved = new Properties();
             try (InputStream in = new FileInputStream(state)) {
                 saved.load(in);
+                submodules = new SubmoduleKeys(top, saved, state);
             } catch (IOException e) {
                 throw new Stop("the replay's worktree is not recorded in " + state + "; start it again without " + options.option("resume"), 2);
             }
@@ -161,16 +164,14 @@ final class Runner {
                 throw new Stop("the replay's worktree " + base + " is gone; start it again without " + options.option("resume"), 2);
             }
         } else {
-            removeKept(top, state);
+            Properties saved = removeKept(top, state);
             // Canonical: each build's project cache directory lies under it, which Gradle locks by its
             // canonical path but clears by the path given; on Windows a temp path in 8.3 form fails it.
             base = Files.createTempDirectory("yoriwake-replay-").toFile().getCanonicalFile();
             git(top, "worktree", "add", "--detach", new File(base, "worktree").getAbsolutePath(), chain.get(0));
-            Properties saved = new Properties();
             saved.setProperty("dir", base.getAbsolutePath());
-            try (java.io.Writer writer = Files.newBufferedWriter(state.toPath(), StandardCharsets.UTF_8)) {
-                saved.store(writer, null);
-            }
+            submodules = new SubmoduleKeys(top, saved, state);
+            submodules.save();
         }
         File worktree = new File(base, "worktree");
         File cache = new File(base, "cache");
@@ -228,8 +229,11 @@ final class Runner {
         } finally {
             if (!options.keep && !failed) {
                 git(top, "worktree", "remove", "--force", worktree.getAbsolutePath());
+                boolean settled = submodules.restore(out, "replay");
                 GradleBuild.deleteTree(base);
-                state.delete();
+                if (settled) {
+                    state.delete();
+                }
             } else {
                 out.println("[yoriwake] replay: the worktree is kept at " + worktree);
             }
@@ -238,6 +242,9 @@ final class Runner {
 
     /** What the trial's build leaves beside its maps for Maven's trial goal, which reads it by this name: its first error and commit. */
     static final String TRIAL_BUILD_FILE = "trial-build.properties";
+
+    /** The trial's notes for the next one on the same output, beside its maps. */
+    private static final String TRIAL_STATE_FILE = "trial.state";
 
     /** Marks the output as the trial's: Maven's trial goal writes it (`TrialMojo.MARKER`). */
     static final String TRIAL_MARKER = ".yoriwake-trial";
@@ -266,6 +273,9 @@ final class Runner {
         } else if (worktree.exists()) {
             throw new IOException(worktree + " is in the way and is no worktree of this repository; remove it or choose another output");
         }
+        File state = new File(base, TRIAL_STATE_FILE);
+        // With the notes of a kept or killed trial, which this one's end then settles too.
+        submodules = new SubmoduleKeys(top, SubmoduleKeys.load(state), state);
         File cache = new File(base, "cache");
         GradleBuild.deleteTree(cache);
         GradleBuild.deleteTree(new File(base, TRIAL_BUILD_FILE));
@@ -284,16 +294,12 @@ final class Runner {
                 } catch (IOException ignored) {
                     // The next trial removes it.
                 }
+                submodules.restore(out, "trial");
             }
         }, "yoriwake-trial-stop");
         Runtime.getRuntime().addShutdownHook(hook);
-        // Initialising submodules in a linked worktree writes their url and active switch into the
-        // repository's shared config; those the trial added are taken out again.
-        Set<String> submoduleKeys = submoduleKeys(top);
         try {
-            if (new File(worktree, ".gitmodules").isFile()) {
-                git(worktree, "submodule", "update", "--init", "--recursive");
-            }
+            checkOutSubmodules(worktree);
             File reactor = relative.isEmpty() ? worktree : new File(worktree, relative);
             MavenBuild maven = new MavenBuild(reactor, cache, options.maven, options.pluginVersion, System.getProperty("java.home"), out);
             build = maven;
@@ -325,30 +331,16 @@ final class Runner {
                     // The goal finds it left and fails the trial saying so; the build's evidence still counts.
                     out.println("[yoriwake] trial: could not remove the worktree " + worktree + ": " + e.getMessage());
                 }
-                for (String key : submoduleKeys(top)) {
-                    if (!submoduleKeys.contains(key)) {
-                        try {
-                            git(top, "config", "--unset-all", key);
-                        } catch (IOException e) {
-                            out.println("[yoriwake] trial: could not take " + key + " out of the repository's config: " + e.getMessage());
-                        }
-                    }
-                }
+                submodules.restore(out, "trial");
             }
         }
     }
 
-    /** The {@code submodule.*} keys of the repository's own config; none when it has none. */
-    private static Set<String> submoduleKeys(File top) {
-        Set<String> keys = new LinkedHashSet<>();
-        try {
-            for (String line : lines(git(top, "config", "--local", "--name-only", "--get-regexp", "^submodule\\."))) {
-                keys.add(line.trim());
-            }
-        } catch (IOException e) {
-            // git exits 1 when no key matches.
+    private void checkOutSubmodules(File worktree) throws IOException {
+        if (new File(worktree, ".gitmodules").isFile()) {
+            submodules.initialise(worktree);
+            git(worktree, "submodule", "update", "--init", "--recursive");
         }
-        return keys;
     }
 
     /** The full recording run at the oldest commit: its failures are the baseline, its map the first. */
@@ -883,18 +875,16 @@ final class Runner {
         Files.write(marker.toPath(), String.valueOf(k).getBytes(StandardCharsets.UTF_8));
     }
 
-    /** A fresh run over an output that kept an earlier replay's worktree removes it, so none is left behind. */
-    private void removeKept(File top, File state) {
-        Properties saved = new Properties();
-        try (InputStream in = new FileInputStream(state)) {
-            saved.load(in);
-        } catch (IOException e) {
-            return;
-        }
+    /**
+     * A fresh run over an output that kept an earlier replay's worktree removes it, so none is left
+     * behind. Returns that replay's state: its notes of the config are settled at the new one's end.
+     */
+    private Properties removeKept(File top, File state) throws IOException {
+        Properties saved = SubmoduleKeys.load(state);
         File kept = new File(saved.getProperty("dir", ""));
         File worktree = new File(kept, "worktree");
         if (!worktree.isDirectory()) {
-            return;
+            return saved;
         }
         try {
             // Only a worktree git knows is removed, and its directory only after git let it go.
@@ -904,6 +894,7 @@ final class Runner {
         } catch (IOException e) {
             out.println("[yoriwake] replay: left the earlier replay's worktree " + worktree + ": " + e.getMessage());
         }
+        return saved;
     }
 
     private void refuseUpFront(File top) throws Stop, IOException {
@@ -993,9 +984,7 @@ final class Runner {
     private void checkout(File worktree, String commit) throws IOException {
         build.beforeCheckout();
         git(worktree, "checkout", "--quiet", "--detach", "--force", commit);
-        if (new File(worktree, ".gitmodules").isFile()) {
-            git(worktree, "submodule", "update", "--init", "--recursive");
-        }
+        checkOutSubmodules(worktree);
         build.checkedOut();
     }
 
