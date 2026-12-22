@@ -3,7 +3,9 @@ package io.github.zeuspizza.yoriwake.gradle
 import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * The scope record exists to be compared, so every test here is about two runs agreeing or not.
@@ -104,5 +106,25 @@ class EffectiveScopeTest {
         assertNull(EffectiveScope.fromAgentArguments(listOf("-Xmx1g", "-javaagent:/x/other-agent.jar=includes=a.*")))
         assertNull(EffectiveScope.fromAgentArguments(listOf("$agent=includes=a.*", "$agent=includes=b.*")))
         assertNull(EffectiveScope.fromAgentArguments(listOf("$agent=destfile=/t/jacoco.exec,dumponexit")))
+    }
+
+    @Test
+    fun `prefixes keep a scope only when every include is one of them`() {
+        fun kept(prefixes: List<String>, vararg includes: String) = EffectiveScope(includes.toList(), emptyList()).keptBy(prefixes)
+        val prefixes = listOf("com.acme.app", "com.acme.One")
+
+        assertTrue(kept(prefixes, "com.acme.app.*", "com.acme.One"))
+        assertTrue(kept(prefixes, "com.acme.app.inner.*", "com.acme.app*"))
+        assertFalse(kept(prefixes, "com.acme.app.*", "com.acme.*"))
+        assertFalse(kept(prefixes, "com.acme.app.*", "*"))
+        assertFalse(kept(prefixes, "com.acme.app.*.api.*"))
+        assertFalse(kept(prefixes, "com.acme.app.?"))
+        // One entry, two patterns: JaCoCo splits it.
+        assertFalse(kept(prefixes + "com.acme.One:org.gen", "com.acme.One:org.gen.*"))
+        // As the prefix was cut from it, which no class name starts with.
+        assertFalse(kept(prefixes + "*.core", "com.acme.app.*", "*.core.*"))
+        // No includes is every class, and so is no prefix.
+        assertFalse(kept(prefixes))
+        assertTrue(kept(emptyList(), "*.core.*"))
     }
 }

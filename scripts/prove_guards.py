@@ -199,6 +199,8 @@ PROJECT_SETTINGS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/w
 JACOCO_SCOPING = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/JacocoScoping.kt"
 AUDIT_TASK = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/tasks/AuditTask.kt"
 DECODE_TASK = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/tasks/DecodeTask.kt"
+EFFECTIVE_SCOPE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/EffectiveScope.kt"
+MAP_AGE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/MapAge.kt"
 DECODE_RUN = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/DecodeRun.kt"
 AGENT_CONTRACT = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/contract/AgentContract.java"
 TEST_CLASS_IDS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/contract/TestClassIds.java"
@@ -234,6 +236,7 @@ CAPTURE_SESSION = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/captur
 AGENT_LOOKUP = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/AgentLookup.java"
 JUNIT4_EVENTS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/engines/JUnit4Events.java"
 TESTNG_EVENTS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/engines/TestNgEvents.java"
+INSIDE = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/Inside.java"
 TOUCH_RECORDER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/TouchRecorder.java"
 JAR_REACHES = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/JarReaches.java"
 RESOURCE_READS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/ResourceReads.java"
@@ -611,7 +614,7 @@ def unit_suite():
     done = gradle(
         [":plugin:test",
          "--tests", "*ChangeSelectionTest*", "--tests", "*AuditTest*", "--tests", "*BuildMemoTest*",
-         "--tests", "*InstrumentationScopeTest*",
+         "--tests", "*InstrumentationScopeTest*", "--tests", "*EffectiveScopeTest*",
          # The query's answer file, its inputs and its scans: an answer narrower than the run.
          "--tests", "*QueryReportTest*",
          # A class missing from this filter proves nothing: its guards report "nothing caught it",
@@ -2623,6 +2626,10 @@ MUTATIONS = [
      agent_suite, "a changed class no test executed forces under the optimistic mode"),
     # A class defined from bytes no file holds (a proxy, a generated subclass) is seen only here;
     # one loaded from a class directory or a jar is also read through the read hooks.
+    ("a stack overflow in the recorder turns the thread's recording off", INSIDE,
+     "        headroom(HEADROOM);\n        mine[0] = true;\n",
+     "        mine[0] = true;\n        headroom(HEADROOM);\n",
+     agent_suite, "a stack that overflows in the recorder leaves the thread recording"),
     ("the agent stops seeing class loads", TOUCH_RECORDER,
      "                        recorder.loaded(name);",
      "                        name.length();",
@@ -3332,6 +3339,10 @@ MUTATIONS = [
      "        project.tasks.named(testName).configure { it.finalizedBy(name) }",
      "",
      functional_suite, "a budgeted recording keeps the picked class's tests in the map"),
+    ("a budgeted recording whose picked class's JVM died is up to date", TEST_TASK_WIRING,
+     "        test.outputs.upToDateWhen { false }\n        val forks = settings.isolatedCaptureForks",
+     "        val forks = settings.isolatedCaptureForks",
+     functional_suite, "a budgeted recording whose picked class's JVM died runs again on the next build"),
     ("the pick ignores the budget", ISOLATED_PICK,
      "            if (makespan(costs.values + slotOf(name), parallel) > allowance) continue",
      "",
@@ -4422,7 +4433,11 @@ MUTATIONS = [
     ("an always-run pattern stops matching the name a test's source gives", SELECTION_FILTER,
      "            String sourced = sourcedNameOf(descriptor);",
      "            String sourced = null;",
-     functional_suite, "a pin on a class keeps the tests of its nested class"),
+     agent_suite, "a pin on a class keeps its vintage tests"),
+    ("an always-run pattern stops matching the class an inherited nested test runs under", SELECTION_FILTER,
+     "                pinned |= alwaysRun.matches(ran);\n                pinned |= alwaysRun.matches(ran.replace('$', '.'));\n",
+     "",
+     agent_suite, "a class's name reaches the nested tests it inherits, in a pin and in a scoped build entry"),
     ("a pinned test stops recording always-run", RULES,
      "            found.add(Rule.ALWAYS_RUN);", "",
      agent_suite, "setup coverage, an unknown outcome, a test the map never saw and a pin are each a rule"),
@@ -4700,6 +4715,10 @@ MUTATIONS = [
      '                if (argument.startsWith("-agentlib:") || argument.startsWith("-agentpath:")) {',
      '                if (argument.startsWith("-agentlib:")) {',
      functional_suite, "a native agent given with -agentpath dates every test class from the start"),
+    ("a native agent's options are written to the raw records", TOUCH_RECORDER,
+     '                    return "a native agent is attached: " + argument.split("=", 2)[0];',
+     '                    return "a native agent is attached: " + argument;',
+     functional_suite, "a native agent's options are written to no file of the map directory"),
     ("the whole loaded set is no longer hooked", READ_HOOKS,
      '        {"sun/instrument/InstrumentationImpl", "getAllLoadedClasses", "()[Ljava/lang/Class;", "0"},\n', "",
      functional_suite, "a test that asks for every loaded class dates every test class from that point"),
@@ -5619,7 +5638,7 @@ MUTATIONS = [
     ("the test task's key leaves out otherModulesStrict", SELECTION_WIRING,
      "        \":other-modules-strict\".takeIf { otherModulesStrict },\n",
      "",
-     functional_suite, "under otherModulesStrict another module's changed test class counts for a task that cannot load it"),
+     functional_suite, "turning otherModulesStrict on runs the task again where the content of every changed path is already in its key"),
     ("explain passes no editedTestClassStrict", EXPLAIN_TASK,
      "                    editedTestClassStrict = values[SettingsCatalog.editedTestClassStrict],\n",
      "                    editedTestClassStrict = false,\n",
@@ -7203,6 +7222,10 @@ MUTATIONS = [
      "        val nowSequence = current.entries.map { if (it.kind == ClasspathRecord.PROJECT) renamed[it.identity] ?: it.identity else it.identity }",
      "        val nowSequence = current.entries.map { it.identity }",
      dependency_suite, "a sibling's jar a version bump renamed keeps its identity under an edit judged by effect, unless it moved in the order"),
+    ("a refusal prints the value of the JVM argument that names a bumped jar", DEPENDENCY_RULE,
+     "arguments (${optionOf(argument)}), so it acts",
+     "arguments ($argument), so it acts",
+     dependency_suite, "the refusal names the argument that holds a bumped jar and never its value"),
     ("any jar beneath the root pairs, not only a module's build output", DEPENDENCY_RULE,
      "        ).filterKeys { path -> current.entries.any { it.identity == path && built(it) } }",
      "        )",
@@ -7665,6 +7688,39 @@ MUTATIONS = [
      '            val files = reports.listFiles { f -> f.name.startsWith("TEST-") && f.name.endsWith(".xml") && f.lastModified() >= from }',
      '            val files = reports.listFiles { f -> f.name.startsWith("TEST-") && f.name.endsWith(".xml") }',
      maven_unit_suite, "each test case of a report written since the execution started is one line, an older report none"),
+    # The map claims the whole scope JaCoCo had, so a class it dropped the reads of left out the tests that read it.
+    ("Gradle keeps no record of a class only an include with an inner wildcard matches", DECODE_RUN,
+     "                patterns.takeIf { effectiveScope?.let(EffectiveScope::parse)?.keptBy(patterns) != false }.orEmpty(),\n",
+     "                patterns,\n",
+     functional_suite, "a class only an include with an inner wildcard matches selects the tests that read it"),
+    ("Maven keeps no record of a class only an include with an inner wildcard matches", DECODE_RUN,
+     "                patterns.takeIf { effectiveScope?.let(EffectiveScope::parse)?.keptBy(patterns) != false }.orEmpty(),\n",
+     "                patterns,\n",
+     maven_suite, "a class only a Maven include with an inner wildcard matches selects the tests that read it"),
+    ("an include with an inner wildcard counts as a package prefix", EFFECTIVE_SCOPE,
+     "        name.none { it in \"*?:\" } && prefixes.any(name::startsWith)\n",
+     "        prefixes.any(name::startsWith)\n",
+     unit_suite, "prefixes keep a scope only when every include is one of them"),
+    ("a map that dropped the records of an include is trusted", MAP_AGE,
+     "    if (mapPresent && dropped != null) {\n",
+     "    if (false) {\n",
+     unit_suite, "a map that dropped the records of an include refuses, and one that kept them all does not"),
+    ("Gradle does not ask whether an earlier release's map dropped records", SELECTION_WIRING,
+     "    return widenToMapAge(base, stamp, mapPresent, dropped) { a, b ->",
+     "    return widenToMapAge(base, stamp, mapPresent, null) { a, b ->",
+     functional_suite, "a map an earlier release recorded under an inner wildcard runs everything once and is recorded again"),
+    ("a test that covered only a library's class is left out as known", DECODE_RUN,
+     "                ownPackages = patterns,\n",
+     "",
+     functional_suite, "a test that covers no class under a prefix still runs on every change"),
+    ("yoriwakeExplain trusts an earlier release's map that dropped records", EXPLAIN_TASK,
+     "            droppedInclude(mapDir),\n",
+     "            null,\n",
+     functional_suite, "a map an earlier release recorded under an inner wildcard runs everything once and is recorded again"),
+    ("Maven does not ask whether an earlier release's map dropped records", MAVEN_SELECTION,
+     "            droppedInclude(mapDir),\n        ) { a, b ->",
+     "            null,\n        ) { a, b ->",
+     maven_suite, "a Maven map an earlier release recorded under an inner wildcard runs everything once and is recorded again"),
 ]
 # THE TESTS EACH SUITE RUNS, so a change to a test selects the guards that test is what proves.
 SUITE_TESTS = {

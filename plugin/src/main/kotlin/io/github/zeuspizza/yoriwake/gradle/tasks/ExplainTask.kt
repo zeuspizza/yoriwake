@@ -17,6 +17,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.MapAge
 import io.github.zeuspizza.yoriwake.gradle.capture.MapProvenance
 import io.github.zeuspizza.yoriwake.gradle.capture.Schedule
+import io.github.zeuspizza.yoriwake.gradle.capture.droppedInclude
 import io.github.zeuspizza.yoriwake.gradle.capture.readCaptureStamp
 import io.github.zeuspizza.yoriwake.gradle.capture.widenToMapAge
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
@@ -415,6 +416,7 @@ internal abstract class ExplainTask : DefaultTask() {
         val age = widenToMapAge(
             resolvedBase, readCaptureStamp(mapDir),
             mapPresent(mapDir),
+            droppedInclude(mapDir),
         ) { a, b ->
             if (a.startsWith("-") || b.startsWith("-")) null
             else git.run(listOf("merge-base", "--end-of-options", a, b))

@@ -11,15 +11,16 @@ not open a public issue.
 yoriwake is an actively maintained free-time project. Reports are read and fixed as soon as the
 maintainer can, a test that should have run and did not first of all, often within days; no
 response time and no support window are promised. If a report shows a test being skipped that
-should have run, the advisory names the safe step (run without `-Pyoriwake.select`) as soon as it
-is confirmed. How fixes are released is in [RELEASING.md](RELEASING.md).
+should have run, whoever reported it is told what to do until the fix ships, and the release that
+fixes it names the affected version, the exact condition and that step at the top of its notes. How
+fixes are released is in [RELEASING.md](RELEASING.md).
 
 For now reports are answered by the maintainer alone, with no backup. A second person with access
 to private advisories is named before 1.0.
 
 ## Supported versions
 
-The latest release. Fixes ship as a patch on the latest minor version; upgrade to get them.
+The latest release. Fixes ship in the next release, patch or minor; upgrade to get them.
 
 ## Scope
 

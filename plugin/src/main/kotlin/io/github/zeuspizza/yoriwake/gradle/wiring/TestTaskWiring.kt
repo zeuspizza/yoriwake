@@ -854,6 +854,9 @@ internal class TestTaskWiring(internal val settings: Settings) {
         }
         // What it leaves out is decided as it executes, so a cached result would not be this run's.
         test.outputs.doNotCacheIf("a budgeted recording picks the classes it leaves out as it executes") { true }
+        // Nor is this task the whole of it: up to date, it would leave the companion skipped after one that
+        // failed, and the classes picked for it never run.
+        test.outputs.upToDateWhen { false }
         val forks = settings.isolatedCaptureForks
         val companion = IsolatedCompanion.nameFor(test.name)
         test.doFirst(YORIWAKE_ACTION) {

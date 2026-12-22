@@ -20,13 +20,13 @@
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/card-local-dark.svg">
     <img alt="Local only: no server, no account" src="docs/images/card-local.svg">
   </picture></a>
-  <a href="docs/reference.md#real-commits-per-project"><picture>
+  <a href="docs/reference.md#what-each-setting-buys-measured"><picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/card-missed-dark.svg">
-    <img alt="0 of 6 failures missed on 224 real commits" src="docs/images/card-missed.svg">
+    <img alt="0 of 1,016 provoked failures missed on 96 generated edits" src="docs/images/card-missed.svg">
   </picture></a>
   <a href="docs/reference.md#real-commits-per-project"><picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/card-skipped-dark.svg">
-    <img alt="26.9% of test executions skipped on 224 real commits" src="docs/images/card-skipped.svg">
+    <img alt="20.8% of test executions skipped on 17 real commits" src="docs/images/card-skipped.svg">
   </picture></a>
 </p>
 
@@ -70,7 +70,7 @@ through each on Gradle and Maven, with what each prints.
 plugins {
     java
     jacoco
-    id("io.github.zeuspizza.yoriwake") version "0.10.0"
+    id("io.github.zeuspizza.yoriwake") version "0.11.0"
 }
 ```
 
@@ -87,7 +87,7 @@ plugins {
 <plugin>
   <groupId>io.github.zeuspizza</groupId>
   <artifactId>yoriwake-maven-plugin</artifactId>
-  <version>0.10.0</version>
+  <version>0.11.0</version>
   <extensions>true</extensions>
 </plugin>
 ```
@@ -134,7 +134,8 @@ A selecting run prints what it decided:
 ```
 
 Per test and rule: [what it prints](docs/reference.md#what-it-prints). The map is local state, not
-source: keep `.gradle/yoriwake/` (Maven: `.yoriwake/`) out of git, and cache it in CI.
+source: keep `.gradle/yoriwake/` (Maven: `.yoriwake/`) out of git, and
+[cache it in CI without `raw/`](docs/reference.md#without-the-action).
 
 ## Results
 
@@ -147,27 +148,35 @@ Each commit selected against its parent's map and checked against its own full r
 
 | Measured | Projects | Commits | Tests skipped | Failures missed |
 |---|--:|--:|--:|--:|
-| 0.10.0 (`aaad2f9`), latest commits | 12 | 224 | 26.9% pooled, 20.7% median | 0 of 6 |
+| 0.11.0 (`f469328`), commits chosen by kind of change | 6 | 17 | 20.8% pooled | 0 of 1 |
+| 0.10.0 (`aaad2f9`, 2026-12-13), each project's 20 latest commits | 12 | 224 | 26.9% pooled, 20.7% median | 0 of 6 |
 
-- **0.10.0 measured 12 projects.** Most skipped: commons-io 83.4%, moshi 80.0%, grpc-java 65.3%,
-  resilience4j 65.0%, jsoup 50.1%. Three of the 12 skipped none.
-- Real commits rarely break a test, so 0 of 6 says little alone.
+- The two rows do not compare: 0.10.0 took each project's latest commits as they came, 0.11.0 a few
+  commits chosen for the kind of change each makes, so that later releases can be compared on the
+  same ones ([by kind](docs/reference.md#real-commits-per-project)).
+- At 0.11.0, with one or two commits per kind: build script and documentation commits skipped every
+  test, dependency bumps 42.8%, changes to a constant or an interface 33.2%; the other five kinds
+  ran everything.
+- Real commits rarely break a test, so neither 0 of 1 nor 0 of 6 says much alone.
 
-### Generated edits that break tests
+### Generated edits
 
-At 0.10.0 (`aaad2f9`), 460 edits in 39 projects, each row on the edits it and the default both
-measured:
+At 0.11.0 (`2b528a8`), 502 edits in 42 projects, 234 of which broke a test, each row on the edits it
+and the default both measured:
 
 | Setting | Tests run (median share) | Failures missed | Recording time |
 |---|--:|--:|--:|
-| Default | 100.0% | 0 of 5,064 | 1x |
-| `-Pyoriwake.isolatedCapture` | 65.8% | 9 of 4,736 | 4.06x |
-| `-Pyoriwake.isolatedCaptureBudget=2x` | 83.4% | 5 of 2,570 | 1.27x |
-| `-Pyoriwake.mode=optimistic` | 31.8% | 18 of 3,917 | 1x |
+| Default | 100.0% | 0 of 5,320 | 1x |
+| `-Pyoriwake.isolatedCapture` | 52.6% | 6 of 4,915 | 4.20x |
+| `-Pyoriwake.isolatedCaptureBudget=2x` | 80.6% | 0 of 3,432 | 1.06x |
+| `-Pyoriwake.mode=optimistic` | 28.7% | 40 of 4,050 | 1x |
 
-- The default missed none. Every miss of isolated recording and the budget is an order-dependent
-  test, which no setting protects.
-- Optimistic mode's misses are the cost it is chosen for.
+- Selection could have missed a test on 96 edits of the whole run, which provoked 1,016 failures:
+  none was seen missed, and 2 of them could not be judged, since two tests share a name.
+- The default and the budget missed none. Every miss of isolated recording is an order-dependent test,
+  which no setting protects.
+- Optimistic mode's misses are the cost it is chosen for; 25 of the 40 are in one Spring Boot
+  application.
 
 [Per project](docs/reference.md#real-commits-per-project),
 [each setting](docs/reference.md#what-each-setting-buys-measured), and
@@ -258,9 +267,9 @@ Every case: [what is not supported](docs/reference.md#what-is-not-supported).
 
 On GitHub Actions, use [yoriwake-action](https://github.com/zeuspizza/yoriwake-action): it caches
 the map, fetches the history selection needs, records on the default branch and selects on pull
-requests, on Gradle or Maven. Outside GitHub Actions, cache `.gradle/yoriwake` (on Maven,
-`.yoriwake/`) and fetch enough history to reach the diff base:
-[the CI recipe](docs/reference.md#ci). Measured entries for one test task were 0.07 to 2.76 MB:
+requests, on Gradle or Maven. Outside GitHub Actions, delete each map's `raw/` and
+`selection.tsv`, then cache `.gradle/yoriwake` (on Maven, `.yoriwake/`), and fetch enough history to
+reach the diff base: [the CI recipe](docs/reference.md#without-the-action). Measured entries for one test task were 0.07 to 2.76 MB:
 [how much cache it takes](docs/reference.md#how-much-cache-it-takes).
 
 ## Documentation

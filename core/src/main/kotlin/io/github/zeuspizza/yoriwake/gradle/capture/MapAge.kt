@@ -1,5 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.capture
 
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import java.io.File
@@ -23,18 +25,27 @@ internal sealed interface MapAge {
  *
  * The git call is passed in so the test task and `yoriwakeExplain` share this decision. A map with
  * no usable stamp has an unknown age and refuses, since the unwidened base would miss every change
- * between the capture and the base. With no map at all the base stands: that run runs everything.
+ * between the capture and the base. So does one that dropped records, which no base makes up for. With no map at all the base stands: that run runs everything.
  */
 internal fun widenToMapAge(
     base: ChangeDetection.Base,
     stamp: String?,
     mapPresent: Boolean,
+    /** The include the map holds no full records of ([droppedInclude]), or null. */
+    dropped: String?,
     commonAncestor: (String, String) -> String?,
 ): MapAge {
     if (stamp.isNullOrEmpty()) {
         return if (!mapPresent) MapAge.Known(base) else MapAge.Unknown(
             RefusalKind.STAMP_ABSENT,
             "the map carries no capture stamp, so how much it knows cannot be established",
+        )
+    }
+    if (mapPresent && dropped != null) {
+        return MapAge.Unknown(
+            RefusalKind.MAP_RECORDS_INCOMPLETE,
+            "the map was recorded by yoriwake 0.10.0 or earlier, which did not keep every class JaCoCo's include " +
+                "`$dropped` matches, so a test that read such a class cannot be told",
         )
     }
     // git could not relate the stamp to the base (rebase, force-push, gc, foreign cache): the
@@ -59,3 +70,23 @@ internal fun readCaptureStamp(mapDir: File): String? = validCaptureStamp(
         .takeIf(File::isFile)
         ?.let { runCatching { it.readText() }.getOrNull() }
 )
+
+/**
+ * The first include of the scopes a map records ([effectiveScope], as its file holds them) whose
+ * records its [scope] file's prefixes do not stand for, or null when it kept them all. Releases up to
+ * 0.10.0 cut every include to a prefix, so `*.core.*` kept nothing; a map recorded since keeps every
+ * class then, and has no scope file.
+ */
+internal fun droppedInclude(scope: String?, effectiveScope: String?): String? {
+    val prefixes = scope?.lines()?.filter(String::isNotBlank).orEmpty()
+    return EffectiveScope.parseAll(effectiveScope.orEmpty()).firstNotNullOfOrNull { recorded ->
+        if (recorded.keptBy(prefixes)) null
+        else recorded.includes.firstOrNull { !EffectiveScope(listOf(it), emptyList()).keptBy(prefixes) } ?: "*"
+    }
+}
+
+/** [droppedInclude] of the map in [mapDir]. */
+internal fun droppedInclude(mapDir: File): String? {
+    val read = { name: String -> File(mapDir, name).takeIf(File::isFile)?.let { runCatching { it.readText() }.getOrNull() } }
+    return droppedInclude(read(AgentContract.SCOPE_FILE), read(AgentContract.EFFECTIVE_SCOPE_FILE))
+}

@@ -15,6 +15,184 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-23
+
+**0.10.0 can leave out a test that should run,** with the build green, in the cases the first ten entries under Fixed name. Upgrade, or run without `-Pyoriwake.select` until you do. Two cases on Gradle need `--rerun` instead: a second edit of a file a `dependsOn` entry names, and the build after a recording with `isolatedCaptureBudget` in which a test JVM died.
+
+**0.6.0 to 0.10.0 can print or store a secret you pass to a test JVM in the same argument as an agent or a jar.** If you do, replace it, and delete old caches, artifacts and logs. A secret in an argument of its own is not affected.
+- With `-agentpath:` or `-agentlib:`, a recording run writes the whole argument to `raw/` in yoriwake's directory, on Gradle and Maven. yoriwake-action and the reference's CI recipe leave `raw/` out of the cache; a cache of all of `.gradle/yoriwake` or `.yoriwake/` holds it.
+- With a jar's name, such as `-javaagent:x-1.2.jar=token=...`, a selecting run, explain or query can print the whole argument after a dependency update changes that library's version on the test classpath, on Gradle and Maven (0.6.0 and 0.7.0 only with `narrowDependencies`). It is then in the build log, in `decisions.tsv`, `explain.json` and `query.json`, and on Maven in `run.properties`. The line to look for says `is named in the test JVM's arguments`.
+
+**Your map:** repaired on the next build, where it was recorded with JaCoCo `includes` that have a wildcard before their end, such as `*.core.*`: the first selecting run runs every test (`map-records-incomplete`) and records it again; one recorded with a test JVM per class waits for its next recording run. Every other map is left alone. If your suite has a test that expects a `StackOverflowError`, record the map again yourself (one run of all tests without `-Pyoriwake.select`, on Gradle with `--rerun`): yoriwake cannot tell from the map that reads are missing. Some narrowing starts only once the map is recorded again: Spring 7 scans on Java 24 or later, and the native libraries reviewed in this release ([From 0.10.0 to 0.11.0](docs/reference.md#from-0100-to-0110)).
+
+### Known limitations
+
+Not fixed in this release ([What is not supported](https://github.com/zeuspizza/yoriwake/blob/v0.11.0/docs/reference.md#what-is-not-supported)).
+
+Can leave out a test, on default settings:
+
+- You update or replace a library jar, and the new one (tests on the module path) declares something else in its own `module-info` or adds a package, or gains entries for its folders. A test that notices without using a class of it (`ServiceLoader`, `Class.forName`, Spring's classpath scan, `getResource("templates/")`) can be left out. Until this is fixed, run every test on such a change: `-Pyoriwake.fullRun`, on Maven `-Dyoriwake.fullRun`. 0.10.0 does the same.
+- A teardown (`@AfterAll`, `@AfterClass`) that is the first code of its JVM to read a changed file or use a changed jar. Pin its class with `alwaysRun`.
+- Gradle: a second edit of a file the test task has no input for, or that only a `yoriwake-depends-on:` tag names, leaves the task up to date. Name the file in `dependsOn`. 0.10.0 does the same.
+- GraalVM's `nativeTest`, or Maven's native `test` goal, after a narrowed `test`: the image holds only the tests that ran. Build it in a run without selection.
+- Since 0.6.0: another module's file named only by a resource that is compressed, or in an encoding that does not keep ASCII bytes as they are (other than UTF-16). Pin the test with `alwaysRun`.
+- A test that opens a path that does not exist yet, creates a link there to a project file and reads through it: a later change to that file leaves the test out, when `pathIgnore` leaves the file out by default, such as documentation. Name the file with `dependsOn` for that test. 0.10.0 does the same.
+
+Can leave out a test, only with a setting you turned on:
+
+- An `alwaysRun` or scoped `dependsOn` entry that names a nested class through the subclass that inherits it (`ASubTest$Inner`) matches nothing on JUnit 5.14.5 and 6.2.0-M1. Name the subclass (`ASubTest`). 0.10.0 does the same, on 5.14.4 too.
+- Gradle: `narrowDependencies` or `narrowLineOnlyChanges` turned off again over the same change keeps the narrower result. Run the test task once with `--rerun --no-build-cache`. 0.10.0 does the same.
+- Gradle, with `yoriwake.complement`: when the test task's `doFirst` writes a jar outside the build differently than in the selecting run, that run's tests do not run again with the new jar. Write the jar in a task of its own before the tests, or do not use the complement there. 0.10.0 does the same.
+- The settings the doctor recommends from a replay do not count possible (order-dependent) misses. Read them in the replay's `settings.md` first. 0.10.0 does the same.
+
+Can fail a build; no test is lost:
+
+- Maven: a build that records fails the project's own `jacoco:check`; run the check in a build with `-Dyoriwake.enabled=false`. 0.10.0 does the same. The new trial fails on it too, and on a licence check (Apache RAT): turn that check off for the trial.
+- Maven: Apache RAT 0.13 to 0.16 refuses yoriwake's files in `.yoriwake/`, so a recording build fails its `check`. Add `<exclude>.yoriwake/**</exclude>` to its `<excludes>`. 0.10.0 does the same.
+- A JUnit Platform `@Suite` whose tests are all left out. `@Suite(failIfNoTests = false)` avoids it.
+- Gradle: a test retry plugin together with `narrowPlainRunners`. Leave `narrowPlainRunners` off where you retry.
+
+Answers wrongly; no test is lost:
+
+- Maven: `yoriwake:replay` reports every replayed commit as running the whole suite, because the `.mvn/extensions.xml` it adds counts as a changed path. It says nothing about what you would save; use `-Dyoriwake.observe` for that, or do both: add `/.mvn/extensions.xml` to `.git/info/exclude` and run `mvn yoriwake:replay -Dmaven.test.failure.ignore=true` (a module that uses a changed sibling's jar still reads as running everything). Ordinary selecting builds are not affected. 0.10.0 does the same.
+
+Can leave a secret on disk:
+
+- Gradle, with the configuration cache on: a run with `-Pyoriwake.select` stores the values of the build's environment variables in its entry under `.gradle/configuration-cache`. Gradle encrypts entries by default, so it matters only with that encryption off, or where the directory is shared together with the Gradle user home, which holds the key. Keep it out of such a cache or artifact, and delete it where it was shared. 0.10.0 does the same.
+- Gradle, with `isolatedCaptureBudget`, since 0.7.0: a build killed between the two steps of a recording leaves `isolated-pick.jvm-args` in the map directory, with every test JVM argument and its value. Delete that file after such a kill, before the directory is cached or uploaded.
+
+### Added
+
+- `alwaysRun` takes an annotation (`@com.acme.Slow`) and pins every test class carrying it. Map:
+  left alone.
+- A comparison page sets yoriwake beside five other test-selection tools, every cell sourced. Map:
+  left alone.
+- The doctor recommends the settings that close a known test-selection gap, with the evidence
+  (`doctor.json` version 2). Map: left alone.
+- The doctor names the repository features that will make selection run more, with the share of
+  recent commits each touches. Map: left alone.
+- `yoriwakeDoctor --gap-history` shows how often each offered gap's case came up in recent commits
+  and what closing it would have cost. Map: left alone.
+- `editedTestClassStrict` lets an edit to a test class run every test of its JVM; the doctor offers
+  it, `strict` turns it on. Map: left alone.
+- A getting-started page walks through adding, checking, recording, observing and selecting on
+  Gradle and Maven, and reading what was skipped. Map: left alone.
+- Kotlin Multiplatform modules on `com.android.kotlin.multiplatform.library` are attached, without
+  `jvm()` too. Map: left alone.
+- `loadedClassesStrict` trusts and keeps no loaded-class list, so a class only an outside process
+  loads runs every test; the doctor offers it, `strict` turns it on. Map: its list is left unused.
+- Maven: plain JUnit 4 on Surefire 3.0-3.5 is recorded, and `narrowPlainRunners` leaves out whole
+  classes on its `surefire-junit4` provider. Map: none existed; the first run records one.
+- Maven reads `<dependsOn>` entries scoped to tests (`id=glob{pattern,...}`), as Gradle does. Map: left alone.
+- Maven: `mvn io.github.zeuspizza:yoriwake-maven-plugin:<version>:trial` tries yoriwake without
+  editing the build, on `HEAD` in a worktree. Map: left alone.
+- `nativeReviewedStrict` judges every native library load as unreviewed; the doctor offers it,
+  `strict` turns it on. Map: wider from the next recording.
+- `normalizationStrict` counts a change the build's runtime classpath normalization ignores; the
+  doctor offers it, `strict` turns it on. Map: left alone.
+- `otherModulesStrict` counts every other module's changed file for a task's tests; the doctor
+  offers it, `strict` turns it on. Map: left alone.
+- `dependsOn(task, glob, tests...)` runs the named tests, not the whole task, when the glob matches a
+  change that does not run everything anyway. Map: left alone.
+- `strict` turns on every setting that closes a known test-selection gap; a setting given
+  explicitly wins. Map: as each setting it turns on.
+- Contributors: a benchmark sweep compares what `yoriwakeDoctor` says of each project with its recording.
+  Map: left alone.
+
+### Changed
+
+- Maven: a module packaged `apk`, `aar` or `apklib` is declined as `maven-android-packaging` and
+  runs every test; Android is supported on Gradle only. Map: left alone.
+- Native libraries re-reviewed: Netty io_uring up to 4.2.22.Final, netty-tcnative BoringSSL up to 2.0.86.Final and SQLite JDBC 3.54.1.0 and 3.55.0.0 count as reviewed. Map: one recorded with them keeps the wide rule until recorded again.
+- A version bump that renames a sibling project's jar, and a module's own `gradle.properties` edit,
+  are judged by their effect on the test task. Map: left alone.
+- Benchmark: the merged commit-replay file keeps each commit's outcome, cause and capped reason.
+  Map: left alone.
+- Internal: each test task reads its settings once; no change to how a build behaves. Map: left alone.
+- Internal: every setting is declared once; no change to how a build behaves. Map: left alone.
+- On Java 24 and later, a Spring 7 scan's reads no longer count as uses, so a method-body change
+  runs only the tests whose context loads the class. Map: one recorded on Java 24+ with Spring 7
+  keeps counting its scan reads as uses until recorded again.
+- netty-tcnative BoringSSL 2.0.87.Final re-reviewed and counts as reviewed. Map: one recorded with it keeps the wide rule until recorded again.
+- Recording a large suite takes less test heap: about 40 MB less on a suite of 400 test classes. Map: left alone.
+- The reference says the trial and the replay judge the root build's test tasks only. Map: left alone.
+- A build edit in a build that applies the Develocity plugin can narrow. Map: left alone.
+- The run says which check kept another module's changed test class in the change set. Map: left alone.
+
+### Fixed
+
+- A reached JUnit 3 `suite()` test inside a Platform `@Suite`, or run by JUnit's `SuiteMethod`,
+  could be left unrun, when the `suite()` returns an unnamed suite and the change reaches only some
+  of its tests. 0.10.0 loses it on the vintage engine outside a `@Suite` too. Map: left alone.
+- Vintage: a reached test could be left unrun, in 0.10.0 too, under a runner that filters its own way,
+  or when a `Suite` lists a class twice: a custom runner that builds an unnamed suite or overrides
+  `filter` or `getDescription`, `DataProviderRunner` 1.x, Cucumber 1.x with a `Background`, some
+  PowerMock shapes. A class whose runner is not on the reference's list (one of your own,
+  `DataProviderRunner`, `cucumber.api.junit.Cucumber`) now runs whole when one of its tests is to
+  run, and is still left out when none is. Map: left alone.
+- A test of a `@ParameterizedClass` inside a JUnit Platform `@Suite`, pinned by tag or method name,
+  could be left unrun, in 0.10.0 too: such a class now always runs. Map: left alone.
+- `pathIgnore` keeps a changed submodule that is or holds a build file, a module or a source directory,
+  so each bump of one holding any build file runs every test. An ignored submodule's readers run after
+  each change to it. Map: left alone. 0.10.0 ignored such a bump, and on Gradle loses a test when the
+  submodule's build logic changes a value it sets only as the test task starts (`doFirst`); a changed
+  class or resource was still noticed.
+- A map replaced after its change set was computed no longer leaves tests out. A Gradle build that
+  restores its map in a task or `doFirst` runs every test: restore it before the build starts.
+  0.10.0 loses a test that only a change committed after that map was recorded reaches. Map: left alone.
+- A class's `alwaysRun` or scoped `dependsOn` entry reaches the `@Nested` tests it inherits. Map: left alone.
+  0.10.0 leaves them out when `alwaysRun` names the class, the `@Nested` class is declared in its superclass
+  and the change does not reach them.
+- A second edit of a path `dependsOn`, `otherModulesStrict` or `strict` watches runs the test task again, not from up to date or the build cache. Map: left alone.
+  0.10.0 leaves the task up to date, so no test runs, on a second edit of a `dependsOn` path after a run
+  that passed with the first.
+- Gradle: when a test JVM of a recording with `isolatedCaptureBudget` died, the build was red once and
+  the next ones were green without running that class, since 0.7.0. Such a recording now always runs
+  again. Map: left alone.
+- JaCoCo `includes` such as `*.core.*` no longer leave out a test that only reads a class they match
+  (Gradle and Maven). 0.10.0 loses such a test on default settings, when the `includes` mix a package
+  prefix (`com.acme.app.*`) with a pattern that has a wildcard elsewhere, and the test reads the class
+  as a file, as ArchUnit does. Map: one recorded with them runs every test once and is recorded again.
+- A test that expects a `StackOverflowError` no longer stops the recording of what later tests on its
+  thread read. 0.10.0 loses a later test that way on default settings, when the recursion calls
+  `Class.forName` or reads a stack trace at every level; plain recursion, parsers and regular expressions
+  did not do it. Map: left alone; record again if your suite has such a test.
+- Maven: tests on the module path start with yoriwake applied. Map: left alone.
+- A budgeted recording's isolated task runs only the picked classes, one JVM per test class. Map:
+  left alone; an older pick is re-made.
+- Benchmark: `yoriwakeExplain` reads the test task with the settings the test run gets. Map: left alone.
+- The reference no longer says `systemPropertyIgnore` keeps a secret out of the map, and says what
+  does. Map: left alone.
+- JaCoCo 0.8.16 (Gradle 9.10's default) is known as reaching Java 27, with no warning. Map: left alone.
+- The init script no longer fails storing the configuration cache on a Kotlin Multiplatform module
+  with `androidTarget()` on Gradle 8. Map: left alone.
+- A Kotlin build no longer loses its configuration-cache entry once the Kotlin plugin writes its
+  `.kotlin` state. Map: left alone.
+- A Kotlin build whose `.gitignore` does not list `.kotlin/` keeps its configuration-cache entry
+  too. Map: left alone.
+- Maven's doctor offers `narrowPlainRunners` where Surefire's JUnit 4 provider can use it. Map: left alone.
+- Maven: `yoriwake:query`, and the line `yoriwake:explain` prints, answer a plain JUnit 4 execution as its run selects. Map: left alone.
+- Contributors: the benchmark builds with `--no-watch-fs`, so a source edit is never missed on macOS.
+  Map: left alone.
+- `observation.json` states no outcome for an observing run that observed nothing; a parallel
+  suite's line names explain instead. Map: left alone.
+- `yoriwakeObserve` no longer counts a test its own failed assumption skipped as failed or as a
+  would-be miss. Map: left alone.
+- The first budgeted recording after an upgrade keeps the classes the older pick ran alone. Map: left alone.
+- An untracked .kotlin/ session file no longer stops a selecting run from writing its record. Map: left alone.
+- An untracked `.kotlin/` session file no longer forces a full run or fails the trial. Map: left alone.
+- Projects that each load the plugin in a class loader of their own configure again. Map: left alone.
+- An engine Yoriwake does not know, run through a `@Suite` (Cucumber), gets the wider test-class
+  rule. Map: applies from the next recording.
+- Vintage tests a JUnit 3 `suite()` runs anyway are counted `class-runs-whole`, not skipped. Map:
+  left alone.
+
+### Security
+
+- The refusal for a bumped jar named in the test JVM's arguments (`dependency-in-jvm-arguments`) no
+  longer prints or records the argument's value, only its name. Map: left alone.
+- The raw records name a native agent (`-agentpath:`, `-agentlib:`) without its options. Map: left alone.
+
 ## [0.10.0] - 2026-12-13
 
 **Your map:** repaired on the next build. Where a test `-D` value carries the OS version, one full run on another kernel; an Android module with instrumented classes keeps forcing build edits until its next capture; a trusted-map list written by 0.9.0 vouches for no map until the default branch records and lists it again. Every other change leaves the map alone ([From 0.9.0 to 0.10.0](docs/reference.md#from-090-to-0100)).
@@ -513,7 +691,8 @@ First release. **Your map:** none exists yet; the first full run records one.
 - Pinning with `@Tag("yoriwake-always-run")`, `yoriwake { alwaysRun }` and `-Pyoriwake.alwaysRun`.
 - `-Pyoriwake.isolatedCapture`, which records the map with a fresh test JVM per test class.
 
-[Unreleased]: https://github.com/zeuspizza/yoriwake/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/zeuspizza/yoriwake/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/zeuspizza/yoriwake/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/zeuspizza/yoriwake/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/zeuspizza/yoriwake/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/zeuspizza/yoriwake/compare/v0.7.0...v0.8.0

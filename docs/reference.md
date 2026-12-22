@@ -165,6 +165,8 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
 - the map is missing, empty, unfinished, or from a different format version;
 - the map's age cannot be established (no capture stamp, or one that cannot be related to the
   base);
+- the map was recorded by 0.10.0 or earlier under JaCoCo `includes` it did not keep every class of
+  (`map-records-incomplete`), see [From 0.10.0 to 0.11.0](#from-0100-to-0110);
 - a changed build file whose edit changes what the test task runs its tests with, or that the map
   cannot compare (`build-edit-inputs-changed`, `build-edit-task-actions`,
   `build-edit-dependency-outputs`, `build-edit-inputs-unrecorded`); one that leaves it as recorded
@@ -848,7 +850,7 @@ same.
 
 ## Your JaCoCo report
 
-- **A run yoriwake instruments** leaves the test task's JaCoCo destination file holding what the
+- **On Gradle, a run yoriwake instruments** leaves the test task's JaCoCo destination file holding what the
   run executed, as it would without yoriwake. The agent takes JaCoCo's data and resets it around
   every test, so after the tests yoriwake appends each test's record to what JaCoCo wrote. A run
   whose tests failed has its file completed before the project's JaCoCo report and verification
@@ -867,6 +869,14 @@ same.
 - **A test JVM newer than Gradle's default JaCoCo** (see [New JDKs](#new-jdks)) gets the plugin's
   bundled JaCoCo agent. `jacocoTestReport` keeps `jacoco.toolVersion` and reads that agent's
   execution file as it reads its own.
+- **Known in 0.10.0 and 0.11.0, not fixed yet: on Maven a recording run leaves `jacoco.exec` without
+  its tests' coverage.** The agent takes JaCoCo's data around every test and does not write it back,
+  so `jacoco:check` fails a rule the suite meets, and `jacoco:report` shows almost nothing covered. A
+  run that narrows holds only what it ran. Run the coverage check in a build of its own with
+  `-Dyoriwake.enabled=false`: the check then reads the whole suite, and the map stays as it was.
+  `mvn test` records, and `mvn verify -Dyoriwake.enabled=false` checks. Turning
+  off JaCoCo's `haltOnFailure` lets the recording build pass, but its check has then checked
+  nothing. Tested on one module with Surefire; Failsafe and a reactor's aggregated report were not.
 
 ## Kover
 
@@ -1101,27 +1111,106 @@ Three things differ:
 
 ## What is not supported
 
-- **Known in 0.6.0 to 0.11.0, not fixed yet.** It can leave out a test that should run. Until it is,
-  pin the tests concerned with `alwaysRun`.
-  - A file of another module that only a resource of the tested module names, when that resource is
-    written in an encoding that does not keep ASCII bytes as they are and is not UTF-16, or is
-    compressed: the name is not found, and an edit to the file is dropped when nothing else keeps it.
-- **Known in 0.10.0 and 0.11.0, not fixed yet: the doctor's measured set does not count possible
-  misses.** A setting joins the set the doctor recommends from a replay when it missed none of the failures the
-  replayed commits caused ("0 of m"). A possible miss, a test the setting left out that failed only
-  inside the suite and passes alone (an [order-dependent](#what-is-not-supported) failure), does not
-  keep it out. Before taking the set, read the possible misses in the replay's `settings.md`.
-- **Known in 0.11.0, not fixed yet: a teardown that is first to read a moved file.** Where an
-  `@AfterAll`, an `@AfterClass` or a JUnit 3 suite's `tearDown` is the first code of its test JVM to
-  read a changed [file on the test classpath](#generated-files-on-the-test-classpath) or to use a
-  changed dependency jar, its class can be left out. A changed class of your build runs it, except
-  in the last class of a test JVM. Pin such a class with `alwaysRun`.
-- **Known in 0.11.0, not fixed yet: GraalVM's native tests after a narrowed run.** `nativeTest` (on
-  Maven, `native-maven-plugin`'s `test` goal) builds its image from the ids of the tests that ran on
-  the JVM, so after a narrowed `test` it holds only those. Run the build that makes the image without
-  `-Pyoriwake.select`.
-- **Known in 0.11.0, not fixed yet: a `@Suite` whose tests are all left out fails the build** with
-  `NoTestsDiscoveredException`. No test is lost. `@Suite(failIfNoTests = false)` avoids it.
+### Known in 0.11.0, not fixed yet
+
+What a default setup can meet comes first. The [changelog](../CHANGELOG.md) marks those known to be
+in 0.10.0 too.
+
+**Can leave out a test, on default settings:**
+
+- **You update or replace a library jar.** Two changes in it can go unnoticed. Until this is fixed,
+  run every test on such a change (`-Pyoriwake.fullRun`, on Maven `-Dyoriwake.fullRun`).
+  - *Your tests run on the module path* (your tests or, on Maven, your main code have a
+    `module-info.java`), and the new version declares something else in its own module descriptor,
+    such as a service it now provides, or adds a package. A test that notices without using a class
+    of that library (it asks `ServiceLoader`, or tries `Class.forName`) can be left out.
+  - *The jar gains entries for its folders:* a jar you replace at the same path outside your project,
+    such as a `files(...)` dependency, or a new version packaged by another tool. A test that asks
+    for a folder in it, as Spring's classpath scan or `getResource("templates/")` does, may now find
+    it where it found nothing before, and can be left out.
+- **A teardown is the first to read a changed file.** Where an `@AfterAll`, an `@AfterClass` or a
+  JUnit 3 suite's `tearDown` is the first code of its test JVM to read a changed [file on the test
+  classpath](#generated-files-on-the-test-classpath) or to use a changed dependency jar, its class
+  can be left out. A changed class of your build runs it, except in the last class of a test JVM. Pin
+  such a class with `alwaysRun`.
+- **You edit a file twice that the test task has no input for, on Gradle:** a compose file, a script,
+  a root `config/`. The first edit runs every test. A second edit, after that run passed, leaves the
+  task up to date, as it does without yoriwake. So does a second edit of a path only a
+  `yoriwake-depends-on:` tag names, since the tag is read in the test JVM. Name the file in a
+  `dependsOn` entry: its content then counts on each edit.
+- **GraalVM native tests are built after a run that left tests out.** `nativeTest` (on Maven,
+  `native-maven-plugin`'s `test` goal) builds its image from the ids of the tests that ran on the JVM,
+  so the image holds only those. Run the build that makes the image without `-Pyoriwake.select`.
+- **A resource names another module's file in an unusual form** (since 0.6.0). When the only thing
+  that names the file is a resource of the tested module that is compressed, or in an encoding that
+  does not keep ASCII bytes as they are and is not UTF-16, the name is not found, and an edit to the
+  file is dropped when nothing else keeps it. Pin the tests concerned with `alwaysRun`.
+- **A test makes a link where it found nothing before** (in 0.10.0 too). When a test opens a path
+  that does not exist yet, creates a link there to a file of the project and reads through it, the
+  file really read is not recorded. A later change to that file then leaves the test out, when the
+  file is one `pathIgnore` leaves out by default, such as documentation ([The
+  defaults](#the-defaults)). Name the file with `dependsOn` for that test.
+
+**Can leave out a test, only with a setting you turned on:**
+
+- **`alwaysRun` or a scoped `dependsOn` names a nested class through the subclass that inherits it**
+  (`ASubTest$Inner`), on JUnit 5.14.5 or 6.2.0-M1; in 0.10.0 on earlier versions too. The entry matches
+  nothing. Name the subclass (`ASubTest`) instead.
+- **You turn [`narrowDependencies`](#dependency-bumps) or
+  [`narrowLineOnlyChanges`](#line-only-changes) off again, on Gradle.** Over the same change, the next
+  selecting run is up to date, or comes from the build cache, and keeps the narrower result. Run the
+  test task once with `--rerun --no-build-cache`.
+- **You use the [complement run](#running-what-a-selection-skipped), and the test task's `doFirst`
+  writes a jar outside the build, on Gradle.** When it writes the jar differently in the complement
+  run, the tests the selecting run ran do not run again with the new jar. Write the jar in a task of
+  its own before the tests, or do not use the complement there.
+- **You take the settings the doctor recommends from a replay.** It counts a setting as safe when it
+  missed none of the failures the replayed commits caused ("0 of m"). A possible miss, a test the
+  setting left out that failed only inside the suite and passes alone (an order-dependent failure),
+  does not keep it out. Read the possible misses in the replay's `settings.md` first.
+
+**Can fail a build; no test is lost:**
+
+- **Maven, with a coverage check:** a recording run fails the project's own `jacoco:check`. Run the
+  check in a build of its own ([Your JaCoCo report](#your-jacoco-report)).
+- **Maven, with Apache RAT 0.13 to 0.16** (`org.apache.rat:apache-rat-plugin`): its `check` refuses the files
+  yoriwake writes in `.yoriwake/`, so a recording build fails. Add
+  `<excludes><exclude>.yoriwake/**</exclude></excludes>` to its `<configuration>`. RAT 0.16.1, 0.17
+  and 0.18 pass without it.
+- **Maven, trying yoriwake with the `trial` goal:** a licence or coverage check of the project fails
+  it. Turn that check off for the trial ([The Maven trial](#the-maven-trial)).
+- **A JUnit Platform `@Suite` whose tests are all left out** fails with
+  `NoTestsDiscoveredException`. `@Suite(failIfNoTests = false)` avoids it.
+- **Gradle, a test retry plugin together with `narrowPlainRunners`:** a retry round can leave out the
+  failed plain JUnit 4 test it was started for, when the first round ran it only because of another
+  test of its class. The plugin then fails the build. No failing test ends green. Leave
+  `narrowPlainRunners` off where you retry.
+
+**Answers wrongly; no test is lost:**
+
+- **Maven, `yoriwake:replay`:** it reports that every replayed commit runs the whole suite
+  (`unmappable-paths`, a share of 100%), because the `.mvn/extensions.xml` the replay itself adds
+  counts as a changed path. So it says nothing about what you would save, and neither does a
+  `yoriwake:doctor` run that replays. Ordinary selecting builds are not affected: see what they would
+  skip with [`-Dyoriwake.observe`](#observing-before-you-select). To replay all the same, do both:
+  add the line `/.mvn/extensions.xml` to `.git/info/exclude`, and run `mvn yoriwake:replay` with the
+  property `maven.test.failure.ignore` set to `true` on the command line. A module that uses a
+  changed sibling's jar still reads as running everything.
+
+**Can leave a secret on disk:**
+
+- **Gradle, with the configuration cache on:** a run with `-Pyoriwake.select` stores the values of the
+  build's environment variables, secrets included, in its entry under `.gradle/configuration-cache`.
+  Plain Gradle and a recording run do not. Gradle encrypts entries by default, so it matters only
+  where that encryption is off, or where the directory is shared together with the Gradle user home,
+  which holds the key. Keep `.gradle/configuration-cache` out of such a cache or artifact, and delete
+  it where it was shared.
+- **Gradle, with `isolatedCaptureBudget`** (since 0.7.0): a build killed between the two steps of a
+  recording leaves `isolated-pick.jvm-args` in the map directory, with every argument of the test JVM
+  and its value. Delete that file after such a kill, before the directory is cached or uploaded.
+
+### Other limits
+
 - **Large multi-project builds with many untracked or ignored files, at execution.** While
   configuring, a selecting run lists the working tree once per build. Every `Test` task that a
   selecting or recording run then executes lists it again with git, ignored files included, so it
@@ -1234,9 +1323,7 @@ Three things differ:
   (`subprojects.map { it.version }`), and a `buildSrc` or `build-logic` class that reads the
   module's file. A `dependsOn` entry, or a test's
   `yoriwake-depends-on:` tag, naming the path keeps such a test running, and `otherModulesStrict`
-  ([Closing the known gaps](#closing-the-known-gaps)) every such test. On Gradle a second edit of
-  a path only a tag declares, after a run that passed, leaves the task up to date, since the tag is
-  read in the test JVM; a `dependsOn` entry's paths count by their content.
+  ([Closing the known gaps](#closing-the-known-gaps)) every such test.
 - **Build output a test reads by path.** A file under a build directory that is not on the test
   runtime classpath, such as a fixture under `build/` a test opens with `File`, is build state and
   never a change, so one generated from git state, the clock or the environment can change while
@@ -1479,7 +1566,7 @@ release named after the plugin's (`v0.3.0` for `0.3.0`), in place of the step th
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: '21' }
-      - uses: zeuspizza/yoriwake-action@v0.10.0
+      - uses: zeuspizza/yoriwake-action@v0.11.0
 ```
 
 In one step it caches the map, fetches the history selection needs, records on the default branch,
@@ -1518,7 +1605,7 @@ allprojects {
 
 ```yaml
 env:
-  YORIWAKE_VERSION: 0.10.0      # the version your build applies
+  YORIWAKE_VERSION: 0.11.0      # the version your build applies
 
 jobs:
   test:
@@ -1762,7 +1849,9 @@ lets that recording take up to n times a shared recording, wall clock, and spend
 test classes whose tests the shared JVMs hold most. `1x`, the default, records as before.
 `-Pyoriwake.isolatedCapture` still isolates every class and wins when both are set, with one line
 saying the budget was ignored. On Maven, `-Dyoriwake.isolatedCaptureBudget` is accepted and the run
-records shared, with one line saying the budget is Gradle-only for now.
+records shared, with one line saying the budget is Gradle-only for now. With the budget set, a
+recording's test task is never up to date and never from the build cache; a selecting run's still
+can be.
 
 - **The pick comes from the previous map.** Each test class is scored by its tests in shared
   JVMs: the classes of your project that JVM had first loaded at or before a test, less those the
@@ -2041,6 +2130,10 @@ and fails the trial through the executions it leaves `not-run`.
   writes into your checkout by absolute path shows up here.
 - **A POM that declares yoriwake.** The trial's version runs in its place, under the POM's
   `<configuration>`, and the output says so.
+- **Known in 0.11.0, not fixed yet: a check of the project's own can fail the trial.** A licence check
+  such as Apache RAT refuses the `.mvn/extensions.xml` the trial adds, before any test runs, and a
+  coverage check fails for the reason in [Your JaCoCo report](#your-jacoco-report). Turn that check
+  off for the trial with its own property (`rat.skip`, `jacoco.haltOnFailure`).
 - **Options.** `-Dyoriwake.trial.keep` keeps the worktree and prints its path.
 - **The plugin's integrity.** Maven resolves the plugin from your plugin repositories, so a mirror
   must carry it; `--strict-checksums` (`-C`) makes Maven fail rather than warn on a checksum
@@ -3031,18 +3124,19 @@ shared-JVM window alone, so optimistic mode leaves it out. So does a test that o
 changed constant or annotation (a scan, a condition, a reflective lookup), which the safe rule
 selects through the same windows.
 
-What it misses, measured at 0.10.0 (`aaad2f9`): replayed offline from the per-test rules recorded
-on 354 narrowed generated edits in 37 open-source projects, it would have missed 18 of the 3,910
-failures the two windows put at risk (0.46%), with dubbo, kafka, micrometer and opentelemetry-java
-the suites over 5%: suites not to use it on. How far it narrows: it ran 251,696 of the 650,157
-tests the safe rule ran on those edits (61.3% fewer); on the 213 of them in single-JVM suites the
-median ran 44.3 percentage points less of the suite, but the answer is per suite: 67 to 94 points
-on grpc-java, camel, spring-test, spring-boot, dubbo, mockk, spring-security, moshi and
-spring-framework; at most 6 on armeria, iceberg, junit5, kotlinx-serialization,
-spring-boot-webmvc-test, spring-petclinic, conductor, micronaut-core and kestra. Shares of tests,
-not of time. On the latest real commits of 12 projects it missed none of 6 failures at risk, a weak
-figure on its own: few real commits break a test. [What each setting buys](#what-each-setting-buys-measured)
-sets it beside the other settings.
+What it misses, measured at 0.11.0 (`2b528a8`): replayed offline from the per-test rules recorded on
+379 narrowed generated edits in 39 open-source projects, it would have missed 40 of the 4,043
+failures the two windows put at risk (0.99%), 25 of them in one Spring Boot application,
+realworld-springboot-java (of its 88). With it, dubbo, kafka and opentelemetry-java are the suites
+over 5%: suites not to use it on. How far it narrows: it ran 252,156 of the 640,562 tests the safe
+rule ran on those edits (60.6% fewer); on the 242 of them in single-JVM suites the median ran 52.7
+percentage points less of the suite, but the answer is per suite: 66 to 94 points on grpc-java,
+camel, spring-test, spring-boot, mockk, dubbo, spring-security, moshi, realworld-springboot-java,
+mockito and spring-framework; at most 6 on kestra, micronaut-core, conductor, armeria, iceberg,
+junit5, kotlinx-serialization, spring-boot-webmvc-test and spring-petclinic. Shares of tests, not of
+time. On the 17 real commits measured, 1 failure was at risk and the mode would have run that test,
+which says little: few real commits break a test. [What each setting
+buys](#what-each-setting-buys-measured) sets it beside the other settings.
 
 What the run says and keeps:
 
@@ -3160,7 +3254,8 @@ the Gradle plugin.
 - **A licence check that walks the root module's tree** sees `.yoriwake/` too, which `.gitignore`
   does not hide from it: `com.mycila:license-maven-plugin` fails `check` on its files and adds
   headers to some with `format`. Add `<exclude>.yoriwake/**</exclude>` to its `<excludes>`; until
-  then each build prints a warning naming the plugin.
+  then each build prints a warning naming the plugin. Apache RAT 0.13 to 0.16 fails its `check` the same way,
+  with the same exclude as the remedy and no warning.
 - **Develocity's workspace id** (`.mvn/.develocity/develocity-workspace-id`), untracked, is build
   state, as `.yoriwake/` is: it neither forces a selecting run nor keeps a complement run from
   narrowing. An untracked file of that name in a nested module's `.mvn/.develocity/` directory is
@@ -3243,85 +3338,102 @@ the Gradle plugin.
 
 ## What each setting buys, measured
 
-Measured at 0.10.0 (`aaad2f9`) on two samples, on GitHub's shared runners. Generated edits: 460
-single-file changes that break tests, in 39 open-source Gradle and Maven projects, each selected
-against a map recorded with each setting. Real commits: the 20 latest first-parent commits of 12
-projects ([per project](#real-commits-per-project)), each selected against its parent's map and
+Measured at 0.11.0 (`2b528a8`) on two samples, on GitHub's shared runners. Generated edits: 502
+single-file changes, 234 of which broke a test, in 42 open-source Gradle and Maven projects, each
+selected against a map recorded with each setting. Real commits: 17 commits of 6 projects, chosen by
+kind of change ([by kind](#real-commits-per-project)), each selected against its parent's map and
 checked against its own full run; the real-commit columns do not compare with earlier releases'
 ([history](history.md)). Rows of one sample, not rates.
 
+The release holds fixes made after that commit, and these figures were not measured again with
+them. Only two change what is recorded: one for JaCoCo `includes` that none of these projects has,
+and one that can only add to a record, where a test overflows its stack while the agent records.
+
 | Setting | Projects | Changes | Failures missed | Tests selected per change (median) | Share of suite (median) | Recording time vs default | Real commits: test executions of full | Real commits: missed of at risk |
 |---|--:|--:|--:|--:|--:|---|--:|--:|
-| Default (shared recording) | 39 | 460 (354 narrowed) | 0 of 5,064 | 1,523 | 100.0% | 1x | 73.1% | 0 of 6 |
-| Isolated recording (`isolatedCapture`), forks 2, 4 | 34 | 407 (334 narrowed) | 9 of 4,736 (9 order-dependent) | 676 | 65.8% | 4.06x (median of 34 projects) | 28.8% | 0 of 1 |
-| &nbsp;&nbsp;default on the same rows |  | 407 (321 narrowed) | 0 of 4,736 | 1,523 | 100.0% |  |  |  |
-| Isolated-capture budget (`isolatedCaptureBudget`), 2x | 18 | 227 (212 narrowed) | 5 of 2,570 (5 order-dependent) | 797 | 83.4% | 1.27x (median of 18 projects) | not measured | not measured |
-| &nbsp;&nbsp;default on the same rows |  | 227 (200 narrowed) | 0 of 2,570 | 1,013 | 100.0% |  |  |  |
-| Optimistic mode (`mode=optimistic`) | 37 | 354 (354 narrowed) | 18 of 3,917 | 210 | 31.8% | same as default (records nothing of its own) | 69.5% | 0 of 6 |
-| &nbsp;&nbsp;default on the same rows |  | 354 (354 narrowed) | 0 of 3,917 | 1,220 | 100.0% |  |  |  |
+| Default (shared recording) | 42 | 502 (379 narrowed) | 0 of 5,320 | 1,464 | 100.0% | 1x | 79.2% | 0 of 1 |
+| Isolated recording (`isolatedCapture`), forks 2, 4 | 36 | 431 (382 narrowed) | 6 of 4,915 (6 order-dependent) | 648 | 52.6% | 4.20x (median of 36 projects) | not measured | not measured |
+| &nbsp;&nbsp;default on the same rows |  | 431 (346 narrowed) | 0 of 4,915 | 1,523 | 100.0% |  |  |  |
+| Isolated-capture budget (`isolatedCaptureBudget`), 2x | 28 | 346 (316 narrowed) | 0 of 3,432 | 1,013 | 80.6% | 1.06x (median of 28 projects) | not measured | not measured |
+| &nbsp;&nbsp;default on the same rows |  | 346 (293 narrowed) | 0 of 3,432 | 1,452 | 100.0% |  |  |  |
+| Optimistic mode (`mode=optimistic`) | 39 | 379 (379 narrowed) | 40 of 4,050 | 172 | 28.7% | same as default (records nothing of its own) | 77.9% | 0 of 1 |
+| &nbsp;&nbsp;default on the same rows |  | 379 (379 narrowed) | 0 of 4,050 | 1,137 | 100.0% |  |  |  |
 
 - **Failures missed:** the induced failures a setting's selection did not run, of those induced on
-  the same changes; only a change that narrowed could miss one. The default missed none. Every miss
-  of the isolated recording and the budget is an [order-dependent test](#what-is-not-supported): it
-  passes alone and fails only in the order the narrowed run put it in. Optimistic mode's misses are
-  the cost it is chosen for.
+  the same changes; only a change that narrowed could miss one. The default and the budget missed
+  none. Every miss of the isolated recording is an [order-dependent test](#what-is-not-supported):
+  it passes alone and fails only in the order the narrowed run put it in. Optimistic mode's misses
+  are the cost it is chosen for.
 - **Each setting is compared on the changes both it and the default measured**, with the default's
   figures on those changes beneath it. Isolated recording and the budget are Gradle-only here:
-  camel, dubbo and jsoup are Maven projects. Isolated recording has no result for
-  bitwarden-android and kotest, the budget none for anki-android, detekt, duckduckgo-android,
-  gradle, grpc-java, iceberg, junit5, kafka, Kafka's `core` module, kotest, kotlinx-serialization,
-  ktlint, moshi, okhttp, spring-boot, spring-boot-webmvc-test, spring-framework and spring-test.
-  mockito's two builds have none at all: every selecting run there ran all tests on Kotlin's live
-  daemon session file, which 0.10.0 still counted as a change. The budget row is the
-  first budgeted recording after a shared one. Optimistic mode is replayed offline from each
+  camel, dubbo, jsoup and spring-petclinic-maven are Maven projects. Isolated recording was not
+  tried on bitwarden-android (its test classes, each in a JVM of its own, need more time than the
+  job has) and kotest (one of its tests hangs in a JVM of its own), and one kafka change that
+  stalled has no result. The budget has no result for anki-android, duckduckgo-android, iceberg,
+  kafka and kestra, whose recordings ran out of the job's time, was not tried on kafka-core, and
+  picked no class to isolate on kotest, kotlinx-serialization, moshi and okhttp. The budget row is
+  the first budgeted recording after a shared one. Optimistic mode is replayed offline from each
   narrowed change's decision record.
 - **Tests and shares count tests, not time.** The default's median share is 100% because most
   changes still ran the whole suite; a narrowed run also keeps its fixed costs (configuration,
   compilation, JVM start).
 - **Recording time** is each project's recording with the setting over its shared recording in the
   same job, the median of those ratios.
-- **Real commits** rarely break a test: 6 failures were at risk over the 12 projects, 4 of them in
-  commons-io. "0 missed" there is weak alone; the generated edits stay the figure for what a
-  setting misses. The isolated row there is resilience4j's 20 commits alone, and optimistic mode's
-  counts the commits it answered, all 224.
-- **Where a miss was possible:** over the 44 projects of the same run, the default's selections
-  left out tests on 88 changes that broke tests; 935 failures were induced there and none was
-  missed.
+- **Real commits** rarely break a test: 1 failure was at risk on these 17, in jsoup, on a commit
+  that ran every test. "0 missed" there says next to nothing; the generated edits stay the figure
+  for what a setting misses. The isolated recording was not measured on them, and optimistic mode's
+  row counts all 17.
+- **Where a miss was possible:** over the 48 projects of the same run, the default's selections left
+  out tests on 96 changes that broke tests; 1,016 failures were induced there and none was seen
+  missed. 2 of them could not be judged, since two tests share the failing test's name.
 
 ### Real commits, per project
 
-The default setting's real-commit figures above, per project, at 0.10.0 (`aaad2f9`): the 20 latest
-first-parent commits of each project's default branch, each selected against its parent's map and
-checked against its own full run. Fewer executions is the share of test executions the selection
-did not run, pooled over the project's commits; at risk is the tests that fail at a commit and
-passed at its parent. One run each. This run measured 12 projects; earlier releases' tables are in
-[the history](history.md).
+The default setting's real-commit figures above, by kind of change and per project, at 0.11.0
+(`f469328`, the same plugin as `2b528a8`): commits picked from the projects' histories for the kind
+of change each makes, each selected against its parent's map and checked against its own full run.
+Fewer executions is the share of test executions the selection did not run, pooled; at risk is the
+tests that fail at a commit and passed at its parent. One run each, and one or two commits per kind:
+a row says what happened on those commits, not what a kind of change usually does.
+
+At 0.10.0 (`aaad2f9`, released 2026-12-13), over the 20 latest commits of 12 projects, 224 of them
+measured, selection skipped 26.9% of test executions and missed 0 of 6 failures at risk
+([its table](history.md#real-commits-per-project)). That figure and those below do not compare:
+0.10.0 took the latest commits as they came, 0.11.0 a few chosen for the kind of change each makes,
+so that later releases can be compared on the same ones.
+
+| Kind of change | Commits measured | Narrowed | Test executions selected / full | Fewer executions | Missed of at risk |
+|---|--:|--:|--:|--:|--:|
+| leaf body | 2 | 0 | 9,146 / 9,146 | 0.0% | none at risk |
+| central class | 2 | 0 | 3,437 / 3,437 | 0.0% | 0 of 1 |
+| constant or interface | 2 | 1 | 3,052 / 4,568 | 33.2% | none at risk |
+| kotlin move | 1 | 0 | 1,253 / 1,253 | 0.0% | none at risk |
+| resource | 2 | 0 | 5,873 / 5,873 | 0.0% | none at risk |
+| build script | 2 | 2 | 0 / 2,328 | 100.0% | none at risk |
+| dependency bump | 2 | 1 | 1,688 / 2,952 | 42.8% | none at risk |
+| docs only | 2 | 2 | 0 / 3,686 | 100.0% | none at risk |
+| test only | 2 | 0 | 9,034 / 9,034 | 0.0% | none at risk |
+| All kinds | 17 | 6 | 33,483 / 42,277 | 20.8% | 0 of 1 |
+| armeria's commits, added outside the pick | 6 | 0 | 5,070 / 5,070 | 0.0% | none at risk |
 
 | Project | Commits measured | Narrowed | Test executions selected / full | Fewer executions | Missed of at risk |
 |---|--:|--:|--:|--:|--:|
-| camel | 20 | 0 | 7,260 / 7,260 | 0.0% | 0 of 0 |
-| commons-io | 15 of 20 | 14 | 19,135 / 115,439 | 83.4% | 0 of 4 |
-| dubbo | 20 | 14 | 23,639 / 23,849 | 0.9% | 0 of 0 |
-| duckduckgo-android | 17 of 20 | 0 | 131,922 / 131,922 | 0.0% | 0 of 0 |
-| fineract | 20 | 5 | 63,628 / 65,819 | 3.3% | 0 of 0 |
-| grpc-java | 20 | 14 | 10,528 / 30,375 | 65.3% | 0 of 0 |
-| httpcomponents-client | 20 | 12 | 55,284 / 61,729 | 10.4% | 0 of 1 |
-| jsoup | 20 | 10 | 26,073 / 52,271 | 50.1% | 0 of 0 |
-| jsoup, Failsafe tests | 20 | 7 | 759 / 1,100 | 31.0% | 0 of 0 |
-| moshi | 20 | 16 | 5,057 / 25,285 | 80.0% | 0 of 0 |
-| resilience4j | 20 | 13 | 1,740 / 4,965 | 65.0% | 0 of 1 |
-| shenyu | 12 of 20 | 1 | 130,944 / 130,945 | 0.0% | 0 of 0 |
-| All 12 | 224 of 240 | 106 | 475,969 / 650,959 | 26.9% | 0 of 6 |
+| armeria | 6 | 0 | 5,070 / 5,070 | 0.0% | none at risk |
+| commons-io | 2 | 0 | 12,218 / 12,218 | 0.0% | none at risk |
+| grails-core | 1 | 1 | 0 / 632 | 100.0% | none at risk |
+| grpc-java | 1 | 1 | 0 / 1,516 | 100.0% | none at risk |
+| jsoup | 6 | 3 | 5,125 / 10,507 | 51.2% | 0 of 1 |
+| moshi | 2 | 1 | 1,253 / 2,517 | 50.2% | none at risk |
+| shenyu | 5 | 0 | 14,887 / 14,887 | 0.0% | none at risk |
 
-The median project ran 20.7% fewer test executions; camel, duckduckgo-android and shenyu ran every
-test on every commit. All 6 failures at risk were in a test class the commit left alone, the only
-kind a selection can leave out; 5 of them on a commit that narrowed. camel and dubbo are measured on
-one module each (camel's core/camel-util, dubbo's dubbo-common). A commit is left out when it or its
-parent did not build (duckduckgo-android 3, commons-io 2) or when the project's time ran out (shenyu
-8, commons-io 3). A test that fails at both a commit and its parent, or only beside other classes
-and passes alone, is not at risk. shenyu's selecting runs counted one test execution fewer than its
-full runs. resilience4j with isolated recording: 20 commits, 1,429 / 4,965 (71.2% fewer), 0 of 1 at
-risk.
+No commit was left out. The one failure at risk, on a jsoup commit, was in a test the commit left
+alone; that commit ran every test. In the builds of commons-io's two commits JaCoCo's agent did not
+reach the test JVM, so yoriwake declined them and every test ran; shenyu's five and armeria's six
+ran every test too. Isolated recording was not measured on these commits.
+
+Two more commits were walked because each broke tests it left unchanged; they are in no row above.
+commons-io `6c9f737d` narrowed and missed 0 of 179 failures at risk. resilience4j `a8a33164` ran
+every test, on the isolated map too, so its one failure could not be missed.
 
 ## For coding agents
 
@@ -3500,13 +3612,28 @@ format versioning.
 
 ### From 0.10.0 to 0.11.0
 
-- **Your map is left alone.** The format stays at 7, and the files a trusted-map digest covers are
-  unchanged.
+- **Your map is left alone,** but for the next two points. The format stays at 7, and the files a
+  trusted-map digest covers are unchanged.
+- **JaCoCo `includes` that are more than package prefixes** (`*`, or a wildcard before the end, as in
+  `*.core.*`), **other than a `*` alone:** 0.10.0 did not keep what tests read of the classes only such a
+  pattern matches, and could leave out a test that reads one without loading it. A map recorded that
+  way is refused (`map-records-incomplete`): the first selecting run runs every test and records it
+  again, one recorded with a test JVM per class at its next recording. The new map keeps every class
+  the test JVMs load, a library's too, so it is larger. Prefixes (`com.acme.core.*`) avoid that.
+- **A suite with a test that expects a `StackOverflowError`:** 0.10.0 could stop recording what later
+  tests on that test's thread read, when the recursion calls `Class.forName` or reads a stack trace at
+  every level, and could then leave one of them out. Nothing in the map shows it, so record the map
+  again: run all tests once without `-Pyoriwake.select`, on Gradle with `--rerun`.
 - **What waits for the next recording:** a map recorded on Java 24 or later with Spring 7 keeps
   counting the scan's reads as uses, and tests an engine yoriwake does not know runs through a
   `@Suite` (Cucumber) keep the narrower test-class rule, and tests after a load of a native
   library reviewed since 0.10.0 keep running on every change, until each is recorded again. A budgeted
   recording picks its classes anew once.
+- **More tests run on the vintage engine and in a `@Suite`,** where 0.10.0 could lose one. A class
+  whose runner is not on [the list](#the-vintage-engine) runs whole when one of its tests is to run;
+  your own subclass of `BlockJUnit4ClassRunner`, of Spring's or of Robolectric's runner is not on it,
+  nor is `DataProviderRunner`. A `@ParameterizedClass` in a JUnit Platform `@Suite` always runs. What
+  you do: nothing, or move the class to a runner on the list to run single tests of it.
 - **A Gradle build that restores its map in a task, or in the test task's `doFirst`,** now runs
   every test each time (`change-set-stale`): the change set was computed before that map was there.
   What you do: restore the map before the build starts, as a cache step does.

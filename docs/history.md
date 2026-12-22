@@ -1,7 +1,8 @@
 # History
 
-Figures and notes of releases before 0.10.0, moved out of the [README](../README.md) and the
-[reference](reference.md), which describe the current release only. Nothing here is current: each
+Figures and notes of releases before 0.11.0, moved out of the [README](../README.md) and the
+[reference](reference.md), which describe the current release and keep 0.10.0's real-commit total
+beside it. Nothing here is current: each
 figure names the release that produced it, and rows of different releases do not compare.
 
 ## Real commits: headline rows
@@ -10,9 +11,12 @@ The README shows the release it ships with; the headline figures of the earlier 
 
 | Measured | Projects | Commits | Tests skipped | Failures missed |
 |---|--:|--:|--:|--:|
+| 0.10.0 (`aaad2f9`), latest commits | 12 | 224 | 26.9% pooled, 20.7% median | 0 of 6 |
 | 0.9.0 (`f924ecf`), latest commits | 34 | 634 | 15.7% pooled, 7.2% median | 0 of 21 |
 | 0.7.0, consecutive commits | 8 | — | 23.2% pooled | 0 of 370 |
 
+- **Most skipped at 0.10.0:** commons-io 83.4%, moshi 80.0%, grpc-java 65.3%, resilience4j 65.0%,
+  jsoup 50.1%. Three of the 12 skipped none.
 - **Most skipped at 0.9.0:** commons-io 82.0%, moshi 80.0%, grpc-java 60.0%, jsoup 50.1%,
   resilience4j 50.0%. Nine of the 34 skipped none. 0.10.0 measured 12 projects, five of them for the
   first time (camel, dubbo, duckduckgo-android, fineract and jsoup's Failsafe tests), so its shares
@@ -24,6 +28,38 @@ The README shows the release it ships with; the headline figures of the earlier 
   do not compare. Without glide, 17 were missed at 0.9.0 and 16 at 0.10.0.
 
 ## Real commits, per project
+
+The default setting's real-commit figures, per project, at 0.10.0 (`aaad2f9`): the 20 latest
+first-parent commits of each project's default branch, each selected against its parent's map and
+checked against its own full run. Fewer executions is the share of test executions the selection
+did not run, pooled over the project's commits; at risk is the tests that fail at a commit and
+passed at its parent. One run each. This run measured 12 projects.
+
+| Project | Commits measured | Narrowed | Test executions selected / full | Fewer executions | Missed of at risk |
+|---|--:|--:|--:|--:|--:|
+| camel | 20 | 0 | 7,260 / 7,260 | 0.0% | 0 of 0 |
+| commons-io | 15 of 20 | 14 | 19,135 / 115,439 | 83.4% | 0 of 4 |
+| dubbo | 20 | 14 | 23,639 / 23,849 | 0.9% | 0 of 0 |
+| duckduckgo-android | 17 of 20 | 0 | 131,922 / 131,922 | 0.0% | 0 of 0 |
+| fineract | 20 | 5 | 63,628 / 65,819 | 3.3% | 0 of 0 |
+| grpc-java | 20 | 14 | 10,528 / 30,375 | 65.3% | 0 of 0 |
+| httpcomponents-client | 20 | 12 | 55,284 / 61,729 | 10.4% | 0 of 1 |
+| jsoup | 20 | 10 | 26,073 / 52,271 | 50.1% | 0 of 0 |
+| jsoup, Failsafe tests | 20 | 7 | 759 / 1,100 | 31.0% | 0 of 0 |
+| moshi | 20 | 16 | 5,057 / 25,285 | 80.0% | 0 of 0 |
+| resilience4j | 20 | 13 | 1,740 / 4,965 | 65.0% | 0 of 1 |
+| shenyu | 12 of 20 | 1 | 130,944 / 130,945 | 0.0% | 0 of 0 |
+| All 12 | 224 of 240 | 106 | 475,969 / 650,959 | 26.9% | 0 of 6 |
+
+The median project ran 20.7% fewer test executions; camel, duckduckgo-android and shenyu ran every
+test on every commit. All 6 failures at risk were in a test class the commit left alone, the only
+kind a selection can leave out; 5 of them on a commit that narrowed. camel and dubbo are measured on
+one module each (camel's core/camel-util, dubbo's dubbo-common). A commit is left out when it or its
+parent did not build (duckduckgo-android 3, commons-io 2) or when the project's time ran out (shenyu
+8, commons-io 3). A test that fails at both a commit and its parent, or only beside other classes
+and passes alone, is not at risk. shenyu's selecting runs counted one test execution fewer than its
+full runs. resilience4j with isolated recording: 20 commits, 1,429 / 4,965 (71.2% fewer), 0 of 1 at
+risk.
 
 At 0.9.0 (`f924ecf`), the 20 latest first-parent commits of 34 projects (10 of bitwarden-android
 and iceberg), measured the same way:
@@ -82,8 +118,8 @@ duckduckgo-android (the replay could not prepare any of its 20 commits: a file i
 each run no longer exists there); fineract (19 of 20 parents' recording runs ran out of test heap,
 the cause not known then; 1 timed out); okhttp (its latest commits enable Gradle Isolated Projects,
 which yoriwake does not support); spring-boot (a full run took over an hour, the replay's limit per
-run, on every parent tried). camel, dubbo, duckduckgo-android and fineract are in 0.10.0's table in
-[the reference](reference.md#real-commits-per-project).
+run, on every parent tried). camel, dubbo, duckduckgo-android and fineract are in 0.10.0's table
+above.
 
 At 0.7.0 (`02e5ef6`), over longer windows of eight projects:
 
@@ -102,6 +138,64 @@ At 0.7.0 (`02e5ef6`), over longer windows of eight projects:
 commons-io's commits follow its first-parent history. A commit whose parent did not build is left
 out (httpcomponents-client 34, shenyu 10), as are 23 of commons-io's. grpc-java with isolated
 recording: 33 of 50 narrowed, 27,500 / 75,619 (63.6% fewer), 0 of 0 at risk.
+
+## What each setting bought at 0.10.0
+
+Measured at 0.10.0 (`aaad2f9`) on two samples, on GitHub's shared runners. Generated edits: 460
+single-file changes that break tests, in 39 open-source Gradle and Maven projects, each selected
+against a map recorded with each setting. Real commits: the 20 latest first-parent commits of 12
+projects ([per project](#real-commits-per-project)), each selected against its parent's map and
+checked against its own full run. Rows of one sample, not rates.
+
+| Setting | Projects | Changes | Failures missed | Tests selected per change (median) | Share of suite (median) | Recording time vs default | Real commits: test executions of full | Real commits: missed of at risk |
+|---|--:|--:|--:|--:|--:|---|--:|--:|
+| Default (shared recording) | 39 | 460 (354 narrowed) | 0 of 5,064 | 1,523 | 100.0% | 1x | 73.1% | 0 of 6 |
+| Isolated recording (`isolatedCapture`), forks 2, 4 | 34 | 407 (334 narrowed) | 9 of 4,736 (9 order-dependent) | 676 | 65.8% | 4.06x (median of 34 projects) | 28.8% | 0 of 1 |
+| &nbsp;&nbsp;default on the same rows |  | 407 (321 narrowed) | 0 of 4,736 | 1,523 | 100.0% |  |  |  |
+| Isolated-capture budget (`isolatedCaptureBudget`), 2x | 18 | 227 (212 narrowed) | 5 of 2,570 (5 order-dependent) | 797 | 83.4% | 1.27x (median of 18 projects) | not measured | not measured |
+| &nbsp;&nbsp;default on the same rows |  | 227 (200 narrowed) | 0 of 2,570 | 1,013 | 100.0% |  |  |  |
+| Optimistic mode (`mode=optimistic`) | 37 | 354 (354 narrowed) | 18 of 3,917 | 210 | 31.8% | same as default (records nothing of its own) | 69.5% | 0 of 6 |
+| &nbsp;&nbsp;default on the same rows |  | 354 (354 narrowed) | 0 of 3,917 | 1,220 | 100.0% |  |  |  |
+
+- **Failures missed:** the induced failures a setting's selection did not run, of those induced on
+  the same changes; only a change that narrowed could miss one. The default missed none. Every miss
+  of the isolated recording and the budget is an
+  [order-dependent test](reference.md#what-is-not-supported): it passes alone and fails only in the order the narrowed run put it in. Optimistic mode's misses are
+  the cost it is chosen for.
+- **Each setting is compared on the changes both it and the default measured**, with the default's
+  figures on those changes beneath it. Isolated recording and the budget are Gradle-only here:
+  camel, dubbo and jsoup are Maven projects. Isolated recording has no result for
+  bitwarden-android and kotest, the budget none for anki-android, detekt, duckduckgo-android,
+  gradle, grpc-java, iceberg, junit5, kafka, Kafka's `core` module, kotest, kotlinx-serialization,
+  ktlint, moshi, okhttp, spring-boot, spring-boot-webmvc-test, spring-framework and spring-test.
+  mockito's two builds have none at all: every selecting run there ran all tests on Kotlin's live
+  daemon session file, which 0.10.0 still counted as a change. The budget row is the
+  first budgeted recording after a shared one. Optimistic mode is replayed offline from each
+  narrowed change's decision record.
+- **Tests and shares count tests, not time.** The default's median share is 100% because most
+  changes still ran the whole suite; a narrowed run also keeps its fixed costs (configuration,
+  compilation, JVM start).
+- **Recording time** is each project's recording with the setting over its shared recording in the
+  same job, the median of those ratios.
+- **Real commits** rarely break a test: 6 failures were at risk over the 12 projects, 4 of them in
+  commons-io. "0 missed" there is weak alone; the generated edits stay the figure for what a
+  setting misses. The isolated row there is resilience4j's 20 commits alone, and optimistic mode's
+  counts the commits it answered, all 224.
+- **Where a miss was possible:** over the 44 projects of the same run, the default's selections
+  left out tests on 88 changes that broke tests; 935 failures were induced there and none was
+  missed.
+
+What optimistic mode misses, measured at 0.10.0 (`aaad2f9`): replayed offline from the per-test
+rules recorded on 354 narrowed generated edits in 37 open-source projects, it would have missed 18
+of the 3,910 failures its two shared-JVM windows put at risk (0.46%), with dubbo, kafka, micrometer
+and opentelemetry-java the suites over 5%: suites not to use it on. How far it narrows: it ran
+251,696 of the 650,157 tests the safe rule ran on those edits (61.3% fewer); on the 213 of them in
+single-JVM suites the median ran 44.3 percentage points less of the suite, but the answer is per
+suite: 67 to 94 points on grpc-java, camel, spring-test, spring-boot, dubbo, mockk, spring-security,
+moshi and spring-framework; at most 6 on armeria, iceberg, junit5, kotlinx-serialization,
+spring-boot-webmvc-test, spring-petclinic, conductor, micronaut-core and kestra. Shares of tests,
+not of time. On the latest real commits of 12 projects it missed none of 6 failures at risk, a weak
+figure on its own: few real commits break a test.
 
 ## Jar manifests before reads were recorded
 

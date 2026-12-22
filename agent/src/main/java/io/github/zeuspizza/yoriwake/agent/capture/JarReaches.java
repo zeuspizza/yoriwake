@@ -120,8 +120,9 @@ final class JarReaches {
 
     /** Records that this JVM reached the module jar at {@code module}, once. */
     void reached(String module) {
-        if (reachedJars.add(module)) {
+        if (!reachedJars.contains(module)) {
             recorder.touch(AgentContract.TOUCH_JAR_REACHED, module);
+            reachedJars.add(module);
         }
     }
 
@@ -134,7 +135,7 @@ final class JarReaches {
         if (moduleJars == null || recorder.inside.get() != null) {
             return;
         }
-        recorder.inside.set(Boolean.TRUE);
+        boolean[] mine = recorder.inside.enter();
         try {
             Object[] triple = (Object[]) looked;
             String name = (String) triple[1];
@@ -169,7 +170,7 @@ final class JarReaches {
         } catch (Throwable t) {
             recorder.incomplete = "a jar entry lookup could not be recorded: " + t;
         } finally {
-            recorder.inside.remove();
+            mine[0] = false;
         }
     }
 
@@ -181,7 +182,7 @@ final class JarReaches {
         if (moduleJars == null || recorder.inside.get() != null) {
             return;
         }
-        recorder.inside.set(Boolean.TRUE);
+        boolean[] mine = recorder.inside.enter();
         try {
             String module = modulePath(((ZipFile) zip).getName());
             if (module != null) {
@@ -190,7 +191,7 @@ final class JarReaches {
         } catch (Throwable t) {
             recorder.incomplete = "a jar listing could not be recorded: " + t;
         } finally {
-            recorder.inside.remove();
+            mine[0] = false;
         }
     }
 
@@ -218,7 +219,7 @@ final class JarReaches {
         if (domain == null || recorder.inside.get() != null) {
             return;
         }
-        recorder.inside.set(Boolean.TRUE);
+        boolean[] mine = recorder.inside.enter();
         try {
             java.security.CodeSource source = domain.getCodeSource();
             java.net.URL location = source == null ? null : source.getLocation();
@@ -239,7 +240,7 @@ final class JarReaches {
         } catch (Throwable t) {
             recorder.incomplete = "a class's code source could not be recorded: " + t;
         } finally {
-            recorder.inside.remove();
+            mine[0] = false;
         }
     }
 }

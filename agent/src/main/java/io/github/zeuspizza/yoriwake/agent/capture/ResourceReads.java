@@ -53,7 +53,7 @@ final class ResourceReads {
         if (recorder.inside.get() != null) {
             return;
         }
-        recorder.inside.set(Boolean.TRUE);
+        boolean[] mine = recorder.inside.enter();
         try {
             if (opened instanceof Object[]) {
                 Object[] pair = (Object[]) opened;
@@ -117,7 +117,7 @@ final class ResourceReads {
         } catch (Throwable t) {
             recorder.incomplete = "a read could not be recorded: " + t;
         } finally {
-            recorder.inside.remove();
+            mine[0] = false;
         }
     }
 

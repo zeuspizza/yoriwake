@@ -26,6 +26,39 @@ class TouchRecorderTest {
 
     private val self = " from " + TouchRecorderTest::class.java.name
 
+    /** Calls [hooked] at each level until the stack overflows, as a test that expects the overflow does. */
+    private fun overflow(hooked: () -> Unit): Int {
+        hooked()
+        return overflow(hooked) + 1
+    }
+
+    /** Runs [work] [calls] frames down, so that a stack of one size overflows at another point of it. */
+    private fun below(calls: Int, work: () -> Unit): Int = if (calls == 0) { work(); 0 } else below(calls - 1, work) + 1
+
+    @Test
+    fun `a stack that overflows in the recorder leaves the thread recording`(@TempDir root: File) {
+        val lost = mutableListOf<String>()
+        val sinks = mapOf<String, (TouchRecorder) -> Unit>(
+            "lookup" to { it.lookup("java.util.ArrayList") },
+            "read" to { it.read(File(root, "absent.txt")) },
+            "stack" to { it.stack(StackTraceElement("dev.sample.A", "a", "A.java", 1)) },
+        )
+        // A thread for each, its stack small so that it overflows soon.
+        for ((name, sink) in sinks) for (round in 1..20) {
+            val thread = Thread(null, {
+                val recorder = TouchRecorder(root.path)
+                recorder.incomplete = null
+                val later = File(root, "later.txt").apply { writeText("a") }
+                below(round) { runCatching { overflow { sink(recorder) } } }
+                recorder.read(later)
+                if (recorder.incomplete() == null && drained(recorder).none { it.second == later.absolutePath }) lost += "$name $round"
+            }, "overflow", 256L * 1024)
+            thread.start()
+            thread.join()
+        }
+        assertEquals(emptyList(), lost, "the read after the overflow is in the record, or the record says it is incomplete")
+    }
+
     @Test
     fun `a class or source file read is kept once, and any other file is not`() {
         val recorder = TouchRecorder()

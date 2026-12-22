@@ -1444,6 +1444,23 @@ class JvmSharedFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a native agent's options are written to no file of the map directory`(@TempDir dir: File) {
+        build(
+            dir,
+            "build.gradle.kts" to
+                orderedBuild.replace("useJUnitPlatform()", "useJUnitPlatform()\n    jvmArgs(\"-agentlib:jdwp=$jdwpOptions\")"),
+            other, unrelated("V1FirstTest"),
+        )
+        committed(dir)
+        runner(dir, "test").build()
+
+        val written = File(dir, ".gradle/yoriwake").walkTopDown().filter(File::isFile)
+            .associateWith { it.readText(Charsets.ISO_8859_1) }
+        assertTrue(written.values.any { "-agentlib:jdwp" in it }, "no file names the agent, so this looked in the wrong place: ${written.keys}")
+        assertEquals(emptyList(), written.filterValues { "dt_socket" in it }.keys.map { it.relativeTo(dir).path })
+    }
+
+    @Test
     fun `a test that asks for every loaded class dates every test class from that point`(@TempDir dir: File) {
         // A Java agent of the build's own hands its Instrumentation to the tests.
         val probe = "src/probe/java/probe/Probe.java" to """

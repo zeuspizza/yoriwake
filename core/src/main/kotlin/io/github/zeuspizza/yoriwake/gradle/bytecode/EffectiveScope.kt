@@ -21,6 +21,17 @@ internal data class EffectiveScope(val includes: List<String>, val excludes: Lis
             excludes.sorted().map { "$EXCLUDE\t$it" })
             .joinToString("\n", postfix = "\n")
 
+    /**
+     * Whether records kept by [prefixes] alone, none for every class, hold every class this scope
+     * watched. False for an include no prefix stands for: `*`, a wildcard before its end, as in
+     * `*.core.*`, or several joined by a `:`, which JaCoCo splits. The map claims this whole scope, so a class it watched and dropped the records of
+     * would read as one nothing touched, and a change to it would leave out the tests that read it.
+     */
+    fun keptBy(prefixes: List<String>): Boolean = prefixes.isEmpty() || includes.isNotEmpty() && includes.all { include ->
+        val name = include.removeSuffix("*")
+        name.none { it in "*?:" } && prefixes.any(name::startsWith)
+    }
+
     companion object {
         /**
          * First line of the file, so an include-everything scope never serializes to an empty file

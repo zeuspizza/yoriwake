@@ -18,6 +18,9 @@ internal enum class RefusalKind(val token: String, val requested: Boolean = fals
     /** A map exists without a readable working-tree snapshot. See [WorkingTree]. */
     SNAPSHOT_ABSENT("snapshot-absent"),
 
+    /** A map that claims a scope it kept only some records of, as releases up to 0.10.0 left. */
+    MAP_RECORDS_INCOMPLETE("map-records-incomplete"),
+
     /** git could not report a change set at all -- distinct from reporting an empty one. */
     NO_CHANGE_SET("no-change-set"),
 

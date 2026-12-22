@@ -719,6 +719,13 @@ internal object DependencyRule {
     /** `group:name` of a module identity. */
     fun coordinateOf(identity: String): String = identity.split(':').take(2).joinToString(":")
 
+    /** What [argument] is, never its value: an agent's options or a property can hold a password. */
+    private fun optionOf(argument: String): String = when {
+        argument.startsWith("-javaagent:") -> "-javaagent"
+        argument.startsWith("-D") && '=' in argument -> argument.substringBefore('=')
+        else -> "an option or a system property's value"
+    }
+
     private fun compare(
         inputs: Inputs,
         candidates: List<String>,
@@ -769,7 +776,7 @@ internal object DependencyRule {
                 if (argument.contains(file.absolutePath) || argument.contains(file.name) || argument.contains(oldName)) {
                     return Verdict.Forced(
                         RefusalKind.DEPENDENCY_IN_JVM_ARGUMENTS,
-                        "the bumped ${entry.identity} is named in the test JVM's arguments ($argument), so it acts before anything is recorded",
+                        "the bumped ${entry.identity} is named in the test JVM's arguments (${optionOf(argument)}), so it acts before anything is recorded",
                     )
                 }
             }

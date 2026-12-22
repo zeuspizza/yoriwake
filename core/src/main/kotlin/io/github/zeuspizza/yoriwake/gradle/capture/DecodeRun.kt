@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle.capture
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.bytecode.DigestScan
+import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
 import io.github.zeuspizza.yoriwake.gradle.bytecode.Recordability
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
@@ -382,7 +383,8 @@ internal class DecodeRun(
         val outcome = runCatching {
             CoverageDecoder.decode(
                 mapDir,
-                patterns,
+                // Every class's when the prefixes do not stand for the scope the agent had.
+                patterns.takeIf { effectiveScope?.let(EffectiveScope::parse)?.keptBy(patterns) != false }.orEmpty(),
                 selecting,
                 wholeTask,
                 loadedScope,
@@ -496,6 +498,7 @@ internal class DecodeRun(
                 notWholeTask = undatedAtExecution?.let { "the run could not date the map ($it)" } ?: notWholeTask,
                 unionFilter = unionFilter,
                 jacocoVersion = runCatching { facts.capturingJacocoVersion() }.getOrNull(),
+                ownPackages = patterns,
             )
         }
         // A map we cannot write leaves the previous one alone; it never fails someone

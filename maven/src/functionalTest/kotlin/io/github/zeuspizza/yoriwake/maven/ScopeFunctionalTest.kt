@@ -291,4 +291,82 @@ class ScopeFunctionalTest {
         assertTrue(File(project, "lib/target/with space.exec").isFile, captured)
         assertEquals(listOf("yoriwake-effective-scope 1", "include\tdev.demo.lib.*"), libScope(project))
     }
+
+    private fun idle(project: File, more: String = "") = File(project, "lib/src/main/java/dev/other/core/Idle.java").apply { parentFile.mkdirs() }
+        .writeText("package dev.other.core;\npublic class Idle { public int one() { return 1; } $more }\n")
+
+    /**
+     * The demo under [includes], with tests of `lib` that read a class of `dev.other.core` as a
+     * resource and in its listed directory, as an architecture test does, and load it nowhere.
+     */
+    private fun readsAClassItNeverLoads(dir: File, vararg includes: String): File = committed(dir) { project ->
+        File(project, "pom.xml").edit {
+            it.replace(
+                "<id>prepare-agent</id>",
+                "<id>prepare-agent</id>\n<configuration><includes>${includes.joinToString("") { i -> "<include>$i</include>" }}</includes></configuration>",
+            )
+        }
+        idle(project)
+        fun test(name: String, reads: String) = File(project, "lib/src/test/java/dev/demo/lib/$name.java").writeText(
+            """
+            package dev.demo.lib;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertFalse;
+            class $name {
+                @Test void nothingAdded() throws Exception { $reads }
+                private static void check(java.io.InputStream in) throws Exception {
+                    try { assertFalse(new String(in.readAllBytes(), "ISO-8859-1").contains("added")); } finally { in.close(); }
+                }
+            }
+            """.trimIndent(),
+        )
+        test("ReadsResourceTest", """check(getClass().getResourceAsStream("/dev/other/core/Idle.class"));""")
+        test(
+            "ReadsDirectoryTest",
+            """for (java.io.File f : new java.io.File(getClass().getResource("/dev/other/core").toURI()).listFiles()) check(new java.io.FileInputStream(f));""",
+        )
+    }
+
+    private fun ranInLib(project: File): Set<String> = File(project, "lib/target/surefire-reports").listFiles().orEmpty()
+        .filter { it.name.startsWith("TEST-") && "<testcase" in it.readText() }
+        .map { it.name.removeSurrounding("TEST-", ".xml").substringAfterLast('.') }.toSet()
+
+    private fun selectingLib(project: File): String {
+        File(project, "lib/target/surefire-reports").deleteRecursively()
+        return FunctionalMaven.run(maven, project, "test", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD").output
+    }
+
+    @Test
+    fun `a class only a Maven include with an inner wildcard matches selects the tests that read it`(@TempDir dir: File) {
+        for ((name, wide) in listOf("inner" to "*.core.*", "all" to "*")) {
+            val project = readsAClassItNeverLoads(File(dir, name).apply { mkdirs() }, "dev.demo.lib.*", wide)
+            FunctionalMaven.run(maven, project, "test", "-pl", "lib").succeeded()
+            idle(project, "public int added() { return 2; }")
+
+            val output = selectingLib(project)
+
+            // By its record: a map that lacked it would be refused, and every test would run.
+            assertFalse("did not keep every class" in output || "running everything" in output, output)
+            assertTrue(ranInLib(project).containsAll(listOf("ReadsResourceTest", "ReadsDirectoryTest")), "$wide ran ${ranInLib(project)}\n$output")
+        }
+    }
+
+    @Test
+    fun `a Maven map an earlier release recorded under an inner wildcard runs everything once and is recorded again`(@TempDir dir: File) {
+        val project = readsAClassItNeverLoads(dir, "dev.demo.lib.*", "*.core.*")
+        FunctionalMaven.run(maven, project, "test", "-pl", "lib").succeeded()
+        val all = ranInLib(project)
+        val scope = File(assertNotNull(libMap(project)), "scope")
+        assertFalse(scope.exists(), "the map keeps only the classes of ${scope.takeIf(File::isFile)?.readText()}")
+        // What 0.10.0 left beside the same scope: the includes cut to prefixes.
+        scope.writeText("dev.demo.lib\n*.core\n")
+
+        val refused = selectingLib(project)
+
+        assertContains(refused, "did not keep every class JaCoCo's include `*.core.*` matches")
+        assertEquals(all, ranInLib(project), refused)
+        assertFalse(scope.exists(), "the refused run did not record the map again\n$refused")
+        val next = selectingLib(project)
+        assertFalse("did not keep every class" in next, next)
+    }
 }

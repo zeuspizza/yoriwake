@@ -55,7 +55,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
     /** System properties read by name, and {@link AgentContract#PROPERTY_READ_WHOLE} for the whole table. */
     private final Set<String> propertyReads = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private volatile String propertiesIncomplete = "the yoriwake agent was not attached to this JVM";
-    final ThreadLocal<Boolean> inside = new ThreadLocal<>();
+    final Inside inside = new Inside();
     /**
      * The guards of conditional reviewed libraries; null, and none armed, until the agent installs
      * them. Not built eagerly: they need the agent's ASM, which a recorder made without the agent
@@ -168,7 +168,8 @@ public final class TouchRecorder implements CaptureSession.Touches {
         try {
             for (String argument : java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments()) {
                 if (argument.startsWith("-agentlib:") || argument.startsWith("-agentpath:")) {
-                    return "a native agent is attached: " + argument;
+                    // Its options can hold a password, and this is written to the raw records.
+                    return "a native agent is attached: " + argument.split("=", 2)[0];
                 }
             }
             return null;
@@ -271,13 +272,13 @@ public final class TouchRecorder implements CaptureSession.Touches {
         if (key == null || !planStarted || environmentReads.contains(key) || inside.get() != null) {
             return;
         }
-        inside.set(Boolean.TRUE);
+        boolean[] mine = inside.enter();
         try {
             environmentReads.add(key);
         } catch (Throwable t) {
             environmentIncomplete = "a read of the environment could not be recorded: " + t;
         } finally {
-            inside.remove();
+            mine[0] = false;
         }
     }
 
@@ -316,7 +317,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
         if (key == null || !planStarted || propertyReads.contains(key) || inside.get() != null) {
             return;
         }
-        inside.set(Boolean.TRUE);
+        boolean[] mine = inside.enter();
         try {
             boolean[] throughAProxy = {false};
             Class<?> caller = callerOfHooked(throughAProxy);
@@ -329,7 +330,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
         } catch (Throwable t) {
             propertiesIncomplete = "a read of a system property could not be recorded: " + t;
         } finally {
-            inside.remove();
+            mine[0] = false;
         }
     }
 
@@ -348,11 +349,11 @@ public final class TouchRecorder implements CaptureSession.Touches {
         if (inside.get() != null) {
             return work.get();
         }
-        inside.set(Boolean.TRUE);
+        boolean[] mine = inside.enter();
         try {
             return work.get();
         } finally {
-            inside.remove();
+            mine[0] = false;
         }
     }
 
@@ -364,7 +365,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
         if (inside.get() != null) {
             return;
         }
-        inside.set(Boolean.TRUE);
+        boolean[] mine = inside.enter();
         try {
             if (named instanceof String) {
                 touchNamed(AgentContract.TOUCH_LOOKUP, (String) named);
@@ -374,7 +375,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
         } catch (Throwable t) {
             lookupsIncomplete = "a lookup could not be recorded: " + t;
         } finally {
-            inside.remove();
+            mine[0] = false;
         }
     }
 
@@ -387,7 +388,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
         if (value == null || inside.get() != null) {
             return;
         }
-        inside.set(Boolean.TRUE);
+        boolean[] mine = inside.enter();
         try {
             if (value instanceof String) {
                 stackClass((String) value);
@@ -412,7 +413,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
                 stacksLost = true;
             }
         } finally {
-            inside.remove();
+            mine[0] = false;
         }
     }
 
@@ -435,8 +436,9 @@ public final class TouchRecorder implements CaptureSession.Touches {
             return;
         }
         String binary = name.indexOf('/') < 0 ? name : name.substring(name.lastIndexOf('/') + 1);
-        if (!stackSeen.contains(binary) && stackSeen.add(binary)) {
+        if (!stackSeen.contains(binary)) {
             touch(AgentContract.TOUCH_STACK, binary);
+            stackSeen.add(binary);
         }
     }
 
@@ -461,7 +463,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
         if (inside.get() != null) {
             return;
         }
-        inside.set(Boolean.TRUE);
+        boolean[] mine = inside.enter();
         try {
             if (calledFromJdk()) {
                 // The JDK's own bootstraps generate these; they copy no class.
@@ -477,7 +479,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
         } catch (Throwable t) {
             incomplete = "a class definition could not be recorded: " + t;
         } finally {
-            inside.remove();
+            mine[0] = false;
         }
     }
 
@@ -488,9 +490,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
      */
     void childProcess(Object command) {
         boolean outer = inside.get() == null;
-        if (outer) {
-            inside.set(Boolean.TRUE);
-        }
+        boolean[] mine = outer ? inside.enter() : null;
         try {
             // Asked under the guard: reading Byte Buddy's version is the agent's read, not the host's.
             if (outer && ReviewedChildren.reviewed(ReviewedChildren.caller(), command)) {
@@ -500,8 +500,8 @@ public final class TouchRecorder implements CaptureSession.Touches {
         } catch (Throwable t) {
             incomplete = "a child process could not be recorded: " + t;
         } finally {
-            if (outer) {
-                inside.remove();
+            if (mine != null) {
+                mine[0] = false;
             }
         }
     }
@@ -515,7 +515,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
         if (inside.get() != null) {
             return;
         }
-        inside.set(Boolean.TRUE);
+        boolean[] mine = inside.enter();
         try {
             if (!calledFromJdk()) {
                 // Named, so a run that widens can be traced to the library that called.
@@ -526,7 +526,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
         } catch (Throwable t) {
             incomplete = "native code could not be recorded: " + t;
         } finally {
-            inside.remove();
+            mine[0] = false;
         }
     }
 
@@ -560,7 +560,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
         if (inside.get() != null) {
             return;
         }
-        inside.set(Boolean.TRUE);
+        boolean[] mine = inside.enter();
         try {
             Object[] pair = (Object[]) loaded;
             Class<?> caller = (Class<?>) pair[0];
@@ -592,7 +592,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
         } catch (Throwable t) {
             incomplete = "a native library load could not be recorded: " + t;
         } finally {
-            inside.remove();
+            mine[0] = false;
         }
     }
 
@@ -754,8 +754,11 @@ public final class TouchRecorder implements CaptureSession.Touches {
 
     void touch(String kind, String value) {
         synchronized (lock) {
-            if (seenOf(kind).putIfAbsent(value, Boolean.FALSE) == null) {
+            Map<String, Boolean> values = seenOf(kind);
+            if (!values.containsKey(value)) {
+                // Kept before it is marked seen: a stack that overflows between the two may not lose it.
                 pending.add(new String[] {kind, value});
+                values.put(value, Boolean.FALSE);
             }
         }
     }
@@ -766,8 +769,8 @@ public final class TouchRecorder implements CaptureSession.Touches {
             Map<String, Boolean> values = seenOf(kind);
             Boolean before = values.get(value);
             if (planStarted ? !Boolean.TRUE.equals(before) : before == null) {
-                values.put(value, planStarted);
                 pending.add(new String[] {kind, value});
+                values.put(value, planStarted);
             }
         }
     }
