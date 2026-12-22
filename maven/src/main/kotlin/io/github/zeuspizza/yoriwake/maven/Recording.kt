@@ -9,6 +9,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.change.CaptureStart
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
+import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
@@ -209,8 +210,9 @@ internal class Recording(
         }
         // Before the configuration is touched: a wiring that fails part-way must leave no earlier run's
         // file for the test JVM to read, which then refuses and runs every test.
-        File(mapDir, AgentContract.RUN_FILE).delete()
-        File(mapDir, AgentContract.CHANGE_SET_FILE).delete()
+        ChangeSetFile.runFile(mapDir).delete()
+        ChangeSetFile.of(mapDir).delete()
+        ChangeSetFile.sweep(mapDir)
         // An earlier run's, killed before its decode, would make this run's decode leave the map alone.
         val parallelMarker = parallelRefusalMarker(CoverageDecoder.recordsDir(mapDir))
         parallelMarker.delete()
@@ -252,7 +254,7 @@ internal class Recording(
         loadedDir.deleteRecursively()
         startReading(mapDir)
 
-        val runFile = File(mapDir, AgentContract.RUN_FILE)
+        val runFile = ChangeSetFile.runFile(mapDir)
         val properties = Properties().apply {
             setProperty(AgentContract.MAP_DIR_PROPERTY, mapDir.path)
             setProperty(AgentContract.RECORDS_DIR_PROPERTY, recordsDir.path)
@@ -265,8 +267,11 @@ internal class Recording(
         }
 
         val agent = agentJar()
+        // Surefire fills in the process when it forks. Spelled out, the argLine would differ on every
+        // build, and Surefire names the statistics `runOrder=balanced` and `failedfirst` read after it.
+        project.properties.setProperty(PROCESS_PROPERTY, ChangeSetFile.process)
         val ours = "-javaagent:${quoted(agent.path)} -D${AgentContract.HOST_PROPERTY}=${AgentContract.HOST_MAVEN} " +
-            quoted("-D${AgentContract.RUN_FILE_PROPERTY}=${runFile.path}")
+            quoted("-D${AgentContract.RUN_FILE_PROPERTY}=${ChangeSetFile.runFile(mapDir, "@{$PROCESS_PROPERTY}").path}")
         val host = fork.argLine(project, configuration)
         child(configuration, "argLine").value = listOf(host, ours).filter(String::isNotEmpty).joinToString(" ")
         // A JVM per test class, as Gradle's forkEvery=1: a static a class built is never seen by the next.
@@ -966,6 +971,9 @@ internal class Recording(
             path.startsWith("$PROJECT_LOCAL_REPOSITORY/") || "/$PROJECT_LOCAL_REPOSITORY/" in path
         const val FAILSAFE = "maven-failsafe-plugin"
         const val INTERNAL_LOADED = "yoriwake.internal.loaded"
+
+        /** The module property the `argLine` names [ChangeSetFile.process] by. */
+        private const val PROCESS_PROPERTY = "yoriwake.internal.process"
 
         /** The fingerprint component saying the invocation's user properties are compared. */
         private const val USER_PROPERTIES_COMPONENT = "maven.user-properties"

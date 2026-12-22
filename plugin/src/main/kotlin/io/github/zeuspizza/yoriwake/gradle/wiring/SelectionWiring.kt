@@ -44,6 +44,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.widenToMapAge
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.change.BuildFileReach
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
+import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.change.ChangedFileSource
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFilesVerdict
@@ -249,10 +250,7 @@ internal fun TestTaskWiring.configureSelection(
         test.inputs.files(test.classpath).withPathSensitivity(org.gradle.api.tasks.PathSensitivity.RELATIVE)
             .withPropertyName("yoriwake.normalizationStrict")
     }
-    // Written by the action below; a file it could not write reads as a refusal in the test JVM.
-    val changeSetFile = File(mapDir, AgentContract.CHANGE_SET_FILE)
-    test.systemProperty(CHANGE_SET_FILE_PROPERTY, changeSetFile.absolutePath)
-    // The whole change set, as an input: the file is not one, and a different change set must
+    // The whole change set, as an input: the file holding it is not one, and a different change set must
     // re-run the task, or a change that forces a full run finds it up to date and runs nothing.
     // Only configuration-time state is an input; what the actions below set is not.
     // With a declaration, each path it can take out is in by its content as well: the name alone
@@ -336,6 +334,9 @@ internal fun TestTaskWiring.configureSelection(
         if (refusedAtExecution(test)) {
             return@doFirst
         }
+        // Named here, not while configuring: the file is this process's own. Before the step below, so
+        // one it could not write reads as a refusal in the test JVM.
+        test.systemProperty(CHANGE_SET_FILE_PROPERTY, ChangeSetFile.of(mapDir).absolutePath)
         runCatching { LastLook.handOver(mapDir).delete() }
         val filters = normalization?.filters()
         if (normalization != null && filters == null) {
@@ -367,10 +368,10 @@ internal fun TestTaskWiring.configureSelection(
         )
     }
 
-    refuseAChangedEnvironment(test, mapDir, environment, jacoco, changeSetFile, observing)
-    refuseAStaleChangeSet(project, test, mapDir, against, stamp, paths, jacoco, changeSetFile, buildMemo, observing, notReadByTests)
+    refuseAChangedEnvironment(test, mapDir, environment, jacoco, observing)
+    refuseAStaleChangeSet(project, test, mapDir, against, stamp, paths, jacoco, buildMemo, observing, notReadByTests)
     trusted?.let { listed ->
-        refuseAnUnverifiedMap(project, test, mapDir, listed.digest, jacoco, changeSetFile, observing)
+        refuseAnUnverifiedMap(project, test, mapDir, listed.digest, jacoco, observing)
     }
 }
 
@@ -703,7 +704,6 @@ private fun TestTaskWiring.refuseAnUnverifiedMap(
     mapDir: File,
     listed: String?,
     jacoco: JacocoTaskExtension?,
-    changeSetFile: File,
     observing: Boolean,
 ) {
     // Fingerprinted at execution, so a result cached under another verdict is never reused.
@@ -726,7 +726,7 @@ private fun TestTaskWiring.refuseAnUnverifiedMap(
         )
         refuse(test, kind, reason)
         if (!optimistic) MapProvenance.clear(mapDir)
-        runCatching { changeSetFile.delete() }
+        runCatching { ChangeSetFile.of(mapDir).delete() }
         applyCaptureDecision(
             test, mapDir, jacoco, observing,
             decideCapture(mapDir, mapUsable = false, fullRun = true, learnable = emptySet()),
@@ -745,13 +745,12 @@ private fun TestTaskWiring.refuseAChangedEnvironment(
     mapDir: File,
     rules: EnvironmentFingerprint.Rules,
     jacoco: JacocoTaskExtension?,
-    changeSetFile: File,
     observing: Boolean,
 ) {
     test.doFirst(YORIWAKE_ACTION) {
         if (refusedAtExecution(test)) return@doFirst
         SelectingStep.refuseAChangedEnvironment(
-            GradleSelectingHost(test, jacoco, mapDir), mapDir, environmentView(test), rules, changeSetFile, observing,
+            GradleSelectingHost(test, jacoco, mapDir), mapDir, environmentView(test), rules, observing,
         )
     }
 }
@@ -771,7 +770,6 @@ private fun TestTaskWiring.refuseAStaleChangeSet(
     stamp: String?,
     paths: List<String>,
     jacoco: JacocoTaskExtension?,
-    changeSetFile: File,
     buildMemo: BuildMemo?,
     observing: Boolean,
     notReadByTests: List<String>,
@@ -840,7 +838,7 @@ private fun TestTaskWiring.refuseAStaleChangeSet(
         test.logger.lifecycle("[yoriwake] ${test.path}: $reason, so the whole suite runs.")
         refuse(test, RefusalKind.CHANGE_SET_STALE, reason)
         // Never read under a refusal; deleted so a previous run's file is not mistaken for this one's.
-        runCatching { changeSetFile.delete() }
+        runCatching { ChangeSetFile.of(mapDir).delete() }
         if (now != null) {
             ForcingPaths.lines(test.path, ForcingPaths.classify(rootDir, mapDir, now - configured, sourceDirs, against))
                 .forEach { test.logger.lifecycle("[yoriwake] ${test.path}: $it") }

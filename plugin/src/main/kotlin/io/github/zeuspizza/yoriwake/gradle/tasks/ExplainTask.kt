@@ -21,6 +21,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.droppedInclude
 import io.github.zeuspizza.yoriwake.gradle.capture.readCaptureStamp
 import io.github.zeuspizza.yoriwake.gradle.capture.widenToMapAge
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
+import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.change.Declarations
 import io.github.zeuspizza.yoriwake.gradle.change.SelectingStep
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
@@ -583,7 +584,7 @@ internal abstract class ExplainTask : DefaultTask() {
             declaration: PathIgnore.Declaration? = ignore,
         ): SelectingStep.Worked {
             mapDir.copyRecursively(copy, overwrite = true)
-            properties.setProperty(AgentContract.CHANGE_SET_FILE_PROPERTY, File(copy, AgentContract.CHANGE_SET_FILE).absolutePath)
+            properties.setProperty(AgentContract.CHANGE_SET_FILE_PROPERTY, ChangeSetFile.of(copy).absolutePath)
             properties.setProperty(AgentContract.MODE_PROPERTY, strictness.token())
             val dependencyContext = dependencies?.let { held ->
                 DependencyRule.Context(

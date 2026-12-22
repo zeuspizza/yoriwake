@@ -58,7 +58,7 @@ class MapReplacedFunctionalTest : SelectionFunctionalFixture() {
         val map = File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }
         val saved = File(project, "lib/target/saved-map").apply { mkdirs() }
         // The map's own files, not what one run hands its forks.
-        map.listFiles().orEmpty().filter { it.isFile && it.name !in setOf("run.properties", "change-set") }
+        map.listFiles().orEmpty().filter { it.isFile && !it.name.startsWith("run-") && !it.name.startsWith("change-set") }
             .forEach { it.copyTo(File(saved, it.name)) }
         File(project, "lib/target/map-dir").writeText(map.absolutePath)
         File(project, "lib/fixtures/data.txt").writeText("two")

@@ -394,7 +394,7 @@ class ObservationFunctionalTest : FunctionalTestSupport() {
 
     /** The change set handed to the test JVM, without the timestamp `Properties` writes first. */
     private fun changeSet(dir: File) =
-        File(mapDir(dir), AgentContract.CHANGE_SET_FILE).readLines().filterNot { it.startsWith("#") && it != AgentContract.CHANGE_SET_END }
+        changeSetFile(mapDir(dir)).readLines().filterNot { it.startsWith("#") && it != AgentContract.CHANGE_SET_END }
 
     /**
      * The map files a capture writes, as text, with each record's duration dropped and each JVM id

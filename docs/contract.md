@@ -119,10 +119,10 @@ UTF-8, one entry per line unless stated.
 | `OBSERVATION_FILE` | `observation.json` | plugin | people, tools | After an observing run: the failing tests selection would have left out, and the recorded time of the tests it would have skipped. See [Observing before you select](reference.md#observing-before-you-select) |
 | `SELECTION_FILE` | `selection.tsv` | plugin | plugin, agent | After a selecting run that narrowed, at a clean tree: the tests that ran to an outcome, stamped. Removed after any other selecting run. See [The selection record](#the-selection-record) |
 | `COMPLEMENT_RECORD_FILE` | `complement.record` | plugin | agent | A complement run's copy of the selection record it validated. Removed by its decode |
-| `CHANGE_SET_FILE` | `change-set` | plugin | agent | The list-valued change-set properties of the last selecting run, in `java.util.Properties` format, ending with `CHANGE_SET_END` |
+| `CHANGE_SET_FILE` | `change-set` | plugin | agent | The start of the name: each build process writes its own `change-set-<machine>-<pid>`, so two builds at once never read each other's. The list-valued change-set properties of its last selecting run, in `java.util.Properties` format, ending with `CHANGE_SET_END` |
 | `CHANGE_SET_END` | `#end` | plugin | agent | The last line of a whole `change-set`. Without it the file is refused |
 | `RAW_DIR` | `raw` | agent | plugin, agent | Raw records, one directory per worker. Cleared before every run |
-| `RUN_FILE` | `run.properties` | plugin (Maven) | agent | Every contract property for the execution's test JVMs, `java.util.Properties` form, ending with `RUN_FILE_END` |
+| `RUN_FILE` | `run.properties` | plugin (Maven) | agent | Each Maven process writes its own, `run-<machine>-<pid>.properties`. Every contract property for the execution's test JVMs, `java.util.Properties` form, ending with `RUN_FILE_END` |
 | `RUN_FILE_END` | `#end` | plugin (Maven) | agent | The run file's last line |
 
 The plugin keeps other files here for its own use. They are not part of the contract.

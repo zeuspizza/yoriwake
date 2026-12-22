@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle
 
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import org.gradle.testkit.runner.GradleRunner
 import org.jacoco.core.data.ExecutionDataReader
 import org.jacoco.core.data.ExecutionDataStore
@@ -7,6 +8,10 @@ import org.jacoco.core.data.SessionInfoStore
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+
+/** The last change set written in [mapDir]: each daemon that ran a selecting build keeps its own. */
+internal fun changeSetFile(mapDir: File): File =
+    mapDir.listFiles().orEmpty().filter { it.name.startsWith("${AgentContract.CHANGE_SET_FILE}-") }.maxBy(File::lastModified)
 
 /**
  * Drives a real Gradle build with the plugin applied.

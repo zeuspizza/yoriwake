@@ -405,6 +405,29 @@ class SelectionFunctionalTest : FunctionalTestSupport() {
         assertEquals("unmappable-paths", notes["full-run-kind"])
     }
 
+    @Test
+    fun `a selecting run writes its daemon's own change set and clears an ended build's`(@TempDir dir: File) {
+        // A name taken while configuring would be stored, and another daemon would reuse it.
+        // One JVM per class, so BetaTest is not selected for sharing one with the change.
+        val script = minimalBuild + "\ntasks.test { setForkEvery(1) }\n" +
+            """gradle.taskGraph.whenReady { println("configured=" + tasks.test.get().systemProperties["yoriwake.change.file"]) }"""
+        build(dir, "build.gradle.kts" to script, oneClass, oneTest, secondClass, secondTest)
+        committed(dir)
+        runner(dir, "test").build()
+        val mapDir = File(dir, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory)
+        // As a yoriwake that kept one file per task left it, naming another change.
+        val shared = File(mapDir, AgentContract.CHANGE_SET_FILE).apply { writeText("yoriwake.change.classes=dev.sample.Beta\n#end\n") }
+        File(dir, oneClass.first).writeText(oneClass.second.replace("n * 2", "n + n"))
+        File(dir, "build/test-results").deleteRecursively()
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+
+        assertEquals(setOf("dev.sample.AlphaTest"), ranTests(dir), output)
+        assertContains(output, "configured=null")
+        assertFalse(shared.exists(), "the shared change set is still there")
+        assertContains(changeSetFile(mapDir).readText(), "yoriwake.change.classes=dev.sample.Alpha")
+    }
+
     private val orphanClass = "src/main/java/dev/sample/Orphan.java" to """
         package dev.sample;
         public class Orphan { public int once() { return 1; } }

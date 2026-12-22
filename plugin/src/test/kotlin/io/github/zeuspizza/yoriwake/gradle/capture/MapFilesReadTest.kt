@@ -11,7 +11,6 @@ class MapFilesReadTest {
 
     /** Named in a `File(mapDir, …)` in the plugin or agent and deliberately not digested, each with why. */
     private val excluded = mapOf(
-        "CHANGE_SET_FILE" to "rewritten by every selecting run before its tests start",
         "RAW_DIR" to "the run's own records, cleared before it starts",
         "DECISIONS_FILE" to "written by the run, read by nothing that decides",
         "EXPLANATION_FILE" to "a report",

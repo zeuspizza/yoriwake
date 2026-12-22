@@ -85,7 +85,7 @@ class OptimisticModeFunctionalTest {
     /** The map's files a run selects from, by digest, without the records each run writes of itself. */
     private fun mapDigest(project: File): Map<String, String> {
         val root = mapDir(project)
-        val perRun = listOf("decisions.tsv", "change-set", "selection.tsv", "task-facts", "explain.json", "run.properties")
+        val perRun = listOf("decisions.tsv", "change-set", "selection.tsv", "task-facts", "explain.json", "run-")
         return root.walkTopDown().filter(File::isFile)
             .map { it.relativeTo(root).invariantSeparatorsPath }
             .filterNot { path -> path.startsWith("raw/") || path.endsWith(".pending") || perRun.any { path.startsWith(it) } }
@@ -116,6 +116,41 @@ class OptimisticModeFunctionalTest {
         // B2, CounterTest and GreeterTest all run after B1 builds the context.
         assertContains(warnings(output).single(), "optimistic mode: 3 tests the safe rule runs were left out")
         assertEquals(before, mapDigest(project))
+    }
+
+    @Test
+    fun `a selecting run hands its test JVMs its own process's files and clears an ended build's`(@TempDir dir: File) {
+        val project = captured(dir)
+        // As a yoriwake that kept one file per execution left them.
+        val shared = listOf("change-set", "run.properties").map { name -> File(mapDir(project), name).apply { writeText("#end\n") } }
+
+        val output = FunctionalMaven.run(maven, project, *select).succeeded().output
+
+        // One of each: the capture was another Maven process, which has ended.
+        val own = mapDir(project).list().orEmpty().filter { it.startsWith("change-set") || it.startsWith("run") && it.endsWith(".properties") }
+        assertEquals(2, own.size, "$own\n$output")
+        assertTrue(own.all { Regex("""(change-set|run)-.+-\d+(\.properties)?""").matches(it) }, "$own")
+        assertTrue(shared.none(File::exists), "$own")
+        // Only a run file it read whole tells the test JVM to select.
+        assertTrue(reasons(project).values.none { it == "DAEMON_REFUSED" }, output)
+    }
+
+    @Test
+    fun `a second build finds Surefire's run statistics and clears the first's files`(@TempDir dir: File) {
+        val project = FunctionalMaven.copy(FunctionalMaven.demo, dir)
+        File(project, "lib/pom.xml").apply {
+            writeText(readText().replace(
+                "</project>",
+                "  <build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId>" +
+                    "<configuration><runOrder>balanced</runOrder></configuration></plugin></plugins></build>\n</project>",
+            ))
+        }
+
+        repeat(2) { FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded() }
+
+        // Surefire names the file after its configuration, the argLine included.
+        assertEquals(1, File(project, "lib").list().orEmpty().count { it.startsWith(".surefire-") })
+        assertEquals(1, mapDir(project).list().orEmpty().count { it.startsWith("run-") })
     }
 
     @Test

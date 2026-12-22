@@ -217,7 +217,7 @@ class AuditAndExplainFunctionalTest {
         val map = File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }
         assertTrue(File(map, "explain.json").isFile, "no explain.json in $map")
         assertContains(File(map, "explain.json").readText(), "\"classes\": [\"dev.demo.lib.Greeter\"] }")
-        assertFalse(File(map, "change-set").exists() || File(map, "selection-start.pending").exists(), "explain wrote into the map")
+        assertFalse(map.list().orEmpty().any { it.startsWith("change-set") } || File(map, "selection-start.pending").exists(), "explain wrote into the map")
     }
 
     @Test
@@ -284,7 +284,7 @@ class AuditAndExplainFunctionalTest {
         assertContains(answer, "\"runCommand\": \"mvn verify -Dyoriwake.select -Dyoriwake.base=HEAD\"")
         assertTrue(out.listFiles().orEmpty().any { it.name.startsWith("project-dev.demo-lib") }, out.list().orEmpty().joinToString())
         val map = File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }
-        assertFalse(File(map, "change-set").exists() || File(map, "explain.json").exists(), "the query wrote into the map")
+        assertFalse(map.list().orEmpty().any { it.startsWith("change-set") } || File(map, "explain.json").exists(), "the query wrote into the map")
     }
 
     @Test

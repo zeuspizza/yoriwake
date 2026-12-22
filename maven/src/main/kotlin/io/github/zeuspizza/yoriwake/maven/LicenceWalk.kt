@@ -12,7 +12,7 @@ internal class LicenceFileSet(val includes: List<String>, val excludes: List<Str
 /** A file of each kind `.yoriwake/` holds, relative to the module, to match a set's includes against. */
 private val STATE_FILES = listOf(
     ".yoriwake/yoriwake-capture-stats.pending",
-    ".yoriwake/yoriwake/module/run.properties",
+    ".yoriwake/yoriwake/module/run-host-1.properties",
     ".yoriwake/yoriwake/module/index.tsv",
     ".yoriwake/yoriwake/module/raw/worker/overhead.txt",
 )

@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.breaking
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -142,10 +143,17 @@ class GitAndMapAgeAttempts : BreakAttempt() {
     // in place. A directory left where the change-set file goes cannot be replaced or deleted.
     @Test
     fun `a change-set file that cannot be written refuses`(@TempDir dir: File) {
-        val result = attempt(dir, "dev.sample.A9CodecTest", Aim.Forced("change-set-unreadable"), suite) {
-            changeCodec(it)
-            File(mapDir(it), "${AgentContract.CHANGE_SET_FILE}/left-behind").apply { parentFile.mkdirs() }.writeText("x")
-        }
+        // The file is the daemon's own, so only the build can name it.
+        val name = ChangeSetFile.of(File("."), "PROCESS").name
+        val machine = ChangeSetFile.process.substringBeforeLast('-')
+        val script = minimalBuild + "\n" + """
+            if (providers.gradleProperty("yoriwake.select").isPresent) {
+                val name = "$name".replace("PROCESS", "$machine-" + ProcessHandle.current().pid())
+                file(".gradle/yoriwake").listFiles()!!.single { it.isDirectory }.resolve(name + "/left-behind")
+                    .apply { parentFile.mkdirs() }.writeText("x")
+            }
+        """.trimIndent()
+        val result = attempt(dir, "dev.sample.A9CodecTest", Aim.Forced("change-set-unreadable"), suite, script) { changeCodec(it) }
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
