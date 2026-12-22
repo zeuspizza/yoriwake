@@ -1396,6 +1396,8 @@ def case_every_sharded_suite_runs_all_its_shards():
         if not task or not upload or upload.group(2) != task.group(2) or upload.group(3) != str(n):
             problems += fail(f"{name}: its artifact name does not name its task and shard count")
             continue
+        if upload.group(1) != functional_shards.artifact_prefix(f"{module}/{os_name}/{task.group(2)}"):
+            problems += fail(f"{name}: the shard table's script does not find its artifacts ({upload.group(1)}*)")
         if f"path: {module}/build/test-results/{task.group(2)}/*.xml" not in job:
             problems += fail(f"{name}: it does not upload {task.group(2)}'s results")
         if f"pattern: {upload.group(1)}*\n" not in check:
@@ -1421,7 +1423,7 @@ def case_the_table_puts_each_class_in_one_shard_longest_first():
             handle.write('<testsuite><testcase classname="a.AlphaTest" name="t()" time="9"/></testsuite>')
         path = os.path.join(root, "table.json")
         with contextlib.redirect_stdout(io.StringIO()):
-            functional_shards.write_table(os.path.join(root, "shards"), "plugin/linux/functionalTest", 2, path)
+            functional_shards.write_table([os.path.join(root, "shards")], "plugin/linux/functionalTest", 2, path)
         with open(path, encoding="utf-8") as handle:
             table = json.load(handle)
     shards = table.get("plugin/linux/functionalTest", {}).get("2", {})
@@ -1431,6 +1433,133 @@ def case_the_table_puts_each_class_in_one_shard_longest_first():
     if functional_shards.assign({"b": 1.0, "a": 1.0}, 2) != {"a": 1, "b": 2}:
         problems += fail("equal times did not give the same table every time")
     return problems
+
+
+def case_the_table_takes_the_mean_of_each_class_over_the_runs_that_have_it():
+    problems = 0
+    suite = "plugin/linux/functionalTest"
+    with tempfile.TemporaryDirectory() as root:
+        runs = []
+        # The second run has no result for Beta, as when its shard was cancelled; Gone was removed.
+        for run, times in (("1", {"a.AlphaTest": 2, "a.BetaTest": 8, "a.Gone": 90}), ("2", {"a.AlphaTest": 4})):
+            runs.append(os.path.join(root, run))
+            for artifact, factor in (("functional-linux-functionalTest-1-of-5", 1),
+                                     # Another suite's results in the same run are not this one's.
+                                     ("functional-linux-functionalTestGradle9-1-of-5", 100)):
+                os.makedirs(os.path.join(root, run, artifact))
+                with open(os.path.join(root, run, artifact, "TEST-1.xml"), "w", encoding="utf-8") as handle:
+                    handle.write("<testsuite>" + "".join(
+                        f'<testcase classname="{name}" name="t()" time="{seconds * factor}"/>'
+                        for name, seconds in times.items()) + "</testsuite>")
+        means = functional_shards.mean_times(runs, suite)
+        if means != {"a.AlphaTest": 3.0, "a.BetaTest": 8.0, "a.Gone": 90.0}:
+            problems += fail(f"the mean times were {means}")
+        path = os.path.join(root, "table.json")
+        functional_shards.write_table(runs, suite, 2, path, sources={"a.AlphaTest", "a.BetaTest"})
+        with open(path, encoding="utf-8") as handle:
+            table = json.load(handle)
+        if table != {suite: {"2": {"a.AlphaTest": 2, "a.BetaTest": 1}}}:
+            problems += fail(f"the table kept a class the sources no longer have: {table}")
+    return problems
+
+
+def case_a_test_class_with_no_shard_table_entry_is_named_with_the_entry_to_add():
+    problems = 0
+    suite = "plugin/linux/functionalTest"
+    with tempfile.TemporaryDirectory() as root:
+        modules = {"plugin": (_sources(root, SHARD_SOURCES), functional_shards.SEPARATE_PACKAGE)}
+        full = {suite: {"5": {"a.AlphaTest": 1, "a.BetaTest": 1}}}
+        if functional_shards.unplaced(full, modules):
+            problems += fail("a table with every class was reported")
+        found = functional_shards.unplaced({suite: {"5": {"a.AlphaTest": 1}}}, modules)
+        # Only the suite and count that lack the class are named.
+        modules["maven"] = modules["plugin"]
+        whole, partly = {"a.AlphaTest": 1, "a.BetaTest": 1}, {"a.AlphaTest": 1}
+        maven = functional_shards.unplaced({suite: {"4": whole, "5": whole},
+                                            "maven/linux/functionalTest": {"4": whole, "5": partly}}, modules)
+        if len(maven) != 1 or 'to "maven/linux/functionalTest", "5"' not in maven[0]:
+            problems += fail(f"a class missing from one Maven count was reported as {maven}")
+    # The shard the build files give the name: its CRC32, 1212344287, % 5 + 1.
+    if len(found) != 1 or f'add "a.BetaTest": 3 to "{suite}", "5"' not in found[0]:
+        problems += fail(f"a class missing from the table was reported as {found}")
+    return problems
+
+
+def case_the_table_command_reports_what_no_run_measured():
+    problems = 0
+    before = functional_shards.TABLE, functional_shards.MODULES
+    suite = "plugin/linux/functionalTest"
+    with tempfile.TemporaryDirectory() as root:
+        run, empty = os.path.join(root, "shards"), os.path.join(root, "empty")
+        _shard(root, 1, 2, ["a.AlphaTest"])
+        os.makedirs(empty)
+        functional_shards.TABLE = os.path.join(root, "table.json")
+        functional_shards.MODULES = {
+            "plugin": (_sources(root, SHARD_SOURCES), functional_shards.SEPARATE_PACKAGE)}
+        try:
+            # Beta: measured by no run, with no entry; then with an estimated one, which is kept.
+            for entries, code, said, placed in (
+                    ({}, 1, "not measured: a.BetaTest has no shard", {"a.AlphaTest": 1}),
+                    ({"a.BetaTest": 2}, 0, "not measured: a.BetaTest keeps shard 2",
+                     {"a.AlphaTest": 1, "a.BetaTest": 2})):
+                with open(functional_shards.TABLE, "w", encoding="utf-8") as handle:
+                    json.dump({suite: {"2": entries}}, handle)
+                printed = io.StringIO()
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(printed):
+                    got = functional_shards.main(["table", run, empty, "--suite", suite, "--count", "2"])
+                with open(functional_shards.TABLE, encoding="utf-8") as handle:
+                    table = json.load(handle)[suite]["2"]
+                if got != code or table != placed or said not in printed.getvalue():
+                    problems += fail(f"table over {entries} exited {got} with {table}: {printed.getvalue()}")
+                if f"{empty} has no functional-linux-functionalTest-* results" not in printed.getvalue():
+                    problems += fail(f"a run with no results was not named: {printed.getvalue()}")
+        finally:
+            functional_shards.TABLE, functional_shards.MODULES = before
+    return problems
+
+
+def case_a_shard_table_change_names_the_modules_whose_entries_moved():
+    problems = 0
+    base = {"plugin/linux/a": {"2": {"a.A": 1}}, "maven/linux/a": {"2": {"m.M": 1}}}
+    scenarios = (
+        ({**base, "plugin/linux/a": {"2": {"a.A": 1, "a.B": 2}}}, {"plugin"}),
+        ({**base, "maven/linux/a": {"2": {"m.M": 2}}}, {"maven"}),
+        ({"plugin/linux/a": base["plugin/linux/a"]}, {"maven"}),
+        (base, set()),
+        ([], None),
+    )
+    with tempfile.TemporaryDirectory() as repo:
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.email=t@example.com", "-c", "user.name=t", *args],
+                                  cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+
+        def committed(table):
+            with open(os.path.join(repo, ci.FUNCTIONAL_SHARD_TABLE), "w", encoding="utf-8") as handle:
+                json.dump(table, handle)
+            git("add", "-A")
+            git("commit", "-q", "--allow-empty", "-m", "table")
+            return git("rev-parse", "HEAD")
+
+        git("init", "-q")
+        os.makedirs(os.path.join(repo, ".github"))
+        start = committed(base)
+        for table, expected in scenarios:
+            found = ci.shard_table_modules(start, committed(table), repo)
+            if found != expected:
+                problems += fail(f"the modules of table {table} were {found}, should be {expected}")
+            git("checkout", "-q", start)
+    return problems
+
+
+def case_every_functional_test_class_has_a_shard_table_entry():
+    """A class with no entry is placed by hash whatever its time, on top of a shard already balanced
+    to its share."""
+    with open(functional_shards.TABLE, encoding="utf-8") as handle:
+        table = json.load(handle)
+    # A malformed table fails the case that names its problems, and cannot be searched here.
+    if functional_shards.table_problems(table):
+        return 0
+    return sum(fail(problem) for problem in functional_shards.unplaced(table))
 
 
 def case_a_table_the_filters_cannot_use_is_reported():
@@ -2054,6 +2183,7 @@ def case_a_change_runs_the_verify_jobs_its_paths_can_affect():
         (".github/workflows/verify.yml",): every,
         (".github/ci.py",): every,
         (".github/functional-shards.json",): every,
+        (".github/functional-shards.json", "plugin/src/functionalTest/kotlin/A.kt"): every,
         ("scripts/yoriwake.init.gradle.kts",): every,
         ("maven/src/main/kotlin/A.kt",): (True, True, False),
         ("plugin/src/test/kotlin/A.kt", "bench/run.py"): (True, False, True),
@@ -2083,6 +2213,21 @@ def case_a_change_runs_the_verify_jobs_its_paths_can_affect():
         # The coverage gate runs on `gradle` and reads the unit build's coverage data.
         if (answer["gradle"] or answer["maven"]) and not answer["unit"]:
             problems += fail(f"scope({list(paths)}) needs a suite but not the build that feeds it")
+    # A shard table change needs the suites of the modules whose entries it changes.
+    table = ci.FUNCTIONAL_SHARD_TABLE
+    for paths, modules, expected in (
+            ([table], {"plugin"}, (True, False, True)),
+            ([table], {"maven"}, (True, True, False)),
+            ([table], {"plugin", "maven"}, every),
+            ([table], set(), every),
+            ([table, "plugin/src/functionalTest/kotlin/A.kt"], {"plugin"}, (True, False, True)),
+            ([table, "plugin/src/functionalTest/kotlin/A.kt"], {"maven"}, every),
+            ([table, "core/src/main/kotlin/A.kt"], {"plugin"}, every),
+            (["bench/run.py"], {"plugin"}, none)):
+        answer = ci.scope(paths, modules)
+        got = (answer["unit"], answer["maven"], answer["gradle"])
+        if got != expected:
+            problems += fail(f"scope({paths}, {modules}) is {got}, should be {expected}")
     # A git that cannot list the change is no answer, and runs everything.
     printed = io.StringIO()
     with contextlib.redirect_stdout(printed):
@@ -7505,6 +7650,11 @@ CASES = (
     case_every_sharded_suite_runs_all_its_shards,
     case_no_downloaded_shard_is_every_shard_missing,
     case_the_table_puts_each_class_in_one_shard_longest_first,
+    case_the_table_takes_the_mean_of_each_class_over_the_runs_that_have_it,
+    case_a_test_class_with_no_shard_table_entry_is_named_with_the_entry_to_add,
+    case_the_table_command_reports_what_no_run_measured,
+    case_a_shard_table_change_names_the_modules_whose_entries_moved,
+    case_every_functional_test_class_has_a_shard_table_entry,
     case_a_table_the_filters_cannot_use_is_reported,
     case_the_committed_table_is_usable_and_names_only_suites_the_workflow_shards,
     case_the_maven_source_scan_leaves_out_its_break_attempts,

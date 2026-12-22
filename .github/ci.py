@@ -230,12 +230,17 @@ def no_suite_reads(path):
             or (path.startswith(".github/") and path not in VERIFY_READS))
 
 
-def scope(paths):
+# Which shard runs each functional class of either module.
+FUNCTIONAL_SHARD_TABLE = ".github/functional-shards.json"
+
+
+def scope(paths, table_modules=None):
     """Which of verify.yml's job groups a change to `paths` needs: `unit` (the Gradle build),
     `maven` (the Maven suite's shards) and `gradle` (the Gradle functional suites, the map jobs and
     the coverage gate). Docs only needs none; a change only to paths no suite reads needs none; a
-    checked doc needs `unit`; one to `maven/` or `plugin/` besides those needs its own; anything
-    else, or no paths, needs all."""
+    checked doc needs `unit`; one to `maven/` or `plugin/` besides those needs its own, and one to
+    the shard table that of `table_modules`, the modules whose entries it changes; anything else, a
+    table change with no such module, or no paths, needs all."""
     paths = [path for path in paths if path.strip()]
     if not paths:
         return {"unit": True, "maven": True, "gradle": True}
@@ -251,9 +256,25 @@ def scope(paths):
             answer.update(unit=True, maven=True)
         elif path.startswith("plugin/") and not path.startswith(PLUGIN_SHARED_WITH_MAVEN):
             answer.update(unit=True, gradle=True)
+        elif path == FUNCTIONAL_SHARD_TABLE and table_modules:
+            answer.update({"maven" if module == "maven" else "gradle": True for module in table_modules}, unit=True)
         else:
             return {"unit": True, "maven": True, "gradle": True}
     return answer
+
+
+def shard_table_modules(base, head, cwd=None):
+    """The modules whose shard table entries a pull request changes, or None when the table cannot be
+    read on both sides."""
+    try:
+        merge_base = _git(["merge-base", base, head], cwd).strip()
+        before, after = (json.loads(_git(["show", f"{commit}:{FUNCTIONAL_SHARD_TABLE}"], cwd))
+                         for commit in (merge_base, head))
+        return {suite.split("/", 1)[0] for suite in before.keys() | after.keys()
+                if before.get(suite) != after.get(suite)}
+    except (OSError, subprocess.CalledProcessError, ValueError, AttributeError):
+        return None
+
 
 # What runs and judges the guards, the modules they import included, and this script, which picks
 # them: no guard mutates it, so a change to it keeps fast mode, or every guard on the shipped sources.
@@ -1533,7 +1554,7 @@ def main(argv=None):
 
     if args.command == "scope":
         paths = changed_paths(args.base, args.head)
-        answer = scope(paths if paths is not None else [])
+        answer = scope(paths if paths is not None else [], shard_table_modules(args.base, args.head))
         for name in ("unit", "maven", "gradle"):
             print(f"{name}={'true' if answer[name] else 'false'}")
         return 0
