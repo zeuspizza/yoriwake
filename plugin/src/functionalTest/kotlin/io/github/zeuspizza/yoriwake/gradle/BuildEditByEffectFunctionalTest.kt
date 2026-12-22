@@ -106,6 +106,37 @@ class BuildEditByEffectFunctionalTest : FunctionalTestSupport() {
         assertEquals("build-edit-task-actions", refusal(dir), output)
     }
 
+    /**
+     * [minimalBuild] with GraalVM's native plugin, which adds an action to the test task. The newest
+     * release, pinned so a change in its internals shows up here first.
+     */
+    private val graalVmBuild = minimalBuild.replace(
+        "id(\"io.github.zeuspizza.yoriwake\")",
+        "id(\"org.graalvm.buildtools.native\") version \"1.1.21\"\n    id(\"io.github.zeuspizza.yoriwake\")",
+    )
+
+    @Test
+    fun `a build edit that leaves the test task as recorded runs nothing extra, GraalVM's native plugin applied`(@TempDir dir: File) {
+        captured(dir, graalVmBuild)
+        File(dir, "build.gradle.kts").appendText("\n// a comment the build ignores\n")
+
+        val output = selecting(dir)
+
+        assertEquals(emptySet(), ranTests(dir), output)
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+    }
+
+    @Test
+    fun `a build edit that adds an action named as the GraalVM plugin's runs every test`(@TempDir dir: File) {
+        captured(dir, graalVmBuild)
+        File(dir, "build.gradle.kts").appendText("\ntasks.test { doFirst(\"cleanup test ids\") { println(\"before the tests\") } }\n")
+
+        val output = selecting(dir)
+
+        assertEquals(all, ranTests(dir), output)
+        assertEquals("build-edit-task-actions", refusal(dir), output)
+    }
+
     @Test
     fun `a file a task the test task depends on writes, read by path, runs every test when the build changes it`(@TempDir dir: File) {
         val reader = "src/test/java/dev/sample/FixtureTest.java" to """

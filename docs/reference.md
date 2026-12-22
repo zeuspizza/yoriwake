@@ -2714,7 +2714,9 @@ Otherwise every test runs, naming why:
   two actions of the `org.gradle.test-retry` plugin, the six the Develocity plugin adds to every
   test task (its built-in test retry, Test Distribution, Predictive Test Selection and build scan;
   checked with the Develocity plugin 4.0.2 to 4.6.1, and a later version that renames them runs
-  every test) and the one action JaCoCo adds. So does a
+  every test), the one the `org.graalvm.buildtools.native` plugin adds to clean its test-id
+  directory (checked with 0.9.2 to 1.1.21; its native-image agent adds others, which run every test:
+  releases 0.9.12 to 1.1.3 add them with the agent off too) and the one action JaCoCo adds. So does a
   task the test task depends on that runs actions but declares no outputs: nothing shows what it
   writes.
 - What a task the test task depends on wrote off its classpath differs
