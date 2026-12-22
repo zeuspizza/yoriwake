@@ -3059,18 +3059,17 @@ shared-JVM window alone, so optimistic mode leaves it out. So does a test that o
 changed constant or annotation (a scan, a condition, a reflective lookup), which the safe rule
 selects through the same windows.
 
-What it misses, measured at 0.10.0 (`aaad2f9`): replayed offline from the per-test rules recorded
-on 354 narrowed generated edits in 37 open-source projects, it would have missed 18 of the 3,910
-failures the two windows put at risk (0.46%), with dubbo, kafka, micrometer and opentelemetry-java
-the suites over 5%: suites not to use it on. How far it narrows: it ran 251,696 of the 650,157
-tests the safe rule ran on those edits (61.3% fewer); on the 213 of them in single-JVM suites the
-median ran 44.3 percentage points less of the suite, but the answer is per suite: 67 to 94 points
-on grpc-java, camel, spring-test, spring-boot, dubbo, mockk, spring-security, moshi and
-spring-framework; at most 6 on armeria, iceberg, junit5, kotlinx-serialization,
-spring-boot-webmvc-test, spring-petclinic, conductor, micronaut-core and kestra. Shares of tests,
-not of time. On the latest real commits of 12 projects it missed none of 6 failures at risk, a weak
-figure on its own: few real commits break a test. [What each setting buys](#what-each-setting-buys-measured)
-sets it beside the other settings.
+What it misses, measured at 0.11.0 (`2b528a8`): replayed offline from the per-test rules recorded
+on GAP(sweep: narrowed changes) narrowed generated edits in GAP(sweep: projects) open-source
+projects, it would have missed GAP(sweep: missed) of the GAP(sweep: at risk) failures the two
+windows put at risk (GAP(sweep: share)), with GAP(sweep: suites over 5%) the suites over 5%: suites
+not to use it on. How far it narrows: it ran GAP(sweep: tests run) of the GAP(sweep: tests the safe
+rule ran) tests the safe rule ran on those edits (GAP(sweep: share) fewer); on the GAP(sweep: edits)
+of them in single-JVM suites the median ran GAP(sweep: points) percentage points less of the suite,
+but the answer is per suite: GAP(sweep: the suites it narrows most, and those it hardly narrows).
+Shares of tests, not of time. On the real commits measured it missed GAP(history: missed of at
+risk), a weak figure on its own: few real commits break a test.
+[What each setting buys](#what-each-setting-buys-measured) sets it beside the other settings.
 
 What the run says and keeps:
 
@@ -3271,85 +3270,81 @@ the Gradle plugin.
 
 ## What each setting buys, measured
 
-Measured at 0.10.0 (`aaad2f9`) on two samples, on GitHub's shared runners. Generated edits: 460
-single-file changes that break tests, in 39 open-source Gradle and Maven projects, each selected
-against a map recorded with each setting. Real commits: the 20 latest first-parent commits of 12
-projects ([per project](#real-commits-per-project)), each selected against its parent's map and
-checked against its own full run; the real-commit columns do not compare with earlier releases'
+Measured at 0.11.0 (`2b528a8`) on two samples, on GitHub's shared runners. Generated edits:
+GAP(sweep: changes) single-file changes that break tests, in GAP(sweep: projects) open-source Gradle
+and Maven projects, each selected against a map recorded with each setting. Real commits:
+GAP(history: commits measured) commits of GAP(history: projects) projects, chosen by kind of change
+([by kind](#real-commits-per-project)), each selected against its parent's map and checked against
+its own full run; the real-commit columns do not compare with earlier releases'
 ([history](history.md)). Rows of one sample, not rates.
 
 | Setting | Projects | Changes | Failures missed | Tests selected per change (median) | Share of suite (median) | Recording time vs default | Real commits: test executions of full | Real commits: missed of at risk |
 |---|--:|--:|--:|--:|--:|---|--:|--:|
-| Default (shared recording) | 39 | 460 (354 narrowed) | 0 of 5,064 | 1,523 | 100.0% | 1x | 73.1% | 0 of 6 |
-| Isolated recording (`isolatedCapture`), forks 2, 4 | 34 | 407 (334 narrowed) | 9 of 4,736 (9 order-dependent) | 676 | 65.8% | 4.06x (median of 34 projects) | 28.8% | 0 of 1 |
-| &nbsp;&nbsp;default on the same rows |  | 407 (321 narrowed) | 0 of 4,736 | 1,523 | 100.0% |  |  |  |
-| Isolated-capture budget (`isolatedCaptureBudget`), 2x | 18 | 227 (212 narrowed) | 5 of 2,570 (5 order-dependent) | 797 | 83.4% | 1.27x (median of 18 projects) | not measured | not measured |
-| &nbsp;&nbsp;default on the same rows |  | 227 (200 narrowed) | 0 of 2,570 | 1,013 | 100.0% |  |  |  |
-| Optimistic mode (`mode=optimistic`) | 37 | 354 (354 narrowed) | 18 of 3,917 | 210 | 31.8% | same as default (records nothing of its own) | 69.5% | 0 of 6 |
-| &nbsp;&nbsp;default on the same rows |  | 354 (354 narrowed) | 0 of 3,917 | 1,220 | 100.0% |  |  |  |
+| Default (shared recording) | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) | 1x | GAP(history) | GAP(history) |
+| Isolated recording (`isolatedCapture`), forks GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(history) | GAP(history) |
+| &nbsp;&nbsp;default on the same rows |  | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) |  |  |  |
+| Isolated-capture budget (`isolatedCaptureBudget`), 2x | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) | not measured | not measured |
+| &nbsp;&nbsp;default on the same rows |  | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) |  |  |  |
+| Optimistic mode (`mode=optimistic`) | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) | same as default (records nothing of its own) | GAP(history) | GAP(history) |
+| &nbsp;&nbsp;default on the same rows |  | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) |  |  |  |
 
 - **Failures missed:** the induced failures a setting's selection did not run, of those induced on
-  the same changes; only a change that narrowed could miss one. The default missed none. Every miss
-  of the isolated recording and the budget is an [order-dependent test](#what-is-not-supported): it
-  passes alone and fails only in the order the narrowed run put it in. Optimistic mode's misses are
-  the cost it is chosen for.
+  the same changes; only a change that narrowed could miss one. GAP(sweep: the default's misses, and
+  which of the isolated recording's and the budget's are [order-dependent](#what-is-not-supported)).
+  Optimistic mode's misses are the cost it is chosen for.
 - **Each setting is compared on the changes both it and the default measured**, with the default's
-  figures on those changes beneath it. Isolated recording and the budget are Gradle-only here:
-  camel, dubbo and jsoup are Maven projects. Isolated recording has no result for
-  bitwarden-android and kotest, the budget none for anki-android, detekt, duckduckgo-android,
-  gradle, grpc-java, iceberg, junit5, kafka, Kafka's `core` module, kotest, kotlinx-serialization,
-  ktlint, moshi, okhttp, spring-boot, spring-boot-webmvc-test, spring-framework and spring-test.
-  mockito's two builds have none at all: every selecting run there ran all tests on Kotlin's live
-  daemon session file, which 0.10.0 still counted as a change. The budget row is the
-  first budgeted recording after a shared one. Optimistic mode is replayed offline from each
-  narrowed change's decision record.
-- **Tests and shares count tests, not time.** The default's median share is 100% because most
-  changes still ran the whole suite; a narrowed run also keeps its fixed costs (configuration,
-  compilation, JVM start).
+  figures on those changes beneath it. GAP(sweep: the projects without an isolated, a budget or any
+  result, and why). The budget row is the first budgeted recording after a shared one. Optimistic
+  mode is replayed offline from each narrowed change's decision record.
+- **Tests and shares count tests, not time.** GAP(sweep: why the default's median share is what it
+  is); a narrowed run also keeps its fixed costs (configuration, compilation, JVM start).
 - **Recording time** is each project's recording with the setting over its shared recording in the
   same job, the median of those ratios.
-- **Real commits** rarely break a test: 6 failures were at risk over the 12 projects, 4 of them in
-  commons-io. "0 missed" there is weak alone; the generated edits stay the figure for what a
-  setting misses. The isolated row there is resilience4j's 20 commits alone, and optimistic mode's
-  counts the commits it answered, all 224.
-- **Where a miss was possible:** over the 44 projects of the same run, the default's selections
-  left out tests on 88 changes that broke tests; 935 failures were induced there and none was
-  missed.
+- **Real commits** rarely break a test: GAP(history: failures at risk, and in which projects). A "0
+  missed" there is weak alone; the generated edits stay the figure for what a setting misses.
+  GAP(history: what the isolated and optimistic rows cover).
+- **Where a miss was possible:** over the GAP(sweep: projects) projects of the same run, the
+  default's selections left out tests on GAP(sweep: miss-possible changes) changes that broke tests;
+  GAP(sweep: induced failures) failures were induced there and GAP(sweep: missed) missed.
 
 ### Real commits, per project
 
-The default setting's real-commit figures above, per project, at 0.10.0 (`aaad2f9`): the 20 latest
-first-parent commits of each project's default branch, each selected against its parent's map and
-checked against its own full run. Fewer executions is the share of test executions the selection
-did not run, pooled over the project's commits; at risk is the tests that fail at a commit and
-passed at its parent. One run each. This run measured 12 projects; earlier releases' tables are in
-[the history](history.md).
+The default setting's real-commit figures above, by kind of change and per project, at 0.11.0
+(`2b528a8`): commits picked from the projects' histories for the kind of change each makes, each
+selected against its parent's map and checked against its own full run. Fewer executions is the share
+of test executions the selection did not run, pooled; at risk is the tests that fail at a commit and
+passed at its parent. One run each. Earlier releases measured other commits, so their tables, in
+[the history](history.md), do not compare.
+
+| Kind of change | Commits measured | Narrowed | Test executions selected / full | Fewer executions | Missed of at risk |
+|---|--:|--:|--:|--:|--:|
+| leaf body | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
+| central class | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
+| constant or interface | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
+| kotlin move | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
+| resource | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
+| build script | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
+| dependency bump | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
+| docs only | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
+| test only | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
+| All kinds | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
+| armeria's commits, added outside the pick | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
 
 | Project | Commits measured | Narrowed | Test executions selected / full | Fewer executions | Missed of at risk |
 |---|--:|--:|--:|--:|--:|
-| camel | 20 | 0 | 7,260 / 7,260 | 0.0% | 0 of 0 |
-| commons-io | 15 of 20 | 14 | 19,135 / 115,439 | 83.4% | 0 of 4 |
-| dubbo | 20 | 14 | 23,639 / 23,849 | 0.9% | 0 of 0 |
-| duckduckgo-android | 17 of 20 | 0 | 131,922 / 131,922 | 0.0% | 0 of 0 |
-| fineract | 20 | 5 | 63,628 / 65,819 | 3.3% | 0 of 0 |
-| grpc-java | 20 | 14 | 10,528 / 30,375 | 65.3% | 0 of 0 |
-| httpcomponents-client | 20 | 12 | 55,284 / 61,729 | 10.4% | 0 of 1 |
-| jsoup | 20 | 10 | 26,073 / 52,271 | 50.1% | 0 of 0 |
-| jsoup, Failsafe tests | 20 | 7 | 759 / 1,100 | 31.0% | 0 of 0 |
-| moshi | 20 | 16 | 5,057 / 25,285 | 80.0% | 0 of 0 |
-| resilience4j | 20 | 13 | 1,740 / 4,965 | 65.0% | 0 of 1 |
-| shenyu | 12 of 20 | 1 | 130,944 / 130,945 | 0.0% | 0 of 0 |
-| All 12 | 224 of 240 | 106 | 475,969 / 650,959 | 26.9% | 0 of 6 |
+| armeria | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
+| commons-io | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
+| grails-core | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
+| grpc-java | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
+| httpcomponents-client | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
+| jsoup | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
+| moshi | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
+| resilience4j | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
+| shenyu | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
 
-The median project ran 20.7% fewer test executions; camel, duckduckgo-android and shenyu ran every
-test on every commit. All 6 failures at risk were in a test class the commit left alone, the only
-kind a selection can leave out; 5 of them on a commit that narrowed. camel and dubbo are measured on
-one module each (camel's core/camel-util, dubbo's dubbo-common). A commit is left out when it or its
-parent did not build (duckduckgo-android 3, commons-io 2) or when the project's time ran out (shenyu
-8, commons-io 3). A test that fails at both a commit and its parent, or only beside other classes
-and passes alone, is not at risk. shenyu's selecting runs counted one test execution fewer than its
-full runs. resilience4j with isolated recording: 20 commits, 1,429 / 4,965 (71.2% fewer), 0 of 1 at
-risk.
+GAP(history: the median project, where the failures at risk were, the commits left out and why, the
+isolated map's figures, and the two commits walked because they broke tests: commons-io `6c9f737d`
+and resilience4j `a8a33164`).
 
 ## For coding agents
 

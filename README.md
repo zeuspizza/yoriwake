@@ -22,11 +22,11 @@
   </picture></a>
   <a href="docs/reference.md#real-commits-per-project"><picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/card-missed-dark.svg">
-    <img alt="0 of 6 failures missed on 224 real commits" src="docs/images/card-missed.svg">
+    <img alt="GAP(history: missed of at risk) failures missed on GAP(history: commits) real commits" src="docs/images/card-missed.svg">
   </picture></a>
   <a href="docs/reference.md#real-commits-per-project"><picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/card-skipped-dark.svg">
-    <img alt="26.9% of test executions skipped on 224 real commits" src="docs/images/card-skipped.svg">
+    <img alt="GAP(history: share) of test executions skipped on GAP(history: commits) real commits" src="docs/images/card-skipped.svg">
   </picture></a>
 </p>
 
@@ -147,26 +147,25 @@ Each commit selected against its parent's map and checked against its own full r
 
 | Measured | Projects | Commits | Tests skipped | Failures missed |
 |---|--:|--:|--:|--:|
-| 0.10.0 (`aaad2f9`), latest commits | 12 | 224 | 26.9% pooled, 20.7% median | 0 of 6 |
+| 0.11.0 (`2b528a8`), commits by kind of change | GAP(history) | GAP(history) | GAP(history) pooled, GAP(history) median | GAP(history) |
 
-- **0.10.0 measured 12 projects.** Most skipped: commons-io 83.4%, moshi 80.0%, grpc-java 65.3%,
-  resilience4j 65.0%, jsoup 50.1%. Three of the 12 skipped none.
-- Real commits rarely break a test, so 0 of 6 says little alone.
+- GAP(history: most skipped, and how many projects skipped none).
+- Real commits rarely break a test, so GAP(history: missed of at risk) says little alone.
 
 ### Generated edits that break tests
 
-At 0.10.0 (`aaad2f9`), 460 edits in 39 projects, each row on the edits it and the default both
-measured:
+At 0.11.0 (`2b528a8`), GAP(sweep: changes) edits in GAP(sweep: projects) projects, each row on the
+edits it and the default both measured:
 
 | Setting | Tests run (median share) | Failures missed | Recording time |
 |---|--:|--:|--:|
-| Default | 100.0% | 0 of 5,064 | 1x |
-| `-Pyoriwake.isolatedCapture` | 65.8% | 9 of 4,736 | 4.06x |
-| `-Pyoriwake.isolatedCaptureBudget=2x` | 83.4% | 5 of 2,570 | 1.27x |
-| `-Pyoriwake.mode=optimistic` | 31.8% | 18 of 3,917 | 1x |
+| Default | GAP(sweep) | GAP(sweep) | 1x |
+| `-Pyoriwake.isolatedCapture` | GAP(sweep) | GAP(sweep) | GAP(sweep) |
+| `-Pyoriwake.isolatedCaptureBudget=2x` | GAP(sweep) | GAP(sweep) | GAP(sweep) |
+| `-Pyoriwake.mode=optimistic` | GAP(sweep) | GAP(sweep) | 1x |
 
-- The default missed none. Every miss of isolated recording and the budget is an order-dependent
-  test, which no setting protects.
+- GAP(sweep: the default's misses, and whether each of isolated recording's and the budget's is an
+  order-dependent test, which no setting protects).
 - Optimistic mode's misses are the cost it is chosen for.
 
 [Per project](docs/reference.md#real-commits-per-project),
