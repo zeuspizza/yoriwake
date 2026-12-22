@@ -15,9 +15,11 @@ parameterised or repeated invocation counted; skipped entries are counted apart.
 is a test that failed in C's full run and passed, or did not exist, at the parent; it is missed when
 the selecting run did not run it. Each missed test is re-run alone (its class, without the plugin)
 at C up to three times, and one that passes is listed as flaky and not counted. Tests failing at
-both the parent and C are counted apart, never as missed. A failure at risk is also unchanged when C
-left its test class's source file alone: selection always runs a test whose own class C changed or
-added, so only an unchanged one could be missed.
+both the parent and C are counted apart, never as missed. A failure whose report name stands for
+several runs of an inherited nested test is undetermined, in neither count, unless the runs settle
+all of them. A failure at risk is also unchanged when C left its test class's source file alone:
+selection always runs a test whose own class C changed or added, so only an unchanged one could be
+missed.
 
 `--window set` walks the entries of `bench/history-set.toml` (`history_set.py`) instead of a
 project's window, each alone as a window of one commit, as a red commit is walked. Their rows carry
@@ -158,7 +160,11 @@ class Report:
     the module directory each key's report sits in."""
 
     def __init__(self):
-        self.counts, self.failed, self.skipped, self.modules = Counter(), set(), 0, {}
+        self.counts, self.failures, self.skipped, self.modules = Counter(), Counter(), 0, {}
+
+    @property
+    def failed(self):
+        return set(self.failures)
 
     @property
     def executions(self):
@@ -205,7 +211,7 @@ def read_reports(paths, since, module_of=lambda path: ""):
             report.counts[name] += 1
             report.modules.setdefault(name, module_of(path))
             if case.find("failure") is not None or case.find("error") is not None:
-                report.failed.add(name)
+                report.failures[name] += 1
     return report
 
 
@@ -213,23 +219,48 @@ def named(keys):
     return [f"{cls}::{name}" for cls, name in sorted(keys)]
 
 
-def loosened_keys(explanations, ran):
-    """The keys of `ran` that the optimistic explanations leave out: a recorded id naming a method
-    matches that method, one naming only a class matches every test of the class."""
+def loosened_keys(explanations, selected):
+    """What the optimistic explanations leave out of the selecting run `selected`: the set of its
+    keys that go, and a count per key that loses only some of its runs, or may. A recorded id naming
+    a method matches that method, one naming only a class matches every test of the class.
+
+    A nested class's key may stand for several classes' runs, each with its own id. And an id from
+    before JUnit 5.14.5 and 6.2 does not name the class that declares it: when the reports never
+    name its own, its test is under one of the nested classes of its simple name."""
     import run  # noqa: PLC0415
-    methods, classes = set(), set()
+    ran = selected.ran
+    reported, nested = {cls for cls, _ in ran}, {}
+    for cls in reported:
+        if "$" in cls:
+            nested.setdefault(cls.rpartition("$")[2], set()).add(cls)
+    methods, classes, unclear = Counter(), set(), Counter()
     for explanation in explanations:
         for entry in explanation.get("loosened") or []:
             test = entry.get("test") if isinstance(entry, dict) else None
             cls = run.result_class(test or "")
             if not cls:
                 continue
+            names = {cls}
+            if cls not in reported and run.RECORD_NESTED_SEGMENT.search(test):
+                names = nested.get(cls.rpartition("$")[2], set())
             plain = run.record_plain_name(test)
-            if plain is None:
-                classes.add(cls)
+            keys = {(name, plain) for name in names} & ran
+            if len(keys) > 1:
+                unclear.update(keys)
+            elif plain is not None:
+                methods.update(keys)
+            elif len(names) == 1 and names == {run.record_class(test)}:
+                classes |= names
             else:
-                methods.add((cls, plain))
-    return {k for k in ran if k in methods or k[0] in classes}
+                # An inherited class's template or factory: which of its keys are its own is unsaid.
+                unclear.update(k for k in ran if k[0] in names)
+    gone = {k for k in ran if k[0] in classes}
+    for key, count in methods.items():
+        if "$" in key[0] and count < selected.counts[key]:
+            unclear[key] += count
+        else:
+            gone.add(key)
+    return gone, Counter({k: min(n, selected.counts[k]) for k, n in unclear.items() if k not in gone})
 
 
 def changed_paths(checkout, parent, sha):
@@ -252,26 +283,48 @@ def measure(selected, full, parent, rerun_alone, explanations=None, unanswered=N
     """A measured pair's fields from the selecting run, C's full run, the parent's full run and,
     when asked, the optimistic explanations (None: not asked; []: none answered, `unanswered`
     then saying why). With the commit's `changed` paths, the at-risk failures in test classes it
-    left unchanged too."""
-    at_risk = full.failed - parent.failed
-    both = full.failed & parent.failed
+    left unchanged too.
+
+    A report names an inherited nested test by the class that declares it, whichever classes ran
+    it, so one key may stand for several tests (`shared`). Such a failure is undetermined, neither
+    at risk nor failing before, unless the runs settle it for every test of the key."""
+    # A nested class's key a run reported more than once: by several classes, or a repeated name.
+    shared = {test for test in full.failed if "$" in test[0]
+              and max(arm.counts[test] for arm in (full, parent, selected)) > 1}
+
+    def settled(test):
+        if test in parent.failed:
+            # Old only when every test of the key failed at the parent, and none was added since.
+            return (parent.failures[test] == parent.counts[test]
+                    and full.counts[test] <= parent.counts[test])
+        # New. Missed when the selecting run ran none of them, caught when it ran them all.
+        return selected.counts[test] == 0 or selected.counts[test] >= full.counts[test]
+
+    undetermined = {test for test in shared if not settled(test)}
+    at_risk = full.failed - parent.failed - undetermined
+    both = (full.failed & parent.failed) - undetermined
     missed = at_risk - selected.ran
     optimistic = None
     if explanations:
-        left_out = loosened_keys(explanations, selected.ran)
+        left_out, unclear = loosened_keys(explanations, selected)
         optimistic_ran = selected.ran - left_out
         candidates = at_risk - optimistic_ran
     else:
         candidates = missed
-    flaky = {test for test in candidates if rerun_alone(test, selected.modules.get(test)
-                                                         or full.modules.get(test))}
+    # A shared key's class alone may run the declaring class's test and none of the others', so there
+    # a re-run answers only when it ran as many of them as the full run.
+    flaky = {test for test in candidates
+             if rerun_alone(test, selected.modules.get(test) or full.modules.get(test),
+                            *([full.counts[test]] if test in shared else []))}
     shared_flaky = flaky & missed
     missed -= flaky
     if explanations:
         opt_missed = candidates - flaky
-        optimistic = {"executions": selected.executions - sum(selected.counts[k] for k in left_out),
-                      "loosened": len(left_out), "missed": named(opt_missed),
-                      "flaky": named(flaky - shared_flaky)}
+        opt_undetermined = at_risk & set(unclear) - candidates
+        optimistic = {"executions": (selected.executions - sum(selected.counts[k] for k in left_out)
+                                     - sum(unclear.values())),
+                      "loosened": len(left_out) + len(unclear), "missed": named(opt_missed),
+                      "flaky": named(flaky - shared_flaky), "undetermined": named(opt_undetermined)}
     elif explanations is not None:
         optimistic = {"unanswered": True, **(unanswered or {})}
     return {"selected_executions": selected.executions, "full_executions": full.executions,
@@ -279,7 +332,8 @@ def measure(selected, full, parent, rerun_alone, explanations=None, unanswered=N
             "failed_at_parent": len(parent.failed), "failed_at_commit": len(full.failed),
             "failed_at_commit_named": named(full.failed)[:NAMED],
             "at_risk": named(at_risk), "missed": named(missed), "flaky": named(shared_flaky),
-            "failing_both": len(both), "optimistic": optimistic,
+            "failing_both": len(both), "undetermined": named(undetermined),
+            "optimistic": optimistic,
             **({"at_risk_unchanged": named(t for t in at_risk if not class_changed(t[0], changed))}
                if changed is not None else {})}
 
@@ -298,7 +352,8 @@ def walk(pairs, *, prepare, record, select, rerun_alone, budget_seconds, explain
     `query(base)`, asked after `explain`, returns `{"answers": {map directory name: answer}}`, or
     a dict of why (`cause`, `cause_detail`, `log`) when none answered; each measured row then
     compares each map's answer with what the selecting run included (`compare_queries`);
-    `rerun_alone(test, module)` says whether a test passed in any of its lone re-runs.
+    `rerun_alone(test, module)` says whether a test passed in any of its lone re-runs; a third
+    argument is how often a re-run must have reported it to answer.
     `isolated`, when given, is `{"record", "select"}` for the isolated map beside the shared one;
     its `select(base)` runs against that map and its `record()` re-records it at the commit.
     A commit starts only when the time spent so far plus the longest of the initial recording and
@@ -637,7 +692,7 @@ def _isolated(isolated, base, ready, row, full, truth, rerun_alone):
         if selected.status == OK:
             fields = measure(selected.report, full.report, truth, rerun_alone)
             result = {key: fields[key] for key in ("selected_executions", "narrowed", "missed",
-                                                   "flaky")}
+                                                   "flaky", "undetermined")}
         else:
             result["select_status"] = selected.status
     result["recorded"] = isolated["record"]().status == OK
@@ -679,7 +734,8 @@ def sums(rows):
               "at_risk_narrowed": sum(len(r["at_risk"]) for r in narrowed),
               "missed_narrowed": sum(len(r["missed"]) for r in narrowed),
               "flaky": sum(len(r["flaky"]) for r in measured),
-              "failing_both": sum(r["failing_both"] for r in measured)}
+              "failing_both": sum(r["failing_both"] for r in measured),
+              "undetermined": sum(len(r.get("undetermined") or []) for r in measured)}
     # A row written before the split was recorded makes the totals unknown, not smaller.
     known = all("at_risk_unchanged" in r for r in measured)
     result["at_risk_unchanged"] = (sum(len(r["at_risk_unchanged"]) for r in measured)
@@ -1089,16 +1145,16 @@ class Builds:
             return {"answers": found}
         return self._unanswered(status, log, "query-failed", "no-answer")
 
-    def rerun_alone(self, test, module):
+    def rerun_alone(self, test, module, runs=1):
         """Whether `test` passed in any of up to `RERUNS` runs of its class alone, without the
-        plugin. A test the re-runs never report did not pass. Each run of a class answers every
+        plugin, among those that reported it at least `runs` times. A test the re-runs never report did not pass. Each run of a class answers every
         test of it, so a commit runs a class alone at most `RERUNS` times, however many of its
         tests were missed; staging the next commit clears `alone`."""
         for attempt in range(RERUNS):
             at = (test[0], module, attempt)
             if at not in self.alone:
                 self.alone[at] = self._run_alone(test[0], module, attempt)
-            if test in self.alone[at].counts and test not in self.alone[at].failed:
+            if self.alone[at].counts[test] >= runs and test not in self.alone[at].failed:
                 return True
         return False
 
@@ -1867,6 +1923,12 @@ def page(merged):
         if theirs:
             lines.append(f"| {name}, Blastradius (published) | {theirs['window']} | "
                          f"{theirs['pairs']} | - / {theirs['full_executions']:,} | | | | |")
+    unclear = {name: p["sums"].get("undetermined") for name, p in merged["projects"].items()}
+    if any(unclear.values()):
+        lines += ["", "Failures the reports cannot tell apart, in neither count: "
+                  + ", ".join(f"{name} {n}" for name, n in unclear.items() if n)
+                  + ". A report names a nested test that several classes inherit by the class that "
+                    "declares it, so one name stands for all of them."]
     lines += red_lines(merged.get("red"))
     extra = [(n, p["sums"]) for n, p in merged["projects"].items()
              if "optimistic" in p["sums"] or "isolated" in p["sums"]]

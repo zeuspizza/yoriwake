@@ -28,7 +28,7 @@ def report(ran, failed=(), counts=None):
     for test in ran:
         cls, name = test.split("::")
         result.counts[(cls, name)] = (counts or {}).get(test, 1)
-    result.failed = {tuple(test.split("::")) for test in failed}
+    result.failures.update(tuple(test.split("::")) for test in failed)
     return result
 
 
@@ -149,6 +149,110 @@ def case_a_failure_new_at_the_commit_is_missed_only_when_not_selected():
     return failures
 
 
+def case_a_nested_test_several_classes_inherit_is_undetermined_unless_the_runs_settle_it():
+    """The report names every run of it by the class that declares it: `N$I::i`, once per class."""
+    failures = 0
+    key, other = ("N$I", "i"), ("T", "a")
+
+    def arm(runs, failing):
+        result = hr.Report()
+        result.counts.update({key: runs, other: 1} if runs else {other: 1})
+        if failing:
+            result.failures[key] = failing
+        return result
+
+    asked = []
+
+    def alone(test, _, runs=1):
+        asked.append((test, runs))
+        return runs == 1
+
+    # (runs, failing) of the selecting run, the commit and its parent; the list the test is in.
+    for selected, full, parent, expected in (
+            ((1, 1), (2, 2), (2, 1), "undetermined"),   # one failed before, the other is new
+            ((1, 1), (2, 1), (2, 1), "undetermined"),   # the same one, or the other
+            ((1, 0), (2, 1), (2, 0), "undetermined"),   # new, and one of the two did not run
+            ((0, 0), (2, 1), (2, 0), "missed"),         # new, and neither ran
+            ((2, 1), (2, 1), (2, 0), "caught"),         # new, and both ran
+            ((1, 1), (2, 2), (2, 2), "both"),           # both failed before
+            ((1, 1), (3, 3), (2, 2), "undetermined"),   # a third class inherits it now
+            ((0, 0), (1, 1), (1, 0), "flaky"),          # one class only: re-run alone, as any test
+            ((1, 1), (1, 1), (1, 1), "both")):
+        fields = hr.measure(arm(*selected), arm(*full), arm(*parent), alone)
+        got = ("both" if fields["failing_both"] else "missed" if fields["missed"]
+               else "undetermined" if fields["undetermined"] else "flaky" if fields["flaky"]
+               else "caught" if fields["at_risk"] else "nothing")
+        if got != expected or fields["undetermined"] and fields["at_risk"]:
+            failures += fail(f"selected {selected}, full {full}, parent {parent}: {got}, "
+                             f"expected {expected}")
+    # A key several classes share is settled only by a re-run that ran them all.
+    if asked != [(key, 2), (key, 1)]:
+        failures += fail(f"the lone re-runs asked for {asked}")
+    # A test outside a nested class keeps its answer however often a name repeats.
+    plain = hr.Report()
+    plain.counts[other] = 2
+    plain.failures[other] = 1
+    if hr.measure(arm(0, 0), plain, plain, alone)["undetermined"]:
+        failures += fail("a repeated name of a top-level class was undetermined")
+    return failures
+
+
+def case_an_undetermined_failure_reaches_the_sums_the_page_and_the_isolated_arm():
+    failures = 0
+    full, parent, selected = hr.Report(), hr.Report(), hr.Report()
+    for result, failing in ((full, 1), (parent, 0), (selected, 0)):
+        result.counts[("N$I", "i")] = 1 if result is selected else 2
+        if failing:
+            result.failures[("N$I", "i")] = failing
+    fields = hr.measure(selected, full, parent, lambda *_: False)
+    row = {"sha": "c1", "parent": "p0", "outcome": hr.MEASURED, **fields}
+    isolated = hr._isolated({"select": lambda base: hr.Arm(hr.OK, selected),
+                             "record": lambda: hr.Arm(hr.OK)}, "p0", True, row,
+                            hr.Arm(hr.OK, full), parent, lambda *_: False)
+    if isolated.get("undetermined") != ["N$I::i"]:
+        failures += fail(f"the isolated arm lost an undetermined failure: {isolated}")
+    totals = hr.sums([row])
+    if (totals["undetermined"], totals["at_risk"], totals["missed"]) != (1, 0, 0):
+        failures += fail(f"the sums of an undetermined failure: {totals}")
+    page = hr.page({"missing": [], "caveats": [], "projects": {"demo": {"sums": totals, "first": "p0", "last": "c1"}}})
+    if "cannot tell apart, in neither count: demo 1." not in page:
+        failures += fail("the page does not name an undetermined failure")
+    return failures
+
+
+def case_optimistic_leaves_out_an_inherited_nested_test_by_the_name_its_report_has():
+    """`Sub` inherits `Base`'s nested `I`; ids from before JUnit 5.14.5 and 6.2 do not say so."""
+    failures = 0
+    key, engine = ("p.Base$I", "i"), "[engine:junit-jupiter]/[class:p."
+    old, new = f"{engine}Sub]/[nested-class:I]/[method:i()]", f"{engine}Sub]/[fq-nested-class:p.Base$I]/[method:i()]"
+
+    def arm(runs, failing=0, *others):
+        result = hr.Report()
+        result.counts.update({key: runs, **dict.fromkeys(others, 1)})
+        if failing:
+            result.failures[key] = failing
+        return result
+
+    for name, test in (("old", old), ("new", new)):
+        ask = [{"loosened": [{"test": test}]}]
+        # An abstract Base: the one run of the key is Sub's, and optimistic mode drops it.
+        got = hr.measure(arm(1, 1), arm(1, 1), arm(1), lambda *_: False, ask)["optimistic"]
+        if (got["missed"], got["undetermined"], got["executions"]) != (["p.Base$I::i"], [], 0):
+            failures += fail(f"{name} id, one class running it: {got}")
+        # Base runs it too, and only one of the two is dropped: which one failed is unsaid.
+        got = hr.measure(arm(2, 1), arm(2, 1), arm(2), lambda *_: False, ask)["optimistic"]
+        if (got["missed"], got["undetermined"], got["executions"]) != ([], ["p.Base$I::i"], 1):
+            failures += fail(f"{name} id, two classes running it: {got}")
+    # An own nested class of the same simple name is not touched by another's id.
+    other = ("p.T$I", "i")
+    own = f"{engine}T]/[nested-class:I]/[method:i()]"
+    got = hr.measure(arm(1, 1, other), arm(1, 1, other), arm(1, 0, other), lambda *_: False,
+                     [{"loosened": [{"test": own}]}])["optimistic"]
+    if got["missed"] or got["undetermined"] or got["executions"] != 1:
+        failures += fail(f"another nested class of the same name: {got}")
+    return failures
+
+
 def case_a_test_new_at_the_commit_that_fails_unselected_is_missed_and_at_risk():
     failures = 0
 
@@ -157,7 +261,7 @@ def case_a_test_new_at_the_commit_that_fails_unselected_is_missed_and_at_risk():
             arm = super().record()
             if self.at == "c1":
                 arm.report.counts[("N", "new")] = 1
-                arm.report.failed.add(("N", "new"))
+                arm.report.failures[("N", "new")] = 1
             return arm
 
     stubs = New(full={"c1": (hr.OK, ["T::a"])}, selected={"c1": ["T::b"]})
@@ -319,14 +423,16 @@ def case_optimistic_leaves_out_the_loosened_tests_from_the_safe_run():
     stubs = Stubs(full={"c1": (hr.OK, ["T::b"])}, explain={"c1": [loosened]})
     _, rows = walk(stubs, pairs("c1", "c2"), explain=True)
     first = rows[0]["optimistic"]
-    if first != {"executions": 2, "loosened": 2, "missed": ["T::b"], "flaky": []}:
+    if first != {"executions": 2, "loosened": 2, "missed": ["T::b"], "flaky": [],
+                 "undetermined": []}:
         failures += fail(f"the optimistic decision: {first}")
     if rows[0]["missed"]:
         failures += fail("the optimistic miss leaked into the safe row")
     inherited = "[engine:junit-jupiter]/[class:p.O]/[fq-nested-class:p.Base$N]/[method:i()]"
     ran = {("p.Base$N", "i"), ("p.O$N", "i")}
-    keys = hr.loosened_keys([{"loosened": [{"test": inherited}]}], ran)
-    if keys != {("p.Base$N", "i")}:
+    keys = hr.loosened_keys([{"loosened": [{"test": inherited}]}],
+                            report([f"{cls}::{name}" for cls, name in ran]))
+    if keys != ({("p.Base$N", "i")}, {}):
         failures += fail(f"an inherited nested test is loosened by the key {keys}")
     if rows[1]["optimistic"] != {"unanswered": True}:
         failures += fail(f"an unanswered ask was not said: {rows[1]['optimistic']}")

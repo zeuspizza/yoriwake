@@ -1,6 +1,8 @@
 // The harness's positive control for per-method result keys (benchmarks/control_result_keys.py):
 // a class whose two templates are invoked under the same method-less display names, as iceberg's
 // class-level parameterization does. `-Dfixture.fail=1` makes `b` fail at `v = 1`.
+// And a nested test two classes run, reported by the one that declares it: `-Dfixture.nested`
+// names the classes whose run of it fails.
 plugins {
     id 'java'
 }
@@ -17,4 +19,5 @@ dependencies {
 test {
     useJUnitPlatform()
     systemProperty 'fixture.fail', System.getProperty('fixture.fail', '')
+    systemProperty 'fixture.nested', System.getProperty('fixture.nested', '')
 }

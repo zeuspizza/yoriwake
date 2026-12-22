@@ -249,6 +249,45 @@ def print_union_effect(results, skipped):
           f"({run.selector_digest()}). A row the build refused before the test JVM decided is the same in both.")
 
 
+class Names:
+    """The recorded ids a result's `class::name` may stand for. A result names a nested class by
+    its declaring class, which other classes may inherit it from, and a per-method key names the
+    class that ran it (`sweep_data.runner_and_name`)."""
+
+    def __init__(self, ids):
+        self.runs, self.reported, self.simple = {}, {}, {}
+        for test in ids:
+            named, runs = name_of(test), run.record_class(test)
+            if named is None or runs is None:
+                continue
+            self.runs.setdefault((runs, named[1]), set()).add(test)
+            self.reported.setdefault((run.result_class(test), named[1]), set()).add(test)
+            if run.RECORD_NESTED_SEGMENT.search(test):
+                self.simple.setdefault(named, set()).add(test)
+
+    def recorded(self, failing, names_runner):
+        """The ids of one failure; `names_runner` when its row's keys name an inherited test's
+        runner, so a key without one is its own class's."""
+        klass, _, name = failing.partition("::")
+        runner, name = run.sweep_data.runner_and_name(klass, name)
+        method = (name.split(run.KEY_SEPARATOR, 1)[0].removesuffix("()")
+                  .split("(", 1)[0].split("[", 1)[0])
+        exact = self.runs.get((runner or (klass if names_runner else None), method))
+        if exact:
+            return exact
+        found = self.reported.get((klass, method), set())
+        if "$" in klass:
+            # An id from before JUnit 5.14.5 and 6.2 does not say that its class is inherited, so
+            # any nested class of this simple name may be the one that failed.
+            found = found | self.simple.get((klass.rpartition("$")[2], method), set())
+        return found
+
+    @staticmethod
+    def ambiguous(ids):
+        """Whether the ids run under more than one class, so a result may be any one's."""
+        return len({run.record_class(test) for test in ids}) > 1
+
+
 def judge(project, row, recorded, replayed):
     """The replayed row: DRIFT when it does not reproduce its own record, else its recall answer."""
     drift = [(test, old, replayed.get(test)) for test, old in recorded if replayed.get(test) != old]
@@ -259,15 +298,18 @@ def judge(project, row, recorded, replayed):
         entry.update(verdict="drift", drifted=len(drift), example=drift[0])
         return entry
     entry["changed_verdicts"] = len(drift)
-    selected = {name_of(test) for test in included}
-    discovered = {name_of(test) for test, _ in recorded}
+    names = Names([test for test, _ in recorded])
+    # Failures of a nested test another class failed before the change too (`run.RowKeys.unsettled`).
+    unsettled = row.get("unsettled_induced") or ()
+    names_runner = run.sweep_data.names_runners(row)
     missed, undetermined = [], []
     for failing in row["induced"]:
-        klass, _, method = failing.partition("::")
-        key = (klass, method.removesuffix("()").split("(", 1)[0].split("[", 1)[0])
-        if key not in discovered:
+        found = names.recorded(failing, names_runner)
+        ran = found & included
+        if not found or ran != found and (failing in unsettled
+                                          or ran and names.ambiguous(found)):
             undetermined.append(failing)
-        elif key not in selected:
+        elif not ran:
             missed.append(failing)
     entry.update(verdict="missed" if missed else "ok", missed=missed, undetermined=undetermined)
     return entry

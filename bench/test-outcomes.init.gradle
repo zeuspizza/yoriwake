@@ -5,7 +5,10 @@
  *   taskPath \t class \t ancestor... \t displayName \t name \t result
  *
  * The ancestors are the descriptors between the class and the test, outermost first: a template,
- * factory or feature, named by its legacy name (`b()`, `testFoo(int)`). The JUnit XML names a test
+ * factory or feature, named by its legacy name (`b()`, `testFoo(int)`). A nested class inherited
+ * from a supertype is reported, here and in the XML, by the class that declares it, whichever
+ * subclass runs it: its tests' first ancestor is then `class <the class they run under>`, as
+ * `class p.SubTest$Inner` for `p.BaseTest$Inner` run by `p.SubTest`. The JUnit XML names a test
  * by its display name alone, so two methods whose invocations share one (`formatVersion = 1`) share
  * an XML key; this file keeps them apart. Fields escape `\`, tab, CR and newline as the agent's
  * decision record does.
@@ -46,6 +49,20 @@ if (out != null) {
                         parent = parent.parent
                     }
                     def cls = parent == null ? '' : test.className
+                    // The nested classes' own names, up to the outermost class above them.
+                    def nested = []
+                    def top = parent
+                    while (top != null && top.className?.contains('$')) {
+                        def outer = top.parent
+                        while (outer != null && (outer.className == null || outer.className == top.className)) {
+                            outer = outer.parent
+                        }
+                        if (outer == null) break
+                        nested.add(0, top.className.substring(top.className.lastIndexOf('$') + 1))
+                        top = outer
+                    }
+                    def runner = ([top?.className] + nested).join('$')
+                    if (nested && runner != cls) ancestors.add(0, "class ${runner}")
                     def fields = [path, cls] + (parent == null ? [] : ancestors) +
                             [test.displayName, test.name, result.resultType.toString()]
                     def line = fields.collect { escape(it as String) }.join('\t') + '\n'

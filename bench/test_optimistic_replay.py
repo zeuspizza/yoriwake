@@ -91,6 +91,24 @@ def case_a_class_that_runs_whole_stays_with_no_sibling_selected_and_under_any_lo
     return failures
 
 
+def case_an_xml_key_of_a_nested_class_joins_every_class_that_may_have_run_it():
+    """`p.Sub` inherits `p.Base$N`; an XML key names `p.Base$N` for both, and the older id of
+    `Sub`'s run does not say so. Dropping `Sub`'s only rule may lose the failure."""
+    failures = 0
+    base, sub = (f"[engine:junit-jupiter]/[class:p.{c}]/[nested-class:N]/[method:i()]" for c in ("Base", "Sub"))
+    rules = {base: ("reaches-change",), sub: ("shares-jvm-changed-class",)}
+    row = _row(["p.Base$N::i"], rules)
+    if opt.evaluate_row(row, rules, opt.PAIR)["missed"] != 1:
+        failures += fail("an XML key was read as its declaring class's own run")
+    named = {**row, "failure_names": "per-method"}
+    if opt.evaluate_row(named, rules, opt.PAIR)["missed"]:
+        failures += fail("a key without a runner, on a row that names them, is its own class's")
+    named["induced"] = ["p.Base$N::class p.Sub$N > i"]
+    if opt.evaluate_row(named, rules, opt.PAIR)["missed"] != 1:
+        failures += fail("a key naming its runner did not join the runner's test")
+    return failures
+
+
 def case_failures_join_through_escapes_nested_classes_templates_and_display_names():
     failures = 0
     vintage = ("[engine:junit-vintage]/[runner:p.R]/[test:%5BV%5D]/"
@@ -104,6 +122,8 @@ def case_failures_join_through_escapes_nested_classes_templates_and_display_name
     expected = {"p.R::next[V]": ("exact", [vintage]), "p.R::[V] > next[V]": ("method", [vintage]),
                 "p.O$N::m": ("exact", [nested]),
                 "p.Base$N::i": ("exact", [inherited]), "p.Base$N$D::j": ("exact", [deeper]),
+                "p.Base$N::class p.O$N > i": ("exact", [inherited]),
+                "p.Declaring$N::class p.O$N > m": ("exact", [nested]),
                 'p.K::"t(Args).args=x"': ("method", [template]),
                 "p.S::reads [a: 1, #0]": ("class", [spock]),
                 "p.Z::m": (None, [])}
@@ -206,6 +226,7 @@ CASES = (case_a_failure_only_a_loosened_window_selected_is_missed_and_one_with_c
          case_a_failure_no_decided_test_names_is_at_risk_and_missed,
          case_class_rounding_keeps_a_sibling_only_while_its_class_has_a_test_that_stays,
          case_a_class_that_runs_whole_stays_with_no_sibling_selected_and_under_any_loosened_set,
+         case_an_xml_key_of_a_nested_class_joins_every_class_that_may_have_run_it,
          case_failures_join_through_escapes_nested_classes_templates_and_display_names,
          case_a_project_under_ten_at_risk_does_not_count_toward_the_ten_project_minimum,
          case_the_self_check_fails_on_an_altered_coverage_only_digest,

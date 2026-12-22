@@ -260,6 +260,35 @@ def case_a_row_whose_change_failed_nothing_asks_no_recall_question():
     return failures
 
 
+def case_a_failing_nested_test_is_judged_and_an_ambiguous_one_is_undetermined():
+    """`Base` runs its nested `N` and `Sub` inherits it; the result names both runs `Base$N`."""
+    failures = 0
+    engine = "[engine:junit-jupiter]/[class:p."
+    base, old = f"{engine}Base]/[nested-class:N]/[method:i()]", f"{engine}Sub]/[nested-class:N]/[method:i()]"
+    new, own = f"{engine}Sub]/[fq-nested-class:p.Base$N]/[method:i()]", f"{engine}T]/[nested-class:M]/[method:m()]"
+    plain, named = "p.Base$N::i", "p.Base$N::class p.Sub$N > i"
+    exact = {run.sweep_data.FAILURE_NAMES: run.PER_METHOD}
+    for ids, runs, induced, row, expected in (
+            ([own], [own], "p.T$M::m", {}, "ok"),
+            ([own], [], "p.T$M::m", {}, "missed"),
+            ([base, new], [base], named, exact, "missed"),
+            ([base, old], [old], named, exact, "ok"),
+            ([base, old], [old], plain, exact, "missed"),      # the declaring class's own run
+            ([base, new], [base], plain, {}, "undetermined"),
+            ([base, old], [base], plain, {}, "undetermined"),
+            ([base, new], [base, new], plain, {}, "ok"),
+            ([base, old], [], plain, {}, "missed"),
+            ([old], [old], plain, {}, "ok"),                   # an abstract Base
+            ([old], [], plain, {"unsettled_induced": [plain]}, "undetermined"),
+            ([own], [own], plain, {}, "undetermined")):
+        replayed = {test: f"{'included' if test in runs else 'excluded'}/X" for test in ids}
+        entry = rd.judge("p", {"target": "t", "induced": [induced], **row}, list(replayed.items()), replayed)
+        got = ("undetermined" if entry["undetermined"] else entry["verdict"])
+        if got != expected:
+            failures += fail(f"{induced} with {runs} of {ids} run was {got}, expected {expected}")
+    return failures
+
+
 def case_names_are_read_from_each_engine_s_ids():
     failures = 0
     for test, expected in (
@@ -309,6 +338,7 @@ CASES = (case_every_case_in_this_file_is_registered,
          case_a_test_left_out_only_through_the_union_is_counted_and_one_run_either_way_is_not,
          case_a_row_whose_map_has_no_union_is_not_counted,
          case_a_row_whose_change_failed_nothing_asks_no_recall_question,
+         case_a_failing_nested_test_is_judged_and_an_ambiguous_one_is_undetermined,
          case_names_are_read_from_each_engine_s_ids)
 
 

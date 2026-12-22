@@ -12,6 +12,11 @@ harness's own reader and comparisons:
 - without it (no `--no-configuration-cache`, so `gradle()` leaves the listener out), the row is
   `xml` and `v = 1` is `shared_key`: neither caught nor missed.
 
+And a nested test inherited by a second class, which a report names by the class that declares it:
+`DeclaringTest`'s own run of it fails on the unmutated tree, the planted change breaks only
+`InheritingTest`'s, and the selected arm runs `DeclaringTest` alone. Per method the new failure is
+missed; on XML keys it is `shared_key`. Read by the declaring class, it was failing before.
+
 The full arm's test task fails, so the run also shows a failed task keeps its outcome lines. It runs
 on the oldest and newest Gradle versions the corpus pins, and prints the listener's share of the
 full arm's test task wall clock after a discarded warm-up build.
@@ -51,6 +56,18 @@ RECORD = {
 }
 EXPECTED = {run.PER_METHOD: ([(CLASS, "b(int) > v = 1")], []),
             run.XML: ([], [(CLASS, "v = 1")])}
+DECLARING, INHERITING = "fixture.DeclaringTest", "fixture.InheritingTest"
+# The ids JUnit before 5.14.5 and 6.2 gives the nested test: neither says who declares it.
+INHERITED_RECORD = {
+    "notes": {"outcome": "narrowed"},
+    "decided": [(f"{ENGINE}/[class:{DECLARING}]/[nested-class:Inner]/[method:i()]",
+                 "included/NOT_KNOWN_TO_PASS"),
+                (f"{ENGINE}/[class:{INHERITING}]/[nested-class:Inner]/[method:i()]",
+                 "excluded/NO_EDGE")],
+}
+INHERITED_EXPECTED = {
+    run.PER_METHOD: ([(f"{DECLARING}$Inner", f"class {INHERITING}$Inner > i")], []),
+    run.XML: ([], [(f"{DECLARING}$Inner", "i")])}
 
 
 def checkout_for(version):
@@ -69,22 +86,22 @@ def checkout_for(version):
     return path
 
 
-def arm(checkout, project, name, args):
+def arm(checkout, project, name, args, plant="-Dfixture.fail=1"):
     """One build of the fixture with `b` failing at `v = 1`, read as the sweep reads an arm."""
     log = os.path.join(checkout, f"{name}.log")
     started = time.time()
-    code, _ = run.gradle(checkout, project, ["test", "--rerun-tasks", "-Dfixture.fail=1"] + args,
+    code, _ = run.gradle(checkout, project, ["test", "--rerun-tasks", plant] + args,
                          log)
     outcomes = run.results_of(checkout, "", started, "test", log_path=log, task_path=":test")
     tasks = (run.arm_stats(log) or {}).get("tasks") or {}
     return outcomes, code, tasks.get("test_task_seconds"), log
 
 
-def judge(selected, full):
+def judge(selected, full, record=RECORD, before=run.NOTHING_FAILING):
     """The row as the sweep would write it: its keys, what it missed and what shared a key."""
-    keys = run.row_keys(selected, full, RECORD, "full arm")
+    keys = run.row_keys(selected, full, record, "full arm")
     selected_ran, _ = run.keyed(selected, keys.scheme)
-    induced = run.subtract_baseline(run.keyed(full, keys.scheme)[1], run.NOTHING_FAILING, keys)
+    induced = run.subtract_baseline(run.keyed(full, keys.scheme)[1], before, keys)
     missed, _, shared = run.unmatched(induced, selected_ran, keys.shared)
     return keys, missed, shared
 
@@ -114,6 +131,31 @@ def control(version):
         if scheme == run.PER_METHOD and full_code == 0:
             failures.append(f"{version}: the full arm's test task did not fail, so it does not "
                             f"show a failed task keeping its outcome lines")
+        nested = ["--tests", DECLARING, "--tests", INHERITING]
+        before, _, _, _ = arm(checkout, project, f"nested-before-{scheme}", flags + nested,
+                              "-Dfixture.nested=DeclaringTest")
+        full, _, _, full_log = arm(checkout, project, f"nested-full-{scheme}", flags + nested,
+                                   "-Dfixture.nested=DeclaringTest,InheritingTest")
+        selected, _, _, _ = arm(checkout, project, f"nested-selected-{scheme}", flags + nested[:2],
+                                "-Dfixture.nested=DeclaringTest,InheritingTest")
+        if None in (before[0], full[0], selected[0]):
+            failures.append(f"{version}, {scheme}: a nested arm reached no tests; see {full_log}")
+            continue
+        keys, missed, shared = judge(selected, full, INHERITED_RECORD, before)
+        print(f"  {version} {scheme:10}: inherited nested test: result_keys={keys.stamp} "
+              f"missed={missed} shared_key={shared}", flush=True)
+        if keys.stamp != scheme or (missed, shared) != INHERITED_EXPECTED[scheme]:
+            failures.append(f"{version}, {scheme}: expected missed and shared_key of the inherited "
+                            f"nested test {INHERITED_EXPECTED[scheme]}, got {(missed, shared)}")
+        elif missed:
+            # Alone it fails under its own class; run by the declaring class's name it would not.
+            log = os.path.join(checkout, f"nested-alone-{scheme}.log")
+            started = time.time()
+            run.gradle(checkout, project, ["test", "--rerun-tasks", "-Dfixture.nested=InheritingTest"]
+                       + flags + keys.alone_filters(missed[0]), log)
+            alone = run.results_of(checkout, "", started, "test", log_path=log, task_path=":test")
+            if alone.methods is None or alone.methods.failed != set(missed):
+                failures.append(f"{version}: the missed nested test was not re-run alone; see {log}")
     with_listener, without = seconds.get(run.PER_METHOD), seconds.get(run.XML)
     if with_listener and without:
         print(f"  {version} full arm's test task: {with_listener}s with the listener, {without}s "
