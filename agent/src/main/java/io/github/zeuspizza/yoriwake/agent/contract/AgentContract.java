@@ -596,6 +596,27 @@ public final class AgentContract {
      */
     public static final String TOUCH_LOOKUP = "lookup";
 
+    /**
+     * How the cause of a {@link #TOUCH_ALL} begins when a native library off the reviewed list was
+     * loaded; the file follows, then {@link #NATIVE_LOADED_BY} and the loading class when it is known.
+     */
+    public static final String NATIVE_UNREVIEWED = "a native library that is not on the reviewed list was loaded: ";
+
+    /** As {@link #NATIVE_UNREVIEWED}, for any library under {@link #NATIVE_REVIEWED_STRICT_PROPERTY}. */
+    public static final String NATIVE_UNDER_STRICT = "a native library was loaded under nativeReviewedStrict: ";
+
+    /**
+     * How the cause begins when a reviewed library was loaded without its condition; the file
+     * follows, then {@link #NATIVE_CONDITION_UNMET} and the reason.
+     */
+    public static final String NATIVE_WITHOUT_CONDITION = "a reviewed native library was loaded without its condition: ";
+
+    /** Between a native library's file and the class that loaded it, in a cause. */
+    public static final String NATIVE_LOADED_BY = " from ";
+
+    /** Between a reviewed native library's file and why its condition did not hold, in a cause. */
+    public static final String NATIVE_CONDITION_UNMET = ", since ";
+
     /** A touch kind with no value: the test plan started, so what follows is not discovery. */
     public static final String TOUCH_PLAN_STARTED = "plan-started";
 

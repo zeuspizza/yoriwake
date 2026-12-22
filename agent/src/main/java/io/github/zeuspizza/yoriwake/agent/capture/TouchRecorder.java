@@ -580,14 +580,14 @@ public final class TouchRecorder implements CaptureSession.Touches {
             if (entry != null && unmet == null) {
                 touchNamed(AgentContract.TOUCH_LOOKUP, AgentContract.FIRST_TOUCH_ANY);
             } else if (entry != null) {
-                touch(AgentContract.TOUCH_ALL, "a reviewed native library was loaded without its condition: " + file
-                        + ", since " + unmet);
+                touch(AgentContract.TOUCH_ALL, AgentContract.NATIVE_WITHOUT_CONDITION + file
+                        + AgentContract.NATIVE_CONDITION_UNMET + unmet);
             } else if (reviewedStrict) {
-                touch(AgentContract.TOUCH_ALL, "a native library was loaded under nativeReviewedStrict: " + file
-                        + (caller != null ? " from " + caller.getName() : ""));
+                touch(AgentContract.TOUCH_ALL, AgentContract.NATIVE_UNDER_STRICT + file
+                        + (caller != null ? AgentContract.NATIVE_LOADED_BY + caller.getName() : ""));
             } else {
-                touch(AgentContract.TOUCH_ALL, "a native library that is not on the reviewed list was loaded: " + file
-                        + (caller != null ? " from " + caller.getName() : ""));
+                touch(AgentContract.TOUCH_ALL, AgentContract.NATIVE_UNREVIEWED + file
+                        + (caller != null ? AgentContract.NATIVE_LOADED_BY + caller.getName() : ""));
             }
         } catch (Throwable t) {
             incomplete = "a native library load could not be recorded: " + t;
