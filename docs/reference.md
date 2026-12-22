@@ -1116,6 +1116,30 @@ Three things differ:
 What a default setup can meet comes first. The [changelog](../CHANGELOG.md) marks those known to be
 in 0.10.0 too.
 
+**Fails a build, or runs tests on old code, on default settings.** Both cases are on Gradle without the
+configuration cache, with yoriwake applied, in every mode, a plain run included. Ordinary Java and
+Kotlin multi-module builds are not affected.
+
+- **Android: every clean build fails.** You meet this when an Android app or library module depends on
+  a plain JVM module (`java-library`). The build stops with:
+
+  ```
+  Could not resolve all files for configuration ':app:debugUnitTestRuntimeClasspath'.
+  > Failed to transform jvm.jar (project :jvm)
+  ```
+
+  A CI that starts from a fresh checkout meets it on every run. Over the output of an earlier build
+  the tests run, on the new code. An Android module that depends only on Android modules is fine.
+- **Rare, and silent: tests run on an old jar.** You can meet this when a plugin, or your own build,
+  rewrites another project's jar for the tests with an artifact transform. Seen with
+  `org.gradlex.extra-java-module-info` 1.9 and with a transform of a build's own. A clean build fails
+  as above. A build over an earlier build's output can test the old jar, and stay green after a
+  change that breaks the tests.
+- **What to do until this is fixed:** run with `--configuration-cache`, which worked in every one of
+  these builds, or turn yoriwake off with `-Pyoriwake.disabled`.
+- **Since 0.8.0.** Tried on Gradle 8.14 with the Android Gradle plugin 8.13.2, and on 9.8.0 with 9.5.2;
+  published 0.10.0 does the same.
+
 **Can leave out a test, on default settings:**
 
 - **You update or replace a library jar.** Two changes in it can go unnoticed. Until this is fixed,
@@ -3345,9 +3369,10 @@ kind of change ([by kind](#real-commits-per-project)), each selected against its
 checked against its own full run; the real-commit columns do not compare with earlier releases'
 ([history](history.md)). Rows of one sample, not rates.
 
-The release holds fixes made after that commit, and these figures were not measured again with
-them. Only two change what is recorded: one for JaCoCo `includes` that none of these projects has,
-and one that can only add to a record, where a test overflows its stack while the agent records.
+The release holds fixes made after that commit. With them (`9c20398`) a smaller sample was
+measured, eight projects, one of them this project's own demo: selection could have missed a test
+on 14 edits, which provoked 185 failures, and missed none. The table's other figures were not
+measured again.
 
 | Setting | Projects | Changes | Failures missed | Tests selected per change (median) | Share of suite (median) | Recording time vs default | Real commits: test executions of full | Real commits: missed of at risk |
 |---|--:|--:|--:|--:|--:|---|--:|--:|
