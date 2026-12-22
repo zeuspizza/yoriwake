@@ -1116,6 +1116,21 @@ Three things differ:
 What a default setup can meet comes first. The [changelog](../CHANGELOG.md) marks those known to be
 in 0.10.0 too.
 
+**Can run your tests on old code, on default settings:**
+
+- **Gradle, when an artifact transform rewrites another project's jar for the test classpath, and the
+  configuration cache is off.** Your build, or a plugin in it, registers such a transform, and the
+  test task takes its result. With yoriwake applied, the transform can read the jar an earlier build
+  left, before this build makes the new one. The tests then run on the old code, and the build can stay
+  green after a change that breaks them. It happens in every mode, in a plain run without
+  `-Pyoriwake.select` too.
+  - *How to tell:* from a clean checkout, where there is no old jar, the build fails instead with
+    `Failed to transform <name>.jar (project :<name>)`.
+  - *What to do until this is fixed:* run with `--configuration-cache`, where it does not happen, or
+    turn yoriwake off with `-Pyoriwake.disabled`.
+  - *Since when:* the failing clean build is in 0.8.0 to 0.10.0 too; tests on an old jar were seen on
+    0.10.0. Seen in a small build with a transform that copies the jar.
+
 **Can leave out a test, on default settings:**
 
 - **You update or replace a library jar.** Two changes in it can go unnoticed. Until this is fixed,
@@ -3345,9 +3360,10 @@ kind of change ([by kind](#real-commits-per-project)), each selected against its
 checked against its own full run; the real-commit columns do not compare with earlier releases'
 ([history](history.md)). Rows of one sample, not rates.
 
-The release holds fixes made after that commit, and these figures were not measured again with
-them. Only two change what is recorded: one for JaCoCo `includes` that none of these projects has,
-and one that can only add to a record, where a test overflows its stack while the agent records.
+The release holds fixes made after that commit. With them (`9c20398`) a smaller sample was
+measured, eight projects, one of them this project's own demo: selection could have missed a test
+on 14 edits, which provoked 185 failures, and missed none. The table's other figures were not
+measured again.
 
 | Setting | Projects | Changes | Failures missed | Tests selected per change (median) | Share of suite (median) | Recording time vs default | Real commits: test executions of full | Real commits: missed of at risk |
 |---|--:|--:|--:|--:|--:|---|--:|--:|

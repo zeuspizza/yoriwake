@@ -17,6 +17,8 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [0.11.0] - 2026-12-23
 
+**Known problem in this release:** on Gradle without the configuration cache, tests can run on an old jar of another project when an artifact transform rewrites it: see the first of the known limitations below.
+
 **0.10.0 can leave out a test that should run,** with the build green, in the cases the first ten entries under Fixed name. Upgrade, or run without `-Pyoriwake.select` until you do. Two cases on Gradle need `--rerun` instead: a second edit of a file a `dependsOn` entry names, and the build after a recording with `isolatedCaptureBudget` in which a test JVM died.
 
 **0.6.0 to 0.10.0 can print or store a secret you pass to a test JVM in the same argument as an agent or a jar.** If you do, replace it, and delete old caches, artifacts and logs. A secret in an argument of its own is not affected.
@@ -28,6 +30,10 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 ### Known limitations
 
 Not fixed in this release ([What is not supported](https://github.com/zeuspizza/yoriwake/blob/v0.11.0/docs/reference.md#what-is-not-supported)).
+
+Can run your tests on old code, on default settings:
+
+- Gradle, configuration cache off: when an artifact transform of your build or of a plugin rewrites another project's jar for the test classpath, the tests can run on the jar an earlier build left, and the build stays green. In every mode, without `-Pyoriwake.select` too. From a clean checkout the build fails instead with `Failed to transform <name>.jar (project :<name>)`. Until this is fixed, run with `--configuration-cache`, or turn yoriwake off with `-Pyoriwake.disabled`. The failing clean build is in 0.8.0 to 0.10.0 too; the old jar was seen on 0.10.0.
 
 Can leave out a test, on default settings:
 
