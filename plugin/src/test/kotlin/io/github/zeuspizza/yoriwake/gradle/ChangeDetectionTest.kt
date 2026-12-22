@@ -970,6 +970,24 @@ class ChangeDetectionTest {
         assertEquals(plain.unmappablePaths.size, overlay.unmappablePaths.size)
         assertEquals(plain.codeLess.values.toList(), overlay.codeLess.values.toList())
     }
+
+    @Test
+    fun `a file a base tracked is not untracked once it leaves the index, and git failing says nothing`() {
+        // `gone` was tracked at the first base, `stamped` only at the second; both are on disk still.
+        fun git(fails: String? = null) = ChangeDetection.Runner { arguments ->
+            when {
+                fails != null && fails in arguments -> null
+                "ls-files" in arguments -> listOf(".idea/gone.xml", ".idea/stamped.xml", ".idea/workspace.xml")
+                "diff" in arguments -> if ("base" in arguments) listOf(".idea/gone.xml") else listOf(".idea/stamped.xml")
+                else -> null
+            }
+        }
+        val root = File(".")
+
+        assertEquals(setOf(".idea/workspace.xml"), ChangeDetection.untrackedSince(git(), root, listOf("base", "stamp")))
+        assertEquals(null, ChangeDetection.untrackedSince(git(fails = "ls-files"), root, listOf("base")))
+        assertEquals(null, ChangeDetection.untrackedSince(git(fails = "stamp"), root, listOf("base", "stamp")))
+    }
 }
 
 /**

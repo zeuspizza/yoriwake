@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.facts
 
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
+import io.github.zeuspizza.yoriwake.gradle.change.NotRead
 import io.github.zeuspizza.yoriwake.gradle.change.establish
 import io.github.zeuspizza.yoriwake.gradle.change.scopedChange
 import org.gradle.testfixtures.ProjectBuilder
@@ -97,6 +98,20 @@ class ClasspathFactsTest {
         assertEquals(0, scoped.dropped)
         assertEquals(setOf("dev.A"), scoped.change.classPrefixes)
         assertEquals(listOf("app/src/main/resources/a.properties"), scoped.change.unmappablePaths)
+    }
+
+    @Test
+    fun `an IDE file is no change by default, and a path like any other where the filter does not hold it`(@TempDir dir: File) {
+        val change = listOf(".idea/codeStyles/Project.xml", ".idea/workspace.xml")
+        val facts = facts(dir, listOf(jar(dir, "lib/build/libs/lib.jar")), setOf(":lib"))
+
+        val default = scopedChange(change, facts)
+        assertEquals(2, default.ideState)
+        assertEquals(emptyList(), default.change.unmappablePaths)
+
+        val strict = scopedChange(change, facts, isIdeState = NotRead.ideStateFilter(true) { setOf(".idea/workspace.xml") })
+        assertEquals(1, strict.ideState)
+        assertEquals(listOf(".idea/codeStyles/Project.xml"), strict.change.unmappablePaths)
     }
 
     @Test

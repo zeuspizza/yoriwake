@@ -176,18 +176,19 @@ internal abstract class DoctorTask : DefaultTask() {
                 pathIgnore = pathIgnore,
                 pathIgnoreUnread = pathIgnoreUnread ?: when {
                     declined -> null
-                    service.checkout && service.trackedDirs == null -> "git could not list the tracked files"
+                    service.checkout && service.tracked == null -> "git could not list the tracked files"
                     !taskInputs.isPresent -> "the test task's inputs could not be read"
                     else -> null
                 },
                 handed = handed.orNull?.toSet(),
                 namedInClasses = DoctorGaps.namedInClasses(classpath.getOrDefault(emptyList()), buildDirs, testClassesDirs.files),
                 taskInputs = taskInputs.getOrElse(emptyList()),
-                trackedDirs = if (declined) null else service.trackedDirs,
+                trackedDirs = if (declined) null else service.tracked?.dirs,
                 hostEvidence = mapOf(
                     SettingsCatalog.loadedClassesStrict.closes!!.token to outsideProcesses.getOrElse(emptyList()),
                     SettingsCatalog.normalizationStrict.closes!!.token to normalizationIgnores,
                     SettingsCatalog.otherModulesStrict.closes!!.token to otherModules,
+                    SettingsCatalog.ideStateStrict.closes!!.token to if (declined) emptyList() else service.tracked?.ideFiles.orEmpty(),
                 ).filterValues { it.isNotEmpty() },
                 window = service.window.first,
                 moduleDirs = moduleDirs,
@@ -195,6 +196,7 @@ internal abstract class DoctorTask : DefaultTask() {
                 untrustedAction = untrustedAction.orNull,
                 testSourceDirs = testSourceDirs,
                 change = change.base?.let { base -> change.changed?.let { base to it } },
+                mapReads = { PathIgnore.recordedReads(mapDir) },
             ),
             mapDir,
         )

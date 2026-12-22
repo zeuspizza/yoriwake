@@ -98,6 +98,8 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
     val editedTestClassStrict: Boolean? = lookup(EDITED_TEST_CLASS_STRICT)?.let { parseFlag(EDITED_TEST_CLASS_STRICT, it) }
     /** Null when not passed, so the build's `otherModulesStrict` answers. */
     val otherModulesStrict: Boolean? = lookup(OTHER_MODULES_STRICT)?.let { parseFlag(OTHER_MODULES_STRICT, it) }
+    /** Null when not passed, so the build's `ideStateStrict` answers. */
+    val ideStateStrict: Boolean? = lookup(IDE_STATE_STRICT)?.let { parseFlag(IDE_STATE_STRICT, it) }
     /** Null when not passed, so the build's `strict` answers. */
     val strict: Boolean? = lookup(STRICT)?.let { parseFlag(STRICT, it) }
     val counters: String? = lookup(COUNTERS)
@@ -132,6 +134,7 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
         const val NATIVE_REVIEWED_STRICT = SettingNames.NATIVE_REVIEWED_STRICT
         const val EDITED_TEST_CLASS_STRICT = SettingNames.EDITED_TEST_CLASS_STRICT
         const val OTHER_MODULES_STRICT = SettingNames.OTHER_MODULES_STRICT
+        const val IDE_STATE_STRICT = SettingNames.IDE_STATE_STRICT
         const val STRICT = SettingNames.STRICT
 
         const val LOADED = "yoriwake.internal.loaded"

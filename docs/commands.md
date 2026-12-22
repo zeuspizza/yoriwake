@@ -157,6 +157,7 @@ Every property is a Gradle project property: `-P<name>` on the command line or i
 | `yoriwake.nativeReviewedStrict` | Judge every native library load as unreviewed, so each selects every later test in its JVM. Overrides the build's `nativeReviewedStrict`; `=false` turns it off. `-D` on Maven. See [Closing the known gaps](reference.md#closing-the-known-gaps). |
 | `yoriwake.editedTestClassStrict` | Let an edit to a test class run every test of its JVM. Overrides the build's `editedTestClassStrict`; `=false` turns it off. `-D` on Maven. See [Closing the known gaps](reference.md#closing-the-known-gaps). |
 | `yoriwake.otherModulesStrict` | Count every other module's changed file as a change, even one the task can neither load nor name. Overrides the build's `otherModulesStrict`; `=false` turns it off. `-D` on Maven. See [Closing the known gaps](reference.md#closing-the-known-gaps). |
+| `yoriwake.ideStateStrict` | Count a change to a tracked IDE file (under `.idea`, `.vscode` or `.fleet`, or a `*.iml` file) as any other file's. Overrides the build's `ideStateStrict`; `=false` turns it off. `-D` on Maven. See [Closing the known gaps](reference.md#closing-the-known-gaps). |
 | `yoriwake.strict` | Turn on every setting that closes a known gap and needs no input; a setting the build sets keeps its value. Overrides the build's `strict`; `=false` turns it off. `-D` on Maven. See [Closing the known gaps](reference.md#closing-the-known-gaps). |
 | `yoriwake.audit.measureToll` | With the audit: answer the payback question from two supplied timings. `-D` on Maven. |
 | `yoriwake.audit.instrumentedSeconds=<s>` | With `measureToll`: a full instrumented run's duration. `-D` on Maven. |
@@ -202,6 +203,7 @@ The extension, `yoriwake { }` in the build script of each project that applies t
 | `nativeReviewedStrict` | `Boolean` | `false` | Judge every native library load as unreviewed, for a reviewed library handed a class file or jar as data. See [Closing the known gaps](reference.md#closing-the-known-gaps). |
 | `editedTestClassStrict` | `Boolean` | `false` | Let an edit to a test class run every test of its JVM, for a test class a dependency's code is handed. See [Closing the known gaps](reference.md#closing-the-known-gaps). |
 | `otherModulesStrict` | `Boolean` | `false` | Count every other module's changed file as a change, for a test that reaches one without naming its path. See [Closing the known gaps](reference.md#closing-the-known-gaps). |
+| `ideStateStrict` | `Boolean` | `false` | Count a change to a tracked IDE file as any other file's, for a test that reads a committed one. See [Closing the known gaps](reference.md#closing-the-known-gaps). |
 | `strict` | `Boolean` | `false` | Turn on every setting that closes a known gap and needs no input, in this project; one the build sets keeps its value. See [Closing the known gaps](reference.md#closing-the-known-gaps). |
 
 For example:

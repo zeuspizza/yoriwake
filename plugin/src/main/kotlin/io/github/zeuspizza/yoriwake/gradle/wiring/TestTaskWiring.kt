@@ -451,6 +451,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 scheduleSet = schedule.set,
                 optimistic = selecting && settings.mode == Strictness.OPTIMISTIC,
                 fullRunPolicy = values[SettingsCatalog.fullRunBranches].isNotEmpty() || schedule.set,
+                ideStateStrict = values[SettingsCatalog.ideStateStrict],
                 notWholeTask = notWholeTask,
                 unionFilter = unionFilter,
             ),

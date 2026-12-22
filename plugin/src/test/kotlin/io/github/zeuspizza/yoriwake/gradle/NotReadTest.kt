@@ -25,6 +25,18 @@ class NotReadTest {
     }
 
     @Test
+    fun `under ideStateStrict only an untracked IDE file is no change, and none when git cannot list them`() {
+        val paths = listOf(".idea/runConfigurations/app.xml", ".idea/workspace.xml", "app.iml", "kept.txt")
+
+        assertEquals(paths.take(3), paths.filter(NotRead.ideStateFilter(false) { error("git asked with the setting off") }))
+        assertEquals(
+            listOf(".idea/workspace.xml"),
+            paths.filter(NotRead.ideStateFilter(true) { setOf(".idea/workspace.xml", "kept.txt") }),
+        )
+        assertEquals(emptyList(), paths.filter(NotRead.ideStateFilter(true) { null }))
+    }
+
+    @Test
     fun `the listing leaves an IDE's state out, as it leaves Gradle's`(@TempDir root: File) {
         val untracked = listOf(".idea/workspace.xml", "app/.vscode/x.json", "app/app.iml", "kept.txt")
             .joinToString("\u0000", postfix = "\u0000")

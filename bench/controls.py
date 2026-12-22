@@ -101,7 +101,7 @@ NO_FORCE_PATHS = {
     "dependency-revert": r"\.versions\.toml$|\.gradle(\.kts)?$|(^|/)gradle\.properties$",
 }
 SCOPED_CHANGE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/Selection.kt"
-NO_FORCE_ANCHOR = "    val read = paths.filterNot { NotRead.isIdeState(it) || declared(it) }"
+NO_FORCE_ANCHOR = "    val read = paths.filterNot { isIdeState(it) || declared(it) }"
 
 
 def planted_no_force(families=forcing_mutations.FAMILIES):

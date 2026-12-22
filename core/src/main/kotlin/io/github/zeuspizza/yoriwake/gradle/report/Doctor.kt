@@ -519,6 +519,8 @@ internal object Doctor {
         val testSourceDirs: List<String> = emptyList(),
         /** The base a selecting run diffs against and the paths changed since; null when they were not read. */
         val change: Pair<String, List<String>>? = null,
+        /** The paths the task's map records its test JVMs read ([PathIgnore.recordedReads]); null when it does not say. */
+        val mapReads: () -> List<String>? = { null },
     ) {
         /** Whether a run declines this task, so that nothing is recorded or selected for it. */
         val declined: Boolean get() = scopeRefusal != null || runDecline != null

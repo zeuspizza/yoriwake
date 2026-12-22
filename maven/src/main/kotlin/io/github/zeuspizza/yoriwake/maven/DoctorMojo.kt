@@ -6,6 +6,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
+import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.facts.modulesOnClasspath
 import io.github.zeuspizza.yoriwake.gradle.report.CommitWindow
@@ -70,7 +71,7 @@ class DoctorMojo : AbstractMojo() {
         // Worked out and printed once per invocation, however many modules the goal runs in.
         // Keyed by the request, which every module's session shares however the build is threaded.
         val memo = memos.computeIfAbsent(session.request) {
-            val tracked = DoctorGaps.trackedDirs(git)
+            val tracked = DoctorGaps.tracked(git)
             val window = commitWindow(root, git, gitFacts)
             val version = session.systemProperties.getProperty("maven.version") ?: "unknown"
             // Every copy of the plugin in this build names it alike, by an id kept on the repository
@@ -86,7 +87,7 @@ class DoctorMojo : AbstractMojo() {
                 released = !YoriwakeLifecycle.PRE_RELEASE.matches(version) || YoriwakeLifecycle.allowsPreRelease(session),
                 notAttached = notAttached(),
                 // The first module's declaration, as on Gradle the first task's: entries a module adds are its own.
-                features = DoctorFeatures.build(window?.first, window?.second, tracked?.let { declaration(it).getOrNull() }),
+                features = DoctorFeatures.build(window?.first, window?.second, tracked?.let { declaration(it.dirs).getOrNull() }),
             )
             Doctor.buildLines(build).forEach { line -> log.info("[yoriwake] $line") }
             rootFile.add(null, build.closes)
@@ -104,7 +105,7 @@ class DoctorMojo : AbstractMojo() {
         val base = (gitFacts as? Doctor.Git.Checkout)?.base
         val changed = base?.let { runCatching { ChangeDetection.changedPaths(git, root, it) }.getOrNull() }
         val classpath = runCatching { project.testClasspathElements.map(::File) }
-        val pathIgnore = memo.trackedDirs?.let(::declaration)
+        val pathIgnore = memo.tracked?.let { declaration(it.dirs) }
         // The JaCoCo agent's argLine exists only once a lifecycle phase ran its prepare-agent goal,
         // and the test resources a parallelism setting may sit in only once they are compiled.
         val phased = session.goals.any { ':' !in it }
@@ -160,20 +161,22 @@ class DoctorMojo : AbstractMojo() {
                         ?: if (uncompiled) "the test resources are not compiled yet: run mvn test-compile yoriwake:doctor" else null,
                     pathIgnore = pathIgnore?.getOrNull(),
                     pathIgnoreUnread = pathIgnore?.exceptionOrNull()?.let { it.message ?: it.toString() }
-                        ?: if (memo.trackedDirs == null && gitFacts is Doctor.Git.Checkout) "git could not list the tracked files" else null,
+                        ?: if (memo.tracked == null && gitFacts is Doctor.Git.Checkout) "git could not list the tracked files" else null,
                     handed = runCatching { view.handedPaths() }.getOrNull(),
                     namedInClasses = DoctorGaps.namedInClasses(view.classpathFiles(), view.buildDirs.values, view.testOutputFiles()),
-                    trackedDirs = memo.trackedDirs,
+                    trackedDirs = memo.tracked?.dirs,
                     hostEvidence = mapOf(
                         SettingsCatalog.otherModulesStrict.closes!!.token to session.allProjects
                             .filter { it.id != project.id && it.packaging != "pom" }
                             .map { it.basedir.relativeTo(root).invariantSeparatorsPath }.filter(String::isNotEmpty).sorted(),
+                        SettingsCatalog.ideStateStrict.closes!!.token to memo.tracked?.ideFiles.orEmpty(),
                     ).filterValues { it.isNotEmpty() },
                     window = memo.window,
                     moduleDirs = view.moduleDirs,
                     presentModules = runCatching { modulesOnClasspath(view) }.getOrDefault(emptySet()),
                     testSourceDirs = ForcingPaths.sourceDirs(root, project.testCompileSourceRoots.map(::File)),
                     change = base?.let { ref -> changed?.let { ref to it } },
+                    mapReads = { PathIgnore.recordedReads(mapDir) },
                 ),
                 mapDir,
             )
@@ -329,7 +332,7 @@ class DoctorMojo : AbstractMojo() {
     private class Memo(
         val build: Doctor.Build,
         val rootFile: DoctorReplay.RootFile,
-        val trackedDirs: List<String>?,
+        val tracked: DoctorGaps.Tracked?,
         val window: CommitWindow.Window?,
         val history: DoctorHistory.Inputs?,
     ) {

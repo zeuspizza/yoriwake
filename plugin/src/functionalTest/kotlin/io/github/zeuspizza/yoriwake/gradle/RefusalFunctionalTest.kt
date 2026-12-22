@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import org.gradle.testkit.runner.GradleRunner
+import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -173,6 +174,66 @@ class RefusalFunctionalTest : FunctionalTestSupport() {
         assertContains(narrowed, "1 an IDE's state")
     }
 
+    private val styleTest = "src/test/java/dev/sample/ZzStyleTest.java" to """
+        package dev.sample;
+        import java.nio.file.Files;
+        import java.nio.file.Path;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertTrue;
+        class ZzStyleTest {
+            @Test void reads() throws Exception {
+                assertTrue(Files.readString(Path.of(".idea/codeStyles/Project.xml")).contains("style"));
+            }
+        }
+    """.trimIndent()
+
+    @Test
+    fun `a committed IDE file a test reads is no change, and one like any other under ideStateStrict`(@TempDir dir: File) {
+        val style = ".idea/codeStyles/Project.xml"
+        build(dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest, styleTest, classOrderByName, style to "<style/>")
+        committed(dir)
+        runner(dir, "test").build()
+        File(dir, style).writeText("<style indent=\"2\"/>")
+        commit(dir, "style")
+        // Untracked and unignored: an IDE's own, with the setting on too.
+        File(dir, ".idea/workspace.xml").writeText("<project/>")
+        fun selecting(vararg extra: String): String {
+            File(dir, "build/test-results").deleteRecursively()
+            return runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD~1", *extra).build().output
+        }
+
+        val default = selecting()
+        assertEquals(emptySet(), ranTests(dir), default)
+        assertContains(default, "2 an IDE's state")
+
+        // Explained before the run below, whose capture may date the map.
+        val explained = runner(dir, "yoriwakeExplainTest", "-Pyoriwake.base=HEAD~1", "-Pyoriwake.ideStateStrict").build().output
+        assertContains(explained, "1 an IDE's state")
+        val strict = selecting("-Pyoriwake.ideStateStrict")
+        assertContains(ranTests(dir), "dev.sample.ZzStyleTest", strict)
+        assertContains(strict, "1 an IDE's state")
+    }
+
+    @Test
+    fun `under ideStateStrict the test task runs again for the setting, a second edit and a file git starts to track`(@TempDir dir: File) {
+        val style = ".idea/codeStyles/Project.xml"
+        build(dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest, styleTest, classOrderByName, style to "<style/>")
+        committed(dir)
+        runner(dir, "test").build()
+        File(dir, style).writeText("<style indent=\"2\"/>")
+        File(dir, ".idea/workspace.xml").writeText("<project/>")
+        // The results stay in place: only the task's inputs may decide whether it runs.
+        fun outcome(vararg extra: String) =
+            runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", *extra).build().task(":test")!!.outcome
+
+        outcome()
+        assertEquals(TaskOutcome.SUCCESS, outcome("-Pyoriwake.ideStateStrict"), "the setting turned on")
+        File(dir, style).writeText("<style indent=\"4\"/>")
+        assertEquals(TaskOutcome.SUCCESS, outcome("-Pyoriwake.ideStateStrict"), "a second edit")
+        git(dir, "add", ".idea/workspace.xml")
+        assertEquals(TaskOutcome.SUCCESS, outcome("-Pyoriwake.ideStateStrict"), "a file git starts to track")
+    }
+
     /**
      * A committed sample with a captured map, an uncommitted change to Beta, and a task that runs
      * [edit] once the build is configured, by default rewriting the [fixture] AaFixtureTest reads.
@@ -241,6 +302,20 @@ class RefusalFunctionalTest : FunctionalTestSupport() {
         assertContains(ranTests(dir), "dev.sample.AaFixtureTest", output)
         assertEquals("change-set-stale", decisionNotes(dir)["refusal-kind"], output)
         assertContains(output, "the working tree changed after this build was configured")
+    }
+
+    @Test
+    fun `a committed IDE file edited after configuration is a stale change set only under ideStateStrict`(@TempDir dir: File) {
+        capturedWithAFixtureEditedLater(dir, fixture = ".idea/codeStyles/Project.xml")
+
+        val default = runner(dir, "editFixture", "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+        assertFalse("the working tree changed after this build was configured" in default, default)
+
+        git(dir, "checkout", "--", ".idea")
+        val strict = runner(dir, "editFixture", "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-Pyoriwake.ideStateStrict")
+            .build().output
+        assertEquals("change-set-stale", decisionNotes(dir)["refusal-kind"], strict)
+        assertContains(ranTests(dir), "dev.sample.AaFixtureTest", strict)
     }
 
     @Test

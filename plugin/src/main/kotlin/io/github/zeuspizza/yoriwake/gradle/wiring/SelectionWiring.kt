@@ -165,6 +165,7 @@ internal fun TestTaskWiring.configureSelection(
     val editedTestClassStrict = values[SettingsCatalog.editedTestClassStrict]
     val otherModulesStrict = values[SettingsCatalog.otherModulesStrict]
     val loadedClassesStrict = values[SettingsCatalog.loadedClassesStrict]
+    val ideStateStrict = values[SettingsCatalog.ideStateStrict]
     if (!runPlan.selecting && !runPlan.observing) {
         return
     }
@@ -267,6 +268,7 @@ internal fun TestTaskWiring.configureSelection(
         ":other-modules-strict".takeIf { otherModulesStrict },
         ":loaded-classes-strict".takeIf { loadedClassesStrict },
         trackedKey,
+        if (ideStateStrict) ":ide-state-strict:" + ideStateDigest(project, paths, listOfNotNull(against, stamp), buildMemo) else null,
     ).joinToString("")
     test.inputs.property(
         "yoriwake.changeSet",
@@ -353,6 +355,7 @@ internal fun TestTaskWiring.configureSelection(
                 editedTestClassStrict = editedTestClassStrict,
                 otherModulesStrict = otherModulesStrict,
                 loadedClassesStrict = loadedClassesStrict,
+                ideStateStrict = ideStateStrict,
                 unionFilter = unionFilterOf(test),
                 stampedFiles = stampedFiles,
                 normalization = filters,
@@ -369,7 +372,7 @@ internal fun TestTaskWiring.configureSelection(
     }
 
     refuseAChangedEnvironment(test, mapDir, environment, jacoco, observing)
-    refuseAStaleChangeSet(project, test, mapDir, against, stamp, paths, jacoco, buildMemo, observing, notReadByTests)
+    refuseAStaleChangeSet(project, test, mapDir, against, stamp, paths, jacoco, buildMemo, observing, notReadByTests, ideStateStrict)
     trusted?.let { listed ->
         refuseAnUnverifiedMap(project, test, mapDir, listed.digest, jacoco, observing)
     }
@@ -773,6 +776,7 @@ private fun TestTaskWiring.refuseAStaleChangeSet(
     buildMemo: BuildMemo?,
     observing: Boolean,
     notReadByTests: List<String>,
+    ideStateStrict: Boolean,
 ) {
     // Plain values: a task action may not touch Project or its providers under the configuration
     // cache, so git is asked directly.
@@ -817,10 +821,11 @@ private fun TestTaskWiring.refuseAStaleChangeSet(
         // A tracked path is never such noise, whatever directory it sits in.
         val buildState = WorkingTree.buildState(rootDir, excluded)
         val tracked = listed?.first.orEmpty().toSet()
-        // What is no change to selection is no change here either, tracked or not.
+        // What is no change to selection is no change here either, tracked or not; under
+        // ideStateStrict a tracked IDE file is one.
         val declared = NotRead.declared(notReadByTests)
         val isNoise = { path: String ->
-            (path !in tracked && buildState(path)) || NotRead.isIdeState(path) || declared(path)
+            (path !in tracked && buildState(path)) || (!ideStateStrict && NotRead.isIdeState(path)) || declared(path)
         }
         val configured = paths.filterNot(isNoise).toSet()
         // Another map's own diff is not in either set, so equal sets would say nothing.
@@ -1035,6 +1040,25 @@ private fun contentKey(
     val digest = java.security.MessageDigest.getInstance("SHA-256")
     digest.addContents(project, asked)
     return ":content-" + digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+/**
+ * Under `ideStateStrict`, the changed IDE files by name and content, and which of them a diff from
+ * [against] reports: one git starts to track becomes a change without its name or content moving.
+ */
+internal fun ideStateDigest(project: Project, paths: List<String>, against: List<String>, buildMemo: BuildMemo?): String {
+    val ide = paths.filter(NotRead::isIdeState).sorted()
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    if (ide.isNotEmpty()) {
+        val tracked = against.flatMapTo(mutableSetOf()) {
+            ChangeDetection.trackedPaths(project.providers, project.rootDir, it, buildMemo).orEmpty()
+        }
+        ide.forEach { path ->
+            digest.addContents(project, listOf(path))
+            digest.update(if (path in tracked) 1 else 0)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
 }
 
 /** The configuration-time change set as one short value, standing in for it as a task input. */

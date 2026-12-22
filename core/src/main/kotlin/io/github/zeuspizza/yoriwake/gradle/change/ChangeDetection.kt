@@ -576,6 +576,15 @@ internal object ChangeDetection {
         // plugin writes into an unignored `.kotlin/` would cost the next build its stored entry.
         git.run(listOf("ls-files", "--others", "--exclude-standard", "--", ".", ":(exclude,glob)**/.kotlin/**"))
 
+    /**
+     * The untracked paths no diff from [against] reports: one a base tracked, since removed from the
+     * index, is a change. Null when git could not answer.
+     */
+    fun untrackedSince(git: Runner, projectDir: File, against: List<String>): Set<String>? {
+        val untracked = untrackedPaths(git)?.toSet() ?: return null
+        return against.fold(untracked) { left, base -> left - (trackedPaths(git, projectDir, base) ?: return null).toSet() }
+    }
+
     // Rebases repo-relative paths onto the build's root. Paths outside it stay verbatim, so they
     // remain unmappable and force.
     internal fun rebaseToProject(

@@ -131,6 +131,8 @@ internal object SelectingStep {
         val otherModulesStrict: Boolean = false,
         /** Whether `loadedClassesStrict` is on: no loaded-class union is trusted, a map's older one included. */
         val loadedClassesStrict: Boolean = false,
+        /** Whether `ideStateStrict` is on: a tracked IDE file counts as a change. */
+        val ideStateStrict: Boolean = false,
     ) {
         /** The union filter the map is read under: under `loadedClassesStrict`, one no recording writes. */
         val unionFilter: String? = if (loadedClassesStrict) UNVETTED_UNION else unionFilter
@@ -159,6 +161,9 @@ internal object SelectingStep {
         // With no map the test JVM runs every test and names that itself; a rule that reads the map
         // would otherwise refuse on the first table it lacks and hide why.
         val noMap = io.github.zeuspizza.yoriwake.agent.select.MapReader.noMap(mapDir)
+        val isIdeState = NotRead.ideStateFilter(inputs.ideStateStrict) {
+            ChangeDetection.untrackedSince(ChangeDetection.directRunner(rootDir), rootDir, listOfNotNull(against, inputs.stamp))
+        }
         val dependency = inputs.dependencies?.let { context ->
             // What the change set's other rules leave unmappable, read without a word on the console:
             // a build file they drop or leave out is not judged by its effect.
@@ -168,6 +173,7 @@ internal object SelectingStep {
                         paths, classpathFacts, inputs.notReadByTests, inputs.ignore, mapDir,
                         bases = listOfNotNull(against, inputs.stamp), moved = inputs.moved, taskInputs = inputs.taskInputs,
                         otherModulesStrict = inputs.otherModulesStrict,
+                        isIdeState = isIdeState,
                     ).change.unmappablePaths.toSet()
                 }.getOrNull()
             }
@@ -185,6 +191,7 @@ internal object SelectingStep {
             // No colon after the task, as on the "selecting against" line: a `<task>: ` line is a reason.
             report = { message -> host.lifecycle("[yoriwake] ${host.name} $message") },
             otherModulesStrict = inputs.otherModulesStrict,
+            isIdeState = isIdeState,
         )
         PathIgnoreReport.lines(scoped.ignore, mapDir).forEach { host.lifecycle("[yoriwake] ${host.name}: $it") }
         if (scoped.droppedFiles.isNotEmpty()) {

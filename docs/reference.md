@@ -181,7 +181,8 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   tree outside `build/`, such as a `derby.log`: untracked and ignored files count. The run names
   each such file; see [Files written into the source tree](#files-written-into-the-source-tree).
   Five kinds of file are no change: an IDE's state (anything under an `.idea`, `.vscode` or
-  `.fleet` directory at any depth, and `*.iml` files); a file the build's `notReadByTests` lists
+  `.fleet` directory at any depth, and `*.iml` files), a tracked one only until
+  [`ideStateStrict`](#closing-the-known-gaps) is set; a file the build's `notReadByTests` lists
   (see [Properties and tasks](commands.md#properties-and-tasks)); a path the build's `pathIgnore` declares, or
   one of its [defaults](#the-defaults) matches (README, Markdown, AsciiDoc and release-notes files,
   docs-site sources, API dumps, `docs/`, `.github/`, another build this one does not include and a
@@ -2360,7 +2361,8 @@ The settings it suggests come in three blocks, never mixed:
   handed; `loadedClassesStrict` for a process outside the test JVMs the tests may call;
   `normalizationStrict` for a runtime classpath normalization; `nativeReviewedStrict` for a reviewed
   native library on the classpath; `editedTestClassStrict` for a jar's discovery listener, filter or
-  class orderer; `otherModulesStrict` for another module's directory a compiled class names; and, for
+  class orderer; `otherModulesStrict` for another module's directory a compiled class names;
+  `ideStateStrict` for a committed IDE file the map records a test reading; and, for
   the build, `trustedMaps` for a CI file that restores the map on pull requests
   without the action and without a trusted list ([how to write one](#who-can-write-the-map-you-restore)).
 - **Opt-ins that run fewer tests** are the settings that can skip a test the safe rule would run
@@ -2417,7 +2419,7 @@ offers gets a history, printed per task after the replay section and written to 
 
 - **Came up:** how many commits of the window changed a path where the build shows the gap (under
   the Node project, the other build, a test source directory, or the other module the evidence
-  names), with the sample ("came up in 2 of 47 commits (replay window)"). The window is the newest
+  names, or the IDE file itself), with the sample ("came up in 2 of 47 commits (replay window)"). The window is the newest
   usable replay's commits (with `--replay`, the one this invocation ran), otherwise the last 50
   first-parent commits. It reads git only: no build and no test runs for it. "Came up" means the
   changed files matched the case, not that a failure was caught. Some gaps have a case a commit's
@@ -2556,6 +2558,14 @@ element.
   neither load nor name it ([What is not supported](#what-is-not-supported)). Set, every other
   module's changed file counts as a change. The doctor offers it when a compiled class of the task
   names another module's directory.
+- `ideStateStrict`: a committed file under `.idea`, `.vscode` or `.fleet`, or a committed `*.iml`
+  file, is no change, so a test that reads one (a shared code style, a run configuration) is
+  skipped when only it changed ([When it refuses to select](#when-it-refuses-to-select)). Set, a
+  tracked one is judged as any other file: a change runs the tests recorded reading it, or every
+  test when the map cannot say which. An untracked one is still no change: an IDE rewrites it as
+  you work. Set it on the runs that record too: one rewritten and restored while its tests ran is
+  noticed only by a recording made with it. The doctor offers it when the map records a test JVM reading a committed one, and says
+  `not-checked` when one is committed and no map records what every test JVM read.
 
 `strict` turns on every such setting that needs no input from you: today `pathIgnoreNodeStrict`,
 `pathIgnoreDefaults = false` and each of the settings above, and each such setting a later release
@@ -3310,7 +3320,7 @@ the Gradle plugin.
   plugin entry of its own taking the root's; the `-D` of the same name overrides each of the last
   five. So are the settings that
   [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
-  `<editedTestClassStrict>`, `<otherModulesStrict>` and `<strict>`, each overridden by its `-D`.
+  `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>` and `<strict>`, each overridden by its `-D`.
   `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
   `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
   (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for

@@ -315,6 +315,28 @@ class WorkingTreeTest {
         assertContains(moved(root, assertNotNull(WorkingTree.reobserve(root, start.first, start.second)).undated), "src/main/java/A.java")
     }
 
+    @Test
+    fun `a tracked IDE file rewritten and restored during a capture is unknown only under ideStateStrict`(@TempDir dir: File) {
+        val root = repo(dir)
+        val style = File(root, ".idea/codeStyles/Project.xml").also { it.parentFile.mkdirs() }
+        style.writeText("<style/>")
+        val output = File(root, "out/.idea/misc.xml").also { it.parentFile.mkdirs() }
+        output.writeText("<misc/>")
+        git(root, "add", "-f", ".")
+        git(root, "-c", "user.email=t@e.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-m", "ide")
+        assertFalse("out/.idea/misc.xml" in WorkingTree.startStats(root, tracked(root), listOf("out")))
+        val start = started(root)
+
+        style.writeText("<edited/>")
+        Thread.sleep(20)
+        style.writeText("<style/>")
+
+        // With the setting off a run finds the same paths changed as before: none.
+        assertFalse(".idea/codeStyles/Project.xml" in reobserved(root, start))
+        val strict = assertNotNull(WorkingTree.reobserve(root, start.first, start.second, ideStateStrict = true)).undated
+        assertEquals(WorkingTree.Unknown, assertNotNull(WorkingTree.parse(strict)).entries[".idea/codeStyles/Project.xml"])
+    }
+
     /** Whether this platform's stat token carries a ctime, which only a hard link moves alone. */
     private fun ctimeInToken(file: File) = WorkingTree.statToken(file.toPath())?.split(',')?.size == 4
 

@@ -95,6 +95,8 @@ internal class DecodeRun(
     private val projectDir: String? = null,
     /** The command that explains this task's selection, named when an observing run could capture nothing. */
     private val explain: String = ForcingPaths.explainTask(taskPath),
+    /** Whether `ideStateStrict` is on: a tracked IDE file touched during the capture is unknown. */
+    private val ideStateStrict: Boolean = false,
 ) {
 
     /** The host's console, at its three levels. */
@@ -486,6 +488,7 @@ internal class DecodeRun(
                         rootDir,
                         WorkingTree.readStart(datedSnapshot, pending?.snapshotId),
                         WorkingTree.readStart(startStats, pending?.statsId),
+                        ideStateStrict = ideStateStrict,
                     )
                 },
                 isolated = isolated,
