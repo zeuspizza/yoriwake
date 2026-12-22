@@ -556,6 +556,20 @@ internal object PathIgnore {
         }
     }
 
+    /**
+     * Whether an entry of the build's own that spells [path] could leave it out, as far as can be
+     * told before the task's classes are searched for it; [kept] is what the run's entries matched
+     * and could not leave out. Never a path the run has evidence a test may read, and never a
+     * directory: git lists a submodule as one path, which may hold sources or build logic.
+     */
+    fun listable(path: String, declaration: Declaration, kept: List<Kept>): Boolean =
+        problem(path) == null && !File(declaration.rootDir, path).isDirectory &&
+            protection(path, declaration, default = false) == null &&
+            kept.none {
+                it.path == path &&
+                    (!it.default || it.protection == Protection.NAMED_IN_CLASSES || it.protection == Protection.HANDED_TO_TESTS)
+            }
+
     private fun srcProtects(directories: List<String>, declaration: Declaration, entry: String?): Boolean {
         if ("src" !in directories) return false
         if (declaration.maven) return true

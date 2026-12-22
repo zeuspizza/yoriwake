@@ -96,6 +96,11 @@ internal object SelectingStep {
         /** Each glob the build declares every test of this run depends on: resolved, and as written. */
         val declared: List<Pair<String, String>>,
         val observing: Boolean,
+        /**
+         * What protects a path from any `pathIgnore` entry, whether or not the build has one; asked
+         * only when a tracked path forces the run, to say whether listing it could help.
+         */
+        val protections: () -> PathIgnore.Declaration,
         /** Which copies of tracked text files git wrote with `\r\n`; one per Maven execution, read once. */
         val text: TrackedText = TrackedText(rootDir),
         /** What a dependency bump is judged against, when `narrowDependencies` is set; null leaves build files forcing. */
@@ -376,7 +381,9 @@ internal object SelectingStep {
                 (if (scoped.ideState == 0) "" else ", ${scoped.ideState} an IDE's state") +
                 (if (scoped.notReadByTests == 0) "" else ", ${scoped.notReadByTests} notReadByTests lists")
         )
-        ForcingPaths.lines(host.name, forcing, host.explain).forEach { host.lifecycle("[yoriwake] ${host.name}: $it") }
+        // Without a map, that is why every test runs, whatever changed.
+        val offered = if (noMap) null else listable(inputs.declared, inputs.protections, forcing.outsideRoot, scoped.ignore.notIgnored)
+        ForcingPaths.lines(host.name, forcing, host.explain, listable = offered).forEach { host.lifecycle("[yoriwake] ${host.name}: $it") }
 
         val outlook = wouldRunEverything(mapDir, changed, scoped, established.copy(testClasses = ownTestClasses), widening, paths, bump, inputs.unionFilter, metadata)
         // The un-widened change set on purpose: an unchanged inline consumer teaches the map
@@ -393,6 +400,24 @@ internal object SelectingStep {
         )
         applyCapture(host, mapDir, inputs.observing, capture)
         return Worked(scoped, established.copy(testClasses = ownTestClasses), widening, forcing, capture)
+    }
+
+    /**
+     * Whether listing a tracked path in `pathIgnore` could stop it forcing: not one `dependsOn`
+     * declares, which runs every test whatever `pathIgnore` says. False when that cannot be told.
+     */
+    fun listable(
+        declared: List<Pair<String, String>>,
+        protections: () -> PathIgnore.Declaration,
+        outsideRoot: Set<String>,
+        kept: List<PathIgnore.Kept>,
+    ): (String) -> Boolean {
+        val declaration = lazy { protections().withOutsideRoot(outsideRoot) }
+        return { path ->
+            runCatching {
+                declared.none { PathGlob.matches(it.first, path) } && PathIgnore.listable(path, declaration.value, kept)
+            }.getOrDefault(false)
+        }
     }
 
     /** What `narrowLineOnlyChanges` made of the change set, for the console; nothing with the flag off. */

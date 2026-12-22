@@ -336,6 +336,7 @@ internal class Selection(
             SelectingStep.Inputs(
                 mapDir, root, paths, widened.ref, widened.origin, sourceDirs(), view,
                 notReadByTests = ignore.notReadByTests, ignore = declaration(ignore, listOfNotNull(widened.ref, selected.stamp), paths),
+                protections = { declaration(ignore, emptySet(), paths) },
                 declared = dependsOn.filter { it.tests == null }.map { it.resolved to it.glob }, observing = observing, text = text,
                 dependencies = dependencies,
                 narrowLineOnlyChanges = narrowLineOnlyChanges, stamp = selected.stamp, moved = selected.moved,

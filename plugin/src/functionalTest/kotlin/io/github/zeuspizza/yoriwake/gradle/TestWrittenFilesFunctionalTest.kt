@@ -308,7 +308,13 @@ class TestWrittenFilesFunctionalTest : FunctionalTestSupport() {
         val explained = explainedOrigins(dir)
         assertTrue("app/golden.txt" in explained, explained.toString())
         assertNull(explained["app/golden.txt"])
-        assertEquals(emptyList(), linesNaming(output, "app/golden.txt"), output)
+        assertEquals(
+            listOf(
+                "[yoriwake] :app:test: 1 changed tracked path coverage cannot see forces this run: app/golden.txt. " +
+                    "List \"app/golden.txt\" in pathIgnore if no test or build step reads it.",
+            ),
+            linesNaming(output, "app/golden.txt"), output,
+        )
     }
 
     @Test
@@ -327,7 +333,10 @@ class TestWrittenFilesFunctionalTest : FunctionalTestSupport() {
         val explained = explainedOrigins(dir)
         assertTrue("app/src/main/resources/data.txt" in explained, explained.toString())
         assertNull(explained["app/src/main/resources/data.txt"])
-        assertEquals(emptyList(), linesNaming(output, "app/src/main/resources/data.txt"), output)
+        assertEquals(
+            listOf("[yoriwake] :app:test: 1 changed tracked path coverage cannot see forces this run: app/src/main/resources/data.txt."),
+            linesNaming(output, "app/src/main/resources/data.txt"), output,
+        )
     }
 
     @Test
@@ -490,7 +499,7 @@ class TestWrittenFilesFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
-    fun `explain gives each kind of forcing path its own token and counts the rest`(@TempDir dir: File) {
+    fun `explain gives each kind of forcing path its own token and names a tracked one without`(@TempDir dir: File) {
         fixture(dir, infoGenerator, logWriterTest, "../gradle/wrapper/gradle-wrapper.properties" to "distributionUrl=x\n")
         runner(dir, ":app:processResources", "-Pinfo=a").build()
         capture(dir, "-Pinfo=a")
@@ -509,7 +518,10 @@ class TestWrittenFilesFunctionalTest : FunctionalTestSupport() {
         assertNamedWithRemedy(output, "app/run.log")
         assertNamedWithoutRemedy(output, "app/gen/**")
         assertNamedWithoutRemedy(output, "app/fixtures/**")
-        assertTrue(output.lines().any { it.startsWith("[yoriwake] :app:test: 1 other") }, output)
+        assertEquals(
+            listOf("[yoriwake] :app:test: 1 changed tracked path coverage cannot see forces this run: gradle/wrapper/gradle-wrapper.properties."),
+            linesNaming(output, "gradle/wrapper/gradle-wrapper.properties"), output,
+        )
     }
 
     /**
