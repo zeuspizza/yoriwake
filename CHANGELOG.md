@@ -31,11 +31,16 @@ Not fixed in this release ([What is not supported](https://github.com/zeuspizza/
 
 Can leave out a test:
 
-- A teardown (`@AfterAll`, `@AfterClass`) that is the first code of its JVM to read a changed file or use a changed jar. Pin its class with `alwaysRun`.
-- GraalVM's `nativeTest`, or Maven's native `test` goal, after a narrowed `test`: the image holds only the tests that ran.
-- Gradle: `narrowDependencies` or `narrowLineOnlyChanges` turned off again over the same change keeps the narrower result. Run the test task once with `--rerun --no-build-cache`. 0.10.0 does the same.
-- Gradle: a second edit of a file that forces a full run, or that only a `yoriwake-depends-on:` tag names, leaves the test task up to date. 0.10.0 does the same.
 - Since 0.6.0: another module's file named only by a resource in an encoding that does not keep ASCII bytes as they are (other than UTF-16), or compressed.
+- Tests on the module path: a new version of a library that changes only its own `module-info` (such as a service it now provides) can leave out a test that sees the difference without using a class of the library. Until this is fixed, run every test on a library bump (`-Pyoriwake.fullRun`, on Maven `-Dyoriwake.fullRun`). 0.10.0 does the same.
+- A library jar that gains entries for its folders, replaced at the same path outside the project or in a new version, can leave out a test that asks for a folder in it (Spring's classpath scan, `getResource("templates/")`). Until this is fixed, run every test when you replace or bump such a jar. 0.10.0 does the same.
+- A teardown (`@AfterAll`, `@AfterClass`) that is the first code of its JVM to read a changed file or use a changed jar. Pin its class with `alwaysRun`.
+- Gradle: a second edit of a file that forces a full run, or that only a `yoriwake-depends-on:` tag names, leaves the test task up to date. 0.10.0 does the same.
+- A test that opens a path, then puts a link to a project file there and reads through it: a later change to that file may not run the test. Seen in the recorder; no lost test seen in a build. Name the file with `dependsOn` for that test.
+- GraalVM's `nativeTest`, or Maven's native `test` goal, after a narrowed `test`: the image holds only the tests that ran.
+- A pin or a scoped `dependsOn` that names a nested class a subclass inherits (`ASubTest$Inner`), on JUnit 5.14.5 and 6.2.0-M1, matches nothing. Name the subclass (`ASubTest`). 0.10.0 does the same, on 5.14.4 too.
+- Gradle: `narrowDependencies` or `narrowLineOnlyChanges` turned off again over the same change keeps the narrower result. Run the test task once with `--rerun --no-build-cache`. 0.10.0 does the same.
+- Gradle, with `yoriwake.complement`: when the test task's `doFirst` writes a jar outside the build differently than in the selecting run, the complement does not run that run's tests again with the new jar. Write the jar in a task of its own before the tests, or do not use the complement there. 0.10.0 does the same.
 
 Can fail a build; no test is lost:
 
@@ -164,6 +169,9 @@ Also: the settings the doctor recommends from a replay do not count possible (or
   rule. Map: applies from the next recording.
 - Vintage tests a JUnit 3 `suite()` runs anyway are counted `class-runs-whole`, not skipped. Map:
   left alone.
+- Gradle: when a test JVM of a recording with `isolatedCaptureBudget` died, the build was red once and
+  the next ones were green without running that class, since 0.7.0. Such a recording now always runs
+  again. Map: left alone.
 
 ### Security
 

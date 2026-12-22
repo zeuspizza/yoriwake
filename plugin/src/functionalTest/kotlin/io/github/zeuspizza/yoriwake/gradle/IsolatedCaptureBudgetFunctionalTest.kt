@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -276,6 +277,43 @@ class IsolatedCaptureBudgetFunctionalTest : FunctionalTestSupport() {
         )
         assertEquals(names("E0UnrelatedTest", "E1AdderTest"), ranTests(dir))
         assertEquals(shared, recordedTests(dir))
+    }
+
+    @Test
+    fun `a budgeted recording whose picked class's JVM died runs again on the next build`(@TempDir dir: File) {
+        sample(dir)
+        File(dir, "src/test/java/dev/sample/E2LaterTest.java").run {
+            writeText(
+                readText().replaceFirst(
+                    "Thread.sleep", "if (new java.io.File(\"break\").exists()) Runtime.getRuntime().halt(1); Thread.sleep",
+                ),
+            )
+        }
+        commit(dir, "a test that ends its JVM")
+        runner(dir, "test").build()
+        File(dir, "break").writeText("")
+        val died = runner(dir, "test", *budget.toTypedArray()).buildAndFail()
+        assertEquals(TaskOutcome.FAILED, died.task(":testYoriwakeIsolated")?.outcome, died.output)
+
+        // Nothing changed, so the test task's inputs and outputs are what they were.
+        val next = runner(dir, "test", *budget.toTypedArray()).run()
+
+        assertEquals(TaskOutcome.SUCCESS, next.task(":test")?.outcome, next.output)
+        assertEquals(TaskOutcome.FAILED, next.task(":testYoriwakeIsolated")?.outcome, next.output)
+    }
+
+    @Test
+    fun `a selecting run with a budget, and a recording without one, can be up to date`(@TempDir dir: File) {
+        sample(dir)
+        // The first run unpacks the agent jar and dates the map, both inputs, so the second still executes.
+        repeat(2) { runner(dir, "test").build() }
+        assertEquals(TaskOutcome.UP_TO_DATE, runner(dir, "test").build().task(":test")?.outcome)
+        val select = arrayOf("test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", *budget.toTypedArray())
+        repeat(2) { runner(dir, *select).build() }
+
+        val again = runner(dir, *select).build()
+
+        assertEquals(TaskOutcome.UP_TO_DATE, again.task(":test")?.outcome, again.output)
     }
 
     @Test
