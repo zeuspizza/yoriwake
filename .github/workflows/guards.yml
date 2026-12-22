@@ -10,7 +10,7 @@ name: guards
 # found among a day's merges; and on dispatch in each release check. A guard that does not fire
 # fails the job and names it.
 #
-# Each guard job runs in 8 shards of the selected guards, balanced by the costs CI measured
+# Each guard job runs in 12 shards of the selected guards, balanced by the costs CI measured
 # (scripts/guard_costs.json) with a functional or Maven class's guards together (`--shard I/N`),
 # and a check job under the job's required name: every shard succeeded, and every guard the check
 # selects itself fired in exactly one shard (.github/guard_shards.py). Both checks also report
@@ -72,11 +72,11 @@ jobs:
       base: ${{ steps.decide.outputs.base }}
       # On a schedule: the commit of the last green run of every guard on main.
       since: ${{ steps.last-green.outputs.since }}
-      # The pull request's guard shards: every one of 8 with fast mode, unless narrowed.
+      # The pull request's guard shards: every one of 12 with fast mode, unless narrowed.
       narrow: ${{ steps.narrow.outputs.narrow }}
-      fast_shards: ${{ steps.narrow.outputs.shards || '[1, 2, 3, 4, 5, 6, 7, 8]' }}
-      fast_count: ${{ steps.narrow.outputs.count || '8' }}
-      shards: ${{ steps.reuse.outputs.shards || '[1, 2, 3, 4, 5, 6, 7, 8]' }}
+      fast_shards: ${{ steps.narrow.outputs.shards || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]' }}
+      fast_count: ${{ steps.narrow.outputs.count || '12' }}
+      shards: ${{ steps.reuse.outputs.shards || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]' }}
       reused: ${{ steps.reuse.outputs.reused }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -190,7 +190,7 @@ jobs:
               ;;
           esac
           python3 .github/ci.py reuse-shards earlier reused --run "$REUSE" --head "$head" --event "$event" \
-            --workflow "$path" --shards "$SHARDS" --count 8 > shards.json 2> why.txt
+            --workflow "$path" --shards "$SHARDS" --count 12 > shards.json 2> why.txt
           echo "shards=$(cat shards.json)" >> "$GITHUB_OUTPUT"
           if [ -n "$(ls reused)" ]; then echo "reused=true" >> "$GITHUB_OUTPUT"; fi
           cat why.txt >> "$GITHUB_STEP_SUMMARY"
@@ -280,7 +280,7 @@ jobs:
       # Not on a narrowed pull request: no guard of fast mode mutates what its change touched.
       - name: the fast guards
         if: needs.changes.outputs.narrow != 'true'
-        run: python3 scripts/prove_guards.py --mode fast --shard ${{ matrix.shard }}/8 --results results/fast.json
+        run: python3 scripts/prove_guards.py --mode fast --shard ${{ matrix.shard }}/12 --results results/fast.json
       # Every suite, narrowed to the guards whose target, tests or build files the change touched,
       # or whose entry it edits: a change to a suite fast mode leaves out is proved here.
       - name: the guards the change can affect
@@ -400,7 +400,7 @@ jobs:
           status=0
           if [ "$NARROW" != true ]; then
             python3 scripts/prove_guards.py --mode fast --list-selection fast.json
-            python3 .github/guard_shards.py check fast.json shards --count 8 --file fast.json || status=1
+            python3 .github/guard_shards.py check fast.json shards --count 12 --file fast.json || status=1
           fi
           python3 .github/guard_shards.py check changed.json shards --count "$COUNT" --file changed.json || status=1
           exit $status
@@ -418,7 +418,7 @@ jobs:
           fi
 
   full-shard:
-    name: guards, every one (shard ${{ matrix.shard }}/8)
+    name: guards, every one (shard ${{ matrix.shard }}/12)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && (github.event_name != 'pull_request' || (needs.changes.outputs.product != 'false' && needs.changes.outputs.narrow != 'true')) }}
     runs-on: ubuntu-24.04
@@ -497,7 +497,7 @@ jobs:
         run: |
           mkdir -p results
           printf '{"run": %s, "head": "%s"}\n' "$RUN" "$SHA" > results/source.json
-          python3 scripts/prove_guards.py --mode full --shard ${{ matrix.shard }}/8 --results results/full.json
+          python3 scripts/prove_guards.py --mode full --shard ${{ matrix.shard }}/12 --results results/full.json
       # The check job reads every shard's results. Kept a week: a dispatch that runs chosen shards
       # again takes the others from here.
       # A GitHub error on this upload would lose the shard's hours of work and keep the check
@@ -507,7 +507,7 @@ jobs:
         if: always()
         continue-on-error: true
         with:
-          name: guards-every-${{ matrix.shard }}-of-8
+          name: guards-every-${{ matrix.shard }}-of-12
           path: results/
           if-no-files-found: error
           retention-days: 7
@@ -516,7 +516,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.upload.outcome == 'failure'
         with:
-          name: guards-every-${{ matrix.shard }}-of-8
+          name: guards-every-${{ matrix.shard }}-of-12
           path: results/
           if-no-files-found: error
           retention-days: 7
@@ -529,7 +529,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: unmutated-every-${{ matrix.shard }}-of-8-attempt-${{ github.run_attempt }}
+          name: unmutated-every-${{ matrix.shard }}-of-12-attempt-${{ github.run_attempt }}
           path: sandbox/prove-guards/unmutated/
           if-no-files-found: ignore
           retention-days: 3
@@ -568,7 +568,7 @@ jobs:
       - name: every guard fired in exactly one shard
         run: |
           python3 scripts/prove_guards.py --mode full --list-selection full.json
-          python3 .github/guard_shards.py check full.json shards --count 8 --file full.json
+          python3 .github/guard_shards.py check full.json shards --count 12 --file full.json
       # A red daily run: a merge since the last green one broke a guard no pull request selected.
       - name: the merges since the last green run of every guard
         if: failure() && github.event_name == 'schedule'
