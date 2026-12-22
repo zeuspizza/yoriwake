@@ -2984,7 +2984,9 @@ source directory or an included build, and lies under no `src` or `buildSrc`. A 
 the root makes no such directory, and a settings file that names an included build by anything but
 a plain string turns this default off. Its build files stay, and on Maven anything under a `src`
 directory stays. Its files also stay when the test task hands its test JVM the directory, or when
-a compiled class of the task names `npm`, `npx`, `yarn` or `pnpm` (see the protections above).
+a compiled class of the task names `npm`, `npx`, `yarn` or `pnpm` (see the protections above). A
+name in an annotation counts too, such as an `npm install` example in a main class's documentation
+annotation: where no test starts a Node tool, `pathIgnore.add("ui/")` declares the project unread.
 
 A default entry has every protection above and the same read check, and two rules a declared entry
 does not, since nobody vouched for it:
@@ -2994,7 +2996,8 @@ does not, since nobody vouched for it:
 - `task-input`: every path a default matches stays when the test task declares an input file of
   its own under the root project's directory, beyond its runtime classpath and test classes, such
   as `inputs.dir("docs")` or a file another task writes for the test to read. A stock `Test` task,
-  JaCoCo's included, declares none.
+  JaCoCo's included, declares none. The agent jars Kover and yoriwake put in the build directory
+  ([the bundled JaCoCo](#new-jdks)) do not count.
 
 The console and `decisions.tsv` name a default entry `default:docs/`. The defaults
 leave the same tests exposed as a declaration does: one that only asks whether a README exists,

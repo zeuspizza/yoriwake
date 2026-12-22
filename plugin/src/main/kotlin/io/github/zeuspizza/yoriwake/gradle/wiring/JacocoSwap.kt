@@ -38,12 +38,15 @@ internal object JacocoSwap {
     /** The task that puts the bundled agent in place, ahead of every test task that resolves it. */
     const val EXTRACT_TASK = "yoriwakeBundledJacocoAgent"
 
+    /** The bundled agent's place in a project's build directory, up to its version. */
+    const val AGENT_JAR = "yoriwake/org.jacoco.agent"
+
     /**
      * Where the bundled agent is put, named for Gradle, which reads the agent's version from it. In
      * the project's build directory, so each project's task owns its own copy.
      */
     fun location(project: Project, version: String): File =
-        project.layout.buildDirectory.file("yoriwake/org.jacoco.agent-$version.jar").get().asFile
+        project.layout.buildDirectory.file("$AGENT_JAR-$version.jar").get().asFile
 
     /**
      * Gradle's default JaCoCo version, read from the running Gradle: the compiled constant would be
