@@ -85,6 +85,9 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
     /** Null when not passed, so the build's `narrowLineOnlyChanges` answers. */
     val narrowLineOnlyChanges: Boolean? =
         lookup(NARROW_LINE_ONLY_CHANGES)?.let { parseFlag(NARROW_LINE_ONLY_CHANGES, it) }
+    /** Null when not passed, so the build's `testWrittenPathsUnread` answers. */
+    val testWrittenPathsUnread: Boolean? =
+        lookup(TEST_WRITTEN_PATHS_UNREAD)?.let { parseFlag(TEST_WRITTEN_PATHS_UNREAD, it) }
     /** Null when not passed, so the build's `loadedClassesStrict` answers. */
     val loadedClassesStrict: Boolean? = lookup(LOADED_CLASSES_STRICT)?.let { parseFlag(LOADED_CLASSES_STRICT, it) }
     /** Null when not passed, so the build's `normalizationStrict` answers. */
@@ -118,6 +121,7 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
         const val NARROW_PLAIN_RUNNERS = "yoriwake.narrowPlainRunners"
         const val NARROW_DEPENDENCIES = SettingNames.NARROW_DEPENDENCIES
         const val NARROW_LINE_ONLY_CHANGES = SettingNames.NARROW_LINE_ONLY_CHANGES
+        const val TEST_WRITTEN_PATHS_UNREAD = SettingNames.TEST_WRITTEN_PATHS_UNREAD
         const val TRUSTED_MAPS = SettingNames.TRUSTED_MAPS
         const val MEASURE_TOLL = SettingNames.MEASURE_TOLL
         const val INSTRUMENTED_SECONDS = SettingNames.INSTRUMENTED_SECONDS

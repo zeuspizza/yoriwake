@@ -12,6 +12,9 @@ internal const val OPT_INS_HEADING = "Opt-ins that run fewer tests"
 internal const val OPT_INS_LEAD =
     "Off by default, because never skipping a test that should run outranks skipping more. Each runs " +
         "fewer tests than the safe rule; add one only if you accept what it can skip."
+
+/** How many of an opt-in's details the console names; `doctor.json` holds every one. */
+private const val OPT_IN_DETAILS = 20
 internal const val RECOMMENDED_HEADING = "Recommended settings"
 
 /** The heading and first sentence of the block of settings that close a known gap. */
@@ -94,6 +97,8 @@ internal fun Doctor.lines(report: Doctor.Report): List<String> = buildList {
         add("    $OPT_INS_LEAD")
         report.optIns.forEach { o ->
             add("    ${o.sentence}")
+            o.details.take(OPT_IN_DETAILS).forEach { add("        $it") }
+            if (o.details.size > OPT_IN_DETAILS) add("        and ${o.details.size - OPT_IN_DETAILS} more, all in ${Doctor.DOCTOR_FILE}")
             o.line?.let { add("      if you accept that: $it") }
         }
     }

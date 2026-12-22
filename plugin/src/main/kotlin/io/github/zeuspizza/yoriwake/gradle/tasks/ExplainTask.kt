@@ -656,8 +656,8 @@ internal abstract class ExplainTask : DefaultTask() {
                         variant.narrowDependencies || dependencies?.narrowDependencies == true,
                         variant.narrowLineOnlyChanges || values[SettingsCatalog.narrowLineOnlyChanges],
                         ExplainingHost(taskPath, variantProperties) {},
-                        // A closing variant's own pathIgnore: its value in place of the build's.
-                        if (variant.closing.isEmpty()) ignore else ignoreDeclaration(paths, variant.values(values)) { outsideRoot },
+                        // The variant's own pathIgnore: its values in place of the build's.
+                        if (!variant.setsPathIgnore) ignore else ignoreDeclaration(paths, variant.values(values)) { outsideRoot },
                     )
                     val variantRefused = variantProperties.getProperty(AgentContract.REFUSED_PROPERTY)
                     variant.name to if (variantRefused != null && !variantStep.widening.forces) {
@@ -886,8 +886,9 @@ internal abstract class ExplainTask : DefaultTask() {
             includedBuildDirs = includedBuildDirs.takeIf { defaults },
             sourceSetNames = sourceSetNames,
             nodeStrict = pathIgnoreNodeStrict,
+            untrackedUnread = values[SettingsCatalog.testWrittenPathsUnread],
         )
-        if (paths.none(probe::matches)) return null
+        if (paths.none { probe.untrackedUnread || probe.matches(it) }) return null
         return probe.withOutsideRoot(outsideRoot())
     }
 

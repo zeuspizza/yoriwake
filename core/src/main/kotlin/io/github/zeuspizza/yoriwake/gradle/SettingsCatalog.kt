@@ -254,6 +254,16 @@ internal object SettingsCatalog {
             "test that executes the class, only those that could have seen its line numbers",
         replay = Replay.SELECTION,
     )
+    val testWrittenPathsUnread = Entry(
+        "testWrittenPathsUnread", Type.Flag, false, SettingNames.TEST_WRITTEN_PATHS_UNREAD, narrowing = true, Read.SELECTING,
+        extension = "testWrittenPathsUnread", mavenElement = "testWrittenPathsUnread",
+        mavenProperty = SettingNames.TEST_WRITTEN_PATHS_UNREAD, keysDigest = true,
+        cost = "an untracked file the recording saw and no test read, such as a log the tests write, no longer runs " +
+            "every test when it changes, so a test that only asks whether it exists or how big it is, that reads it " +
+            "only once it is there, that reads it in another module, or that it reaches through the build, a " +
+            "container or a server is skipped",
+        replay = Replay.SELECTION,
+    )
     val measureToll = Entry(
         "audit.measureToll", Type.Flag, false, SettingNames.MEASURE_TOLL, narrowing = false, Read.ALWAYS,
         mavenProperty = SettingNames.MEASURE_TOLL,
@@ -390,7 +400,7 @@ internal object SettingsCatalog {
     val ENTRIES: List<Entry<*>> = listOf(
         select, observe, complement, fullRun, base, mode, enabled, trial, alwaysRun, trustedMaps,
         isolatedCapture, isolatedCaptureForks, isolatedCaptureBudget, recordSequentially, narrowPlainRunners,
-        narrowDependencies, narrowLineOnlyChanges, measureToll, instrumentedSeconds, uninstrumentedSeconds, replay,
+        narrowDependencies, narrowLineOnlyChanges, testWrittenPathsUnread, measureToll, instrumentedSeconds, uninstrumentedSeconds, replay,
         fullRunBranches, fullRunEveryBuilds, fullRunEveryDays, largeChangeThreshold, pathIgnore, pathIgnoreDefaults,
         pathIgnoreNodeStrict, stampedFiles, stampedConstants, notReadByTests, dependsOn, environmentInclude,
         systemPropertyIgnore, loadedClassesStrict, normalizationStrict, nativeReviewedStrict,

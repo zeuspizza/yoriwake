@@ -190,6 +190,7 @@ internal class Selection(
         val ignore = Settings.Ignore(
             module[SettingsCatalog.pathIgnore], module[SettingsCatalog.pathIgnoreDefaults], module[SettingsCatalog.stampedFiles],
             module[SettingsCatalog.notReadByTests], module[SettingsCatalog.pathIgnoreNodeStrict],
+            module[SettingsCatalog.testWrittenPathsUnread],
         )
         val stampedConstants = module[SettingsCatalog.stampedConstants]
         val host = Host(name, properties)
@@ -417,7 +418,7 @@ internal class Selection(
             ignore.entries, root, emptyList(), emptyList(), emptySet(), defaults, maven = true, moduleDirs = moduleDirs,
             includedBuildDirs = if (ignore.defaults) emptyList() else null,
         )
-        if (paths.none(probe::matches)) return null
+        if (paths.none { ignore.untrackedUnread || probe.matches(it) }) return null
         val outside = against.map { ChangeDetection.outsideRoot(git, root, it) }
         return declaration(ignore, if (null in outside) paths.toSet() else outside.flatMap { it.orEmpty() }.toSet(), paths)
     }
@@ -439,6 +440,7 @@ internal class Selection(
             sourceFiles = resourceFiles(paths),
             includedBuildDirs = if (ignore.defaults) emptyList() else null,
             nodeStrict = ignore.nodeStrict,
+            untrackedUnread = ignore.untrackedUnread,
         )
 
     /**

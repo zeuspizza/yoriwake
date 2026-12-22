@@ -173,6 +173,7 @@ class DoctorMojo : AbstractMojo() {
                     moduleDirs = view.moduleDirs,
                     presentModules = runCatching { modulesOnClasspath(view) }.getOrDefault(emptySet()),
                     testSourceDirs = ForcingPaths.sourceDirs(root, project.testCompileSourceRoots.map(::File)),
+                    change = base?.let { ref -> changed?.let { ref to it } },
                 ),
                 mapDir,
             )

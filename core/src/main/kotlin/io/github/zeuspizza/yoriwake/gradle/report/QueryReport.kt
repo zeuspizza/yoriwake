@@ -54,14 +54,20 @@ internal object QueryReport {
         val narrowDependencies: Boolean,
         val narrowLineOnlyChanges: Boolean,
         val narrowPlainRunners: Boolean,
+        val testWrittenPathsUnread: Boolean,
         /** The closing settings ([SettingsCatalog.Replay.CLOSING]) this variant sets, by name. */
         val closing: Set<String> = emptySet(),
     ) {
-        /** [base] with each setting of [closing] at its closing value. */
-        fun values(base: SettingValues): SettingValues = if (closing.isEmpty()) base else object : SettingValues {
+        /** Whether the variant's `pathIgnore` is not the build's own. */
+        val setsPathIgnore: Boolean get() = closing.isNotEmpty() || testWrittenPathsUnread
+
+        /** [base] with each setting of [closing] at its closing value, and `testWrittenPathsUnread` on when this variant sets it. */
+        fun values(base: SettingValues): SettingValues = if (!setsPathIgnore) base else object : SettingValues {
             @Suppress("UNCHECKED_CAST")
             override fun <T> get(entry: SettingsCatalog.Entry<T>): T =
-                if (entry.name in closing) entry.closes!!.value else base[entry]
+                if (entry.name in closing) entry.closes!!.value
+                else if (testWrittenPathsUnread && entry.name == SettingsCatalog.testWrittenPathsUnread.name) true as T
+                else base[entry]
         }
 
         companion object {
@@ -93,6 +99,7 @@ internal object QueryReport {
                         narrowDependencies = SettingsCatalog.narrowDependencies.replayName in flags,
                         narrowLineOnlyChanges = SettingsCatalog.narrowLineOnlyChanges.replayName in flags,
                         narrowPlainRunners = SettingsCatalog.narrowPlainRunners.replayName in flags,
+                        testWrittenPathsUnread = SettingsCatalog.testWrittenPathsUnread.replayName in flags,
                         closing = flags.filterTo(mutableSetOf()) { it in CLOSING },
                     )
                 }.distinctBy { it.name }

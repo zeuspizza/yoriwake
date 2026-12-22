@@ -232,6 +232,7 @@ MAP_PROVENANCE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/captu
 TRACKED_TEXT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/TrackedText.kt"
 DEVELOCITY_DETECTION = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/DevelocityDetection.kt"
 FORCING_PATHS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ForcingPaths.kt"
+UNTRACKED_UNREAD = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/UntrackedUnread.kt"
 PROJECT_FACTS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/ProjectFacts.kt"
 CLASSPATH_FACTS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/ClasspathFacts.kt"
 COVERAGE_DECODER = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/CoverageDecoder.kt"
@@ -685,6 +686,9 @@ def unit_suite():
          "--tests", "*DoctorTest*",
          # What the doctor recommends from a replay's table, and what it refuses to.
          "--tests", "*DoctorReplayTest*",
+         # Which untracked files testWrittenPathsUnread leaves out, and what the settings catalog holds
+         # each host's readers, defaults and task key to.
+         "--tests", "*UntrackedUnreadTest*", "--tests", "*SettingsCatalogTest*",
          "--rerun"])
     if done.returncode == 0:
         return []
@@ -5626,6 +5630,72 @@ MUTATIONS = [
      "            nodeStrict = ignore.nodeStrict,\n",
      "",
      maven_suite, "a test class naming node keeps a Node project's change only with pathIgnoreNodeStrict"),
+    # testWrittenPathsUnread leaves out only what the map's own capture saw, git tracks nowhere, no
+    # test JVM read and no source lies beside.
+    ("an untracked file a test read is left out", PATH_IGNORE,
+     "        untracked?.read.orEmpty().forEach { protectedBy.putIfAbsent(it, Protection.READ_AT_CAPTURE) }\n",
+     "",
+     unit_suite, "a file a test JVM read stays, by itself, above it, below it or as every file"),
+    ("an untracked file the capture never saw is left out", UNTRACKED_UNREAD,
+     "        val captured = candidates.filter { it in snapshot.entries && readByPath(rootDir, it) }",
+     "        val captured = candidates.filter { readByPath(rootDir, it) }",
+     unit_suite, "a file stays when the capture did not see it or git cannot answer for every base"),
+    ("a tracked file the capture saw is left out as unread", UNTRACKED_UNREAD,
+     "            !tree.tracks(path) && !holdsSources.getOrPut(name(path)) {",
+     "            !holdsSources.getOrPut(name(path)) {",
+     unit_suite, "a file git tracks in the index or at any base stays"),
+    ("a file tracked at the capture commit alone is taken for untracked", FORCING_PATHS,
+     "                bases.distinct().ifEmpty { listOf(null) }.forEach { base ->",
+     "                bases.take(1).ifEmpty { listOf(null) }.forEach { base ->",
+     unit_suite, "a file git tracks in the index or at any base stays"),
+    ("an untracked file beside sources is left out", UNTRACKED_UNREAD,
+     '                named in besideSources || (named.endsWith("/**") && ForcingPaths.holdsSourceRoot(File(rootDir, named.removeSuffix("/**"))))',
+     "                false",
+     unit_suite, "a source, an archive, a class file, a link, a directory or a file beside sources is never left out"),
+    ("an archive the capture saw is left out as unread", UNTRACKED_UNREAD,
+     '        if (path.endsWith("/") || ForcingPaths.isSource(path) || BY_CLASS_NAME.any(path::endsWith)) return false\n',
+     "",
+     unit_suite, "a source, an archive, a class file, a link, a directory or a file beside sources is never left out"),
+    ("a file is left out as unread by a JVM that read every file", UNTRACKED_UNREAD,
+     "        if (AgentContract.FIRST_TOUCH_ANY in reads) return paths\n",
+     "",
+     unit_suite, "a file a test JVM read stays, by itself, above it, below it or as every file"),
+    ("an untracked file is held to no default's protections", PATH_IGNORE,
+     "associateWith { UNTRACKED_UNREAD to true }",
+     "associateWith { UNTRACKED_UNREAD to false }",
+     unit_suite, "every protection of a default keeps the file"),
+    ("an untracked dotenv file is left out", PATH_IGNORE,
+     '            entry == UNTRACKED_UNREAD && (segments.last().startsWith(".env") || segments.last() == "local.properties") ->',
+     "            false ->",
+     unit_suite, "every protection of a default keeps the file"),
+    ("untracked files are judged with testWrittenPathsUnread off", PATH_IGNORE,
+     "        val untracked = if (!declaration.untrackedUnread) null else runCatching",
+     "        val untracked = runCatching",
+     unit_suite, "off, neither git nor the map is asked"),
+    ("a left-out file git comes to track leaves the task up to date", SELECTION_WIRING,
+     "        trackedKey,\n",
+     "",
+     functional_suite, "with testWrittenPathsUnread a log the tests append to and never read runs only the changed class's tests"),
+    ("testWrittenPathsUnread is on by default", YORIWAKE_PLUGIN,
+     "        testWrittenPathsUnread.convention(false)",
+     "        testWrittenPathsUnread.convention(true)",
+     unit_suite, "each extension property has the catalog's type and default"),
+    ("testWrittenPathsUnread is not in the task key", SELECTION_WIRING,
+     ', "untracked-unread".takeIf { declaration.untrackedUnread }',
+     "",
+     unit_suite, "each setting that keys the declared-path digest changes it"),
+    ("the selecting run ignores testWrittenPathsUnread", SELECTION_WIRING,
+     "        untrackedUnread = values[SettingsCatalog.testWrittenPathsUnread],\n",
+     "",
+     functional_suite, "with testWrittenPathsUnread a log the tests append to and never read runs only the changed class's tests"),
+    ("explain ignores testWrittenPathsUnread", EXPLAIN_TASK,
+     "            untrackedUnread = values[SettingsCatalog.testWrittenPathsUnread],\n",
+     "",
+     functional_suite, "with testWrittenPathsUnread a log the tests append to and never read runs only the changed class's tests"),
+    ("Maven reads no testWrittenPathsUnread", MAVEN_SELECTION,
+     "            untrackedUnread = ignore.untrackedUnread,\n",
+     "",
+     maven_suite, "with testWrittenPathsUnread a log another module's tests append to runs only the changed class's tests"),
     ("loadedClassesStrict keeps the loaded-class union", TEST_TASK_WIRING,
      "        val recording = settings.loaded && !strictUnion\n",
      "        val recording = settings.loaded\n",

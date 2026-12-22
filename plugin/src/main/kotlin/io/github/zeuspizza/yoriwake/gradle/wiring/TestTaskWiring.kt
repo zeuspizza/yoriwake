@@ -134,7 +134,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             SettingsCatalog.fullRunBranches, SettingsCatalog.fullRunEveryBuilds, SettingsCatalog.fullRunEveryDays,
             SettingsCatalog.notReadByTests, SettingsCatalog.recordSequentially, SettingsCatalog.narrowDependencies,
             SettingsCatalog.narrowLineOnlyChanges, SettingsCatalog.pathIgnore, SettingsCatalog.pathIgnoreDefaults,
-            SettingsCatalog.stampedFiles, SettingsCatalog.largeChangeThreshold,
+            SettingsCatalog.stampedFiles, SettingsCatalog.largeChangeThreshold, SettingsCatalog.testWrittenPathsUnread,
         ).forEach { values[it] }
         // Validated now, so a wrong entry fails the build rather than declaring for nothing.
         val projectDir = project.rootDir.toPath().relativize(project.projectDir.toPath()).joinToString("/")

@@ -164,6 +164,7 @@ class SettingsCatalogTest {
             SettingsCatalog.pathIgnore to declaration(dir, entries = listOf("docs/**")),
             SettingsCatalog.pathIgnoreDefaults to declaration(dir, defaults = emptyList()),
             SettingsCatalog.pathIgnoreNodeStrict to declaration(dir, nodeStrict = true),
+            SettingsCatalog.testWrittenPathsUnread to declaration(dir).withUntrackedUnread(),
         )
         val default = ignoredContentDigest(project, declaration(dir), emptyList())
         // A build that sets none of them keeps the key it had.

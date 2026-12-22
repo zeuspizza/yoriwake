@@ -108,7 +108,7 @@ internal object ForcingPaths {
     // What a build lists to stop the path forcing: the outermost directory above it that git
     // tracks nothing in, as a pathIgnore glob, so a regenerated tree of thousands of files is
     // one name; the path itself when its own directory holds a tracked file.
-    private fun name(path: String, holdsTracked: (String) -> Boolean): String {
+    internal fun name(path: String, holdsTracked: (String) -> Boolean): String {
         var slash = path.indexOf('/')
         while (slash >= 0) {
             val dir = path.substring(0, slash)
@@ -140,7 +140,7 @@ internal object ForcingPaths {
         base: String?,
         git: (List<String>) -> String?,
     ): Classified {
-        val tree by lazy { TrackedTree.list(base, git) }
+        val tree by lazy { TrackedTree.list(listOfNotNull(base), git) }
         return classify(
             forcing, sourceDirs,
             tracked = { paths -> tree?.let { listed -> paths.filterTo(mutableSetOf(), listed::tracks) } },
@@ -160,7 +160,7 @@ internal object ForcingPaths {
     // Each path is looked up both under the build's prefix and from the repository's top: the
     // change set keeps a path outside a build in a subdirectory repo-relative. A path deleted since
     // the base is only in its tree. Either match withholds an origin, which is the safe direction.
-    private class TrackedTree(private val prefix: String, private val files: Set<String>) {
+    internal class TrackedTree private constructor(private val prefix: String, private val files: Set<String>) {
 
         // Each tracked file and every directory above it; a submodule is listed as one entry.
         private val held: Set<String> by lazy {
@@ -177,13 +177,17 @@ internal object ForcingPaths {
         fun outside(path: String) = prefix.isNotEmpty() && path in files
 
         companion object {
-            fun list(base: String?, git: (List<String>) -> String?): TrackedTree? {
+            /** What the index or any of [bases] tracks; null when git cannot answer for one of them. */
+            fun list(bases: List<String>, git: (List<String>) -> String?): TrackedTree? {
                 val prefix = git(listOf("rev-parse", "--show-prefix"))?.trimEnd('\n') ?: return null
                 // The whole index, once, whatever the number of forcing paths: one pathspec per
                 // path overran the command line on a large untracked tree, and git said nothing.
-                val listed = git(
-                    listOfNotNull("ls-files", "-z", "--full-name", base?.let { "--with-tree=$it" }, "--", ":/")
-                )?.split('\u0000')?.filterTo(HashSet(), String::isNotEmpty) ?: return null
+                // git takes one tree beside the index, so it is asked once per base.
+                val listed = HashSet<String>()
+                bases.distinct().ifEmpty { listOf(null) }.forEach { base ->
+                    git(listOfNotNull("ls-files", "-z", "--full-name", base?.let { "--with-tree=$it" }, "--", ":/"))
+                        ?.split('\u0000')?.filterTo(listed, String::isNotEmpty) ?: return null
+                }
                 return TrackedTree(prefix, listed)
             }
         }
@@ -338,14 +342,14 @@ internal object ForcingPaths {
 
     private val SOURCE_SUFFIXES = listOf(".java", ".kt", ".kts", ".groovy", ".scala")
 
-    private fun isSource(path: String) = SOURCE_SUFFIXES.any(path::endsWith)
+    internal fun isSource(path: String) = SOURCE_SUFFIXES.any(path::endsWith)
 
     private val SOURCE_ROOTS = listOf("java", "kotlin", "groovy", "scala")
 
     // A source tree laid out as a source set's (`main/java`), at the directory or one level below
     // it: the generated-sources directories builds write, which a later change could put a
     // source file in.
-    private fun holdsSourceRoot(dir: File): Boolean = runCatching {
+    internal fun holdsSourceRoot(dir: File): Boolean = runCatching {
         val candidates = listOf(dir) + dir.listFiles().orEmpty().filter(File::isDirectory)
         candidates.any { base ->
             base.listFiles().orEmpty().any { set -> set.isDirectory && SOURCE_ROOTS.any { File(set, it).isDirectory } }
