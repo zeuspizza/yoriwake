@@ -193,7 +193,7 @@ class UninstrumentedTestClassFunctionalTest : FunctionalTestSupport() {
         assertContains(capture, "Error while instrumenting dev/sample/ZTest")
 
         // The new value reached ZTest's bytes with no source change behind them.
-        assertContains(File(mapDir(dir), AgentContract.CHANGE_SET_FILE).readText(), "dev.sample.ZTest")
+        assertContains(changeSetFile(mapDir(dir)).readText(), "dev.sample.ZTest")
         assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
         // ATest touches neither class, in a JVM of its own.
         assertEquals(setOf("dev.sample.LimitsTest", "dev.sample.ZTest"), ranMethods(dir).keys.map { it.substringBefore('#') }.toSet(), output)

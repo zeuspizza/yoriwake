@@ -220,6 +220,7 @@ DECLARATIONS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/chang
 PATH_IGNORE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/PathIgnore.kt"
 SELECTION_WIRING = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/SelectionWiring.kt"
 IGNORED_DIRECTORY = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/IgnoredDirectorySource.kt"
+CHANGE_SET_FILE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ChangeSetFile.kt"
 SELECTING_STEP = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/SelectingStep.kt"
 SELECTION_SETUP = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/SelectionSetup.kt"
 PATH_GLOB = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/PathGlob.java"
@@ -689,6 +690,8 @@ def unit_suite():
          # Which untracked files testWrittenPathsUnread leaves out, and what the settings catalog holds
          # each host's readers, defaults and task key to.
          "--tests", "*UntrackedUnreadTest*", "--tests", "*SettingsCatalogTest*",
+         # Whose change set a test JVM reads when two builds run one task, and when a file goes.
+         "--tests", "*ChangeSetFileNameTest*",
          "--rerun"])
     if done.returncode == 0:
         return []
@@ -2263,6 +2266,39 @@ MUTATIONS = [
      "        host.property(UNMAPPABLE_PATHS_PROPERTY, scoped.change.unmappablePaths.sorted().joinToString(\",\"))\n"
      "        writeChangeSet(\n            host, changeSetFile,",
      functional_suite, "a change set longer than a command line still starts the test JVM"),
+    # Two builds running one task at once shared its change set, so a test JVM could read the other
+    # build's, which leaves out a test this build's change reaches.
+    ("the change-set file is shared by every build of a task again", CHANGE_SET_FILE,
+     'File(mapDir, "${AgentContract.CHANGE_SET_FILE}-$process")',
+     'File(mapDir, AgentContract.CHANGE_SET_FILE)',
+     unit_suite, "two processes never share a file"),
+    ("the run file is shared by every build of an execution again", CHANGE_SET_FILE,
+     'File(mapDir, "$RUN-$process.properties")',
+     'File(mapDir, AgentContract.RUN_FILE)',
+     unit_suite, "two processes never share a file"),
+    # Surefire names the statistics `balanced` and `failedfirst` read after its argLine, among others.
+    ("Surefire's run statistics start over on every build", MAVEN_RECORDING,
+     'ChangeSetFile.runFile(mapDir, "@{$PROCESS_PROPERTY}").path',
+     'ChangeSetFile.runFile(mapDir).path',
+     maven_suite, "a second build finds Surefire's run statistics and clears the first's files"),
+    ("a Maven build leaves its run file beside the map for good", MAVEN_RECORDING,
+     "        ChangeSetFile.sweep(mapDir)\n",
+     "",
+     maven_suite, "a second build finds Surefire's run statistics and clears the first's files"),
+    ("a selecting run leaves an ended build's change set beside the map", SELECTING_STEP,
+     "        ChangeSetFile.sweep(mapDir)\n",
+     "",
+     functional_suite, "a selecting run writes its daemon's own change set and clears an ended build's"),
+    # A reused configuration-cache entry would hand one daemon the name of another's file.
+    ("the change-set file is named while configuring", SELECTION_WIRING,
+     '    test.systemProperty(SELECT_PROPERTY, "true")\n    // A test\'s declared',
+     '    test.systemProperty(CHANGE_SET_FILE_PROPERTY, ChangeSetFile.of(mapDir).absolutePath)\n'
+     '    test.systemProperty(SELECT_PROPERTY, "true")\n    // A test\'s declared',
+     functional_suite, "a selecting run writes its daemon's own change set and clears an ended build's"),
+    ("a build deletes the change set of one still running", CHANGE_SET_FILE,
+     "ProcessHandle.of(it).isEmpty",
+     "true",
+     unit_suite, "only files of ended builds are swept"),
     # The change set left the test JVM's command line, and with it the task's inputs: Gradle then
     # found a task whose change had grown to a forcing one up to date, and ran nothing.
     ("the change set stops being an input of the test task", SELECTION_WIRING,
@@ -2273,8 +2309,8 @@ MUTATIONS = [
     # tree, or a continuous build's later cycle, changes a resource no class change reveals, and the
     # test that reads it was skipped on the old change set.
     ("a tree edited after configuration selects on the configured change set", SELECTION_WIRING,
-     "    refuseAStaleChangeSet(project, test, mapDir, against, stamp, paths, jacoco, changeSetFile, buildMemo, observing, notReadByTests)",
-     "    if (false) refuseAStaleChangeSet(project, test, mapDir, against, stamp, paths, jacoco, changeSetFile, buildMemo, observing, notReadByTests)",
+     "    refuseAStaleChangeSet(project, test, mapDir, against, stamp, paths, jacoco, buildMemo, observing, notReadByTests)",
+     "    if (false) refuseAStaleChangeSet(project, test, mapDir, against, stamp, paths, jacoco, buildMemo, observing, notReadByTests)",
      functional_suite, "a file edited after configuration runs the whole suite"),
     # The capture commit is read while configuring. A map restored by a task, or recorded by another
     # build, after that was selected from without the diff from its own capture commit.
@@ -4371,7 +4407,7 @@ MUTATIONS = [
      "            LargeChange.counted(changed, ignore)",
      functional_suite, "paths notReadByTests lists are not counted"),
     ("the provenance check is not registered", SELECTION_WIRING,
-     "        refuseAnUnverifiedMap(project, test, mapDir, listed.digest, jacoco, changeSetFile, observing)\n",
+     "        refuseAnUnverifiedMap(project, test, mapDir, listed.digest, jacoco, observing)\n",
      "",
      functional_suite, "a map the list does not name runs every test"),
     ("the coverage file is left out of the digest", MAP_PROVENANCE,
@@ -6188,8 +6224,8 @@ MUTATIONS = [
      "            ?: return Check(Verdict.Matches, current.ignored)",
      functional_suite, "a map recorded with no fingerprint runs everything once"),
     ("the environment check is not registered", SELECTION_WIRING,
-     "    refuseAChangedEnvironment(test, mapDir, environment, jacoco, changeSetFile, observing)",
-     "    if (false) refuseAChangedEnvironment(test, mapDir, environment, jacoco, changeSetFile, observing)",
+     "    refuseAChangedEnvironment(test, mapDir, environment, jacoco, observing)",
+     "    if (false) refuseAChangedEnvironment(test, mapDir, environment, jacoco, observing)",
      functional_suite, "another value of a system property runs everything, and no value is printed or stored"),
     # Without it the old fingerprint stays, and every later selecting run refuses again.
     ("a refusal over the environment calls the map current and records nothing", SELECTING_STEP,

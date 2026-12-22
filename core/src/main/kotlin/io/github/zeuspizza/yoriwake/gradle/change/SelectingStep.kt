@@ -154,7 +154,8 @@ internal object SelectingStep {
         val rootDir = inputs.rootDir
         val classpathFacts = inputs.classpathFacts
         val against = inputs.against
-        val changeSetFile = File(mapDir, AgentContract.CHANGE_SET_FILE)
+        val changeSetFile = ChangeSetFile.of(mapDir)
+        ChangeSetFile.sweep(mapDir)
         // With no map the test JVM runs every test and names that itself; a rule that reads the map
         // would otherwise refuse on the first table it lacks and hide why.
         val noMap = io.github.zeuspizza.yoriwake.agent.select.MapReader.noMap(mapDir)
@@ -565,7 +566,6 @@ internal object SelectingStep {
         mapDir: File,
         view: EnvironmentFingerprint.View,
         rules: EnvironmentFingerprint.Rules,
-        changeSetFile: File,
         observing: Boolean,
     ) {
         val check = checkEnvironment(mapDir, view, rules)
@@ -576,7 +576,7 @@ internal object SelectingStep {
         host.lifecycle("[yoriwake] ${host.name}: $reason, so the whole suite runs.")
         host.refuse(kind, reason)
         // Never read under a refusal; deleted so a previous run's file is not mistaken for this one's.
-        runCatching { changeSetFile.delete() }
+        runCatching { ChangeSetFile.of(mapDir).delete() }
         // A map that is not current: with no changed class the decision would otherwise call it
         // current and not capture, and the old fingerprint would refuse every later run.
         applyCapture(

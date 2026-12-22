@@ -173,6 +173,7 @@ class TestTaskWiringCharacterizationTest {
         // Commit ids, process ids, identity hashes and worker numbers differ per run; a TestKit
         // daemon numbers its workers across every build it has run.
         result = result.replace(Regex("[0-9a-f]{64}"), "<sha256>")
+        result = result.replace(Regex("""change-set-[A-Za-z0-9._]+-\d+"""), "change-set-<process>")
         result = result.replace(Regex("[0-9a-f]{40}"), "<sha>")
         result = result.replace(Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"), "<token>")
         result = result.replace(Regex("""worker-\d+"""), "worker-<n>")
@@ -216,7 +217,7 @@ class TestTaskWiringCharacterizationTest {
         selectActions = normalise(File(dir, "build/probe/actions-select.txt").readText())
         selectJvm = normalise(File(dir, "build/probe/jvm.txt").readText())
         selectChangeSet = java.util.Properties().apply {
-            File(dir, ".gradle/yoriwake/test-7f007aca/change-set").reader().use { load(it) }
+            changeSetFile(File(dir, ".gradle/yoriwake/test-7f007aca")).reader().use { load(it) }
         }.entries.map { (k, v) -> "$k=$v" }.sorted().joinToString("\n")
     }
 
@@ -272,7 +273,6 @@ class TestTaskWiringCharacterizationTest {
     fun `a select build runs the plugin's test-task actions in this order`() {
         val expected = """
             configured
-              prop yoriwake.change.file=<project>/.gradle/yoriwake/test-7f007aca/change-set
               prop yoriwake.internal.capture.outputDir=<project>/.gradle/yoriwake/test-7f007aca/raw
               prop yoriwake.internal.capture.root=<project>
               prop yoriwake.jars.modules=<project>/.gradle/yoriwake/test-7f007aca/jar-modules.tsv
@@ -295,8 +295,9 @@ class TestTaskWiringCharacterizationTest {
             #6 Execute yoriwake
             #7 Execute yoriwake
               prop yoriwake.change.accountedFor=false
+              prop yoriwake.change.file=<project>/.gradle/yoriwake/test-7f007aca/change-set-<process>
               prop yoriwake.internal.capture.outputDir=
-              +file .gradle/yoriwake/test-7f007aca/change-set
+              +file .gradle/yoriwake/test-7f007aca/change-set-<process>
               +file .gradle/yoriwake/test-7f007aca/classpath-files.compared
               log [yoriwake] :test: compared 4 compiled classes against 4 the map recorded: 0 changed with no source change behind them
               log [yoriwake] :test selecting against <sha> (merge base with main): 1 changed classes, 0 paths coverage cannot see
@@ -367,7 +368,7 @@ class TestTaskWiringCharacterizationTest {
     fun `a select build hands the test JVM exactly these properties and agents`() {
         val expected = """
             prop yoriwake.change.accountedFor=false
-            prop yoriwake.change.file=<project>/.gradle/yoriwake/test-7f007aca/change-set
+            prop yoriwake.change.file=<project>/.gradle/yoriwake/test-7f007aca/change-set-<process>
             prop yoriwake.change.map=<sha>,7,sha256:<sha256>
             prop yoriwake.internal.capture.outputDir=
             prop yoriwake.internal.capture.root=<project>
@@ -379,7 +380,7 @@ class TestTaskWiringCharacterizationTest {
             prop yoriwake.select=true
             prop yoriwake.select.classGranularity=false
             arg -Dyoriwake.change.accountedFor=false
-            arg -Dyoriwake.change.file=<project>/.gradle/yoriwake/test-7f007aca/change-set
+            arg -Dyoriwake.change.file=<project>/.gradle/yoriwake/test-7f007aca/change-set-<process>
             arg -Dyoriwake.change.map=<sha>,7,sha256:<sha256>
             arg -Dyoriwake.internal.capture.outputDir
             arg -Dyoriwake.internal.capture.root=<project>

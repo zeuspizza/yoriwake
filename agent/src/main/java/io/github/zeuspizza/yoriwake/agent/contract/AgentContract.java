@@ -202,7 +202,7 @@ public final class AgentContract {
     public static final String CHANGE_SET_MAP_PROPERTY = "yoriwake.change.map";
 
     /**
-     * The file holding every list-valued change-set property, {@link #CHANGE_SET_FILE} in the map
+     * The file holding every list-valued change-set property, a {@link #CHANGE_SET_FILE} in the map
      * directory. A change set can name tens of thousands of paths, more than one command line
      * carries, so those properties are never passed to the test JVM directly. Set means the file
      * alone answers for them; a file that cannot be read refuses as {@link
@@ -225,7 +225,11 @@ public final class AgentContract {
      */
     public static final String RUN_FILE_PROPERTY = "yoriwake.run.file";
 
-    /** The run file's name, beside the map. */
+    /**
+     * The run file's name, beside the map. Each build process writes its own, {@code
+     * run-<machine>-<pid>.properties}, so two builds at once never read each other's; {@link
+     * #RUN_FILE_PROPERTY} says which one a test JVM reads.
+     */
     public static final String RUN_FILE = "run.properties";
 
     /** The run file's last line, so a file cut short is not read as a smaller run. */
@@ -303,7 +307,9 @@ public final class AgentContract {
     /**
      * The change-set properties {@link #CHANGE_SET_FILE_PROPERTY} names, in {@link
      * java.util.Properties} format and ending with {@link #CHANGE_SET_END}, so a file cut short is
-     * refused rather than read as a smaller change set. Rewritten by every selecting run.
+     * refused rather than read as a smaller change set. Rewritten by every selecting run. Each build
+     * process writes its own, this name followed by {@code -<machine>-<pid>}, so two builds at once
+     * never read each other's.
      */
     public static final String CHANGE_SET_FILE = "change-set";
 

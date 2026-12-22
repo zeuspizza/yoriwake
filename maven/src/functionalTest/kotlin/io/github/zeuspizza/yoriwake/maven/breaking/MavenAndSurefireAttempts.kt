@@ -118,7 +118,7 @@ class MavenAndSurefireAttempts : MavenBreakAttempt() {
                     if (new Beta().thrice(1) == 3) return;
                     try (Stream<Path> files = Files.walk(Paths.get("").toAbsolutePath())) {
                         for (Path file : (Iterable<Path>) files::iterator) {
-                            if (file.getFileName().toString().equals("run.properties")) Files.delete(file);
+                            if (file.getFileName().toString().matches("run-.*[.]properties")) Files.delete(file);
                         }
                     }
                 }

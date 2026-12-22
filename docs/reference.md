@@ -1424,7 +1424,8 @@ first two cases are without the configuration cache, the third is with it.
   suite can still be selected on by
   [recording it one test at a time](#recording-a-parallel-suite-one-test-at-a-time).
 - **Two builds at once in one project.** Two builds running the same test task at the same time
-  share one change-set file, so one build's test JVM can read the change set the other wrote.
+  each hand their test JVMs their own change set, but they share the task's map: a recording run
+  beside another run of the task can leave a map that neither recorded whole.
 - **A working directory the complement stamp does not see.** The record's stamp does not include
   the test task's `workingDir`, so a [complement run](#running-what-a-selection-skipped) whose task
   differs from the selecting run's only there uses its record.

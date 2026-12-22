@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
+import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import org.gradle.api.Action
@@ -71,7 +72,7 @@ internal class LastLook(private val mapDir: File, private val agentArgument: Str
         test.logger.lifecycle("[yoriwake] ${test.path}: $reason. The whole suite runs.")
         refuse(test, kind, reason)
         // Never read under a refusal; deleted so it is not mistaken for this run's.
-        runCatching { File(mapDir, AgentContract.CHANGE_SET_FILE).delete() }
+        runCatching { ChangeSetFile.of(mapDir).delete() }
     }
 
     /**

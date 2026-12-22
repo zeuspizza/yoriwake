@@ -22,6 +22,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.readCaptureStamp
 import io.github.zeuspizza.yoriwake.gradle.capture.widenToMapAge
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
+import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.change.DependencyRule
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.change.LargeChange
@@ -309,7 +310,7 @@ internal class Selection(
             }
         }
         // Written by the selecting step; a file it could not write reads as a refusal in the test JVM.
-        host.property(AgentContract.CHANGE_SET_FILE_PROPERTY, File(mapDir, AgentContract.CHANGE_SET_FILE).absolutePath)
+        host.property(AgentContract.CHANGE_SET_FILE_PROPERTY, ChangeSetFile.of(mapDir).absolutePath)
         host.property(AgentContract.SELECT_PROPERTY, "true")
         host.property(AgentContract.CHANGE_SET_MAP_PROPERTY, map)
         // A test's declared-dependency tag is relative to its module; the agent resolves it against this.
@@ -329,7 +330,7 @@ internal class Selection(
         }
         if (environment != null) {
             SelectingStep.refuseAChangedEnvironment(
-                host, mapDir, environment.first, environment.second, File(mapDir, AgentContract.CHANGE_SET_FILE), observing = observing,
+                host, mapDir, environment.first, environment.second, observing = observing,
             )
         }
         if (host.refused) return kind
