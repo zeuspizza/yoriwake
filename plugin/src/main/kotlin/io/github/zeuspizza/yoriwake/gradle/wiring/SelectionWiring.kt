@@ -902,7 +902,7 @@ internal fun pathIgnoreProbe(
 /**
  * The files among [inputs] under [rootDir] that neither are nor lie under one of [owned] (the test
  * task's classpath and test classes directories), root-relative. Gradle registers a directory input
- * as the files in it, so containment, not equality, decides.
+ * as the files in it, so containment, not equality, decides. The [COVERAGE_AGENT_JARS] are left out.
  */
 internal fun extraTaskInputs(rootDir: File, inputs: Set<File>, owned: Set<File>): List<String> {
     val root = rootDir.absoluteFile.normalize()
@@ -910,8 +910,17 @@ internal fun extraTaskInputs(rootDir: File, inputs: Set<File>, owned: Set<File>)
     return inputs.map { it.absoluteFile.normalize() }
         .filter { file -> file.startsWith(root) && ownedDirs.none { file.startsWith(it) } }
         .map { it.relativeTo(root).invariantSeparatorsPath }
+        .filterNot { path -> COVERAGE_AGENT_JARS.any { it.matches(path) } }
         .sorted()
 }
+
+/**
+ * The agent jars yoriwake and Kover put in a project's build directory, wherever that is, which Gradle
+ * then lists among the test task's inputs. Each is unpacked from a released dependency, so it carries
+ * no file of the repository to a test.
+ */
+private val COVERAGE_AGENT_JARS = listOf(JacocoSwap.AGENT_JAR, "kover/kover-jvm-agent")
+    .map { Regex("(.*/)?${Regex.escape(it)}-\\d[^/]*\\.jar") }
 
 /** Whether [path] names a file a build reads as its own build logic, which a changed one may be judged by its effect. */
 private fun buildFileName(path: String): Boolean = path.substringAfterLast('/').let { name ->

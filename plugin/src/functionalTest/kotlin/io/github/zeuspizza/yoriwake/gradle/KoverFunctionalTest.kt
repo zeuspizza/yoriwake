@@ -113,6 +113,30 @@ class KoverFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `beside Kover's agent a change to documentation and an API dump only runs nothing extra`(@TempDir root: File) {
+        val dir = documented(root)
+
+        val output = selectDocumentation(dir)
+
+        assertEquals(emptySet(), ranTests(dir), output)
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+        assertContains(output, "pathIgnore left out 2 changed paths")
+        runner(dir, "yoriwakeExplainTest", "-Pyoriwake.base=HEAD").build()
+        val mapDir = File(dir, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory)
+        assertContains(File(mapDir, "explain.json").readText(), "\"fullRun\": false")
+    }
+
+    @Test
+    fun `beside Kover's agent documentation the test task declares as its input still runs every test`(@TempDir root: File) {
+        val dir = documented(root, extra = "tasks.test { inputs.dir(\"docs\") }")
+
+        val output = selectDocumentation(dir)
+
+        assertEquals(everyTest, ranTests(dir), output)
+        assertContains(output, "(task-input)")
+    }
+
+    @Test
     fun `the test JVM's arguments are the same whether or not a Kover task is requested`(@TempDir root: File) {
         val dir = fixture(root, kover = "", extra = "kover { reports { verify { rule { minBound(50) } } } }" + PROBE)
         runner(dir, "test").build()
@@ -201,6 +225,23 @@ class KoverFunctionalTest : FunctionalTestSupport() {
                 """rootProject.name = "sample""""
         )
         return dir
+    }
+
+    /** A captured build beside Kover's agent, with a guide and an API dump no test reads. */
+    private fun documented(root: File, extra: String = ""): File {
+        val dir = fixture(root, kover = "", extra = extra)
+        for (path in listOf("docs/guide.md", "api/sample.api")) {
+            File(dir, path).apply { parentFile.mkdirs() }.writeText("one\n")
+        }
+        repository(dir)
+        runner(dir, "test").build()
+        File(dir, "build/test-results").deleteRecursively()
+        return dir
+    }
+
+    private fun selectDocumentation(dir: File): String {
+        for (path in listOf("docs/guide.md", "api/sample.api")) File(dir, path).writeText("two\n")
+        return runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
     }
 
     /** [committed], with the directory where Kotlin's compiler keeps its session state ignored. */

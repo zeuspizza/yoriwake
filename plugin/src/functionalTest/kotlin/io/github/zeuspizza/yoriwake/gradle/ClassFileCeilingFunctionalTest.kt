@@ -118,6 +118,21 @@ class ClassFileCeilingFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `under the bundled JaCoCo a change to documentation only runs nothing extra`(@TempDir dir: File) {
+        val guide = File(dir, "docs/guide.md").apply { parentFile.mkdirs() }
+        guide.writeText("# Guide\n")
+        assertContains(captured(dir, jacocoBehindTheClasses, defaultBehindTheClasses), bundledLine)
+
+        guide.writeText("# Guide, again\n")
+        val output = select(dir, defaultBehindTheClasses)
+
+        assertContains(output, bundledLine)
+        assertContains(output, "pathIgnore left out 1 changed paths (1 by 'default:docs/'): docs/guide.md")
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+        assertEquals(emptySet(), ranTests(dir), output)
+    }
+
+    @Test
     fun `a map the build's own JaCoCo recorded runs every test under the bundled one until a recording run`(@TempDir dir: File) {
         captured(dir, jacocoBehindTheClasses)
         assertEquals("0.8.10", mapJacoco(dir))

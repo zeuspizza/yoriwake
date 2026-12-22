@@ -574,6 +574,24 @@ class PathIgnoreTest {
     }
 
     @Test
+    fun `the agent jars yoriwake and Kover put in a build directory are no task input of the build's own`(@TempDir root: File) {
+        fun extra(vararg paths: String) =
+            io.github.zeuspizza.yoriwake.gradle.wiring.extraTaskInputs(root, paths.map { File(root, it) }.toSet(), emptySet())
+        val bundled = io.github.zeuspizza.yoriwake.gradle.wiring.JacocoSwap
+            .location(ProjectBuilder.builder().withProjectDir(root).build(), "0.8.15").relativeTo(root).invariantSeparatorsPath
+        val agents = arrayOf(bundled, "app/build/kover/kover-jvm-agent-0.9.9.jar", "out/app/kover/kover-jvm-agent-0.9.3.jar")
+
+        assertEquals(emptyList(), extra(*agents))
+        assertEquals(listOf("docs/x.md"), extra(*agents, "docs/x.md"))
+        // The name alone, or the directory alone, is a file of the build's own.
+        val own = listOf(
+            "build/kover/report.xml", "build/yoriwake/notes.md", "libs/kover-jvm-agent-0.9.9.jar",
+            "mykover/kover-jvm-agent-0.9.9.jar", "tools/org.jacoco.agent-1.jar",
+        )
+        assertEquals(own, extra(*own.toTypedArray()))
+    }
+
+    @Test
     fun `a build whose changed paths match no entry or default builds no declaration`(@TempDir root: File) {
         val project = ProjectBuilder.builder().withProjectDir(root).build()
         val declare = { paths: List<String>, defaults: Boolean ->
