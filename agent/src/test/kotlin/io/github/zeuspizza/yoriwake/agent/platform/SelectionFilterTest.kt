@@ -733,6 +733,127 @@ class SelectionFilterTest {
         assertEquals(false, answer(missing).first)
     }
 
+    @Test
+    fun `a vintage test under a runner not known to drop one test at a time is kept`(@TempDir dir: File) {
+        for (runner in listOf(
+            VintageSuites.Unnamed::class.java, VintageSuites.OwnFilter::class.java,
+            VintageSuites.OwnStatement::class.java, VintageSuites.SpringLike::class.java,
+            VintageSuites.OwnSuite::class.java, VintageSuites.OwnParent::class.java,
+            VintageSuites.OwnParameters::class.java, VintageSuites.PowerMockedInParts::class.java,
+            VintageSuites.PowerMockedOwnFilter::class.java,
+        )) {
+            assertEquals(true to "CLASS_RUNS_WHOLE", answer(underRunner(File(dir, runner.simpleName), runner, runner)), runner.simpleName)
+        }
+    }
+
+    @Test
+    fun `a vintage test under a runner known to drop one test at a time is left out`(@TempDir dir: File) {
+        for (runner in listOf(
+            VintageSuites.Parameters::class.java, VintageSuites.DefaultFactory::class.java,
+            VintageSuites.Enclosing::class.java, VintageSuites.JUnit4Suite::class.java,
+            VintageSuites.Spring::class.java, VintageSuites.PowerMocked::class.java,
+            VintageSuites.PowerMockedSpring::class.java,
+        )) {
+            assertEquals(false, answer(underRunner(File(dir, runner.simpleName), runner, runner)).first, runner.simpleName)
+        }
+    }
+
+    /** The tree of a vintage runner of [top], a `Suite`, over [members]: the classes, by path below it, whose test `one` each holds. */
+    private fun suiteOf(top: Class<*>, vararg members: Pair<String, Class<*>>): Pair<TestDescriptor, List<TestDescriptor>> {
+        val engine = Descriptor("[engine:junit-vintage]", test = false)
+        val runner = Sourced("[engine:junit-vintage]/[runner:${top.name}]", test = false, ClassSource.from(top))
+        engine.addChild(runner)
+        return engine to members.map { (path, type) ->
+            val id = "${runner.uniqueId}/[test:$path]"
+            val member = Sourced(id, test = false, ClassSource.from(type))
+            runner.addChild(member)
+            Sourced("$id/[test:one(${type.name})]", test = true, MethodSource.from(type.name, "one")).also(member::addChild)
+        }
+    }
+
+    /** A run whose change reaches only [reached] of [tests]. */
+    private fun reachingOnly(dir: File, reached: TestDescriptor?, tests: List<TestDescriptor>): SelectionFilter {
+        writeMap(
+            dir, record("Alpha", "com.acme.A"),
+            *tests.map { "SUCCESSFUL\t1000000\t${if (it === reached) "com.acme.A" else "com.acme.B"}\t${it.uniqueId}" }.toTypedArray(),
+        )
+        selectingAgainst(dir, "com.acme.A")
+        return SelectionFilter(false)
+    }
+
+    @Test
+    fun `a member no one knows how to filter keeps the other members of its suite`(@TempDir dir: File) {
+        val suite = VintageSuites.JUnit4Suite::class.java
+        val case = VintageSuites.JUnit4Case::class.java
+        val (_, mixed) = suiteOf(suite, "a" to case, "b" to VintageSuites.OwnFilter::class.java)
+        val (_, known) = suiteOf(suite, "a" to case, "b" to VintageSuites.Spring::class.java)
+
+        assertEquals(listOf(true, true), mixed.map(reachingOnly(File(dir, "mixed"), null, mixed)::apply).map { it.included() })
+        assertEquals(listOf(false, false), known.map(reachingOnly(File(dir, "known"), null, known)::apply).map { it.included() })
+    }
+
+    @Test
+    fun `a member whose runner names it its own way is known by its tests' class`(@TempDir dir: File) {
+        val own = VintageSuites.OwnFilter::class.java
+        val (_, tests) = suiteOf(VintageSuites.JUnit4Suite::class.java, "a" to VintageSuites.JUnit4Case::class.java)
+        // No class of its own: vintage finds none by the name the runner gives.
+        val member = Descriptor("${tests[0].parent.get().parent.get().uniqueId}/[test:a nice name]", test = false)
+        (tests[0].parent.get().parent.get() as AbstractTestDescriptor).addChild(member)
+        val hidden = Sourced("${member.uniqueId}/[test:one(${own.name})]", test = true, MethodSource.from(own.name, "one"))
+        member.addChild(hidden)
+
+        assertEquals(listOf(true, true), (tests + hidden).map(reachingOnly(dir, null, tests + hidden)::apply).map { it.included() })
+    }
+
+    @Test
+    fun `a vintage test a suite lists twice runs in both places when it runs in one`(@TempDir dir: File) {
+        val case = VintageSuites.JUnit4Case::class.java
+        val (_, tests) = suiteOf(
+            VintageSuites.JUnit4Suite::class.java, "First" to case, "Second" to case, "Third" to VintageSuites.Spring::class.java,
+        )
+        fun answers(name: String, reached: TestDescriptor?) =
+            tests.map(reachingOnly(File(dir, name), reached, tests)::apply).map { it.included() to it.reason.orElse(null) }
+
+        val skipped = false to "not reachable from the change"
+        assertEquals(listOf(true to "CLASS_RUNS_WHOLE", true to "REACHES_CHANGE", skipped), answers("second", tests[1]))
+        assertEquals(listOf(true to "REACHES_CHANGE", true to "CLASS_RUNS_WHOLE", skipped), answers("first", tests[0]))
+        assertEquals(listOf(skipped, skipped, skipped), answers("none", null))
+    }
+
+    @Test
+    fun `a vintage test equal to one that is pinned by its suite, or listed twice by its runner, is kept`(@TempDir dir: File) {
+        val case = VintageSuites.JUnit4Case::class.java
+        // Only the second suite carries the annotation the entry names.
+        val (_, tests) = suiteOf(VintageSuites.JUnit4Suite::class.java, "First" to case, "Second" to VintageSuites.Ordered::class.java)
+        val second = tests[1].parent.get()
+        val pinned = Sourced("${second.uniqueId}/[test:one(${case.name})]", test = true, MethodSource.from(case.name, "one"))
+        second.addChild(pinned)
+        System.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, "@org.junit.FixMethodOrder")
+        assertEquals(true to "CLASS_RUNS_WHOLE", reachingOnly(File(dir, "pinned"), null, tests + pinned).apply(tests[0]).let { it.included() to it.reason.orElse(null) })
+        System.clearProperty(AgentContract.ALWAYS_RUN_PROPERTY)
+
+        val runner = Sourced("[engine:junit-vintage]/[runner:${case.name}]", test = false, ClassSource.from(case))
+        val twice = List(2) { index ->
+            Sourced("${runner.uniqueId}/[test:one(${case.name})%5B$index%5D]", test = true, MethodSource.from(case.name, "one"))
+                .also(runner::addChild)
+        }
+        assertEquals(listOf(true, true), twice.map(reachingOnly(File(dir, "twice"), twice[1], twice)::apply).map { it.included() })
+    }
+
+    @Test
+    fun `a complement run runs a vintage test again when an equal one did not run`(@TempDir dir: File) {
+        val case = VintageSuites.JUnit4Case::class.java
+        val (_, tests) = suiteOf(VintageSuites.JUnit4Suite::class.java, "First" to case, "Second" to case)
+        fun answers(vararg ran: TestDescriptor): List<Boolean> {
+            complementing(dir, *ran.map { it.uniqueId.toString() }.toTypedArray())
+            val filter = SelectionFilter(false)
+            return tests.map { filter.apply(it).included() }
+        }
+
+        assertEquals(listOf(true, true), answers(tests[0]))
+        assertEquals(listOf(false, false), answers(*tests.toTypedArray()))
+    }
+
     /** The decision record [filter] would write. */
     private fun recordOf(filter: SelectionFilter, dir: File): String {
         val run = SelectionFilter::class.java.getDeclaredField("run").apply { isAccessible = true }

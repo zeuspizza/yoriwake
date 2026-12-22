@@ -1,8 +1,15 @@
 package io.github.zeuspizza.yoriwake.agent.platform;
 
 import java.lang.annotation.Annotation;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.junit.platform.engine.TestDescriptor;
 import org.junit.platform.engine.TestSource;
@@ -22,6 +29,12 @@ import org.junit.platform.engine.support.descriptor.MethodSource;
  * test reached through a sub-suite, which vintage shows as a container with no class. Leaving out such
  * a test changes nothing that runs and only makes the record claim it was left out, so it is kept.
  *
+ * <p>Any other runner may answer an exclusion in its own way: drop a test it was not asked to, or
+ * describe itself differently afterwards, and vintage then runs none of its tests. So only the
+ * runners seen to drop one test and leave the rest as they were are filtered, and every other runs
+ * whole. One of the others as a member of a {@code Suite} keeps the whole suite, which hands each
+ * exclusion to every member.
+ *
  * <p>Read from the test classes by reflection, as JUnit 4's own runner builder chooses; no JUnit 4
  * class is linked. Anything that cannot be read answers no, which keeps the verdict selection gave.
  */
@@ -32,6 +45,71 @@ final class VintageRunners {
     private static final String FILTERABLE = "org.junit.runner.manipulation.Filterable";
     private static final String TEST_CASE = "junit.framework.TestCase";
 
+    private static final String POWERMOCK_RUNNER = "org.powermock.modules.junit4.PowerMockRunner";
+    private static final String POWERMOCK_DELEGATE = "org.powermock.modules.junit4.PowerMockRunnerDelegate";
+    private static final String POWERMOCK_ANNOTATIONS = "org.powermock.core.classloader.annotations.";
+
+    /**
+     * Runners seen to drop one test and leave the rest as they were, on the vintage engine, in the
+     * versions in use. By exact name: a subclass may filter, name or build its tests in its own way.
+     * Missing on purpose: {@code cucumber.api.junit.Cucumber}, whose 1.x drops a scenario when only
+     * its background is kept, and {@code DataProviderRunner}, whose 1.x reads an exclusion as a
+     * request for that test. Their class names do not tell the version.
+     */
+    private static final Set<String> FILTER_ONE_TEST = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "org.junit.runners.BlockJUnit4ClassRunner",
+            "org.junit.runners.JUnit4",
+            "org.junit.internal.runners.JUnit4ClassRunner",
+            "org.junit.internal.runners.JUnit38ClassRunner",
+            "org.junit.runners.Suite",
+            "org.junit.runners.Parameterized",
+            "org.junit.experimental.runners.Enclosed",
+            "org.junit.experimental.categories.Categories",
+            "org.junit.experimental.theories.Theories",
+            "org.mockito.junit.MockitoJUnitRunner",
+            "org.mockito.junit.MockitoJUnitRunner$Silent",
+            "org.mockito.junit.MockitoJUnitRunner$Strict",
+            "org.mockito.junit.MockitoJUnitRunner$StrictStubs",
+            "org.mockito.runners.MockitoJUnitRunner",
+            "org.mockito.runners.ConsoleSpammingMockitoJUnitRunner",
+            "org.mockito.runners.VerboseMockitoJUnitRunner",
+            POWERMOCK_RUNNER,
+            "org.springframework.test.context.junit4.SpringJUnit4ClassRunner",
+            "org.springframework.test.context.junit4.SpringRunner",
+            "org.robolectric.RobolectricTestRunner",
+            "org.robolectric.ParameterizedRobolectricTestRunner",
+            "androidx.test.ext.junit.runners.AndroidJUnit4",
+            "androidx.test.runner.AndroidJUnit4",
+            "junitparams.JUnitParamsRunner",
+            "com.googlecode.zohhak.api.runners.ZohhakRunner",
+            "org.concordion.integration.junit4.ConcordionRunner",
+            "net.serenitybdd.junit.runners.SerenityRunner",
+            "net.serenitybdd.junit.runners.SerenityParameterizedRunner",
+            "io.cucumber.junit.Cucumber",
+            "com.carrotsearch.randomizedtesting.RandomizedRunner",
+            "org.scalatestplus.junit.JUnitRunner",
+            "org.scalatest.junit.JUnitRunner",
+            "org.specs2.runner.JUnitRunner",
+            "org.spockframework.runtime.Sputnik",
+            "org.jboss.arquillian.junit.Arquillian",
+            "com.pholser.junit.quickcheck.runner.JUnitQuickcheck",
+            "org.jukito.JukitoRunner",
+            "com.google.testing.junit.testparameterinjector.TestParameterInjector",
+            "io.vertx.ext.unit.junit.VertxUnitRunner",
+            "org.easymock.EasyMockRunner",
+            "org.unitils.UnitilsJUnit4TestClassRunner",
+            "org.unitils.UnitilsBlockJUnit4ClassRunner",
+            "com.google.gwtmockito.GwtMockitoTestRunner",
+            "mockit.integration.junit4.JMockit",
+            "org.jglue.cdiunit.CdiRunner",
+            "org.apache.deltaspike.testcontrol.api.junit.CdiTestRunner",
+            "com.googlecode.junittoolbox.ParallelRunner")));
+
+    private static final String PARAMETERS_FACTORY =
+            "org.junit.runners.Parameterized$UseParametersRunnerFactory";
+    private static final String DEFAULT_PARAMETERS_FACTORY =
+            "org.junit.runners.parameterized.BlockJUnit4ClassRunnerWithParametersFactory";
+
     /** What the runner JUnit 4 builds for a class does with an exclusion it is handed. */
     private enum Kind {
         /** Honours it, or the class is ignored and nothing runs. */
@@ -40,6 +118,8 @@ final class VintageRunners {
         JUNIT3_SUITE,
         /** Not {@code Filterable}: honours none. */
         NOT_FILTERABLE,
+        /** Not known: may drop or rename more than it is asked to. */
+        UNKNOWN,
     }
 
     /** Memo: a container's class name -> what its runner does. */
@@ -48,12 +128,115 @@ final class VintageRunners {
     /** Memo: a test's class name -> whether it is a JUnit 3 test case. */
     private final Map<String, Boolean> testCases = new ConcurrentHashMap<>();
 
+    /** The runner last read, since discovery visits one runner's tests before the next's. */
+    private Listed listed;
+
+    /** What one runner lists, read before any of its tests is left out. */
+    private static final class Listed {
+        final TestDescriptor runner;
+        /** Whether a class in it is run by a runner of {@link Kind#UNKNOWN}. */
+        boolean unknown;
+        final ClassLoader loader;
+        /** The tests of each description. */
+        final Map<String, List<TestDescriptor>> tests = new HashMap<>();
+
+        Listed(TestDescriptor runner) {
+            this.runner = runner;
+            TestSource source = runner.getSource().orElse(null);
+            this.loader = source instanceof ClassSource ? loaderOf((ClassSource) source) : null;
+        }
+
+        private static ClassLoader loaderOf(ClassSource source) {
+            try {
+                return source.getJavaClass().getClassLoader();
+            } catch (Throwable unloadable) {
+                return null;
+            }
+        }
+    }
+
+    /**
+     * The other tests the leaf's runner lists under the same description, as when two suites of a
+     * suite hold one class. Vintage excludes by description, so leaving one out leaves out all.
+     * Never throws.
+     */
+    List<TestDescriptor> twins(TestDescriptor leaf) {
+        try {
+            Listed in = listedWith(leaf);
+            List<TestDescriptor> same = in == null ? null : in.tests.get(described(leaf));
+            if (same == null || same.size() < 2) {
+                return Collections.emptyList();
+            }
+            List<TestDescriptor> others = new ArrayList<>(same);
+            others.removeIf(other -> other == leaf);
+            return others;
+        } catch (Throwable unreadable) {
+            return Collections.emptyList();
+        }
+    }
+
+    /** What the vintage runner above the leaf lists, or null when vintage does not run it. */
+    private Listed listedWith(TestDescriptor leaf) {
+        int engineDepth = vintageDepth(leaf.getUniqueId());
+        if (engineDepth == 0) {
+            return null;
+        }
+        TestDescriptor runner = leaf;
+        for (TestDescriptor at = leaf; at != null; at = at.getParent().orElse(null)) {
+            if (at.getUniqueId().getSegments().size() == engineDepth + 1) {
+                runner = at;
+            }
+        }
+        if (listed == null || listed.runner != runner) {
+            Listed read = new Listed(runner);
+            read(runner, read);
+            listed = read;
+        }
+        return listed;
+    }
+
+    private void read(TestDescriptor at, Listed into) {
+        if (at.getChildren().isEmpty()) {
+            into.tests.computeIfAbsent(described(at), none -> new ArrayList<>()).add(at);
+        }
+        // A test's class too: a runner that names its class in its own way shows no class of its own.
+        if (kindOfClass(classNameOf(at), into.loader) == Kind.UNKNOWN) {
+            into.unknown = true;
+        }
+        for (TestDescriptor child : at.getChildren()) {
+            read(child, into);
+        }
+    }
+
+    /** A test's description as its id carries it; vintage numbers those of one parent that are equal. */
+    private static String described(TestDescriptor test) {
+        List<UniqueId.Segment> segments = test.getUniqueId().getSegments();
+        return segments.get(segments.size() - 1).getValue().replaceFirst("\\[\\d+]$", "");
+    }
+
+    private Kind kindOfClass(String className, ClassLoader loader) {
+        if (className == null) {
+            return Kind.FILTERS;
+        }
+        return kinds.computeIfAbsent(className, name -> {
+            try {
+                ClassLoader from = loader != null ? loader : Thread.currentThread().getContextClassLoader();
+                return kindOf(Class.forName(name, false, from));
+            } catch (Throwable unreadable) {
+                return Kind.FILTERS;
+            }
+        });
+    }
+
     /** Whether vintage runs this leaf though the filter leaves it out. Never throws. */
     boolean runsWhole(TestDescriptor leaf) {
         try {
             int engineDepth = vintageDepth(leaf.getUniqueId());
             if (engineDepth == 0) {
                 return false;
+            }
+            if (listedWith(leaf).unknown) {
+                return true;
             }
             ClassLoader loader = null;
             boolean classless = false;
@@ -121,7 +304,15 @@ final class VintageRunners {
                 if (extendsNamed(runWith, SUITE_RUNNER)) {
                     return Kind.JUNIT3_SUITE;
                 }
-                return implementsNamed(runWith, FILTERABLE) ? Kind.FILTERS : Kind.NOT_FILTERABLE;
+                if (!implementsNamed(runWith, FILTERABLE)) {
+                    return Kind.NOT_FILTERABLE;
+                }
+                try {
+                    return FILTER_ONE_TEST.contains(runWith.getName())
+                            && !buildsOwnParameters(type) && !splitsTests(runWith, type) ? Kind.FILTERS : Kind.UNKNOWN;
+                } catch (Throwable unreadable) {
+                    return Kind.UNKNOWN;
+                }
             }
             try {
                 type.getMethod("suite");
@@ -132,6 +323,44 @@ final class VintageRunners {
         } catch (Throwable unreadable) {
             return Kind.FILTERS;
         }
+    }
+
+    /** Whether a {@code Parameterized} class names a factory of its own for the runner of each set. */
+    private static boolean buildsOwnParameters(Class<?> type) throws ReflectiveOperationException {
+        for (Annotation annotation : type.getAnnotations()) {
+            if (annotation.annotationType().getName().equals(PARAMETERS_FACTORY)) {
+                Class<?> factory = (Class<?>) annotation.annotationType().getMethod("value").invoke(annotation);
+                return !factory.getName().equals(DEFAULT_PARAMETERS_FACTORY);
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether PowerMock runs the class through another runner that is not known, or in several parts,
+     * as an annotation of its on a method makes it: a part left empty ends the filtering of the rest.
+     */
+    private static boolean splitsTests(Class<?> runner, Class<?> type) throws ReflectiveOperationException {
+        if (!runner.getName().equals(POWERMOCK_RUNNER)) {
+            return false;
+        }
+        for (Annotation annotation : type.getAnnotations()) {
+            if (annotation.annotationType().getName().equals(POWERMOCK_DELEGATE)
+                    && !FILTER_ONE_TEST.contains(
+                            ((Class<?>) annotation.annotationType().getMethod("value").invoke(annotation)).getName())) {
+                return true;
+            }
+        }
+        for (Class<?> at = type; at != null; at = at.getSuperclass()) {
+            for (Method method : at.getDeclaredMethods()) {
+                for (Annotation annotation : method.getAnnotations()) {
+                    if (annotation.annotationType().getName().startsWith(POWERMOCK_ANNOTATIONS)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private static String classNameOf(TestDescriptor leaf) {

@@ -342,6 +342,9 @@ public class SelectionFilter implements PostDiscoveryFilter {
         if (!verdict.included() && vintageRunners.runsWhole(descriptor)) {
             verdict = Verdict.CLASS_RUNS_WHOLE;
         }
+        if (!verdict.included() && aTwinRuns(descriptor, current)) {
+            verdict = Verdict.CLASS_RUNS_WHOLE;
+        }
         // One of its tests may be pinned or declare a changed path, and nothing here can tell.
         if (!verdict.included() && hidesTests(descriptor)) {
             verdict = Verdict.CLASS_RUNS_WHOLE;
@@ -371,6 +374,32 @@ public class SelectionFilter implements PostDiscoveryFilter {
         return FilterResult.included(verdict.reasonToken());
     }
 
+
+    /**
+     * Whether a test vintage cannot tell from this one runs: leaving this one out would leave that
+     * one out with it.
+     */
+    private boolean aTwinRuns(TestDescriptor descriptor, Selector.Decision current) {
+        for (TestDescriptor twin : vintageRunners.twins(descriptor)) {
+            if (isPinned(twin) || declaresChangedPath(twin) || declaredSelects(twin)
+                    || vintageRunners.runsWhole(twin)
+                    || FilterRule.verdictFor(run.inputs(), current, twin.getUniqueId().toString(), twin.isTest())
+                            .included()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether the selecting run left out a test vintage cannot tell from this one. */
+    private boolean aTwinHasNotRun(TestDescriptor descriptor, Map<String, ?> ran) {
+        for (TestDescriptor twin : vintageRunners.twins(descriptor)) {
+            if (!ran.containsKey(twin.getUniqueId().toString())) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     /**
      * Whether this is a class template, such as a {@code @ParameterizedClass}, that lists no test. A
@@ -414,6 +443,11 @@ public class SelectionFilter implements PostDiscoveryFilter {
             return FilterResult.included("its runner runs its class whole");
         }
         if (descriptor.getType() == TestDescriptor.Type.TEST && read.ran.containsKey(id)) {
+            if (aTwinHasNotRun(descriptor, read.ran)) {
+                run.countComplementRan();
+                record(descriptor, Verdict.NOT_ALREADY_RAN);
+                return FilterResult.included("the selecting run did not run a test equal to it");
+            }
             run.countLeftOut();
             record(descriptor, Verdict.ALREADY_RAN);
             return FilterResult.excluded("the selecting run ran it");

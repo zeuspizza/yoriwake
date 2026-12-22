@@ -784,4 +784,67 @@ class EnginesAndContainersAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
+
+    // Track: code reading. Boundary: a suite whose runner cannot leave out one of its tests is told by
+    // a `suite()` method, `AllTests` or a runner that is not Filterable. A custom runner that hands
+    // JUnit 3's own class runner a suite with no name is none of them, yet dropping one test changes
+    // that suite's description, so the test beside it, which reaches the change, may not run at all.
+    @Test
+    fun `a reached test of an unnamed JUnit 3 suite a custom runner builds runs`(@TempDir dir: File) {
+        val suiteRunner = source(
+            "src/test/java/dev/sample/UnnamedSuiteRunner.java",
+            """
+            package dev.sample;
+            import junit.framework.TestSuite;
+            import org.junit.internal.runners.JUnit38ClassRunner;
+            public class UnnamedSuiteRunner extends JUnit38ClassRunner {
+                public UnnamedSuiteRunner(Class<?> type) { super(cases()); }
+                private static TestSuite cases() {
+                    TestSuite all = new TestSuite();
+                    all.addTest(new OtherCase("testOne"));
+                    all.addTest(new CodecCase("testReverses"));
+                    return all;
+                }
+            }
+            """,
+        )
+        fun case(name: String, test: String, body: String) = source(
+            "src/test/java/dev/sample/$name.java",
+            """
+            package dev.sample;
+            public class $name extends junit.framework.TestCase {
+                public $name(String name) { super(name); }
+                public void $test() { $body }
+            }
+            """,
+        )
+        val suite = source(
+            "src/test/java/dev/sample/A1UnnamedSuite.java",
+            "package dev.sample;\n@org.junit.runner.RunWith(UnnamedSuiteRunner.class)\npublic class A1UnnamedSuite {}",
+        )
+        // Only the classes named `A...`, so nothing runs the suite's cases on their own; each in its own
+        // JVM, or the unrelated class is selected when it runs after the suite.
+        val build = vintageBuild.replace("tasks.test { useJUnitPlatform() }", "tasks.test { useJUnitPlatform(); forkEvery = 1; include(\"**/A*.class\") }")
+        // Not through `attempt`: Gradle files both of the suite's tests under the suite's class, and a
+        // target's result must hold one test case.
+        build(
+            dir, "build.gradle.kts" to build, codec, other, first, suiteRunner, suite, classOrderByName,
+            case("OtherCase", "testOne", "assertEquals(1, new Other().one());"),
+            case("CodecCase", "testReverses", "assertEquals(\"cba\", new Codec().encode(\"abc\"));"),
+        )
+        ignoreBuildOutputs(dir)
+        git(dir, "init")
+        commit(dir, "base")
+        runner(dir, "test").build()
+        val results = File(dir, "build/test-results/test/TEST-dev.sample.A1UnnamedSuite.xml")
+        check("testReverses" in results.readText()) { "the suite's reached test did not run when the map was recorded" }
+        File(dir, "build/test-results").deleteRecursively()
+        changeCodec(dir)
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").run().output
+
+        assertTrue(results.isFile && "testReverses" in results.readText(), "the test reaching the change was lost:\n$output")
+        assertTrue("<failure" in results.readText(), results.readText())
+        assertTrue("dev.sample.A0UnrelatedTest" !in ranTests(dir), "nothing was left out:\n$output")
+    }
 }

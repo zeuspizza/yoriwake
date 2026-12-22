@@ -727,6 +727,62 @@ class EngineSupportTest {
         assertEquals("excluded SKIPPED", rows["testAlone"], record)
     }
 
+    @Test
+    fun `a reached test two suites of a JUnit 4 suite hold runs`(@TempDir dir: File) {
+        fun suite(name: String, members: String) = "src/test/java/dev/engine/$name.java" to """
+            package dev.engine;
+            import org.junit.runner.RunWith;
+            import org.junit.runners.Suite;
+            @RunWith(Suite.class) @Suite.SuiteClasses({$members})
+            public class $name {}
+        """.trimIndent()
+        project(
+            dir,
+            """
+                testImplementation(platform("org.junit:junit-bom:5.11.4"))
+                testImplementation("junit:junit:4.13.2")
+                testRuntimeOnly("org.junit.vintage:junit-vintage-engine")
+                testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+            """.trimIndent(),
+            """useJUnitPlatform(); include("**/AllSuite.class")""",
+            subject,
+            suite("AllSuite", "FirstSuite.class, SecondSuite.class, LastTest.class"),
+            suite("FirstSuite", "SharedTest.class"),
+            suite("SecondSuite", "SharedTest.class"),
+            // Reaches the subject only the second time: vintage cannot leave out the first run alone.
+            "src/test/java/dev/engine/SharedTest.java" to """
+                package dev.engine;
+                import org.junit.Test;
+                import static org.junit.Assert.assertEquals;
+                public class SharedTest {
+                    private static int runs;
+                    @Test public void shared() { if (++runs == 2) assertEquals(2, new Subject().twice(1)); }
+                }
+            """.trimIndent(),
+            // Runs whatever happens to the others, so the build is green when they are lost.
+            "src/test/java/dev/engine/LastTest.java" to """
+                package dev.engine;
+                import org.junit.Test;
+                import static org.junit.Assert.assertEquals;
+                public class LastTest {
+                    @Test public void last() { assertEquals(2, new Subject().twice(1)); }
+                }
+            """.trimIndent(),
+        )
+        File(dir, ".gitignore").writeText("build/\n.gradle/\n")
+        git(dir, "init")
+        git(dir, "commit", "--allow-empty", "-m", "base")
+        git(dir, "add", ".")
+        git(dir, "commit", "-m", "sample")
+        runner(dir, "test").build()
+        File(dir, "build/test-results").deleteRecursively()
+        val source = File(dir, "src/main/java/dev/engine/Subject.java")
+        source.writeText(source.readText().replace("n * 2", "n + n"))
+        val output = runner(dir, "test", "-Pyoriwake.select").build().output
+
+        assertEquals(setOf("shared", "last"), ranCases(dir).map { it.substringAfterLast(".") }.toSet(), output)
+    }
+
     /** Two Kotest specs, each reaching only its own subject; returns a writer of a subject's source. */
     private fun kotestProject(dir: File, testConfig: String = "", kotest: String = "5.9.1"): (String, String) -> Pair<String, String> {
         // Kotest ships its own JUnit Platform engine rather than running on Jupiter.
