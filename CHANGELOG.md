@@ -19,6 +19,8 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 **0.10.0 can leave out a test that should run,** with the build green, in the cases the first seven entries under Fixed name. Upgrade, or run without `-Pyoriwake.select` until you do; for a file a `dependsOn` entry names on Gradle, add `--rerun` as well.
 
+**0.6.0 to 0.10.0 can print a secret you pass to a test JVM in an argument that also names a jar,** such as `-javaagent:x-1.2.jar=token=...`. When a dependency update changes that library's version on the test classpath, a selecting run, explain or query can print the whole argument, on Gradle and Maven (0.6.0 and 0.7.0 only with `narrowDependencies`). It is then in the build log and in yoriwake's directory (`decisions.tsv`, `explain.json`, `query.json`, on Maven also `run.properties`), so also in a CI cache or artifact that holds the directory. A secret in an argument of its own is not printed. If you pass one that way, replace it, and delete old caches, artifacts and logs; the line to look for says `is named in the test JVM's arguments`.
+
 **Your map:** left alone. Some narrowing starts only once the map is recorded again: Spring 7 scans on Java 24 or later, and the native libraries reviewed in this release ([From 0.10.0 to 0.11.0](docs/reference.md#from-0100-to-0110)).
 
 ### Known limitations
@@ -156,6 +158,11 @@ Also: the settings the doctor recommends from a replay do not count possible (or
   rule. Map: applies from the next recording.
 - Vintage tests a JUnit 3 `suite()` runs anyway are counted `class-runs-whole`, not skipped. Map:
   left alone.
+
+### Security
+
+- The refusal for a bumped jar named in the test JVM's arguments (`dependency-in-jvm-arguments`) no
+  longer prints or records the argument's value, only its name. Map: left alone.
 
 ## [0.10.0] - 2026-12-13
 

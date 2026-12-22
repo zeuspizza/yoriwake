@@ -306,6 +306,25 @@ class DependencyRuleTest {
     }
 
     @Test
+    fun `the refusal names the argument that holds a bumped jar and never its value`() {
+        recordInMap(record(own, jsonOld, math))
+        bumpJson()
+
+        val named = mapOf(
+            "-javaagent:lib/${jsonOld.name}=token=hunter2" to "(-javaagent)",
+            "-Dprobe=${jsonOld.name},token=hunter2" to "(-Dprobe)",
+            "${jsonOld.name},token=hunter2" to "(an option or a system property's value)",
+        )
+        for ((argument, name) in named) {
+            val verdict = assertIs<Verdict.Forced>(
+                decide(listOf("gradle/libs.versions.toml"), record(own, jsonNew, math), jvmArguments = listOf(argument))
+            )
+            assertEquals(RefusalKind.DEPENDENCY_IN_JVM_ARGUMENTS, verdict.kind)
+            assertTrue(name in verdict.reason && "hunter2" !in verdict.reason, verdict.reason)
+        }
+    }
+
+    @Test
     fun `a bumped jar whose manifest class path changed forces`() {
         val withClassPath = File(root, "repo/lib-json-1.4.jar").also { target ->
             java.util.jar.JarOutputStream(target.outputStream(), java.util.jar.Manifest().apply {
