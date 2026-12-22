@@ -14,40 +14,12 @@ import org.junit.jupiter.api.io.TempDir
 /**
  * The replay: a walk over a repository's own last commits through the init script, each commit
  * judged against a full run of its suite in a worktree, with the user's checkout left as it was.
+ * What it measures per setting is [ReplaySettingsFunctionalTest]'s.
  */
-class ReplayFunctionalTest : FunctionalTestSupport() {
-
-    /** A JVM build with JUnit 5 tests and no yoriwake or JaCoCo of its own. */
-    private val plainBuild = minimalBuild
-        .replace("    jacoco\n", "")
-        .replace("    id(\"io.github.zeuspizza.yoriwake\")\n", "")
+class ReplayFunctionalTest : ReplayFunctionalTestSupport() {
 
     private val alpha = "src/main/java/dev/sample/Alpha.java"
     private val beta = "src/main/java/dev/sample/Beta.java"
-
-    /** A repository with a Gradle wrapper, so every replayed commit runs its own wrapper. */
-    private fun repository(dir: File, vararg files: Pair<String, String> = arrayOf(oneClass, oneTest, secondClass, secondTest)): File {
-        val repo = File(dir, "repo").apply { mkdirs() }
-        build(repo, "build.gradle.kts" to plainBuild, *files)
-        val root = File("..").absoluteFile
-        listOf("gradlew", "gradlew.bat", "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties").forEach {
-            File(root, it).copyTo(File(repo, it))
-        }
-        File(repo, "gradlew").setExecutable(true)
-        // The Gradle this suite tests, not the checkout's: an older one may not run on this JDK.
-        File(repo, "gradle/wrapper/gradle-wrapper.properties").apply {
-            val pinned = readText().replace(Regex("gradle-[^/]+?-bin\\.zip"), "gradle-${FunctionalGradle.version}-bin.zip")
-            assertTrue("gradle-${FunctionalGradle.version}-bin.zip" in pinned, "the wrapper's distributionUrl moved")
-            writeText(pinned)
-        }
-        committed(repo)
-        return repo
-    }
-
-    private fun edit(repo: File, path: String, content: String, message: String) {
-        File(repo, path).writeText(content)
-        commit(repo, message)
-    }
 
     private fun head(repo: File): String =
         ProcessBuilder("git", "rev-parse", "HEAD").directory(repo).start().inputStream.bufferedReader().readText().trim()
@@ -55,42 +27,10 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
     private fun output(repo: File, vararg args: String): String =
         ProcessBuilder("git", *args).directory(repo).redirectErrorStream(true).start().inputStream.bufferedReader().readText()
 
-    private val localRepository = requireNotNull(System.getProperty("yoriwake.localRepository")) {
-        "yoriwake.localRepository is not set; run through the functionalTest task"
-    }
-    private val version = requireNotNull(System.getProperty("yoriwake.pluginVersion")) {
-        "yoriwake.pluginVersion is not set; run through the functionalTest task"
-    }
-
-    /**
-     * The shipped init script resolving the plugin this build published. Every replayed commit is a
-     * build of its own outside TestKit, so it cannot take the plugin-under-test classpath, whose
-     * classes are instrumented for the TestKit daemons' coverage.
-     */
-    private fun publishedInitScript(dir: File): File {
-        // A Windows checkout may hold it with CRLF line endings.
-        val text = File("../scripts/yoriwake.init.gradle.kts").absoluteFile.readText().replace("\r\n", "\n")
-        val repositories = "initscript {\n    repositories {\n"
-        assertTrue(repositories in text, "the init script's repositories block moved")
-        val local = "        maven { url = uri(\"" + File(localRepository).toURI() + "\") }\n"
-        return File(dir, "yoriwake-published.init.gradle.kts").apply { writeText(text.replace(repositories, repositories + local)) }
-    }
-
-    private fun replayArgs(dir: File, vararg extra: String) =
-        arrayOf("-I", publishedInitScript(dir).absolutePath, "-Dyoriwake.initScriptVersion=$version", "yoriwakeReplay", *extra)
-
     private fun rows(repo: File) = File(repo, "build/yoriwake-replay/replay.jsonl").readLines()
 
-    /**
-     * Homes of the replay's own. Each replayed build inherits the environment of the daemon that
-     * ran the replay, and a TestKit daemon on macOS keeps a variable an earlier test's build set,
-     * emptied (`ORG_GRADLE_PROJECT_yoriwake.mode` made every replayed build refuse to start). The
-     * test that sets a variable for the replay has a home of its own too.
-     */
-    private val home = FunctionalGradle.testKitDir(name = "-replay")
+    /** The home of the test that sets a variable for the replay, which a daemon could keep for the others. */
     private val envHome = FunctionalGradle.testKitDir(name = "-replay-env")
-
-    private fun replayRunner(dir: File, vararg args: String): GradleRunner = runner(dir, *args).withTestKitDir(home)
 
     /** A build without TestKit's plugin classpath, which would refuse a build that asks for the plugin by version. */
     private fun publishedRunner(repo: File, vararg args: String) =
@@ -189,134 +129,6 @@ class ReplayFunctionalTest : FunctionalTestSupport() {
         assertEquals(statusBefore, output(repo, "status", "--porcelain", "--untracked-files=all"))
         assertEquals(1, output(repo, "worktree", "list").lines().count { it.isNotBlank() }, "the replay left its worktree")
         assertFalse(File(repo, ".gradle/yoriwake").exists(), "the replay wrote a map into the checkout")
-    }
-
-    /**
-     * A context built once: B1 builds it from AppConfig, B2 reads what it built. A change to AppConfig
-     * reaches B1 by coverage and B2 only through the window a shared JVM opens, which optimistic mode
-     * leaves out.
-     */
-    private val contextSources = arrayOf(
-        "src/main/java/dev/sample/Other.java" to "package dev.sample;\npublic class Other { public int one() { return 1; } }\n",
-        "src/main/java/dev/sample/Greeter.java" to """
-            package dev.sample;
-            public class Greeter {
-                private final String word;
-                public Greeter(String word) { this.word = word; }
-                public String greet(String name) { return word + " " + name; }
-            }
-        """.trimIndent(),
-        "src/main/java/dev/sample/AppConfig.java" to
-            "package dev.sample;\npublic class AppConfig { public Greeter greeter() { return new Greeter(\"hello\"); } }\n",
-        "src/main/java/dev/sample/AppContext.java" to """
-            package dev.sample;
-            public final class AppContext {
-                private static AppContext cached;
-                private final Greeter greeter;
-                private AppContext(AppConfig config) { this.greeter = config.greeter(); }
-                public static synchronized AppContext get() {
-                    if (cached == null) cached = new AppContext(new AppConfig());
-                    return cached;
-                }
-                public Greeter greeter() { return greeter; }
-            }
-        """.trimIndent(),
-        "src/test/java/dev/sample/B0UnrelatedTest.java" to """
-            package dev.sample;
-            import org.junit.jupiter.api.Test;
-            import static org.junit.jupiter.api.Assertions.*;
-            class B0UnrelatedTest { @Test void runsFirst() { assertEquals(1, new Other().one()); } }
-        """.trimIndent(),
-        "src/test/java/dev/sample/B1ContextFirstTest.java" to """
-            package dev.sample;
-            import org.junit.jupiter.api.Test;
-            import static org.junit.jupiter.api.Assertions.*;
-            class B1ContextFirstTest { @Test void loads() { assertNotNull(AppContext.get().greeter()); } }
-        """.trimIndent(),
-        "src/test/java/dev/sample/B2ContextLaterTest.java" to """
-            package dev.sample;
-            import org.junit.jupiter.api.Test;
-            import static org.junit.jupiter.api.Assertions.*;
-            class B2ContextLaterTest { @Test void greets() { assertEquals("hello ann", AppContext.get().greeter().greet("ann")); } }
-        """.trimIndent(),
-        classOrderByName,
-    )
-
-    @Test
-    fun `a replay per setting names the test optimistic mode would have missed, records the recording settings once, and lists the rest`(@TempDir dir: File) {
-        val repo = repository(dir, *contextSources)
-        val config = "src/main/java/dev/sample/AppConfig.java"
-        edit(repo, config, File(repo, config).readText().replace("\"hello\"", "\"hi\""), "greeting changed")
-        edit(repo, "src/main/java/dev/sample/Other.java", "package dev.sample;\n// one\npublic class Other { public int one() { return 1; } }\n", "other commented")
-
-        val result = replayRunner(repo, *replayArgs(dir, "--commits", "2", "--per-setting")).build()
-
-        val out = File(repo, "build/yoriwake-replay")
-        val table = File(out, "settings.md").readText()
-        assertContains(table, "| default | 0 of 1 |")
-        assertContains(table, "| optimistic | 1 of 1 |")
-        assertContains(table, "| narrowLineOnlyChanges | 0 of 1 | 0 | ")
-        assertContains(table, "| no recording of its own |")
-        assertContains(table, "| isolatedCapture | 0 of 1 |")
-        assertContains(table, "| isolatedCaptureBudget=2x | 0 of 1 |")
-        assertContains(table, "map recorded once at c0; misses a lower bound")
-        assertContains(table, "| default rules, map recorded once at c0 | 0 of 1 |")
-        assertContains(table, "- narrowPlainRunners: no test task runs plain JUnit 4, so it cannot change which tests run")
-        assertContains(table, "- recordSequentially: not a row")
-        assertContains(File(out, "replay.json").readText(), "\"settings\":{\"rows\":[")
-        val rows = File(out, "replay.jsonl").readLines()
-        assertContains(rows[1], "{\"setting\":\"isolatedCapture\",")
-        assertContains(rows[1], "\"setting\":\"isolatedCaptureBudget=2x\",")
-        assertFalse("\"state\":\"failed\"" in rows[1], rows[1])
-        assertContains(result.output, "3 full runs plus 2 recordings for the settings that record")
-
-        val other = replayRunner(repo, *replayArgs(dir, "--commits", "2", "--per-setting", "--settings", "narrowDependencies", "--resume")).buildAndFail()
-        assertContains(other.output, "settings was [")
-        val older = replayRunner(repo, *replayArgs(dir, "--commits", "2", "--per-setting", "--settings", "isolatedCaptureBudget=1x")).buildAndFail()
-        assertContains(older.output, "is not a budget above 1x")
-    }
-
-    @Test
-    fun `the doctor's replay writes the per-setting table and recommends from it, as a later doctor does`(@TempDir dir: File) {
-        val repo = repository(dir, *contextSources)
-        val config = "src/main/java/dev/sample/AppConfig.java"
-        edit(repo, config, File(repo, config).readText().replace("\"hello\"", "\"hi\""), "greeting changed")
-        edit(repo, "src/main/java/dev/sample/Other.java", "package dev.sample;\n// one\npublic class Other { public int one() { return 1; } }\n", "other commented")
-        val init = arrayOf("-I", publishedInitScript(dir).absolutePath, "-Dyoriwake.initScriptVersion=$version")
-
-        val replayed = replayRunner(repo, *init, "yoriwakeDoctor", "--replay", "--commits", "2", "--yes").build().output
-        val later = replayRunner(repo, *init, "yoriwakeDoctor").build().output
-
-        assertContains(File(repo, "build/yoriwake-replay/replay.json").readText(), "\"settings\":{\"rows\":[")
-        fun section(output: String) = output.lines().filter { it.startsWith("[yoriwake]") }
-            .dropWhile { "From a replay of this build's history" !in it }
-            .takeWhile { it.startsWith("[yoriwake]  ") || "From a replay" in it }
-        val fromReplay = section(replayed)
-        assertTrue(fromReplay.isNotEmpty(), replayed)
-        assertContains(fromReplay.joinToString("\n"), "missed 0 of 1 failures")
-        assertContains(fromReplay.joinToString("\n"), "if you accept that: yoriwake { narrowLineOnlyChanges = true }")
-        assertEquals(fromReplay, section(later))
-    }
-
-    @Test
-    fun `the doctor's replay and gap history in one invocation give the cost from that replay`(@TempDir dir: File) {
-        // A test that names a Node id, so the doctor offers pathIgnoreNodeStrict for web-ui/.
-        val nodeTest = "src/test/java/dev/sample/NodeTest.java" to
-            "package dev.sample;\nimport org.junit.jupiter.api.Test;\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n" +
-            "class NodeTest {\n    static final String nodeId = \"n-1\";\n    @Test void named() { assertEquals(\"n-1\", nodeId); }\n}\n"
-        val repo = repository(dir, *contextSources, nodeTest, "web-ui/package.json" to "{}\n", "web-ui/index.js" to "x\n")
-        edit(repo, "web-ui/index.js", "y\n", "script changed")
-        edit(repo, "src/main/java/dev/sample/Other.java", "package dev.sample;\n// one\npublic class Other { public int one() { return 1; } }\n", "other commented")
-        val init = arrayOf("-I", publishedInitScript(dir).absolutePath, "-Dyoriwake.initScriptVersion=$version")
-
-        val output = replayRunner(repo, *init, "yoriwakeDoctor", "--replay", "--commits", "2", "--yes", "--gap-history").build().output
-
-        val node = output.substringAfter("pathIgnoreNodeStrict (node-script-reads)", "")
-        assertTrue(node.isNotEmpty(), output)
-        assertContains(node, "came up in 1 of 2 commits (replay window)")
-        assertContains(node, "judged commits")
-        assertFalse("cost not measured" in node.substringBefore("advice:"), node)
-        assertContains(File(repo, "build/yoriwake-replay/replay.jsonl").readText(), "\"walk/pathIgnoreNodeStrict\"")
     }
 
     @Test

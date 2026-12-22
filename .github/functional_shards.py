@@ -15,13 +15,17 @@ candidate (a test shape the source scan does not know), and a shard whose result
 
     python .github/functional_shards.py candidates [--module maven]
     python .github/functional_shards.py check <shards-dir> --count N [--module maven]
-    python .github/functional_shards.py table <results-dir> --suite <module>/<os>/<task> --count N
+    python .github/functional_shards.py table <run-dir>... --suite <module>/<os>/<task> --count N
 
 `<shards-dir>` holds one directory per shard, named `...-<index>-of-<count>`, each with that
 shard's XML files. `table` writes, into the shard table (.github/functional-shards.json), the
-suite's classes assigned longest first to `N` shards by their test time in the XML under
-`<results-dir>` (a run's downloaded shard artifacts of that suite, at any count), so the shards
-take about equal time. The shard filters read the table; a class it lacks hashes.
+suite's classes assigned longest first to `N` shards by their mean test time over the runs given,
+so the shards take about equal time. Each `<run-dir>` holds one run's downloaded shard artifacts,
+at any count and of any suites (`gh run download <run> -p 'functional-*' -D <run-dir>`).
+
+The shard filters read the table; a class it lacks hashes, whatever its time, so test_ci.py fails
+on a test class with no entry (`unplaced`). An entry chosen by estimate is enough until the table is
+next written from measured times.
 """
 
 import argparse
@@ -31,6 +35,7 @@ import os
 import re
 import sys
 import xml.etree.ElementTree as ElementTree
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -50,6 +55,8 @@ PACKAGE = re.compile(r"^package\s+([\w.]+)", re.M)
 # indented, so they never match.
 TOP_LEVEL_CLASS = re.compile(r"^((?:(?:internal|public|open|abstract|data|sealed)\s+)*)class\s+(\w+)", re.M)
 SHARD_DIR = re.compile(r"-(\d+)-of-(\d+)$")
+# A suite in the shard table: <module>/<os>/<task>.
+SUITE = re.compile(r"(plugin|maven)/\w+/\w+")
 
 
 def candidates(sources=SOURCES, separate_package=SEPARATE_PACKAGE):
@@ -119,15 +126,37 @@ def check(shards_dir, count, sources=SOURCES, separate_package=SEPARATE_PACKAGE)
     return problems
 
 
-def class_times(results_dir):
-    """Seconds of tests per top-level class in every JUnit XML under `results_dir`."""
+def artifact_prefix(suite):
+    """How the names of the artifacts holding a suite's shards start, before `<index>-of-<count>`."""
+    module, os_name, task = suite.split("/")
+    return f"functional-{'maven' if module == 'maven' else os_name}-{task}-"
+
+
+def class_times(run_dir, suite):
+    """Seconds of tests per top-level class in the suite's shard artifacts under `run_dir`."""
     times = {}
-    for path in glob.glob(os.path.join(results_dir, "**", "*.xml"), recursive=True):
-        for case in ElementTree.parse(path).getroot().iter("testcase"):
-            name = (case.get("classname") or "").split("$", 1)[0]
-            if name:
-                times[name] = times.get(name, 0.0) + float(case.get("time") or 0)
+    prefix = artifact_prefix(suite)
+    for entry in sorted(os.listdir(run_dir)):
+        if not entry.startswith(prefix) or not SHARD_DIR.search(entry):
+            continue
+        for path in glob.glob(os.path.join(run_dir, entry, "**", "*.xml"), recursive=True):
+            for case in ElementTree.parse(path).getroot().iter("testcase"):
+                name = (case.get("classname") or "").split("$", 1)[0]
+                if name:
+                    times[name] = times.get(name, 0.0) + float(case.get("time") or 0)
     return times
+
+
+def mean_times(run_dirs, suite):
+    """Each class's mean seconds over the runs that have it: a run cut short lacks some."""
+    measured = {}
+    for run_dir in run_dirs:
+        times = class_times(run_dir, suite)
+        if not times:
+            print(f"{run_dir} has no {artifact_prefix(suite)}* results: left out of the mean", file=sys.stderr)
+        for name, seconds in times.items():
+            measured.setdefault(name, []).append(seconds)
+    return {name: sum(seconds) / len(seconds) for name, seconds in measured.items()}
 
 
 def assign(times, count):
@@ -149,7 +178,7 @@ def table_problems(table):
     if not isinstance(table, dict):
         return ["the table is no JSON object"]
     for suite, counts in table.items():
-        if not re.fullmatch(r"(plugin|maven)/\w+/\w+", suite) or not isinstance(counts, dict):
+        if not SUITE.fullmatch(suite) or not isinstance(counts, dict):
             problems.append(f"{suite}: not a <module>/<os>/<task> suite with its counts")
             continue
         for count, shards in counts.items():
@@ -162,18 +191,41 @@ def table_problems(table):
     return problems
 
 
-def write_table(results_dir, suite, count, path=TABLE):
-    """Replaces the suite's entry for `count` in the table at `path` with the assignment of the
-    times under `results_dir`; returns the classes per shard and their minutes."""
-    times = class_times(results_dir)
+def unplaced(table, modules=None):
+    """Each functional test class a suite's shards in `table` have no entry for, as a line naming the
+    entry to add. The shard it names is the one the class hashes to, as the build files hash it."""
+    problems = []
+    found = {module: candidates(*where) for module, where in (modules or MODULES).items()}
+    for suite, counts in sorted(table.items()):
+        for count, shards in sorted(counts.items()):
+            for name in sorted(found[suite.split("/", 1)[0]] - set(shards)):
+                index = zlib.crc32(name.encode()) % int(count) + 1
+                problems.append(f'{name} has no shard: add "{name}": {index} to "{suite}", "{count}" in'
+                                " .github/functional-shards.json. Any shard passes; for a class of several"
+                                " minutes take the one with the least minutes in the last run's check job.")
+    return problems
+
+
+def write_table(run_dirs, suite, count, path=TABLE, sources=None):
+    """Replaces the suite's entry for `count` in the table at `path` with the assignment of the mean
+    times over `run_dirs`, of the classes in `sources` only when given (an earlier run may have one
+    since removed); returns the minutes of tests per shard. A class in `sources` that no run has
+    keeps the shard it had, which may be somebody's estimate."""
+    times = mean_times(run_dirs, suite)
+    if sources is not None:
+        times = {name: seconds for name, seconds in times.items() if name in sources}
     if not times:
-        raise SystemExit(f"no test results under {results_dir}")
+        raise SystemExit(f"no {artifact_prefix(suite)}* test results under {', '.join(run_dirs)}")
     table = {}
     if os.path.exists(path):
         with open(path, encoding="utf-8") as handle:
             table = json.load(handle)
     shards = assign(times, count)
-    table.setdefault(suite, {})[str(count)] = dict(sorted(shards.items()))
+    kept = {name: index for name, index in table.get(suite, {}).get(str(count), {}).items()
+            if name in (sources or ()) and name not in times}
+    for name, index in sorted(kept.items()):
+        print(f"not measured: {name} keeps shard {index}", file=sys.stderr)
+    table.setdefault(suite, {})[str(count)] = dict(sorted({**shards, **kept}.items()))
     problems = table_problems(table)
     if problems:
         raise SystemExit("\n".join(problems))
@@ -193,7 +245,7 @@ def main(argv=None):
     run.add_argument("--count", type=int, required=True)
     run.add_argument("--module", choices=sorted(MODULES), default="plugin")
     table = sub.add_parser("table", help="write a suite's shards for a count into the shard table")
-    table.add_argument("results_dir")
+    table.add_argument("run_dirs", nargs="+", metavar="run_dir")
     table.add_argument("--suite", required=True, help="<module>/<os>/<task>, as plugin/linux/functionalTest")
     table.add_argument("--count", type=int, required=True)
     args = parser.parse_args(argv)
@@ -202,9 +254,16 @@ def main(argv=None):
             print(name)
         return 0
     if args.command == "table":
-        for index, minutes in write_table(args.results_dir, args.suite, args.count).items():
+        if not SUITE.fullmatch(args.suite):
+            parser.error(f"{args.suite} is no <module>/<os>/<task> suite")
+        sources = candidates(*MODULES[args.suite.split("/", 1)[0]])
+        for index, minutes in write_table(args.run_dirs, args.suite, args.count, TABLE, sources).items():
             print(f"shard {index}/{args.count}: {minutes:.1f} min of tests")
-        return 0
+        with open(TABLE, encoding="utf-8") as handle:
+            missing = unplaced({args.suite: {str(args.count): json.load(handle)[args.suite][str(args.count)]}})
+        for problem in missing:
+            print(f"not measured: {problem}", file=sys.stderr)
+        return 1 if missing else 0
     problems = check(args.shards_dir, args.count, *MODULES[args.module])
     for problem in problems:
         print(f"FAIL: {problem}", file=sys.stderr)
