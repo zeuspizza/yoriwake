@@ -46,6 +46,34 @@ class MavenBuildTest {
     }
 
     @Test
+    void aFailedLicenceCheckIsNamedAsTheCauseWithTheSwitchThatSkipsIt() {
+        String rat = MavenBuild.likelyCause(List.of("[INFO] Building shenyu", "[ERROR] Failed to execute goal "
+                + "org.apache.rat:apache-rat-plugin:0.15:check (default) on project shenyu: Too many files with unapproved license: 4"), "trial");
+        assertTrue(rat.contains("refuses those the trial adds to its worktree (.mvn/extensions.xml, .yoriwake/)"), rat);
+        assertTrue(rat.contains("-Drat.skip=true"), rat);
+        // A line the check logs before Maven names the goal does not hide it.
+        String mycila = MavenBuild.likelyCause(List.of("[ERROR] Missing header in: .mvn/extensions.xml", "[ERROR] Failed to execute goal "
+                + "com.mycila:license-maven-plugin:5.1.2:check (default) on project demo: Some files do not have the expected license header."), "replay");
+        assertTrue(mycila.contains("those the replay adds to its worktree"), mycila);
+        assertTrue(mycila.contains("-Dlicense.skip=true"), mycila);
+    }
+
+    @Test
+    void anotherFailureNamesTheFilesGitIgnoresAsTheLikelyCause() {
+        String compile = MavenBuild.likelyCause(List.of("[ERROR] COMPILATION ERROR :", "[ERROR] Failed to execute goal "
+                + "org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile (default-compile) on project lib: Compilation failure",
+                "[ERROR] Failed to execute goal org.apache.rat:apache-rat-plugin:0.15:check (default) on project app: Too many files"), "trial");
+        assertTrue(compile.startsWith("A worktree holds only what git tracks"), compile);
+        assertFalse(compile.contains("rat.skip"), compile);
+        // From 0.16.1 on RAT leaves hidden directories out, so what it refuses is the project's own.
+        for (Map.Entry<String, Boolean> version : Map.of("0.13", true, "0.16", true, "0.16.1", false, "0.17", false, "1.0", false).entrySet()) {
+            String cause = MavenBuild.likelyCause(List.of("[ERROR] Failed to execute goal org.apache.rat:apache-rat-plugin:" + version.getKey()
+                    + ":check (default) on project demo: Too many files with unapproved license: 2"), "trial");
+            assertEquals(version.getValue(), cause.contains("rat.skip"), version.getKey());
+        }
+    }
+
+    @Test
     void eachExecutionTheBuildListedIsATaskInTheTrialsVerdict(@TempDir File dir) throws Exception {
         File cache = new File(dir, "cache");
         MavenBuild build = new MavenBuild(dir, cache, new MavenBuild.Launch(), "1.2.3", null, new PrintStream(OutputStream.nullOutputStream()));

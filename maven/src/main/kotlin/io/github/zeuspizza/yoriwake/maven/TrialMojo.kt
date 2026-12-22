@@ -104,7 +104,7 @@ class TrialMojo : AbstractMojo() {
             val verdict = TrialReport.Verdict(rows, changed, Doctor.Host.MAVEN)
             TrialReport.write(output, verdict)
             build.getProperty("firstError")?.let {
-                log.info("[yoriwake] trial: the build failed: $it. A worktree holds only what git tracks, so a file the build reads but git ignores is a likely cause.")
+                log.info("[yoriwake] trial: the build failed: $it. ${build.getProperty("cause").orEmpty()}")
             }
             TrialReport.lines(verdict).forEach { log.info("[yoriwake] $it") }
             log.info("[yoriwake] trial: ${File(output, TrialReport.MARKDOWN_FILE)}")
@@ -193,7 +193,7 @@ class TrialMojo : AbstractMojo() {
             "surefire.includesFile", "surefire.excludesFile", "failsafe.includesFile", "failsafe.excludesFile",
         )
 
-        /** Written by the entry jar's trial beside its maps (`Runner.TRIAL_BUILD_FILE`): its first error and the commit it built. */
+        /** Written by the entry jar's trial beside its maps (`Runner.TRIAL_BUILD_FILE`): its first error, its likely cause and the commit it built. */
         const val BUILD_FILE = "trial-build.properties"
 
         private fun path(statusLine: String) = statusLine.drop(3).substringAfter(" -> ").trim('"')

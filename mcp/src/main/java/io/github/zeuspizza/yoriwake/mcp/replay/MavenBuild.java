@@ -19,6 +19,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Every Maven build the replay starts, and nothing else. Each is HEAD's Maven with the plugin at the
@@ -61,6 +62,36 @@ final class MavenBuild implements Build {
         }
         return null;
     };
+
+    /**
+     * Licence checks that list the files the trial and the replay add, and the property that skips
+     * each. RAT leaves hidden directories out from 0.16.1 on, as the plugin's LicenceWalk.kt has it.
+     */
+    private static final Map<Pattern, String> LICENCE_CHECKS = Map.of(
+            Pattern.compile("Failed to execute goal org\\.apache\\.rat:apache-rat-plugin:0\\.(?:[0-9]|1[0-6])(?![0-9.])"), "rat.skip",
+            Pattern.compile("Failed to execute goal com\\.mycila:license-maven-plugin:"), "license.skip");
+
+    /**
+     * What probably failed a build whose last lines are {@code lines}, for {@code who} (the trial or
+     * the replay) to say after its first error: the goal Maven names first as failed decides.
+     */
+    static String likelyCause(List<String> lines, String who) {
+        for (String line : lines) {
+            if (!line.startsWith("[ERROR]") || !line.contains("Failed to execute goal ")) {
+                continue;
+            }
+            for (Map.Entry<Pattern, String> check : LICENCE_CHECKS.entrySet()) {
+                if (check.getKey().matcher(line).find()) {
+                    return "A licence check that lists files git does not track refuses those the " + who + " adds to its worktree ("
+                            + EXTENSIONS + ", " + MAPS_HOME + "/), never written into your checkout: unless it names files of"
+                            + " your own, run it again with -D" + check.getValue() + "=true.";
+                }
+            }
+            break;
+        }
+        return "A worktree holds only what git tracks, so a file the build reads but git ignores"
+                + " (local.properties, a secret) is a likely cause.";
+    }
 
     final File worktree;
     final File cacheDir;

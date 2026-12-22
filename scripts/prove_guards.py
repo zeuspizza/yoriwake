@@ -365,6 +365,7 @@ QUERY_INPUTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/
 QUERY_SCAN = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/QueryScan.kt"
 MCP_BUILD_QUERY = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/BuildQuery.java"
 MCP_SELECT_TESTS = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/SelectTestsTool.java"
+REPLAY_MAVEN_BUILD = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/replay/MavenBuild.java"
 REPLAY_CLASSIFY = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/replay/Classify.java"
 REPLAY_STEP = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/replay/Step.java"
 REPLAY_RUNNER = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/replay/Runner.java"
@@ -8690,6 +8691,14 @@ MUTATIONS = [
      "                if (state.getProperty(note).equals(config.get(key)) && (",
      "                if ((",
      mcp_unit_suite, "aSubmoduleTheUserSwitchedOffIsOffAgainAndAValueTheUserSetSinceStays"),
+    ("the trial names no licence check as its build's failure", REPLAY_MAVEN_BUILD,
+     "                if (check.getKey().matcher(line).find()) {\n",
+     "                if (false) {\n",
+     mcp_unit_suite, "aFailedLicenceCheckIsNamedAsTheCauseWithTheSwitchThatSkipsIt"),
+    ("a licence check that failed after another goal is named as the cause", REPLAY_MAVEN_BUILD,
+     "                }\n            }\n            break;\n",
+     "                }\n            }\n",
+     mcp_unit_suite, "anotherFailureNamesTheFilesGitIgnoresAsTheLikelyCause"),
     ("the replay's report drops what a share is not", REPLAY_REPORT,
      '        md.append("\\n").append(ONE_REPOSITORY).append("\\n\\n").append(NOT_A_SPEED).append("\\n");\n',
      '        md.append("\\n");\n',

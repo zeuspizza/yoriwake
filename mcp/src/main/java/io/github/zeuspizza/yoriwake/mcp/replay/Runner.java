@@ -240,7 +240,7 @@ final class Runner {
         }
     }
 
-    /** What the trial's build leaves beside its maps for Maven's trial goal, which reads it by this name: its first error and commit. */
+    /** What the trial's build leaves beside its maps for Maven's trial goal, which reads it by this name: its first error, its likely cause and the commit. */
     static final String TRIAL_BUILD_FILE = "trial-build.properties";
 
     /** The trial's notes for the next one on the same output, beside its maps. */
@@ -311,6 +311,7 @@ final class Runner {
             String error = result.firstError();
             if (result.failed() && error != null) {
                 written.setProperty("firstError", error);
+                written.setProperty("cause", MavenBuild.likelyCause(result.lines, "trial"));
             }
             try (java.io.Writer writer = Files.newBufferedWriter(new File(base, TRIAL_BUILD_FILE).toPath(), StandardCharsets.UTF_8)) {
                 written.store(writer, null);
@@ -350,8 +351,7 @@ final class Runner {
         Map<String, Object> trial = build.trialJson();
         if (trial == null) {
             throw new Stop("the first commit of the replay did not build: " + result.firstError()
-                    + ". A worktree holds only what git tracks, so a file the build reads but git ignores"
-                    + " (local.properties, a secret) is a likely cause.", 1);
+                    + ". " + MavenBuild.likelyCause(result.lines, "replay"), 1);
         }
         if (!Boolean.TRUE.equals(trial.get("pass")) && recordedTasks(trial) == 0) {
             Map<String, String> own = build.ownCopies();
