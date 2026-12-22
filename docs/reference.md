@@ -3345,6 +3345,10 @@ kind of change ([by kind](#real-commits-per-project)), each selected against its
 checked against its own full run; the real-commit columns do not compare with earlier releases'
 ([history](history.md)). Rows of one sample, not rates.
 
+The release holds fixes made after that commit, and these figures were not measured again with
+them. Only two change what is recorded: one for JaCoCo `includes` that none of these projects has,
+and one that can only add to a record, where a test overflows its stack while the agent records.
+
 | Setting | Projects | Changes | Failures missed | Tests selected per change (median) | Share of suite (median) | Recording time vs default | Real commits: test executions of full | Real commits: missed of at risk |
 |---|--:|--:|--:|--:|--:|---|--:|--:|
 | Default (shared recording) | 42 | 502 (379 narrowed) | 0 of 5,320 | 1,464 | 100.0% | 1x | 79.2% | 0 of 1 |
@@ -3608,7 +3612,7 @@ format versioning.
 
 ### From 0.10.0 to 0.11.0
 
-- **Your map is left alone,** but for the next point. The format stays at 7, and the files a
+- **Your map is left alone,** but for the next two points. The format stays at 7, and the files a
   trusted-map digest covers are unchanged.
 - **JaCoCo `includes` that are more than package prefixes** (`*`, or a wildcard before the end, as in
   `*.core.*`), **other than a `*` alone:** 0.10.0 did not keep what tests read of the classes only such a
@@ -3616,6 +3620,10 @@ format versioning.
   way is refused (`map-records-incomplete`): the first selecting run runs every test and records it
   again, one recorded with a test JVM per class at its next recording. The new map keeps every class
   the test JVMs load, a library's too, so it is larger. Prefixes (`com.acme.core.*`) avoid that.
+- **A suite with a test that expects a `StackOverflowError`:** 0.10.0 could stop recording what later
+  tests on that test's thread read, when the recursion calls `Class.forName` or reads a stack trace at
+  every level, and could then leave one of them out. Nothing in the map shows it, so record the map
+  again: run all tests once without `-Pyoriwake.select`, on Gradle with `--rerun`.
 - **What waits for the next recording:** a map recorded on Java 24 or later with Spring 7 keeps
   counting the scan's reads as uses, and tests an engine yoriwake does not know runs through a
   `@Suite` (Cucumber) keep the narrower test-class rule, and tests after a load of a native
