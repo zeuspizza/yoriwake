@@ -12,6 +12,16 @@ private val EXPRESSION = Regex("""[$@]\{([^}]+)}""")
 internal fun resolveExpressions(value: String?, lookup: (String) -> String?): String? =
     value?.let { EXPRESSION.replace(it) { m -> lookup(m.groupValues[1]).orEmpty() } }?.takeIf(String::isNotBlank)
 
+/** The properties the expressions of [value] name, and those that the values [lookup] gives them name in turn. */
+internal fun namedProperties(value: String?, lookup: (String) -> String?): Set<String> {
+    val names = mutableSetOf<String>()
+    fun visit(text: String?) {
+        text?.let { EXPRESSION.findAll(it) }?.map { it.groupValues[1] }?.filter(names::add)?.forEach { visit(lookup(it)) }
+    }
+    visit(value)
+    return names
+}
+
 /**
  * Whether Surefire or Failsafe at [version] hands the fork the invocation's user properties:
  * always before 3.4.0, and from then unless `promoteUserPropertiesToSystemProperties`, [value]

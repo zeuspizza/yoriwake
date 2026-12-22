@@ -165,6 +165,58 @@ internal object InstrumentationScope {
         else -> packageRoots.sorted().map { "$it.*" }
     }
 
+    /**
+     * [patterns], as [toIncludePatterns] gave them, widened to the packages of the classes compiled
+     * into [outputs]; null when they cover those already. A package only a generated source declares
+     * is in no source directory when the scope is derived, but its classes are here once compiled.
+     *
+     * A class compiled into the default package joins by its own name, where a source there gives
+     * `*`: one generated class would otherwise have every library class instrumented.
+     */
+    fun widened(patterns: List<String>, outputs: Collection<File>): List<String>? {
+        val roots = patterns.mapTo(mutableSetOf()) { it.removeSuffix(".*") }
+        if ("*" in roots) return null
+        val packages = mutableSetOf<String>()
+        val classes = sortedSetOf<String>()
+        outputs.forEach { output ->
+            compiledClasses(output) { name, simpleNames ->
+                if (name.isEmpty()) classes += simpleNames.map { it.substringBefore('$') }.filter(::namesPackage)
+                else if (roots.none { name == it || name.startsWith("$it.") }) packages += name
+            }
+        }
+        if (packages.isEmpty() && classes.isEmpty()) return null
+        // `?` stands for the `$` of a nested class's name, which a shell that starts the test JVM would read.
+        return toIncludePatterns(collapseToRoots(roots + packages)).orEmpty() + classes.flatMap { listOf(it, "$it?*") }
+    }
+
+    /**
+     * Hands [found] each package of the classes compiled into [output], empty for the default one,
+     * with the names of the classes in it; read from where the files lie, no class opened.
+     */
+    private fun compiledClasses(output: File, found: (String, Set<String>) -> Unit) {
+        fun walk(dir: File, path: List<String>) {
+            if (path.size > MAX_DEPTH) return
+            val entries = dir.listFiles() ?: return
+            val names = entries.filter { it.extension == "class" && it.name !in DECLARES_NO_CLASS && it.isFile }
+                .mapTo(mutableSetOf()) { it.nameWithoutExtension }
+            if (names.isNotEmpty()) {
+                val versioned = path.size >= 3 && path[0] == "META-INF" && path[1] == "versions"
+                val parts = if (versioned) path.drop(3) else path
+                // A class file elsewhere, such as a test fixture, is a resource, not a class of this build.
+                if (parts.all(::namesPackage)) found(parts.joinToString("."), names)
+            }
+            entries.filter(File::isDirectory).forEach { walk(it, path + it.name) }
+        }
+        walk(output, emptyList())
+    }
+
+    /** Whether [part] can stand in an include pattern as a package or class name; one with a `$` cannot, as above. */
+    private fun namesPackage(part: String) =
+        part.isNotEmpty() && part.first().isJavaIdentifierStart() && part.all { it.isJavaIdentifierPart() && it != '$' }
+
+    /** Class files that hold no code of their package. */
+    private val DECLARES_NO_CLASS = setOf("module-info.class", "package-info.class")
+
     /** Marker for "sources live in the default package", where no narrowing is possible. */
     const val DEFAULT_PACKAGE = "<default>"
 }

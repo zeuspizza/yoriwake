@@ -9,6 +9,14 @@ import kotlin.test.assertTrue
 class ExpressionsTest {
 
     @Test
+    fun `the properties a text names include those their values name, each once`() {
+        val values = mapOf("argLine" to "@{agent} \${memory}", "agent" to "-javaagent:x", "memory" to "\${argLine}", "other" to "-ea")
+
+        assertEquals(setOf("argLine", "agent", "memory", "unknown"), namedProperties("@{argLine} \${unknown}", values::get))
+        assertEquals(emptySet(), namedProperties(null, values::get))
+    }
+
+    @Test
     fun `false keeps the user properties from the fork from Surefire 3_4_0 on only`() {
         for (version in listOf("2.22.2", "3.3.1")) assertTrue(promotesUserProperties("false", version), version)
         for (version in listOf("3.4.0", "3.5.2", "3.10.0", "4.0.0-M4")) assertFalse(promotesUserProperties("false", version), version)

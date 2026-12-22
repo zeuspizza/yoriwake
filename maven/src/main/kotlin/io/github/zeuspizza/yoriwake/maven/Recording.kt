@@ -78,6 +78,8 @@ internal class Recording(
         val reports: File,
         val isolated: Boolean,
         val kind: RunPlan.Kind,
+        /** The packages the agent instruments, as JaCoCo's `includes`: what the decode keeps. */
+        val patterns: List<String>,
         /** The JaCoCo agent's scope as the fork is handed it, serialized; null when unreadable. */
         val effectiveScope: String?,
         /**
@@ -95,6 +97,8 @@ internal class Recording(
 
     /** Each module's settings for this invocation, each read on first ask. */
     private val modules = session.projects.associate { it.id to ModuleSettings.of(it, session) }
+
+    private val compiledScope = CompiledScope(session)
 
     private fun settingsOf(project: MavenProject): SettingValues = modules[project.id] ?: ModuleSettings.of(project, session)
 
@@ -176,7 +180,7 @@ internal class Recording(
         }
         // Failsafe's `verify` shares the execution, and its configuration has no argLine to wire.
         if (outcome is ScopeOutcome.NotApplied || !isTestGoal(execution)) return
-        runCatching { wire(event.project, execution, key) }.onFailure {
+        runCatching { wire(event.project, execution, key, outcome) }.onFailure {
             log.warn("[yoriwake] ${nameOf(event.project, execution)}: could not wire the run ($it); nothing is captured and the map is left as it was")
         }
     }
@@ -205,9 +209,15 @@ internal class Recording(
         decode(event.project, execution, key, run)
     }
 
-    private fun wire(project: MavenProject, execution: MojoExecution, key: String) {
+    private fun wire(project: MavenProject, execution: MojoExecution, key: String, outcome: ScopeOutcome) {
         val name = nameOf(project, execution)
         val mapDir = MapLocation.forTask(home, key)
+        val configuration = execution.configuration ?: Xpp3Dom("configuration")
+        // As the POM set it, before any edit below: a selecting run compares it with the capture's.
+        val pomConfiguration = ForkEnvironment.canonical(configuration) { value -> fork.resolved(project, value) ?: value }
+        val host = fork.argLine(project, configuration)
+        // Before any decline: the build's coverage check reads what a declined execution ran too.
+        val patterns = compiledScope.of(project, outcome, listOf(host, toolOptionsOf(configuration), launcherOptionsOf(configuration)), log::warn)
         if (!compiledHere(project)) {
             log.warn("[yoriwake] $name: ${notCompiled(project)}")
             return
@@ -220,9 +230,6 @@ internal class Recording(
         // An earlier run's, killed before its decode, would make this run's decode leave the map alone.
         val parallelMarker = parallelRefusalMarker(CoverageDecoder.recordsDir(mapDir))
         parallelMarker.delete()
-        val configuration = execution.configuration ?: Xpp3Dom("configuration")
-        // As the POM set it, before any edit below: a selecting run compares it with the capture's.
-        val pomConfiguration = ForkEnvironment.canonical(configuration) { value -> fork.resolved(project, value) ?: value }
         // Nothing runs, so nothing of the last run's is cleared and the map is not touched.
         if (skipsTests(project, execution, configuration)) return
         val classpath = runCatching { project.testClasspathElements.map(::File) }.getOrDefault(emptyList())
@@ -276,7 +283,6 @@ internal class Recording(
         project.properties.setProperty(PROCESS_PROPERTY, ChangeSetFile.process)
         val ours = "-javaagent:${quoted(agent.path)} -D${AgentContract.HOST_PROPERTY}=${AgentContract.HOST_MAVEN} " +
             quoted("-D${AgentContract.RUN_FILE_PROPERTY}=${ChangeSetFile.runFile(mapDir, "@{$PROCESS_PROPERTY}").path}")
-        val host = fork.argLine(project, configuration)
         child(configuration, "argLine").value = listOf(host, ours).filter(String::isNotEmpty).joinToString(" ")
         // A JVM per test class, as Gradle's forkEvery=1: a static a class built is never seen by the next.
         val isolated = Declines.property(project, session, SettingNames.ISOLATED_CAPTURE)
@@ -390,7 +396,7 @@ internal class Recording(
                 arguments(resolved(project, launcherOptionsOf(configuration)).orEmpty())
         )
         running[key] = Run(
-            mapDir, undated, classpath, reports, isolated, kind, scope?.serialize(), notWholeTaskOf(project, execution, undated), unionFilter,
+            mapDir, undated, classpath, reports, isolated, kind, patterns, scope?.serialize(), notWholeTaskOf(project, execution, undated), unionFilter,
             hostCoverage,
         )
     }
@@ -460,12 +466,7 @@ internal class Recording(
     }
 
     private fun decode(project: MavenProject, execution: MojoExecution, key: String, run: Run) {
-        val scope = wired[key]
-        val patterns = when (scope) {
-            is ScopeOutcome.Applied -> scope.patterns
-            is ScopeOutcome.AdoptedFromHost -> scope.patterns
-            else -> emptyList()
-        }.map { it.removeSuffix("*").removeSuffix(".") }.filter(String::isNotEmpty)
+        val patterns = run.patterns.map { it.removeSuffix("*").removeSuffix("?").removeSuffix(".") }.filter(String::isNotEmpty).distinct()
         val buildDirs = session.allProjects.map { it.build.directory }
         val classpath = run.classpath
         DecodeRun(
