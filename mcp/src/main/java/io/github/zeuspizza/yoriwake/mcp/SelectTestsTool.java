@@ -281,7 +281,7 @@ final class SelectTestsTool {
     private static final String DESCRIPTION =
             "Which tests a selecting run of the pending change (every edit since the map's capture, plus "
                     + "the files, classes or patch given) would run, and the rule behind each. Runs no test, but "
-                    + "runs the project's own build to compile and configure it. Execute the answer's runCommand; "
+                    + "runs the project's own build to compile and configure it (on Maven, to package it). Execute the answer's runCommand; "
                     + "never turn the list into --tests filters. complete: false is the normal state and means "
                     + "the run also runs tests the list cannot name (new test classes, pins by tag); a task with "
                     + "run: \"everything\" runs its whole suite and has no tests field. The answer covers what the "

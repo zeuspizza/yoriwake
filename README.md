@@ -96,10 +96,10 @@ Beside JaCoCo's `prepare-agent` (`prepare-agent-integration` for Failsafe). The 
 properties with the Gradle names ([Maven](docs/reference.md#maven)).
 
 ```bash
-mvn test-compile yoriwake:doctor    # 1. doctor
-mvn verify                          # 2. record
-mvn verify -Dyoriwake.observe       # 3. observe
-mvn verify -Dyoriwake.select        # 4. select
+mvn package -DskipTests yoriwake:doctor    # 1. doctor
+mvn verify                                 # 2. record
+mvn verify -Dyoriwake.observe              # 3. observe
+mvn verify -Dyoriwake.select               # 4. select
 ```
 
 ### Requirements

@@ -1,0 +1,49 @@
+package io.github.zeuspizza.yoriwake.maven
+
+// Whether doctor, explain and query see the build `mvn verify` runs its tests in, decided from the
+// invocation alone, so a unit test can load it without Maven on its class path.
+
+/** The lifecycle phases by which a module's jar is built. */
+private val FROM_PACKAGE = setOf(
+    "package", "pre-integration-test", "integration-test", "post-integration-test", "verify", "install", "deploy",
+)
+
+private val ANSWERING_GOAL = Regex("""(?:yoriwake|io\.github\.zeuspizza:yoriwake-maven-plugin(?::[^:]+)?):(doctor|explain|query)(?:@.*)?""")
+
+/**
+ * The properties by which an answering goal is asked to run no test. They are the command's own: the
+ * selecting run it answers for has neither.
+ */
+internal val ANSWER_SKIPS = setOf("skipTests", "maven.test.skip.exec")
+
+private fun answeringGoal(goals: List<String>): String? = goals.firstNotNullOfOrNull { ANSWERING_GOAL.matchEntire(it)?.groupValues?.get(1) }
+
+/**
+ * Whether this invocation packages the modules for an answer and asks for no test. Then none runs and
+ * none is recorded, also where a POM's own `<skipTests>` outranks the property.
+ */
+internal fun answersWithoutTests(goals: List<String>, userProperty: (String) -> String?): Boolean =
+    answeringGoal(goals) != null && ANSWER_SKIPS.any { skipsAnswerTests(it, userProperty(it)) }
+
+/** Whether the user property [name], given as [value], is an answering command's request to run no test; an explicit `false` is not. */
+internal fun skipsAnswerTests(name: String, value: String?): Boolean =
+    name in ANSWER_SKIPS && value != null && (value.isEmpty() || value.equals("true", ignoreCase = true))
+
+/**
+ * What to warn before a doctor, explain or query goal among [goals] that runs before the jars exist,
+ * or null when it needs none. A test's classpath holds its sibling modules' jars in `mvn verify` and
+ * their class directories after `test-compile`, which compare as another classpath; with no phase at
+ * all Maven finds neither, and no plugin has set the `argLine`. One module alone needs its classes only.
+ */
+internal fun packageWarning(goals: List<String>, modules: Int): String? {
+    val goal = answeringGoal(goals) ?: return null
+    if (goals.any { it in FROM_PACKAGE }) return null
+    val phased = goals.any { ':' !in it && it != "clean" }
+    if (phased && modules == 1) return null
+    return "yoriwake:$goal answers for mvn verify only once the modules are packaged" +
+        (if (goal == "doctor" && !phased) ", and without a phase it does not check JaCoCo's agent in the argLine" else "") +
+        ": run ${packaged(goal)}, with this command's other options"
+}
+
+/** The one command that gives [goal] the build a selecting run has, on any reactor. */
+internal fun packaged(goal: String) = "mvn package -DskipTests yoriwake:$goal"

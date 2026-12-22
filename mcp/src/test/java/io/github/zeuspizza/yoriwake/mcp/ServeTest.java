@@ -365,10 +365,30 @@ class ServeTest {
         Map<String, Object> structured = cast(result(cast(Json.parse(out.toString(StandardCharsets.UTF_8).trim()))).get("structuredContent"));
         assertEquals("mvn verify -Dyoriwake.select", structured.get("runCommand"));
         List<String> arguments = Files.readAllLines(new File(maven, "args.txt").toPath());
-        assertTrue(arguments.containsAll(List.of("-o", "test-compile", "yoriwake:query")), arguments.toString());
+        assertTrue(arguments.containsAll(List.of("-o", "package", "-Dmaven.test.skip.exec=true", "yoriwake:query")), arguments.toString());
         assertTrue(arguments.stream().noneMatch(a -> a.contains("a&b")), arguments.toString());
         String request = Files.readString(new File(maven, "request.txt").toPath());
         assertTrue(request.contains("a&b.java") && request.contains("execution=default-test"), request);
+    }
+
+    @Test
+    void aFailedMavenBuildNamesTheDownloadOnlyWhenSomethingWasMissingOffline(@TempDir File maven) throws IOException {
+        Files.writeString(new File(maven, "pom.xml").toPath(), "<project/>\n");
+        File mvnw = new File(maven, "mvnw");
+        for (Map.Entry<String, Boolean> failure : Map.of("COMPILATION ERROR", false,
+                "Cannot access central in offline mode and the artifact has not been downloaded from it before", true).entrySet()) {
+            Files.writeString(mvnw.toPath(), "#!/bin/sh\necho '[ERROR] " + failure.getKey() + "'\nexit 1\n");
+            assertTrue(mvnw.setExecutable(true));
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+            new ServeEntry(new ByteArrayInputStream((call(1, "{}", true) + "\n").getBytes(StandardCharsets.UTF_8)), 20_000)
+                    .run(new String[] {"--project", maven.getPath()}, new PrintStream(out, true, StandardCharsets.UTF_8),
+                            new PrintStream(err, true, StandardCharsets.UTF_8));
+
+            String answer = text(result(cast(Json.parse(out.toString(StandardCharsets.UTF_8).trim()))));
+            assertTrue(answer.contains(failure.getKey()), answer);
+            assertEquals(failure.getValue(), answer.contains("run mvn package -DskipTests once"), answer);
+        }
     }
 
     @Test

@@ -1,0 +1,67 @@
+package io.github.zeuspizza.yoriwake.maven
+
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class PackagedGoalsTest {
+
+    private val coordinates = "io.github.zeuspizza:yoriwake-maven-plugin"
+
+    @Test
+    fun `a goal in a reactor before package names the command that packages`() {
+        for (goals in listOf(
+            listOf("yoriwake:explain"), listOf("test-compile", "yoriwake:explain"), listOf("clean", "yoriwake:explain"),
+            listOf("$coordinates:0.12.0:explain"), listOf("$coordinates:explain"), listOf("yoriwake:explain@mine"),
+        )) {
+            assertContains(assertNotNull(packageWarning(goals, 2), "$goals"), "run mvn package -DskipTests yoriwake:explain")
+        }
+    }
+
+    @Test
+    fun `a goal after package, or another goal, needs none`() {
+        for (goals in listOf(
+            listOf("package", "yoriwake:explain"), listOf("clean", "verify", "yoriwake:doctor"), listOf("install", "yoriwake:query"),
+            listOf("verify"), listOf("yoriwake:audit"), listOf("test"), listOf("com.acme:other-maven-plugin:explain"),
+        )) {
+            assertNull(packageWarning(goals, 2), "$goals")
+        }
+    }
+
+    @Test
+    fun `one module alone needs a phase that compiles it, not its jar`() {
+        assertNull(packageWarning(listOf("test-compile", "yoriwake:explain"), 1))
+        assertNotNull(packageWarning(listOf("yoriwake:explain"), 1))
+        assertNotNull(packageWarning(listOf("clean", "yoriwake:explain"), 1))
+    }
+
+    @Test
+    fun `only the doctor without a phase says it leaves the argLine out`() {
+        assertContains(assertNotNull(packageWarning(listOf("yoriwake:doctor"), 1)), "does not check JaCoCo's agent")
+        assertFalse("JaCoCo" in assertNotNull(packageWarning(listOf("test-compile", "yoriwake:doctor"), 2)))
+        assertFalse("JaCoCo" in assertNotNull(packageWarning(listOf("yoriwake:explain"), 2)))
+    }
+
+    @Test
+    fun `an answering goal asked to run no test runs none, by either switch`() {
+        fun asked(goals: List<String>, vararg properties: Pair<String, String>) = answersWithoutTests(goals, mapOf(*properties)::get)
+        val query = listOf("package", "yoriwake:query")
+        assertTrue(asked(query, "skipTests" to "true"))
+        assertTrue(asked(query, "maven.test.skip.exec" to ""))
+        assertFalse(asked(query, "skipTests" to "false"))
+        assertFalse(asked(query, "skipITs" to "true"))
+        assertFalse(asked(listOf("verify", "yoriwake:doctor")))
+        assertFalse(asked(listOf("install"), "skipTests" to "true"))
+        // What the replay leaves out of the builds it starts: the switch when it is on, nothing else.
+        assertTrue(skipsAnswerTests("skipTests", "true"))
+        assertFalse(skipsAnswerTests("skipTests", "false"))
+        assertFalse(skipsAnswerTests("skipITs", "true"))
+    }
+
+    @Test
+    fun `the command runs no test`() = assertEquals("mvn package -DskipTests yoriwake:query", packaged("query"))
+}

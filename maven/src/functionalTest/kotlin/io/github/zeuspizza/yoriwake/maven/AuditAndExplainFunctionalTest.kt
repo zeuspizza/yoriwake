@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -218,6 +219,88 @@ class AuditAndExplainFunctionalTest {
         assertTrue(File(map, "explain.json").isFile, "no explain.json in $map")
         assertContains(File(map, "explain.json").readText(), "\"classes\": [\"dev.demo.lib.Greeter\"] }")
         assertFalse(map.list().orEmpty().any { it.startsWith("change-set") } || File(map, "selection-start.pending").exists(), "explain wrote into the map")
+    }
+
+    @Test
+    fun `explain after package answers for a module behind a sibling's jar as the selecting run decides`(@TempDir dir: File) {
+        val project = committed(dir)
+        FunctionalMaven.run(maven, project, "verify").succeeded()
+        // Reached by no test of app, which has lib's jar on its classpath.
+        File(project, "lib/src/main/java/dev/demo/lib/Counter.java").edit { it.replace("n * 2", "n + n") }
+        git(project, "commit", "-q", "-am", "an edit")
+        val app = "[yoriwake] app surefire:test (default-test) "
+
+        // Fails to resolve lib, after the line that says what to run.
+        val alone = FunctionalMaven.run(maven, project, "yoriwake:explain", "-Dyoriwake.base=HEAD~1").output
+        val explained = FunctionalMaven.run(maven, project, "package", "-DskipTests", "yoriwake:explain", "-Dyoriwake.base=HEAD~1").succeeded().output
+        val selected = FunctionalMaven.run(maven, project, "verify", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1").succeeded().output
+
+        assertContains(alone, "run mvn package -DskipTests yoriwake:explain")
+        assertFalse("only once the modules are packaged" in explained, explained)
+        assertContains(explained, "${app}would run 0 of 1 known tests")
+        assertContains(explained, "[yoriwake] lib surefire:test (default-test) would run 2 of 2 known tests")
+        assertFalse("Running dev.demo.app.AppTest" in selected, selected)
+        assertContains(selected, "Running dev.demo.lib.CounterTest")
+    }
+
+    @Test
+    fun `asked after package, explain runs no test and leaves the map alone, whatever the POM makes of skipTests`(@TempDir dir: File) {
+        val project = committed(dir)
+        // Surefire takes the element over the property, and JaCoCo's switch follows the property.
+        File(project, "pom.xml").edit {
+            it.replace("<version>3.5.6</version></plugin>", "<version>3.5.6</version><configuration><skipTests>\${skipUnit}</skipTests></configuration></plugin>")
+                .replace("<properties>", "<properties>\n    <skipUnit>false</skipUnit><skipTests>false</skipTests><jacoco.skip>\${skipTests}</jacoco.skip>")
+        }
+        git(project, "commit", "-q", "-am", "switches")
+        FunctionalMaven.run(maven, project, "verify").succeeded()
+        val digests = File(project, ".yoriwake/yoriwake").walkTopDown().filter { it.name == "map-digest" }.associateWith { it.readText() }
+        File(project, "lib/src/main/java/dev/demo/lib/Counter.java").edit { it.replace("n * 2", "n + n") }
+        git(project, "commit", "-q", "-am", "an edit")
+
+        val switchedOff = FunctionalMaven.run(maven, project, "package", "-DskipTests", "yoriwake:explain", "-Dyoriwake.base=HEAD~1").succeeded().output
+        val explained = FunctionalMaven.run(maven, project, "package", "-Dmaven.test.skip.exec=true", "yoriwake:explain", "-Dyoriwake.base=HEAD~1").succeeded().output
+
+        assertContains(switchedOff, "ask with -Dmaven.test.skip.exec=true instead of -DskipTests")
+        assertContains(explained, "[yoriwake] app surefire:test (default-test) would run 0 of 1 known tests")
+        assertFalse("ask with" in explained, explained)
+        for (output in listOf(switchedOff, explained)) assertFalse("Running dev.demo" in output, output)
+        assertEquals(digests, digests.mapValues { it.key.readText() })
+    }
+
+    @Test
+    fun `asked after verify without a test, explain does not fail on an earlier run's failed integration tests`(@TempDir dir: File) {
+        val project = committed(dir)
+        File(project, "app/pom.xml").edit {
+            it.replace(
+                "</dependencies>",
+                "</dependencies>\n  <build><plugins><plugin><artifactId>maven-failsafe-plugin</artifactId><version>3.6.1</version>" +
+                    "<executions><execution><goals><goal>integration-test</goal><goal>verify</goal></goals></execution></executions></plugin></plugins></build>",
+            )
+        }
+        File(project, "app/src/test/java/dev/demo/app/FailingIT.java").writeText(
+            "package dev.demo.app;\n\nclass FailingIT {\n    @org.junit.jupiter.api.Test void fails() { throw new AssertionError(); }\n}\n",
+        )
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "a failing integration test")
+        assertContains(FunctionalMaven.run(maven, project, "verify").output, "maven-failsafe-plugin:3.6.1:verify")
+
+        val output = FunctionalMaven.run(maven, project, "verify", "-DskipTests", "yoriwake:explain", "-Dyoriwake.base=HEAD").succeeded().output
+
+        assertContains(output, "[yoriwake] app failsafe:integration-test (default) would run")
+        assertFalse("Running dev.demo" in output, output)
+    }
+
+    @Test
+    fun `explain says that a map recorded under skipTests narrows only with it`(@TempDir dir: File) {
+        val project = committed(dir)
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-DskipTests=false").succeeded()
+        File(project, "lib/src/main/java/dev/demo/lib/Greeter.java").edit { it.replace("\"Hello, \"", "\"Hello,\" + \" \"") }
+        git(project, "commit", "-q", "-am", "an edit")
+
+        val output = FunctionalMaven.run(maven, project, "package", "-DskipTests", "yoriwake:explain", "-pl", "lib", "-Dyoriwake.base=HEAD~1").succeeded().output
+
+        assertContains(output, "[yoriwake] lib surefire:test (default-test) would run 1 of 2 known tests")
+        assertContains(output, "the map was recorded with -DskipTests given, so a selecting run without the same -DskipTests runs everything")
     }
 
     @Test

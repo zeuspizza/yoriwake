@@ -88,14 +88,13 @@ part of every change, and a changed build file can run every test
 ```
 
 ```bash
-mvn test-compile yoriwake:doctor
+mvn package -DskipTests yoriwake:doctor
 ```
 
 The doctor says, before any test runs, what yoriwake will make of the build: one block per test
 task, each finding `ok`, `widens`, `narrows` or `BLOCKS`, with what to do on the next line. It
-compiles every module first, so on a large build its first run takes as long as a compile. On a
-multi-module Maven build where a module's tests need a sibling module's jar, run it as
-`mvn package -DskipTests yoriwake:doctor`. Fix each `BLOCKS` before recording; the settings it lists
+compiles every module first, and on Maven packages it, so on a large build its first run takes as
+long as that. Fix each `BLOCKS` before recording; the settings it lists
 under "Opt-ins that run fewer tests" are off by default and can wait
 ([Checking a build before its first run](reference.md#checking-a-build-before-its-first-run)).
 
@@ -104,7 +103,8 @@ To record it anyway, turn on `recordSequentially` in the build (`recordSequentia
 `yoriwake { }` block, `<recordSequentially>true</recordSequentially>` in the Maven plugin's
 `<configuration>`) rather than on each command line. Only a recording run refreshes that suite's
 map then, and an observing run of it records nothing: to see what selection would do for such a
-suite, run explain (`./gradlew yoriwakeExplainTest`, `mvn test-compile yoriwake:explain`), which
+suite, run explain (`./gradlew yoriwakeExplainTest`,
+`mvn package -DskipTests yoriwake:explain`), which
 runs no test and reads the map as of its last recording run
 ([Recording a parallel suite one test at a time](reference.md#recording-a-parallel-suite-one-test-at-a-time)).
 
@@ -231,12 +231,11 @@ To ask before running anything what a selecting run would do with the change in 
 ```
 
 ```bash
-mvn test-compile yoriwake:explain
+mvn package -DskipTests yoriwake:explain
 ```
 
-It says how many tests would run, or why everything would. On a multi-module Maven build it can
-answer that everything would run for a module whose selecting run narrows; `decisions.tsv` after the
-run is what happened. A change coverage cannot see, such as an edited resource, names the path:
+It says how many tests would run, or why everything would. A change coverage cannot see, such as an
+edited resource, names the path:
 
 ```
 [yoriwake] :test would run everything: changed paths the coverage map cannot see: src/main/resources/demo.properties

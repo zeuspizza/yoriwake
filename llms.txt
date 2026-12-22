@@ -45,14 +45,14 @@ Commit the build edit before the first run: until then it is part of every chang
 
 | Step | Gradle | Maven |
 |---|---|---|
-| 1. Doctor: what it will make of the build, before any test runs | `./gradlew yoriwakeDoctor` | `mvn test-compile yoriwake:doctor` |
+| 1. Doctor: what it will make of the build, before any test runs | `./gradlew yoriwakeDoctor` | `mvn package -DskipTests yoriwake:doctor` |
 | 2. Record: one plain run, which also records the map | `./gradlew test` | `mvn verify` |
 | 3. Observe: every test runs; reports what selection would have skipped and any would-be miss | `./gradlew test -Pyoriwake.observe` | `mvn verify -Dyoriwake.observe` |
 | 4. Select, once observing shows no miss | `./gradlew test -Pyoriwake.select` | `mvn verify -Dyoriwake.select` |
 
 Also: `./gradlew yoriwakeAuditTest` (`mvn yoriwake:audit`) says how far a change reaches on this
-suite and what blocks narrowing; `yoriwakeExplainTest` (`mvn test-compile yoriwake:explain`) says
-what would run for the change in front of you. On Maven the flags are `-D` properties with the
+suite and what blocks narrowing; `yoriwakeExplainTest` (`mvn package -DskipTests yoriwake:explain`)
+says what would run for the change in front of you. On Maven the flags are `-D` properties with the
 Gradle names; the off switch is `-Dyoriwake.enabled=false`.
 
 ## Reading what it decided
@@ -245,15 +245,16 @@ A coding agent, or any script, can ask which tests a change needs, and why, with
 ```bash
 ./gradlew yoriwakeQuery                                   # the pending change
 ./gradlew yoriwakeQuery --file=src/main/java/a/Foo.java   # as if Foo.java changed too
-mvn -o -q test-compile yoriwake:query -Dyoriwake.query.files=lib/src/main/java/a/Foo.java
+mvn -o -q package -DskipTests yoriwake:query -Dyoriwake.query.files=lib/src/main/java/a/Foo.java
 ```
 
 Each test task (on Maven, each Surefire and Failsafe execution) writes `query.json` beside its map,
 or into `--output-dir` (`-Dyoriwake.query.outputDir`), which belongs outside the working tree or in
 an ignored directory: a file the query leaves untracked there is a change the next run forces on. It takes the selecting run's own steps on a
 copy of the map and decides each test through the test JVM's own rule, as `yoriwakeExplain` does,
-so it runs no test and leaves the map, the change set and `explain.json` as they were. It runs the
-build's own configuration and compilation, which can do anything the build can; yoriwake's own code
+so it runs no test of a task it answers for and leaves the map, the change set and `explain.json` as they were. It runs the
+build's own configuration and compilation (on Maven, all that is bound to `package`), which can do
+anything the build can; yoriwake's own code
 opens no connection.
 
 Options, each repeatable where it names a list: `--file` (a path, relative to the build's root, to
@@ -311,7 +312,8 @@ prints the configuration to add to the project's .mcp.json:
 
 The server speaks MCP over stdio, revisions 2026-07-28 and 2025-11-25, and offers one tool,
 `yoriwake_select_tests` (`files`, `classes`, `patch`, `base`, `testTask`, `limit`). A call runs
-`yoriwakeQuery` (on Maven, `test-compile yoriwake:query`) offline in the build it was started in,
+`yoriwakeQuery` (on Maven, `package -Dmaven.test.skip.exec=true yoriwake:query`) offline in the build
+it was started in,
 fixed when it starts (`--project <dir>`, else its working directory): no call can point it at
 another checkout, and a value starting with `-` is refused, so none can become a build switch. It
 returns every task's answer, the projects that wrote none (`unanswered`: every test of them runs),

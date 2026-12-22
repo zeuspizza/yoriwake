@@ -578,7 +578,7 @@ internal class Selection(
 
         override fun flag(name: String) = "-D$name"
 
-        override val explain = "mvn test-compile yoriwake:explain"
+        override val explain = packaged("explain")
 
         // The run file's answer, so the fork and this step cannot disagree.
         override val optimistic: Boolean

@@ -74,7 +74,7 @@ class ReplayFunctionalTest {
         val status = git(project, "status", "--porcelain", "--untracked-files=all")
 
         val result = FunctionalMaven.run(
-            maven, project, "test-compile", "yoriwake:doctor", "-Dyoriwake.replay", "-Dyoriwake.replay.commits=4", "-Dyoriwake.replay.yes",
+            maven, project, "package", "-DskipTests", "yoriwake:doctor", "-Dyoriwake.replay", "-Dyoriwake.replay.commits=4", "-Dyoriwake.replay.yes",
         ).succeeded()
 
         val out = File(project, "target/yoriwake-replay")

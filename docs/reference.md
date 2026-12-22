@@ -2490,7 +2490,7 @@ the map shows: the classes that [widen selection](#what-widens-selection), how m
 one changed class reaches, how many test classes shared a JVM, and the size of a cache entry. It
 builds the test classpath to scan it, runs no test, and writes nothing but `doctor.json` beside each
 task's map. `yoriwakeDoctor<Task>` checks one test task. On Maven it is
-`mvn test-compile yoriwake:doctor`, and the map directory to cache is `.yoriwake`.
+`mvn package -DskipTests yoriwake:doctor`, and the map directory to cache is `.yoriwake`.
 
 Each finding is one line: its severity (`BLOCKS`, `widens`, `narrows`, `ok`), what was found, and on
 the next line what to do about it. The tokens are in the [contract](contract.md#published-tokens).
@@ -2563,7 +2563,7 @@ findings; one git could not list gives a `not-checked` finding.
 ### How often a gap came up in your history
 
 ```sh
-./gradlew yoriwakeDoctor --gap-history           # Maven: mvn test-compile yoriwake:doctor -Dyoriwake.doctor.gapHistory
+./gradlew yoriwakeDoctor --gap-history           # Maven: mvn package -DskipTests yoriwake:doctor -Dyoriwake.doctor.gapHistory
 ```
 
 With `--gap-history`, each [setting that closes a known gap](#closing-the-known-gaps) the doctor
@@ -2645,7 +2645,7 @@ that close a gap, one per line, with the tasks that showed each (`shownBy`, also
 detail); and `strict`, null unless `closes` offers two or more settings `strict` turns on, then its
 `line`, the `place` it goes and the settings it `covers`, which the wizard asks about first.
 
-On Maven, `mvn test-compile yoriwake:doctor -Dyoriwake.replay` runs
+On Maven, `mvn package -DskipTests yoriwake:doctor -Dyoriwake.replay` runs
 [the Maven replay](#replaying-on-maven) with every setting decided (`-Dyoriwake.replay.commits=N`,
 1 to 200, default 10, or `.all`; `.yes` and `.resume`), as `mvn yoriwake:replay
 -Dyoriwake.replay.perSetting` followed by `mvn yoriwake:doctor` would. Without the flag it reads
@@ -3608,12 +3608,19 @@ the Gradle plugin.
   with a `.mvn/` directory at the reactor root the maps stay the root's and each other module, with
   a POM of its own, is a build this one does not include, whose files are left out
   (`default:nested-build`); without one, the module's directory is the root, with maps of its own.
-- **Goals**: `mvn yoriwake:audit` and `mvn test-compile yoriwake:explain` are `yoriwakeAuditTest`
-  and `yoriwakeExplain`, `mvn test-compile yoriwake:doctor` is
-  [`yoriwakeDoctor`](#checking-a-build-before-its-first-run) (without `test-compile`, what needs
-  compiled resources is not checked), `mvn test-compile yoriwake:query` and `mvn yoriwake:mcp-setup` are
-  `yoriwakeQuery` and `yoriwakeMcpSetup` ([For coding agents](../llms.txt)), and
-  `mvn yoriwake:replay` is `yoriwakeReplay` ([Replaying on Maven](#replaying-on-maven));
+- **Goals**: `mvn yoriwake:audit` is `yoriwakeAuditTest`, `mvn package -DskipTests yoriwake:explain`
+  is `yoriwakeExplain`, `mvn package -DskipTests yoriwake:doctor` is
+  [`yoriwakeDoctor`](#checking-a-build-before-its-first-run), `mvn package -DskipTests yoriwake:query`
+  and `mvn yoriwake:mcp-setup` are `yoriwakeQuery` and `yoriwakeMcpSetup`
+  ([For coding agents](../llms.txt)), and `mvn yoriwake:replay` is `yoriwakeReplay`
+  ([Replaying on Maven](#replaying-on-maven)). `package` gives `explain`, `query` and `doctor` the
+  classpath `mvn verify` has, with the sibling modules' jars on it: before it, `explain` can answer
+  that everything would run where the selecting run narrows, or Maven finds no jar to resolve, and
+  the build warns. With `-DskipTests` (or `-Dmaven.test.skip.exec=true`) such a command runs and
+  records no test, even where the POM's own `<skipTests>` is `false`, and the switch is no part of
+  the answer. A map recorded with it still narrows only with it, which `explain` says. Where the POM
+  ties something else to `skipTests`, such as `jacoco.skip` or a profile, use
+  `-Dmaven.test.skip.exec=true`: the answer is for the build as the switch left it.
   `-Dyoriwake.execution=<id>` picks one execution. `explain` compares the
   environment as the selecting run would, so pass it the same `-D` values, and names the variables
   the tests read that are not compared.

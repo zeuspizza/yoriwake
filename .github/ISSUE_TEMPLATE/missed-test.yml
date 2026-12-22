@@ -95,7 +95,7 @@ body:
       description: >-
         Only if the map is still the one that selected: `./gradlew yoriwakeExplain<Task>` (for
         example `yoriwakeExplainTest`) with the same `-Pyoriwake.base` as the run, or
-        `mvn test-compile yoriwake:explain` with the same `-Dyoriwake.base` (add
+        `mvn package -DskipTests yoriwake:explain` with the same `-Dyoriwake.base` (add
         `-Dyoriwake.execution=<id>` for one execution). Otherwise write "map already refreshed".
       render: text
     validations:

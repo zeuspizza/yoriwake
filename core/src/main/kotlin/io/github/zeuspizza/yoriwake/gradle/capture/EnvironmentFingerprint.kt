@@ -253,6 +253,11 @@ internal object EnvironmentFingerprint {
         return byJvm.filterKeys { it in jvms }.values.flatten().toSortedSet()
     }
 
+    /** Whether a JVM of the map ran with the system property [name]; false for a map that cannot be read. */
+    fun recordsProperty(mapDir: File, name: String): Boolean = runCatching {
+        readRecorded(mapDir, jvmsWithPositions(mapDir)).orEmpty().any { "$PROPERTY$name" in it }
+    }.getOrDefault(false)
+
     /** Writes [view]'s fingerprint for the decode to fold in, creating the map's salt if it has none. */
     fun writePending(mapDir: File, view: View, rules: Rules) {
         records.writePending(mapDir, compute(view, saltOf(mapDir), rules).components)

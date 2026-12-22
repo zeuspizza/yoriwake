@@ -199,7 +199,9 @@ class ReplayMojo : AbstractMojo() {
             val user = session.userProperties
             user.stringPropertyNames().filter { name ->
                 !name.startsWith(SettingNames.REPLAY) && !name.startsWith("yoriwake.internal.") &&
-                    !name.startsWith("maven.repo.local") && name != Settings.ENABLED
+                    !name.startsWith("maven.repo.local") && name != Settings.ENABLED &&
+                    // `mvn package -DskipTests yoriwake:doctor` means the build around the goal: every replayed commit runs its tests.
+                    !skipsAnswerTests(name, user.getProperty(name))
             }.sorted().forEach { add("-D$it=${user.getProperty(it)}") }
         }
     }
