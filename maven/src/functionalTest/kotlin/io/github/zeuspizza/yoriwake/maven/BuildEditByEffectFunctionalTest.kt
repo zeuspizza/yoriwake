@@ -79,12 +79,37 @@ class BuildEditByEffectFunctionalTest {
     }
 
     @Test
+    fun `a POM property that is a switch for treating failures runs nothing extra`(@TempDir dir: File) {
+        val project = captured(dir)
+        // A second execution, whose record holds the first one's configuration too. Its own differs, or
+        // Surefire leaves it out as already run.
+        edit(
+            project, "lib/pom.xml", "</parent>",
+            "</parent>\n  <build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><executions><execution>" +
+                "<id>again</id><phase>test</phase><goals><goal>test</goal></goals><configuration><runOrder>reversealphabetical</runOrder></configuration></execution></executions></plugin></plugins></build>",
+        )
+        git(project, "commit", "-q", "-am", "the tests twice")
+        val twice = FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded().output
+        assertEquals(4, Regex("Running dev\\.demo\\.lib\\.").findAll(twice).count(), twice)
+        edit(
+            project, "lib/pom.xml", "<artifactId>lib</artifactId>",
+            "<artifactId>lib</artifactId>\n  <properties><maven.test.failure.ignore>true</maven.test.failure.ignore><surefire.rerunFailingTestsCount>1</surefire.rerunFailingTestsCount></properties>",
+        )
+
+        val output = selecting(project)
+
+        assertEquals(emptySet(), ran(output), output)
+        assertContains(output, "leave what the test task runs its tests with as the map recorded it", message = output)
+    }
+
+    @Test
     fun `a POM edit to Surefire's configuration or a property it reads runs every test`(@TempDir dir: File) {
         val edits = listOf(
             "<artifactId>lib</artifactId>" to
                 "<artifactId>lib</artifactId>\n  <build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId>" +
                 "<configuration><excludedGroups>slow</excludedGroups></configuration></plugin></plugins></build>",
             "<artifactId>lib</artifactId>" to "<artifactId>lib</artifactId>\n  <properties><surefire.timeout>600</surefire.timeout></properties>",
+            "<artifactId>lib</artifactId>" to "<artifactId>lib</artifactId>\n  <properties><forkCount>2</forkCount></properties>",
         )
         edits.forEachIndexed { index, (from, to) ->
             val project = captured(File(dir, "case$index"))

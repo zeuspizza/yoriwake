@@ -35,7 +35,9 @@ internal class EarlierExecutions(private val session: MavenSession) {
         val properties = propertiesBefore[project.id] ?: Properties()
         return name to runCatching {
             val configuration = if (execution.groupId == JACOCO_GROUP) "" else (execution.configuration as? Xpp3Dom)?.let { node ->
-                Recording.ForkEnvironment.canonical(node) { value ->
+                // Only a test plugin's: another plugin's parameter of the same name may change what it writes.
+                val asWritten = if (execution.artifactId in setOf(Recording.SUREFIRE, Recording.FAILSAFE)) BUILD_CONTROL.keys else emptySet()
+                Recording.ForkEnvironment.canonical(node, asWritten) { value ->
                     // Unlike the test execution's own configuration, a name nobody set stays as written.
                     PROPERTY_EXPRESSION.replace(value) { m ->
                         val property = m.groupValues[1]

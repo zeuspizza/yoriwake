@@ -290,6 +290,10 @@ MAVEN_UNION_TRUST = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Un
 MAVEN_SELECTION = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Selection.kt"
 MAVEN_SETTINGS = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Settings.kt"
 MAVEN_MODULE_SETTINGS = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ModuleSettings.kt"
+MAVEN_LIFECYCLE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/YoriwakeLifecycle.kt"
+MAVEN_PACKAGED = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/PackagedGoals.kt"
+MAVEN_REPLAY_MOJO = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ReplayMojo.kt"
+MAVEN_EARLIER = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/EarlierExecutions.kt"
 MAVEN_EXPLAIN = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ExplainMojo.kt"
 MAVEN_CLASSPATH_VIEWS = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ClasspathViews.kt"
 MAVEN_EXPRESSIONS = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Expressions.kt"
@@ -840,9 +844,11 @@ def maven_unit_suite():
     """The Maven plugin's unit tests of the classpath digest a Maven build stamps its record with,
     of the entry jar it nests, of the test results a replayed build reports, of what the trial
     refuses before any build, of where the agent jar is extracted, of the framework an execution is
-    reported on, of the build's own JaCoCo file, and of the packages its classes add to the scope."""
+    reported on, of the build's own JaCoCo file, of the packages its classes add to the scope, and of
+    the warnings a goal prints before its tests."""
     done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--tests", "*McpJarBundleTest*", "--tests", "*ReplayTrialTest*", "--tests", "*TrialChecksTest*", "--tests", "*AgentJarLocationTest*",
-                   "--tests", "*RunDeclinesTest*", "--tests", "*HostCoverageTest*", "--tests", "*CompiledScopeTest*", "--rerun"])
+                   "--tests", "*RunDeclinesTest*", "--tests", "*HostCoverageTest*", "--tests", "*CompiledScopeTest*",
+                   "--tests", "*PackagedGoalsTest*", "--tests", "*LicenceWalkTest*", "--tests", "*BuildControlTest*", "--rerun"])
     if done.returncode == 0:
         return []
     lines = (done.stdout + done.stderr).splitlines()
@@ -7856,8 +7862,8 @@ MUTATIONS = [
      "            return null\n",
      maven_suite, "a capture of only the last failures keeps the map of every test"),
     ("a Maven run with no earlier reports counts as one of only the last failures", MAVEN_RECORDING,
-     "&& (reports == null || holdsAnEarlierRun(reports))) {",
-     ") {",
+     "runsLastFailed(project, execution, configuration) && (reports == null || holdsAnEarlierRun(reports))\n",
+     "runsLastFailed(project, execution, configuration)\n",
      maven_suite, "a capture of only the last failures keeps the map of every test"),
     ("Surefire's marker of an interrupted run is not looked for", MAVEN_RECORDING,
      '            File(reports.absoluteFile.parentFile, ".${reports.name}-run-in-progress").exists()',
@@ -7872,9 +7878,52 @@ MUTATIONS = [
      "                ?.toIntOrNull()?.let { false } == true,",
      maven_suite, "a selecting run that stops after a failure leaves no record, so a complement runs every test"),
     ("a Maven selecting or complement run keeps failIfNoTests", MAVEN_RECORDING,
-     '        if (kind == RunPlan.Kind.SELECT || kind == RunPlan.Kind.COMPLEMENT) child(configuration, "failIfNoTests").value = "false"',
-     '        if (false) child(configuration, "failIfNoTests").value = "false"',
+     "            allowNoTests(configuration)\n",
+     "",
      maven_suite, "a module whose every test is left out passes under failIfNoTests"),
+    # Failsafe's verify reads its own failIfNoTests, over the summary of what integration-test ran.
+    ("a Maven selecting run keeps failIfNoTests on Failsafe's verify", MAVEN_RECORDING,
+     "                narrowedSummaries += summariesOf(project, execution)\n",
+     "",
+     maven_suite, "a selecting run that leaves out every integration test passes a verify that fails on none"),
+    ("a Maven run that leaves nothing out turns failIfNoTests off on Failsafe's verify", MAVEN_RECORDING,
+     " && summariesOf(event.project, execution).any { it in narrowedSummaries }) {",
+     ") {",
+     maven_suite, "a selecting run that leaves out every integration test passes a verify that fails on none"),
+    ("a refused Maven selection turns failIfNoTests off on Failsafe's verify", MAVEN_RECORDING,
+     "execution.artifactId == FAILSAFE && properties.getProperty(AgentContract.REFUSED_PROPERTY) == null) {",
+     "execution.artifactId == FAILSAFE) {",
+     maven_suite, "a selecting run that leaves out every integration test passes a verify that fails on none"),
+    ("an unset expression in Failsafe's skipTests falls back to the property", MAVEN_RECORDING,
+     'resolved(project, it).orEmpty().ifEmpty { "false" }',
+     "resolved(project, it)",
+     maven_suite, "integration tests Failsafe runs under skipTests are recorded"),
+    # Failsafe 3.6 reads no property for skipTests: the tests run, so the run must be wired.
+    ("Failsafe is taken to read the skipTests property at any version", MAVEN_RECORDING,
+     'execution.artifactId != FAILSAFE || configuration.getChild("skipTests") != null',
+     "true",
+     maven_suite, "integration tests Failsafe runs under skipTests are recorded"),
+    ("a Maven selecting run says nothing of runLastFailed", MAVEN_RECORDING,
+     "            if (runsOnlyLastFailed(project, execution, configuration, knownReports)) {",
+     "            if (false) {",
+     maven_suite, "a capture of only the last failures keeps the map of every test"),
+    # A POM edit that sets a failure switch reaches the record by the property and by the parameter reading it.
+    ("a failure switch in a POM's properties is compared by its name", MAVEN_RECORDING,
+     "name !in BUILD_CONTROL_PROPERTIES && ",
+     "",
+     maven_suite, "a POM property that is a switch for treating failures runs nothing extra"),
+    ("a failure switch in a POM's properties is compared by the parameter that reads it", MAVEN_RECORDING,
+     "canonical(configuration, BUILD_CONTROL.keys)",
+     "canonical(configuration)",
+     maven_suite, "a POM property that is a switch for treating failures runs nothing extra"),
+    ("a failure switch in a POM's properties is compared by an earlier test execution", MAVEN_EARLIER,
+     "BUILD_CONTROL.keys else emptySet()",
+     "emptySet<String>() else emptySet()",
+     maven_suite, "a POM property that is a switch for treating failures runs nothing extra"),
+    ("a failure switch is missing from the build's own", "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/BuildControl.kt",
+     '    "trimStackTrace" to setOf("trimStackTrace"),\n',
+     "",
+     maven_unit_suite, "a switch for treating failures or for the report is no change"),
     # Explain works on a copy: the selecting steps write the change set and capture markers.
     ("Maven explain writes into the map it explains", MAVEN_EXPLAIN,
      "                name, copy, project.basedir",
