@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
+import io.github.zeuspizza.yoriwake.gradle.wiring.ideStateDigest
 import io.github.zeuspizza.yoriwake.gradle.wiring.ignoredContentDigest
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
@@ -175,5 +176,25 @@ class SettingsCatalogTest {
         keying.forEach { entry ->
             assertNotEquals(default, ignoredContentDigest(project, changed.getValue(entry), emptyList()), "${entry.name} does not key the digest")
         }
+    }
+
+    @Test
+    fun `an IDE file's content and whether git tracks it change the ideStateStrict digest`(@TempDir dir: File) {
+        fun git(vararg arguments: String) = check(ProcessBuilder("git", *arguments).directory(dir).start().waitFor() == 0)
+        git("init")
+        File(dir, "a.txt").writeText("a")
+        git("add", ".")
+        git("-c", "user.email=t@e.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-m", "base")
+        val ide = File(dir, ".idea/x.xml").apply { parentFile.mkdirs(); writeText("one") }
+        fun digest(vararg paths: String) =
+            ideStateDigest(ProjectBuilder.builder().withProjectDir(dir).build(), paths.toList(), listOf("HEAD"), null)
+
+        val untracked = digest(".idea/x.xml")
+        assertEquals(untracked, digest(".idea/x.xml", "a.txt"), "a path that is no IDE file")
+        ide.writeText("two")
+        val edited = digest(".idea/x.xml")
+        assertNotEquals(untracked, edited)
+        git("add", ".idea/x.xml")
+        assertNotEquals(edited, digest(".idea/x.xml"))
     }
 }

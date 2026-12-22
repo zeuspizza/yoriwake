@@ -474,6 +474,46 @@ class DoctorGapsTest {
     }
 
     @Test
+    fun `a committed IDE file the map records a read of is offered ideStateStrict, one no test read is not`() {
+        val token = SettingsCatalog.ideStateStrict.closes!!.token
+        val style = ".idea/codeStyles/Project.xml"
+        val committed = facts(emptyList()).copy(hostEvidence = mapOf(token to listOf(style, "app.iml")))
+        fun found(reads: List<String>?, facts: Doctor.TaskFacts = committed) = DoctorGaps.task(facts.copy(mapReads = { reads }))
+
+        val offered = found(listOf(style, "config/x.xml")).closes.single()
+        assertEquals("yoriwake { ideStateStrict = true }", offered.line)
+        assertTrue(style in offered.details, offered.details.toString())
+        assertEquals(listOf(style), found(listOf(".idea")).evidence.getValue(token).roots, "a directory above it read")
+        assertTrue(found(listOf("config/x.xml")).closes.isEmpty(), "read by no test")
+        assertTrue(found(listOf("*", style)).closes.isEmpty(), "every file read is no evidence")
+        assertTrue(found(listOf(style), facts(emptyList())).closes.isEmpty(), "none committed")
+        val set = committed.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.ideStateStrict.name to true)))
+        assertTrue(found(listOf(style), set).closes.isEmpty())
+
+        val unread = found(null)
+        assertTrue(unread.closes.isEmpty())
+        assertTrue(style in unread.notChecked.single().sentence, unread.notChecked.single().sentence)
+        assertTrue(found(null, facts(emptyList())).notChecked.isEmpty())
+    }
+
+    @Test
+    fun `the IDE files are told apart from the one path kept per directory`() {
+        val tracked = DoctorGaps.tracked { listOf("app.iml", ".idea/a.xml", ".idea/b.xml", "src/A.java", "src/B.java") }!!
+        assertEquals(listOf(".idea/a.xml", "src/A.java"), tracked.dirs)
+        assertEquals(listOf("app.iml", ".idea/a.xml", ".idea/b.xml"), tracked.ideFiles)
+    }
+
+    @Test
+    fun `the case of ideStateStrict comes up only in a commit that changed a file a test read`() {
+        val condition = DoctorGaps.CONDITIONS.getValue(SettingsCatalog.ideStateStrict.closes!!.token)
+        val evidence = DoctorGaps.Evidence("", roots = listOf(".idea/codeStyles/Project.xml"))
+        assertEquals(
+            listOf(".idea/codeStyles/Project.xml"),
+            condition.matched(evidence, listOf(".idea/codeStyles/Project.xml", ".idea/misc.xml", "src/A.java")),
+        )
+    }
+
+    @Test
     fun `strict is named once in the block when it offers two settings it covers, on each host`() {
         val both = nodeProject() + nestedBuild()
         val gradle = Doctor.task(facts(both, named = setOf("node")), File(root, "map"))

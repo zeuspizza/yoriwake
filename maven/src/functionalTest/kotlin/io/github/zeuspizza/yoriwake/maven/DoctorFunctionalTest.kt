@@ -183,6 +183,24 @@ class DoctorFunctionalTest {
     }
 
     @Test
+    fun `ideStateStrict is offered once a map shows a test reading a committed IDE file`(@TempDir dir: File) {
+        val readsStyle = "lib/src/test/java/dev/demo/lib/StyleTest.java" to """
+            package dev.demo.lib;
+            import java.nio.file.Files;
+            import java.nio.file.Path;
+            import org.junit.jupiter.api.Test;
+            class StyleTest { @Test void reads() throws Exception { Files.readString(Path.of("../.idea/codeStyles/Project.xml")); } }
+        """.trimIndent()
+        val project = committed(dir, "", readsStyle, ".idea/codeStyles/Project.xml" to "<style/>\n")
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
+
+        val output = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib").succeeded().output
+
+        assertContains(output, "ideStateStrict closes a gap")
+        assertContains(output, "<ideStateStrict>true</ideStateStrict>")
+    }
+
+    @Test
     fun `the root doctor json lists every module's gap once, with the executions that showed it`(@TempDir dir: File) {
         val project = committed(dir, "", nodeIdTest, "samples/other/pom.xml" to "<project/>\n", "web-ui/package.json" to "{}\n")
 

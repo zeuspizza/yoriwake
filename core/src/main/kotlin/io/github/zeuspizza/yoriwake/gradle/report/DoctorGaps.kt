@@ -1,7 +1,9 @@
 package io.github.zeuspizza.yoriwake.gradle.report
 
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
+import io.github.zeuspizza.yoriwake.gradle.change.NotRead
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor.Finding
 import java.io.File
@@ -19,7 +21,7 @@ internal object DoctorGaps {
 
     /**
      * [sentence] says where the build shows the gap, [details] lists what it found, [roots] the
-     * root-relative directories it found it in, which its per-commit [Condition] reads.
+     * root-relative directories (or files) it found it in, which its per-commit [Condition] reads.
      */
     data class Evidence(val sentence: String, val details: List<String> = emptyList(), val roots: List<String> = emptyList()) : Outcome
 
@@ -52,6 +54,7 @@ internal object DoctorGaps {
         SettingsCatalog.nativeReviewedStrict to Detector.Task(::reviewedNatives),
         SettingsCatalog.editedTestClassStrict to Detector.Task(::discoveryHooks),
         SettingsCatalog.otherModulesStrict to Detector.Task(::otherModules),
+        SettingsCatalog.ideStateStrict to Detector.Task(::ideStateReads),
     )
 
     /**
@@ -76,6 +79,9 @@ internal object DoctorGaps {
         SettingsCatalog.pathIgnoreDefaults.closes!!.token to UNDER_A_ROOT,
         SettingsCatalog.editedTestClassStrict.closes!!.token to UNDER_A_ROOT,
         SettingsCatalog.otherModulesStrict.closes!!.token to UNDER_A_ROOT,
+        // Its roots are the files themselves.
+        SettingsCatalog.ideStateStrict.closes!!.token to
+            Condition { evidence, changed -> changed.filter { it in evidence.roots } },
     )
 
     /** Why a gap's case cannot be told from a commit's changed paths, by gap token. */
@@ -149,9 +155,12 @@ internal object DoctorGaps {
         return { candidates -> artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.FILE_NAME) }
     }
 
-    /** One tracked path per directory below the directory [git] runs in, or null when git could not list them. */
-    fun trackedDirs(git: io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection.Runner): List<String>? =
-        git.run(listOf("-c", "core.quotePath=false", "ls-files"))?.let(::perDirectory)
+    /** The tracked paths the detectors read: one per directory, and every IDE file. */
+    class Tracked(val dirs: List<String>, val ideFiles: List<String>)
+
+    /** What is tracked below the directory [git] runs in, or null when git could not list it. */
+    fun tracked(git: io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection.Runner): Tracked? =
+        git.run(listOf("-c", "core.quotePath=false", "ls-files"))?.let { Tracked(perDirectory(it), it.filter(NotRead::isIdeState)) }
 
     /** One path per directory of [tracked], root-relative paths: the defaults are matched by directory. */
     fun perDirectory(tracked: List<String>): List<String> =
@@ -294,8 +303,31 @@ internal object DoctorGaps {
         return if (named.isEmpty()) null else Evidence(
             "a compiled class of this task names the directory of another module, whose changed files a " +
                 "selecting run leaves out where the task can neither load nor name the file itself",
-            listOf(named.take(5).joinToString() + if (named.size > 5) ", and ${named.size - 5} more" else ""),
+            listOf(firstOf(named)),
             roots = named,
         )
     }
+
+    /**
+     * Committed IDE files the map records a test JVM reading, whose change a selecting run leaves
+     * out. A map that records every file read (`*`) says nothing of these in particular.
+     */
+    private fun ideStateReads(facts: Doctor.TaskFacts): Outcome? {
+        val files = facts.hostEvidence[SettingsCatalog.ideStateStrict.closes!!.token].orEmpty()
+        if (files.isEmpty()) return null
+        val reads = facts.mapReads() ?: return Unread(
+            "Whether a test reads a committed IDE file (${firstOf(files)})", "no map here records what every test JVM read",
+        )
+        if (AgentContract.FIRST_TOUCH_ANY in reads) return null
+        val read = PathIgnore.readLocations(reads, files).sorted()
+        return if (read.isEmpty()) null else Evidence(
+            "a test JVM of this task read a committed IDE file, whose change a selecting run leaves out",
+            listOf(firstOf(read)),
+            roots = read,
+        )
+    }
+
+    /** The first five of [names], and how many more there are. */
+    private fun firstOf(names: List<String>): String =
+        names.take(5).joinToString() + if (names.size > 5) ", and ${names.size - 5} more" else ""
 }

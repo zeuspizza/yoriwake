@@ -642,6 +642,7 @@ internal abstract class ExplainTask : DefaultTask() {
                     editedTestClassStrict = values[SettingsCatalog.editedTestClassStrict],
                     otherModulesStrict = values[SettingsCatalog.otherModulesStrict],
                     loadedClassesStrict = values[SettingsCatalog.loadedClassesStrict],
+                    ideStateStrict = values[SettingsCatalog.ideStateStrict],
                     taskInputs = { taskInputsOf(paths) },
                     testJvmArgs = { environmentView.orNull?.jvmArgs.orEmpty() },
                     stamp = stamp,

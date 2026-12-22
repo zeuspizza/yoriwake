@@ -90,6 +90,11 @@ internal abstract class DecodeTask : DefaultTask() {
     @get:Input
     abstract val fullRunPolicy: Property<Boolean>
 
+    /** Whether the project's `ideStateStrict` is on. */
+    @get:Input
+    @get:Optional
+    abstract val ideStateStrict: Property<Boolean>
+
     /** The build's `stampedConstants`, under which a capture records masked digests. */
     @get:Input
     @get:Optional
@@ -149,6 +154,7 @@ internal abstract class DecodeTask : DefaultTask() {
             optimistic = optimistic.getOrElse(false),
             fullRunPolicy = fullRunPolicy.getOrElse(false),
             stampedConstants = stampedConstants.getOrElse(emptyList()),
+            ideStateStrict = ideStateStrict.getOrElse(false),
             notWholeTask = notWholeTask.getOrElse(""),
             unionFilter = unionFilter.getOrElse("").takeIf(String::isNotEmpty),
         ).run()
@@ -186,6 +192,8 @@ internal abstract class DecodeTask : DefaultTask() {
         val unionFilter: Provider<String>? = null,
         /** Whether this run may record the classes a budget picked in JVMs of their own. */
         val isolatedWithinBudget: Boolean = false,
+        /** Whether `ideStateStrict` is on. */
+        val ideStateStrict: Boolean = false,
     )
 
     internal companion object {
@@ -232,6 +240,7 @@ internal abstract class DecodeTask : DefaultTask() {
                 task.scheduleSet.set(wired.scheduleSet)
                 task.optimistic.set(wired.optimistic)
                 task.fullRunPolicy.set(wired.fullRunPolicy)
+                task.ideStateStrict.set(wired.ideStateStrict)
                 project.extensions.findByType(YoriwakeExtension::class.java)?.let { task.stampedConstants.set(it.stampedConstants) }
                 task.afterTest = wired.afterTest
                 // A File, not the property: wired as a property it carries the test task as its

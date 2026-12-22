@@ -387,6 +387,19 @@ internal object SettingsCatalog {
             Level.TASK,
         ),
     )
+    val ideStateStrict = Entry(
+        "ideStateStrict", Type.Flag, false, SettingNames.IDE_STATE_STRICT, narrowing = false, Read.ALWAYS,
+        extension = "ideStateStrict", mavenElement = "ideStateStrict", mavenProperty = SettingNames.IDE_STATE_STRICT,
+        closes = Gap(
+            "ide-state-reads",
+            "a test that reads a committed file under `.idea`, `.vscode` or `.fleet`, or a committed `*.iml` file, is " +
+                "skipped when only that file changed",
+            true, "true",
+            "a change to a committed IDE file, such as a shared run configuration or the code style, is judged as any " +
+                "other file's: it runs the tests recorded reading it, or every test when the map cannot say which",
+            Level.TASK,
+        ),
+    )
     /** Turns on every setting in [COVERED_BY_STRICT] the build does not set itself. */
     val strict = Entry(
         "strict", Type.Flag, false, SettingNames.STRICT, narrowing = false, Read.ALWAYS,
@@ -404,7 +417,7 @@ internal object SettingsCatalog {
         fullRunBranches, fullRunEveryBuilds, fullRunEveryDays, largeChangeThreshold, pathIgnore, pathIgnoreDefaults,
         pathIgnoreNodeStrict, stampedFiles, stampedConstants, notReadByTests, dependsOn, environmentInclude,
         systemPropertyIgnore, loadedClassesStrict, normalizationStrict, nativeReviewedStrict,
-        editedTestClassStrict, otherModulesStrict, strict,
+        editedTestClassStrict, otherModulesStrict, ideStateStrict, strict,
     )
 
     /**

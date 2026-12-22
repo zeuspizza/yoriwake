@@ -1301,6 +1301,8 @@ internal fun scopedChange(
     report: (String) -> Unit = {},
     /** Whether `otherModulesStrict` is on: no other module's file is left out as one the task cannot reach. */
     otherModulesStrict: Boolean = false,
+    /** Which paths are an IDE's state, no change; see [NotRead.ideStateFilter]. */
+    isIdeState: (String) -> Boolean = NotRead::isIdeState,
 ): ScopedChange {
     // The same artifacts `establish` builds, so a path this task's classes name is kept. Lazy: most
     // change sets have no path to ask about.
@@ -1317,8 +1319,8 @@ internal fun scopedChange(
     )
     val paths = applied.kept
     val declared = NotRead.declared(notReadByTests)
-    val ideState = paths.count(NotRead::isIdeState)
-    val read = paths.filterNot { NotRead.isIdeState(it) || declared(it) }
+    val ideState = paths.count(isIdeState)
+    val read = paths.filterNot { isIdeState(it) || declared(it) }
     // No module counts as present under otherModulesStrict, so neither scope below leaves a path out.
     val present = if (otherModulesStrict) emptySet() else modulesOnClasspath(facts)
     val rootDir = facts.rootDir

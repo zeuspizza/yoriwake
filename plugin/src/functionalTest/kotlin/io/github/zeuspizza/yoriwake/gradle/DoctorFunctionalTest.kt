@@ -190,6 +190,29 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `ideStateStrict is offered once a map shows a test reading a committed IDE file`(@TempDir dir: File) {
+        committed(
+            dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest, ".idea/codeStyles/Project.xml" to "<style/>\n",
+            "src/test/java/dev/sample/StyleTest.java" to """
+                package dev.sample;
+                import java.nio.file.Files;
+                import java.nio.file.Path;
+                import org.junit.jupiter.api.Test;
+                class StyleTest { @Test void reads() throws Exception { Files.readString(Path.of(".idea/codeStyles/Project.xml")); } }
+            """.trimIndent(),
+        )
+
+        val unrecorded = runner(dir, "yoriwakeDoctor").build().output
+        assertContains(unrecorded, "Whether a test reads a committed IDE file (.idea/codeStyles/Project.xml)")
+        assertFalse("ideStateStrict closes a gap" in unrecorded, unrecorded)
+
+        runner(dir, "test").build()
+        val recorded = runner(dir, "yoriwakeDoctor").build().output
+        assertContains(recorded, "ideStateStrict closes a gap")
+        assertContains(recorded, "yoriwake { ideStateStrict = true }")
+    }
+
+    @Test
     fun `a build that shows no gap gets no block`(@TempDir dir: File) {
         committed(dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest, "web-ui/package.json" to "{}\n", "README.md" to "x\n")
 

@@ -98,8 +98,8 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
     @Volatile
     private var declaration: PathIgnore.Declaration? = null
 
-    /** One tracked path per directory, listed once per build, for every task's gap detectors. */
-    val trackedDirs: List<String>? by lazy { DoctorGaps.trackedDirs(git) }
+    /** The tracked paths, listed once per build, for every task's gap detectors. */
+    val tracked: DoctorGaps.Tracked? by lazy { DoctorGaps.tracked(git) }
 
     private val rootPath get() = File(parameters.mapRoot.get().asFile, Doctor.DOCTOR_FILE)
 

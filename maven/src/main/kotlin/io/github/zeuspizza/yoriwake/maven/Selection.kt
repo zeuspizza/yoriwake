@@ -345,6 +345,7 @@ internal class Selection(
                 editedTestClassStrict = module[SettingsCatalog.editedTestClassStrict],
                 otherModulesStrict = module[SettingsCatalog.otherModulesStrict],
                 loadedClassesStrict = module[SettingsCatalog.loadedClassesStrict],
+                ideStateStrict = module[SettingsCatalog.ideStateStrict],
                 unionFilter = unionFilter,
                 stampedFiles = ignore.stampedFiles,
                 stampedConstants = stampedConstants,

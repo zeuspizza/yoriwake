@@ -103,6 +103,7 @@ doctor-finding	test-jvm-java
 doctor-finding	tracked-edits
 doctor-finding	untrusted-test-action
 doctor-finding	widening
+doctor-gap	ide-state-reads
 doctor-gap	native-reviewed-reads
 doctor-gap	nested-build-run
 doctor-gap	node-script-reads

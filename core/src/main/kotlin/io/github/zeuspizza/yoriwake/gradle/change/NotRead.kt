@@ -19,6 +19,17 @@ internal object NotRead {
             path.split('/').dropLast(1).any { it in IDE_STATE_DIRECTORIES }
 
     /**
+     * Which changed paths are an IDE's state and no change: all of them, or with [strict] only
+     * those among [untracked], which an IDE rewrites as you work and no other checkout has. None is
+     * when git could not list them, so each counts.
+     */
+    fun ideStateFilter(strict: Boolean, untracked: () -> Set<String>?): (String) -> Boolean {
+        if (!strict) return ::isIdeState
+        val local by lazy { untracked().orEmpty() }
+        return { path -> isIdeState(path) && path in local }
+    }
+
+    /**
      * Whether [path] is under a `.kotlin` directory: the Kotlin Gradle plugin's own state, such as
      * the marker its compiler daemon keeps in `.kotlin/sessions/` while any build runs. Untracked,
      * it is no change; a tracked file there is one like any other.

@@ -27,6 +27,7 @@ internal object SettingNames {
     const val NATIVE_REVIEWED_STRICT = "yoriwake.nativeReviewedStrict"
     const val EDITED_TEST_CLASS_STRICT = "yoriwake.editedTestClassStrict"
     const val OTHER_MODULES_STRICT = "yoriwake.otherModulesStrict"
+    const val IDE_STATE_STRICT = "yoriwake.ideStateStrict"
     const val STRICT = "yoriwake.strict"
     const val TEST_WRITTEN_PATHS_UNREAD = "yoriwake.testWrittenPathsUnread"
 }

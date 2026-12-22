@@ -86,6 +86,7 @@ internal object WorkingTree {
         path: String,
         excluded: Set<String>,
         isGradleBuild: (String) -> Boolean,
+        withIdeState: Boolean,
     ): Boolean {
         val directories = path.split('/').dropLast(1)
         // `.kotlin` is the Kotlin Gradle plugin's state beside `.gradle`: a marker per live
@@ -94,7 +95,7 @@ internal object WorkingTree {
         // during the build, after the change set is taken, and read by no test by path.
         return ".gradle" in directories || ".kotlin" in directories || ".git" in directories ||
             ".intellijPlatform" in directories ||
-            NotRead.isIdeState(path) ||
+            (withIdeState && NotRead.isIdeState(path)) ||
             isUnderExcluded(path, excluded) ||
             directories.indices.any { i ->
                 directories[i] == "build" && isGradleBuild(directories.subList(0, i).joinToString("/"))
@@ -116,11 +117,14 @@ internal object WorkingTree {
         return false
     }
 
-    /** Whether a path is build output or Gradle's own state, as the listing below leaves out. */
-    fun buildState(rootDir: File, excluded: Collection<String>): (String) -> Boolean {
+    /**
+     * Whether a path is build output, Gradle's own state or, with [withIdeState], an IDE's, as the
+     * listing below leaves out.
+     */
+    fun buildState(rootDir: File, excluded: Collection<String>, withIdeState: Boolean = true): (String) -> Boolean {
         val isGradleBuild = gradleBuildAt(rootDir)
         val excludedSet = excluded.toHashSet()
-        return { path -> isExcluded(path, excludedSet, isGradleBuild) }
+        return { path -> isExcluded(path, excludedSet, isGradleBuild, withIdeState) }
     }
 
     private val BUILD_SCRIPTS =
@@ -176,7 +180,7 @@ internal object WorkingTree {
         val isGradleBuild = gradleBuildAt(rootDir)
         val excludedSet = excluded.toHashSet()
         val paths = (said.tracked.split('\u0000') +
-            said.untracked.split('\u0000').filterNot { isExcluded(it, excludedSet, isGradleBuild) })
+            said.untracked.split('\u0000').filterNot { isExcluded(it, excludedSet, isGradleBuild, withIdeState = true) })
             .filter(String::isNotEmpty)
             .distinct()
         // A non-UTF-8 name decodes to U+FFFD and would read as a file that is always absent.
@@ -193,10 +197,12 @@ internal object WorkingTree {
 
     /**
      * The stat token of every path HEAD pins, beside the directories left out of the listing, so the
-     * end of a capture can see a tracked file that was rewritten and restored during it.
+     * end of a capture can see a tracked file that was rewritten and restored during it. The
+     * maps of a build share this list, so it holds the tracked IDE files too; [reobserve] passes
+     * them over for a map whose project does not count them.
      */
     fun startStats(rootDir: File, tracked: List<String>, excluded: Collection<String>): String {
-        val isBuildState = buildState(rootDir, excluded)
+        val isBuildState = buildState(rootDir, excluded, withIdeState = false)
         val kept = tracked.filterNot(isBuildState)
         return buildString {
             append(STATS_HEADER).append('\t').append(escape(excluded.joinToString("\u0000"))).append('\n')
@@ -242,15 +248,19 @@ internal object WorkingTree {
      * The untracked and ignored ones among them are also recorded with how they moved; a path
      * unreadable at both ends is not. Null when either start file is missing or unreadable, or the
      * tree cannot be listed: the snapshot is then removed, and the next run refuses and captures.
+     * Without [ideStateStrict] the stats of an IDE's files are passed over: naming one would change
+     * what a later run finds changed.
      */
     fun reobserve(
         rootDir: File,
         startText: String?,
         statsText: String?,
         git: (List<String>) -> String? = { ChangeDetection.rawGit(rootDir, it) },
+        ideStateStrict: Boolean = false,
     ): Reobserved? {
         val start = startText?.let(::parse) ?: return null
-        val (excluded, stats) = statsText?.let(::parseStats) ?: return null
+        val (excluded, tracked) = statsText?.let(::parseStats) ?: return null
+        val stats = if (ideStateStrict) tracked else tracked.filterKeys { !NotRead.isIdeState(it) }
         val listed = listing(rootDir, excluded, git) ?: return null
         val now = System.currentTimeMillis()
         val entries = HashMap<String, State>()

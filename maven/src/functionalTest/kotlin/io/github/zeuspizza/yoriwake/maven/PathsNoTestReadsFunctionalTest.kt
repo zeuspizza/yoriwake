@@ -235,6 +235,28 @@ class PathsNoTestReadsFunctionalTest {
     }
 
     @Test
+    fun `a committed IDE file a test reads is no change, and one like any other under ideStateStrict`(@TempDir dir: File) {
+        val readsStyle = "lib/src/test/java/dev/demo/lib/StyleTest.java" to """
+            package dev.demo.lib;
+            import java.nio.file.Files;
+            import java.nio.file.Path;
+            import org.junit.jupiter.api.Test;
+            class StyleTest { @Test void reads() throws Exception { Files.readString(Path.of("../.idea/codeStyles/Project.xml")); } }
+        """.trimIndent()
+        val style = ".idea/codeStyles/Project.xml"
+        val project = captured(dir, "", style to "<style/>\n", readsStyle)
+        write(project, style, "<style indent=\"2\"/>\n")
+
+        val default = selecting(project)
+        assertEquals(emptySet(), ran(default), default)
+        assertContains(default, "1 an IDE's state")
+
+        val strict = selecting(project, "-Dyoriwake.ideStateStrict")
+        assertContains(ran(strict), "dev.demo.lib.StyleTest", strict)
+        assertFalse("an IDE's state" in strict, strict)
+    }
+
+    @Test
     fun `with the defaults turned off a change to documentation forces as before`(@TempDir dir: File) {
         val project = captured(dir, "<pathIgnoreDefaults>false</pathIgnoreDefaults>")
         write(project, "docs/guide.md", "# Guide, again\n")

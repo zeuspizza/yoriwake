@@ -667,6 +667,14 @@ public abstract class YoriwakeExtension {
     public abstract val otherModulesStrict: org.gradle.api.provider.Property<Boolean>
 
     /**
+     * Counts a change to a tracked IDE file (under `.idea`, `.vscode` or `.fleet`, or a `*.iml`
+     * file) as any other file's: `ideStateStrict = true`, or `-Pyoriwake.ideStateStrict` for one
+     * invocation. For a test that reads a committed one; an untracked one is still no change. Off by
+     * default.
+     */
+    public abstract val ideStateStrict: org.gradle.api.provider.Property<Boolean>
+
+    /**
      * Turns on every setting that closes a known gap and needs no input: `strict = true`, or
      * `-Pyoriwake.strict` (in the root `gradle.properties`, for every project) for one invocation.
      * Each such setting the build sets itself keeps its value; later releases add theirs. Off by
@@ -702,6 +710,8 @@ public abstract class YoriwakeExtension {
         editedTestClassStrict.convention(false)
         @Suppress("LeakingThis")
         otherModulesStrict.convention(false)
+        @Suppress("LeakingThis")
+        ideStateStrict.convention(false)
         @Suppress("LeakingThis")
         strict.convention(false)
     }
