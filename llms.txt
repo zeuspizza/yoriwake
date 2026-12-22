@@ -61,7 +61,7 @@ A selecting run prints:
 
 ```
 [yoriwake] :test selecting against 6aa07c0 (merge base with the branch upstream): 1 changed classes, 0 paths coverage cannot see
-[yoriwake] of 593 tests discovered: reaches-change=47 not-known-to-pass=5 skipped=541
+[yoriwake] :test of 593 tests discovered: reaches-change=47 not-known-to-pass=5 skipped=541
 ```
 
 - **A refusal** reads `:test would run everything: <reason>` (`yoriwakeExplain<Task>` prints it

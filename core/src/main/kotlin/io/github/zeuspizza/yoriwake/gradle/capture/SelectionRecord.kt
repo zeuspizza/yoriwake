@@ -140,6 +140,12 @@ internal object SelectionRecord {
         writeAtomically(File(mapDir, START_FILE), start.encode())
     }
 
+    private fun readStart(mapDir: File): Start? =
+        Start.decode(File(mapDir, START_FILE).takeIf(File::isFile)?.let { runCatching { it.readText() }.getOrNull() })
+
+    /** The token a selecting run gave its test JVMs, until [afterSelectingRun] consumes its start; null when none is known. */
+    fun runToken(mapDir: File): String? = readStart(mapDir)?.token
+
     /**
      * After a run that selected: writes the record from this run's decision records, or removes any
      * record when one of them is not this run's, was cut short, or disagrees on the test JVM, when the
@@ -152,10 +158,8 @@ internal object SelectionRecord {
         ranEverything: Boolean,
         buildState: (String) -> Boolean = { false },
     ): Outcome {
-        val start = File(mapDir, START_FILE).let { file ->
-            Start.decode(file.takeIf(File::isFile)?.let { runCatching { it.readText() }.getOrNull() })
-                .also { runCatching { file.delete() } }
-        } ?: return remove(mapDir, "the run's start was not recorded")
+        val start = readStart(mapDir).also { runCatching { File(mapDir, START_FILE).delete() } }
+            ?: return remove(mapDir, "the run's start was not recorded")
         if (ranEverything) return remove(mapDir, "the run ran every test")
         val merged = when (val merge = merge(mapDir, start.token)) {
             is Merge.Refused -> return remove(mapDir, merge.reason)

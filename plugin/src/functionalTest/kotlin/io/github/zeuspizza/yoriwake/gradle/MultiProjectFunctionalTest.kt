@@ -176,7 +176,7 @@ class MultiProjectFunctionalTest : FunctionalTestSupport() {
         // The tally the filter prints, which names the rule that decided each test. Asserting on it
         // rather than on the absence of result files distinguishes "deselected" from "the task did
         // not run at all", and only the first is the claim being made.
-        assertContains(output, "[yoriwake] of 1 tests discovered: skipped=1")
+        assertContains(output, "of 1 tests discovered: skipped=1")
 
         // The results stay: only the change set, an input of the test task, makes the task run again.
         File(dir, "beta/src/main/kotlin/zq/Flow.kt").delete()
@@ -186,7 +186,7 @@ class MultiProjectFunctionalTest : FunctionalTestSupport() {
 
         assertContains(script, "1 in modules that are not on this task's classpath")
         assertContains(script, "are no change: beta/build.gradle.kts")
-        assertContains(script, "[yoriwake] of 1 tests discovered: skipped=1")
+        assertContains(script, "of 1 tests discovered: skipped=1")
     }
 
     /**
@@ -220,7 +220,7 @@ class MultiProjectFunctionalTest : FunctionalTestSupport() {
         val output = selectingAlpha(dir)
 
         assertContains(output, "are no change: beta/src/main/resources/x.json")
-        assertContains(output, "[yoriwake] of 1 tests discovered: skipped=1")
+        assertContains(output, "of 1 tests discovered: skipped=1")
     }
 
     @Test
@@ -265,7 +265,7 @@ class MultiProjectFunctionalTest : FunctionalTestSupport() {
         val dropped = selectingAlpha(dir)
 
         assertContains(dropped, "are no change: beta/beta.gradle")
-        assertContains(dropped, "[yoriwake] of 1 tests discovered: skipped=1")
+        assertContains(dropped, "of 1 tests discovered: skipped=1")
 
         git(dir, "checkout", "--", "beta/beta.gradle")
         File(dir, "beta/build.gradle").writeText("// not read\n")
@@ -273,7 +273,7 @@ class MultiProjectFunctionalTest : FunctionalTestSupport() {
         val forced = selectingAlpha(dir)
 
         assertContains(forced, "1 paths coverage cannot see")
-        assertContains(forced, "[yoriwake] of 1 tests discovered: full-run=1")
+        assertContains(forced, "of 1 tests discovered: full-run=1")
     }
 
     /**
@@ -298,7 +298,7 @@ class MultiProjectFunctionalTest : FunctionalTestSupport() {
         val output = selectingAlpha(dir)
 
         assertContains(output, "are no change: beta/src/main/resources/x.json")
-        assertContains(output, "[yoriwake] of 1 tests discovered: skipped=1")
+        assertContains(output, "of 1 tests discovered: skipped=1")
     }
 
     @Test
@@ -375,7 +375,7 @@ class MultiProjectFunctionalTest : FunctionalTestSupport() {
 
         assertContains(output, "beta/gradle.properties leave what the test task runs its tests with as the map recorded it")
         assertContains(output, "1 paths coverage cannot see")
-        assertContains(output, "[yoriwake] of 1 tests discovered: full-run=1")
+        assertContains(output, "of 1 tests discovered: full-run=1")
     }
 
     /**
@@ -503,7 +503,7 @@ class MultiProjectFunctionalTest : FunctionalTestSupport() {
         val output = runner(dir, ":alpha:test", "-Pyoriwake.select").build().output
 
         assertContains(output, "1 in modules that are not on this task's classpath")
-        assertContains(output, "[yoriwake] of 1 tests discovered: skipped=1")
+        assertContains(output, "of 1 tests discovered: skipped=1")
     }
 
     /**
@@ -715,7 +715,7 @@ class MultiProjectFunctionalTest : FunctionalTestSupport() {
         val output = runner(dir, ":alpha:test", "-Pyoriwake.select").build().output
 
         assertContains(output, "1 changed classes")
-        assertContains(output, "[yoriwake] of 1 tests discovered: reaches-change=1")
+        assertContains(output, "of 1 tests discovered: reaches-change=1")
     }
 
     /**

@@ -57,6 +57,11 @@ public final class DecisionRecord {
 
     private final long writerId = WRITERS.incrementAndGet();
 
+    // Names this JVM's parts. Not the process id alone: a system reuses one among the many test JVMs
+    // of one task, and the later part would replace the earlier.
+    private static final String JVM = ProcessHandle.current().pid() + "-"
+            + ProcessHandle.current().info().startInstant().map(java.time.Instant::toEpochMilli).orElse(0L);
+
     // A record can be written more than once, and two writes must not share a staging path.
     private final java.util.concurrent.atomic.AtomicLong writes =
             new java.util.concurrent.atomic.AtomicLong();
@@ -211,7 +216,7 @@ public final class DecisionRecord {
         long write = writes.incrementAndGet();
         publish(dir, DECISIONS_FILE, out.toString(), pid, write);
         // One part per writer, not per write: the latest write of a record wins.
-        publish(dir, DECISIONS_FILE + "." + pid + "-" + writerId + DECISIONS_PART_SUFFIX, out.toString(), pid, write);
+        publish(dir, DECISIONS_FILE + "." + JVM + "-" + writerId + DECISIONS_PART_SUFFIX, out.toString(), pid, write);
     }
 
     /** Never throws: a rule that cannot be computed for one row costs that row's rules, not the record. */

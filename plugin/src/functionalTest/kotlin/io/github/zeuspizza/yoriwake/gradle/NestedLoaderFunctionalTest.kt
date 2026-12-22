@@ -211,7 +211,8 @@ class NestedLoaderFunctionalTest : FunctionalTestSupport() {
         assertEquals(1, parts.size, "one writer, one part: ${parts.map(File::getName)}")
         assertEquals(outerTests, decidedTests(parts.single()))
         assertEquals(outerTests, decidedTests(File(mapDir(dir), AgentContract.DECISIONS_FILE)))
-        assertEquals("1 of 1", decisionNotes(dir)[AgentContract.WRITER_NOTE])
+        assertEquals("1", decisionNotes(dir)[AgentContract.JVMS_NOTE])
+        assertEquals("1", decisionNotes(dir)[AgentContract.WRITERS_NOTE])
         assertEquals(AgentContract.RUN_NARROWED, decisionNotes(dir)[AgentContract.OUTCOME_NOTE])
     }
 

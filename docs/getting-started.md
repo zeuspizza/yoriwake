@@ -198,7 +198,7 @@ runs everything when it cannot prove that safe. On Gradle it prints what each ru
 
 ```
 [yoriwake] :test selecting against 4009feba7f93d17f7e6e001acedef92fca21e7fa (merge base with main): 1 changed classes, 0 paths coverage cannot see
-[yoriwake] of 17 tests discovered: reaches-change=6 shares-jvm-with-change=2 skipped=9
+[yoriwake] :test of 17 tests discovered: reaches-change=6 shares-jvm-with-change=2 skipped=9
 ```
 
 The change is the diff against the merge base with the branch's upstream, uncommitted edits
@@ -219,10 +219,9 @@ awk -F'\t' '$1 !~ /^#/ && $2 == "excluded"' .gradle/yoriwake/*/decisions.tsv
 awk -F'\t' '$1 !~ /^#/ && $2 == "excluded"' .yoriwake/yoriwake/*/decisions.tsv
 ```
 
-On Maven, which prints no `of N tests discovered` line, this file is the record of what each
-execution ran. A task that runs more than one test JVM (`forkEvery` or `maxParallelForks` on Gradle,
-`forkCount` on Maven) keeps one test JVM's rows in `decisions.tsv`, and on Gradle prints that line
-once per test JVM. Each rule is explained in
+On Gradle the file and the `of N tests discovered` line cover every test JVM of the task. On Maven,
+which prints no such line, this file is the record of what each execution ran; with more than one
+test JVM (`forkCount`) it keeps one test JVM's rows. Each rule is explained in
 [What it prints](reference.md#what-it-prints).
 
 To ask before running anything what a selecting run would do with the change in front of you:

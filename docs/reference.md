@@ -99,7 +99,7 @@ Every line carries the `[yoriwake]` prefix.
 |---|---|
 | `:test map=… scope=… includes=… agent=… forks=…` | the configuring line: what this run was set up with. Include it in bug reports. |
 | `:test selecting against <sha> (<origin>): N changed classes, M paths coverage cannot see` | selection is active, and against which base |
-| `of N tests discovered: reaches-change=… skipped=…` | how many tests each rule decided |
+| `:test of N tests discovered: reaches-change=… skipped=…` | how many tests each rule decided, over the whole task; several test JVMs are named (`in 4 test JVMs`). Ends with `Partial: <why>` when a test JVM's record is missing. Gradle only; see [What each count counts](#what-each-count-counts) |
 | `:test map updated: N records captured, M known` | a capture completed. The line ends with `S on disk`: the map's size without `raw/` and `selection.tsv`, what a CI cache keeps, before compression (absent when it could not be read) |
 | `:test keeps no loaded-class union: <why>. …` | a capture kept no list of the classes its test JVMs loaded: filtered for this run, a test JVM that listed nothing or did not finish, [`loadedClassesStrict`](#closing-the-known-gaps), or `-Pyoriwake.internal.loaded=false` (`-D` on Maven). Until a capture keeps one, a change to code no test executes runs everything. A filter the build script sets on every run keeps one, trusted only by runs under the same filter. On Maven, a Failsafe execution, which keeps none by design, prints no line for that reason alone |
 | `:test: <reason>, so this run's coverage was not kept and the map is as it was` | a run of the whole suite that could not date the map, such as a filtered one or one during which HEAD moved; the tests it saw fail or skip keep that outcome |
@@ -131,7 +131,11 @@ Reasons, one per test:
 Files in the map directory that are meant to be read:
 
 - `decisions.tsv`: one row per test, `id <tab> included|excluded <tab> reason`. The test result
-  XML shows what ran; this shows why anything did not. After the rows, `#+` lines name every rule
+  XML shows what ran; this shows why anything did not. On Gradle it covers every test JVM of the task
+  (`forkEvery`, `maxParallelForks`), and a `#!partial` line says when one is missing; a test JVM that
+  was killed during a run that captured nothing leaves no trace, and its tests are absent unsaid. So
+  are those of a test JVM whose tests cleared its system properties; it prints its own summary. On
+  Maven, with `forkCount`, it holds one test JVM's tests. After the rows, `#+` lines name every rule
   that would run each test, not only the one that decided it, and `#>` lines the changed classes
   behind each test its coverage selected, the widest first; see
   [the contract](contract.md#decision-rules).
@@ -159,6 +163,20 @@ Files in the map directory that are meant to be read:
   a [complement run](#running-what-a-selection-skipped).
 - `map-digest`: the map's digest, which [`-Pyoriwake.trustedMaps`](#who-can-write-the-map-you-restore)
   lists.
+
+### What each count counts
+
+The counts of one task differ, because each has its own unit:
+
+- **`of N tests discovered`:** tests the test JVMs discovered and selection judged. A parameterised
+  test, a test factory or another test whose cases appear only as it runs counts once. A test kept by
+  an [`alwaysRun` entry](#what-is-not-supported) or a declared dependency is not counted: `decisions.tsv`
+  has its row.
+- **`selection.tsv lists the N tests this run ran`:** the plain tests among those that ran and passed
+  or failed. A parameterised test or a factory is not listed, and a complement run runs it again.
+- **`would run X of Y known tests`** (`yoriwakeExplain<Task>`): tests the map holds, not the ones the
+  next run discovers.
+- **Gradle's test report:** executions, so each case of a parameterised test counts.
 
 ## When it refuses to select
 

@@ -645,7 +645,8 @@ class EngineSupportTest {
             setOf("dev.engine.PlainTest.doubles", "dev.engine.ReachedCase.testOne", "dev.engine.AdapterSuiteTest.one"),
             ranCases(dir), rows.toString(),
         )
-        assertContains(output, "[yoriwake] of 1 tests discovered: ${AgentContract.RULE_CLASS_RUNS_WHOLE}=1")
+        // The task's one line counts both suites, each in a test JVM of its own.
+        assertContains(output, "${AgentContract.RULE_CLASS_RUNS_WHOLE}=2")
     }
 
     @Test
