@@ -223,6 +223,21 @@ class GeneratedClasspathFilesFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a stampedFiles entry removed again runs the test that reads the file it left out`(@TempDir dir: File) {
+        fixture(dir, "yoriwake { if (providers.gradleProperty(\"stamped\").isPresent) stampedFiles.add(\"**/info.properties\") }")
+        capture(dir, "-Pinfo=a")
+        editLegacy(dir)
+        val narrowed = select(dir, "-Pinfo=x", "-Pstamped")
+        assertFalse("dev.sample.AaInfoTest" in ranTests(app(dir)), narrowed)
+
+        // The results are left in place: deleting them would run the task again by itself.
+        val output = runner(dir, ":app:test", "-Pyoriwake.select", "-Pinfo=x").build().output
+
+        assertFalse(":app:test UP-TO-DATE" in output, output)
+        assertTrue("dev.sample.AaInfoTest" in ranTests(app(dir)), output)
+    }
+
+    @Test
     fun `a generated resource the build's runtime classpath normalization ignores runs no test that reads it`(@TempDir dir: File) {
         fixture(dir, "normalization { runtimeClasspath { ignore(\"info.properties\") } }")
         capture(dir, "-Pinfo=a")

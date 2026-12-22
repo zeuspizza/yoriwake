@@ -259,23 +259,31 @@ internal fun TestTaskWiring.configureSelection(
     // Only configuration-time state is an input; what the actions below set is not.
     // With a declaration, each path it can take out is in by its content as well: the name alone
     // would leave the task up to date after a second edit to the same file, unlogged.
-    // The settings that judge the same change set more widely, each only when on, so a build
-    // without them keeps the key it had.
+    // The settings that judge the same change set more widely or more narrowly, each only when on, so
+    // a build without them keeps the key it had.
     // A path `untracked-unread` left out stays once git tracks it, with the change set's names as they
     // were: which of them git tracks is in the key too, only where the setting is on.
     val trackedKey = if (ignore?.untrackedUnread != true) null else listOfNotNull(against, stamp)
         .flatMap { ChangeDetection.trackedPaths(project.providers, rootDir, it, buildMemo) ?: listOf("unread") }
         .let { ":tracked-" + changeSetDigest(ChangeDetection.split(it.distinct(), project.rootDir)) }
-    val strictKey = listOfNotNull(
+    val settingsKey = listOfNotNull(
         ":edited-test-class-strict".takeIf { editedTestClassStrict },
         ":other-modules-strict".takeIf { otherModulesStrict },
         ":loaded-classes-strict".takeIf { loadedClassesStrict },
         trackedKey,
         if (ideStateStrict) ":ide-state-strict:" + ideStateDigest(project, paths, listOfNotNull(against, stamp), buildMemo) else null,
+        ":narrow-dependencies".takeIf { narrowDependencies },
+        ":narrow-line-only-changes".takeIf { narrowLineOnlyChanges },
+        listKey("stamped-files", stampedFiles),
+        listKey("stamped-constants", stampedConstants),
+        listKey("not-read-by-tests", notReadByTests),
+        // Only an entry a changed path matches, which runs the task in full. A scoped one is in the
+        // system properties below.
+        listKey("depends-on", declarations.filter { it.tests == null && paths.any { path -> PathGlob.matches(it.resolved, path) } }.map { it.resolved }),
     ).joinToString("")
     test.inputs.property(
         "yoriwake.changeSet",
-        changeSetDigest(ChangeDetection.split(paths, project.rootDir)) + strictKey +
+        changeSetDigest(ChangeDetection.split(paths, project.rootDir)) + settingsKey +
             contentKey(project, paths.filterNot { ignore?.matches(it) == true }, declarations, everyPath = otherModulesStrict || !pathIgnoreDefaults) +
             (ignore?.let { ":" + ignoredContentDigest(project, it, paths) } ?: ""),
     )
@@ -1074,6 +1082,14 @@ internal fun ideStateDigest(project: Project, paths: List<String>, against: List
         }
     }
     return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+/** A list setting as a suffix of the change set's key; null when it is empty, which leaves the key as it was. */
+private fun listKey(name: String, entries: List<String>): String? {
+    if (entries.isEmpty()) return null
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    entries.distinct().sorted().forEach { digest.update(it.toByteArray(Charsets.UTF_8)); digest.update(0) }
+    return ":$name-" + digest.digest().joinToString("") { "%02x".format(it) }
 }
 
 /** The configuration-time change set as one short value, standing in for it as a task input. */
