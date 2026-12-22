@@ -36,7 +36,7 @@ Can leave out a test, on default settings:
 - Gradle: a second edit of a file the test task has no input for, or that only a `yoriwake-depends-on:` tag names, leaves the task up to date. Name the file in `dependsOn`. 0.10.0 does the same.
 - GraalVM's `nativeTest`, or Maven's native `test` goal, after a narrowed `test`: the image holds only the tests that ran. Build it in a run without selection.
 - Since 0.6.0: another module's file named only by a resource that is compressed, or in an encoding that does not keep ASCII bytes as they are (other than UTF-16). Pin the test with `alwaysRun`.
-- A test that opens a path that does not exist yet, creates a link there to a project file and reads through it: a later change to that file leaves the test out, when `pathIgnore` leaves the file out by default, such as documentation. Name the file with `dependsOn` for that test.
+- A test that opens a path that does not exist yet, creates a link there to a project file and reads through it: a later change to that file leaves the test out, when `pathIgnore` leaves the file out by default, such as documentation. Name the file with `dependsOn` for that test. 0.10.0 does the same.
 
 Can leave out a test, only with a setting you turned on:
 

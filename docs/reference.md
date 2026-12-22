@@ -1143,11 +1143,11 @@ in 0.10.0 too.
   that names the file is a resource of the tested module that is compressed, or in an encoding that
   does not keep ASCII bytes as they are and is not UTF-16, the name is not found, and an edit to the
   file is dropped when nothing else keeps it. Pin the tests concerned with `alwaysRun`.
-- **A test makes a link where it found nothing before.** When a test opens a path that does not exist
-  yet, creates a link there to a file of the project and reads through it, the file really read is not
-  recorded. A later change to that file then leaves the test out, when the file is one `pathIgnore`
-  leaves out by default, such as documentation ([The defaults](#the-defaults)). Name the file with
-  `dependsOn` for that test.
+- **A test makes a link where it found nothing before** (in 0.10.0 too). When a test opens a path
+  that does not exist yet, creates a link there to a file of the project and reads through it, the
+  file really read is not recorded. A later change to that file then leaves the test out, when the
+  file is one `pathIgnore` leaves out by default, such as documentation ([The
+  defaults](#the-defaults)). Name the file with `dependsOn` for that test.
 
 **Can leave out a test, only with a setting you turned on:**
 
