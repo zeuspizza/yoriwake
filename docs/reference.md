@@ -848,7 +848,7 @@ same.
 
 ## Your JaCoCo report
 
-- **A run yoriwake instruments** leaves the test task's JaCoCo destination file holding what the
+- **On Gradle, a run yoriwake instruments** leaves the test task's JaCoCo destination file holding what the
   run executed, as it would without yoriwake. The agent takes JaCoCo's data and resets it around
   every test, so after the tests yoriwake appends each test's record to what JaCoCo wrote. A run
   whose tests failed has its file completed before the project's JaCoCo report and verification
@@ -867,6 +867,14 @@ same.
 - **A test JVM newer than Gradle's default JaCoCo** (see [New JDKs](#new-jdks)) gets the plugin's
   bundled JaCoCo agent. `jacocoTestReport` keeps `jacoco.toolVersion` and reads that agent's
   execution file as it reads its own.
+- **Known in 0.10.0 and 0.11.0, not fixed yet: on Maven a recording run leaves `jacoco.exec` without
+  its tests' coverage.** The agent takes JaCoCo's data around every test and does not write it back,
+  so `jacoco:check` fails a rule the suite meets, and `jacoco:report` shows almost nothing covered. A
+  run that narrows holds only what it ran. Run the coverage check in a build of its own with
+  `-Dyoriwake.enabled=false`: the check then reads the whole suite, and the map stays as it was.
+  `mvn test` records, and `mvn verify -Dyoriwake.enabled=false` checks. Turning
+  off JaCoCo's `haltOnFailure` lets the recording build pass, but its check has then checked
+  nothing. Tested on one module with Surefire; Failsafe and a reactor's aggregated report were not.
 
 ## Kover
 
@@ -1122,6 +1130,17 @@ Three things differ:
   `-Pyoriwake.select`.
 - **Known in 0.11.0, not fixed yet: a `@Suite` whose tests are all left out fails the build** with
   `NoTestsDiscoveredException`. No test is lost. `@Suite(failIfNoTests = false)` avoids it.
+- **Known in 0.10.0 and 0.11.0, not fixed yet: an opt-in turned off again over the same change, on
+  Gradle.** After a selecting run with [`narrowDependencies`](#dependency-bumps) or
+  [`narrowLineOnlyChanges`](#line-only-changes), a selecting run without it over the same change is
+  up to date, or comes from the build cache, and keeps the narrower result. When you turn one off,
+  run the test task once with `--rerun --no-build-cache`.
+- **Known in 0.10.0 and 0.11.0, not fixed yet: test retry with `narrowPlainRunners`, on Gradle.** A
+  retry round can leave out the failed plain JUnit 4 test it was started for, when the first round
+  ran it only because of another test of its class. The retry plugin then fails the build. No
+  failing test ends green.
+- **Known in 0.10.0 and 0.11.0, not fixed yet: the Maven coverage check.** A recording run fails the
+  project's own `jacoco:check` ([Your JaCoCo report](#your-jacoco-report)).
 - **Large multi-project builds with many untracked or ignored files, at execution.** While
   configuring, a selecting run lists the working tree once per build. Every `Test` task that a
   selecting or recording run then executes lists it again with git, ignored files included, so it
@@ -1237,6 +1256,11 @@ Three things differ:
   ([Closing the known gaps](#closing-the-known-gaps)) every such test. On Gradle a second edit of
   a path only a tag declares, after a run that passed, leaves the task up to date, since the tag is
   read in the test JVM; a `dependsOn` entry's paths count by their content.
+- **Known in 0.10.0 and 0.11.0, not fixed yet: a second edit of a file that forces a full run, on
+  Gradle.** The first edit of a file the test task has no input for (a compose file, a script, a
+  root `config/`) runs every test. A second edit of the same file, after that run passed, leaves the
+  task up to date, as it does without yoriwake. A `dependsOn` entry naming the file makes each edit
+  count.
 - **Build output a test reads by path.** A file under a build directory that is not on the test
   runtime classpath, such as a fixture under `build/` a test opens with `File`, is build state and
   never a change, so one generated from git state, the clock or the environment can change while
@@ -2041,6 +2065,10 @@ and fails the trial through the executions it leaves `not-run`.
   writes into your checkout by absolute path shows up here.
 - **A POM that declares yoriwake.** The trial's version runs in its place, under the POM's
   `<configuration>`, and the output says so.
+- **Known in 0.11.0, not fixed yet: a check of the project's own can fail the trial.** A licence check
+  such as Apache RAT refuses the `.mvn/extensions.xml` the trial adds, before any test runs, and a
+  coverage check fails for the reason in [Your JaCoCo report](#your-jacoco-report). Turn that check
+  off for the trial with its own property (`rat.skip`, `jacoco.haltOnFailure`).
 - **Options.** `-Dyoriwake.trial.keep` keeps the worktree and prints its path.
 - **The plugin's integrity.** Maven resolves the plugin from your plugin repositories, so a mirror
   must carry it; `--strict-checksums` (`-C`) makes Maven fail rather than warn on a checksum
@@ -3507,6 +3535,11 @@ format versioning.
   `@Suite` (Cucumber) keep the narrower test-class rule, and tests after a load of a native
   library reviewed since 0.10.0 keep running on every change, until each is recorded again. A budgeted
   recording picks its classes anew once.
+- **More tests run on the vintage engine and in a `@Suite`,** where 0.10.0 could lose one. A class
+  whose runner is not on [the list](#the-vintage-engine) runs whole when one of its tests is to run;
+  your own subclass of `BlockJUnit4ClassRunner`, of Spring's or of Robolectric's runner is not on it,
+  nor is `DataProviderRunner`. A `@ParameterizedClass` in a JUnit Platform `@Suite` always runs. What
+  you do: nothing, or move the class to a runner on the list to run single tests of it.
 - **A Gradle build that restores its map in a task, or in the test task's `doFirst`,** now runs
   every test each time (`change-set-stale`): the change set was computed before that map was there.
   What you do: restore the map before the build starts, as a cache step does.
