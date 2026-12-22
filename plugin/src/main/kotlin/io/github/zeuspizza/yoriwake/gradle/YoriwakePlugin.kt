@@ -675,6 +675,14 @@ public abstract class YoriwakeExtension {
     public abstract val ideStateStrict: org.gradle.api.provider.Property<Boolean>
 
     /**
+     * Compares every classpath file by its bytes, a tracked text resource git checks out with `\r\n`
+     * too: `lineEndingsStrict = true`, or `-Pyoriwake.lineEndingsStrict` for one invocation. For a
+     * test that asserts a resource's exact bytes, where a map or selection record moves between
+     * checkouts with other line endings. Set it on the runs that record too. Off by default.
+     */
+    public abstract val lineEndingsStrict: org.gradle.api.provider.Property<Boolean>
+
+    /**
      * Turns on every setting that closes a known gap and needs no input: `strict = true`, or
      * `-Pyoriwake.strict` (in the root `gradle.properties`, for every project) for one invocation.
      * Each such setting the build sets itself keeps its value; later releases add theirs. Off by
@@ -712,6 +720,8 @@ public abstract class YoriwakeExtension {
         otherModulesStrict.convention(false)
         @Suppress("LeakingThis")
         ideStateStrict.convention(false)
+        @Suppress("LeakingThis")
+        lineEndingsStrict.convention(false)
         @Suppress("LeakingThis")
         strict.convention(false)
     }

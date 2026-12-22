@@ -173,12 +173,12 @@ internal class Selection(
         listedName: String = mapDir.name,
         /** With the step's result, its base and the extra paths git does not report changed. */
         worked: (SelectingStep.Worked, String, Set<String>) -> Unit = { _, _, _ -> },
-        /** The execution's one reading of which copies of tracked text files git wrote with `\r\n`. */
-        text: TrackedText = TrackedText(root),
         /** What a dependency bump is judged against, with `narrowDependencies`; null leaves POMs forcing. */
         dependencies: DependencyRule.Context? = null,
         /** The module's settings, from [ModuleSettings]. */
         module: SettingValues = SettingSnapshot(mapOf(SettingsCatalog.pathIgnoreDefaults.name to false)),
+        /** The execution's one reading of which copies of tracked text files git wrote with `\r\n`. */
+        text: TrackedText = TrackedText(root, byBytes = module[SettingsCatalog.lineEndingsStrict]),
         /** Whether `narrowLineOnlyChanges` is on: the module's, or a query variant's. */
         narrowLineOnlyChanges: Boolean = module[SettingsCatalog.narrowLineOnlyChanges],
         /** The digest of the execution's own test filter, or null; see [Recording.unionFilterOf]. */

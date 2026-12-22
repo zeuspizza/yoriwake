@@ -308,6 +308,7 @@ TRIAL_WIRING = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wirin
 TRIAL_PRECONDITIONS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/TrialPreconditions.kt"
 DOCTOR_RENDER = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/DoctorRender.kt"
 DOCTOR_TASK = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/tasks/DoctorTask.kt"
+DOCTOR_GAPS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/DoctorGaps.kt"
 DOCTOR_REPLAY = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/DoctorReplay.kt"
 # The payback engine moved out of Audit.kt; its mutation anchors moved with it, which is the
 # check that the move changed no behaviour -- an anchor left behind refuses before any suite runs.
@@ -673,6 +674,8 @@ def unit_suite():
          # What stampedConstants and Gradle's runtime classpath normalization leave out, and what
          # the last look compares again before the test JVM starts.
          "--tests", "*StampedConstantsTest*", "--tests", "*RuntimeNormalizationTest*", "--tests", "*LastLookTest*",
+         # What the doctor takes as evidence of a gap.
+         "--tests", "*DoctorGapsTest*",
          # Which test classes a budgeted recording runs alone, and how many the budget allows.
          "--tests", "*IsolatedPickTest*",
          # The JaCoCo a class is judged by: the map's and this run's, how the map keeps the older
@@ -3789,8 +3792,10 @@ MUTATIONS = [
      "                if (true) return",
      functional_suite, "a resource a doFirst from the root project's subprojects block writes runs the test that reads it"),
     ("a complement run hands the last look nothing to compare", SELECTION_WIRING,
-     "                    runCatching { LastLook.write(mapDir, rootDir, buildDirs, classes = true, walk.digests, gradleUserHome = gradleUserHome) }",
-     "                    runCatching { Unit }",
+     "                    runCatching {\n                        LastLook.write(\n"
+     "                            mapDir, rootDir, buildDirs, classes = true, walk.digests, gradleUserHome = gradleUserHome,\n"
+     "                            lineEndingsStrict = lineEndingsStrict,\n                        )\n                    }\n",
+     "                    runCatching { Unit }\n",
      functional_suite, "a classpath file the test task's doFirst writes from a property differently runs every test"),
     # The configuration and fail-fast are read again after the test task's own doFirst actions: a
     # property one of them sets differently in the two runs reaches the test unseen otherwise.
@@ -5802,6 +5807,66 @@ MUTATIONS = [
      "        val isBuildState = buildState(rootDir, excluded, withIdeState = false)\n",
      "        val isBuildState = buildState(rootDir, excluded)\n",
      unit_suite, "a tracked IDE file rewritten and restored during a capture is unknown only under ideStateStrict"),
+    ("lineEndingsStrict changes nothing", TRACKED_TEXT,
+     "        if (byBytes || !hasCrlf(bytes)) return null\n",
+     "        if (!hasCrlf(bytes)) return null\n",
+     unit_suite, "compared by bytes, a copy git converted keeps its bytes digest and git is not asked"),
+    ("a recording passes no lineEndingsStrict", TEST_TASK_WIRING,
+     "                    files, buildDirs, rootDir, homes, text = TrackedText(rootDir, byBytes = lineEndingsStrict),\n",
+     "                    files, buildDirs, rootDir, homes, text = TrackedText(rootDir),\n",
+     functional_suite, "under lineEndingsStrict a map from a checkout with other line endings runs the test that reads the resource"),
+    ("a selecting run passes no lineEndingsStrict", SELECTION_WIRING,
+     "                text = TrackedText(rootDir, byBytes = lineEndingsStrict), dependencies = dependencies,\n",
+     "                text = TrackedText(rootDir), dependencies = dependencies,\n",
+     functional_suite, "under lineEndingsStrict a map from a checkout with the same line endings selects as without it"),
+    ("a strict run trusts a map recorded without lineEndingsStrict", SELECTION,
+     "    if (text.byBytes && ClasspathFiles.BY_BYTES !in recorded) {\n",
+     "    if (false) {\n",
+     functional_suite, "under lineEndingsStrict a map recorded without it runs every test, though its digests match"),
+    ("a strict digest table does not say so", CLASSPATH_FILES,
+     "        if (text.byBytes) digests[BY_BYTES] = \"true\"\n",
+     "",
+     unit_suite, "a stamp taken by bytes never equals one that leaves line endings out, even of the same bytes"),
+    ("a selecting run hands the last look no lineEndingsStrict", SELECTION_WIRING,
+     "                stamped = stampedFiles, normalization = normalization, lineEndingsStrict = lineEndingsStrict,\n",
+     "                stamped = stampedFiles, normalization = normalization,\n",
+     functional_suite, "under lineEndingsStrict a map from a checkout with the same line endings selects as without it"),
+    ("a complement hands the last look no lineEndingsStrict", SELECTION_WIRING,
+     "                            lineEndingsStrict = lineEndingsStrict,\n",
+     "",
+     functional_suite, "under lineEndingsStrict a record from a checkout with other line endings leaves nothing out, one's own does"),
+    ("the doctor forgets the project's own jar", DOCTOR_TASK,
+     "if (\"test-fixtures\" in entry.name) \"testFixtures\" else \"main\"",
+     "if (\"test-fixtures\" in entry.name) \"testFixtures\" else null",
+     unit_suite, "the resource directories are those whose files the classpath holds, as processed or in a jar"),
+    ("Maven explain passes no lineEndingsStrict", MAVEN_SELECTION,
+     "        text: TrackedText = TrackedText(root, byBytes = module[SettingsCatalog.lineEndingsStrict]),\n",
+     "        text: TrackedText = TrackedText(root),\n",
+     maven_suite, "a map from an autocrlf checkout runs the test that reads a converted resource only under lineEndingsStrict"),
+    ("the last look forgets lineEndingsStrict", LAST_LOOK,
+     "        fun text() = TrackedText(rootDir, byBytes = lineEndingsStrict)\n",
+     "        fun text() = TrackedText(rootDir)\n",
+     unit_suite, "the last look digests a copy git converted as the comparing action did, under lineEndingsStrict or not"),
+    ("explain passes no lineEndingsStrict", EXPLAIN_TASK,
+     "                    text = TrackedText(rootDir, byBytes = values[SettingsCatalog.lineEndingsStrict]),\n",
+     "                    text = TrackedText(rootDir),\n",
+     functional_suite, "under lineEndingsStrict a map from a checkout with the same line endings selects as without it"),
+    ("a selection record's stamp passes no lineEndingsStrict", TEST_TASK_WIRING,
+     "                files, rootDir, gradleUserHome, TrackedText(rootDir, byBytes = lineEndingsStrict),\n",
+     "                files, rootDir, gradleUserHome, TrackedText(rootDir),\n",
+     functional_suite, "under lineEndingsStrict a record from a checkout with other line endings leaves nothing out, one's own does"),
+    ("a recording stays up to date when lineEndingsStrict is turned on", TEST_TASK_WIRING,
+     "        if (lineEndingsStrict) test.inputs.property(\"yoriwake.lineEndingsStrict\", true)\n",
+     "",
+     functional_suite, "turning lineEndingsStrict on runs an up-to-date recording again"),
+    ("Maven passes no lineEndingsStrict", MAVEN_RECORDING,
+     "        val text = TrackedText(root, byBytes = settingsOf(project)[SettingsCatalog.lineEndingsStrict])\n",
+     "        val text = TrackedText(root)\n",
+     maven_suite, "a map from an autocrlf checkout runs the test that reads a converted resource only under lineEndingsStrict"),
+    ("the doctor lists the text .gitattributes pins", DOCTOR_GAPS,
+     "workingTree in CRLF_HERE && !pinned &&",
+     "workingTree in CRLF_HERE &&",
+     unit_suite, "the text git converts here is listed under the resource roots only, and none it pins or a build wrote"),
     ("strict turns on no setting it covers", YORIWAKE_PLUGIN,
      "        followStrict(project, extension, settings)\n",
      "",
@@ -7408,8 +7473,8 @@ MUTATIONS = [
      "                true",
      unit_suite, "a built jar renamed by its version pairs only one to one, in its own directory"),
     ("an entry new to a renamed jar is dropped", SELECTION,
-     "            current to ClasspathFiles.compare(recorded, current)",
-     "            current to ClasspathFiles.compare(recorded, current.filterKeys { it in recorded || renamed.values.none { jar -> it.startsWith(\"$jar!/\") } })",
+     "            current to ClasspathFiles.compare(recorded - ClasspathFiles.BY_BYTES, current - ClasspathFiles.BY_BYTES)",
+     "            current to ClasspathFiles.compare(recorded - ClasspathFiles.BY_BYTES, (current - ClasspathFiles.BY_BYTES).filterKeys { it in recorded || renamed.values.none { jar -> it.startsWith(\"$jar!/\") } })",
      unit_suite, "a renamed jar's entries are compared under its recorded name, and only what moved in it moves"),
     ("a renamed jar takes over rows its recorded name already has", CLASSPATH_FILES,
      "        val kept = renamed.filterValues { it !in clashing }",

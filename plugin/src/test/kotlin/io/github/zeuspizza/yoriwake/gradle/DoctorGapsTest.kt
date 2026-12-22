@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle
 
+import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.report.CLOSES_HEADING
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
@@ -12,6 +13,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.TrialReport
 import io.github.zeuspizza.yoriwake.gradle.report.lines
 import io.github.zeuspizza.yoriwake.gradle.report.write
+import io.github.zeuspizza.yoriwake.gradle.tasks.DoctorTask
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -511,6 +513,92 @@ class DoctorGapsTest {
             listOf(".idea/codeStyles/Project.xml"),
             condition.matched(evidence, listOf(".idea/codeStyles/Project.xml", ".idea/misc.xml", "src/A.java")),
         )
+    }
+
+    private fun git(vararg arguments: String) = assertEquals(
+        0,
+        ProcessBuilder(listOf("git", "-c", "user.email=t@e.com", "-c", "user.name=t", "-c", "commit.gpgsign=false") + arguments)
+            .directory(root).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor(),
+        arguments.joinToString(" "),
+    )
+
+    /** [paths] committed with `\n` under [attributes], then checked out under `core.autocrlf` as [autocrlf]. */
+    private fun checkedOut(autocrlf: String, attributes: String, vararg paths: String) {
+        git("init", "-q")
+        git("config", "core.autocrlf", "false")
+        file(".gitattributes", attributes)
+        paths.forEach { file(it, "one\ntwo\n") }
+        git("add", ".")
+        git("commit", "-q", "-m", "base")
+        git("config", "core.autocrlf", autocrlf)
+        paths.forEach { File(root, it).delete() }
+        git("checkout", "--", ".")
+    }
+
+    private fun converted(vararg roots: String) = DoctorGaps.convertedText(ChangeDetection.directRunner(root), roots.toList())
+
+    @Test
+    fun `the text git converts here is listed under the resource roots only, and none it pins or a build wrote`() {
+        checkedOut(
+            "true", "*.pin text eol=lf\n*.bin -text\n*.crlf text eol=crlf\n",
+            "src/test/resources/expected.txt", "src/test/resources/a b/x.txt", "src/test/resources/x.pin", "src/test/resources/x.bin",
+            "src/test/resources/x.crlf", "src/main/java/A.java",
+        )
+        file("src/test/resources/untracked.txt", "one\r\n")
+        // Tracked, and saved by an editor with both line endings: git still sees no change in it.
+        file("src/test/resources/a b/x.txt", "one\r\ntwo\n")
+        file("src/test/resources/.gitattributes", "*.none text\n")
+        git("add", "src/test/resources/.gitattributes")
+        file("src/test/resources/.gitattributes", "*.none text\r\n")
+
+        assertEquals(listOf("src/test/resources/a b/x.txt", "src/test/resources/expected.txt"), converted("src/test/resources", "src/missing"))
+        assertEquals(emptyList(), converted(), "no root is not every file")
+        assertTrue("src/main/java/A.java" in converted("")!!, "a resource root that is the build's root")
+    }
+
+    @Test
+    fun `the resource directories are those whose files the classpath holds, as processed or in a jar`() {
+        val dirs = mapOf("app" to ":app", "lib" to ":lib", "droid" to ":droid", "away" to ":away")
+        val build = dirs.entries.associate { (dir, path) -> path to File(root, "$dir/build").absolutePath }
+        val sets = listOf("app", "lib", "away").associate { dir ->
+            ":$dir" to listOf("main", "test", "testFixtures").associateWith { listOf("$dir/src/$it/resources") }
+        } + (":lib" to mapOf("main" to listOf("lib/res", "../outside"), "testFixtures" to listOf("lib/fixtures")))
+        file("droid/src/commonMain/resources/x.txt")
+        file("droid/src/main/java/A.java")
+        fun of(vararg entries: String) = DoctorTask.resourceDirs(
+            entries.map { File(root, it).absoluteFile }, root, dirs, build, sets, mapOf(File(root, "app/build/custom").absolutePath to "test"),
+        )
+
+        assertEquals(listOf("app/src/test/resources", "lib/res"), of("app/build/custom", "app/build/classes/java/test", "lib/build/libs/lib.jar"))
+        assertEquals(listOf("app/src/main/resources"), of("app/build/libs/app-1.jar"), "its own main, as a suite takes it")
+        assertEquals(listOf("lib/fixtures"), of("lib/build/libs/lib-1-test-fixtures.jar"))
+        assertEquals(listOf("app/src/main/resources"), of("app/build/resources/main"))
+        assertEquals(listOf("droid/src/commonMain/resources"), of("droid/build/libs/droid.jar"), "no source sets reported")
+    }
+
+    @Test
+    fun `a checkout that converts nothing lists nothing, and git failing says so`() {
+        checkedOut("false", "", "src/test/resources/expected.txt")
+
+        assertEquals(emptyList(), converted("src/test/resources"))
+        assertNull(DoctorGaps.convertedText({ null }, listOf("src/test/resources")))
+    }
+
+    @Test
+    fun `a task whose resources git converts is offered lineEndingsStrict, and only until it is set`() {
+        val expected = "src/test/resources/expected.txt"
+        val task = facts(emptyList()).copy(convertedText = { listOf(expected) })
+        val offered = closes(task).single()
+        assertEquals("yoriwake { lineEndingsStrict = true }", offered.line)
+        assertTrue(expected in offered.details, offered.details.toString())
+        assertTrue("`\\r\\n`" in offered.details.first(), offered.details.first())
+        assertTrue(closes(facts(emptyList())).isEmpty(), "nothing converted")
+        val set = task.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.lineEndingsStrict.name to true)))
+        assertTrue(closes(set).isEmpty())
+
+        val unread = DoctorGaps.task(facts(emptyList()).copy(convertedText = { null }))
+        assertTrue(unread.closes.isEmpty())
+        assertTrue("line endings" in unread.notChecked.single().sentence, unread.notChecked.single().sentence)
     }
 
     @Test

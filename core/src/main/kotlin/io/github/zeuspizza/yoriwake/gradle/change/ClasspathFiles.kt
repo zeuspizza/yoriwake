@@ -81,7 +81,8 @@ internal object ClasspathFiles {
      *
      * A copy of a tracked text file that git writes with `\r\n` in this checkout is digested with
      * its line endings as `\n` ([TrackedText]), so a checkout with other line-ending settings
-     * records the same digest. Every other file is digested by its bytes.
+     * records the same digest. Every other file is digested by its bytes, as each one is under
+     * `lineEndingsStrict`, which adds the row [BY_BYTES].
      *
      * The walk refuses past [maxFiles] files, [spent] of which [classPathRows] has read already.
      */
@@ -104,6 +105,7 @@ internal object ClasspathFiles {
                 !dependency(entry)
         }
         val digests = sortedMapOf<String, String>()
+        if (text.byBytes) digests[BY_BYTES] = "true"
         var files = spent
         // Each entry with whether its class files are walked; what a manifest names joins at the end.
         val pending = ArrayDeque(produced.map { it to classes })
@@ -800,6 +802,12 @@ internal object ClasspathFiles {
 
     /** The row digesting the classpath's order; a table without it was recorded before dependency rows were. */
     const val DEPENDENCY_ORDER = DEPENDENCY_PREFIX + "#order"
+
+    /**
+     * The row of a table or walk made under `lineEndingsStrict`. A digest without it may leave line
+     * endings out, and equals the bytes digest of a copy checked out with `\n`.
+     */
+    const val BY_BYTES = "line-endings:#by-bytes"
 
     const val GRADLE_USER_HOME = "<gradle-user-home>"
     const val PROJECT_CACHE_DIR = "<project-cache-dir>"

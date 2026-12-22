@@ -9,6 +9,7 @@ import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -554,12 +555,41 @@ class ClasspathFilesTest {
     }
 
     /** A [TrackedText] at [root] that counts its index listings. */
-    private class CountedText(root: File) {
+    private class CountedText(root: File, byBytes: Boolean = false) {
         var listings = 0
-        val text = TrackedText(root) { arguments ->
+        val text = TrackedText(root, byBytes) { arguments ->
             if ("--stage" in arguments) listings++
             ChangeDetection.rawGit(root, arguments)
         }
+    }
+
+    @Test
+    fun `compared by bytes, a copy git converted keeps its bytes digest and git is not asked`(@TempDir root: File) {
+        repository(root)
+        val resources = File(root, "build/resources/test").apply { mkdirs() }
+        file(resources, "a.txt", "one\r\ntwo\r\n")
+        val counted = CountedText(root, byBytes = true)
+
+        val strict = found(ClasspathFiles.walk(listOf(resources), listOf(), root, text = counted.text))
+
+        val bytes = java.security.MessageDigest.getInstance("SHA-256").digest("one\r\ntwo\r\n".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        assertEquals(bytes, strict["build/resources/test/a.txt"])
+        assertEquals(0, counted.listings)
+    }
+
+    @Test
+    fun `a stamp taken by bytes never equals one that leaves line endings out, even of the same bytes`(@TempDir root: File) {
+        repository(root, autocrlf = "false")
+        val resources = File(root, "build/resources/test").apply { mkdirs() }
+        file(resources, "a.txt", "one\ntwo\n")
+        fun stamp(byBytes: Boolean) = io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord.classpathDigest(
+            listOf(resources), root, File(root, "../m2").absoluteFile, TrackedText(root, byBytes),
+        )
+
+        assertNotEquals(stamp(byBytes = false), stamp(byBytes = true))
+        assertEquals(stamp(byBytes = true), stamp(byBytes = true))
+        assertFalse(ClasspathFiles.BY_BYTES in found(ClasspathFiles.walk(listOf(resources), listOf(), root)))
     }
 
     @Test

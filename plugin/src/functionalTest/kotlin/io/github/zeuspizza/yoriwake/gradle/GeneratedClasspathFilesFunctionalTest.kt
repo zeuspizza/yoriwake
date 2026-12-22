@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -1000,7 +1001,7 @@ class GeneratedClasspathFilesFunctionalTest : FunctionalTestSupport() {
                 class AlphaTest {
                     @Test void reads() throws Exception {
                         assertEquals(2, new Alpha().twice(1));
-                        assertEquals(true, getClass().getResource("/data.txt") != null);
+                        try (var in = getClass().getResourceAsStream("/data.txt")) { assertEquals(true, in.readAllBytes().length > 0); }
                     }
                 }
             """.trimIndent(),
@@ -1016,21 +1017,30 @@ class GeneratedClasspathFilesFunctionalTest : FunctionalTestSupport() {
         committed(dir)
     }
 
-    /** Captures in a clone with [capturing] as `core.autocrlf` and selects in one with [selecting]. */
-    private fun acrossCheckouts(root: File, capturing: Boolean, selecting: Boolean): String {
+    /**
+     * Captures in a clone with [capturing] as `core.autocrlf` and selects in one with [selecting],
+     * each run with [flags], the capture with [captureFlags]; the change's own test runs, and those in [readers].
+     */
+    private fun acrossCheckouts(
+        root: File, capturing: Boolean, selecting: Boolean, vararg flags: String, readers: Set<String> = emptySet(),
+        captureFlags: List<String> = flags.toList(),
+    ): String {
         val origin = File(root, "origin").apply { mkdirs() }
         textResourceProject(origin)
         val captures = File(root, "captures")
         val selects = File(root, "selects")
         git(root, "clone", "-q", "-c", "core.autocrlf=$capturing", origin.absolutePath, captures.absolutePath)
         git(root, "clone", "-q", "-c", "core.autocrlf=$selecting", origin.absolutePath, selects.absolutePath)
-        runner(captures, "test").build()
+        runner(captures, "test", *captureFlags.toTypedArray()).build()
         File(captures, ".gradle/yoriwake").copyRecursively(File(selects, ".gradle/yoriwake"))
         changeBeta(selects)
 
-        val output = runner(selects, "test", "-Pyoriwake.select").build().output
+        // Explained before the run below, whose capture may date the map.
+        val explained = runner(selects, "yoriwakeExplainTest", *flags).build().output
+        val output = runner(selects, "test", "-Pyoriwake.select", *flags).build().output
 
-        assertEquals(setOf("dev.sample.BetaTest"), ranTests(selects), output)
+        assertEquals(setOf("dev.sample.BetaTest") + readers, ranTests(selects), output)
+        assertEquals("data.txt (changed)" in output, "data.txt (changed)" in explained, explained)
         return output
     }
 
@@ -1046,6 +1056,45 @@ class GeneratedClasspathFilesFunctionalTest : FunctionalTestSupport() {
         val output = acrossCheckouts(root, capturing = false, selecting = true)
 
         assertTrue("classpath-files-changed" !in output, output)
+    }
+
+    @Test
+    fun `under lineEndingsStrict a map from a checkout with other line endings runs the test that reads the resource`(@TempDir root: File) {
+        val output = acrossCheckouts(
+            root, capturing = true, selecting = false, "-Pyoriwake.lineEndingsStrict", readers = setOf("dev.sample.AlphaTest"),
+        )
+
+        assertContains(output, "data.txt (changed)")
+    }
+
+    @Test
+    fun `under lineEndingsStrict a map recorded without it runs every test, though its digests match`(@TempDir root: File) {
+        // Recorded with '\r\n' and digested as '\n', which is what the selecting checkout holds.
+        val output = acrossCheckouts(
+            root, capturing = true, selecting = false, "-Pyoriwake.lineEndingsStrict",
+            readers = setOf("dev.sample.AlphaTest"), captureFlags = emptyList(),
+        )
+
+        assertContains(output, "the map was recorded without lineEndingsStrict")
+    }
+
+    @Test
+    fun `under lineEndingsStrict a map from a checkout with the same line endings selects as without it`(@TempDir root: File) {
+        val output = acrossCheckouts(root, capturing = true, selecting = true, "-Pyoriwake.lineEndingsStrict")
+
+        assertFalse("data.txt" in output, output)
+    }
+
+    @Test
+    fun `turning lineEndingsStrict on runs an up-to-date recording again`(@TempDir dir: File) {
+        textResourceProject(dir)
+        fun outcome(vararg flags: String) = runner(dir, "test", *flags).build().task(":test")!!.outcome
+        // The first run unpacks the agent jar onto the classpath, so the second still executes.
+        outcome()
+        outcome()
+        assertEquals(TaskOutcome.UP_TO_DATE, outcome(), "nothing changed")
+
+        assertEquals(TaskOutcome.SUCCESS, outcome("-Pyoriwake.lineEndingsStrict"))
     }
 
     @Test

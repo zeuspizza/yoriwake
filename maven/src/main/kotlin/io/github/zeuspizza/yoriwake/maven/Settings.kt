@@ -224,6 +224,11 @@ internal class Settings(
             project, session, SettingNames.IDE_STATE_STRICT, moduleConfiguration(project, session)?.getChild("ideStateStrict"),
         )
 
+        /** `-Dyoriwake.lineEndingsStrict` over the module's `<lineEndingsStrict>`; null when neither is given. */
+        fun lineEndingsStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
+            project, session, SettingNames.LINE_ENDINGS_STRICT, moduleConfiguration(project, session)?.getChild("lineEndingsStrict"),
+        )
+
         /** `-Dyoriwake.loadedClassesStrict` over the module's `<loadedClassesStrict>`; null when neither is given. */
         fun loadedClassesStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
             project, session, SettingNames.LOADED_CLASSES_STRICT, moduleConfiguration(project, session)?.getChild("loadedClassesStrict"),

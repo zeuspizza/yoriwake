@@ -54,6 +54,7 @@ internal class ModuleSettings private constructor(val project: MavenProject, val
             SettingsCatalog.editedTestClassStrict to { m: ModuleSettings -> Settings.editedTestClassStrictOf(m.project, m.session) ?: SettingsCatalog.unset(SettingsCatalog.editedTestClassStrict, m.strict) },
             SettingsCatalog.otherModulesStrict to { m: ModuleSettings -> Settings.otherModulesStrictOf(m.project, m.session) ?: SettingsCatalog.unset(SettingsCatalog.otherModulesStrict, m.strict) },
             SettingsCatalog.ideStateStrict to { m: ModuleSettings -> Settings.ideStateStrictOf(m.project, m.session) ?: SettingsCatalog.unset(SettingsCatalog.ideStateStrict, m.strict) },
+            SettingsCatalog.lineEndingsStrict to { m: ModuleSettings -> Settings.lineEndingsStrictOf(m.project, m.session) ?: SettingsCatalog.unset(SettingsCatalog.lineEndingsStrict, m.strict) },
             SettingsCatalog.strict to { m: ModuleSettings -> m.strict },
         )
 

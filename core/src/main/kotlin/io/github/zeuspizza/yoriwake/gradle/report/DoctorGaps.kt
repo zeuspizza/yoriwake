@@ -55,6 +55,7 @@ internal object DoctorGaps {
         SettingsCatalog.editedTestClassStrict to Detector.Task(::discoveryHooks),
         SettingsCatalog.otherModulesStrict to Detector.Task(::otherModules),
         SettingsCatalog.ideStateStrict to Detector.Task(::ideStateReads),
+        SettingsCatalog.lineEndingsStrict to Detector.Task(::convertedResources),
     )
 
     /**
@@ -94,6 +95,8 @@ internal object DoctorGaps {
                 "a changed resource of the sources counts by its own path, ignored or not, unless notReadByTests lists it",
         SettingsCatalog.nativeReviewedStrict.closes!!.token to
             "a commit's paths do not show whether a reviewed native library reads a changed class",
+        SettingsCatalog.lineEndingsStrict.closes!!.token to
+            "a commit's paths do not show which checkout the map or selection record comes from",
     )
 
     /**
@@ -161,6 +164,33 @@ internal object DoctorGaps {
     /** What is tracked below the directory [git] runs in, or null when git could not list it. */
     fun tracked(git: io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection.Runner): Tracked? =
         git.run(listOf("-c", "core.quotePath=false", "ls-files"))?.let { Tracked(perDirectory(it), it.filter(NotRead::isIdeState)) }
+
+    /**
+     * The tracked files under [roots], root-relative directories, that git keeps with `\n` and this
+     * checkout holds with `\r\n`, except files `.gitattributes` pins (`eol=`, `-text`), which every
+     * checkout writes alike, and git's own files, which no build copies. Null when git could not say.
+     */
+    fun convertedText(git: io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection.Runner, roots: Collection<String>): List<String>? {
+        // No path at all would list the whole repository.
+        if (roots.isEmpty()) return emptyList()
+        val command = listOf("-c", "core.quotepath=off", "--literal-pathspecs", "ls-files", "--eol", "--")
+        val listed = git.run(command + roots.map { it.ifEmpty { "." } }) ?: return null
+        // `i/<index> w/<working tree> attr/<attributes>`, a tab, the path.
+        return listed.mapNotNull { line ->
+            val (index, workingTree, attributes) = line.substringBefore('\t').split(WHITESPACE, limit = 3)
+                .takeIf { it.size == 3 && '\t' in line } ?: return@mapNotNull null
+            val pinned = "eol=" in attributes || "-text" in attributes
+            line.substringAfter('\t')
+                .takeIf { index == "i/lf" && workingTree in CRLF_HERE && !pinned && it.substringAfterLast('/') !in GIT_FILES }
+        }.distinct().sorted()
+    }
+
+    private val WHITESPACE = Regex("\\s+")
+
+    /** A file with `\r\n` on some lines only, as an editor may leave it, compares with them aside too. */
+    private val CRLF_HERE = setOf("w/crlf", "w/mixed")
+
+    private val GIT_FILES = setOf(".gitattributes", ".gitignore")
 
     /** One path per directory of [tracked], root-relative paths: the defaults are matched by directory. */
     fun perDirectory(tracked: List<String>): List<String> =
@@ -324,6 +354,20 @@ internal object DoctorGaps {
             "a test JVM of this task read a committed IDE file, whose change a selecting run leaves out",
             listOf(firstOf(read)),
             roots = read,
+        )
+    }
+
+    /**
+     * Tracked text resources this checkout holds with `\r\n` and another may not: the digests a map
+     * or selection record keeps of their copies leave the line endings out.
+     */
+    private fun convertedResources(facts: Doctor.TaskFacts): Outcome? {
+        val files = facts.convertedText()
+            ?: return Unread("Whether git converts the line endings of this task's text resources", "git could not list them")
+        return if (files.isEmpty()) null else Evidence(
+            "git writes tracked text resources of this task with `\\r\\n` in this checkout (`core.autocrlf`, or its like); a map " +
+                "or selection record from a checkout without it treats them as unchanged",
+            listOf(firstOf(files)),
         )
     }
 

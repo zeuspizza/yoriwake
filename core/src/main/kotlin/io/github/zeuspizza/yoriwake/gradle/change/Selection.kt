@@ -437,6 +437,12 @@ internal fun classpathFilesRule(
             "the map records no dependencies of this task's classpath; a map recorded before they were looks like this"
         )
     }
+    // Without the setting a map made with it still serves: its digests move only where bytes differ.
+    if (text.byBytes && ClasspathFiles.BY_BYTES !in recorded) {
+        return ClasspathFilesVerdict.Unrecorded(
+            "the map was recorded without lineEndingsStrict, so its digests leave line endings out"
+        )
+    }
     val walk = runCatching {
         ClasspathFiles.table(
             facts.classpathFiles(), facts.buildDirs.values, facts.rootDir, facts.dependencyHomes, text = text,
@@ -447,7 +453,7 @@ internal fun classpathFilesRule(
         is ClasspathFiles.Walk.Refused ->
             ClasspathFilesVerdict.Unrecorded("this task's classpath files could not be digested (${walk.reason})")
         is ClasspathFiles.Walk.Found -> ClasspathFiles.renamedRows(walk.digests.also(walked), renamed).let { current ->
-            current to ClasspathFiles.compare(recorded, current)
+            current to ClasspathFiles.compare(recorded - ClasspathFiles.BY_BYTES, current - ClasspathFiles.BY_BYTES)
         }.let { (current, all) ->
             val counted = all.files.filterKeys { !discount(it) }
             val declared = ClasspathFiles.stamped(ClasspathFiles.Moved(counted), stamped, facts.rootDir)

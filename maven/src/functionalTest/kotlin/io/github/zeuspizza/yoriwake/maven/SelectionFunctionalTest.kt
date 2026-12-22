@@ -505,8 +505,10 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
             val project = captured(File(dir, flag.substringAfter('.')))
             editGreeter(project)
 
-            val output = FunctionalMaven.run(maven, project, "verify", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1", flag)
-                .succeeded().output
+            // Strict turns lineEndingsStrict on too, under which this map, recorded without it, runs every test.
+            val output = FunctionalMaven.run(
+                maven, project, "verify", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1", flag, "-Dyoriwake.lineEndingsStrict=false",
+            ).succeeded().output
 
             assertFalse("not on this task's classpath" in selectingLine(output, "modp"), "$flag: $output")
             assertContains(output, "Running dev.demo.modp.ModTest", message = flag)

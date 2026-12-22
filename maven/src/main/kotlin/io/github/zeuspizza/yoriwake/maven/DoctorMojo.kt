@@ -136,6 +136,7 @@ class DoctorMojo : AbstractMojo() {
             val view = classpathView(
                 session, root, project, classpath.getOrDefault(emptyList()), configuration, each.plugin.artifactId == Recording.FAILSAFE,
             )
+            val present = runCatching { modulesOnClasspath(view) }.getOrDefault(emptySet())
             val forcing = if (declined != null || runDecline != null || base == null || changed == null) null else runCatching {
                 Doctor.forcing(root, mapDir, changed, sourceDirs, base)
             }
@@ -173,10 +174,13 @@ class DoctorMojo : AbstractMojo() {
                     ).filterValues { it.isNotEmpty() },
                     window = memo.window,
                     moduleDirs = view.moduleDirs,
-                    presentModules = runCatching { modulesOnClasspath(view) }.getOrDefault(emptySet()),
+                    presentModules = present,
                     testSourceDirs = ForcingPaths.sourceDirs(root, project.testCompileSourceRoots.map(::File)),
                     change = base?.let { ref -> changed?.let { ref to it } },
                     mapReads = { PathIgnore.recordedReads(mapDir) },
+                    convertedText = {
+                        if (gitFacts is Doctor.Git.Checkout) DoctorGaps.convertedText(git, resourceDirs(root, present, view.classpathFiles())) else emptyList()
+                    },
                 ),
                 mapDir,
             )
@@ -313,6 +317,23 @@ class DoctorMojo : AbstractMojo() {
             )
             runCatching { memo.rootFile.history(close, history) }
         }
+    }
+
+    /**
+     * The root-relative resource directories of this module and of each other one in [present], with
+     * the test resources of one whose tests [classpath] holds, as a `test-jar` dependency puts them.
+     */
+    private fun resourceDirs(root: File, present: Set<String>, classpath: Set<File>): List<String> {
+        val others = session.allProjects.filter { it.id != project.id && it.id in present }.flatMap { module ->
+            val build = File(module.build.directory)
+            val tests = classpath.any {
+                it == File(module.build.testOutputDirectory) || (it.parentFile == build && it.name.endsWith("-tests.jar"))
+            }
+            module.build.resources + if (tests) module.build.testResources else emptyList()
+        }
+        return (others + project.build.resources + project.build.testResources)
+            .mapNotNull { File(it.directory).relativeToOrNull(root)?.invariantSeparatorsPath }
+            .filterNot { it == ".." || it.startsWith("../") }.distinct()
     }
 
     /**

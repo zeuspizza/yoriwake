@@ -101,6 +101,10 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
     /** The tracked paths, listed once per build, for every task's gap detectors. */
     val tracked: DoctorGaps.Tracked? by lazy { DoctorGaps.tracked(git) }
 
+    /** [DoctorGaps.convertedText] of [roots]; none where the root is no git checkout. */
+    fun convertedText(roots: Collection<String>): List<String>? =
+        if (checkout) DoctorGaps.convertedText(git, roots) else emptyList()
+
     private val rootPath get() = File(parameters.mapRoot.get().asFile, Doctor.DOCTOR_FILE)
 
     /**

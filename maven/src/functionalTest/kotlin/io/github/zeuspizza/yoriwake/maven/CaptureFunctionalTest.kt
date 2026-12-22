@@ -40,6 +40,54 @@ class CaptureFunctionalTest {
 
     private fun captureCommit(project: File): String? = libMap(project)?.let { File(it, "capture-commit") }?.takeIf(File::isFile)?.readText()?.trim()
 
+    @Test
+    fun `a map from an autocrlf checkout runs the test that reads a converted resource only under lineEndingsStrict`(@TempDir root: File) {
+        val origin = FunctionalMaven.copy(FunctionalMaven.demo, File(root, "origin"))
+        File(origin, ".gitignore").writeText("target/\n.yoriwake/\n")
+        File(origin, "lib/src/test/resources/data.txt").apply { parentFile.mkdirs() }.writeText("one\ntwo\n")
+        File(origin, "lib/src/test/java/dev/demo/lib/DataTest.java").writeText(
+            """
+            package dev.demo.lib;
+            import org.junit.jupiter.api.Test;
+            class DataTest {
+                @Test void reads() throws Exception {
+                    try (var in = getClass().getResourceAsStream("/data.txt")) { in.readAllBytes(); }
+                }
+            }
+            """.trimIndent()
+        )
+        git(origin, "init", "-q")
+        git(origin, "add", ".")
+        git(origin, "commit", "-q", "-m", "demo")
+        fun ran(name: String, capturing: Boolean, selecting: Boolean, vararg flags: String): Pair<Boolean, String> {
+            val captures = File(root, "$name-captures")
+            val selects = File(root, "$name-selects")
+            git(root, "clone", "-q", "-c", "core.autocrlf=$capturing", origin.absolutePath, captures.absolutePath)
+            git(root, "clone", "-q", "-c", "core.autocrlf=$selecting", origin.absolutePath, selects.absolutePath)
+            FunctionalMaven.run(maven, captures, "verify", "-pl", "lib", *flags).succeeded()
+            File(captures, ".yoriwake/yoriwake").copyRecursively(File(selects, ".yoriwake/yoriwake"))
+            // A change no test reads: an empty change set runs everything.
+            File(selects, "README.md").writeText("# Demo, again\n")
+            // Explained before the run below, whose capture may date the map.
+            val explained = FunctionalMaven.run(
+                maven, selects, "test-compile", "yoriwake:explain", "-pl", "lib", "-Dyoriwake.base=HEAD", *flags,
+            ).succeeded().output
+            val output = FunctionalMaven.run(
+                maven, selects, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD", *flags,
+            ).succeeded().output
+            assertEquals("data.txt (changed)" in output, "data.txt (changed)" in explained, explained)
+            return ("Running dev.demo.lib.DataTest" in output) to output
+        }
+
+        val default = ran("default", capturing = true, selecting = false)
+        assertFalse(default.first, default.second)
+        val strict = ran("strict", capturing = true, selecting = false, "-Dyoriwake.lineEndingsStrict")
+        assertTrue(strict.first, strict.second)
+        assertContains(strict.second, "data.txt (changed)")
+        val same = ran("same", capturing = true, selecting = true, "-Dyoriwake.lineEndingsStrict")
+        assertFalse(same.first, same.second)
+    }
+
     @ParameterizedTest(name = "Maven {0}")
     @ValueSource(strings = ["3.9.16", "4.0.0-rc-7"])
     fun `a full run captures each module and dates its map`(version: String, @TempDir dir: File) {

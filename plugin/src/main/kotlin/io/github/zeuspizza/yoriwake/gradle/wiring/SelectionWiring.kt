@@ -59,6 +59,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.SelectingStep
 import io.github.zeuspizza.yoriwake.gradle.change.SelectionSetup
+import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTreeDriftSource
 import io.github.zeuspizza.yoriwake.gradle.change.accountedFor
@@ -166,6 +167,7 @@ internal fun TestTaskWiring.configureSelection(
     val otherModulesStrict = values[SettingsCatalog.otherModulesStrict]
     val loadedClassesStrict = values[SettingsCatalog.loadedClassesStrict]
     val ideStateStrict = values[SettingsCatalog.ideStateStrict]
+    val lineEndingsStrict = values[SettingsCatalog.lineEndingsStrict]
     if (!runPlan.selecting && !runPlan.observing) {
         return
     }
@@ -350,7 +352,8 @@ internal fun TestTaskWiring.configureSelection(
         SelectingStep.run(
             SelectingStep.Inputs(
                 mapDir, rootDir, paths, against, widened.origin, sourceDirs, classpathFacts,
-                notReadByTests, ignore, declared, observing, protections = { protections }, dependencies = dependencies,
+                notReadByTests, ignore, declared, observing, protections = { protections },
+                text = TrackedText(rootDir, byBytes = lineEndingsStrict), dependencies = dependencies,
                 narrowLineOnlyChanges = narrowLineOnlyChanges, stamp = stamp, moved = moved,
                 editedTestClassStrict = editedTestClassStrict,
                 otherModulesStrict = otherModulesStrict,
@@ -367,6 +370,7 @@ internal fun TestTaskWiring.configureSelection(
             GradleSelectingHost(
                 test, jacoco, mapDir, rootDir, classpathFacts.buildDirs.values, classpathFacts.dependencyHomes,
                 classpathFacts::projectArtifacts, stampedFiles, normalization.takeIf { filters != null },
+                lineEndingsStrict,
             ),
         )
     }
@@ -495,6 +499,7 @@ internal fun TestTaskWiring.configureComplement(
     runPlan: RunPlan,
     agent: File?,
     buildMemo: BuildMemo?,
+    lineEndingsStrict: Boolean,
 ) {
     val from = runPlan.complementFrom ?: return
     val record = if (from.isEmpty()) {
@@ -544,7 +549,7 @@ internal fun TestTaskWiring.configureComplement(
     // Everything the selecting run ran may be left out.
     allowAnEmptyRun(test)
     val recorded = SelectionRecord.stampOf(read)
-    val identity = StampIdentity.of(project, test, agent)
+    val identity = StampIdentity.of(project, test, agent, lineEndingsStrict)
     val listed = read.ran().size
     // Held from configuration time: a task action may not reach Task.extensions under the
     // configuration cache.
@@ -565,11 +570,21 @@ internal fun TestTaskWiring.configureComplement(
                 .exceptionOrNull()?.let { "its copy could not be written ($it)" }
             // The build's own doFirst actions run after this: the last look compares the build's
             // output on the classpath again, as the classpath stamp read it.
-            ?: when (val walk = runCatching { ClasspathFiles.walk(test.classpath.files, buildDirs, rootDir, classes = true, gradleUserHome = gradleUserHome) }
+            ?: when (val walk = runCatching {
+                ClasspathFiles.walk(
+                    test.classpath.files, buildDirs, rootDir, classes = true,
+                    text = TrackedText(rootDir, byBytes = lineEndingsStrict), gradleUserHome = gradleUserHome,
+                )
+            }
                 .getOrElse { ClasspathFiles.Walk.Refused(it.toString()) }) {
                 is ClasspathFiles.Walk.Refused -> "the build output on its classpath, which could not be digested (${walk.reason})"
                 is ClasspathFiles.Walk.Found ->
-                    runCatching { LastLook.write(mapDir, rootDir, buildDirs, classes = true, walk.digests, gradleUserHome = gradleUserHome) }
+                    runCatching {
+                        LastLook.write(
+                            mapDir, rootDir, buildDirs, classes = true, walk.digests, gradleUserHome = gradleUserHome,
+                            lineEndingsStrict = lineEndingsStrict,
+                        )
+                    }
                         .exceptionOrNull()?.let { "the build output on its classpath, which could not be written to ${lastLook.name} ($it)" }
             }
         if (mismatch != null) {
@@ -1099,6 +1114,7 @@ private class GradleSelectingHost(
     private val projectArtifacts: () -> Set<File> = { emptySet() },
     private val stampedFiles: List<String> = emptyList(),
     private val normalization: RuntimeNormalization? = null,
+    private val lineEndingsStrict: Boolean = false,
 ) : SelectingStep.Host {
     override val name: String get() = test.path
 
@@ -1117,7 +1133,7 @@ private class GradleSelectingHost(
         runCatching {
             LastLook.write(
                 mapDir, requireNotNull(rootDir), buildDirs, classes = false, compared, homes, projectArtifacts = projectArtifacts(),
-                stamped = stampedFiles, normalization = normalization,
+                stamped = stampedFiles, normalization = normalization, lineEndingsStrict = lineEndingsStrict,
             )
         }.isSuccess
 

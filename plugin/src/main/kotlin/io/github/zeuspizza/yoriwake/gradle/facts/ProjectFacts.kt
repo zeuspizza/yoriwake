@@ -36,10 +36,15 @@ internal class ProjectFacts(
 }
 
 /**
- * A source set's source directories (repository-relative) and its output, read only when asked:
- * resolving the output may configure the compile tasks that produce it.
+ * A source set's source directories (repository-relative), its [resourceDirs] among them, and its
+ * output, read only when asked: resolving the output may configure the compile tasks that produce it.
  */
-internal class SourceSetFacts(val name: String, val sourceDirs: List<String>, val output: FileCollection)
+internal class SourceSetFacts(
+    val name: String,
+    val sourceDirs: List<String>,
+    val output: FileCollection,
+    val resourceDirs: List<String> = emptyList(),
+)
 
 /** [ProjectFacts] for this build, computed once and keyed by the root it was read from. */
 internal fun projectFacts(project: Project, memo: BuildMemo?): ProjectFacts {
@@ -85,6 +90,7 @@ internal fun projectFacts(project: Project, memo: BuildMemo?): ProjectFacts {
                         // A directory off the root (another drive) holds no repository path.
                         set.allSource.srcDirs.mapNotNull { it.relativeToOrNull(project.rootDir)?.invariantSeparatorsPath?.trimEnd('/') },
                         set.output,
+                        set.resources.srcDirs.mapNotNull { it.relativeToOrNull(project.rootDir)?.invariantSeparatorsPath?.trimEnd('/') },
                     )
                 }
             }

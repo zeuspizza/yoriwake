@@ -138,6 +138,9 @@ internal object ProjectSettings {
         SettingsCatalog.ideStateStrict to { s: Source ->
             s.settings.ideStateStrict ?: s.extension { it.ideStateStrict.getOrElse(false) } ?: false
         },
+        SettingsCatalog.lineEndingsStrict to { s: Source ->
+            s.settings.lineEndingsStrict ?: s.extension { it.lineEndingsStrict.getOrElse(false) } ?: false
+        },
         SettingsCatalog.strict to { s: Source -> s.settings.strict ?: s.extension { it.strict.getOrElse(false) } ?: false },
     )
 

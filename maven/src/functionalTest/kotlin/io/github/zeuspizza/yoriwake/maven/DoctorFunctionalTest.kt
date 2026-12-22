@@ -201,6 +201,22 @@ class DoctorFunctionalTest {
     }
 
     @Test
+    fun `lineEndingsStrict is offered for the resources git checks out with other line endings`(@TempDir dir: File) {
+        val expected = "lib/src/test/resources/expected.txt"
+        val project = committed(dir, "", expected to "one\ntwo\n", "modp/src/main/resources/elsewhere.txt" to "one\n")
+        git(project, "config", "core.autocrlf", "true")
+        listOf(expected, "modp/src/main/resources/elsewhere.txt").forEach { File(project, it).delete() }
+        git(project, "checkout", "--", ".")
+
+        val output = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib").succeeded().output
+
+        assertContains(output, "lineEndingsStrict closes a gap")
+        assertContains(output, expected)
+        assertFalse("elsewhere.txt" in output, output)
+        assertContains(output, "<lineEndingsStrict>true</lineEndingsStrict>")
+    }
+
+    @Test
     fun `the root doctor json lists every module's gap once, with the executions that showed it`(@TempDir dir: File) {
         val project = committed(dir, "", nodeIdTest, "samples/other/pom.xml" to "<project/>\n", "web-ui/package.json" to "{}\n")
 

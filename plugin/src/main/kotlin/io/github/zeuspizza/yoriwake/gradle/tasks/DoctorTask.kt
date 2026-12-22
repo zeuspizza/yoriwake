@@ -133,6 +133,14 @@ internal abstract class DoctorTask : DefaultTask() {
     @get:Internal
     var testSourceDirs: List<String> = emptyList()
 
+    /** Each project's root-relative resource directories by source set, for those whose source sets Gradle reports. */
+    @get:Internal
+    var resourceSets: Map<String, Map<String, List<String>>> = emptyMap()
+
+    /** The directory each of this project's source sets processes its resources into, to the source set's name. */
+    @get:Internal
+    var resourceOutputs: Map<String, String> = emptyMap()
+
     /** The test task's first action no rule trusts, read once the task graph is ready, as a selecting run reads it. */
     @get:Internal
     abstract val untrustedAction: Property<String>
@@ -193,6 +201,7 @@ internal abstract class DoctorTask : DefaultTask() {
                 window = service.window.first,
                 moduleDirs = moduleDirs,
                 presentModules = presentModules(classpath.getOrDefault(emptyList())),
+                convertedText = { service.convertedText(resourceDirs(classpath.getOrDefault(emptyList()), rootDir, moduleDirs, moduleBuildDirs, resourceSets, resourceOutputs)) },
                 untrustedAction = untrustedAction.orNull,
                 testSourceDirs = testSourceDirs,
                 change = change.base?.let { base -> change.changed?.let { base to it } },
@@ -220,6 +229,35 @@ internal abstract class DoctorTask : DefaultTask() {
 
     internal companion object {
         const val AGGREGATE = "yoriwakeDoctor"
+
+        /**
+         * The root-relative resource directories whose files [classpath] holds, as processed or in a
+         * jar. A project in [sets] gives those of its source sets there: told by [outputs], by
+         * Gradle's `resources/<source set>` layout, or by a jar, `main`'s unless it is named as test
+         * fixtures. Any other project (Android, Kotlin Multiplatform) gives every `src/<name>/resources`.
+         */
+        internal fun resourceDirs(
+            classpath: List<File>,
+            rootDir: File,
+            moduleDirs: Map<String, String>,
+            buildDirs: Map<String, String>,
+            sets: Map<String, Map<String, List<String>>>,
+            outputs: Map<String, String>,
+        ): List<String> = moduleDirs.flatMap { (dir, path) ->
+            val buildDir = buildDirs[path] ?: return@flatMap emptyList()
+            val built = classpath.filter { it.absolutePath.startsWith(buildDir + File.separator) }
+            if (built.isEmpty()) return@flatMap emptyList()
+            val known = sets[path] ?: return@flatMap File(rootDir, "$dir/src").listFiles().orEmpty()
+                .filter { File(it, "resources").isDirectory }.map { "$dir/src/${it.name}/resources".removePrefix("/") }.sorted()
+            built.mapNotNull { entry ->
+                when {
+                    entry.absolutePath in outputs -> outputs.getValue(entry.absolutePath)
+                    entry.name.endsWith(".jar") -> if ("test-fixtures" in entry.name) "testFixtures" else "main"
+                    entry.parentFile.name == "resources" -> entry.name
+                    else -> null
+                }
+            }.distinct().flatMap { known[it].orEmpty() }
+        }.filterNot { it == ".." || it.startsWith("../") }.distinct()
 
         fun nameFor(testName: String) = "$AGGREGATE${testName.replaceFirstChar(Char::uppercase)}"
 
@@ -301,6 +339,12 @@ internal abstract class DoctorTask : DefaultTask() {
                         ?.flatMap { it.allSource.srcDirs }
                         ?.let { ForcingPaths.sourceDirs(project.rootDir, it) }
                         .orEmpty()
+                    task.resourceSets = projectFacts.sourceSets.mapNotNull { (dir, sets) ->
+                        projectFacts.moduleDirs[dir]?.let { path -> path to sets.associate { it.name to it.resourceDirs } }
+                    }.toMap()
+                    task.resourceOutputs = project.extensions.findByType(org.gradle.api.tasks.SourceSetContainer::class.java)
+                        ?.mapNotNull { set -> set.output.resourcesDir?.let { it.absolutePath to set.name } }
+                        ?.toMap().orEmpty()
                     // Read where the run reads it: once every plugin and afterEvaluate added its actions.
                     task.untrustedAction.set(project.provider {
                         val jacoco = test.extensions.findByName("jacoco") as? org.gradle.testing.jacoco.plugins.JacocoTaskExtension

@@ -1125,7 +1125,8 @@ Three things differ:
   (`eol=lf`, `-text`, `binary`) still compare by their bytes: one that differs only in its line
   endings runs every test, as `classpath-files-changed`. A test that asserts a text resource's exact
   bytes can pass in one checkout and fail in the other, and selection does not see that; pin such a
-  file with `eol=` in `.gitattributes` so every checkout writes it alike.
+  file with `eol=` in `.gitattributes` so every checkout writes it alike, or set
+  [`lineEndingsStrict`](#closing-the-known-gaps), which compares every classpath file by its bytes.
 - **Native libraries.** No Windows build is on the [reviewed list](#native-libraries), so on
   Windows every native library applies the wide rule.
 
@@ -2362,7 +2363,8 @@ The settings it suggests come in three blocks, never mixed:
   `normalizationStrict` for a runtime classpath normalization; `nativeReviewedStrict` for a reviewed
   native library on the classpath; `editedTestClassStrict` for a jar's discovery listener, filter or
   class orderer; `otherModulesStrict` for another module's directory a compiled class names;
-  `ideStateStrict` for a committed IDE file the map records a test reading; and, for
+  `ideStateStrict` for a committed IDE file the map records a test reading; `lineEndingsStrict` for a
+  tracked text resource this checkout holds with other line endings than git keeps; and, for
   the build, `trustedMaps` for a CI file that restores the map on pull requests
   without the action and without a trusted list ([how to write one](#who-can-write-the-map-you-restore)).
 - **Opt-ins that run fewer tests** are the settings that can skip a test the safe rule would run
@@ -2431,7 +2433,9 @@ offers gets a history, printed per task after the replay section and written to 
     commit's paths do not show; a changed resource of the sources counts by its own path, ignored
     or not, unless notReadByTests lists it;
   - `nativeReviewedStrict`: a commit's paths do not show whether a reviewed native library reads a
-    changed class.
+    changed class;
+  - `lineEndingsStrict`: a commit's paths do not show which checkout the map or selection record
+    comes from.
 - **Cost:** from the replay alone, which decides `pathIgnoreNodeStrict` and `pathIgnoreDefaults =
   false` at every commit as rows of their own (never in a combined row or a recommendation): the
   tests the setting runs beyond the default's over every judged commit (`pathIgnoreDefaults = false`
@@ -2566,6 +2570,20 @@ element.
   you work. Set it on the runs that record too: one rewritten and restored while its tests ran is
   noticed only by a recording made with it. The doctor offers it when the map records a test JVM reading a committed one, and says
   `not-checked` when one is committed and no map records what every test JVM read.
+- `lineEndingsStrict`: a copy of a tracked text file git checks out with `\r\n` compares with its
+  line endings aside, so a test that asserts such a resource's exact bytes is skipped when the map
+  or selection record comes from a checkout with other line endings ([Windows](#windows)). Set,
+  every classpath file compares by its bytes: such a map runs the tests recorded reading each
+  converted resource, or every test when the map cannot say which, and such a selection record is
+  not used. Within one checkout, only a file rewritten with other line endings counts as changed
+  that did not before. Set it on the runs that record too: a map recorded without it leaves line
+  endings out, so it runs every test (`classpath-files-unrecorded`) until one is recorded with it,
+  and a selection record made without it is not used. It covers what is on the test classpath: a
+  test that opens a tracked file by its path in the source tree still sees no change when only the
+  checkout's line endings differ, so pin that file. The doctor offers it when this checkout holds a
+  tracked file of the task's resource directories with `\r\n` that git keeps with `\n` and
+  `.gitattributes` does not pin (`eol=`, `-text`); pinning the files a test reads byte for byte
+  closes the gap without the setting.
 
 `strict` turns on every such setting that needs no input from you: today `pathIgnoreNodeStrict`,
 `pathIgnoreDefaults = false` and each of the settings above, and each such setting a later release
@@ -3320,7 +3338,8 @@ the Gradle plugin.
   plugin entry of its own taking the root's; the `-D` of the same name overrides each of the last
   five. So are the settings that
   [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
-  `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>` and `<strict>`, each overridden by its `-D`.
+  `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>`, `<lineEndingsStrict>` and `<strict>`, each overridden by
+  its `-D`.
   `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
   `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
   (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for
