@@ -229,7 +229,7 @@ internal class Recording(
         // For the audit, before the declines below, so a declined execution still says what it runs
         // on and why it was declined. A module from a repository is this invocation's, not the build's.
         val framework = facts.framework
-        Audit.TaskFacts.write(mapDir, framework, parallelism = inJvm, agentNotOnArgLine = agentMissing.takeIf { it })
+        Audit.TaskFacts.write(mapDir, facts.reported, parallelism = inJvm, agentNotOnArgLine = agentMissing.takeIf { it })
         // Under recordSequentially on the JUnit Platform, a run asked only to record turns the engines'
         // parallel switches off, found or not, and any other run keeps them and captures nothing.
         val sequential = modules[project.id]?.get(SettingsCatalog.recordSequentially) == true

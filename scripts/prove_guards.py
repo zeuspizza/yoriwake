@@ -216,6 +216,7 @@ BUILD_FILE_REACH = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/cha
 POM_REACH = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/PomReach.kt"
 CLASSPATH_VIEW = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/ClasspathView.kt"
 NOT_READ = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/NotRead.kt"
+DECLARATIONS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/Declarations.kt"
 PATH_IGNORE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/PathIgnore.kt"
 SELECTION_WIRING = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/SelectionWiring.kt"
 IGNORED_DIRECTORY = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/IgnoredDirectorySource.kt"
@@ -345,6 +346,8 @@ MCP_BUILD_QUERY = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/BuildQuery
 MCP_SELECT_TESTS = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/SelectTestsTool.java"
 REPLAY_CLASSIFY = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/replay/Classify.java"
 REPLAY_STEP = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/replay/Step.java"
+REPLAY_RUNNER = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/replay/Runner.java"
+REPLAY_SUBMODULE_KEYS = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/replay/SubmoduleKeys.java"
 REPLAY_REPORT = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/replay/Report.java"
 DOCTOR_WIZARD = "mcp/src/main/java/io/github/zeuspizza/yoriwake/mcp/doctor/Wizard.java"
 # The user docs whose names, flags, tokens and printed lines the reference suite checks against the
@@ -653,6 +656,8 @@ def unit_suite():
          # The complement run: the selection record a complement run leaves tests out by, its
          # merge, its stamp and its removal.
          "--tests", "*SelectionRecordTest*",
+         # The build's dependsOn entries, read into the globs a changed path is matched against.
+         "--tests", "*change.DeclarationsTest*",
          # The full-run marker: how commit messages are read for it.
          "--tests", "*CommitScanTest*",
          # What a forced run says about its untracked paths: one git call however many there are.
@@ -803,8 +808,10 @@ def decoder_suite():
 def maven_unit_suite():
     """The Maven plugin's unit tests of the classpath digest a Maven build stamps its record with,
     of the entry jar it nests, of the test results a replayed build reports, of what the trial
-    refuses before any build, and of where the agent jar is extracted."""
-    done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--tests", "*McpJarBundleTest*", "--tests", "*ReplayTrialTest*", "--tests", "*TrialChecksTest*", "--tests", "*AgentJarLocationTest*", "--rerun"])
+    refuses before any build, of where the agent jar is extracted, and of the framework an
+    execution is reported on."""
+    done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--tests", "*McpJarBundleTest*", "--tests", "*ReplayTrialTest*", "--tests", "*TrialChecksTest*", "--tests", "*AgentJarLocationTest*",
+                   "--tests", "*RunDeclinesTest*", "--rerun"])
     if done.returncode == 0:
         return []
     lines = (done.stdout + done.stderr).splitlines()
@@ -5436,6 +5443,11 @@ MUTATIONS = [
      '            (default && srcProtects(directories, declaration, entry)) || declaration.sourceDirs.any { path.startsWith("$it/") } -> Protection.SOURCE_SET',
      '            srcProtects(directories, declaration, entry) || declaration.sourceDirs.any { path.startsWith("$it/") } -> Protection.SOURCE_SET',
      unit_suite, "the build's own entry leaves out a file under src that no declared root holds"),
+    # A space around the glob matches no path, so the entry would protect nothing.
+    ("a space around a dependsOn glob is matched as part of it", DECLARATIONS,
+     "            val glob = written.trim()\n",
+     "            val glob = written\n",
+     unit_suite, "a space around an entry's glob is not part of it"),
     ("pathIgnore leaves out a build file", PATH_IGNORE,
      "            isBuildFile(segments.last(), directories) ||",
      "            false ||",
@@ -6994,9 +7006,15 @@ MUTATIONS = [
     # Maven records the framework its executions run on, or every audit lists `framework-unknown`,
     # whose remedy no Maven run can clear.
     ("Maven records no framework for the audit", MAVEN_RECORDING,
-     "        Audit.TaskFacts.write(mapDir, framework, parallelism = inJvm, agentNotOnArgLine = agentMissing.takeIf { it })\n",
+     "        Audit.TaskFacts.write(mapDir, facts.reported, parallelism = inJvm, agentNotOnArgLine = agentMissing.takeIf { it })\n",
      "",
      maven_suite, "an execution on JUnit 4 alone audits as off the Platform with a Maven remedy"),
+    # From Surefire 3.6 plain JUnit 4 runs on the Platform and narrows: the classpath's framework
+    # alone would print a blocker that does not hold.
+    ("the Maven audit and doctor read plain JUnit 4 on the Platform as off it", MAVEN_RUN_DECLINES,
+     "        val reported get() = if (onPlatform && parallelism == null) Audit.TaskFacts.PLATFORM else framework\n",
+     "        val reported get() = framework\n",
+     maven_unit_suite, "plain JUnit 4 is reported on the Platform where Surefire runs it there, unless it runs in parallel"),
     # A run declined because its argLine drops the JaCoCo agent says so to the audit, which can
     # read no argLine of its own: prepare-agent sets it only in a run.
     ("Maven records no argLine decline for the audit", MAVEN_RECORDING,
@@ -7585,6 +7603,20 @@ MUTATIONS = [
      "            if (!leftMapCurrent.test(step)) {\n",
      "            if (false) {\n",
      mcp_unit_suite, "aMapOlderThanAStepThatShouldHaveDatedItIsNotDated"),
+    # `git submodule update --init` in the worktree writes the keys to the config the user's checkout
+    # shares: left there, a submodule the user never initialised counts as active in it.
+    ("a replay that ends leaves its submodule keys in the user's config", REPLAY_RUNNER,
+     "                boolean settled = submodules.restore(out, \"replay\");\n",
+     "                boolean settled = true;\n",
+     mcp_unit_suite, "aReplayThatEndsTakesItsSubmoduleKeysOutOfTheConfigAndLeavesTheUsersOwn"),
+    ("a stopped trial leaves its submodule keys in the user's config", REPLAY_RUNNER,
+     "                submodules.restore(out, \"trial\");\n            }\n        }, \"yoriwake-trial-stop\");\n",
+     "            }\n        }, \"yoriwake-trial-stop\");\n",
+     mcp_unit_suite, "aStoppedTrialTakesItsSubmoduleKeysOutOfTheConfigAndLeavesTheUsersOwn"),
+    ("a replay takes back a submodule key the user set since", REPLAY_SUBMODULE_KEYS,
+     "                if (state.getProperty(note).equals(config.get(key)) && (",
+     "                if ((",
+     mcp_unit_suite, "aSubmoduleTheUserSwitchedOffIsOffAgainAndAValueTheUserSetSinceStays"),
     ("the replay's report drops what a share is not", REPLAY_REPORT,
      '        md.append("\\n").append(ONE_REPOSITORY).append("\\n\\n").append(NOT_A_SPEED).append("\\n");\n',
      '        md.append("\\n");\n',

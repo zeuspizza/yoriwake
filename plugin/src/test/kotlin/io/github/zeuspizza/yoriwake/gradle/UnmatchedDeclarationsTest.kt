@@ -32,7 +32,7 @@ class UnmatchedDeclarationsTest {
             listOf("docker/compose.yaml", "docker/compose.yml", "src/main/resources/db/migrations/**"), git,
         )
 
-        assertEquals(setOf("docker/compose.yml", "src/main/resources/db/migrations/**"), unmatched)
+        assertEquals(setOf("docker/compose.yml", "src/main/resources/db/migrations/**"), unmatched.keys)
     }
 
     @Test
@@ -43,7 +43,7 @@ class UnmatchedDeclarationsTest {
 
         assertEquals(
             listOf("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ":(literal)docker", ":(literal)a/b"),
-            git.asked.single(),
+            git.asked.first(),
         )
     }
 
@@ -51,18 +51,18 @@ class UnmatchedDeclarationsTest {
     fun `a glob starting with a wildcard is answered from the whole root`() {
         val git = Listing("deploy/compose.yml")
 
-        assertEquals(emptySet(), UnmatchedDeclarations.unmatched(listOf("**/compose.yml"), git))
+        assertEquals(emptyMap(), UnmatchedDeclarations.unmatched(listOf("**/compose.yml"), git))
         assertEquals(".", git.asked.single().last())
     }
 
     @Test
     fun `a double star over no file at all is reported`() {
-        assertEquals(setOf("empty/**"), UnmatchedDeclarations.unmatched(listOf("empty/**"), Listing()))
+        assertEquals(setOf("empty/**"), UnmatchedDeclarations.unmatched(listOf("empty/**"), Listing()).keys)
     }
 
     @Test
     fun `git that cannot answer reports nothing`() {
-        assertEquals(emptySet(), UnmatchedDeclarations.unmatched(listOf("docker/compose.yml")) { null })
+        assertEquals(emptyMap(), UnmatchedDeclarations.unmatched(listOf("docker/compose.yml")) { null })
     }
 
     @Test
@@ -80,7 +80,50 @@ class UnmatchedDeclarationsTest {
             ChangeDetection.rawGit(dir, it)
         }
 
-        assertEquals(setOf("build/fixtures/*.json"), unmatched)
+        assertEquals(setOf("build/fixtures/*.json"), unmatched.keys)
+    }
+
+    @Test
+    fun `a glob below a submodule names the submodule, a submodule's own path is matched`(@TempDir dir: File) {
+        fun git(vararg arguments: String) = check(
+            ProcessBuilder(listOf("git") + arguments).directory(dir).redirectErrorStream(true).start().waitFor() == 0,
+        )
+        git("init", "-q")
+        File(dir, "shared/docs").mkdirs()
+        File(dir, "shared/docs/a.md").writeText("a\n")
+        File(dir, "shared/specs").mkdirs()
+        git("add", ".")
+        // The index entry a submodule is, without cloning one.
+        git("update-index", "--add", "--cacheinfo", "160000,${"1".repeat(40)},shared/specs")
+
+        val entries = UnmatchedDeclarations.entries(
+            listOf(
+                "shared/specs/*.yaml" to "/shared/specs/*.yaml", "shared/specs/v1/api.yaml" to "specs/v1/api.yaml",
+                "shared/specs" to "/shared/specs", "shared/specs/**" to "/shared/specs/**",
+                "shared/specs-old/*.yaml" to "/shared/specs-old/*.yaml", "shared/docs/*.txt" to "/shared/docs/*.txt",
+            ),
+        ) { ChangeDetection.rawGit(dir, it) }
+
+        assertEquals(
+            listOf(
+                UnmatchedDeclarations.Entry("/shared/specs/*.yaml", "shared/specs"),
+                UnmatchedDeclarations.Entry("specs/v1/api.yaml", "shared/specs"),
+                UnmatchedDeclarations.Entry("/shared/specs-old/*.yaml", null),
+                UnmatchedDeclarations.Entry("/shared/docs/*.txt", null),
+            ),
+            entries,
+        )
+        val remedy = "matches no file in the repository, so it protects nothing; git lists the submodule 'shared/specs' " +
+            "as one path, so name that path: '/shared/specs'."
+        assertEquals(
+            "[yoriwake] :app:test: dependsOn entry 'specs/v1/api.yaml' $remedy",
+            UnmatchedDeclarations.entryLine(":app:test", entries[1]),
+        )
+        val tag = UnmatchedDeclarations.Tag("specs/*.yaml", "shared/specs/*.yaml", setOf("dev.OneTest"))
+        assertEquals(
+            "[yoriwake] :app:test: tag 'yoriwake-depends-on:specs/*.yaml' on dev.OneTest $remedy",
+            UnmatchedDeclarations.tagLine(":app:test", tag, "shared/specs"),
+        )
     }
 
     @Test
@@ -102,7 +145,7 @@ class UnmatchedDeclarationsTest {
         assertEquals(
             "[yoriwake] :app:test: tag 'yoriwake-depends-on:db/**' on dev.OneTest (2 test classes) matches no file " +
                 "in the repository, so it protects nothing; check its spelling.",
-            UnmatchedDeclarations.tagLine(":app:test", tags!![1]),
+            UnmatchedDeclarations.tagLine(":app:test", tags!![1], null),
         )
     }
 

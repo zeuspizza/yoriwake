@@ -32,8 +32,19 @@ internal class RunDeclines(private val session: MavenSession, private val fork: 
         val junit4Provider: String? = null,
         val namedJUnit4Provider: String? = null,
     ) {
-        /** Whether the JUnit Platform runs the tests: from Surefire 3.6.0, or with an engine added to it, plain JUnit 4's too. */
-        val onPlatform get() = framework == Audit.TaskFacts.PLATFORM || framework == Audit.TaskFacts.JUNIT4 && junit4Provider == null
+        /**
+         * Whether the JUnit Platform runs the tests: from Surefire 3.6.0, or with an engine added to
+         * it, plain JUnit 4's too, unless the POM names a JUnit 4 provider, which Surefire then takes.
+         */
+        val onPlatform get() = framework == Audit.TaskFacts.PLATFORM ||
+            framework == Audit.TaskFacts.JUNIT4 && junit4Provider == null && namedJUnit4Provider == null
+
+        /**
+         * The framework the audit and the doctor name: the Platform wherever it runs the tests, plain
+         * JUnit 4's included. Beside in-JVM parallelism the classpath's own stays, since
+         * `recordSequentially`, which they would offer on the Platform, does not cover plain JUnit 4.
+         */
+        val reported get() = if (onPlatform && parallelism == null) Audit.TaskFacts.PLATFORM else framework
 
         /** Whether `narrowPlainRunners` can leave out classes here: Surefire's JUnit 4.7 provider filters descriptions, not runners. */
         val judgesPlainRunners get() = junit4Provider == "surefire-junit4"

@@ -185,6 +185,10 @@ internal abstract class ExplainTask : DefaultTask() {
     @get:Internal("a fact of the test task; the task is untracked")
     abstract val plainJUnit4: Property<Boolean>
 
+    /** Whether the test task runs on the JUnit Platform, read when the entry is stored. */
+    @get:Internal("a fact of the test task; the task is untracked")
+    abstract val onPlatform: Property<Boolean>
+
     @get:Internal("where git runs, not a set of files this task reads")
     lateinit var rootDir: File
 
@@ -260,8 +264,6 @@ internal abstract class ExplainTask : DefaultTask() {
         /** The build's `alwaysRun` patterns, which the run hands its test JVM. */
         val alwaysRun: List<String>,
         val classGranularity: Boolean,
-        /** Whether the task runs on the JUnit Platform, read as the configuration cache stores its entry. */
-        val platform: org.gradle.api.provider.Provider<Boolean>,
     )
 
     /**
@@ -336,8 +338,8 @@ internal abstract class ExplainTask : DefaultTask() {
      * Whether a selecting run of this task runs every test because it is off the JUnit Platform:
      * only the Platform's filter deselects, and plain JUnit 4 only with `narrowPlainRunners`.
      */
-    private fun offPlatformRunsEverything(options: QueryOptions, narrowPlainRunners: Boolean): Boolean =
-        !options.platform.getOrElse(true) &&
+    private fun offPlatformRunsEverything(narrowPlainRunners: Boolean): Boolean =
+        !onPlatform.getOrElse(true) &&
             !(plainJUnit4.getOrElse(false) && (narrowPlainRunners || narrowsPlainJUnit4.getOrElse(false)))
 
     private fun offPlatformReason() =
@@ -670,7 +672,7 @@ internal abstract class ExplainTask : DefaultTask() {
                             variantProperties.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, it.joinToString(","))
                         }
                         val variantInputs = FilterRule.resolveInputs { variantProperties.getProperty(it) }
-                        if (offPlatformRunsEverything(query!!, variant.narrowPlainRunners)) {
+                        if (offPlatformRunsEverything(variant.narrowPlainRunners)) {
                             QueryReport.VariantAnswer.everything(null, offPlatformReason(), ids.size)
                         } else {
                             QueryReport.VariantAnswer.of(
@@ -730,7 +732,7 @@ internal abstract class ExplainTask : DefaultTask() {
             query?.let { options ->
                 options.alwaysRun.takeIf { it.isNotEmpty() }?.let { properties.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, it.joinToString(",")) }
                 val inputs = FilterRule.resolveInputs { properties.getProperty(it) }
-                if (offPlatformRunsEverything(options, false)) {
+                if (offPlatformRunsEverything(false)) {
                     answerEverything(base, null, offPlatformReason(), null)
                     return
                 }
@@ -761,6 +763,8 @@ internal abstract class ExplainTask : DefaultTask() {
                     .forEach { (prefix, reason) ->
                         logger.lifecycle("[yoriwake]     $prefix: $reason")
                     }
+            } else if (offPlatformRunsEverything(false)) {
+                logger.lifecycle("[yoriwake] $taskPath would run everything: ${offPlatformReason()}")
             } else {
                 val known = decision.knownTests()
                 val selected = decision.selectedCount()
@@ -849,7 +853,7 @@ internal abstract class ExplainTask : DefaultTask() {
             QueryReport.decided(
                 common, answer, scoped, facts.testOutputs.files, facts.classpath.files, ::isAgentJar, options.alwaysRun,
                 scopedDependsOn = scopedDeclared.map { it.second },
-                platform = options.platform.getOrElse(true), classGranularity = options.classGranularity, limit = options.limit.orNull,
+                platform = onPlatform.getOrElse(true), classGranularity = options.classGranularity, limit = options.limit.orNull,
             )
         )
     }
@@ -924,6 +928,7 @@ internal abstract class ExplainTask : DefaultTask() {
                     narrowPlainRunners && test.options is org.gradle.api.tasks.testing.junit.JUnitOptions
                 })
                 task.plainJUnit4.set(project.provider { test.options is org.gradle.api.tasks.testing.junit.JUnitOptions })
+                task.onPlatform.set(project.provider { test.options is org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions })
                 if (scope is ScopeOutcome.NotApplied) {
                     task.declined = scope.detail
                     task.declinedKind = scope.kind.token
@@ -1017,7 +1022,6 @@ internal abstract class ExplainTask : DefaultTask() {
             // No group: run through the project's `yoriwakeQuery`, which carries the options.
             project.tasks.register(queryNameFor(testName), ExplainTask::class.java) { task ->
                 task.description = "Answers which tests a selecting run of $testName would run, into query.json"
-                val test = project.tasks.named(testName, Test::class.java)
                 task.query = QueryOptions(
                     files = query.flatMap { it.askedFiles },
                     classes = query.flatMap { it.askedClasses },
@@ -1027,7 +1031,6 @@ internal abstract class ExplainTask : DefaultTask() {
                     variants = query.flatMap { it.variants },
                     alwaysRun = values[SettingsCatalog.alwaysRun],
                     classGranularity = settings.classGranularity,
-                    platform = test.map { it.options is org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions },
                 )
                 configure(task)
             }

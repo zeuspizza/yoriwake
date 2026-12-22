@@ -31,7 +31,9 @@ internal object Declarations {
     fun parse(entries: List<String>, projectDir: String, owner: String, testTasks: Set<String>): List<Declaration> =
         entries.map { entry ->
             val task = entry.substringBefore('=', "")
-            val (glob, inside) = ScopedEntry.split(entry.substringAfter('=', ""))
+            // Trimmed as Maven trims it: a space around the glob would match no path.
+            val (written, inside) = ScopedEntry.split(entry.substringAfter('=', "").trim())
+            val glob = written.trim()
             fun refuse(why: String): Nothing = throw InvalidUserDataException(
                 "[yoriwake] $owner: dependsOn holds '$entry', which $why. An entry is a `Test` task's name, `=`, " +
                     "and an Ant-style glob relative to this project, or to the root project with a leading `/`: " +

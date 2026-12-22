@@ -144,7 +144,7 @@ class DoctorMojo : AbstractMojo() {
                     captureTask = "mvn verify",
                     scopeRefusal = declined,
                     testJava = testJava(configuration),
-                    framework = facts?.framework,
+                    framework = facts?.reported,
                     judgesPlainRunners = facts?.judgesPlainRunners == true,
                     parallelism = facts?.parallelism,
                     settings = SettingSnapshot.of(module, Doctor.SETTINGS),

@@ -27,11 +27,25 @@ class DeclarationsTest {
     }
 
     @Test
+    fun `a space around an entry's glob is not part of it`() {
+        val parsed = Declarations.parse(listOf("test= /docker/** ", "test= db/** {*MigrationTest} "), "app", ":app", tasks)
+
+        assertEquals(
+            listOf(
+                Declarations.Declaration("test", "/docker/**", "docker/**"),
+                Declarations.Declaration("test", "db/**", "app/db/**", listOf("*MigrationTest")),
+            ),
+            parsed,
+        )
+    }
+
+    @Test
     fun `an entry that matches every path, names no test task, or is not task=glob fails naming itself`() {
         for ((entry, why) in listOf(
             "test=**" to "matches every path",
             "test=/**" to "matches every path",
             "test=" to "is empty",
+            "test= " to "is empty",
             "smokeTest=/docker/**" to "names no `Test` task of this project (it has integrationTest, test)",
             "/docker/**" to "is not `task=glob`",
             "test=docker/{a,b}.yml" to "braces are not supported",

@@ -17,20 +17,41 @@ internal object UnmatchedDeclarations {
     /** A tag the last test run saw: its glob as written, root-relative, and the test classes carrying it. */
     data class Tag(val glob: String, val resolved: String, val classes: Set<String>)
 
+    /** A `dependsOn` glob, as written, that matches no file, and the submodule it lies below, null for none. */
+    data class Entry(val glob: String, val submodule: String?)
+
     /**
      * Those of [resolved] (root-relative globs) that match no file of the listing [git] answers from
-     * the root; empty when git could not answer, since a missing warning costs no more than today.
+     * the root, each with the submodule it lies below, null for none; empty when git could not
+     * answer, since a missing warning costs no more than today.
      */
-    fun unmatched(resolved: Collection<String>, git: (List<String>) -> String?): Set<String> {
+    fun unmatched(resolved: Collection<String>, git: (List<String>) -> String?): Map<String, String?> {
         val checked = resolved.filter { PathGlob.problem(it) == null }.toSet()
-        if (checked.isEmpty()) return emptySet()
+        if (checked.isEmpty()) return emptyMap()
         // Narrowed to each glob's literal directory, so the listing follows the declarations, not the repository.
         val pathspecs = checked.map(::literalDirectory).distinct().map { if (it.isEmpty()) "." else ":(literal)$it" }
         val listed = git(listOf("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--") + pathspecs)
-            ?: return emptySet()
+            ?: return emptyMap()
         val files = listed.split('\u0000').filter(String::isNotEmpty)
-        return checked.filterTo(sortedSetOf()) { glob -> files.none { PathGlob.matches(glob, it) } }
+        val unmatched = checked.filterTo(sortedSetOf()) { glob -> files.none { PathGlob.matches(glob, it) } }
+        val submodules = submodulesAbove(unmatched, git)
+        return unmatched.associateWith { glob -> submodules.firstOrNull { "${literalDirectory(glob)}/".startsWith("$it/") } }
     }
+
+    /**
+     * The submodules among the literal directories of [globs] and those above them. git lists a
+     * submodule as one path and answers nothing for a path inside it, so they are asked for from the
+     * topmost directory down, in the index alone.
+     */
+    private fun submodulesAbove(globs: Collection<String>, git: (List<String>) -> String?): List<String> {
+        val tops = globs.map { literalDirectory(it).substringBefore('/') }.filter(String::isNotEmpty).distinct()
+        if (tops.isEmpty()) return emptyList()
+        val staged = git(listOf("ls-files", "-z", "--stage", "--") + tops.map { ":(literal)$it" }) ?: return emptyList()
+        return staged.split('\u0000').filter { it.startsWith(SUBMODULE_MODE) }.map { it.substringAfter('\t') }
+    }
+
+    /** What `ls-files --stage` starts a submodule's line with. */
+    private const val SUBMODULE_MODE = "160000 "
 
     /** The directories before a glob's first wildcard segment, `""` for one that starts with a wildcard. */
     internal fun literalDirectory(glob: String): String {
@@ -93,11 +114,12 @@ internal object UnmatchedDeclarations {
         "[yoriwake] $taskPath: dependsOn test pattern '$pattern' (for the root-relative glob '$glob') matched " +
             "NO test, so it protects nothing; check its spelling."
 
-    /** The globs, as written, of [declared] (`resolved to glob`) that match no file. */
-    fun entries(declared: List<Pair<String, String>>, git: (List<String>) -> String?): List<String> {
-        val unmatched = unmatched(declared.map { it.first }, git)
-        return declared.filter { it.first in unmatched }.map { it.second }
-    }
+    /** Those of [declared] (`resolved to glob`) that match no file. */
+    fun entries(declared: List<Pair<String, String>>, git: (List<String>) -> String?): List<Entry> =
+        entriesOf(declared, unmatched(declared.map { it.first }, git))
+
+    private fun entriesOf(declared: List<Pair<String, String>>, unmatched: Map<String, String?>): List<Entry> =
+        declared.filter { it.first in unmatched }.map { Entry(it.second, unmatched[it.first]) }
 
     /** What explain reports: the unmatched `dependsOn` globs as written, and the last test run's unmatched tags. */
     data class Explained(val entries: List<String>, val tags: List<Tag>)
@@ -118,24 +140,30 @@ internal object UnmatchedDeclarations {
     ): Explained {
         val tags = tags(mapDir, projectDir)
         val unmatched = unmatched(declared.map { it.first } + tags.orEmpty().map { it.resolved }, git)
-        val explained = Explained(
-            declared.filter { it.first in unmatched }.map { it.second },
-            tags.orEmpty().filter { it.resolved in unmatched },
-        )
-        explained.entries.forEach { warn(entryLine(taskPath, it)) }
-        explained.tags.forEach { warn(tagLine(taskPath, it, lastRun = true)) }
+        val entries = entriesOf(declared, unmatched)
+        val explained = Explained(entries.map { it.glob }, tags.orEmpty().filter { it.resolved in unmatched })
+        entries.forEach { warn(entryLine(taskPath, it)) }
+        explained.tags.forEach { warn(tagLine(taskPath, it, unmatched[it.resolved], lastRun = true)) }
         if (tags == null) info("[yoriwake] $taskPath: yoriwake-depends-on tags are checked when the tests run; no run has recorded them yet.")
         return explained
     }
 
-    fun entryLine(taskPath: String, glob: String): String =
-        "[yoriwake] $taskPath: dependsOn entry '$glob' matches no file in the repository, so it protects nothing; " +
-            "check its spelling."
+    fun entryLine(taskPath: String, entry: Entry): String =
+        "[yoriwake] $taskPath: dependsOn entry '${entry.glob}' matches no file in the repository, so it protects nothing; " +
+            remedy(entry.submodule)
 
-    /** [lastRun] marks a tag explain read from the last test run's record rather than from this run. */
-    fun tagLine(taskPath: String, tag: Tag, lastRun: Boolean = false): String =
+    /** A bump changes the submodule's own path, so that is what a declaration can name; a leading `/` anchors it at the root. */
+    private fun remedy(submodule: String?): String =
+        if (submodule == null) "check its spelling."
+        else "git lists the submodule '$submodule' as one path, so name that path: '/$submodule'."
+
+    /**
+     * [submodule] is the one the tag's glob lies below, null for none. [lastRun] marks a tag explain
+     * read from the last test run's record rather than from this run.
+     */
+    fun tagLine(taskPath: String, tag: Tag, submodule: String?, lastRun: Boolean = false): String =
         "[yoriwake] $taskPath: tag '${DependsOn.TAG_PREFIX}${tag.glob}' on ${tag.classes.first()}" +
             (if (tag.classes.size > 1) " (${tag.classes.size} test classes)" else "") +
             (if (lastRun) ", as of the last test run," else "") +
-            " matches no file in the repository, so it protects nothing; check its spelling."
+            " matches no file in the repository, so it protects nothing; " + remedy(submodule)
 }
