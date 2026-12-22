@@ -644,6 +644,24 @@ class GeneratedClasspathFilesFunctionalTest : FunctionalTestSupport() {
         )
     }
 
+    /**
+     * Why the doctor checks no commit for `normalizationStrict`: a resource of the sources counts by
+     * its own path though the normalization ignores it, and only a generated file is left out.
+     */
+    @Test
+    fun `an edited test resource the normalization ignores still forces on its source path`(@TempDir dir: File) {
+        fixture(dir, "normalization { runtimeClasspath { ignore(\"static.txt\") } }")
+        capture(dir)
+        File(app(dir), "src/test/resources/static.txt").writeText("two\n")
+
+        val output = select(dir)
+
+        assertTrue("dev.sample.AaInfoTest" in ranTests(app(dir)), output)
+        assertEquals("unmappable-paths", decisionNotes(dir)[AgentContract.FULL_RUN_KIND_NOTE], output)
+        assertContains(output, "the build's runtime classpath normalization left out 1 changed file(s) of build output")
+        assertContains(output, "app/build/resources/test/static.txt")
+    }
+
     @Test
     fun `a build time stamped into a sibling jar's manifest that no test reads runs nothing more`(@TempDir dir: File) {
         fixture(dir, "", libTest, readsManifests = false)
