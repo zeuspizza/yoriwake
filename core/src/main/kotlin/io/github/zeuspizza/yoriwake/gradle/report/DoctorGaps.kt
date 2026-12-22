@@ -331,8 +331,8 @@ internal object DoctorGaps {
         val named = facts.namedInClasses(modules)?.sorted()
             ?: return Unread("Whether a class names another module's directory", "the task's classes could not be read")
         return if (named.isEmpty()) null else Evidence(
-            "a compiled class of this task names the directory of another module, whose changed files a " +
-                "selecting run leaves out where the task can neither load nor name the file itself",
+            "a compiled class of this task names the directory of another module, whose changed files, in and " +
+                "outside its `src/`, a selecting run leaves out where the task can neither load nor name the file itself",
             listOf(firstOf(named)),
             roots = named,
         )

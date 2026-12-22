@@ -660,7 +660,7 @@ public abstract class YoriwakeExtension {
     /**
      * Counts every other module's changed file as a change for this project's tests:
      * `otherModulesStrict = true`, or `-Pyoriwake.otherModulesStrict` for one invocation. A source,
-     * build script or `src` file of a module the test task neither loads nor names is then no longer
+     * build script or other file of a module the test task neither loads nor names is then no longer
      * left out, for a test that reaches it by joined names, a tree walk or the repository root. Off
      * by default.
      */

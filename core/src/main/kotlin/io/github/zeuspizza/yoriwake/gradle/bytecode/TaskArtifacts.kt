@@ -328,9 +328,14 @@ internal class TaskArtifacts(
      * Which of these repository paths any compiled class on the classpath can name; a test can only
      * read a file it can name. [naming] says what counts as naming one; an ancestor counts for paths
      * assembled at runtime. Known limit: a test that walks the repository from its root names
-     * nothing, and under [Naming.CLASS_SOURCE] neither does one that joins single names.
+     * nothing, and under [Naming.CLASS_SOURCE] neither does one that joins single names. [looseIn]
+     * gives the module directory of a path outside that module's `src`; see [needles].
      */
-    fun pathsNamedInClasses(paths: Collection<String>, naming: Naming = Naming.ANCESTORS): Set<String> {
+    fun pathsNamedInClasses(
+        paths: Collection<String>,
+        naming: Naming = Naming.ANCESTORS,
+        looseIn: (path: String) -> String? = { null },
+    ): Set<String> {
         if (paths.isEmpty()) {
             return emptySet()
         }
@@ -341,7 +346,7 @@ internal class TaskArtifacts(
         // A non-ASCII path counts as named: class files hold modified UTF-8, so its bytes vary.
         val unsearchable = paths.filterTo(mutableSetOf()) { path -> path.any { it.code > 127 } }
         val needlesByPath = (paths - unsearchable).associateWith { path ->
-            needles(path, naming).filter { it.isNotEmpty() }.map { it.toByteArray(Charsets.ISO_8859_1) }
+            needles(path, naming, looseIn(path)).filter { it.isNotEmpty() }.map { it.toByteArray(Charsets.ISO_8859_1) }
         }
         if (needlesByPath.isEmpty()) {
             return unsearchable
@@ -357,8 +362,12 @@ internal class TaskArtifacts(
         return found + unsearchable
     }
 
-    /** The strings that name [path] under [naming]; see [Naming]. */
-    internal fun needles(path: String, naming: Naming): Set<String> {
+    /**
+     * The strings that name [path] under [naming]; see [Naming]. [looseIn] is its module's directory
+     * when it lies outside the module's `src`, whose name then starts the module's part of the path;
+     * a test can also list that directory whole (`../beta`), with the file right in it.
+     */
+    internal fun needles(path: String, naming: Naming, looseIn: String? = null): Set<String> {
         if (naming == Naming.CLASS_SOURCE) {
             val segments = path.split('/')
             val forms = mutableSetOf(path)
@@ -367,8 +376,7 @@ internal class TaskArtifacts(
             }
             // From the module's own name on, as `../beta/src/main/java` names a nested module, and
             // its build output, which a test can read by path without depending on the module.
-            // Every `src` counts: a module kept under a directory named `src` has two.
-            segments.indices.filter { it > 0 && segments[it] == "src" }.forEach { src ->
+            fun fromModule(src: Int) {
                 (src until segments.size).mapTo(forms) { end -> segments.subList(src - 1, end + 1).joinToString("/") }
                 val moduleDir = segments.subList(0, src).joinToString("/")
                 // A build directory the module sets itself (`out`) is read by path like the default.
@@ -378,6 +386,12 @@ internal class TaskArtifacts(
                 }
                 // One set outside the module (`<root>/build/beta`) holds none of the forms above.
                 forms += buildDirForms(moduleDir)
+            }
+            // Every `src` counts: a module kept under a directory named `src` has two.
+            segments.indices.filter { it > 0 && segments[it] == "src" }.forEach { src -> fromModule(src) }
+            if (looseIn != null) {
+                fromModule(looseIn.split('/').size)
+                forms += "../" + looseIn.substringAfterLast('/')
             }
             return forms
         }

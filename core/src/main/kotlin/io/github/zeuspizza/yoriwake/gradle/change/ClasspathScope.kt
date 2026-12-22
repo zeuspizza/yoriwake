@@ -11,12 +11,12 @@ package io.github.zeuspizza.yoriwake.gradle.change
  * neither hands its test JVM a path into it nor depends on a task of it
  * (`ClasspathView.reachedModules`).
  *
- * The module's build file and its other files under `src` drop only with more said of them
- * ([Others]): a test or the build can read a resource without naming its path, found by a pattern,
- * by walking a directory, or handed over by path, and a build script can configure another project.
- * So each drops only when no class or resource of the task names it, the task neither hands its
- * module's directory to the test JVM nor depends on a task of it, and no build script reaches
- * across ([BuildFileReach]). Every other file of the module keeps forcing.
+ * The module's build file and its other files drop only with more said of them ([Others]): a test
+ * or the build can read a resource without naming its path, found by a pattern, by walking a
+ * directory, or handed over by path, and a build script can configure another project. So each
+ * drops only when no class or resource of the task names it, the task neither hands its module's
+ * directory to the test JVM nor depends on a task of it, and no build script reaches across
+ * ([BuildFileReach]). A file outside `src` must clear [LooseFiles] too, and keeps forcing on Maven.
  *
  * A class source of a module that is on the classpath drops when no entry of it carries any class
  * the file compiled to, or, when it was never compiled, when its source set's output is neither
@@ -28,12 +28,12 @@ internal object ClasspathScope {
     data class Restriction(
         val kept: List<String>,
         val dropped: List<String>,
-        /** The part of [dropped] that is not a class source: build files and other `src` files. */
+        /** The part of [dropped] that is not a class source: build files and other files. */
         val droppedFiles: List<String> = emptyList(),
     )
 
     /**
-     * What a module's build file or a non-source file under its `src` must clear before it drops.
+     * What a module's build file or a non-source file must clear before it drops.
      * Each answer that cannot be had keeps every such file.
      */
     class Others(
@@ -50,11 +50,13 @@ internal object ClasspathScope {
         val refusal: (path: String, module: String, buildFile: Boolean) -> String?,
         /** Whether a repository-relative directory holds a build of its own: a settings script. */
         val ownBuild: (String) -> Boolean,
+        /** Why a file [looseDir] places outside its module's `src` keeps forcing ([LooseFiles]); null lets it drop. */
+        val looseRefusal: (path: String, module: String, dir: String) -> String?,
     )
 
     /**
      * Keeps every path except class sources of modules absent from the classpath that no class
-     * names, and, with [others], those modules' build files and `src` files that clear it.
+     * names, and, with [others], those modules' build files and other files that clear it.
      *
      * @param paths repository-relative, forward-slashed
      * @param moduleDirs repository-relative directory of each module, mapped to its module path
@@ -64,7 +66,7 @@ internal object ClasspathScope {
      *   means the classpath could not be established, and nothing is dropped.
      * @param namedInClasses which of the candidate paths this task's compiled classes name. Null or
      *   a throw means it could not be asked, and nothing is dropped.
-     * @param others what lets a build file or another `src` file drop; null keeps all of them.
+     * @param others what lets a build file or another file drop; null keeps all of them.
      */
     fun restrict(
         paths: Collection<String>,
@@ -90,7 +92,7 @@ internal object ClasspathScope {
         return Restriction(kept, gone, gone.filter { it in files })
     }
 
-    /** [restrict] for class sources alone: every build file and other `src` file is kept. */
+    /** [restrict] for class sources alone: every build file and other file is kept. */
     fun restrict(
         paths: Collection<String>,
         moduleDirs: Map<String, String>,
@@ -285,7 +287,7 @@ internal object ClasspathScope {
         return if (fileName.endsWith(".kt")) listOf(name, "${name}Kt") else listOf(name)
     }
 
-    /** The build files and other `src` files of absent modules that clear [others]. */
+    /** The build files and other files of absent modules that clear [others]. */
     private fun droppedOthers(
         paths: Collection<String>,
         moduleDirs: Map<String, String>,
@@ -296,19 +298,32 @@ internal object ClasspathScope {
             val (dir, module) = ownerOf(path, moduleDirs) ?: return@mapNotNull null
             if (module in present || isClassSource(path, dir)) return@mapNotNull null
             val buildFile = path == others.buildFiles[module]
-            if (!buildFile && !path.startsWith("$dir/src/")) return@mapNotNull null
+            val loose = looseDir(path, moduleDirs, others.buildFiles) != null
+            // Maven's checks read no build script for a file, so there one outside `src` stays; so does
+            // one of a module whose build file is unknown.
+            val gradleScript = others.buildFiles[module]?.endsWith(".xml") == false
+            if (loose && !gradleScript) return@mapNotNull null
             if (inOwnBuild(path, dir, others)) return@mapNotNull null
-            Triple(path, module, buildFile)
+            OtherFile(path, module, dir, buildFile, loose)
         }
         if (candidates.isEmpty()) return emptySet()
         val reached = runCatching { others.reached() }.getOrNull() ?: return emptySet()
-        val unreached = candidates.filter { (_, module, _) -> module !in reached }
+        val unreached = candidates.filter { it.module !in reached }.filter { (path, module, dir, _, loose) ->
+            !loose || runCatching { others.looseRefusal(path, module, dir) }.getOrDefault("it could not be read") == null
+        }
         if (unreached.isEmpty()) return emptySet()
-        val named = runCatching { others.named(unreached.map { it.first }) }.getOrNull() ?: return emptySet()
-        return unreached.filter { (path, module, buildFile) ->
+        val named = runCatching { others.named(unreached.map { it.path }) }.getOrNull() ?: return emptySet()
+        return unreached.filter { (path, module, _, buildFile) ->
             path !in named && runCatching { others.refusal(path, module, buildFile) }.getOrDefault("it could not be read") == null
-        }.mapTo(mutableSetOf()) { it.first }
+        }.mapTo(mutableSetOf()) { it.path }
     }
+
+    /** A changed file of an absent module that is no class source; [loose] outside `src` and not the build file. */
+    private data class OtherFile(val path: String, val module: String, val dir: String, val buildFile: Boolean, val loose: Boolean)
+
+    /** The directory of the module that owns [path], when the path is neither its build file nor under its `src`; else null. */
+    internal fun looseDir(path: String, moduleDirs: Map<String, String>, buildFiles: Map<String, String>): String? =
+        ownerOf(path, moduleDirs)?.takeUnless { (dir, module) -> path == buildFiles[module] || path.startsWith("$dir/src/") }?.first
 
     /** Whether a directory from the module's own down to the file's holds a build of its own. */
     private fun inOwnBuild(path: String, moduleDir: String, others: Others): Boolean {
@@ -333,7 +348,7 @@ internal object ClasspathScope {
 
     /**
      * Whether the path is a Java, Kotlin, Groovy or Scala source of that module, which compiles to
-     * classes. A module with another layout has its files kept, which is the safe direction. Every
+     * classes. A source in another layout is judged as any other file, which asks more of it. Every
      * such path must have a [ChangeDetection.pathName], or a whole batch goes unanswered.
      */
     internal fun isClassSource(path: String, moduleDir: String): Boolean =

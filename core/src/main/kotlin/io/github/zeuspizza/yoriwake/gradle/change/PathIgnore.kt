@@ -196,6 +196,13 @@ internal object PathIgnore {
             (entries + defaults).any { PathIgnore.matches(it, path) } || nestedBuildRoot(path, this) != null ||
                 nodeProjectRoot(path, this) != null
 
+        /**
+         * Whether [path] lies in a Gradle project's directory outside its `src`, where a file may be
+         * no change for a task that does not reach the project ([LooseFiles]).
+         */
+        fun mayBeLoose(path: String): Boolean =
+            !maven && ClasspathScope.looseDir(path, moduleDirs.associateWith { it }, emptyMap()) != null
+
         /** This declaration with [outside] as [outsideRoot]. */
         fun withOutsideRoot(outside: Set<String>) = copy(outsideRoot = outside)
 
@@ -636,7 +643,7 @@ internal object PathIgnore {
         }
     }
 
-    private fun isBuildFile(name: String, directories: List<String>): Boolean =
+    internal fun isBuildFile(name: String, directories: List<String>): Boolean =
         name.endsWith(".gradle") || name.endsWith(".gradle.kts") || name.endsWith(".versions.toml") ||
             name in BUILD_FILE_NAMES || "gradle" in directories || "buildSrc" in directories
 

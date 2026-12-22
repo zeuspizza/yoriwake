@@ -4,7 +4,7 @@ import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
 import java.io.File
 
 /**
- * Whether a changed build file or `src/` file of a module off this task's classpath can still reach
+ * Whether a changed build file or other file of a module off this task's classpath can still reach
  * the test, through what a build script does rather than through a class. A Maven module's POM is
  * judged by [PomReach].
  *
@@ -104,6 +104,234 @@ internal object BuildFileReach {
         return null
     }
 
+    /**
+     * A script's text, as far as it can name a module ([naming]: a settings script's without its
+     * module declarations) and a file ([files]: a project's own without the files it names in itself).
+     */
+    private class Script(val text: String, val naming: String = text, val files: String = text)
+
+    /** The scripts a file outside its module's `src` is asked about, or why they cannot all be had. */
+    class Scripts internal constructor(
+        private val view: ClasspathView,
+        private val read: (String) -> String?,
+        private val exists: (String) -> Boolean,
+        configuring: Set<String>,
+    ) {
+        private val dirs = view.moduleDirs.filterValues { it in configuring }.keys + ""
+        private val texts = mutableMapOf<String, Script>()
+
+        /** The build scripts of projects below the root, each of which names the files of its own project by their bare names. */
+        private val ownScripts = view.moduleDirs.filterKeys { it.isNotEmpty() }.values.mapNotNull { view.buildFiles[it] }.toSet()
+        private val unknown: String?
+
+        /** The build script of each project the task does not reach, with the scripts it applies, as one text. */
+        private val others: Map<String, String>
+
+        /** Why the scripts of a project the task does not reach cannot all be had. */
+        private val untold = mutableListOf<String>()
+
+        private val byModule = mutableMapOf<String, java.util.Optional<String>>()
+
+        init {
+            val settings = SETTINGS.filter(exists)
+            val known = view.moduleDirs.values.toSet()
+            val missing = configuring.firstOrNull { it in known && it !in view.buildFiles }
+            unknown = when {
+                settings.isEmpty() -> "the build has no settings script to read"
+                missing != null -> "the build script of $missing is unknown"
+                else -> gather(settings.map { it to true } + scriptsOf(configuring).map { it to false }, texts)
+                    ?: withProperties()
+            }
+            others = if (unknown != null) emptyMap() else scriptsOf(known - configuring).filter { it !in texts }.associateWith { script ->
+                val own = mutableMapOf<String, Script>()
+                // A script that cannot be told may name anything.
+                gather(listOf(script to false), own)?.let { why -> untold += why }
+                own.values.joinToString("\n") { it.text }
+            }
+        }
+
+        /** A path a script takes from a property is written in the properties file of a project, each value read here as a string. */
+        private fun withProperties(): String? {
+            dirs.map { "$it/gradle.properties".removePrefix("/") }.filter(exists).forEach { file ->
+                val text = read(file) ?: return "$file cannot be read"
+                val properties = runCatching { java.util.Properties().apply { load(text.reader()) } }.getOrNull() ?: return "$file cannot be read"
+                texts[file] = Script(properties.values.joinToString("\n") { "\"$it\"" })
+            }
+            return null
+        }
+
+        private fun scriptsOf(modules: Collection<String>) = modules.mapNotNull { view.buildFiles[it] }.filter(exists)
+
+        /**
+         * [start], each script to whether the settings read it, and every script one of them applies,
+         * into [into]; why one cannot be had, or null.
+         */
+        private fun gather(start: List<Pair<String, Boolean>>, into: MutableMap<String, Script>): String? {
+            val bySettings = mutableSetOf<String>()
+            val queue = ArrayDeque(start)
+            while (queue.isNotEmpty()) {
+                val (script, ofSettings) = queue.removeFirst()
+                // Read again for a project that applies it too, where a declaration would be a naming.
+                if (script in into && (ofSettings || script !in bySettings)) continue
+                val text = read(script) ?: return "$script cannot be read"
+                into[script] = Script(
+                    text,
+                    naming = if (ofSettings) withoutDeclarations(text, plainOnly = true) else text,
+                    files = if (script in ownScripts && !reachesElsewhere(text)) withoutOwnFiles(text) else text,
+                )
+                if (ofSettings) bySettings += script else bySettings -= script
+                val applied = applied(text) ?: return "$script applies a script this cannot tell"
+                applied.forEach { target ->
+                    val found = target.under(dirs, script.substringBeforeLast('/', "")).filter(exists)
+                    if (found.isEmpty()) return "$script applies a script this cannot find"
+                    queue += found.map { it to ofSettings }
+                }
+            }
+            return null
+        }
+
+        /**
+         * Why one of the scripts can read [path], a file of [module] at [dir]. One that configures a
+         * module the task reaches can when it names the module ([namesModule]) or the file by its
+         * own name. The script of any other project can when it also sets something outside that
+         * project ([reachesElsewhere]), as the module's own script can whatever it names.
+         */
+        fun refusal(path: String, module: String, dir: String): String? {
+            (unknown ?: untold.firstOrNull())?.let { return it }
+            byModule.getOrPut(module) { java.util.Optional.ofNullable(moduleRefusal(module, dir)) }.orElse(null)?.let { return it }
+            val name = path.substringAfterLast('/')
+            texts.entries.firstOrNull { (_, script) -> name in script.files }?.let { return "${it.key} names the file" }
+            return others.entries.firstOrNull { (_, text) -> name in text && reachesElsewhere(text) }?.let { "${it.key} names the file and reaches another project" }
+        }
+
+        private fun moduleRefusal(module: String, dir: String): String? {
+            texts.entries.firstOrNull { (_, script) -> namesModule(script.naming, module, dir) }?.let { return "${it.key} names its module" }
+            others.entries.firstOrNull { (_, text) -> namesModule(text, module, dir) && reachesElsewhere(text) }
+                ?.let { return "${it.key} names its module and reaches another project" }
+            val own = mutableMapOf<String, Script>()
+            gather(scriptsOf(ancestors(module)).filter { it !in texts }.map { it to false }, own)?.let { return it }
+            return if (own.values.any { reachesElsewhere(it.text) }) "its module's build script reaches another project" else null
+        }
+    }
+
+    /**
+     * Whether [text] names [module] as [names] says, or by a path to a trailing part of its directory
+     * [dir] (`"beta/x.txt"` read from `libs`, `"$shared/beta"`), or to a directory above it, listed whole:
+     * `"$rootDir/libs"`, `".."`, or a tree of the root's.
+     */
+    private fun namesModule(text: String, module: String, dir: String): Boolean {
+        if (names(text, module, dir, settings = false) || LISTS_ABOVE.any { it.containsMatchIn(text) }) return true
+        fun trailing(segments: List<String>) = segments.indices.map { Regex.escape(segments.drop(it).joinToString("/")) }
+        val segments = dir.split('/')
+        val above = (1 until segments.size).flatMap { trailing(segments.take(it)) }
+        return Regex("""["'/](?:${trailing(segments).joinToString("|")})(?![\w-])""").containsMatchIn(text) ||
+            (above.isNotEmpty() && Regex("""["'/](?:${above.joinToString("|")})/?["']""").containsMatchIn(text))
+    }
+
+    /**
+     * Whether [text] uses another project, or what the whole build shares, for more than its path,
+     * whether it has a property, or a dependency on it: it may hand on a value read from a file.
+     */
+    private fun reachesElsewhere(text: String): Boolean {
+        val read = READS_ELSEWHERE.replace(text, "")
+        return ELSEWHERE.any { it.containsMatchIn(read) } || PROJECT_CALL.findAll(read).any { call ->
+            !asDependency(read, call.range.first, call.range.last) &&
+                !(HANDED_PROJECT.containsMatchIn(read.substring(0, call.range.first)) && read.substring(closing(read, call.range.last, '(', ')')).let(WHOLE_ARGUMENT::containsMatchIn))
+        }
+    }
+
+    /** [text] without the calls that name files of the script's own project by nothing but strings: `files('package.json')`. */
+    private fun withoutOwnFiles(text: String): String = OWN_FILES.replace(text, "")
+
+    /**
+     * The settings scripts, the build script of each of [modules] and of its ancestors, and each
+     * script one of these applies: what they read when they configure is no input of a task, so
+     * nothing else shows a value one of them takes from a file of another module.
+     */
+    fun scriptsConfiguring(modules: Set<String>, view: ClasspathView, read: (String) -> String?, exists: (String) -> Boolean): Scripts =
+        Scripts(view, read, exists, modules.flatMapTo(mutableSetOf(), ::ancestors))
+
+    /** What a path an `apply from` names is relative to. */
+    private enum class Below { ROOT, PROJECT, SCRIPT }
+
+    /** A script an `apply from` names: [path] below the root, whichever project applies it, or the applying script. */
+    private class Target(val path: String, val from: Below) {
+        /**
+         * Root-relative, below each of [dirs] when a project applies it: which one applies the
+         * script is not read, so each that has such a file counts, and so does [scriptDir]. None
+         * when the path leaves the root from there.
+         */
+        fun under(dirs: Set<String>, scriptDir: String): List<String> {
+            if (from == Below.ROOT) return listOfNotNull(normalized(path))
+            val besideScript = normalized("$scriptDir/$path") ?: return emptyList()
+            if (from == Below.SCRIPT) return listOf(besideScript)
+            return (dirs.mapNotNull { normalized("$it/$path") } + besideScript).distinct()
+        }
+
+        private fun normalized(path: String): String? {
+            val segments = mutableListOf<String>()
+            path.split('/').forEach { segment ->
+                when (segment) {
+                    "", "." -> Unit
+                    ".." -> if (segments.isEmpty()) return null else segments.removeAt(segments.lastIndex)
+                    else -> segments += segment
+                }
+            }
+            return segments.joinToString("/")
+        }
+    }
+
+    /**
+     * The scripts [text] applies with `apply from`, in any of its forms; null when one is named by
+     * anything but a string literal, which may start with the root's or the project's directory, or
+     * with a variable the script declares ([declared]).
+     */
+    private fun applied(text: String): List<Target>? {
+        val targets = mutableListOf<Target>()
+        APPLY.findAll(text).forEach { call ->
+            val start = call.range.last + 1
+            val open = start + text.substring(start).takeWhile(Char::isWhitespace).length
+            val end = when (text.getOrNull(open)) {
+                '(' -> closing(text, open, '(', ')')
+                '{' -> closing(text, open, '{', '}')
+                else -> start + (ARGUMENT_LINES.matchAt(text, start)?.value?.length ?: 0)
+            }
+            val arguments = text.substring(start, end)
+            val before = text.substring(text.lastIndexOf('\n', call.range.first) + 1, call.range.first)
+            if (APPLIES_A_SCRIPT.containsMatchIn(before) && !APPLIES_NO_SCRIPT.containsMatchIn(arguments) && !FROM.containsMatchIn(arguments)) return null
+            FROM.findAll(arguments).forEach { from ->
+                val literal = FROM_LITERAL.matchAt(arguments, from.range.first)?.groupValues?.get(2) ?: return null
+                targets += target(literal) ?: declared(literal, text) ?: return null
+            }
+        }
+        return targets
+    }
+
+    /** The script a string names, or null when its text alone does not tell. */
+    private fun target(literal: String): Target? {
+        val rooted = ROOT_DIR.find(literal)
+        val inProject = PROJECT_DIR.find(literal)
+        val path = literal.substring((rooted ?: inProject)?.range?.last?.plus(1) ?: 0)
+        if ('$' in path || '\\' in path || ':' in path || (path == literal && path.startsWith("/"))) return null
+        return Target(path, if (rooted != null) Below.ROOT else Below.PROJECT)
+    }
+
+    /**
+     * The script [literal] names when it starts with a variable (`"$libDir/java.gradle"`) that [text]
+     * gives one value only: a string, or a directory beside the script itself
+     * (`new File(buildscript.sourceFile.parentFile, 'lib')`).
+     */
+    private fun declared(literal: String, text: String): Target? {
+        val reference = LEADING_VARIABLE.find(literal) ?: return null
+        val name = reference.groupValues[1].ifEmpty { reference.groupValues[2] }
+        val rest = literal.substring(reference.range.last + 1)
+        if (Regex("""(?<![\w$])$name\s*(?::\s*\w+\s*)?[-+*/]?=(?![=~])""").findAll(text).count() != 1) return null
+        val value = Regex("""(?m)^[ \t]*(?:def|val|(?:final[ \t]+)?(?:String|File))[ \t]+$name[ \t]*=[ \t]*([^\n]*?)[ \t]*;?[ \t]*\r?$""")
+            .find(text)?.groupValues?.get(1) ?: return null
+        BESIDE_SCRIPT.matchEntire(value)?.let { return if ('$' in rest) null else Target("${it.groupValues[2]}$rest", Below.SCRIPT) }
+        return WHOLE_LITERAL.matchEntire(value)?.let { target(it.groupValues[2] + rest) }
+    }
+
     /** [path] and every Gradle path above it, the root `:` last. */
     private fun ancestors(path: String): List<String> {
         val found = mutableListOf(path)
@@ -147,7 +375,8 @@ internal object BuildFileReach {
     /**
      * Whether [text] names [module] or its directory [dir]: by its Gradle path, its directory as a
      * path, or its typesafe accessor (`projects.beta`). In a settings script, declaring the module
-     * (`include`, `includeFlat`, and a descriptor's `projectDir`, `buildFileName` or `name`) is not
+     * (`include`, `includeFlat`, a helper of the script's own such as `includeWithFlags` handed
+     * nothing but string literals, and a descriptor's `projectDir`, `buildFileName` or `name`) is not
      * naming it, since every settings script declares every module.
      */
     fun names(text: String, module: String, dir: String, settings: Boolean): Boolean {
@@ -167,18 +396,29 @@ internal object BuildFileReach {
         }.joinToString("")
     }
 
-    private fun withoutDeclarations(text: String): String {
+    /** [plainOnly] leaves a declaration that holds more than names in, as `include(file("beta/x.txt").readLines())` does. */
+    private fun withoutDeclarations(text: String, plainOnly: Boolean = false): String {
         var out = text
         // `include(":a", ":b")` and its multi-line form, through its closing parenthesis.
+        var from = 0
         while (true) {
-            val call = INCLUDE_CALL.find(out) ?: break
+            val call = INCLUDE_CALL.find(out, from) ?: break
             val open = call.range.last
-            out = out.removeRange(call.range.first, closing(out, open, '(', ')'))
+            val end = closing(out, open, '(', ')')
+            if (plainOnly && !namesOnly(out.substring(open + 1, end))) from = open
+            else out = out.removeRange(call.range.first, end)
         }
         // `include ':a', ':b'`, continued on the next line after a trailing comma.
-        out = INCLUDE_GROOVY.replace(out, "")
-        return DESCRIPTOR.replace(out, "")
+        out = INCLUDE_GROOVY.replace(out) { call -> if (plainOnly && !namesOnly(call.value)) call.value else "" }
+        out = INCLUDE_HELPER.replace(out, "")
+        return DESCRIPTOR.replace(out) { line ->
+            val value = line.value.substringAfter('=')
+            if (plainOnly && (';' in line.value || (line.groupValues[1] == "name" && !namesOnly(value)))) line.value else ""
+        }
     }
+
+    /** Whether a declaration's [arguments] hold no path, call, block or further statement, a comment left out. */
+    private fun namesOnly(arguments: String) = COMMENT.replace(arguments, "").none { it in "/({;" }
 
     /**
      * Whether the `project(...)` call from [start] to the `(` at [open] is the whole argument of a
@@ -274,10 +514,93 @@ internal object BuildFileReach {
 
     private val INCLUDE_CALL = Regex("""(?<![\w$.])include(?:Flat)?\s*\(""")
 
-    private val INCLUDE_GROOVY = Regex("""(?m)(?<![\w$.])include(?:Flat)?[ \t]+(?:[^\n]*,[ \t]*\r?\n)*[^\n]*""")
+    private val INCLUDE_GROOVY = Regex("""(?m)(?<![\w$.])include(?:Flat)?[ \t]+(?:[^\n]*,[ \t]*(?://[^\n]*)?\r?\n)*[^\n]*""")
+
+    /** Plain string literals, none interpolated and none a file's path, a line ending only after a comma. */
+    private const val PLAIN_LITERALS = """(?:"[^"$\\/\n]*"|'[^'\\/\n]*')(?:[ \t]*,\s*(?:"[^"$\\/\n]*"|'[^'\\/\n]*'))*"""
+
+    /**
+     * `includeWithFlags ':beta', 'java'`, with or without parentheses, as a statement of its own: a
+     * value taken from the call, or a block handed to it, can read the module it declares.
+     */
+    private val INCLUDE_HELPER = Regex(
+        """(?m)^[ \t]*include(?!(?:Build|Flat)\b)[A-Z]\w*(?:[ \t]+$PLAIN_LITERALS|[ \t]*\(\s*$PLAIN_LITERALS\s*\))""" +
+            """(?=[ \t]*;?[ \t]*(?:\r?$|//))(?![ \t]*(?://[^\n]*)?\s*\??\.)"""
+    )
+
+    private val APPLY = Regex("""(?<![\w$])apply(?![\w$])""")
+
+    /** A call's arguments without parentheses: the rest of the line, and the next after a trailing comma, a comment after it or not. */
+    private val ARGUMENT_LINES = Regex("""(?:[^\n]*,[ \t]*(?://[^\n]*)?\r?\n)*[^\n]*""")
+
+    private val COMMENT = Regex("""//[^\n]*""")
+
+    /**
+     * What precedes an `apply` that can apply a script, on its line: no comment, and as a receiver
+     * nothing but a name, the plugin container's aside.
+     */
+    private val APPLIES_A_SCRIPT = Regex("""^(?!.*//)(?!\s*\*)(?:.*[^.\w$])?(?:(?!(?:plugins|pluginManager)\b)\w+\s*\.\s*)?$""")
+
+    /** Arguments of an `apply` that name a plugin or a block, or hand a project to one: `<X>()`, `{ }`, `plugin: 'x'`, `false`, `(project)`. */
+    private val APPLIES_NO_SCRIPT = Regex("""^\s*(?:$|[<{=.,;)]|\(?\s*(?:(?:true|false|project|this|target)\b|\)))|(?<![\w$])plugin(?![\w$])""")
+
+    /** What a script asks the root for and cannot set by it. A property's value is not here: it can be an object the script then changes. */
+    private val READS_ELSEWHERE = Regex(
+        """(?<![\w$])rootProject\s*\.\s*(?:(?:hasProperty|file|files)\s*\([^()\n]*\)|(?:projectDir|rootDir|name)(?![\w$])(?!\s*=(?!=)))(?!\s*(?:\?|!!)?\s*[.\[])"""
+    )
+
+    private val ELSEWHERE = listOf(
+        "allprojects", "subprojects", "rootProject", "parent", "childProjects", "findProject", "getByPath", "findByPath",
+        "getAllprojects", "getSubprojects", "getRootProject", "getParent", "getChildProjects", "getGradle",
+    ).map(::identifier) + listOf(
+        Regex("""(?<![\w$.])configure(?![\w$])"""),
+        Regex("""(?:(?<![\w$.])|(?<=\bproject\.))gradle\s*[.\[{]"""),
+        Regex("""\bSystem\s*\.\s*(?:setProperty|setProperties|getProperties)\b"""),
+    )
+
+    /** A project after another in one dependency declaration, or handed to a shadow jar's configuration or filter: `include(project(':x'))`. */
+    private val HANDED_PROJECT = Regex("""(?:(?<![\w$.])project\s*\([^()\n]*\)\s*\)?\s*,|(?<![\w$.])(?:(?:include|exclude)\s*\(|shadow(?:\s*\(|[ \t])))\s*$""")
+
+    private val WHOLE_ARGUMENT = Regex("""^\s*(?:[),\r\n]|$)""")
+
+    /** `file('a', ...)` or `files(...)` of the script's own project, or the root's, with strings alone. */
+    private val OWN_FILES = Regex("""(?<![\w$.])(?:(?:project|rootProject|inputs)\s*\.\s*)?files?\s*\(\s*$PLAIN_LITERALS\s*\)""")
+
+    /** The root's directory, as an expression. */
+    private const val ROOT_PATH = """(?:(?:(?:project|rootProject)\s*\.\s*)?rootDir|rootProject\s*\.\s*projectDir)"""
+
+    /** A listing of a directory above every project: a path that ends in `..`, a project's parent, or a tree of the root. */
+    private val LISTS_ABOVE = listOf(
+        Regex("""["'](?:[^"'\n]*/)?\.\./?["']"""),
+        Regex("""(?<![\w$])projectDir\s*\.\s*(?:parentFile|getParentFile)(?![\w$])"""),
+        Regex("""(?<![\w$])(?:fileTree|from)\s*\(?\s*(?:dir\s*[:=]\s*)?(?:["']\$\{?)?$ROOT_PATH\}?/?["']?\s*(?:[,)\]{\r\n]|$)"""),
+        Regex("""(?<![\w$])rootProject\s*\.\s*fileTree\s*\(?\s*(?:dir\s*[:=]\s*)?["']\.?/?["']"""),
+        Regex("""(?<![\w$])$ROOT_PATH\s*\.\s*(?:list|listFiles|walk\w*|each\w+|traverse)(?![\w$])"""),
+        Regex("""\bFiles\s*\.\s*(?:walk\w*|list|find|newDirectoryStream)\s*\(\s*$ROOT_PATH(?![\w$])"""),
+    )
+
+    private val FROM = Regex("""(?<![\w$])from(?![\w$])""")
+
+    /** `from: 'x'`, `from = "x"`, `"from" to "x"`, `from("x")` or `from 'x'`, the literal whole. */
+    private val FROM_LITERAL = Regex(
+        """from["']?\s*(?::|=|\bto\b|\()?\s*(["'])((?:(?!\1)[^\n])+)\1(?=\s*(?:[)}\],;\r\n]|$))"""
+    )
+
+    private val WHOLE_LITERAL = Regex("""(["'])([^"'\n]*)\1""")
+
+    private val BESIDE_SCRIPT = Regex("""new\s+File\(\s*buildscript\.sourceFile\.parentFile\s*,\s*(["'])([^"'$\\\n]*)\1\s*\)""")
+
+    private val LEADING_VARIABLE = Regex("""^\$(?:\{(\w+)\}|(\w+))(?=/)""")
+
+    private val ROOT_DIR = dirReference("""(?:project\.)?rootDir|(?:project\.)?rootProject\.projectDir""")
+
+    private val PROJECT_DIR = dirReference("""(?:project\.)?projectDir""")
+
+    /** `$name/` or `${name}/` at the start of a string. */
+    private fun dirReference(names: String) = Regex("""^\$(?:\{(?:$names)\}|(?:$names))/""")
 
     private val DESCRIPTOR = Regex(
-        """(?m)^.*\b(?:project|findProject)\s*\(\s*["'][^"']*["']\s*\)\s*!?!?\??\.\s*(?:projectDir|buildFileName|name)\s*=.*$"""
+        """(?m)^.*\b(?:project|findProject)\s*\(\s*["'][^"']*["']\s*\)\s*!?!?\??\.\s*(projectDir|buildFileName|name)\s*=.*$"""
     )
 
     /** Repository-relative text through the working tree, null when it cannot be read. */

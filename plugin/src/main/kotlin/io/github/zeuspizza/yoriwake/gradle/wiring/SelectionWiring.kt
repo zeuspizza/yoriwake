@@ -894,7 +894,8 @@ private fun TestTaskWiring.refuseAStaleChangeSet(
 
 /**
  * The declaration a selecting run applies, or null when no changed path matches [entries] or,
- * with [defaults] on, [PathIgnore.DEFAULTS]: a build with nothing to leave out asks git nothing
+ * with [defaults] on, [PathIgnore.DEFAULTS], and none lies in a project outside its `src`, which
+ * [LooseFiles] judges by the declaration too: a build with nothing to leave out asks git nothing
  * more. Plain values, read at configuration: a task action may not touch Project. A path outside
  * the root that git could not place is treated as outside, so it is kept. With [untrackedUnread] on,
  * any changed path may match, which only the run's action can tell.
@@ -910,7 +911,7 @@ internal fun pathIgnoreDeclaration(
     untrackedUnread: Boolean = false,
 ): PathIgnore.Declaration? {
     val probe = pathIgnoreProbe(project, entries, defaults, sourceDirs, buildMemo).let { if (untrackedUnread) it.withUntrackedUnread() else it }
-    if (paths.none { untrackedUnread || probe.matches(it) }) return null
+    if (paths.none { untrackedUnread || probe.matches(it) || probe.mayBeLoose(it) }) return null
     val outside = against.map { ChangeDetection.outsideRoot(project.providers, project.rootDir, it, buildMemo) }
     return probe.withOutsideRoot(if (null in outside) paths.toSet() else outside.flatMap { it.orEmpty() }.toSet())
 }

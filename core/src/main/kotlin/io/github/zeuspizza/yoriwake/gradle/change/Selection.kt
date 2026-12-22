@@ -1147,7 +1147,7 @@ internal data class ScopedChange(
     val notReadByTests: Int = 0,
     /** What `pathIgnore` took out of the change set, and what it matched and could not. */
     val ignore: PathIgnore.Applied = PathIgnore.Applied.none(emptyList()),
-    /** The dropped paths that are not class sources: build files and other `src` files, named on the console. */
+    /** The dropped paths that are not class sources: build files and other files, named on the console. */
     val droppedFiles: List<String> = emptyList(),
     /** Class sources of modules on the classpath whose classes no classpath entry carries ([ClasspathScope.unloadable]). */
     val unloadable: Int = 0,
@@ -1286,7 +1286,7 @@ private fun unreadNamings(namings: Map<String, List<String>>, artifacts: TaskArt
     return unread.keys
 }
 
-private val SOURCE_SUFFIXES = listOf(".java", ".kt", ".groovy", ".scala")
+internal val SOURCE_SUFFIXES = listOf(".java", ".kt", ".groovy", ".scala")
 
 /**
  * The change set with what [ignore] declares, an IDE's state, what [notReadByTests] declares, and
@@ -1336,6 +1336,13 @@ internal fun scopedChange(
     // No module counts as present under otherModulesStrict, so neither scope below leaves a path out.
     val present = if (otherModulesStrict) emptySet() else modulesOnClasspath(facts)
     val rootDir = facts.rootDir
+    val sourcesOpened by lazy { PathIgnore.sourcesRead(mapDir, read.filter { path -> SOURCE_SUFFIXES.any(path::endsWith) }) }
+    val looseFiles = LooseFiles(
+        facts, present, ignore, applied.notIgnored.mapTo(mutableSetOf()) { it.path },
+        // A JVM the agent cannot see reads files no map holds.
+        recordedReads = { mapDir?.takeUnless { artifacts.runsCodeInUnobservedJvms() }?.let(PathIgnore::recordedReads) },
+        sourceRead = { path -> sourcesOpened?.contains(path) },
+    )
     val others = ClasspathScope.Others(
         buildFiles = facts.buildFiles,
         reached = facts::reachedModules,
@@ -1343,11 +1350,12 @@ internal fun scopedChange(
         // build's own: a dependency knows no path of this repository. A resource hands a test a
         // path only when read, so one no test JVM read names nothing.
         named = { candidates ->
+            fun looseIn(path: String) = ClasspathScope.looseDir(path, facts.moduleDirs, facts.buildFiles)
             val forms = candidates.associateWith { path ->
-                (artifacts.needles(path, TaskArtifacts.Naming.CLASS_SOURCE) + path.substringAfterLast('/')).filter { it.isNotEmpty() }
+                (artifacts.needles(path, TaskArtifacts.Naming.CLASS_SOURCE, looseIn(path)) + path.substringAfterLast('/')).filter { it.isNotEmpty() }
             }
             val inResources = artifacts.namedInOwnResources(forms.values.flatten().distinct())
-            val inClasses = artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.CLASS_SOURCE) +
+            val inClasses = artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.CLASS_SOURCE, ::looseIn) +
                 artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.FILE_NAME)
             val byResources = candidates.filter { path -> path !in inClasses && forms.getValue(path).any { it in inResources } }
             val unread = unreadNamings(byResources.associateWith { path -> forms.getValue(path).filter { it in inResources } }, artifacts, rootDir, mapDir)
@@ -1360,6 +1368,7 @@ internal fun scopedChange(
             )
         },
         ownBuild = { dir -> BuildFileReach.SETTINGS.any { File(rootDir, "$dir/$it").exists() } },
+        looseRefusal = looseFiles::refusal,
     )
     fun groovyOrScala(candidates: Collection<String>) = candidates.filter { it.endsWith(".groovy") || it.endsWith(ChangeDetection.SCALA) }
     // The Groovy and Scala sources a test JVM opened or, when the map does not say, those a resource

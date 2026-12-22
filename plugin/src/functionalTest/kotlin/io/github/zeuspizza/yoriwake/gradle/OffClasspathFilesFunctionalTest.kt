@@ -521,4 +521,275 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
 
         assertContains(output, "BetaJarTest > firstVersion() FAILED")
     }
+
+    /**
+     * The root project, with [rootScript], beside a sibling `beta` and [files], captured, then
+     * [changed] written: the result of the selecting run. A Groovy settings script among [files]
+     * replaces the Kotlin one.
+     */
+    private fun selecting(dir: File, rootScript: String, vararg files: Pair<String, String>, changed: Pair<String, String>, flag: String? = null): String {
+        captured(dir, rootScript, *files)
+        write(dir, changed)
+        return select(dir, flag).build().output
+    }
+
+    private fun captured(dir: File, rootScript: String, vararg files: Pair<String, String>) {
+        build(
+            dir,
+            "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"beta\")\n",
+            "build.gradle.kts" to rootScript,
+            "beta/build.gradle.kts" to "plugins { java }\n",
+            oneClass, oneTest, *files,
+        )
+        if (files.any { it.first == "settings.gradle" }) File(dir, "settings.gradle.kts").delete()
+        committed(dir)
+        runner(dir, "test").build()
+        File(dir, "build/test-results").deleteRecursively()
+    }
+
+    private fun write(dir: File, file: Pair<String, String>) =
+        File(dir, file.first).apply { parentFile.mkdirs() }.writeText(file.second)
+
+    private fun select(dir: File, flag: String? = null) =
+        runner(dir, *listOfNotNull("test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", flag).toTypedArray())
+
+    private fun assertNoChange(output: String, path: String) {
+        assertContains(output, "are no change: $path")
+        assertContains(output, "[yoriwake] :test of 1 tests discovered: skipped=1")
+    }
+
+    private val strict = "-Pyoriwake.otherModulesStrict"
+
+    /** The sibling's directory carries another name than its path; a file of it lies outside its `src`. */
+    @Test
+    fun `a sibling's file outside its src that nothing reads is no change, and counts under otherModulesStrict`(@TempDir dir: File) {
+        val proto = "beta/third_party/x.proto"
+        val output = selecting(
+            dir, rootBuild(),
+            "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\":sample-beta\")\nproject(\":sample-beta\").projectDir = file(\"beta\")\n",
+            proto to "message A {}\n",
+            changed = proto to "message B {}\n",
+        )
+        assertNoChange(output, proto)
+
+        val strictly = select(dir, strict).build().output
+        assertEquals("unmappable-paths", decisionNotes(dir)["full-run-kind"], strictly)
+    }
+
+    /** A Groovy settings script declaring the sibling through a helper of its own. */
+    private val helperSettings = "settings.gradle" to """
+        rootProject.name = 'sample'
+        def includeWithFlags(String path, String... flags) { include path }
+        includeWithFlags ':beta', 'node'
+    """.trimIndent()
+
+    @Test
+    fun `a sibling a settings helper declares is not named by it, for a file in and outside its src`(@TempDir dir: File) {
+        val lock = "beta/package-lock.json"
+        val content = "beta/src/content/a.txt"
+        captured(dir, rootBuild(), helperSettings, lock to "{}\n", content to "one\n")
+
+        write(dir, lock to "{ }\n")
+        assertNoChange(select(dir).build().output, lock)
+
+        write(dir, lock to "{}\n")
+        write(dir, content to "two\n")
+        assertNoChange(select(dir).build().output, content)
+
+        val strictly = select(dir, strict).build().output
+        assertEquals("unmappable-paths", decisionNotes(dir)["full-run-kind"], strictly)
+    }
+
+    /**
+     * The settings helper reads a file of each project it declares, by joined names, and the root
+     * hands the value on: no script names the file. The documented gap, which the flag closes.
+     */
+    @Test
+    fun `a value a settings helper reads from a sibling's file by joined names is caught by otherModulesStrict alone`(@TempDir dir: File) {
+        val version = "beta/version.txt"
+        val output = selecting(
+            dir, rootBuild("environment(\"FROM_BETA\", (gradle as ExtensionAware).extra[\"read\"].toString())"),
+            "settings.gradle" to """
+                rootProject.name = 'sample'
+                def includeWithFlags(String path) {
+                    include path
+                    gradle.ext.read = new File(new File(rootDir, path.substring(1)), ['version', 'txt'].join('.')).text.trim()
+                }
+                includeWithFlags ':beta'
+            """.trimIndent(),
+            version to "1\n", environmentTest("1"),
+            changed = version to "2\n",
+        )
+        assertContains(output, "are no change: $version")
+        assertContains(output, "[yoriwake] :test of 2 tests discovered: skipped=2")
+
+        assertForcedAndFailed(select(dir, strict).buildAndFail().output, dir, "EnvironmentTest > variable()")
+    }
+
+    /**
+     * A module on the tested one's classpath packs what a task of the sibling builds from its loose
+     * files. The test task depends on that task, so the sibling is reached and no file of it is judged.
+     */
+    @Test
+    fun `a sibling's file outside its src that a dependency's output takes in forces the run`(@TempDir dir: File) {
+        val output = selectingFails(
+            dir, rootBuild() + "\ndependencies { implementation(project(\":core\")) }\n",
+            "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"beta\", \"core\")\n",
+            "beta/build.gradle.kts" to "tasks.register<Copy>(\"web\") { from(\"assets\"); into(layout.buildDirectory.dir(\"web\")) }\n",
+            "core/build.gradle.kts" to "plugins { java }\n" +
+                "sourceSets.main { output.dir(mapOf(\"builtBy\" to \":beta:web\"), rootDir.resolve(\"beta/build/web\")) }\n",
+            "beta/assets/db/schema.sql" to "v1",
+            "src/test/java/dev/sample/PackedTest.java" to """
+                package dev.sample;
+                import java.io.File;
+                import java.util.jar.JarEntry;
+                import java.util.jar.JarFile;
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.assertEquals;
+                class PackedTest {
+                    @Test void firstVersion() throws Exception {
+                        for (String entry : System.getProperty("java.class.path").split(File.pathSeparator)) {
+                            if (!entry.endsWith("core.jar")) continue;
+                            try (JarFile jar = new JarFile(entry)) {
+                                JarEntry found = jar.stream().filter(e -> e.getName().endsWith(".sql")).findFirst().get();
+                                assertEquals("v1", new String(jar.getInputStream(found).readAllBytes()).trim());
+                                return;
+                            }
+                        }
+                        throw new AssertionError("no core.jar");
+                    }
+                }
+            """.trimIndent(),
+        ) { write(it, "beta/assets/db/schema.sql" to "v2") }
+
+        assertForcedAndFailed(output, dir, "PackedTest > firstVersion()")
+    }
+
+    /** `libs/alpha`, tested, beside `libs/beta`: its script and [files], [changed] written after the capture; the run must fail. */
+    private fun nestedFails(dir: File, alphaScript: String, vararg files: Pair<String, String>, changed: Pair<String, String>): String =
+        selectingFails(
+            dir, "",
+            "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\":libs:alpha\", \":libs:beta\")\n",
+            "libs/alpha/build.gradle.kts" to alphaScript,
+            "libs/beta/build.gradle.kts" to "",
+            *files,
+        ) { write(it, changed) }
+
+    private fun nested(file: Pair<String, String>) = "libs/alpha/${file.first}" to file.second
+
+    @Test
+    fun `a sibling's file the tested project's script reads when it configures forces the run`(@TempDir dir: File) {
+        val output = nestedFails(
+            dir, rootBuild("environment(\"FROM_BETA\", file(\"../beta/version.txt\").readText().trim())"),
+            nested(environmentTest("1")), "libs/beta/version.txt" to "1\n",
+            changed = "libs/beta/version.txt" to "2\n",
+        )
+
+        assertForcedAndFailed(output, dir, "EnvironmentTest > variable()")
+    }
+
+    @Test
+    fun `a sibling's file a script the tested project applies reads forces the run`(@TempDir dir: File) {
+        val output = nestedFails(
+            dir, rootBuild() + "\napply(from = \"\$rootDir/scripts/versions.gradle\")\n",
+            "scripts/versions.gradle" to "def data = file('../beta/data')\n" +
+                "tasks.withType(Test).configureEach { environment 'FROM_BETA', data.listFiles()[0].text.trim() }\n",
+            nested(environmentTest("1")), "libs/beta/data/version.txt" to "1\n",
+            changed = "libs/beta/data/version.txt" to "2\n",
+        )
+
+        assertForcedAndFailed(output, dir, "EnvironmentTest > variable()")
+    }
+
+    /** The sibling's script reads its file and sets the value on the root project, where the tested one's script takes it. */
+    @Test
+    fun `a sibling's file its own script hands on as a value forces the run`(@TempDir dir: File) {
+        val output = selectingFails(
+            dir, rootBuild("environment(\"FROM_BETA\", project.extra[\"shared\"].toString())")
+                .replace("tasks.test {", "evaluationDependsOnChildren()\ntasks.test {"),
+            "beta/build.gradle.kts" to "rootProject.extra[\"shared\"] = file(\"version.txt\").readText().trim()\n",
+            "beta/version.txt" to "1\n", environmentTest("1"),
+        ) { write(it, "beta/version.txt" to "2\n") }
+
+        assertForcedAndFailed(output, dir, "EnvironmentTest > variable()")
+    }
+
+    /** The test holds `../beta/data`: neither the whole path from the root nor the file's name. */
+    @Test
+    fun `a sibling's file a test finds in a directory it names from the sibling's name on forces the run`(@TempDir dir: File) {
+        val output = nestedFails(
+            dir, rootBuild(),
+            nested(
+                "src/test/java/dev/sample/CountTest.java" to """
+                    package dev.sample;
+                    import java.io.File;
+                    import org.junit.jupiter.api.Test;
+                    import static org.junit.jupiter.api.Assertions.assertEquals;
+                    class CountTest { @Test void size() { assertEquals(2, new File("../beta/data").listFiles()[0].length()); } }
+                """.trimIndent()
+            ),
+            "libs/beta/data/x.json" to "{}",
+            changed = "libs/beta/data/x.json" to "{ }",
+        )
+
+        assertForcedAndFailed(output, dir, "CountTest > size()")
+    }
+
+    /** A listing opens no file, so the map holds no read of it: only the directory the test names shows it. */
+    @Test
+    fun `a file added to a sibling's directory a test lists forces the run`(@TempDir dir: File) {
+        val output = nestedFails(
+            dir, rootBuild(),
+            nested(
+                "src/test/java/dev/sample/ListingTest.java" to """
+                    package dev.sample;
+                    import java.io.File;
+                    import org.junit.jupiter.api.Test;
+                    import static org.junit.jupiter.api.Assertions.assertEquals;
+                    class ListingTest {
+                        @Test void oneFile() { assertEquals(1, new File("../beta").listFiles(f -> f.getName().endsWith(".txt")).length); }
+                    }
+                """.trimIndent()
+            ),
+            "libs/beta/a.txt" to "a\n",
+            changed = "libs/beta/b.txt" to "b\n",
+        )
+
+        assertForcedAndFailed(output, dir, "ListingTest > oneFile()")
+    }
+
+    /** No class holds a path or the file's name: the map's record of the read alone keeps it. */
+    @Test
+    fun `a sibling's file outside its src a test read by joined names forces the run`(@TempDir dir: File) {
+        val output = selectingFails(
+            dir, rootBuild(),
+            "beta/version.txt" to "1\n",
+            "src/test/java/dev/sample/JoinedTest.java" to """
+                package dev.sample;
+                import java.nio.file.Files;
+                import java.nio.file.Paths;
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.assertEquals;
+                class JoinedTest {
+                    @Test void one() throws Exception {
+                        assertEquals("1", Files.readString(Paths.get("beta", String.join(".", "version", "txt"))).trim());
+                    }
+                }
+            """.trimIndent(),
+        ) { write(it, "beta/version.txt" to "2\n") }
+
+        assertForcedAndFailed(output, dir, "JoinedTest > one()")
+    }
+
+    /** What a build task derives from the file may reach the test through the input it declares. */
+    @Test
+    fun `a sibling's documentation a task input keeps a change stays one`(@TempDir dir: File) {
+        val output = selecting(
+            dir, rootBuild("inputs.file(\"notes.txt\")"),
+            "notes.txt" to "notes\n", "beta/README.md" to "one\n",
+            changed = "beta/README.md" to "two\n",
+        )
+
+        assertEquals("unmappable-paths", decisionNotes(dir)["full-run-kind"], output)
+    }
 }
