@@ -94,6 +94,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.PathIgnoreReport
 import java.io.File
 import org.gradle.api.InvalidUserDataException
 import org.gradle.api.Project
+import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.testing.Test
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 
@@ -156,6 +157,7 @@ internal fun TestTaskWiring.configureSelection(
     environment: EnvironmentFingerprint.Rules,
     projectDir: String,
     declarations: List<Declarations.Declaration>,
+    imageBuild: Provider<String>,
 ) {
     val notReadByTests = values[SettingsCatalog.notReadByTests]
     val pathIgnore = values[SettingsCatalog.pathIgnore]
@@ -356,6 +358,12 @@ internal fun TestTaskWiring.configureSelection(
         // one it could not write reads as a refusal in the test JVM.
         test.systemProperty(CHANGE_SET_FILE_PROPERTY, ChangeSetFile.of(mapDir).absolutePath)
         runCatching { LastLook.handOver(mapDir).delete() }
+        // Asked last: a check above that clears or re-dates the map has decided the run by now.
+        // An observing run leaves nothing out, so its image is whole.
+        if (!observing && refuseForANativeTestImage(test, imageBuild)) {
+            SelectingStep.recordEverything(GradleSelectingHost(test, jacoco, mapDir), mapDir, observing)
+            return@doFirst
+        }
         val filters = normalization?.filters()
         if (normalization != null && filters == null) {
             test.logger.lifecycle(
@@ -513,6 +521,7 @@ internal fun TestTaskWiring.configureComplement(
     agent: File?,
     buildMemo: BuildMemo?,
     lineEndingsStrict: Boolean,
+    imageBuild: Provider<String>,
 ) {
     val from = runPlan.complementFrom ?: return
     val record = if (from.isEmpty()) {
@@ -578,6 +587,7 @@ internal fun TestTaskWiring.configureComplement(
         copy.delete()
         runCatching { lastLook.delete() }
         if (declinedUnderDevelocity(test) || namedTestsLeftAlone(test, leftAlone) || refusedAtExecution(test)) return@doFirst
+        if (refuseForANativeTestImage(test, imageBuild)) return@doFirst
         val mismatch = identity.observe(test, again = true).mismatchWith(recorded)
             ?: runCatching { copy.parentFile.mkdirs(); writeAtomically(copy, validated) }
                 .exceptionOrNull()?.let { "its copy could not be written ($it)" }

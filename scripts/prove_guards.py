@@ -227,6 +227,7 @@ CHANGED_CONTENT = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/ch
 IGNORED_DIRECTORY = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/IgnoredDirectorySource.kt"
 CHANGE_SET_FILE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ChangeSetFile.kt"
 JDK_INSTALL = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/JdkInstall.kt"
+NATIVE_TEST_IDS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/NativeTestIds.kt"
 SELECTING_STEP = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/SelectingStep.kt"
 SELECTION_SETUP = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/SelectionSetup.kt"
 PATH_GLOB = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/PathGlob.java"
@@ -7623,6 +7624,37 @@ MUTATIONS = [
      "        inner.javaClass.name == GRAALVM_CLEANUP_ACTION",
      "        inner.javaClass.name.isNotEmpty()",
      functional_suite, "a build edit that adds an action named as the GraalVM plugin's runs every test"),
+    # GraalVM's native test image is made from the ids of the tests that ran, so a build that makes it
+    # leaves none out: selecting, complementing or isolating within a budget, and on a tree an earlier
+    # run narrowed. An application's image takes no ids and costs nothing.
+    ("a native test image is made from a narrowed run", NATIVE_TEST_IDS,
+     "        images.firstOrNull { written == null || it.ids == null || it.ids in written }?.let { build.set(it.path) }",
+     "        images.firstOrNull { written == null || it.ids == null }?.let { build.set(it.path) }",
+     functional_suite, "a build that makes the native test image runs every test, so the image holds them all"),
+    ("any native test image counts as made from a test task's tests", NATIVE_TEST_IDS,
+     "        images.firstOrNull { written == null || it.ids == null || it.ids in written }?.let { build.set(it.path) }",
+     "        images.firstOrNull()?.let { build.set(it.path) }",
+     functional_suite, "a second test task the image is not made from still narrows"),
+    ("an image build whose test ids cannot be read counts as taking none", NATIVE_TEST_IDS,
+     "        }.getOrElse { NativeTestImage(task.path, null) }",
+     "        }.getOrNull()",
+     functional_suite, "an image build whose test ids cannot be read runs every test"),
+    ("a test task is up to date for the image after a run that narrowed", TEST_TASK_WIRING,
+     '            test.inputs.property("yoriwake.nativeTestIds", imageBuild).optional(true)',
+     "            Unit",
+     functional_suite, "the image holds every test after a run that left some out of the same tree"),
+    ("an application's image counts as taking test ids", NATIVE_TEST_IDS,
+     "            (directory.orNull as FileSystemLocation?)?.let {",
+     "            (directory.orNull as FileSystemLocation).let {",
+     functional_suite, "an application image takes no test ids, so the run narrows"),
+    ("a complement run makes the image without the tests it leaves out", SELECTION_WIRING,
+     "        if (refuseForANativeTestImage(test, imageBuild)) return@doFirst",
+     "        // leaves them out",
+     functional_suite, "a complement run that makes the image runs every test"),
+    ("a budgeted recording makes the image without the classes it isolates", TEST_TASK_WIRING,
+     "            imageBuild.orNull?.let { image ->",
+     "            imageBuild.orNull?.takeIf { it.isEmpty() }?.let { image ->",
+     functional_suite, "a budgeted recording that makes the image leaves no class to a later task"),
     ("a class of the Develocity jar is trusted under any name", TEST_TASK_WIRING,
      "    if (declared.name !in DEVELOCITY_ACTIONS) return false",
      "    if (declared.name.isEmpty()) return false",

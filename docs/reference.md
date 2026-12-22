@@ -307,7 +307,9 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   [Who can write the map you restore](#who-can-write-the-map-you-restore).
 - a class of the task's own output compiled for a newer Java than the plugin reads, or than the
   project's JaCoCo officially instruments (`class-file-unsupported`), or a test JVM newer than the
-  agent reads (`test-jvm-unsupported`); see [New JDKs](#new-jdks).
+  agent reads (`test-jvm-unsupported`); see [New JDKs](#new-jdks);
+- a task in the same build makes a GraalVM native test image from the ids of the tests this task runs
+  (`native-test-ids`); see [GraalVM native tests](#graalvm-native-tests).
 
 Tests named on the command line with `--tests`, or added to the task's filter after the build
 script ran, all run: a selecting run declines selection for that task (`tests-named`), runs every
@@ -919,6 +921,27 @@ same.
   off JaCoCo's `haltOnFailure` lets the recording build pass, but its check has then checked
   nothing. Tested on one module with Surefire; Failsafe and a reactor's aggregated report were not.
 
+## GraalVM native tests
+
+GraalVM's `org.graalvm.buildtools.native` plugin has the test task list the ids of the tests it ran,
+and `nativeTestCompile` builds the native test image from that list alone. A test yoriwake leaves out
+would be missing from the image too, and `nativeTest` would pass without it.
+
+- **`test` and `nativeTest` in one build** run every test, and the console names the image build.
+  The reason is that the selection comes from what the tests ran on the JVM: a test no change reaches
+  there can still fail natively, where reachability metadata or build arguments changed.
+- **To keep narrowing**, run `test` with `-Pyoriwake.select` in a build without `nativeTest`, and
+  `test nativeTest` in another. Going from the first to the second in one checkout runs `test` again.
+- **Unaffected:** `nativeCompile`, which takes no test ids; a build without a native image; an
+  observing run, which leaves nothing out; and tests named with `--tests`, which are your own filter.
+- **A complement run** (`-Pyoriwake.complement`) that makes the image runs every test and records. A
+  budgeted recording (`-Pyoriwake.isolatedCaptureBudget`) that makes it records every class in shared
+  JVMs, since the classes it isolates run in a later task the image build does not wait for.
+- **Not covered:** `nativeTest -x test` after a build whose `test` narrowed builds the image from the
+  ids that run left; run `test nativeTest` instead. Nor is a build script that hands the image build a
+  copy of the test task's ids. Nor is Maven, whose `org.graalvm.buildtools:native-maven-plugin` builds
+  its image from the ids Surefire and Failsafe wrote: leave `-Dyoriwake.select` off there.
+
 ## Kover
 
 Tested with Kover 0.9.8 on Gradle 8.14 and 9.8.0.
@@ -1175,9 +1198,9 @@ in 0.10.0 too.
   classpath](#generated-files-on-the-test-classpath) or to use a changed dependency jar, its class
   can be left out. A changed class of your build runs it, except in the last class of a test JVM. Pin
   such a class with `alwaysRun`.
-- **GraalVM native tests are built after a run that left tests out.** `nativeTest` (on Maven,
-  `native-maven-plugin`'s `test` goal) builds its image from the ids of the tests that ran on the JVM,
-  so the image holds only those. Run the build that makes the image without `-Pyoriwake.select`.
+- **On Maven, GraalVM native tests are built after a run that left tests out.** `native-maven-plugin`'s
+  `test` goal builds its image from the ids of the tests that ran on the JVM, so the image holds only
+  those. Run the build that makes the image without `-Dyoriwake.select`.
 - **A resource names another module's file in an unusual form** (since 0.6.0). When the only thing
   that names the file is a resource of the tested module that is compressed, or in an encoding that
   does not keep ASCII bytes as they are and is not UTF-16, the name is not found, and an edit to the
