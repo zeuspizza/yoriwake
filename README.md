@@ -148,9 +148,13 @@ Each commit selected against its parent's map and checked against its own full r
 | Measured | Projects | Commits | Tests skipped | Failures missed |
 |---|--:|--:|--:|--:|
 | 0.11.0 (`2b528a8`), commits by kind of change | GAP(history) | GAP(history) | GAP(history) pooled, GAP(history) median | GAP(history) |
+| 0.10.0 (`aaad2f9`, 2026-12-13), each project's 20 latest commits | 12 | 224 | 26.9% pooled, 20.7% median | 0 of 6 |
 
+- The two rows do not compare: 0.10.0 took each project's latest commits as they came, 0.11.0 a few
+  commits chosen for the kind of change each makes, so that later releases can be compared on the
+  same ones ([by kind](docs/reference.md#real-commits-per-project)).
 - GAP(history: most skipped, and how many projects skipped none).
-- Real commits rarely break a test, so GAP(history: missed of at risk) says little alone.
+- Real commits rarely break a test, so neither GAP(history: missed of at risk) nor 0 of 6 says much alone.
 
 ### Generated edits that break tests
 

@@ -3313,8 +3313,13 @@ The default setting's real-commit figures above, by kind of change and per proje
 (`2b528a8`): commits picked from the projects' histories for the kind of change each makes, each
 selected against its parent's map and checked against its own full run. Fewer executions is the share
 of test executions the selection did not run, pooled; at risk is the tests that fail at a commit and
-passed at its parent. One run each. Earlier releases measured other commits, so their tables, in
-[the history](history.md), do not compare.
+passed at its parent. One run each.
+
+At 0.10.0 (`aaad2f9`, released 2026-12-13), over the 20 latest commits of 12 projects, 224 of them
+measured, selection skipped 26.9% of test executions and missed 0 of 6 failures at risk
+([its table](history.md#real-commits-per-project)). That figure and those below do not compare:
+0.10.0 took the latest commits as they came, 0.11.0 a few chosen for the kind of change each makes,
+so that later releases can be compared on the same ones.
 
 | Kind of change | Commits measured | Narrowed | Test executions selected / full | Fewer executions | Missed of at risk |
 |---|--:|--:|--:|--:|--:|

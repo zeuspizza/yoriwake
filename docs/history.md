@@ -1,7 +1,8 @@
 # History
 
 Figures and notes of releases before 0.11.0, moved out of the [README](../README.md) and the
-[reference](reference.md), which describe the current release only. Nothing here is current: each
+[reference](reference.md), which describe the current release and keep 0.10.0's real-commit total
+beside it. Nothing here is current: each
 figure names the release that produced it, and rows of different releases do not compare.
 
 ## Real commits: headline rows
