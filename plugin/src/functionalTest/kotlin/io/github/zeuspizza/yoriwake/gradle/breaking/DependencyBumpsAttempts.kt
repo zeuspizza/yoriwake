@@ -523,4 +523,154 @@ class DependencyBumpsAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
+
+    /** The root's tests over a library `lib`, whose own script is [script]; the version is the root's `gradle.properties`. */
+    private val overLib = minimalBuild + "\ndependencies { implementation(project(\":lib\")) }\n"
+
+    private fun lib(script: String) = listOf(
+        "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"lib\")\n",
+        "lib/build.gradle.kts" to "plugins { `java-library` }\n" + script.trimIndent() + "\n",
+        "lib/src/main/java/dev/lib/Lib.java" to "package dev.lib;\npublic class Lib {}",
+    )
+
+    // Track: code reading. Boundary: a sibling's jar a version bump renames is compared with the
+    // recorded one entry by entry, by each entry's path inside the jar. The jar here holds an entry
+    // named for the version, so the bump makes one entry new and another gone, and no row pairs them.
+    @Test
+    fun `a version bump that renames an entry inside the renamed sibling jar runs every test`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1FixtureTest", Aim.Forced("classpath-files-changed"),
+            lib("tasks.jar { from(\"notes.txt\") { val named = \"lib-\" + version + \".txt\"; rename { named } } }") + listOf(
+                "gradle.properties" to "version=1.2\n", "lib/notes.txt" to "1", other, first,
+                javaTest("A1FixtureTest", "org.junit.jupiter.api.Assertions.assertNotNull(getClass().getResource(\"/lib-1.2.txt\"));"),
+                classOrderByName,
+            ),
+            buildScript = overLib,
+        ) { File(it, "gradle.properties").writeText("version=1.3\n") }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: a module's own `gradle.properties` is judged by its effect on what
+    // the test task runs its tests with, which does not hold the file itself. The root's test reads the
+    // sibling's file by a path built at run time, and the edit moves nothing else.
+    @Test
+    fun `a sibling's gradle properties a test reads by path runs that test`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1FixtureTest", Aim.Row("shares-jvm-moved-classpath-file"),
+            lib("") + listOf(
+                "lib/gradle.properties" to "POM_NAME=one\n", other, first,
+                javaTest(
+                    "A1FixtureTest",
+                    "assertEquals(\"POM_NAME=one\", new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(" +
+                        "new StringBuilder(\"seitreporp.eldarg/bil\").reverse().toString())), StandardCharsets.UTF_8).trim());",
+                ),
+                classOrderByName,
+            ),
+            buildScript = overLib,
+        ) { File(it, "lib/gradle.properties").writeText("POM_NAME=two\n") }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: a version bump that renames a sibling's jar moves no resource and
+    // leaves every tracked source as it was, while a class the sibling generates from its version now
+    // answers another one. No changed path names that class: only its bytes say it moved.
+    @Test
+    fun `a version bump that changes a class the renamed sibling generates runs the test on it`(@TempDir dir: File) {
+        val generating = """
+            val generate = tasks.register("generate") {
+                val named = version.toString()
+                val out = layout.buildDirectory.dir("generated/version")
+                inputs.property("version", named)
+                outputs.dir(out)
+                doLast {
+                    val text = "package dev.lib;\npublic class Version { public static String name() { return \"" + named + "\"; } }"
+                    out.get().file("dev/lib/Version.java").asFile.apply { parentFile.mkdirs() }.writeText(text)
+                }
+            }
+            sourceSets.main { java.srcDir(generate) }
+        """
+        val result = attempt(
+            dir, "dev.sample.A1FixtureTest", Aim.Row("changed-bytes"),
+            lib(generating) + listOf(
+                "gradle.properties" to "version=1.2\n", other, first,
+                javaTest("A1FixtureTest", "assertEquals(\"1.2\", dev.lib.Version.name());"),
+                classOrderByName,
+            ),
+            buildScript = overLib,
+        ) { File(it, "gradle.properties").writeText("version=1.3\n") }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: the refusal over an argument that names a bumped jar reads the whole
+    // argument and prints only what it is. Here an option's value holds the jar's path beside other text.
+    @Test
+    fun `a bumped jar an option's value holds beside other text runs every test`(@TempDir dir: File) {
+        library(dir, "lib-agent", "1.0", mapOf("agent/data.txt" to "1.0"))
+        library(dir, "lib-agent", "1.1", mapOf("agent/data.txt" to "1.1"))
+        val build = bumpBuild(
+            "testRuntimeOnly(libs.lib.agent)",
+            extra = """
+            tasks.test {
+                val jars: FileCollection = classpath
+                jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-XX:OnOutOfMemoryError=echo key=value;" + jars.files.single { "lib-agent" in it.name }.path) })
+            }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A1BootTest", Aim.Forced("dependency-in-jvm-arguments"),
+            listOf(
+                "gradle/libs.versions.toml" to catalog("lib-agent" to "1.0"),
+                other, first,
+                javaTest(
+                    "A1BootTest",
+                    "try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments().stream().filter(a -> a.contains(\"key=value\")).findFirst().get().split(\";\")[1])) { " +
+                        "assertEquals(\"1.0\", new String(z.getInputStream(z.getEntry(\"agent/data.txt\")).readAllBytes(), StandardCharsets.UTF_8).trim()); }",
+                ),
+                classOrderByName,
+            ),
+            buildScript = build,
+        ) {
+            dropTestInputsRecord(it)
+            bump(it, "lib-agent" to "1.1")
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: a jar is recorded as reached once per JVM, before it is marked reached.
+    // The first test to reach it does so where its stack overflows, and the target reads it afterwards.
+    @Test
+    fun `a jar first reached where the stack overflowed runs the later test that reads it when it is bumped`(@TempDir dir: File) {
+        library(dir, "lib-json", "1.0", mapOf("lib/json/data.txt" to "1.0"))
+        library(dir, "lib-json", "1.1", mapOf("lib/json/data.txt" to "1.1"))
+        val result = attempt(
+            dir, "dev.sample.A3JsonTest", Aim.Row("shares-jvm-changed-jar"),
+            listOf(
+                "gradle/libs.versions.toml" to catalog("lib-json" to "1.0"),
+                other, first,
+                "src/test/java/dev/sample/A2OverflowTest.java" to """
+                    package dev.sample;
+                    import org.junit.jupiter.api.Test;
+                    class A2OverflowTest {
+                        static int down() {
+                            try { return down(); }
+                            catch (StackOverflowError e) {
+                                try (java.io.InputStream in = ClassLoader.getSystemResourceAsStream("lib/json/data.txt")) { return in.read(); }
+                                catch (java.io.IOException io) { throw new java.io.UncheckedIOException(io); }
+                            }
+                        }
+                        @Test void reads() { down(); }
+                    }
+                """.trimIndent(),
+                javaTest("A3JsonTest", "assertEquals(\"1.0\", text(\"lib/json/data.txt\"));"),
+                classOrderByName,
+            ),
+            buildScript = bumpBuild("testImplementation(libs.lib.json)"),
+        ) { bump(it, "lib-json" to "1.1") }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
 }

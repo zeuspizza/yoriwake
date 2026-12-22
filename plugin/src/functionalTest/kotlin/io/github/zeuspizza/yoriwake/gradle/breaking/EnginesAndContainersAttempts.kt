@@ -847,4 +847,40 @@ class EnginesAndContainersAttempts : BreakAttempt() {
         assertTrue("<failure" in results.readText(), results.readText())
         assertTrue("dev.sample.A0UnrelatedTest" !in ranTests(dir), "nothing was left out:\n$output")
     }
+
+    // Track: code reading. Boundary: a Filterable runner is taken to drop the test it is asked to and
+    // run the one beside it. JUnitParams lists each parameterised method as a suite of its own and
+    // filters by method, so one method left out must not cost the other its iterations.
+    @Test
+    fun `a parameterised method of a JUnitParams class runs beside one left out`(@TempDir dir: File) {
+        val params = source(
+            "src/test/java/dev/sample/A1ParamsTest.java",
+            """
+            package dev.sample;
+            import static org.junit.Assert.assertEquals;
+            @org.junit.runner.RunWith(junitparams.JUnitParamsRunner.class)
+            public class A1ParamsTest {
+                @org.junit.Test @junitparams.Parameters({"1", "2"}) public void aOther(int n) { assertEquals(1, new Other().one()); }
+                @org.junit.Test @junitparams.Parameters({"abc", "xbc"}) public void reverses(String s) { assertEquals(3, new Codec().encode(s).length()); }
+            }
+            """,
+        )
+        val build = vintageBuild.replace("junit:junit:4.13.2\")", "junit:junit:4.13.2\")\ntestImplementation(\"pl.pragmatists:JUnitParams:1.1.1\")")
+            .replace("tasks.test { useJUnitPlatform() }", "tasks.test { useJUnitPlatform(); forkEvery = 1 }")
+        // As in the attempt on an unnamed suite: both methods are filed under one class.
+        build(dir, "build.gradle.kts" to build, codec, other, first, params, classOrderByName)
+        ignoreBuildOutputs(dir)
+        git(dir, "init")
+        commit(dir, "base")
+        runner(dir, "test").build()
+        val results = File(dir, "build/test-results/test/TEST-dev.sample.A1ParamsTest.xml")
+        check("reverses" in results.readText()) { "the reached method did not run when the map was recorded" }
+        File(dir, "build/test-results").deleteRecursively()
+        changeCodec(dir)
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").run().output
+
+        assertTrue(results.isFile && Regex("<failure ").findAll(results.readText()).count() == 2, "the test reaching the change was lost:\n$output")
+        assertTrue("dev.sample.A0UnrelatedTest" !in ranTests(dir), "nothing was left out:\n$output")
+    }
 }

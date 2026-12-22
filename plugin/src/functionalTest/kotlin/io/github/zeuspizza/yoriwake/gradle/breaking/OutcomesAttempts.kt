@@ -304,4 +304,43 @@ class OutcomesAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
+
+    // Track: code reading. Boundary: a scoped dependsOn pattern is matched against the names a test's
+    // id and source give, with `$` for a nested class; one written as in source, with `.`, is matched
+    // too. The test hands the changed file to a process by a path built at run time, so nothing else
+    // names it.
+    @Test
+    fun `a scoped dependsOn entry naming a nested class as source does keeps its test`(@TempDir dir: File) {
+        val seedTest = source(
+            "src/test/java/dev/sample/A1OuterTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Nested;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A1OuterTest {
+                @Nested class Seed {
+                    @Test void reads() throws Exception {
+                        String path = new StringBuilder("lqs.dees/serutxif").reverse().toString();
+                        Process cat = new ProcessBuilder("cat", path).start();
+                        assertEquals("1", new String(cat.getInputStream().readAllBytes()).trim());
+                    }
+                }
+            }
+            """,
+        )
+        val build = minimalBuild + "\n" + """
+            yoriwake {
+                pathIgnore.add("fixtures/**")
+                dependsOn("test", "/fixtures/**", "dev.sample.A1OuterTest.Seed.*")
+            }
+        """.trimIndent() + "\n"
+        val result = attempt(
+            dir, "dev.sample.A1OuterTest${'$'}Seed", Aim.Row("DECLARES_CHANGED_PATH"),
+            listOf(other, first(), seedTest, "fixtures/seed.sql" to "1", classOrderByName),
+            buildScript = build,
+        ) { File(it, "fixtures/seed.sql").writeText("2") }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
 }

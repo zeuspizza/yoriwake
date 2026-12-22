@@ -1418,4 +1418,349 @@ class ResourcesAndFilesAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
+
+    private val limits = source(
+        "src/main/java/dev/sample/Limits.java",
+        "package dev.sample;\npublic class Limits { public static int deepest() { return 7; } }",
+    )
+
+    // Track: code reading. Boundary: the load observer catches what it throws, and the JVM ignores what a
+    // transformer throws. A class first used where the stack has just overflowed is defined with next to no
+    // stack left: JaCoCo's agent overflows on it and records nothing of it, so the load alone holds the test.
+    @Test
+    fun `a class first loaded where the stack overflowed selects the test that used it`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A5DeepTest", Aim.Row("shares-jvm-changed-class"),
+            listOf(
+                other, first, limits,
+                source(
+                    "src/main/java/dev/sample/Walker.java",
+                    """
+                    package dev.sample;
+                    public class Walker {
+                        public int walk(int depth) {
+                            try { return walk(depth + 1); } catch (StackOverflowError e) { return Limits.deepest(); }
+                        }
+                    }
+                    """,
+                ),
+                source(
+                    "src/test/java/dev/sample/A5DeepTest.java",
+                    """
+                    package dev.sample;
+                    import org.junit.jupiter.api.Test;
+                    import static org.junit.jupiter.api.Assertions.assertEquals;
+                    class A5DeepTest { @Test void fallsBack() { assertEquals(7, new Walker().walk(0)); } }
+                    """,
+                ),
+                source(
+                    "src/test/java/dev/sample/A9LimitsTest.java",
+                    """
+                    package dev.sample;
+                    import org.junit.jupiter.api.Test;
+                    import static org.junit.jupiter.api.Assertions.assertTrue;
+                    class A9LimitsTest { @Test void positive() { assertTrue(Limits.deepest() > 0); } }
+                    """,
+                ),
+                classOrderByName,
+            ),
+            buildScript = minimalBuild + "\ntasks.test { forkEvery = 1 }\n",
+        ) { File(it, limits.first).writeText(limits.second.replace("return 7", "return 8")) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    /** Overflows with a lookup or a file open at every level, and reads a class's file. */
+    private val deep = source(
+        "src/test/java/dev/sample/Deep.java",
+        """
+        package dev.sample;
+        import java.io.InputStream;
+        class Deep {
+            static int looking() throws Exception { Class.forName("dev.sample.Other"); return looking() + 1; }
+            static int opening() throws Exception {
+                try { new java.io.FileInputStream("absent.txt").close(); } catch (java.io.IOException absent) { }
+                return opening() + 1;
+            }
+            static void overflow() throws Exception {
+                for (int round = 0; round < 5; round++) {
+                    try { looking(); } catch (StackOverflowError expected) { }
+                    try { opening(); } catch (StackOverflowError expected) { }
+                }
+            }
+            static String read(String simple) throws Exception {
+                try (InputStream in = Deep.class.getResourceAsStream("/dev/sample/" + simple + ".class")) {
+                    return new String(in.readAllBytes(), "ISO-8859-1");
+                }
+            }
+        }
+        """,
+    )
+
+    private fun readsCodec(read: String, name: String = "A5ReaderTest") = source(
+        "src/test/java/dev/sample/$name.java",
+        """
+        package dev.sample;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertFalse;
+        class $name { @Test void noAppend() throws Exception { $read } }
+        """,
+    )
+
+    private val overflowing = source("src/test/java/dev/sample/A2OverflowTest.java", "package dev.sample;\nimport org.junit.jupiter.api.Test;\nclass A2OverflowTest { @Test void overflows() throws Exception { Deep.overflow(); } }")
+
+    // Track: code reading. Boundary: the recorder's flag is a thread's. A class's set-up overflows on the
+    // thread every later class runs on, and in a static initialiser, before any test of it starts.
+    @Test
+    fun `a class file read after an earlier class overflowed in its set-up and an initialiser runs its reader`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A5ReaderTest", Aim.Row("shares-jvm-changed-class"),
+            listOf(
+                codec, other, first, codecTest, deep, readsCodec("assertFalse(Deep.read(\"Codec\").contains(\"append\"));"),
+                source(
+                    "src/test/java/dev/sample/A2OverflowTest.java",
+                    """
+                    package dev.sample;
+                    import org.junit.jupiter.api.BeforeAll;
+                    import org.junit.jupiter.api.Test;
+                    class A2OverflowTest {
+                        static class Broken {
+                            static int depth = depth();
+                            static int depth() { try { return Deep.looking(); } catch (Exception e) { return 0; } }
+                        }
+                        @BeforeAll static void overflows() throws Exception {
+                            try { System.out.println(Broken.depth); } catch (LinkageError | StackOverflowError expected) { }
+                            Deep.overflow();
+                        }
+                        @Test void ran() { }
+                    }
+                    """,
+                ),
+                classOrderByName,
+            ),
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: the flag is a thread's, so a pool thread an earlier class overflowed on
+    // is the one a later class reads on.
+    @Test
+    fun `a class file read on a pool thread that overflowed before runs its reader`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A5ReaderTest", Aim.Row("shares-jvm-changed-class"),
+            listOf(
+                codec, other, first, codecTest, deep,
+                source(
+                    "src/test/java/dev/sample/Pool.java",
+                    """
+                    package dev.sample;
+                    import java.util.concurrent.*;
+                    class Pool {
+                        static final ExecutorService ONE = Executors.newSingleThreadExecutor(r -> {
+                            Thread t = new Thread(null, r, "one", 256 * 1024); t.setDaemon(true); return t;
+                        });
+                    }
+                    """,
+                ),
+                source(
+                    "src/test/java/dev/sample/A2OverflowTest.java",
+                    """
+                    package dev.sample;
+                    import org.junit.jupiter.api.Test;
+                    class A2OverflowTest { @Test void overflows() throws Exception { Pool.ONE.submit(() -> { Deep.overflow(); return 0; }).get(); } }
+                    """,
+                ),
+                readsCodec("assertFalse(Pool.ONE.submit(() -> Deep.read(\"Codec\")).get().contains(\"append\"));"),
+                classOrderByName,
+            ),
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: two overflows in one test, with the only read of the changed class
+    // between them, and each class in a JVM of its own, so nothing but that read holds the test.
+    @Test
+    fun `a class file read between two overflows of one test runs it`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A5ReaderTest", Aim.Row("shares-jvm-changed-class"),
+            listOf(
+                codec, other, first, codecTest, deep,
+                readsCodec("Deep.overflow(); String read = Deep.read(\"Codec\"); Deep.overflow(); assertFalse(read.contains(\"append\"));"),
+                classOrderByName,
+            ),
+            buildScript = minimalBuild + "\ntasks.test { forkEvery = 1 }\n",
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: the test opens the changed class's file where its stack has just
+    // overflowed, one level higher each time until an open works, so the open is recorded, or lost, with
+    // next to no stack left, in a JVM of its own.
+    @Test
+    fun `a class file opened where the stack overflowed runs the test that opened it`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A5EdgeTest", Aim.Row("shares-jvm-changed-class"),
+            listOf(
+                codec, other, first, codecTest,
+                source(
+                    "src/test/java/dev/sample/A5EdgeTest.java",
+                    """
+                    package dev.sample;
+                    import org.junit.jupiter.api.Test;
+                    import static org.junit.jupiter.api.Assertions.assertFalse;
+                    class A5EdgeTest {
+                        static String down() {
+                            try { return down(); }
+                            catch (StackOverflowError e) {
+                                try (java.io.InputStream in = new java.io.FileInputStream("build/classes/java/main/dev/sample/Codec.class")) {
+                                    return new String(in.readAllBytes(), "ISO-8859-1");
+                                } catch (java.io.IOException io) { throw new java.io.UncheckedIOException(io); }
+                            }
+                        }
+                        @Test void noAppend() { assertFalse(down().contains("append")); }
+                    }
+                    """,
+                ),
+                classOrderByName,
+            ),
+            buildScript = minimalBuild + "\ntasks.test { forkEvery = 1 }\n",
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: a parallel suite recorded one test at a time runs its tests on fork-join
+    // workers, which later tests share; one overflows on such a worker.
+    @Test
+    fun `a class file read after an overflow in a parallel suite recorded sequentially runs its reader`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A5ReaderTest", Aim.Row("shares-jvm-changed-class"),
+            listOf(
+                codec, other, first, codecTest, deep, overflowing, readsCodec("assertFalse(Deep.read(\"Codec\").contains(\"append\"));"),
+                "gradle.properties" to "yoriwake.recordSequentially=true\n",
+                classOrderByName.first to classOrderByName.second +
+                    "junit.jupiter.execution.parallel.enabled=true\njunit.jupiter.execution.parallel.mode.default=concurrent\n",
+            ),
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: the flag is set only with room for 64 more calls, and an archive's
+    // listing needs more: a sink that overflows past its flag can only say the record is incomplete, which
+    // touches every class from there. The target reads a copy of the class no read hook
+    // knows for one, so nothing else holds it.
+    @Test
+    fun `a test after an overflow inside the recorder is held as unobserved`(@TempDir dir: File) {
+        val build = minimalBuild.replace(
+            "tasks.test { useJUnitPlatform() }",
+            """
+            val copyCodec = tasks.register<Copy>("copyCodec") {
+                dependsOn(tasks.compileJava)
+                from(layout.buildDirectory.file("classes/java/main/dev/sample/Codec.class"))
+                rename { "Codec.bytes" }
+                into(layout.buildDirectory.dir("copies"))
+            }
+            tasks.test {
+                useJUnitPlatform()
+                dependsOn(copyCodec)
+                systemProperty("codec.copy", layout.buildDirectory.file("copies/Codec.bytes").get().asFile.absolutePath)
+            }
+            """.trimIndent(),
+        )
+        val result = attempt(
+            dir, "dev.sample.A5ReaderTest", Aim.Row("shares-jvm-unobserved"),
+            listOf(
+                codec, other, first, codecTest,
+                source(
+                    "src/test/java/dev/sample/A2OverflowTest.java",
+                    """
+                    package dev.sample;
+                    import java.io.*;
+                    import java.util.zip.*;
+                    import org.junit.jupiter.api.Test;
+                    class A2OverflowTest {
+                        static File zip;
+                        static int down() {
+                            try { return down(); }
+                            catch (StackOverflowError e) {
+                                try (InputStream in = new FileInputStream(zip)) { return in.read(); } catch (IOException io) { throw new UncheckedIOException(io); }
+                            }
+                        }
+                        @Test void opensAnArchive() throws Exception {
+                            zip = File.createTempFile("data", ".bin");
+                            try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(zip))) { out.putNextEntry(new ZipEntry("a.txt")); out.write(1); }
+                            down();
+                        }
+                    }
+                    """,
+                ),
+                readsCodec("assertFalse(new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(System.getProperty(\"codec.copy\"))), \"ISO-8859-1\").contains(\"append\"));"),
+                classOrderByName,
+            ),
+            buildScript = build,
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    private val idle = source("src/main/java/dev/other/core/Idle.java", "package dev.other.core;\npublic class Idle { public int one() { return 1; } }")
+
+    private fun scoped(patterns: String, late: String = "") = minimalBuild +
+        "\ntasks.test { forkEvery = 1; extensions.configure<JacocoTaskExtension> { $patterns }\n$late }\n"
+
+    private fun usesIdle(name: String) = source(
+        "src/test/java/dev/sample/$name.java",
+        """
+        package dev.sample;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertEquals;
+        class $name { @Test void one() { assertEquals(1, new Other().one()); assertEquals(1, new dev.other.core.Idle().one()); } }
+        """,
+    )
+
+    private fun breakIdle(dir: File) = File(dir, idle.first).writeText(idle.second.replace("return 1", "return 2"))
+
+    // Track: code reading. Boundary: the includes a map claims are read off the task before its actions run,
+    // so ones a doFirst sets are not in them. The late scope is narrower: JaCoCo records nothing of Idle, and
+    // only its load says that the test used it.
+    @Test
+    fun `includes a doFirst narrows still leave the load of a class the test runs`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A5IdleTest", Aim.Row("shares-jvm-changed-class"),
+            listOf(codec, other, first, codecTest, idle, usesIdle("A5IdleTest"), classOrderByName),
+            buildScript = scoped("", "val late = extensions.getByType(JacocoTaskExtension::class.java); doFirst { late.includes = listOf(\"dev.sample.*\") }"),
+        ) { breakIdle(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: JaCoCo takes an include written with slashes; the prefixes the map is
+    // decoded with, and the check that they hold the whole scope, compare names with dots.
+    @Test
+    fun `an include written with slashes keeps no record of its classes and forces`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A5IdleTest", Aim.Forced("no-coverage-for-changed"),
+            listOf(codec, other, first, codecTest, idle, usesIdle("A5IdleTest"), classOrderByName),
+            buildScript = scoped("includes = listOf(\"dev.sample.*\", \"dev/other/*\")"),
+        ) { breakIdle(it) }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: under an include with an inner wildcard every class is kept, whatever
+    // JaCoCo's excludes say. Idle is excluded, and two test JVMs, side by side, each run it.
+    @Test
+    fun `a class an exclude takes out of a wildcard include still runs the tests of each JVM that used it`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A5IdleTest", Aim.Row("shares-jvm-changed-class"),
+            listOf(codec, other, first, codecTest, idle, usesIdle("A5IdleTest"), usesIdle("A7IdleTest"), classOrderByName),
+            buildScript = scoped("includes = listOf(\"dev.sample.*\", \"*.core.*\"); excludes = listOf(\"dev.other.core.I*\")", "maxParallelForks = 2"),
+        ) { breakIdle(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
 }
