@@ -123,6 +123,20 @@ class UnloadableChangeFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `turning otherModulesStrict on runs the task again where the content of every changed path is already in its key`(@TempDir dir: File) {
+        // With pathIgnore's defaults off the key holds every changed path's content, the setting on or off.
+        twoModules(dir, extra = "yoriwake { pathIgnoreDefaults.set(false) }")
+        write(dir, "a/src/test/java/dev/a/ThingTest.java", test("dev.a", "ThingTest", "assertEquals(2, new Thing().n() + 1);"))
+        val narrowed = selectB(dir)
+        assertEquals(emptySet(), ranInB(dir), narrowed)
+
+        val output = runner(dir, ":b:test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-Pyoriwake.otherModulesStrict").build().output
+
+        assertFalse(":b:test UP-TO-DATE" in output, output)
+        assertEquals(setOf("dev.b.UserTest"), ranInB(dir), output)
+    }
+
+    @Test
     fun `under otherModulesStrict a second edit of another module's test class runs the task again`(@TempDir dir: File) {
         twoModules(dir)
         val strict = arrayOf(":b:test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-Pyoriwake.otherModulesStrict")
