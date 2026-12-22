@@ -1399,6 +1399,13 @@ applies the same change: `./gradlew -I scripts/junit-vintage.init.gradle.kts tes
 - Robolectric suites narrow through it; a suite whose test sources name a type only Robolectric's
   sandbox has needs vintage 5.13.4 or newer ([Android and Robolectric](#android-and-robolectric)).
 
+### Class templates inside a `@Suite`
+
+A `@ParameterizedClass` or other class template that a JUnit Platform `@Suite` runs is never left
+out: the suite hides its tests from selection, so a pin or a tag on one of them cannot be seen. One
+that no other rule selects is recorded `CLASS_RUNS_WHOLE`. Outside a suite each of its tests runs as
+well, recorded `NOT_IN_MAP` unless it is pinned or declares a changed path.
+
 ## Kotlin
 
 - JUnit 5 on the Platform captures and narrows. Kotest 5 captures.

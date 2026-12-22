@@ -555,6 +555,7 @@ def case_the_reactor_explain_asks_in_the_environment_of_the_map():
 
 # Engine ids as the map, the query and the decision record name a test.
 A, B, C, D = (f"[engine:junit-jupiter]/[class:p.T]/[method:{m}()]" for m in "abcd")
+NESTED = "[engine:junit-platform-suite]/[suite:p.S]/[engine:junit-jupiter]/[class:p.T]"
 
 
 def answer(tests=(), run="selected", complete=False, **also):
@@ -606,6 +607,16 @@ def case_a_query_answer_is_compared_with_what_its_selecting_run_included():
             "the task does not run on the JUnit Platform, so its runner decides whole classes "
             "when the tests run"]),
          record(**{A: "REACHES_CHANGE", C: "CLASS_RUNS_WHOLE"}), False, {}),
+        ("a class template a suite hides the tests of", answer([A], complete=True),
+         record(**{A: "REACHES_CHANGE", f"{NESTED}/[nested-class-template:N]": "CLASS_RUNS_WHOLE",
+                   f"{NESTED}/[class-template:p.U]": "CLASS_RUNS_WHOLE"}), False, {}),
+        ("a class template included for a reason the answer should give", answer([A]),
+         record(**{A: "REACHES_CHANGE", f"{NESTED}/[nested-class-template:N]": "ALWAYS_RUN"}), False,
+         {"unannounced": {"count": 1, "tests": [f"{NESTED}/[nested-class-template:N]"]}}),
+        ("a test run whole below a class template", answer([A]),
+         record(**{A: "REACHES_CHANGE",
+                   f"{NESTED}/[nested-class-template:N]/[method:m()]": "CLASS_RUNS_WHOLE"}), False,
+         {"unannounced": {"count": 1, "tests": [f"{NESTED}/[nested-class-template:N]/[method:m()]"]}}),
         ("the engine's own row", answer([A]),
          record(**{A: "REACHES_CHANGE", "[engine:junit-jupiter]": "SELECTION_NOT_REQUESTED"}),
          False, {}),

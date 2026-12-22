@@ -257,6 +257,66 @@ class EngineSupportTest {
     }
 
     @Test
+    fun `a pinned test of an unreached ParameterizedClass inside a Platform Suite runs`(@TempDir dir: File) {
+        project(
+            dir,
+            """
+                testImplementation(platform("org.junit:junit-bom:$newestJUnit"))
+                testImplementation("org.junit.jupiter:junit-jupiter")
+                testImplementation("org.junit.platform:junit-platform-suite")
+                testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+            """.trimIndent(),
+            // Only the suite, so nothing runs its members on their own.
+            """useJUnitPlatform(); include("**/PlatformSuite.class")""",
+            twice("Alpha", "n * 2"), twice("Beta", "n * 2"),
+            "src/test/java/dev/engine/PlatformSuite.java" to """
+                package dev.engine;
+                import org.junit.platform.suite.api.*;
+                @Suite
+                @SelectClasses({TemplateTest.class, BetaTest.class})
+                public class PlatformSuite {}
+            """.trimIndent(),
+            "src/test/java/dev/engine/TemplateTest.java" to """
+                package dev.engine;
+                import org.junit.jupiter.api.Tag;
+                import org.junit.jupiter.api.Test;
+                import org.junit.jupiter.params.*;
+                import org.junit.jupiter.params.provider.ValueSource;
+                import static org.junit.jupiter.api.Assertions.assertEquals;
+                @ParameterizedClass
+                @ValueSource(ints = {1, 2})
+                class TemplateTest {
+                    @Parameter int n;
+                    @Test void doubles() { assertEquals(2 * n, new Alpha().twice(n)); }
+                    @Test @Tag("yoriwake-always-run") void pinned() { assertEquals(2 * n, new Alpha().twice(n)); }
+                }
+            """.trimIndent(),
+            "src/test/java/dev/engine/BetaTest.java" to """
+                package dev.engine;
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.assertEquals;
+                class BetaTest {
+                    @Test void reached() { assertEquals(2, new Beta().twice(1)); }
+                }
+            """.trimIndent(),
+        )
+        File(dir, ".gitignore").writeText("build/\n.gradle/\n")
+        git(dir, "init")
+        git(dir, "commit", "--allow-empty", "-m", "base")
+        git(dir, "add", ".")
+        git(dir, "commit", "-m", "sample")
+        runner(dir, "test").build()
+        File(dir, "build/test-results").deleteRecursively()
+        File(dir, "src/main/java/dev/engine/Beta.java").writeText(twice("Beta", "n + n").second)
+        runner(dir, "test", "-Pyoriwake.select").build()
+
+        // The suite keeps a reached test, so the build is green when the pinned one is lost.
+        val ran = ranCases(dir).map { it.substringAfterLast(".").substringBefore("(") }.toSet()
+        assertContains(ran, "reached")
+        assertContains(ran, "pinned")
+    }
+
+    @Test
     fun `Jupiter's parallel mode switched on by a task action on JUnit 6 records nothing`(@TempDir dir: File) {
         // The plugin reads the build script before any task action runs, so only the agent, reading
         // the configuration through the JUnit Platform's API, sees the switch. A recording run, as a
