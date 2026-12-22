@@ -1603,8 +1603,13 @@ internal fun testInputsView(test: Test, rootDir: File, dependencyOutputs: Set<Fi
         testInputsSettings(test, rootDir), rootDir, dependencyOutputs, test.inputs.files.files, test.classpath.files + test.testClassesDirs.files,
     )
 
-/** The part of [testInputsView] that lists no file, which a task other than [test] may keep. */
-internal fun testInputsSettings(test: Test, rootDir: File, allJvmArgs: List<String> = test.allJvmArgs): Map<String, String> {
+/**
+ * The part of [testInputsView] that lists no file, which a task other than [test] may keep. [jdk] reads
+ * the digest of the JDK at a home; a caller that is configuring passes a read through [JdkInstallSource].
+ */
+internal fun testInputsSettings(
+    test: Test, rootDir: File, allJvmArgs: List<String> = test.allJvmArgs, jdk: (File) -> String? = JdkInstall::digestOf,
+): Map<String, String> {
     val root = rootDir.absoluteFile.normalize()
     val components = sortedMapOf<String, String>()
     // A task path a nested input's description names: an isolated capture runs a companion task.
@@ -1615,7 +1620,7 @@ internal fun testInputsSettings(test: Test, rootDir: File, allJvmArgs: List<Stri
         val shown = text(value)
         // An object without content of its own: its nested properties carry what it holds.
         if (IDENTITY.containsMatchIn(shown)) return@forEach
-        components["property:$name"] = shown
+        components["property:$name"] = if (name == LAUNCHER_METADATA) byJdkFiles(test, shown, jdk) else shown
     }
     components["setting:workingDir"] = test.workingDir.absoluteFile.normalize().let { if (it.startsWith(root)) it.relativeTo(root).invariantSeparatorsPath else it.path }
     components["setting:failFast"] = test.failFast.toString()
