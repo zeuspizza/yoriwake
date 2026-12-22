@@ -1734,6 +1734,14 @@ MUTATIONS = [
      "                    if (timedById.containsKey(id)) duplicatedIds += id\n"
      "                    timedById[id] = (timedById[id] ?: 0L) + nanos",
      unit_suite, "a test id recorded twice contributes one duration"),
+    ("the audit's headline names a native library however few tests it keeps running", AUDIT_COMPUTE,
+     "widening.nativeLibraries.filter { it.tests.toDouble() / widening.tests >= NATIVE_HEADLINE_SHARE }",
+     "widening.nativeLibraries",
+     unit_suite, "the headline names a native library that keeps a tenth of the suite running, and none below it"),
+    ("a native library extracted under a random name is one library per JVM", AUDIT_COMPUTE,
+     '    return file.replace(EXTRACTED_NAME, "*") to loader',
+     "    return file to loader",
+     unit_suite, "a native library extracted under a random name counts as one over the JVMs that loaded it"),
     ("any outcome that is not NONE is a test again, duration and all", AUDIT_COMPUTE,
      "        if (parts[OUTCOME] !in TEST_OUTCOMES && parts[OUTCOME] !in NON_TEST_OUTCOMES) {",
      "            if (false) {",
@@ -2993,8 +3001,9 @@ MUTATIONS = [
     # Native code reads any file out of sight, so a native library touches every class from its
     # load unless its sources were reviewed and it is loaded by the class that ships with it.
     ("a native library not on the reviewed list no longer touches every class", TOUCH_RECORDER,
-     '                touch(AgentContract.TOUCH_ALL, "a native library that is not on the reviewed list was loaded: " + file\n'
-     '                        + (caller != null ? " from " + caller.getName() : ""));',
+     # Re-anchored: the cause's wording moved to the contract the audit reads it by.
+     "                touch(AgentContract.TOUCH_ALL, AgentContract.NATIVE_UNREVIEWED + file\n"
+     "                        + (caller != null ? AgentContract.NATIVE_LOADED_BY + caller.getName() : \"\"));",
      "                touchNamed(AgentContract.TOUCH_LOOKUP, AgentContract.FIRST_TOUCH_ANY);",
      agent_suite, "a native library that is not on the reviewed list touches every class from its load"),
     # A native load is judged by what the JDK opened: a by-name attempt that found no file is

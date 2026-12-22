@@ -13,6 +13,8 @@ import io.github.zeuspizza.yoriwake.gradle.report.Audit.Distribution
 import io.github.zeuspizza.yoriwake.gradle.report.Audit.HUB_TOP
 import io.github.zeuspizza.yoriwake.gradle.report.Audit.Hub
 import io.github.zeuspizza.yoriwake.gradle.report.Audit.MAP_COVERAGE_FLOOR
+import io.github.zeuspizza.yoriwake.gradle.report.Audit.NATIVE_HEADLINE_SHARE
+import io.github.zeuspizza.yoriwake.gradle.report.Audit.NativeLibrary
 import io.github.zeuspizza.yoriwake.gradle.report.Audit.Provenance
 import io.github.zeuspizza.yoriwake.gradle.report.Audit.Result
 import io.github.zeuspizza.yoriwake.gradle.report.Audit.State
@@ -181,11 +183,12 @@ internal fun Audit.audit(
         records.duplicateTimedRecords, TaskFacts.read(mapDir).workers,
     )
     val distribution = distribution(records, byClass, unattributable, unattributableShare)
+    val widening = widening(mapDir)
     val shape = "$taskPath: a change to one class reaches a median " +
         "${percent(distribution.medianShare)} of this suite " +
         "(mean ${percent(distribution.meanShare)}, p90 ${percent(distribution.p90Share)}, " +
-        "max ${percent(distribution.maxShare)})."
-    val widening = widening(mapDir)
+        "max ${percent(distribution.maxShare)})." +
+        nativeHeadline(widening)?.let { " $it" }.orEmpty()
     val described = narrowingLines(distribution, counts) + wideningLines(widening) +
         Payback.recordedTimeLines(recordedTime, records.counts.testRecords) + blockerLines(blockers) +
         provenanceLines(provenance)
@@ -893,11 +896,18 @@ internal fun Audit.widening(mapDir: File): Widening {
     val unobserved = (unobserved(anyFirst, CoverageDecoder.UNOBSERVED_FIRST, false) +
         unobserved(anyNamed, CoverageDecoder.UNOBSERVED_NAMED, true))
         .sortedWith(compareByDescending<Unobserved> { it.tests }.thenBy { it.cause == null }.thenBy { it.cause })
+    val nativeLibraries = anyFirst.entries
+        .mapNotNull { (jvm, sequence) ->
+            causes[jvm to CoverageDecoder.UNOBSERVED_FIRST]?.let(::nativeLoad)?.let { it to (jvm to sequence) }
+        }
+        .groupBy({ it.first }, { it.second })
+        .map { (load, jvms) -> NativeLibrary(load.first, load.second, windowTests(jvms.toMap())) }
+        .sortedWith(compareByDescending<NativeLibrary> { it.tests }.thenBy { it.file }.thenBy { it.loader })
     // An isolated JVM ran one test class, so it widens no change to other classes' tests, but a touch
     // of every class there still selects that class's tests on any change.
     val modes = rows(AgentContract.JVM_MODE_FILE, 2).associate { it[0] to it[1] }
     if (byJvm.keys.all { modes[it] == AgentContract.MODE_ISOLATED }) {
-        return Widening(Widening.Unavailable.ALL_ISOLATED, testIds.size, emptyList(), 0, unobserved)
+        return Widening(Widening.Unavailable.ALL_ISOLATED, testIds.size, emptyList(), 0, unobserved, nativeLibraries)
     }
 
     val ranked = (first.keys - owners + owners.filter(named::containsKey)).filter { it != any }.mapNotNull { name ->
@@ -908,5 +918,40 @@ internal fun Audit.widening(mapDir: File): Widening {
     val listed = ranked.take(WIDENING_TOP)
     val tiedBeyond = listed.lastOrNull()?.let { last -> ranked.drop(WIDENING_TOP).count { it.tests == last.tests } } ?: 0
 
-    return Widening(null, testIds.size, listed, tiedBeyond, unobserved)
+    return Widening(null, testIds.size, listed, tiedBeyond, unobserved, nativeLibraries)
+}
+
+/**
+ * What a library extracted under a random name differs in from one JVM to the next: a UUID, a random
+ * long in hex standing alone in the name (Jansi's and JLine's loaders), or a long number.
+ */
+private val EXTRACTED_NAME =
+    Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|(?<![0-9A-Za-z])[0-9a-f]{12,16}(?![0-9A-Za-z])|[0-9]{6,}")
+
+/** The library file and its loading class, when a touch of every class was a native load; otherwise null. */
+private fun nativeLoad(cause: String): Pair<String, String?>? {
+    val load = when {
+        cause.startsWith(AgentContract.NATIVE_WITHOUT_CONDITION) ->
+            cause.removePrefix(AgentContract.NATIVE_WITHOUT_CONDITION).substringBefore(AgentContract.NATIVE_CONDITION_UNMET)
+        cause.startsWith(AgentContract.NATIVE_UNREVIEWED) -> cause.removePrefix(AgentContract.NATIVE_UNREVIEWED)
+        cause.startsWith(AgentContract.NATIVE_UNDER_STRICT) -> cause.removePrefix(AgentContract.NATIVE_UNDER_STRICT)
+        else -> return null
+    }
+    val file = load.substringBeforeLast(AgentContract.NATIVE_LOADED_BY)
+    val loader = load.substringAfterLast(AgentContract.NATIVE_LOADED_BY, "").ifEmpty { null }
+    return file.replace(EXTRACTED_NAME, "*") to loader
+}
+
+/** The headline's sentence on native libraries that keep much of the suite running, or null when none does. */
+private fun nativeHeadline(widening: Widening): String? {
+    val wide = widening.nativeLibraries.filter { it.tests.toDouble() / widening.tests >= NATIVE_HEADLINE_SHARE }
+    val widest = wide.firstOrNull() ?: return null
+    val more = when (val others = wide.size - 1) {
+        0 -> ""
+        1 -> ", and 1 more native library makes at least ${percent(NATIVE_HEADLINE_SHARE)} run"
+        else -> ", and $others more native libraries each make at least ${percent(NATIVE_HEADLINE_SHARE)} run"
+    }
+    return widest.file + widest.loader?.let { ", loaded by $it," }.orEmpty() +
+        " makes ${widest.tests} of ${widening.tests} tests " +
+        "(${percent(widest.tests.toDouble() / widening.tests)}) run on any change$more."
 }

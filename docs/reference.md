@@ -1805,6 +1805,18 @@ dated as selection dates it, by the first time something outside its own tests r
   classes from outside their own tests. A map recorded in isolation still lists these. A map recorded before this section existed says the cause was not kept, and
   marks no touch as during discovery, until its next recording.
 
+A native library that keeps at least 10% of the recorded tests running on any change is also named in
+the audit's headline:
+
+```text
+libcodec.so, loaded by com.acme.Codec, makes 300 of 900 tests (33.3%) run on any change.
+```
+
+This covers a library that is not [reviewed](#native-libraries), a reviewed one loaded without
+its condition, and any library under `nativeReviewedStrict`. A library its loader extracts under a
+random name is counted once over all its JVMs, the random part shown as `*`. When several reach 10%,
+the widest is named and the others are counted.
+
 `audit.json` carries the same list as `widening`: `classes` (`class`, `tests`, `jvms`,
 `discoveryJvms`), `tiedBeyond`, `unobserved` (`cause`, `tests`, `jvms`, `testClassesOnly`), `tests`, and
 `unavailable`, which is `no-positions` for a map that does not record where its tests ran,

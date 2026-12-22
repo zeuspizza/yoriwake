@@ -25,6 +25,9 @@ internal object Audit {
     /** How many most-reached classes to list. */
     const val HUB_TOP = 10
 
+    /** Share of the recorded tests a native library must keep running before the headline names it. */
+    const val NATIVE_HEADLINE_SHARE = 0.10
+
     /**
      * Largest share of tests with no classes before the shares stop describing the suite: such
      * tests drop out of the inversion yet always run.
@@ -60,6 +63,13 @@ internal object Audit {
      */
     data class Unobserved(val cause: String?, val tests: Int, val jvms: Int, val testClassesOnly: Boolean = false)
 
+    /**
+     * A native library whose load counts as a touch of every class: the distinct recorded tests at or
+     * after its load over every JVM. [file] has the part an extraction renames shown as `*`; [loader]
+     * is the class that loaded it, or null when the map does not say.
+     */
+    data class NativeLibrary(val file: String, val loader: String?, val tests: Int)
+
     /** What widens selection on this map, or why it cannot be said. */
     data class Widening(
         /** Null when the list was computed; otherwise why it was not. */
@@ -71,6 +81,8 @@ internal object Audit {
         /** Further classes that widen to as many tests as the last one listed. */
         val tiedBeyond: Int,
         val unobserved: List<Unobserved>,
+        /** The native libraries among [unobserved]'s causes, one row per library, widest first. */
+        val nativeLibraries: List<NativeLibrary> = emptyList(),
     ) {
         enum class Unavailable(val token: String) {
             /** The map holds no record of where its tests ran. */

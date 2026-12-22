@@ -1929,4 +1929,148 @@ class AuditTest {
             "No class of this build was touched in a shared test JVM.",
         )
     }
+
+    /** One JVM that counts every class as touched over its last [window] tests; [named]: test classes only. */
+    private class Load(val cause: String, val window: Int, val named: Boolean = false)
+
+    /** A map of [tests] tests, one class each, spread in order over a JVM per load. */
+    private fun nativeMap(dir: File, tests: Int, vararg loads: Load): File {
+        val perJvm = tests / loads.size
+        val ids = (1..tests).map { testId("com.acme.T$it") }
+        map(dir, *ids.mapIndexed { i, id -> record(id, "com.acme.A$i") }.toTypedArray())
+        touchMap(
+            dir,
+            AgentContract.POSITIONS_FILE to ids.mapIndexed { i, id -> "j${i / perJvm} ${i % perJvm + 1} $id" },
+            AgentContract.FIRST_TOUCH_FILE to loads.withIndex().filter { !it.value.named }
+                .map { (j, load) -> "j$j ${perJvm - load.window + 1} *" },
+            AgentContract.NAMED_TOUCH_FILE to loads.mapIndexed { j, load -> "j$j ${perJvm - load.window + 1} *" },
+        )
+        File(dir, CoverageDecoder.UNOBSERVED_CAUSE_FILE).writeText(
+            loads.withIndex().joinToString("") { (j, load) ->
+                val sequence = perJvm - load.window + 1
+                (if (load.named) "" else "j$j\tfirst\t$sequence\t${load.cause}\n") + "j$j\tnamed\t$sequence\t${load.cause}\n"
+            },
+        )
+        return dir
+    }
+
+    private val unreviewed = "a native library that is not on the reviewed list was loaded: "
+
+    @Test
+    fun `the headline names a native library that keeps a tenth of the suite running, and none below it`(@TempDir dir: File) {
+        val cause = unreviewed + "libcodec.so from com.acme.Codec"
+
+        val at = audit(nativeMap(File(dir, "at"), 100, Load(cause, 10)))
+        val below = audit(nativeMap(File(dir, "below"), 100, Load(cause, 9)))
+
+        assertEquals(Audit.State.NARROWING_ONLY, at.state)
+        assertTrue(
+            at.headline.endsWith("%). libcodec.so, loaded by com.acme.Codec, makes 10 of 100 tests (10.0%) run on any change."),
+            at.headline,
+        )
+        assertFalse(below.headline.contains("libcodec.so"), below.headline)
+        assertContains(below.lines.joinToString("\n"), "9 tests in 1 JVM(s) are selected by a change to any class")
+    }
+
+    @Test
+    fun `a native library extracted under a random name counts as one over the JVMs that loaded it`(@TempDir dir: File) {
+        val uuids = listOf("0f8fad5b-d9cb-469f-a165-70867728950e", "7c9e6679-7425-40de-944b-e07fc1f90ae7")
+
+        val numbered = audit(
+            nativeMap(
+                File(dir, "numbered"), 100,
+                Load(unreviewed + "libtmp1158189200015278331libsocket-2.10.1.so from com.acme.Native", 6),
+                Load(unreviewed + "libtmp99120418libsocket-2.10.1.so from com.acme.Native", 5),
+            ),
+        )
+        val named = audit(
+            nativeMap(
+                File(dir, "uuid"), 100,
+                *uuids.map { Load(unreviewed + "store-3.1-$it-libstore.so from com.acme.Store", 6) }.toTypedArray(),
+            ),
+        )
+
+        val hex = audit(
+            nativeMap(
+                File(dir, "hex"), 100,
+                *listOf("ce20b4c0db1d92f2", "d9eaa37b85468a0").map {
+                    Load(unreviewed + "term-2.4.2-$it-libterm.so from com.acme.Term", 7)
+                }.toTypedArray(),
+            ),
+        )
+
+        assertContains(
+            numbered.headline,
+            "libtmp*libsocket-2.10.1.so, loaded by com.acme.Native, makes 11 of 100 tests (11.0%) run on any change.",
+        )
+        assertEquals(2, numbered.widening?.unobserved?.size)
+        assertContains(named.headline, "store-3.1-*-libstore.so, loaded by com.acme.Store, makes 12 of 100 tests (12.0%)")
+        assertContains(hex.headline, "term-2.4.2-*-libterm.so, loaded by com.acme.Term, makes 14 of 100 tests (14.0%)")
+    }
+
+    @Test
+    fun `a test that ran in two JVMs loading the same native library counts once in the headline`(@TempDir dir: File) {
+        val shared = testId("com.acme.Shared")
+        map(dir, record(shared, "com.acme.S"), record(testId("com.acme.A"), "com.acme.X"), record(testId("com.acme.B"), "com.acme.Y"))
+        touchMap(
+            dir,
+            AgentContract.POSITIONS_FILE to listOf("j1 1 ${testId("com.acme.A")}", "j1 2 $shared", "j2 1 ${testId("com.acme.B")}", "j2 2 $shared"),
+            AgentContract.FIRST_TOUCH_FILE to listOf("j1 2 *", "j2 2 *"),
+        )
+        File(dir, CoverageDecoder.UNOBSERVED_CAUSE_FILE).writeText(
+            listOf("j1", "j2").joinToString("") { "$it\tfirst\t2\t${unreviewed}libcodec.so from com.acme.Codec\n" },
+        )
+
+        assertContains(audit(dir).headline, "libcodec.so, loaded by com.acme.Codec, makes 1 of 3 tests (33.3%) run on any change.")
+    }
+
+    @Test
+    fun `the headline names no other cause, and no library that only dates test classes`(@TempDir dir: File) {
+        val child = audit(nativeMap(File(dir, "child"), 100, Load("a child process was started", 90)))
+        val named = audit(
+            nativeMap(File(dir, "named"), 100, Load(unreviewed + "libcodec.so from com.acme.Codec", 90, named = true)),
+        )
+
+        assertTrue(child.headline.endsWith("max 1.0%)."), child.headline)
+        assertTrue(named.headline.endsWith("max 1.0%)."), named.headline)
+        assertContains(named.lines.joinToString("\n"), "90 tests in 1 JVM(s) are selected by a change to any test class")
+    }
+
+    @Test
+    fun `of several native libraries the headline names the widest and counts the rest above the threshold`(@TempDir dir: File) {
+        val wide = Load(unreviewed + "libwide.so from com.acme.Wide", 25)
+        val strict = Load("a native library was loaded under nativeReviewedStrict: libstrict.so from com.acme.Strict", 20)
+        val unmet = Load("a reviewed native library was loaded without its condition: libpart.so, since LD_PRELOAD is set", 15)
+        val narrow = Load(unreviewed + "libnarrow.so from com.acme.Narrow", 5)
+
+        val two = audit(nativeMap(File(dir, "two"), 100, narrow, strict, wide))
+        val three = audit(nativeMap(File(dir, "three"), 100, unmet, strict, wide, narrow))
+        val unknownLoader = audit(nativeMap(File(dir, "unknown"), 100, unmet))
+
+        assertContains(
+            two.headline,
+            "libwide.so, loaded by com.acme.Wide, makes 25 of 100 tests (25.0%) run on any change, " +
+                "and 1 more native library makes at least 10.0% run.",
+        )
+        assertContains(three.headline, "run on any change, and 2 more native libraries each make at least 10.0% run.")
+        assertContains(unknownLoader.headline, "%). libpart.so makes 15 of 100 tests (15.0%) run on any change.")
+    }
+
+    @Test
+    fun `a measured verdict and a map recorded isolated name the library too`(@TempDir dir: File) {
+        nativeMap(dir, 100, Load(unreviewed + "libcodec.so from com.acme.Codec", 50))
+        val sentence = "libcodec.so, loaded by com.acme.Codec, makes 50 of 100 tests (50.0%) run on any change."
+
+        val worthIt = Audit.audit(dir, ":app:test", "test", toll = toll(125.0, 100.0))
+        val doNotEnable = Audit.audit(dir, ":app:test", "test", toll = toll(260.0, 100.0))
+        File(dir, AgentContract.JVM_MODE_FILE).writeText("j0\t${AgentContract.MODE_ISOLATED}\n")
+        val isolated = audit(dir)
+
+        assertEquals(Audit.State.WORTH_IT, worthIt.state)
+        assertContains(worthIt.headline, sentence)
+        assertEquals(Audit.State.DO_NOT_ENABLE, doNotEnable.state)
+        assertContains(doNotEnable.headline, sentence)
+        assertEquals(Audit.Widening.Unavailable.ALL_ISOLATED, isolated.widening?.unavailable)
+        assertContains(isolated.headline, sentence)
+    }
 }

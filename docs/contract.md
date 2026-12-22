@@ -196,6 +196,17 @@ number in `index.tsv`. A touch between two records counts toward the later one.
 | `ENV_READ_WHOLE` | `*` | As a line of `env-reads.tsv`: a test read the whole environment |
 | `PROPERTY_READ_WHOLE` | `*` | As a name in `property-reads.tsv`: a test read the whole property table |
 
+How the value of an `all` touch reads when a native library is the cause. The audit finds the library
+by these, in maps already recorded too, so their wording does not change:
+
+| Constant | Value | Meaning |
+|---|---|---|
+| `NATIVE_UNREVIEWED` | `a native library that is not on the reviewed list was loaded: ` | Opens the value for a library off the reviewed list. The file name follows |
+| `NATIVE_UNDER_STRICT` | `a native library was loaded under nativeReviewedStrict: ` | Opens it for any library under `nativeReviewedStrict`. The file name follows |
+| `NATIVE_WITHOUT_CONDITION` | `a reviewed native library was loaded without its condition: ` | Opens it for a reviewed library whose condition did not hold. The file name follows |
+| `NATIVE_LOADED_BY` | ` from ` | Between the file name and the class that loaded the library, when it is known. Not written for a library whose condition did not hold |
+| `NATIVE_CONDITION_UNMET` | `, since ` | Between the file name of a library whose condition did not hold and the reason |
+
 The kinds of `resource-touch.tsv`:
 
 | Constant | Value | Meaning |
