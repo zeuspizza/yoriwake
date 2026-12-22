@@ -1170,6 +1170,10 @@ in 0.10.0 too.
 
 - **Maven, with a coverage check:** a recording run fails the project's own `jacoco:check`. Run the
   check in a build of its own ([Your JaCoCo report](#your-jacoco-report)).
+- **Maven, with Apache RAT 0.15** (`org.apache.rat:apache-rat-plugin`): its `check` refuses the files
+  yoriwake writes in `.yoriwake/`, so a recording build fails. Add
+  `<excludes><exclude>.yoriwake/**</exclude></excludes>` to its `<configuration>`. RAT 0.16.1, 0.17
+  and 0.18 passed without it.
 - **Maven, trying yoriwake with the `trial` goal:** a licence or coverage check of the project fails
   it. Turn that check off for the trial ([The Maven trial](#the-maven-trial)).
 - **A JUnit Platform `@Suite` whose tests are all left out** fails with
@@ -1179,8 +1183,22 @@ in 0.10.0 too.
   test of its class. The plugin then fails the build. No failing test ends green. Leave
   `narrowPlainRunners` off where you retry.
 
+**Answers wrongly; no test is lost:**
+
+- **Maven, `yoriwake:replay`:** it reports that every replayed commit runs the whole suite
+  (`unmappable-paths`, a share of 100%), because the `.mvn/extensions.xml` the replay itself adds
+  counts as a changed path. So it says nothing about what you would save, and neither does a
+  `yoriwake:doctor` run that replays. Ordinary selecting builds are not affected: see what they would
+  skip with [`-Dyoriwake.observe`](#observing-before-you-select).
+
 **Can leave a secret on disk:**
 
+- **Gradle, with the configuration cache on:** a run with `-Pyoriwake.select` stores the values of the
+  build's environment variables, secrets included, in its entry under `.gradle/configuration-cache`.
+  Plain Gradle and a recording run do not. Gradle encrypts entries by default, so it matters only
+  where that encryption is off, or where the directory is shared together with the Gradle user home,
+  which holds the key. Keep `.gradle/configuration-cache` out of such a cache or artifact, and delete
+  it where it was shared.
 - **Gradle, with `isolatedCaptureBudget`** (since 0.7.0): a build killed between the two steps of a
   recording leaves `isolated-pick.jvm-args` in the map directory, with every argument of the test JVM
   and its value. Delete that file after such a kill, before the directory is cached or uploaded.
@@ -3228,7 +3246,8 @@ the Gradle plugin.
 - **A licence check that walks the root module's tree** sees `.yoriwake/` too, which `.gitignore`
   does not hide from it: `com.mycila:license-maven-plugin` fails `check` on its files and adds
   headers to some with `format`. Add `<exclude>.yoriwake/**</exclude>` to its `<excludes>`; until
-  then each build prints a warning naming the plugin.
+  then each build prints a warning naming the plugin. Apache RAT 0.15 fails its `check` the same way,
+  with the same exclude as the remedy and no warning.
 - **Develocity's workspace id** (`.mvn/.develocity/develocity-workspace-id`), untracked, is build
   state, as `.yoriwake/` is: it neither forces a selecting run nor keeps a complement run from
   narrowing. An untracked file of that name in a nested module's `.mvn/.develocity/` directory is

@@ -48,11 +48,17 @@ Can leave out a test, only with a setting you turned on:
 Can fail a build; no test is lost:
 
 - Maven: a build that records fails the project's own `jacoco:check`; run the check in a build with `-Dyoriwake.enabled=false`. 0.10.0 does the same. The new trial fails on it too, and on a licence check (Apache RAT): turn that check off for the trial.
+- Maven: Apache RAT 0.15 refuses yoriwake's files in `.yoriwake/`, so a recording build fails its `check`. Add `<exclude>.yoriwake/**</exclude>` to its `<excludes>`. 0.10.0 does the same.
 - A JUnit Platform `@Suite` whose tests are all left out. `@Suite(failIfNoTests = false)` avoids it.
 - Gradle: a test retry plugin together with `narrowPlainRunners`. Leave `narrowPlainRunners` off where you retry.
 
+Answers wrongly; no test is lost:
+
+- Maven: `yoriwake:replay` reports every replayed commit as running the whole suite, because the `.mvn/extensions.xml` it adds counts as a changed path. It says nothing about what you would save; use `-Dyoriwake.observe` for that. Ordinary selecting builds are not affected.
+
 Can leave a secret on disk:
 
+- Gradle, with the configuration cache on: a run with `-Pyoriwake.select` stores the values of the build's environment variables in its entry under `.gradle/configuration-cache`. Gradle encrypts entries by default, so it matters only with that encryption off, or where the directory is shared together with the Gradle user home, which holds the key. Keep it out of such a cache or artifact, and delete it where it was shared. 0.10.0 does the same.
 - Gradle, with `isolatedCaptureBudget`, since 0.7.0: a build killed between the two steps of a recording leaves `isolated-pick.jvm-args` in the map directory, with every test JVM argument and its value. Delete that file after such a kill, before the directory is cached or uploaded.
 
 ### Added
