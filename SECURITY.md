@@ -20,7 +20,7 @@ to private advisories is named before 1.0.
 
 ## Supported versions
 
-The latest release. Fixes ship as a patch on the latest minor version; upgrade to get them.
+The latest release. Fixes ship in the next release, patch or minor; upgrade to get them.
 
 ## Scope
 

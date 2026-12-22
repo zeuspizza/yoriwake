@@ -14,9 +14,9 @@ change after 1.0.0 is linked here once it exists.
 
 There is no release calendar. Releases follow these rules:
 
-- **A test that should have run and did not.** The fix of such a silent skip ships as a patch on its
-  release line, as soon as the maintainer can and ahead of other work, often within days. No window
-  is promised. The release that fixes it says so first, at the top of its notes and of its changelog
+- **A test that should have run and did not.** The fix of such a silent skip ships in the next
+  release, patch or minor, as soon as the maintainer can and ahead of other work. No window is
+  promised. The release that fixes it says so first, at the top of its notes and of its changelog
   entry: the affected version, the exact condition, and what to do until you upgrade.
 - **Everything else.** Minor versions ship when ready, at most 8 weeks apart while
   `## [Unreleased]` in the changelog or a fragment in `changelog.d/` holds a user-visible change.
@@ -26,8 +26,8 @@ promised.
 
 ## Which release gets fixes
 
-The latest minor release, through a patch on its release line. Older lines get no fixes; upgrade to
-the latest release.
+The latest release, through the next one, patch or minor. Older lines get no fixes; upgrade to the
+latest release.
 
 ## The candidate
 
