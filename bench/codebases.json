@@ -12,6 +12,7 @@
  "demo-android": "demo-android",
  "demo-kotlin": "demo-kotlin",
  "demo-maven": "demo-maven",
+ "demo-maven-junit4": "demo-maven",
  "demo-robolectric": "demo-robolectric",
  "demo-robolectric-junit4": "demo-robolectric",
  "detekt": "detekt",

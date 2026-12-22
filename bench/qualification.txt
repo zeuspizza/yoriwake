@@ -9,13 +9,14 @@
 # camel and jsoup (a Develocity and a Failsafe build) and the blocked checkstyle and
 # spring-data-commons added by hand from their own qualify.py --json runs at 3c676a22.
 # realworld-springboot-java and spring-petclinic-maven added by hand from their own
-# qualify.py --json runs at c92a1646.
+# qualify.py --json runs at c92a1646. demo-maven-junit4 added by hand from its own at
+# f4693287's plugin.
 #
 # QUALIFIED means only: it builds, its tests run hermetically on this machine, and the
 # plugin attached. That is the floor, not a recommendation, and it is never a savings
 # number. See bench/qualify.py's module docstring.
 
-48 of 55 qualified, 7 blocked, 0 unresolved (the attempt died; not a verdict)
+49 of 56 qualified, 7 blocked, 0 unresolved (the attempt died; not a verdict)
 
 QUALIFIED  anki-android             module=AnkiDroid                    already_failing=2 blockers=in-jvm-parallelism,classpath-unresolved-here captured_a_map=False log=bench/logs/anki-android/qualify.log modules=13 named_a_map=True narrowing=no-conclusion parallel_suite=True platform_discovered=None plugin_attached=True recorded_seconds=unknown recorded_workers=unknown seconds=268.3 test_seconds=1872.7 tests=2186
 QUALIFIED  apache-groovy            module=groovy-json                  already_failing=0 blockers=none captured_a_map=True log=bench/logs/apache-groovy/qualify.log modules=62 named_a_map=True narrowing=narrowing-only parallel_suite=True platform_discovered=None plugin_attached=True recorded_duplicated_ids=0 recorded_is_suite_duration=False recorded_seconds=37.077 recorded_without_duration=0 recorded_workers=15 seconds=40.6 test_seconds=45.0 tests=1102
@@ -27,6 +28,7 @@ QUALIFIED  demo                     module=-                            already_
 QUALIFIED  demo-android             module=library                      already_failing=0 blockers=none captured_a_map=True log=bench/logs/demo-android/qualify.log modules=2 named_a_map=True narrowing=narrowing-only parallel_suite=False platform_discovered=None plugin_attached=True recorded_duplicated_ids=0 recorded_is_suite_duration=False recorded_seconds=0.011 recorded_without_duration=0 recorded_workers=1 seconds=11.4 test_seconds=0.0 tests=6
 QUALIFIED  demo-kotlin              module=-                            already_failing=0 blockers=none captured_a_map=True log=bench/logs/demo-kotlin/qualify.log modules=None named_a_map=True narrowing=narrowing-only parallel_suite=False platform_discovered=None plugin_attached=True recorded_duplicated_ids=0 recorded_is_suite_duration=False recorded_seconds=0.021 recorded_without_duration=0 recorded_workers=1 seconds=8.4 test_seconds=0.0 tests=9
 QUALIFIED  demo-maven               module=app                          already_failing=0 blockers=none captured_a_map=True declined=None execution=app surefire:test (default-test) log=bench/logs/demo-maven/qualify.log narrowing=narrowing-only plugin_attached=True recorded_duplicated_ids=0 recorded_is_suite_duration=False recorded_seconds=0.018 recorded_without_duration=0 recorded_workers=1 seconds=2.5 test_seconds=0.0 tests=1
+QUALIFIED  demo-maven-junit4        module=app                          already_failing=0 blockers=not-on-junit-platform captured_a_map=True declined=None execution=app surefire:test (default-test) log=bench/logs/demo-maven-junit4/qualify.log narrowing=narrowing-only plugin_attached=True recorded_duplicated_ids=0 recorded_is_suite_duration=False recorded_seconds=0.007 recorded_without_duration=0 recorded_workers=1 seconds=2.5 test_seconds=0.0 tests=4
 QUALIFIED  detekt                   module=detekt-rules-style           already_failing=0 blockers=none captured_a_map=True log=bench/logs/detekt/qualify.log modules=55 named_a_map=True narrowing=narrowing-only parallel_suite=True platform_discovered=None plugin_attached=True recorded_duplicated_ids=0 recorded_is_suite_duration=False recorded_seconds=77.959 recorded_without_duration=5 recorded_workers=5 seconds=49.7 test_seconds=80.2 tests=3593
 QUALIFIED  detekt-junk              module=detekt-rules-style           already_failing=0 blockers=none captured_a_map=True log=bench/logs/detekt-junk/qualify.log modules=55 named_a_map=True narrowing=narrowing-only parallel_suite=True platform_discovered=None plugin_attached=True recorded_duplicated_ids=0 recorded_is_suite_duration=False recorded_seconds=75.396 recorded_without_duration=5 recorded_workers=5 seconds=37.0 test_seconds=77.6 tests=3593
 QUALIFIED  dubbo                    module=dubbo-common                 already_failing=0 blockers=none captured_a_map=True declined=None execution=dubbo-common surefire:test (default-test) log=bench/logs/dubbo/qualify.log narrowing=narrowing-only plugin_attached=True recorded_duplicated_ids=0 recorded_is_suite_duration=False recorded_seconds=30.182 recorded_without_duration=7 recorded_workers=1 seconds=37.3 test_seconds=30.8 tests=1178
