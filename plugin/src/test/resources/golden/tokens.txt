@@ -205,6 +205,7 @@ refusal-kind	full-run-scheduled
 refusal-kind	in-jvm-parallelism
 refusal-kind	large-change
 refusal-kind	late-task-action
+refusal-kind	map-records-incomplete
 refusal-kind	map-untrusted
 refusal-kind	map-unverified
 refusal-kind	no-change-set

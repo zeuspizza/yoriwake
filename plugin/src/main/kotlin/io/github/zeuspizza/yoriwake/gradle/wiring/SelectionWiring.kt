@@ -37,6 +37,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.MapProvenance
 import io.github.zeuspizza.yoriwake.gradle.capture.MapProvenanceSource
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
 import io.github.zeuspizza.yoriwake.gradle.capture.decideCapture
+import io.github.zeuspizza.yoriwake.gradle.capture.droppedInclude
 import io.github.zeuspizza.yoriwake.gradle.capture.readCaptureStamp
 import io.github.zeuspizza.yoriwake.gradle.capture.validCaptureStamp
 import io.github.zeuspizza.yoriwake.gradle.capture.widenToMapAge
@@ -1130,7 +1131,12 @@ private fun widenBaseToMapAge(
     val versionFile = project.objects.fileProperty()
         .fileValue(File(mapDir, AgentContract.MAP_SCHEMA_VERSION_FILE))
     val mapPresent = project.providers.fileContents(versionFile).asText.isPresent
-    return widenToMapAge(base, stamp, mapPresent) { a, b ->
+    // Through providers as well: the next build after the map is recorded again must not reuse the answer.
+    val recorded = { name: String ->
+        project.providers.fileContents(project.objects.fileProperty().fileValue(File(mapDir, name))).asText.orNull
+    }
+    val dropped = droppedInclude(recorded(AgentContract.SCOPE_FILE), recorded(AgentContract.EFFECTIVE_SCOPE_FILE))
+    return widenToMapAge(base, stamp, mapPresent, dropped) { a, b ->
         ChangeDetection.commonAncestor(project.providers, project.rootDir, a, b, buildMemo)
     }
 }

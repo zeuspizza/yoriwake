@@ -330,6 +330,12 @@ internal object CoverageDecoder {
         unionFilter: String? = null,
         /** The JaCoCo version whose agent captured these records; see [JACOCO_VERSION_FILE]. Null is unknown. */
         jacocoVersion: String? = null,
+        /**
+         * The prefixes one of which a test must cover a class of to be known by what it covered. Not
+         * always [includePackages], which are none when the agent's scope is no list of prefixes: a
+         * test that covered only a library's class then says no more than one that covered nothing.
+         */
+        ownPackages: List<String> = includePackages,
     ): Outcome? {
         val workers = recordsDir(mapDir)
             .listFiles { f: File -> f.isDirectory && f.name.startsWith(WORKER_DIR_PREFIX) }
@@ -342,7 +348,7 @@ internal object CoverageDecoder {
         // One id per worker of this capture, so positions from two captures never mix in a merge.
         val run = UUID.randomUUID().toString().substring(0, 8)
         val decoded = workers.map { worker ->
-            decodeWorker(worker, includePackages, "$run/${worker.name}", isolated, rootDir, jarModules)
+            decodeWorker(worker, includePackages, ownPackages, "$run/${worker.name}", isolated, rootDir, jarModules)
         }
         val captured = markFlaky(decoded.flatMap(WorkerRecords::lines))
         if (captured.isEmpty()) return null
@@ -1064,6 +1070,7 @@ internal object CoverageDecoder {
     private fun decodeWorker(
         worker: File,
         includePackages: List<String>,
+        ownPackages: List<String>,
         jvm: String,
         isolated: Boolean,
         rootDir: File?,
@@ -1072,6 +1079,7 @@ internal object CoverageDecoder {
         val index = File(worker, INDEX_FILE)
         if (!index.isFile) return WorkerRecords(emptyList(), emptyList(), emptyList(), emptyList(), Tsv.join(jvm, MODE_SHARED))
         val inScope = { name: String -> includePackages.isEmpty() || includePackages.any { name.startsWith(it) } }
+        val own = { name: String -> ownPackages.isEmpty() || ownPackages.any { name.startsWith(it) } }
         val first = HashMap<String, Int>()
         // The same, leaving out metadata reads: what dates a class whose scan-visible declarations did not change.
         val firstOther = HashMap<String, Int>()
@@ -1133,7 +1141,7 @@ internal object CoverageDecoder {
                 owners.firstOrNull()?.let { if (inScope(it)) touchNamed(it, sequence) }
                 if (!engineOwnsItsClasses(testId)) unknownEngine = true
             }
-            val outcome = if (inScopeClasses.isEmpty() && attributable) OUTCOME_UNKNOWN else parts[3]
+            val outcome = if (attributable && inScopeClasses.none(own)) OUTCOME_UNKNOWN else parts[3]
             Tsv.join(outcome, parts[1], inScopeClasses.sorted().joinToString(","), testId)
         }
         val read = HashMap<Pair<String, String>, Int>()

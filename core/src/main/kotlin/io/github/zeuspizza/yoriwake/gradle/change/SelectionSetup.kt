@@ -45,10 +45,10 @@ internal object SelectionSetup {
         val age = widening.age
         val drift = widening.drift
         if (age is MapAge.Unknown) {
-            val cause = if (age.kind == RefusalKind.SNAPSHOT_ABSENT) {
-                "A map captured before snapshots were recorded looks like this"
-            } else {
-                "A rebase, a force-push, a map cached from a different history, or one 0.1.0 captured " +
+            val cause = when (age.kind) {
+                RefusalKind.SNAPSHOT_ABSENT -> "A map captured before snapshots were recorded looks like this"
+                RefusalKind.MAP_RECORDS_INCOMPLETE -> "This release keeps them all once it records the map"
+                else -> "A rebase, a force-push, a map cached from a different history, or one 0.1.0 captured " +
                     "under a test filter in its build script all look like this"
             }
             return Outcome.RunEverything(age.kind, age.reason, cause, clears = true)

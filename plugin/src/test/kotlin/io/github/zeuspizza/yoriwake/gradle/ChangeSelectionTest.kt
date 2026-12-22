@@ -2,12 +2,14 @@ package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.select.ChangeSet
+import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
 import io.github.zeuspizza.yoriwake.gradle.bytecode.InstrumentationScope
 import io.github.zeuspizza.yoriwake.gradle.bytecode.Recordability
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.MapAge
 import io.github.zeuspizza.yoriwake.gradle.capture.decideCapture
+import io.github.zeuspizza.yoriwake.gradle.capture.droppedInclude
 import io.github.zeuspizza.yoriwake.gradle.capture.validCaptureStamp
 import io.github.zeuspizza.yoriwake.gradle.capture.widenToMapAge
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
@@ -208,18 +210,37 @@ class ChangeSelectionTest {
     fun `a map with no stamp refuses, and no map at all keeps the base`() {
         // A stampless map has an unknown age: selecting against the unwidened base misses every
         // change between the capture and the base. With no map the run forces anyway.
-        val refused = widenToMapAge(base, null, mapPresent = true) { _, _ -> error("git was asked") }
+        val refused = widenToMapAge(base, null, mapPresent = true, dropped = null) { _, _ -> error("git was asked") }
         assertEquals(RefusalKind.STAMP_ABSENT, (refused as MapAge.Unknown).kind)
-        assertEquals(MapAge.Known(base), widenToMapAge(base, null, mapPresent = false) { _, _ -> null })
+        assertEquals(MapAge.Known(base), widenToMapAge(base, null, mapPresent = false, dropped = null) { _, _ -> null })
+    }
+
+    @Test
+    fun `a map that dropped the records of an include refuses, and one that kept them all does not`() {
+        val scope = { includes: List<String> -> EffectiveScope(includes, emptyList()).serialize() }
+        assertEquals("*.core.*", droppedInclude("com.acme.app\n*.core\n", scope(listOf("com.acme.app.*", "*.core.*"))))
+        assertEquals("*", droppedInclude("com.acme.app\n", scope(listOf("com.acme.app.*", "*"))))
+        assertEquals("*", droppedInclude("com.acme.app\n", scope(emptyList())))
+        // A scope appended by a later capture counts as the first does.
+        assertEquals("org.b.*", droppedInclude("org.a\n", scope(listOf("org.a.*")) + scope(listOf("org.b.*"))))
+        assertEquals(null, droppedInclude("com.acme.app\norg.gen\n", scope(listOf("com.acme.app.*", "org.gen.*"))))
+        assertEquals(null, droppedInclude(null, scope(listOf("com.acme.app.*", "*.core.*"))))
+        assertEquals(null, droppedInclude("com.acme.app\n", null))
+        // JaCoCo matches nothing for an include that starts with a space, and its map must not refuse for ever.
+        assertEquals(null, droppedInclude("com.acme.app\n org.gen\n", scope(listOf("com.acme.app.*", " org.gen.*"))))
+
+        val refused = widenToMapAge(base, "abc1234", mapPresent = true, dropped = "*.core.*") { _, _ -> base.ref }
+        assertEquals(RefusalKind.MAP_RECORDS_INCOMPLETE, (refused as MapAge.Unknown).kind)
+        assertContains(refused.reason, "`*.core.*`")
     }
 
     @Test
     fun `a stamp is widened to, refused when unrelatable, and left alone when it is the base`() {
-        val widened = widenToMapAge(base, "abc1234", mapPresent = true) { _, _ -> "anc0000" }
+        val widened = widenToMapAge(base, "abc1234", mapPresent = true, dropped = null) { _, _ -> "anc0000" }
         assertEquals("anc0000", (widened as MapAge.Known).base.ref)
-        val unrelatable = widenToMapAge(base, "abc1234", mapPresent = true) { _, _ -> null }
+        val unrelatable = widenToMapAge(base, "abc1234", mapPresent = true, dropped = null) { _, _ -> null }
         assertEquals(RefusalKind.STAMP_UNRELATABLE, (unrelatable as MapAge.Unknown).kind)
-        assertEquals(MapAge.Known(base, "abc1234"), widenToMapAge(base, "abc1234", mapPresent = true) { _, _ -> base.ref })
+        assertEquals(MapAge.Known(base, "abc1234"), widenToMapAge(base, "abc1234", mapPresent = true, dropped = null) { _, _ -> base.ref })
     }
 
     @Test

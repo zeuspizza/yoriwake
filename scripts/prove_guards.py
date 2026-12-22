@@ -199,6 +199,8 @@ PROJECT_SETTINGS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/w
 JACOCO_SCOPING = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/JacocoScoping.kt"
 AUDIT_TASK = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/tasks/AuditTask.kt"
 DECODE_TASK = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/tasks/DecodeTask.kt"
+EFFECTIVE_SCOPE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/EffectiveScope.kt"
+MAP_AGE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/MapAge.kt"
 DECODE_RUN = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/DecodeRun.kt"
 AGENT_CONTRACT = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/contract/AgentContract.java"
 TEST_CLASS_IDS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/contract/TestClassIds.java"
@@ -611,7 +613,7 @@ def unit_suite():
     done = gradle(
         [":plugin:test",
          "--tests", "*ChangeSelectionTest*", "--tests", "*AuditTest*", "--tests", "*BuildMemoTest*",
-         "--tests", "*InstrumentationScopeTest*",
+         "--tests", "*InstrumentationScopeTest*", "--tests", "*EffectiveScopeTest*",
          # The query's answer file, its inputs and its scans: an answer narrower than the run.
          "--tests", "*QueryReportTest*",
          # A class missing from this filter proves nothing: its guards report "nothing caught it",
@@ -7681,6 +7683,39 @@ MUTATIONS = [
      '            val files = reports.listFiles { f -> f.name.startsWith("TEST-") && f.name.endsWith(".xml") && f.lastModified() >= from }',
      '            val files = reports.listFiles { f -> f.name.startsWith("TEST-") && f.name.endsWith(".xml") }',
      maven_unit_suite, "each test case of a report written since the execution started is one line, an older report none"),
+    # The map claims the whole scope JaCoCo had, so a class it dropped the reads of left out the tests that read it.
+    ("Gradle keeps no record of a class only an include with an inner wildcard matches", DECODE_RUN,
+     "                patterns.takeIf { effectiveScope?.let(EffectiveScope::parse)?.keptBy(patterns) != false }.orEmpty(),\n",
+     "                patterns,\n",
+     functional_suite, "a class only an include with an inner wildcard matches selects the tests that read it"),
+    ("Maven keeps no record of a class only an include with an inner wildcard matches", DECODE_RUN,
+     "                patterns.takeIf { effectiveScope?.let(EffectiveScope::parse)?.keptBy(patterns) != false }.orEmpty(),\n",
+     "                patterns,\n",
+     maven_suite, "a class only a Maven include with an inner wildcard matches selects the tests that read it"),
+    ("an include with an inner wildcard counts as a package prefix", EFFECTIVE_SCOPE,
+     "        name.none { it in \"*?:\" } && prefixes.any(name::startsWith)\n",
+     "        prefixes.any(name::startsWith)\n",
+     unit_suite, "prefixes keep a scope only when every include is one of them"),
+    ("a map that dropped the records of an include is trusted", MAP_AGE,
+     "    if (mapPresent && dropped != null) {\n",
+     "    if (false) {\n",
+     unit_suite, "a map that dropped the records of an include refuses, and one that kept them all does not"),
+    ("Gradle does not ask whether an earlier release's map dropped records", SELECTION_WIRING,
+     "    return widenToMapAge(base, stamp, mapPresent, dropped) { a, b ->",
+     "    return widenToMapAge(base, stamp, mapPresent, null) { a, b ->",
+     functional_suite, "a map an earlier release recorded under an inner wildcard runs everything once and is recorded again"),
+    ("a test that covered only a library's class is left out as known", DECODE_RUN,
+     "                ownPackages = patterns,\n",
+     "",
+     functional_suite, "a test that covers no class under a prefix still runs on every change"),
+    ("yoriwakeExplain trusts an earlier release's map that dropped records", EXPLAIN_TASK,
+     "            droppedInclude(mapDir),\n",
+     "            null,\n",
+     functional_suite, "a map an earlier release recorded under an inner wildcard runs everything once and is recorded again"),
+    ("Maven does not ask whether an earlier release's map dropped records", MAVEN_SELECTION,
+     "            droppedInclude(mapDir),\n        ) { a, b ->",
+     "            null,\n        ) { a, b ->",
+     maven_suite, "a Maven map an earlier release recorded under an inner wildcard runs everything once and is recorded again"),
 ]
 # THE TESTS EACH SUITE RUNS, so a change to a test selects the guards that test is what proves.
 SUITE_TESTS = {

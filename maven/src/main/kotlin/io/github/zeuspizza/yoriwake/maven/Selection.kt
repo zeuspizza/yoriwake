@@ -17,6 +17,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.MapProvenance
 import io.github.zeuspizza.yoriwake.gradle.capture.decideCapture
 import io.github.zeuspizza.yoriwake.gradle.capture.Schedule
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
+import io.github.zeuspizza.yoriwake.gradle.capture.droppedInclude
 import io.github.zeuspizza.yoriwake.gradle.capture.readCaptureStamp
 import io.github.zeuspizza.yoriwake.gradle.capture.widenToMapAge
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
@@ -523,6 +524,7 @@ internal class Selection(
             )
         val stampAge = widenToMapAge(
             base, readCaptureStamp(mapDir), File(mapDir, AgentContract.MAP_SCHEMA_VERSION_FILE).isFile,
+            droppedInclude(mapDir),
         ) { a, b ->
             if (a.startsWith("-") || b.startsWith("-")) null
             else git.run(listOf("merge-base", "--end-of-options", a, b))?.firstOrNull()?.takeIf(String::isNotBlank)

@@ -647,4 +647,123 @@ class CaptureFunctionalTest : FunctionalTestSupport() {
         assertEquals(TaskOutcome.SUCCESS, result.task(":test")?.outcome)
         assertContains(ranTests(dir), "dev.sample.SerializationTest")
     }
+
+    private fun readingTest(name: String, reads: String) = "src/test/java/dev/sample/$name.java" to """
+        package dev.sample;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertFalse;
+        class $name {
+            @Test void nothingAdded() throws Exception { $reads }
+            private static void check(java.io.InputStream in) throws Exception {
+                try (in) { assertFalse(new String(in.readAllBytes(), "ISO-8859-1").contains("added")); }
+            }
+        }
+    """.trimIndent()
+
+    /**
+     * A committed sample under [includes], whose tests read a class of `dev.other.core` as a resource
+     * and in its listed directory, as an architecture test does, and load it nowhere.
+     */
+    private fun readsAClassItNeverLoads(dir: File, vararg includes: String) {
+        build(
+            dir,
+            "build.gradle.kts" to minimalBuild + "\ntasks.test { extensions.configure<JacocoTaskExtension> { " +
+                "includes = listOf(${includes.joinToString { "\"$it\"" }}) } }",
+            oneClass, oneTest,
+            "src/main/java/dev/other/core/Idle.java" to "package dev.other.core;\npublic class Idle { public int one() { return 1; } }\n",
+            readingTest("ReadsResourceTest", """check(getClass().getResourceAsStream("/dev/other/core/Idle.class"));"""),
+            readingTest(
+                "ReadsDirectoryTest",
+                """for (java.io.File f : new java.io.File(getClass().getResource("/dev/other/core").toURI()).listFiles()) check(new java.io.FileInputStream(f));""",
+            ),
+        )
+        committed(dir)
+    }
+
+    private fun addAMethodToIdle(dir: File) = File(dir, "src/main/java/dev/other/core/Idle.java")
+        .writeText("package dev.other.core;\npublic class Idle { public int one() { return 1; } public int added() { return 2; } }\n")
+
+    @Test
+    fun `a class only an include with an inner wildcard matches selects the tests that read it`(@TempDir dir: File) {
+        for (wide in listOf("*.core.*", "*")) {
+            val sample = File(dir, if (wide == "*") "all" else "inner").apply { mkdirs() }
+            readsAClassItNeverLoads(sample, "dev.sample.*", wide)
+            runner(sample, "test").build()
+            addAMethodToIdle(sample)
+            File(sample, "build/test-results").deleteRecursively()
+
+            val output = runner(sample, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").buildAndFail().output
+
+            // By its record: a map that lacked it would be refused, and every test would run.
+            assertEquals("narrowed", decisionNotes(sample)["outcome"], output)
+            val ran = ranTests(sample)
+            assertTrue(ran.containsAll(listOf("dev.sample.ReadsResourceTest", "dev.sample.ReadsDirectoryTest")), "$wide ran $ran\n$output")
+        }
+    }
+
+    @Test
+    fun `a test that covers no class under a prefix still runs on every change`(@TempDir dir: File) {
+        // `*` has JaCoCo record JUnit's classes too: a test that covers only those is known by nothing of its own.
+        build(
+            dir,
+            "build.gradle.kts" to minimalBuild + "\ntasks.test { extensions.configure<JacocoTaskExtension> { " +
+                "includes = listOf(\"dev.sample.*\", \"*\") } }",
+            oneClass, oneTest, secondClass, secondTest, classOrderByName,
+            "src/test/java/check/AaOutsideTest.java" to """
+                package check;
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.assertEquals;
+                class AaOutsideTest { @Test void asksOutside() { assertEquals(1, Integer.parseInt("1")); } }
+            """.trimIndent(),
+        )
+        committed(dir)
+        runner(dir, "test").build()
+        changeBeta(dir)
+        File(dir, "build/test-results").deleteRecursively()
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+        assertTrue("check.AaOutsideTest" in ranTests(dir), "ran ${ranTests(dir)}\n$output")
+        assertFalse("dev.sample.AlphaTest" in ranTests(dir), output)
+    }
+
+    @Test
+    fun `a map an earlier release recorded under an inner wildcard runs everything once and is recorded again`(@TempDir dir: File) {
+        readsAClassItNeverLoads(dir, "dev.sample.*", "*.core.*")
+        runner(dir, "test").build()
+        val mapDir = File(dir, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory)
+        val scope = File(mapDir, "scope")
+        assertFalse(scope.exists(), "the map keeps only the classes of ${scope.takeIf(File::isFile)?.readText()}")
+        // What 0.10.0 left beside the same scope: the includes cut to prefixes.
+        scope.writeText("dev.sample\n*.core\n")
+
+        runner(dir, "yoriwakeExplainTest", "-Pyoriwake.base=HEAD").build()
+        assertContains(File(mapDir, YoriwakePlugin.EXPLANATION_FILE).readText(), "\"map-records-incomplete\"")
+        File(dir, "build/test-results").deleteRecursively()
+        val refused = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+
+        assertContains(refused, "did not keep every class JaCoCo's include `*.core.*` matches")
+        assertEquals("map-records-incomplete", decisionNotes(dir)["refusal-kind"])
+        assertEquals(3, ranTests(dir).size, refused)
+        assertFalse(scope.exists(), "the refused run did not record the map again")
+        addAMethodToIdle(dir)
+        File(dir, "build/test-results").deleteRecursively()
+        val next = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").buildAndFail().output
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], next)
+    }
+
+    @Test
+    fun `a map recorded under package prefixes is trusted as it is`(@TempDir dir: File) {
+        readsAClassItNeverLoads(dir, "dev.sample.*", "dev.other.*")
+        runner(dir, "test").build()
+        val mapDir = File(dir, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory)
+        assertEquals(listOf("dev.sample", "dev.other"), File(mapDir, "scope").readLines())
+        File(dir, oneClass.first).writeText(oneClass.second.replace("n * 2", "n + n"))
+        File(dir, "build/test-results").deleteRecursively()
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+    }
 }

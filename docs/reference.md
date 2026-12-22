@@ -165,6 +165,8 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
 - the map is missing, empty, unfinished, or from a different format version;
 - the map's age cannot be established (no capture stamp, or one that cannot be related to the
   base);
+- the map was recorded by 0.10.0 or earlier under JaCoCo `includes` it did not keep every class of
+  (`map-records-incomplete`), see [From 0.10.0 to 0.11.0](#from-0100-to-0110);
 - a changed build file whose edit changes what the test task runs its tests with, or that the map
   cannot compare (`build-edit-inputs-changed`, `build-edit-task-actions`,
   `build-edit-dependency-outputs`, `build-edit-inputs-unrecorded`); one that leaves it as recorded
@@ -3606,8 +3608,14 @@ format versioning.
 
 ### From 0.10.0 to 0.11.0
 
-- **Your map is left alone.** The format stays at 7, and the files a trusted-map digest covers are
-  unchanged.
+- **Your map is left alone,** but for the next point. The format stays at 7, and the files a
+  trusted-map digest covers are unchanged.
+- **JaCoCo `includes` that are more than package prefixes** (`*`, or a wildcard before the end, as in
+  `*.core.*`), **other than a `*` alone:** 0.10.0 did not keep what tests read of the classes only such a
+  pattern matches, and could leave out a test that reads one without loading it. A map recorded that
+  way is refused (`map-records-incomplete`): the first selecting run runs every test and records it
+  again, one recorded with a test JVM per class at its next recording. The new map keeps every class
+  the test JVMs load, a library's too, so it is larger. Prefixes (`com.acme.core.*`) avoid that.
 - **What waits for the next recording:** a map recorded on Java 24 or later with Spring 7 keeps
   counting the scan's reads as uses, and tests an engine yoriwake does not know runs through a
   `@Suite` (Cucumber) keep the narrower test-class rule, and tests after a load of a native
