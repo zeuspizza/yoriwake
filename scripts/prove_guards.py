@@ -236,6 +236,7 @@ CAPTURE_SESSION = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/captur
 AGENT_LOOKUP = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/AgentLookup.java"
 JUNIT4_EVENTS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/engines/JUnit4Events.java"
 TESTNG_EVENTS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/engines/TestNgEvents.java"
+INSIDE = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/Inside.java"
 TOUCH_RECORDER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/TouchRecorder.java"
 JAR_REACHES = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/JarReaches.java"
 RESOURCE_READS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/ResourceReads.java"
@@ -2625,6 +2626,10 @@ MUTATIONS = [
      agent_suite, "a changed class no test executed forces under the optimistic mode"),
     # A class defined from bytes no file holds (a proxy, a generated subclass) is seen only here;
     # one loaded from a class directory or a jar is also read through the read hooks.
+    ("a stack overflow in the recorder turns the thread's recording off", INSIDE,
+     "        headroom(HEADROOM);\n        mine[0] = true;\n",
+     "        mine[0] = true;\n        headroom(HEADROOM);\n",
+     agent_suite, "a stack that overflows in the recorder leaves the thread recording"),
     ("the agent stops seeing class loads", TOUCH_RECORDER,
      "                        recorder.loaded(name);",
      "                        name.length();",
