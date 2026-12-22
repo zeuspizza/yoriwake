@@ -131,7 +131,8 @@ class PathIgnoreFunctionalTest : FunctionalTestSupport() {
 
         assertEquals("unmappable-paths", decisionNotes(dir)["full-run-kind"], output)
         assertEquals(setOf("dev.sample.AlphaTest", "dev.sample.BetaTest"), ranTests(dir), output)
-        assertFalse("pathIgnore" in output, output)
+        assertFalse("pathIgnore left out" in output, output)
+        assertContains(output, "List \"docs/guide.md\" in pathIgnore if no test or build step reads it.")
 
         val explanation = explained(dir)
         assertContains(explanation, """"fullRun": true""")
@@ -625,6 +626,51 @@ class PathIgnoreFunctionalTest : FunctionalTestSupport() {
 
         assertEquals(emptySet(), ranTests(dir), output)
         assertContains(output, "pathIgnore left out 3 changed paths (1 by 'default:**/RELEASE_NOTES*', 2 by 'default:**/*.adoc')")
+    }
+
+    /** A script of another tool beside the build, which the root project owns: no scoping rule drops it. */
+    @Test
+    fun `a changed file outside every source set is named with the entry that leaves it out, and listed it narrows`(
+        @TempDir dir: File,
+    ) {
+        val launcher = ".jbang/Launcher.java"
+        val module = arrayOf(
+            "settings.gradle.kts" to "rootProject.name = \"multi\"\ninclude(\"app\", \"other\")\n",
+            "build.gradle.kts" to "",
+            "app/build.gradle.kts" to minimalBuild,
+            "other/build.gradle.kts" to "plugins { java }\n",
+            launcher to "class Launcher {}\n",
+        ) + listOf(oneClass, oneTest, secondClass, secondTest).map { (path, text) -> "app/$path" to text }
+        build(dir, *module)
+        committed(dir)
+        runner(dir, ":app:test").build()
+        File(dir, launcher).writeText("class Launcher { int n; }\n")
+        fun run(mode: String): String {
+            File(dir, "app/build/test-results").deleteRecursively()
+            return runner(dir, ":app:test", mode, "-Pyoriwake.base=HEAD").build().output
+        }
+        val named = "[yoriwake] :app:test: 1 changed tracked path coverage cannot see forces this run: $launcher. " +
+            "List \"$launcher\" in pathIgnore if no test or build step reads it."
+
+        val selecting = run("-Pyoriwake.select")
+
+        assertContains(selecting, named)
+        assertEquals("unmappable-paths", decisionNotes(dir)["full-run-kind"], selecting)
+        assertEquals(setOf("dev.sample.AlphaTest", "dev.sample.BetaTest"), ranTests(File(dir, "app")), selecting)
+
+        val observing = run("-Pyoriwake.observe")
+
+        assertContains(observing, named)
+
+        File(dir, "app/build.gradle.kts").appendText("\nyoriwake { pathIgnore.add(\"$launcher\") }\n")
+        commit(dir, "listed")
+        runner(dir, ":app:test").build()
+        File(dir, launcher).writeText("class Launcher { int m; }\n")
+        val listed = run("-Pyoriwake.select")
+
+        assertContains(listed, "0 paths coverage cannot see")
+        assertFalse("coverage cannot see forces" in listed, listed)
+        assertEquals(emptySet(), ranTests(File(dir, "app")), listed)
     }
 
     @Test

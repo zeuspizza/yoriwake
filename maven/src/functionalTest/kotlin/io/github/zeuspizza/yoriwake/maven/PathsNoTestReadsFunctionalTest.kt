@@ -187,6 +187,7 @@ class PathsNoTestReadsFunctionalTest {
 
         assertEquals(setOf("dev.demo.lib.GreeterTest", "dev.demo.lib.CounterTest"), ran(output), output)
         assertFalse("pathIgnore left out" in output, output)
+        assertContains(output, "List \"docs/guide.md\" in pathIgnore if no test or build step reads it.")
     }
 
     @Test
@@ -449,6 +450,9 @@ class PathsNoTestReadsFunctionalTest {
         assertEquals(setOf("dev.demo.lib.GreeterTest", "dev.demo.lib.CounterTest"), ran(output), output)
         assertEquals("declared-path-changed", notes(project)["refusal-kind"], output)
         assertContains(output, "lib/fixtures/data.json changed, which dependsOn declares every test of this task depends on (fixtures/**)")
+        // Named, and not offered: pathIgnore would not stop a declared path running every test.
+        assertContains(output, "1 changed tracked path coverage cannot see forces this run: lib/fixtures/data.json.")
+        assertFalse("in pathIgnore" in output, output)
 
         val explained = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:explain", "-pl", "lib", "-Dyoriwake.base=HEAD")
             .succeeded().output

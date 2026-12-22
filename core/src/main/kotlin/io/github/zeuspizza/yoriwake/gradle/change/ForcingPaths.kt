@@ -23,8 +23,8 @@ internal object ForcingPaths {
 
     /**
      * [origins] for the forcing paths that got one, and [names] what each is called on the console;
-     * a path HEAD or the base tracks gets none and is only counted in [unnamed]. When git could not
-     * say which paths are tracked, every path is counted there and [untold] is set.
+     * a path HEAD or the base tracks gets none and is counted in [unnamed] and listed in [tracked].
+     * When git could not say which paths are tracked, every path is only counted and [untold] is set.
      */
     class Classified(
         val origins: Map<String, Origin>,
@@ -37,6 +37,10 @@ internal object ForcingPaths {
         val holdingSources: Set<String> = emptySet(),
         /** The names under a source directory, which pathIgnore never leaves out: no glob is offered. */
         val underSources: Set<String> = emptySet(),
+        /** The forcing paths HEAD or the base tracks, in the change set's order. */
+        val tracked: List<String> = emptyList(),
+        /** Those of [tracked] that may lie outside the build's root, which pathIgnore never leaves out. */
+        val outsideRoot: Set<String> = emptySet(),
     ) {
         companion object {
             fun unnamed(count: Int) = Classified(emptyMap(), emptyMap(), emptyMap(), count, untold = true)
@@ -49,7 +53,8 @@ internal object ForcingPaths {
      * Classifies [forcing] against [sourceDirs] (root-relative, every source set's). [tracked] and
      * [captured] are asked only when there is a path to classify, and [captured] only when a path
      * is neither tracked nor in a source directory. [holdsTracked] says whether git tracks a file
-     * at or under a directory; it names each classified path.
+     * at or under a directory; it names each classified path. [outside] says whether a tracked path
+     * may lie outside the build's root.
      */
     fun classify(
         forcing: Collection<String>,
@@ -57,6 +62,7 @@ internal object ForcingPaths {
         tracked: (Collection<String>) -> Set<String>?,
         captured: () -> Map<String, WorkingTree.Move>?,
         holdsTracked: (String) -> Boolean,
+        outside: (String) -> Boolean = { false },
         holdsSourceRoot: (String) -> Boolean = { false },
     ): Classified {
         if (forcing.isEmpty()) return Classified.NONE
@@ -64,7 +70,8 @@ internal object ForcingPaths {
         val moves by lazy { captured().orEmpty() }
         val origins = sortedMapOf<String, Origin>()
         val sourceDirOf = mutableMapOf<String, String>()
-        forcing.filterNot { it in headTracks }.forEach { path ->
+        val (trackedPaths, others) = forcing.partition { it in headTracks }
+        others.forEach { path ->
             val sourceDir = sourceDirs.firstOrNull { path.startsWith("$it/") }
             // Checked first: a file on a classpath is never offered a remedy that would move it.
             origins[path] = when {
@@ -93,6 +100,8 @@ internal object ForcingPaths {
             names,
             holdingSources = holdingSources,
             underSources = underSources,
+            tracked = trackedPaths,
+            outsideRoot = trackedPaths.filterTo(mutableSetOf(), outside),
         )
     }
 
@@ -143,6 +152,7 @@ internal object ForcingPaths {
             },
             // Unknown reads as held, which names the path itself rather than a wider glob.
             holdsTracked = { dir -> tree?.holds(dir) ?: true },
+            outside = { path -> tree?.outside(path) ?: true },
             holdsSourceRoot = { dir -> holdsSourceRoot(File(rootDir, dir)) },
         )
     }
@@ -162,6 +172,9 @@ internal object ForcingPaths {
         fun tracks(path: String) = "$prefix$path" in files || path in files
 
         fun holds(dir: String) = "$prefix$dir" in held || dir in held
+
+        // A path tracked at both places may be either, and counts as outside.
+        fun outside(path: String) = prefix.isNotEmpty() && path in files
 
         companion object {
             fun list(base: String?, git: (List<String>) -> String?): TrackedTree? {
@@ -190,17 +203,23 @@ internal object ForcingPaths {
 
     /**
      * One line per origin, naming at most [NAMED] directories or files each, those holding the most
-     * forcing paths first, then how many other paths force too. When git could not say which paths
+     * forcing paths first, then one naming as many tracked paths. When git could not say which paths
      * are tracked, one line counts them instead and points to [explain] for a sample. Without
-     * [pathIgnore], an untracked path's remedy is `.gitignore` instead.
+     * [pathIgnore], an untracked path's remedy is `.gitignore` instead. [listable] says whether a
+     * `pathIgnore` entry could leave a tracked path out; null, for a caller whose tracked paths do
+     * not force as unseen by coverage, names none of them and only counts them.
      */
     fun lines(
         task: String,
         classified: Classified,
         explain: String = explainTask(task),
         pathIgnore: Boolean = true,
+        listable: ((String) -> Boolean)? = null,
     ): List<String> {
+        val tracked = listable?.takeIf { classified.tracked.isNotEmpty() }
+            ?.let { trackedLine(classified, if (pathIgnore) it else { _ -> false }) }
         if (classified.origins.isEmpty()) {
+            if (tracked != null) return listOf(tracked)
             val count = classified.unnamed
             if (!classified.untold || count == 0) return emptyList()
             return listOf(
@@ -242,13 +261,26 @@ internal object ForcingPaths {
                         listing(paths, groups, classified, pathIgnore, gitignore = true)
                 )
             }
-            if (classified.unnamed > 0) {
+            if (tracked != null) {
+                add(tracked)
+            } else if (classified.unnamed > 0) {
                 add(
                     "${classified.unnamed} other changed ${if (classified.unnamed == 1) "path also forces" else "paths also force"} " +
                         "this run, so the files named above are not all that keeps it from narrowing."
                 )
             }
         }
+    }
+
+    private fun trackedLine(classified: Classified, listable: (String) -> Boolean): String {
+        val paths = classified.tracked
+        val offered = paths.take(NAMED).filter(listable)
+        // Each form whole, as the reference quotes it.
+        val force = if (paths.size == 1) "changed tracked path coverage cannot see forces this run:"
+        else "changed tracked paths coverage cannot see force this run:"
+        return "${"%,d".format(Locale.ROOT, paths.size)} $force ${named(paths.map { it to listOf(it) }, ::counted)}." +
+            if (offered.isEmpty()) "" else
+                " List ${offered.joinToString(", ") { "\"$it\"" }} in pathIgnore if no test or build step reads ${them(offered)}."
     }
 
     /** [paths] by the name they are listed under, the names holding the most paths first. */

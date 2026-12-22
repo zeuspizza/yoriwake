@@ -106,6 +106,7 @@ Every line carries the `[yoriwake]` prefix.
 | `:test ran but recorded no coverage, …` | something is wrong: no map was built. Alert on this one. |
 | `:test would run everything: <reason>` | from `yoriwakeExplain<Task>`: what forced it |
 | `:test: <paths> changed during :test's last capture build …` | on a forced run: untracked files that force it, by where they came from, and how to list them in `pathIgnore`; see [Files written into the source tree](#files-written-into-the-source-tree) |
+| `:test: N changed tracked paths coverage cannot see force this run: <paths>. …` | on a forced run: the files git tracks that force it, five at most, and which of those `pathIgnore` could leave out; see [Paths no test reads](#paths-no-test-reads) |
 | `:test: N changed file(s) of modules this task neither loads nor reaches, … are no change: <paths>` | another module's build script or files under `src/` left out of the change set, as nothing carries them to a test; see [How it works](#how-it-works) |
 | `:test N changed class source(s) compiled to classes no entry of this task's classpath carries, … are no change: <paths>` | another module's class sources, such as its tests, whose compiled classes the test JVM cannot load by any name, left out of the change set as nothing else carries them to a test; see [How it works](#how-it-works) |
 | `:test N changed class source(s) of which no compiled class was found, … are no change: <paths>` | the same for another module's class sources not compiled yet, whose source set's output the test JVM cannot load: a test source set of a module the task needs only the main output of |
@@ -357,7 +358,8 @@ full runs.
   source directory; generating it under the build directory stops the full runs.
 - **Untracked** (`untracked`): any other untracked or ignored file; it counts by content.
 
-A file HEAD tracks gets no line: the run cannot tell a test's write from your edit. When git cannot
+A file HEAD tracks gets none of these origins: the run cannot tell a test's write from your edit. One
+line names up to five such files, and which of them `pathIgnore` could leave out. When git cannot
 say which forcing paths it tracks, one line counts them and `yoriwakeExplain<Task>` lists a sample.
 
 ### Generated files on the test classpath

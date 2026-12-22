@@ -222,6 +222,8 @@ internal fun TestTaskWiring.configureSelection(
     val classpathFacts = classpathFacts(project, test, paths)
     val rootDir = project.rootDir
     val ignore = pathIgnoreDeclaration(project, pathIgnore, pathIgnoreDefaults, sourceDirs, listOfNotNull(against, stamp), paths, buildMemo)
+    // Without the entries, so it exists on a build that has none and reads no settings file.
+    val protections = pathIgnoreProbe(project, emptyList(), false, sourceDirs, buildMemo)
     // Held from configuration time: a task action may not reach Task.extensions under the
     // configuration cache.
     val jacoco = test.extensions.findByName("jacoco") as? JacocoTaskExtension
@@ -336,7 +338,7 @@ internal fun TestTaskWiring.configureSelection(
         SelectingStep.run(
             SelectingStep.Inputs(
                 mapDir, rootDir, paths, against, widened.origin, sourceDirs, classpathFacts,
-                notReadByTests, ignore, declared, observing, dependencies = dependencies,
+                notReadByTests, ignore, declared, observing, protections = { protections }, dependencies = dependencies,
                 narrowLineOnlyChanges = narrowLineOnlyChanges, stamp = stamp, moved = moved,
                 editedTestClassStrict = editedTestClassStrict,
                 otherModulesStrict = otherModulesStrict,

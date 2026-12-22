@@ -610,6 +610,9 @@ internal abstract class ExplainTask : DefaultTask() {
                 SelectingStep.Inputs(
                     copy, rootDir, paths, base, baseOrigin, sourceDirs, facts,
                     values[SettingsCatalog.notReadByTests], declaration, declared, observing = false,
+                    protections = {
+                        PathIgnore.Declaration(emptyList(), rootDir, sourceDirs, buildLogicDirs, emptySet(), moduleDirs = moduleDirs)
+                    },
                     dependencies = dependencyContext,
                     narrowLineOnlyChanges = narrowLineOnly,
                     editedTestClassStrict = values[SettingsCatalog.editedTestClassStrict],

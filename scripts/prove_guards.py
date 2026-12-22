@@ -3624,6 +3624,15 @@ MUTATIONS = [
      "            if (!classified.untold || count == 0) return emptyList()",
      "            if (classified.untold || count >= 0) return emptyList()",
      unit_suite, "when git cannot say what is tracked the forcing paths are still counted"),
+    # A run forced by a tracked file names it; an entry is offered only where pathIgnore would take it.
+    ("a run forced by a tracked file does not name it", SELECTING_STEP,
+     "        ForcingPaths.lines(host.name, forcing, host.explain, listable = offered)",
+     "        ForcingPaths.lines(host.name, forcing, host.explain, listable = null)",
+     functional_suite, "a changed file outside every source set is named with the entry that leaves it out, and listed it narrows"),
+    ("a tracked path pathIgnore never leaves out is offered as an entry", FORCING_PATHS,
+     "paths.take(NAMED).filter(listable)",
+     "paths.take(NAMED)",
+     unit_suite, "tracked paths are named five at a time, and only those an entry can leave out are offered"),
     # A build in a subdirectory of its repository: a directory is looked up under the build's
     # prefix, or every untracked path there is offered as one glob over the whole tree above it.
     ("a directory is looked up only from the repository's top", FORCING_PATHS,

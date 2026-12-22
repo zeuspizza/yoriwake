@@ -122,6 +122,33 @@ class PathIgnoreTest {
     private val handsUnknown: () -> Collection<File>? = { null }
 
     @Test
+    fun `a path is listable unless a protection, the grammar or its own entry keeps it`(@TempDir root: File) {
+        val none = declaration(root, sourceDirs = listOf("core/src/main/java"), buildLogicDirs = listOf("logic"), outsideRoot = setOf("up.txt"))
+        fun kept(entry: String, protection: Protection, default: Boolean) =
+            listOf(PathIgnore.Kept("notes.txt", entry, protection, default))
+
+        assertEquals(
+            listOf(".jbang/Launcher.java", "src/changes/changes.xml"),
+            listOf(
+                ".jbang/Launcher.java", "src/changes/changes.xml", "core/src/main/java/a/Calc.java", "app/build.gradle.kts",
+                "gradle/libs.versions.toml", "logic/a.txt", "up.txt", "\"\\303\\274.txt\"", "routes/[id].ts",
+            ).filter { PathIgnore.listable(it, none, emptyList()) },
+        )
+        // Already matched by the build's own entry, or kept by a class that names it: listing it again changes nothing.
+        assertFalse(PathIgnore.listable("notes.txt", none, kept("*.txt", Protection.NAMED_IN_CLASSES, default = false)))
+        assertFalse(PathIgnore.listable("notes.txt", none, kept("**/README*", Protection.NAMED_IN_CLASSES, default = true)))
+        // Held to more than the build's own entry would be.
+        assertTrue(PathIgnore.listable("notes.txt", none, kept("docs/", Protection.NO_READ_EVIDENCE, default = true)))
+        assertTrue(PathIgnore.listable("notes.txt", none, kept("docs/", Protection.TASK_INPUT, default = true)))
+        // A test may read these in a process of its own, which the build's own entry would not be checked for.
+        assertFalse(PathIgnore.listable("notes.txt", none, kept(PathIgnore.NODE_PROJECT, Protection.NAMED_IN_CLASSES, default = true)))
+        assertFalse(PathIgnore.listable("notes.txt", none, kept(PathIgnore.NODE_PROJECT, Protection.HANDED_TO_TESTS, default = true)))
+        // A submodule changes as one path, whatever it holds.
+        File(root, "logic").mkdirs()
+        assertFalse(PathIgnore.listable("logic", none, emptyList()))
+    }
+
+    @Test
     fun `a matched path leaves the change set with the entry that matched it`(@TempDir root: File) {
         val applied = PathIgnore.apply(
             listOf("docs/guide.md", "core/src/main/java/a/Calc.java"), declaration(root, "docs/**"), handsUnknown, namesNothing,

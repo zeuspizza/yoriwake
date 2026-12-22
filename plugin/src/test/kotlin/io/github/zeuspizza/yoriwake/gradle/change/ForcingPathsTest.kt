@@ -106,7 +106,7 @@ class ForcingPathsTest {
     }
 
     @Test
-    fun `only tracked forcing paths leave the record unread and print nothing`() {
+    fun `only tracked forcing paths leave the record unread and are named only for a caller that says which are listable`() {
         var read = false
 
         val classified = ForcingPaths.classify(
@@ -116,6 +116,61 @@ class ForcingPathsTest {
 
         assertFalse(read)
         assertEquals(emptyList(), ForcingPaths.lines(":app:test", classified))
+        assertEquals(
+            listOf("1 changed tracked path coverage cannot see forces this run: build.gradle.kts."),
+            ForcingPaths.lines(":app:test", classified, listable = { false }),
+        )
+    }
+
+    @Test
+    fun `tracked paths are named five at a time, and only those an entry can leave out are offered`() {
+        val paths = listOf("z.gradle", ".jbang/Launcher.java", "b.txt", "a.txt", "c.gradle", "d.txt", "e.txt")
+        val classified = classify(paths, tracked = paths.toSet())
+
+        assertEquals(
+            listOf(
+                "7 changed tracked paths coverage cannot see force this run: z.gradle, .jbang/Launcher.java, b.txt, " +
+                    "a.txt, c.gradle and 2 more. List \".jbang/Launcher.java\", \"b.txt\", \"a.txt\" in pathIgnore if no " +
+                    "test or build step reads them.",
+            ),
+            ForcingPaths.lines(":app:test", classified, listable = { !it.endsWith(".gradle") }),
+        )
+    }
+
+    @Test
+    fun `a tracked path is named without a remedy where pathIgnore cannot be offered`() {
+        val classified = classify(listOf("notes.txt"), tracked = setOf("notes.txt"))
+
+        assertEquals(
+            listOf("1 changed tracked path coverage cannot see forces this run: notes.txt."),
+            ForcingPaths.lines(":app:test", classified, pathIgnore = false, listable = { true }),
+        )
+    }
+
+    @Test
+    fun `a path dependsOn declares, one outside the root or one that cannot be judged is not listable`(@TempDir root: File) {
+        val paths = listOf("notes.txt", "config/app.yml", "up.txt")
+        fun listable(protections: () -> PathIgnore.Declaration) =
+            paths.filter(SelectingStep.listable(listOf("config/**" to "config/**"), protections, setOf("up.txt"), emptyList()))
+
+        assertEquals(
+            listOf("notes.txt"),
+            listable { PathIgnore.Declaration(emptyList(), root, emptyList(), emptyList(), emptySet()) },
+        )
+        assertEquals(emptyList(), listable { error("no source directories") })
+    }
+
+    @Test
+    fun `tracked paths follow the untracked ones, whose lines stay as they were`() {
+        val classified = classify(listOf("app/data.json", "notes.txt"), tracked = setOf("notes.txt"))
+
+        val counted = ForcingPaths.lines(":app:test", classified)
+        val named = ForcingPaths.lines(":app:test", classified, listable = { true })
+
+        assertEquals(2, named.size, named.joinToString("\n"))
+        assertEquals(counted.first(), named.first())
+        assertContains(counted.last(), "1 other changed path also forces")
+        assertContains(named.last(), "List \"notes.txt\" in pathIgnore if no test or build step reads it.")
     }
 
     @Test
@@ -317,7 +372,7 @@ class ForcingPathsTest {
     }
 
     @Test
-    fun `a build under a subdirectory of the repo names no tracked path, inside it or outside`(@TempDir repo: File) {
+    fun `a build under a subdirectory of the repo gives a tracked path no origin, and tells one outside it`(@TempDir repo: File) {
         fun git(vararg args: String) {
             val code = ProcessBuilder("git", *args).directory(repo).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor()
             check(code == 0) { "git ${args.joinToString(" ")} failed with $code" }
@@ -344,6 +399,8 @@ class ForcingPathsTest {
 
         assertEquals(mapOf("notes.txt" to Origin.UNTRACKED), classified.origins)
         assertEquals(2, classified.unnamed)
+        // Listed, a path outside the build stays in the change set, so the caller is told which it is.
+        assertEquals(setOf("gradle/libs.versions.toml"), classified.outsideRoot)
     }
 
     @Test
