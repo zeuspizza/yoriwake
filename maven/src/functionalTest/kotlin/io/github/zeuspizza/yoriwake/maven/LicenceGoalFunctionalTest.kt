@@ -58,6 +58,49 @@ class LicenceGoalFunctionalTest {
         git(project, "commit", "-q", "-m", "demo")
     }
 
+    /** The demo, committed, its root running RAT's `check` over `.yoriwake/` alone, given [excludes] and, for its execution alone, [execution]. */
+    private fun withRat(dir: File, excludes: String, execution: String = ""): File = FunctionalMaven.copy(FunctionalMaven.demo, dir).also { project ->
+        val pom = File(project, "pom.xml")
+        pom.writeText(
+            pom.readText().replace(
+                "</extensions>\n      </plugin>",
+                "</extensions>\n      </plugin>\n      <plugin><groupId>org.apache.rat</groupId><artifactId>apache-rat-plugin</artifactId>" +
+                    "<version>0.15</version><inherited>false</inherited>" +
+                    "<configuration><includes><include>.yoriwake/**</include></includes>$excludes</configuration>" +
+                    "<executions><execution><phase>validate</phase><goals><goal>check</goal></goals><configuration>$execution</configuration></execution></executions></plugin>",
+            ),
+        )
+        File(project, ".gitignore").writeText("target/\n")
+        git(project, "init", "-q")
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "demo")
+    }
+
+    @Test
+    fun `RAT up to 0_16 refuses the state directory and is named, until an exclude or a file it reads holds it`(@TempDir dir: File) {
+        val rat = "[yoriwake] org.apache.rat:apache-rat-plugin lists every file under "
+        val project = withRat(File(dir, "listed"), "")
+
+        val refused = FunctionalMaven.run(maven, project, "verify")
+
+        assertNotEquals(0, refused.exitCode, refused.output)
+        assertContains(refused.output, "Failed to execute goal org.apache.rat:apache-rat-plugin:0.15:check")
+        assertContains(refused.output.lines().single { rat in it }, "add <exclude>.yoriwake/**</exclude> to its configuration")
+
+        File(project, ".gitignore").appendText(".yoriwake/\n")
+        assertFalse(rat in FunctionalMaven.run(maven, project, "verify").succeeded().output)
+
+        val excluding = withRat(File(dir, "excluded"), "<excludes><exclude>.yoriwake/**</exclude></excludes>")
+        assertFalse(rat in FunctionalMaven.run(maven, excluding, "verify").succeeded().output)
+
+        // Told not to read `.gitignore`, RAT needs the pattern in a file of its own.
+        val unread = withRat(File(dir, "unread"), "", execution = "<parseSCMIgnoresAsExcludes>false</parseSCMIgnoresAsExcludes>")
+        File(unread, ".gitignore").appendText(".yoriwake/\n")
+        assertContains(FunctionalMaven.run(maven, unread, "verify").output, rat)
+        File(unread, "rat-excludes.txt").writeText(".yoriwake/**\n")
+        assertFalse(rat in FunctionalMaven.run(maven, unread, "verify", "-Drat.excludesFile=${File(unread, "rat-excludes.txt")}").succeeded().output)
+    }
+
     @Test
     fun `a licence check that walks the tree passes once it excludes the state directory`(@TempDir dir: File) {
         val project = demo(dir, "<excludes><exclude>.yoriwake/**</exclude></excludes>")

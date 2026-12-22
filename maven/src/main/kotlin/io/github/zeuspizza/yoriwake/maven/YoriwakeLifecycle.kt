@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.maven
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import org.apache.maven.AbstractMavenLifecycleParticipant
 import org.apache.maven.execution.MavenSession
+import org.apache.maven.model.Plugin
 import org.apache.maven.rtinfo.RuntimeInformation
 import org.codehaus.plexus.util.xml.Xpp3Dom
 import org.slf4j.LoggerFactory
@@ -144,8 +145,16 @@ internal class YoriwakeLifecycle @Inject constructor(
                 declared.map { LicenceFileSet(values(it, "includes"), values(it, "excludes") + shared) }
             }
         }
-        val plugins = project.buildPlugins.associate { plugin ->
-            val configurations = (listOf(plugin.configuration) + plugin.executions.map { it.configuration }).filterIsInstance<Xpp3Dom>()
+        fun configurations(plugin: Plugin) = (listOf(plugin.configuration) + plugin.executions.map { it.configuration }).filterIsInstance<Xpp3Dom>()
+        fun read(path: String?) = path?.let { runCatching { root.resolve(it).readText() }.getOrNull() }
+        fun ratRefuses(plugin: Plugin): Boolean {
+            fun setting(name: String) = configurations(plugin).mapNotNull { it.getChild(name)?.value } + listOfNotNull(Declines.property(project, session, "rat.$name"))
+            // RAT takes the root's `.gitignore` as excludes unless told not to, and never the one yoriwake writes below it.
+            val gitignore = if (setting("parseSCMIgnoresAsExcludes").any { it.trim() == "false" }) null else read(".gitignore")
+            return ratRefusesState(plugin.version, gitignore, setting("excludesFile").mapNotNull(::read))
+        }
+        val plugins = project.buildPlugins.filter { it.key != RAT || ratRefuses(it) }.associate { plugin ->
+            val configurations = configurations(plugin)
             plugin.key to configurations.flatMap(::sets).ifEmpty { listOf(LicenceFileSet(emptyList(), emptyList())) }
         }
         for (key in licencePluginsListingState(plugins)) {
