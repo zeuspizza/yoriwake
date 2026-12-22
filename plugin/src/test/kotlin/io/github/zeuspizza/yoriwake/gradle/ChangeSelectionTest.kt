@@ -2278,4 +2278,14 @@ class ChangeSelectionTest {
             ),
         )
     }
+
+    @Test
+    fun `a project that supplies a Scala compiler plugin is a declared dependency`() {
+        val root = ProjectBuilder.builder().build()
+        val plugin = ProjectBuilder.builder().withName("plugin").withParent(root).build()
+        val app = ProjectBuilder.builder().withName("app").withParent(root).build()
+        app.configurations.create("scalaCompilerPlugins").dependencies.add(app.dependencies.project(mapOf("path" to plugin.path)))
+
+        assertContains(assertNotNull(resolvedProjectDependencies(app)), plugin.path)
+    }
 }

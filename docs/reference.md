@@ -32,23 +32,24 @@ guess.
   revision in a manifest) runs everything when it changed; see [Generated files on the test
   classpath](#generated-files-on-the-test-classpath). A build-directory file off the classpath,
   put there by hand or by a build step, is never seen as a change.
-- **Changed classes.** A changed Java, Kotlin or Groovy source stands for the classes the build
-  compiled from it: those of its package in its own module's output whose `SourceFile` is that
+- **Changed classes.** A changed Java, Kotlin, Groovy or Scala source stands for the classes the
+  build compiled from it: those of its package in its own module's output whose `SourceFile` is that
   file. A nested or local type is named as compiled (`Outer$Inner`, `Outer$1Local`), a typealias or
   a word in a comment names no class, and a `@file:JvmName` or multifile facade is named. A
   source whose classes cannot be listed (no `SourceFile` attribute, its module's output not on the
-  classpath) is named from its text: its path and the types it declares.
+  classpath) is named from its text: its path and the types it declares. A Scala source never is:
+  it runs everything (`unmappable-paths`) when its classes cannot be listed ([Scala](#scala)).
   A source that declares no executable code (an interface or annotation type of constants) is
   judged as the class it compiled to, and runs everything (`unmappable-paths`) when that class
   cannot be listed.
   On Maven, a `.java` or `.kt` file under any root the compiler compiles counts as a class source,
   a multi-release overlay's `src/main/java11` included; on Gradle, a source outside
-  `src/<set>/(java|kotlin|groovy)` runs everything (`unmappable-paths`). On both, a class compiled
-  into `META-INF/versions/<n>/` of the build's own output is the class it overlays: a change to any
-  of its versions changes it.
-- **Other modules.** A changed Java or Kotlin source under `src/` of a module the test task does
-  not reach is left out of its change set, unless one of the task's compiled classes holds a path
-  to it of two or more segments: `../beta/src/main/java/dev/beta/Thing.java`,
+  `src/<set>/(java|kotlin|groovy|scala)` runs everything (`unmappable-paths`). On both, a class
+  compiled into `META-INF/versions/<n>/` of the build's own output is the class it overlays: a
+  change to any of its versions changes it.
+- **Other modules.** A changed Java, Kotlin, Groovy or Scala source under `src/` of a module the
+  test task does not reach is left out of its change set, unless one of the task's compiled classes
+  holds a path to it of two or more segments: `../beta/src/main/java/dev/beta/Thing.java`,
   `src/main/java/dev/beta/Thing.java`, `beta/src` or its output's `beta/build` all keep it, as
   does the module's build directory wherever it lies (`build/beta`). A test that builds the path from
   single names or walks the tree to it is not seen. The module's build script and its other files
@@ -1358,11 +1359,12 @@ in 0.10.0 too.
     (`Files.size`, `File.length`, `Files.exists`), such as a test that keeps a class file under a
     byte budget. The agent sees a file opened, not its attributes read; a test that also opens or
     loads the class is seen.
-- **Another module's source a test finds without holding its path.** A Java or Kotlin source of a
-  module the test task does not reach counts only when one of the task's classes holds a path to
-  it of two or more segments. A module the test task hands a path into, or depends on a task of,
-  is reached. A test that joins single names (`Path.of("..", "beta", "src", ...)`)
-  or walks the tree to the file is skipped when nothing else selects it. So is one that holds a
+- **Another module's source a test finds without holding its path.** A Java, Kotlin, Groovy or
+  Scala source of a module the test task does not reach counts only when one of the task's classes
+  holds a path to it of two or more segments. A module the test task hands a path into, or depends
+  on a task of, is reached. A test that joins single names (`Path.of("..", "beta", "src", ...)`)
+  or walks the tree to the file is skipped when nothing else selects it, unless the source is a
+  Groovy or Scala one and the map recorded the read. So is one that holds a
   middle part of the path, which neither starts at the module's name nor ends in the file's name
   (`src/main/java/dev/beta`), and joins the rest. Write the path from the module, or from `src` to
   the file's name, as one string, or pin the test. The same holds for a class source of a module the
@@ -1648,6 +1650,33 @@ well, recorded `NOT_IN_MAP` unless it is pinned or declares a changed path.
     (`no-coverage-for-changed`);
   - a Groovy file outside `src/<set>/groovy/`, a script read from resources at run time or a
     `build.gradle` among them: no class is named for its path (`unmappable-paths`).
+
+## Scala
+
+- A changed `.scala` file under `src/<set>/scala/` stands for the classes scalac compiled from it, in
+  every package it declares something in: an `object` and its companion class, a class not named
+  after the file, a package object, a top-level definition. The file's directories need not match
+  its package. A `.java` file compiled with it is judged as any Java source.
+- A constant (`final val`) or a method the optimizer copied into another class moves that class's
+  bytes, and runs the tests that executed it (`changed-bytes`).
+- Scala shapes that run everything:
+  - a deleted file, one not compiled as it now reads, and one whose classes name no source file
+    (`-g:none`): their classes cannot be listed (`unmappable-paths`);
+  - a package the plugin cannot read for certain: a name in backticks, or a package body by
+    indentation (`package a:`) (`unmappable-paths`);
+  - a top-level type named with an operator (`class ::`): its class reads as another's outer class
+    (`unmappable-paths`);
+  - a file whose directories leave out part of its package, when a test opened it, or the map does not
+    say which source files its JVMs opened (`unmappable-paths`);
+  - a file outside `src/<set>/scala/`, such as `src/main/scala-2.13/` (`unmappable-paths`);
+  - a class of Scala 2 that no test executed or loaded (`no-coverage-for-changed`), and a new one that
+    declares no test (`annotations-unrecorded`): scalac writes its signature as an annotation, which
+    may hold one of yours;
+  - in a module that also has Kotlin classes, none carrying a `SourceDebugExtension`: any changed
+    Scala source (`smap-absent`).
+- Scala 3 writes a `.tasty` file beside each class. It counts by content, as any [generated file on
+  the test classpath](#generated-files-on-the-test-classpath) does: one that appears or is gone runs
+  everything.
 
 ## CI
 

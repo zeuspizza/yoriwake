@@ -50,12 +50,14 @@ class CompiledNamesTest {
         module: Module,
         classpath: List<File> = listOf(module.classes),
         readAsSource: Set<String> = emptySet(),
+        opened: Set<String> = emptySet(),
     ): CompiledNames.Resolved {
         val artifacts = TaskArtifacts(classpath, listOf(module.build.absolutePath))
         return CompiledNames.resolve(
             ChangeDetection.split(listOf(module.path), module.dir), module.dir,
             { _, packageName, fileName -> artifacts.classesCompiledFrom(module.build.absolutePath, packageName, fileName) },
             { names -> names.filterTo(mutableSetOf()) { it in readAsSource } },
+            opened = { it in opened },
         )
     }
 
@@ -480,5 +482,115 @@ class CompiledNamesTest {
 
         assertEquals(setOf("pkg.Inlines"), change.classPrefixes)
         assertEquals(setOf("pkg.Inlines"), change.inlineOnly)
+    }
+
+    private val scalaTest = "src/test/scala/unit/kafka/FooTest.scala"
+
+    @Test
+    fun `a Scala file is named by its classes, whatever directory it lies in`(@TempDir dir: File) {
+        val module = module(dir, scalaTest, "package kafka\n\nclass FooTest\nobject Helper", "kafka.FooTest", "kafka.Helper", "kafka.Helper\$")
+
+        val change = resolve(module).change
+
+        assertEquals(emptyList(), change.unmappablePaths)
+        assertEquals(setOf("kafka.FooTest", "kafka.Helper"), change.classPrefixes)
+        assertEquals(mapOf(scalaTest to setOf("kafka.FooTest", "kafka.Helper")), change.prefixesByPath)
+        assertTrue(change.inlinableSourceChanged, "a build whose Kotlin classes carry no SMAP refuses")
+    }
+
+    @Test
+    fun `a Scala object, nested operator and top-level definition are named so that the selector finds them`(@TempDir dir: File) {
+        val module = module(
+            dir, "src/main/scala/pkg/Ops.scala", "package pkg\n\nobject Only { class :: }\ndef top = 1",
+            "pkg.Only\$", "pkg.Only\$\$colon\$colon", "pkg.Ops\$package\$", "pkg.Ops\$package",
+        )
+
+        assertEquals(setOf("pkg.Only", "pkg.Ops"), resolve(module).change.classPrefixes)
+    }
+
+    @Test
+    fun `a Scala file is named in every package it declares`(@TempDir dir: File) {
+        val module = module(
+            dir, "src/main/scala/a/package.scala", "package a\n\npackage object b { def f = 1 }\npackage c { class X }\nclass Y",
+            "a.b.package", "a.b.package\$", "a.c.X", "a.Y",
+        )
+
+        assertEquals(setOf("a.b.package", "a.c.X", "a.Y"), resolve(module).change.classPrefixes)
+    }
+
+    @Test
+    fun `a Scala file whose classes cannot be listed for certain runs everything`(@TempDir dir: File) {
+        val path = "src/main/scala/a/Foo.scala"
+        val text = "package a\n\nclass Foo"
+        val unlisted = mapOf(
+            "deleted" to Module(File(dir, "deleted"), path),
+            "no SourceFile attribute" to module(File(dir, "stripped"), path, text, "a.Foo", sourceFile = null),
+            "not compiled" to module(File(dir, "stale"), path, text),
+            "a package it declares holds none of its classes" to
+                module(File(dir, "nested"), path, "package a\n\nclass Foo\npackage b { class Bar }", "a.Foo"),
+            "only a same-named file further down compiled" to module(File(dir, "below"), path, text, "a.b.Foo"),
+            "an operator's type, whose name another file's extends" to
+                module(File(dir, "operator"), path, "package a\n\nclass +", "a.\$plus"),
+            "a type whose name ends in an operator" to
+                module(File(dir, "suffixed"), path, "package a\n\nclass Foo_+", "a.Foo_\$plus"),
+            "an unreadable clause" to module(File(dir, "quoted"), path, "package `a`\n\nclass Foo", "a.Foo"),
+        )
+        for ((why, module) in unlisted) {
+            val change = resolve(module).change
+            assertEquals(listOf(path), change.unmappablePaths, why)
+            assertEquals(emptySet(), change.classPrefixes, why)
+        }
+        val elsewhere = module(File(dir, "elsewhere"), path, text, "a.Foo")
+        assertEquals(listOf(path), resolve(elsewhere, classpath = emptyList()).change.unmappablePaths, "output not on the classpath")
+    }
+
+    @Test
+    fun `one class without a source beside a Scala file's leaves it unlisted, and a Java file's listed`(@TempDir dir: File) {
+        val scala = module(File(dir, "scala"), "src/main/scala/a/Foo.scala", "package a\n\nclass Foo", "a.Foo")
+        File(scala.classes, "a/Bare.class").writeBytes(classBytes("a.Bare", null))
+        assertEquals(listOf(scala.path), resolve(scala).change.unmappablePaths)
+
+        val java = module(File(dir, "java"), "src/main/scala/a/Foo.java", "package a;\nclass Foo { void f() { } }", "a.Foo")
+        File(java.classes, "a/Bare.class").writeBytes(classBytes("a.Bare", null))
+        assertEquals(setOf("a.Foo"), resolve(java).change.classPrefixes)
+    }
+
+    @Test
+    fun `a Scala file a test read as text keeps the name of that read`(@TempDir dir: File) {
+        val module = module(dir, "src/test/scala/unit/kafka/Foo.scala", "package kafka\n\nclass Bar", "kafka.Bar")
+
+        assertEquals(setOf("kafka.Bar"), resolve(module).change.classPrefixes)
+        assertEquals(setOf("kafka.Bar", "kafka.Foo"), resolve(module, readAsSource = setOf("kafka.Foo")).change.classPrefixes)
+    }
+
+    @Test
+    fun `a Scala file a test opened keeps forcing when its directories leave its package out`(@TempDir dir: File) {
+        val path = "src/main/scala/core/Foo.scala"
+        val module = module(dir, path, "package com.acme.core\n\nclass Foo", "com.acme.core.Foo")
+
+        assertEquals(setOf("com.acme.core.Foo"), resolve(module).change.classPrefixes)
+        val opened = resolve(module, opened = setOf(path)).change
+        assertEquals(listOf(path), opened.unmappablePaths)
+        assertEquals(emptySet(), opened.classPrefixes)
+        assertEquals(emptyMap(), opened.prefixesByPath)
+        // Its class names the read, so the path says nothing more.
+        val beside = module(File(dir, "beside"), scalaTest, "package kafka\n\nclass FooTest", "kafka.FooTest")
+        assertEquals(setOf("kafka.FooTest"), resolve(beside, opened = setOf(scalaTest)).change.classPrefixes)
+    }
+
+    @Test
+    fun `a Scala file whose read is recorded under one of its classes asks for no other name`(@TempDir dir: File) {
+        val module = module(dir, scalaTest, "package kafka\n\nclass FooTest", "kafka.FooTest")
+
+        // Every name, as when the map cannot say what was read.
+        assertEquals(setOf("kafka.FooTest"), resolve(module, readAsSource = setOf("unit.kafka.FooTest", "kafka.FooTest", "FooTest")).change.classPrefixes)
+    }
+
+    @Test
+    fun `a Scala file with a clause that may be missed runs everything`(@TempDir dir: File) {
+        val path = "src/main/scala/a/Foo.scala"
+        val module = module(dir, path, "package a\n\nclass Foo { val s = \"} package b {\" }", "a.Foo")
+
+        assertEquals(listOf(path), resolve(module).change.unmappablePaths)
     }
 }

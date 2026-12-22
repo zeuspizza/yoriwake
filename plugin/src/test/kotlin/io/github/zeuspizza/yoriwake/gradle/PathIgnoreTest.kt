@@ -529,6 +529,16 @@ class PathIgnoreTest {
         assertEquals(setOf("a/f.zip"), read("a/f.zip!/paths.txt"))
         assertEquals(setOf("a/classes/x.list", "a/libs/a.jar!/y.list", "a/f.zip"), read("*"))
         assertNull(reads("a/classes/other.list", recorded = false))
+
+        val sources = listOf("a/src/main/scala/A.scala", "a/src/main/scala/B.scala")
+        reads(sources[0])
+        assertEquals(setOf(sources[0]), PathIgnore.sourcesRead(mapDir, sources))
+        // A map from before source files were among the reads, one that recorded none, and no map.
+        file("RESOURCE_TOUCH_FILE").writeText("run/w1\t0\trecorded\t\nrun/w1\t1\tread\ta/x.txt\n")
+        assertNull(PathIgnore.sourcesRead(mapDir, sources))
+        reads(sources[0], recorded = false)
+        assertNull(PathIgnore.sourcesRead(mapDir, sources))
+        assertNull(PathIgnore.sourcesRead(null, sources))
     }
 
     @Test

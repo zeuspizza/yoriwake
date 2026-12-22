@@ -4,8 +4,8 @@ package io.github.zeuspizza.yoriwake.gradle.change
  * Drops changed files of modules that are not in this task's JVM, unless a test can reach them.
  *
  * A module not on the classpath puts no class in the JVM, but a test can still read its files by
- * path, so a Java or Kotlin source under an absent module's `src` drops only when no compiled class
- * of this task holds a path to it of two or more segments (`TaskArtifacts.Naming.CLASS_SOURCE`).
+ * path, so a class source under an absent module's `src` drops only when no compiled class of this
+ * task holds a path to it of two or more segments (`TaskArtifacts.Naming.CLASS_SOURCE`).
  *
  * On Gradle a module is absent only when, besides its output not being on the classpath, the task
  * neither hands its test JVM a path into it nor depends on a task of it
@@ -250,6 +250,8 @@ internal object ClasspathScope {
      * that set's output directories; and under no build directory in [buildDirs] holding an entry
      * may [compiledFrom] find a class compiled from it, or fail to answer.
      *
+     * Null for a Scala source: its classes need be named after neither its path nor its file.
+     *
      * The names are a floor: a class they miss loads only from an entry under a build directory,
      * which [compiledFrom] searches, or from a library, whose copy the change does not alter.
      */
@@ -262,7 +264,7 @@ internal object ClasspathScope {
         buildDirs: Collection<String>,
         compiledFrom: (buildDir: String, packageName: String, fileName: String) -> List<String>?,
     ): List<String>? {
-        if (packageName == null) return null
+        if (packageName == null || path.endsWith(ChangeDetection.SCALA)) return null
         val (ownDir, _) = ownerOf(path, moduleDirs) ?: return null
         val holding = sourceSets.flatMap { (dir, sets) ->
             sets.filter { set -> set.sourceDirs.any { it.isNotEmpty() && path.startsWith("${it.trimEnd('/')}/") } }.map { dir to it }
@@ -330,11 +332,14 @@ internal object ClasspathScope {
             .firstNotNullOfOrNull { dir -> moduleDirs[dir]?.let { dir to it } }
 
     /**
-     * Whether the path is a Java or Kotlin source of that module, which compiles to classes. A
-     * module with another layout has its files kept, which is the safe direction.
+     * Whether the path is a Java, Kotlin, Groovy or Scala source of that module, which compiles to
+     * classes. A module with another layout has its files kept, which is the safe direction. Every
+     * such path must have a [ChangeDetection.pathName], or a whole batch goes unanswered.
      */
-    private fun isClassSource(path: String, moduleDir: String): Boolean =
+    internal fun isClassSource(path: String, moduleDir: String): Boolean =
         CLASS_SOURCE.matches(path.removePrefix("$moduleDir/"))
 
-    private val CLASS_SOURCE = Regex("""^src/[^/]+/(?:java|kotlin)/.+\.(?:java|kt)$""")
+    private val CLASS_SOURCE = Regex(
+        """^src/[^/]+/(?:(?:java|kotlin)/.+\.(?:java|kt)|groovy/.+\.(?:groovy|java)|scala/.+\.(?:scala|java))$"""
+    )
 }
