@@ -282,4 +282,41 @@ public final class VintageSuites {
     @PowerMockRunnerDelegate(OwnFilterRunner.class)
     public static class PowerMockedOwnFilter {
     }
+
+    @RunWith(Suite.class)
+    @Suite.SuiteClasses({JUnit4Case.class, OwnFilter.class})
+    public static class HoldsUnknown {
+    }
+
+    @RunWith(Suite.class)
+    @Suite.SuiteClasses({JUnit4Case.class, HoldsUnknown.class})
+    public static class HoldsUnknownBelow {
+    }
+
+    @RunWith(Enclosed.class)
+    public static class EnclosesUnknown {
+        @RunWith(OwnFilterRunner.class)
+        public static class Inside {
+        }
+    }
+
+    /** JUnit 4 gives an inner class the runner of the class around it. */
+    @RunWith(OwnFilterRunner.class)
+    public static class Around {
+        public class Inner {
+        }
+
+        public static class Nested {
+        }
+    }
+
+    @RunWith(Suite.class)
+    @Suite.SuiteClasses({JUnit4Case.class, Around.Inner.class})
+    public static class HoldsInner {
+    }
+
+    @RunWith(Suite.class)
+    @Suite.SuiteClasses({JUnit4Case.class, Around.Nested.class})
+    public static class HoldsNested {
+    }
 }

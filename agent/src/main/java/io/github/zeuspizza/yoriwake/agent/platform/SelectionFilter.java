@@ -62,6 +62,10 @@ public class SelectionFilter implements PostDiscoveryFilter {
     /** Which vintage tests their runner runs whatever this filter answers. */
     private final VintageRunners vintageRunners = new VintageRunners();
 
+    /** The tests of the runner {@link #noneOfItsRunnerRuns} last judged, and whether one of them runs. */
+    private List<TestDescriptor> judgedRunner;
+    private boolean judgedRunnerRuns;
+
     /** Required by {@link java.util.ServiceLoader}: JUnit instantiates filters with no arguments. */
     public SelectionFilter() {
         this(PlatformEvents.planExecuting());
@@ -340,9 +344,9 @@ public class SelectionFilter implements PostDiscoveryFilter {
         }
         // Its runner would run it anyway, so leaving it out would only make the record wrong.
         if (!verdict.included() && vintageRunners.runsWhole(descriptor)) {
-            verdict = Verdict.CLASS_RUNS_WHOLE;
+            verdict = noneOfItsRunnerRuns(descriptor, current) ? verdict : Verdict.CLASS_RUNS_WHOLE;
         }
-        if (!verdict.included() && aTwinRuns(descriptor, current)) {
+        if (!verdict.included() && anyRuns(vintageRunners.twins(descriptor), current)) {
             verdict = Verdict.CLASS_RUNS_WHOLE;
         }
         // One of its tests may be pinned or declare a changed path, and nothing here can tell.
@@ -376,14 +380,28 @@ public class SelectionFilter implements PostDiscoveryFilter {
 
 
     /**
-     * Whether a test vintage cannot tell from this one runs: leaving this one out would leave that
-     * one out with it.
+     * Whether the test's runner filters in a way that is not known, and every test it lists is one to
+     * leave out: with none to run, none can be lost. Answered once per runner, before its first test
+     * is left out.
      */
-    private boolean aTwinRuns(TestDescriptor descriptor, Selector.Decision current) {
-        for (TestDescriptor twin : vintageRunners.twins(descriptor)) {
-            if (isPinned(twin) || declaresChangedPath(twin) || declaredSelects(twin)
-                    || vintageRunners.runsWhole(twin)
-                    || FilterRule.verdictFor(run.inputs(), current, twin.getUniqueId().toString(), twin.isTest())
+    private boolean noneOfItsRunnerRuns(TestDescriptor descriptor, Selector.Decision current) {
+        List<TestDescriptor> listed = vintageRunners.underUnknownRunner(descriptor);
+        if (listed.isEmpty()) {
+            return false;
+        }
+        if (listed != judgedRunner) {
+            judgedRunnerRuns = anyRuns(listed, current);
+            judgedRunner = listed;
+        }
+        return !judgedRunnerRuns;
+    }
+
+    /** Whether one of these vintage tests is to run, or runs whatever this filter answers. */
+    private boolean anyRuns(List<TestDescriptor> tests, Selector.Decision current) {
+        for (TestDescriptor test : tests) {
+            if (isPinned(test) || declaresChangedPath(test) || declaredSelects(test)
+                    || vintageRunners.runsAnyway(test)
+                    || FilterRule.verdictFor(run.inputs(), current, test.getUniqueId().toString(), test.isTest())
                             .included()) {
                 return true;
             }

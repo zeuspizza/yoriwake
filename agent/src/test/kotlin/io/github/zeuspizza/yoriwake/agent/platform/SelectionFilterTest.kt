@@ -733,17 +733,85 @@ class SelectionFilterTest {
         assertEquals(false, answer(missing).first)
     }
 
+    private val unknownRunners = listOf(
+        VintageSuites.Unnamed::class.java, VintageSuites.OwnFilter::class.java,
+        VintageSuites.OwnStatement::class.java, VintageSuites.SpringLike::class.java,
+        VintageSuites.OwnSuite::class.java, VintageSuites.OwnParent::class.java,
+        VintageSuites.OwnParameters::class.java, VintageSuites.PowerMockedInParts::class.java,
+        VintageSuites.PowerMockedOwnFilter::class.java,
+    )
+
+    /** The tests [names] a vintage runner of [type] lists, in the tree vintage builds. */
+    private fun listedBy(type: Class<*>, vararg names: String): List<TestDescriptor> {
+        val runner = Sourced("[engine:junit-vintage]/[runner:${type.name}]", test = false, ClassSource.from(type))
+        Descriptor("[engine:junit-vintage]", test = false).addChild(runner)
+        return names.map { name ->
+            Sourced("${runner.uniqueId}/[test:$name(${type.name})]", test = true, MethodSource.from(type.name, name)).also(runner::addChild)
+        }
+    }
+
     @Test
     fun `a vintage test under a runner not known to drop one test at a time is kept`(@TempDir dir: File) {
-        for (runner in listOf(
-            VintageSuites.Unnamed::class.java, VintageSuites.OwnFilter::class.java,
-            VintageSuites.OwnStatement::class.java, VintageSuites.SpringLike::class.java,
-            VintageSuites.OwnSuite::class.java, VintageSuites.OwnParent::class.java,
-            VintageSuites.OwnParameters::class.java, VintageSuites.PowerMockedInParts::class.java,
-            VintageSuites.PowerMockedOwnFilter::class.java,
-        )) {
-            assertEquals(true to "CLASS_RUNS_WHOLE", answer(underRunner(File(dir, runner.simpleName), runner, runner)), runner.simpleName)
+        for (runner in unknownRunners) {
+            val tests = listedBy(runner, "first", "reached", "last")
+            val filter = reachingOnly(File(dir, runner.simpleName), tests[1], tests)
+
+            assertEquals(
+                listOf(true to "CLASS_RUNS_WHOLE", true to "REACHES_CHANGE", true to "CLASS_RUNS_WHOLE"),
+                tests.map { filter.apply(it).let { answer -> answer.included() to answer.reason.orElse(null) } }, runner.simpleName,
+            )
         }
+    }
+
+    @Test
+    fun `a class under a runner not known to drop one test at a time is left out when none of its tests runs`(@TempDir dir: File) {
+        for (runner in unknownRunners) {
+            val at = File(dir, runner.simpleName)
+            val filter = reachingOnly(at, null, listedBy(runner, "first", "last"))
+
+            // Surefire discovers it twice, each time as a new tree.
+            repeat(2) {
+                for (test in listedBy(runner, "first", "last")) {
+                    assertTrue(filter.apply(test).excluded(), "$test")
+                    test.removeFromHierarchy()
+                }
+            }
+            assertContains(recordOf(filter, at), "excluded\tSKIPPED")
+        }
+    }
+
+    @Test
+    fun `each class under a runner not known to drop one test at a time is judged by its own tests`(@TempDir dir: File) {
+        val skipped = listedBy(VintageSuites.OwnFilter::class.java, "first", "last")
+        val reached = listedBy(VintageSuites.SpringLike::class.java, "first", "last")
+        val all = skipped + reached
+        val filter = reachingOnly(dir, reached[1], all)
+
+        assertEquals(listOf(false, false, true, true), all.map { filter.apply(it).included() })
+    }
+
+    @Test
+    fun `a new, pinned, declared or failed test keeps its class under a runner not known to drop one test at a time`(@TempDir dir: File) {
+        val type = VintageSuites.OwnFilter::class.java
+        fun first(name: String, tests: List<TestDescriptor>, vararg recorded: String): Pair<Boolean, String?> {
+            val at = File(dir, name)
+            writeMap(at, record("Alpha", "com.acme.A"), *recorded)
+            selectingAgainst(at, "com.acme.A")
+            return answer(tests[0])
+        }
+        fun row(test: TestDescriptor, outcome: String = "SUCCESSFUL") = "$outcome\t1000000\tcom.acme.B\t${test.uniqueId}"
+        val whole = true to "CLASS_RUNS_WHOLE"
+
+        val tests = listedBy(type, "first", "last")
+        assertEquals(false, first("none", tests, row(tests[0]), row(tests[1])).first)
+        assertEquals(whole, first("new", tests, row(tests[0])))
+        assertEquals(whole, first("failed", tests, row(tests[0]), row(tests[1], "FAILED")))
+        System.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, "*.last")
+        assertEquals(whole, first("pinned", tests, row(tests[0]), row(tests[1])))
+        System.clearProperty(AgentContract.ALWAYS_RUN_PROPERTY)
+        System.setProperty(AgentContract.CHANGED_PATHS_PROPERTY, "db/V2.sql")
+        System.setProperty(AgentContract.DEPENDS_ON_TESTS_PROPERTY, entry("db/**", "*.last"))
+        assertEquals(whole, first("declared", tests, row(tests[0]), row(tests[1])))
     }
 
     @Test
@@ -754,7 +822,10 @@ class SelectionFilterTest {
             VintageSuites.Spring::class.java, VintageSuites.PowerMocked::class.java,
             VintageSuites.PowerMockedSpring::class.java,
         )) {
-            assertEquals(false, answer(underRunner(File(dir, runner.simpleName), runner, runner)).first, runner.simpleName)
+            val tests = listedBy(runner, "first", "reached")
+            val filter = reachingOnly(File(dir, runner.simpleName), tests[1], tests)
+
+            assertEquals(listOf(false, true), tests.map { filter.apply(it).included() }, runner.simpleName)
         }
     }
 
@@ -788,7 +859,9 @@ class SelectionFilterTest {
         val (_, mixed) = suiteOf(suite, "a" to case, "b" to VintageSuites.OwnFilter::class.java)
         val (_, known) = suiteOf(suite, "a" to case, "b" to VintageSuites.Spring::class.java)
 
-        assertEquals(listOf(true, true), mixed.map(reachingOnly(File(dir, "mixed"), null, mixed)::apply).map { it.included() })
+        assertEquals(listOf(true, true), mixed.map(reachingOnly(File(dir, "mixed"), mixed[1], mixed)::apply).map { it.included() })
+        assertEquals(listOf(true, true), mixed.map(reachingOnly(File(dir, "other"), mixed[0], mixed)::apply).map { it.included() })
+        assertEquals(listOf(false, false), mixed.map(reachingOnly(File(dir, "none"), null, mixed)::apply).map { it.included() })
         assertEquals(listOf(false, false), known.map(reachingOnly(File(dir, "known"), null, known)::apply).map { it.included() })
     }
 
@@ -802,7 +875,24 @@ class SelectionFilterTest {
         val hidden = Sourced("${member.uniqueId}/[test:one(${own.name})]", test = true, MethodSource.from(own.name, "one"))
         member.addChild(hidden)
 
-        assertEquals(listOf(true, true), (tests + hidden).map(reachingOnly(dir, null, tests + hidden)::apply).map { it.included() })
+        assertEquals(listOf(true, true), (tests + hidden).map(reachingOnly(dir, hidden, tests + hidden)::apply).map { it.included() })
+    }
+
+    @Test
+    fun `a suite is judged by the classes it holds, whatever names its tests carry`(@TempDir dir: File) {
+        fun keepsAll(suite: Class<*>): Boolean {
+            val (_, tests) = suiteOf(suite, "a" to VintageSuites.JUnit4Case::class.java, "b" to VintageSuites.Spring::class.java)
+            val filter = reachingOnly(File(dir, suite.simpleName), tests[1], tests)
+            return tests.map { filter.apply(it).included() } == listOf(true, true)
+        }
+
+        for (unknown in listOf(
+            VintageSuites.HoldsUnknown::class.java, VintageSuites.HoldsUnknownBelow::class.java,
+            VintageSuites.EnclosesUnknown::class.java, VintageSuites.HoldsInner::class.java,
+        )) assertTrue(keepsAll(unknown), unknown.simpleName)
+        for (known in listOf(VintageSuites.JUnit4Suite::class.java, VintageSuites.HoldsNested::class.java)) {
+            assertFalse(keepsAll(known), known.simpleName)
+        }
     }
 
     @Test
