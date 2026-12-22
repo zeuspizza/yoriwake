@@ -37,6 +37,31 @@ class ReviewedLibrariesStaticTest {
     }
 
     @Test
+    fun `JavaFX's renderer is reviewed, its Linux text library and its windows are left off`() {
+        val javafx = setOf("com/sun/glass/utils/NativeLibLoader.class")
+        for (file in listOf("libprism_sw.so", "libprism_sw.dylib", "libdecora_sse.so", "libdecora_sse.dylib",
+            "libprism_common.so", "libprism_common.dylib", "libjavafx_iio.so", "libjavafx_iio.dylib",
+            "libjavafx_font.dylib")) {
+            assertEquals(Standing.REVIEWED, standing(file, javafx), file)
+            assertEquals(Standing.UNREVIEWED, standing(file, emptySet()), file)
+        }
+        for (file in listOf("libjavafx_font.so", "libjavafx_font_pango.so", "libglass.so", "libglassgtk3.so",
+            "libglass.dylib")) {
+            assertEquals(Standing.LEFT_OFF, standing(file, javafx), file)
+        }
+        for (file in listOf("libprism_es2.so", "libprism_mtl.dylib", "prism_sw.dll")) {
+            assertEquals(Standing.UNREVIEWED, standing(file, javafx), file)
+        }
+    }
+
+    @Test
+    fun `jkeychain is reviewed and left off, in its jar and extracted`() {
+        val jkeychain = setOf("pt/davidafsilva/apple/OSXKeychain.class")
+        assertEquals(Standing.LEFT_OFF, standing("osxkeychain.so", jkeychain))
+        assertEquals(Standing.LEFT_OFF, standing("osxkeychain1234567890.so", jkeychain))
+    }
+
+    @Test
     fun `netty-tcnative without the BoringSSL artifact is the OpenSSL build, reviewed and left off`() {
         val netty = setOf("io/netty/util/internal/NativeLibraryUtil.class")
         assertEquals(Standing.LEFT_OFF, standing("libnetty_tcnative_linux_x86_64.so", netty))

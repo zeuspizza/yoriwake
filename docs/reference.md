@@ -732,8 +732,8 @@ listed library still counts as a lookup of every class, since it can find any cl
 entry matches on the loading class, or a class nested in it, and on the file name its own loader
 gives the library, including the renamed copy it extracts to a temporary directory. The same file
 loaded by any other class, a shaded copy, or a file renamed through the library's own override
-property applies the wide rule. A file of the same name on `java.library.path` is taken to be the
-library.
+property applies the wide rule. A file of the same name on `java.library.path`, or beside the
+library's jar where its loader looks there, is taken to be the library.
 
 A load counts once the JDK has opened a library: judged by the file it resolved, not the name asked
 for, so a class loader's `findLibrary` that returns another file is judged by that file. An attempt
@@ -758,6 +758,8 @@ attempt is not a load only when opening it fails.
 | Gradle native-platform (conditional, below) | `net.rubygrapefruit.platform.internal.NativeLibraryLoader` | [0.22-milestone-29 and -30](https://github.com/gradle/native-platform/tree/0.22-milestone-30/native-platform/src/main/cpp) only | nothing; it lists directories and reads file metadata and link text for paths a test names, and on Linux the mount table |
 | Gradle file events | `org.gradle.fileevents.FileEvents` | [0.2.8](https://github.com/gradle/gradle-fileevents/tree/0.2.8/src/main/cpp) | nothing; it watches the directories a test names for changes |
 | SQLite JDBC (conditional, below) | `org.sqlite.SQLiteJDBCLoader` | [3.53.4.0, 3.54.1.0 and 3.55.0.0](https://github.com/xerial/sqlite-jdbc/tree/3.55.0.0/src/main/java/org/sqlite/core) only | the database files a test names and the journal, WAL and lock files SQLite names after them; random temporary files; `/dev/urandom` |
+| JavaFX software renderer, effects, JPEG decoder, and Swing and printing glue (`libprism_sw`, `libdecora_sse`, `libjavafx_iio`, `libprism_common`) | `com.sun.glass.utils.NativeLibLoader` | [27.0.1.1](https://github.com/openjdk/jfx27u/tree/27.0.1.1-ga/modules/javafx.graphics/src/main) | nothing; images are read through Java streams |
+| JavaFX text, macOS only (`libjavafx_font`) | `com.sun.glass.utils.NativeLibLoader` | [27.0.1.1](https://github.com/openjdk/jfx27u/tree/27.0.1.1-ga/modules/javafx.graphics/src/main/native-font) | the fonts macOS's font service lists; a font file by a path from Java, which Java has read first |
 | Robolectric native runtime, SDK 34 and lower | `org.robolectric.nativeruntime.DefaultNativeRuntimeLoader` | [nativeruntime-dist-compat 1.0.18](https://android.googlesource.com/platform/superproject/+/c296012b54d9fe7c63f6059bd423f3169ef59c95) (AOSP, android12-hostruntime-dev branch) | the ICU data and hyphenation files its loader extracts; the database files a test names and the journal, WAL and lock files SQLite names after them; font files by a path from Java; ICU's own `.dat` and `.res` files in the directories `ICU_DATA`, `ICU_TIMEZONE_FILES_DIR` and, on Linux, the `ANDROID_*` roots name; `/etc/localtime` and `/usr/share/zoneinfo`. SQLite extension loading and ICU plugins are compiled out |
 | Robolectric runtime from the android-all jar, SDK 36 (conditional, below) | `org.robolectric.nativeruntime.DefaultNativeRuntimeLoader` | [AOSP android-16.0.0_r1](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-16.0.0_r1/core/jni/platform/host/HostRuntime.cpp) (android-all `16-robolectric-13921718`, build `BLR2.250402.052`), for the classes Robolectric 4.16.1 registers | the ICU data and hyphenation files its loader extracts; the database files a test names and the journal, WAL and lock files SQLite names after them; font files and a shader cache file by a path from Java; ICU's own `.dat` and `.res` files in the directories `ICU_DATA`, `ICU_TIMEZONE_FILES_DIR` and the `ANDROID_*` roots name; `/etc/localtime` and `/usr/share/zoneinfo`. SQLite extension loading and ICU plugins are compiled out |
 
@@ -787,7 +789,16 @@ Notes on the list:
   SDK's build, a list naming any other class or a missing list, and on macOS a set `DYLD_`
   variable apply the wide rule.
 - Reviewed and left off: netty-tcnative's OpenSSL build, which reads a configuration file and
-  loads modules from paths the environment names; and JNA, which calls any native function.
+  loads modules from paths the environment names; JNA, which calls any native function; JavaFX's
+  text library on Linux, whose fontconfig reads its configuration and fonts from paths the
+  environment names; JavaFX's windows (`libglass`), which on Linux load GTK and the modules the
+  environment names, and on macOS open an icon at a path the environment names; and jkeychain,
+  whose calls open the keychain files that a preferences file under `HOME` names.
+- A JavaFX test JVM narrows past its native loads only when it opens no real window (such as with
+  `-Dglass.platform=Headless`, JavaFX 26 or later) and renders in software (`-Dprism.order=sw`).
+  Otherwise it loads `libglass`, or a GPU renderer (`libprism_mtl`, `libprism_es2`), which was not
+  reviewed. On Linux it also applies the wide rule from its first use of a font, at the latest its
+  first scene, which loads the text library. WebView's and media's libraries were not reviewed.
 - netty-tcnative's BoringSSL build is listed by what the file is, not its name, which its OpenSSL
   build shares: the loaded file counts only when its bytes equal the native resource of a jar on
   the loading class's class path whose Maven metadata names `netty-tcnative-boringssl-static`, and
