@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.maven
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.nio.file.Files
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -85,7 +86,8 @@ class ReplayFunctionalTest {
         val brokeRow = rows.single { "\"commit\":\"$broke\"" in it }
         assertContains(brokeRow, "\"class\":\"induced\",\"selected\":true", message = brokeRow)
         assertContains(brokeRow, "dev.demo:lib:maven-surefire-plugin:default-test", message = brokeRow)
-        assertContains(brokeRow, "dev.demo:app:maven-surefire-plugin:default-test", message = brokeRow)
+        // The commit reaches no test of app, and the file the replay loads the plugin by is no change of its own.
+        assertContains(brokeRow, judged("app", 0), message = brokeRow)
         val json = File(out, "replay.json").readText()
         assertContains(json, "\"inducedFailures\":1,\"inducedFailuresSelected\":1")
         assertContains(json, "\"maven\":")
@@ -102,6 +104,49 @@ class ReplayFunctionalTest {
             .succeeded().output
         assertContains(refused, "the replay asked for did not finish")
         assertFalse("measured on" in refused, refused)
+    }
+
+    /** The part of a replayed commit's row that says selection ran [selected] of [module]'s one test. */
+    private fun judged(module: String, selected: Int) = Regex(
+        "\"task\":\"dev\\.demo:$module:maven-surefire-plugin:default-test\"[^{}]*\"state\":\"judged\",\"fullRunKind\":null,\"selected\":$selected,\"known\":1",
+    )
+
+    @Test
+    fun `a commit's own extensions file forces the commit that edits it and no other`(@TempDir dir: File) {
+        val project = reactor(dir, adopted)
+        val extensions = File(project, ".mvn/extensions.xml").apply { parentFile.mkdirs(); writeText("<extensions>\n</extensions>\n") }
+        commit(project, "a reactor with an extensions file")
+        File(project, "lib/src/main/java/dev/demo/lib/Counter.java").edit { it.replace("return n * 2;", "return n + n;") }
+        val counter = commit(project, "counter edited")
+        extensions.edit { "<!-- edited -->\n$it" }
+        val edited = commit(project, "extensions edited")
+
+        val result = FunctionalMaven.run(maven, project, "yoriwake:replay", "-Dyoriwake.replay.commits=2", "-Dyoriwake.replay.yes").succeeded()
+
+        val rows = File(project, "target/yoriwake-replay/replay.jsonl").readLines()
+        assertContains(rows.single { "\"commit\":\"$counter\"" in it }, judged("app", 0), message = result.output)
+        val forced = rows.single { "\"commit\":\"$edited\"" in it }
+        assertEquals(2, Regex("\"state\":\"forced\",\"fullRunKind\":\"unmappable-paths\"").findAll(forced).count(), forced)
+        assertEquals("", git(project, "status", "--porcelain"), "the replay changed the checkout")
+    }
+
+    @Test
+    fun `a replay stopped after its first run resumes onto a commit that edits its extensions file, or deletes it`(@TempDir dir: File) {
+        for (change in listOf<(File) -> Unit>({ it.edit { text -> "<!-- edited -->\n$text" } }, { check(it.delete()) })) {
+            val project = reactor(Files.createTempDirectory(dir.toPath(), "case").toFile(), adopted)
+            val extensions = File(project, ".mvn/extensions.xml").apply { parentFile.mkdirs(); writeText("<extensions>\n</extensions>\n") }
+            commit(project, "a reactor with an extensions file")
+            change(extensions)
+            val changed = commit(project, "extensions changed")
+            val replay = arrayOf("yoriwake:replay", "-Dyoriwake.replay.commits=1")
+
+            val stopped = FunctionalMaven.run(maven, project, *replay, environment = mapOf("YORIWAKE_REPLAY_CONFIRM_ABOVE_SECONDS" to "0"))
+            assertContains(stopped.output, "stopped after step 0")
+            val resumed = FunctionalMaven.run(maven, project, *replay, "-Dyoriwake.replay.resume", "-Dyoriwake.replay.yes").succeeded()
+
+            val row = File(project, "target/yoriwake-replay/replay.jsonl").readLines().last { "\"commit\":\"$changed\"" in it }
+            assertEquals(2, Regex("\"state\":\"forced\",\"fullRunKind\":\"unmappable-paths\"").findAll(row).count(), row + resumed.output)
+        }
     }
 
     @Test

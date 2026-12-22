@@ -55,6 +55,14 @@ internal object ReplayWiring {
     /** Whether this copy of the plugin is the replay's own, which alone wires a replayed build. */
     fun ours(session: MavenSession): Boolean = property(session, WIRING) == McpJar.bundledVersion()
 
+    /**
+     * Whether [path], untracked and as git names it, is the `.mvn/extensions.xml` the replay wrote at
+     * [root] to load this plugin: no commit's change, and it would run everything at each of them.
+     * One a commit tracks is hidden by the replay itself (`MavenBuild.checkedOut`).
+     */
+    fun wroteExtensions(session: MavenSession, root: File, path: String): Boolean =
+        active(session) && ReplayTrial.isExtensionsFile(root, path)
+
     fun rerun(session: MavenSession): Boolean = property(session, RERUN) == "true"
 
     fun property(session: MavenSession, name: String): String? =
@@ -204,6 +212,12 @@ internal class ReplayTrial(private val dir: File) : ChainedListener.Hooks {
             if (unknown) return null
             return File(resolved).let { if (it.isAbsolute) it else File(basedir, resolved) }
         }
+
+        private const val EXTENSIONS = ".mvn/extensions.xml"
+
+        /** Whether [path], relative to [root] or to a repository it lies below, is [root]'s extensions file. */
+        fun isExtensionsFile(root: File, path: String): Boolean =
+            path.endsWith(EXTENSIONS) && File(root, EXTENSIONS).invariantSeparatorsPath.endsWith("/$path")
 
         fun isTest(artifactId: String, goal: String) =
             (artifactId == Recording.SUREFIRE && goal == "test") || (artifactId == Recording.FAILSAFE && goal == "integration-test")

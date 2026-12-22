@@ -266,7 +266,7 @@ internal class Selection(
 
         val settled = SelectionSetup.settle(
             plan.widening!!,
-            { ChangeDetection.changedPaths(git, root, it) { path -> Recording.isBuildState(path) } },
+            { ChangeDetection.changedPaths(git, root, it) { path -> Recording.isBuildState(path) || ReplayWiring.wroteExtensions(session, root, path) } },
             settings.largeChangeThreshold,
         ) { base, changed -> LargeChange.counted(changed, declaration(ignore, listOf(base), changed), ignore.notReadByTests) }
         val selected = when (settled) {
