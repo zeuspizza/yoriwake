@@ -99,7 +99,12 @@ def source(path):
 # compiles every worker tree in turn, and at 512 MB it crashed on CI in the second to fourth tree,
 # never the first ("Exception during IR lowering", "Couldn't transform method node"); the same code
 # compiled when the shard ran again.
-GRADLE_ARGS = ["-Pyoriwake.functional.coverage=false", "-Pyoriwake.kotlinWarningsAsErrors=false",
+# Every build starts with --no-watch-fs: the daemon rescans the sources instead of trusting its
+# file-system watcher, which on macOS missed a mutation's edit and left a compile task UP-TO-DATE,
+# so the guard ran unmutated code (see `bench/run.py`, NO_WATCH_FS).
+NO_WATCH_FS = "--no-watch-fs"
+GRADLE_ARGS = [NO_WATCH_FS, "-Pyoriwake.functional.coverage=false",
+               "-Pyoriwake.kotlinWarningsAsErrors=false",
                "-Pkotlin.daemon.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g"]
 
 

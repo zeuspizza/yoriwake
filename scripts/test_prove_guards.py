@@ -1674,9 +1674,12 @@ def case_gradle_starts_through_the_wrapper_windows_can_run():
     Nothing reads stdin, so an interrupt cannot leave `cmd.exe` asking to terminate the batch job."""
     failures = 0
     started = []
+    without_flag = []
 
     def run(argv, **kwargs):
         started.append((argv[0], kwargs.get("cwd"), kwargs.get("stdin")))
+        if "--no-watch-fs" not in argv:
+            without_flag.append(argv)
         return subprocess.CompletedProcess(argv, 0, "", "")
 
     saved = (pg.os.name, pg.subprocess.run, os.environ.get(pg.yoriwake_checkout.SETTING))
@@ -1693,6 +1696,8 @@ def case_gradle_starts_through_the_wrapper_windows_can_run():
             pg._warm_up([tree], [":compile"])
             if started != [(expected, tree, subprocess.DEVNULL)] * 2:
                 failures += fail(f"on {name} Gradle started as {started}")
+            if without_flag:
+                failures += fail(f"a Gradle build does not pass --no-watch-fs: {without_flag}")
     finally:
         pg.os.name, pg.subprocess.run = saved[0], saved[1]
         if saved[2] is None:
