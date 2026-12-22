@@ -1116,9 +1116,9 @@ Three things differ:
 What a default setup can meet comes first. The [changelog](../CHANGELOG.md) marks those known to be
 in 0.10.0 too.
 
-**Fails a build, or runs tests on old code, on default settings.** Both cases are on Gradle without the
-configuration cache, with yoriwake applied, in every mode, a plain run included. Ordinary Java and
-Kotlin multi-module builds are not affected.
+**Fails a build, or runs tests on old code, on default settings.** On Gradle, with yoriwake applied, in
+every mode, a plain run included. Ordinary Java and Kotlin multi-module builds are not affected. The
+first two cases are without the configuration cache, the third is with it.
 
 - **Android: every clean build fails.** You meet this when an Android app or library module depends on
   a plain JVM module (`java-library`). The build stops with:
@@ -1135,10 +1135,28 @@ Kotlin multi-module builds are not affected.
   `org.gradlex.extra-java-module-info` 1.9 and with a transform of a build's own. A clean build fails
   as above. A build over an earlier build's output can test the old jar, and stay green after a
   change that breaks the tests.
-- **What to do until this is fixed:** run with `--configuration-cache`, which worked in every one of
-  these builds, or turn yoriwake off with `-Pyoriwake.disabled`.
-- **Since 0.8.0.** Tried on Gradle 8.14 with the Android Gradle plugin 8.13.2, and on 9.8.0 with 9.5.2;
-  published 0.10.0 does the same.
+- **Android on Gradle 8.14, with the configuration cache on: every build that reuses an entry fails.**
+  The build that stores the entry works. Each one that reused it failed with:
+
+  ```
+  Could not load the value of field `capturedArgs`
+  ```
+
+  This is any Android module, also one with no JVM module beside it. Seen with the Android Gradle plugin
+  8.13.2. With 9.5.2 on Gradle 9.8.0 the cache works.
+- **What to do until this is fixed:**
+  - *Android on Gradle 8.14:* run without the configuration cache (`--no-configuration-cache` where
+    your build turns it on). Before a clean build, make the jars of the JVM modules your Android
+    modules depend on in a build of their own, then run the tests:
+
+    ```sh
+    ./gradlew :jvm:jar
+    ./gradlew testDebugUnitTest
+    ```
+  - *Everything else above:* run with `--configuration-cache`.
+  - *Or* turn yoriwake off with `-Pyoriwake.disabled`.
+- **Since when:** 0.10.0 does all of this too, and clean builds have failed this way since 0.8.0. Tried
+  on Gradle 8.14 with the Android Gradle plugin 8.13.2, and on 9.8.0 with 9.5.2.
 
 **Can leave out a test, on default settings:**
 
