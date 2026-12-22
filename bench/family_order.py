@@ -30,6 +30,7 @@ import json
 import math
 import os
 
+import pool_mutations
 import target_ordering
 
 ORDERING = "family-round-robin/v1"
@@ -68,7 +69,7 @@ def strata(targets, reach):
     """target -> `reach-stratified/v1`'s stratum: 0 hub, 1 mid, 2 leaf, 3 unreached, by the
     terciles of the reach values present among `targets`, as `target_ordering.by_reach` cuts them.
     Every target is 3 when there is no map."""
-    scores = {target: target_ordering.reach_of(target_ordering.qualified_name(target[0]), reach)
+    scores = {target: target_ordering.reach_of(pool_mutations.qualified_name(target[0]), reach)
               for target in targets} if reach else {}
     positive = sorted({score for score in scores.values() if score > 0})
     if not positive:
@@ -232,7 +233,7 @@ def draw_order(ordered, seed, reach=None, sizes=None, model=None, project=None):
             continue
         scores = {}
         for target in own:
-            covering = (target_ordering.reach_of(target_ordering.qualified_name(target[0]), reach)
+            covering = (target_ordering.reach_of(pool_mutations.qualified_name(target[0]), reach)
                         if reach else None)
             value = score(model["model"], family,
                           features(stratum_of.get(target), covering, (sizes or {}).get(target[0])))

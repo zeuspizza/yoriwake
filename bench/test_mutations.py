@@ -907,9 +907,9 @@ def case_the_default_set_is_unchanged_by_the_pool(root):
                   str(pool)) +
             check(f"{fixture}'s pool draws schema at most once",
                   sum(1 for t in pool if t[1] == "schema") <= 1, str(pool)) +
-            # No fixture has a Groovy source, so `groovy-body` draws nothing there.
-            check(f"{fixture} carries every pool family but groovy-body",
-                  set(pm.FAMILIES) - {"groovy-body"} <= kinds, str(kinds))
+            # No fixture has a Groovy or a Scala source, so those two families draw nothing there.
+            check(f"{fixture} carries every pool family but groovy-body and scala-body",
+                  set(pm.FAMILIES) - {"groovy-body", "scala-body"} <= kinds, str(kinds))
         )
     return failures
 
@@ -1113,8 +1113,9 @@ def case_groovy_body_throws_at_entry(root):
 
 
 def case_the_gate_rejects_a_bad_groovy_edit_rather_than_failing_the_build(root):
-    """groovyc writes neither `error:` nor `Compilation error`. Without its own diagnostics a bad
-    Groovy edit reads as the guest's build breaking, `build-failed`, which fails the project."""
+    """groovyc and scalac write neither `error:` nor `Compilation error`. Without their own
+    diagnostics a bad edit reads as the guest's build breaking, `build-failed`, which fails
+    the project."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import run  # noqa: PLC0415
 
@@ -1136,13 +1137,218 @@ def case_the_gate_rejects_a_bad_groovy_edit_rather_than_failing_the_build(root):
     starved = ("> Task :compileJava FAILED\nExecution failed for task ':compileJava'.\n"
                "> Compilation failed; see the compiler error output for details.\n"
                "java.lang.OutOfMemoryError: Java heap space\n")
+    # A mixed build's log: the Scala task passed, and the Java one failed with no diagnostic.
+    mixed = "> Task :core:compileScala\n" + starved
+    # Gradle's worker names itself between the task and its cause, and Gradle 9 names the plugin.
+    scala = ("> Task :streams:streams-scala:compileScala FAILED\n"
+             "[Error] /src/p/KStream.scala:12:5: type mismatch;\none error found\n"
+             "FAILURE: Build failed with an exception.\n* What went wrong:\n"
+             "Execution failed for task ':streams:streams-scala:compileScala'{}.\n{}"
+             "> Compilation failed\n")
+    worker = "> A failure occurred while executing ScalaCompilerWorker\n   "
+    scala_starved = ("> Task :compileScala FAILED\nExecution failed for task ':compileScala'.\n"
+                     "> Java heap space\n")
+
+    def rejected(text):
+        return run.compile_or_reject(root, {}, [], log, compile_writing(text)) == (1, True)
+
     return (
+        check("Gradle's Scala Compilation failed banner is a rejection",
+              rejected(scala.format("", ""))) +
+        check("so is one a worker or a plugin name comes before the cause of",
+              rejected(scala.format(" (registered by plugin 'scala')", worker))) +
+        check("a Scala compile that ran out of memory stays build-failed",
+              not rejected(scala_starved)) +
+        check("a Java failure beside a Scala task that passed stays build-failed",
+              not rejected(mixed)) +
         check("groovyc's startup failed: is a rejection",
               run.compile_or_reject(root, {}, [], log, compile_writing(groovyc)) == (1, True)) +
         check("Gradle's Groovy Compilation failed banner is a rejection",
               run.compile_or_reject(root, {}, [], log, compile_writing(banner)) == (1, True)) +
         check("a Java compile that failed with no diagnostic stays build-failed",
               run.compile_or_reject(root, {}, [], log, compile_writing(starved)) == (1, False))
+    )
+
+
+SCALA_SOURCE = '''package p
+
+/** Outer /* nested: def hidden = 1 */ def alsoHidden = 2 */
+abstract class Shapes[K](val inner: Int = 3) {
+  def this() = this(1)
+  def abstractTyped: Int
+  def abstractWithParameters(a: Int, b: String = "="): Map[K, Int]
+  def abstractUntyped
+  def literalType: "a"
+  def refined: AnyRef { def size: Int }
+  def procedure() { println("x") }
+  def ++(other: Int): Int = 1
+  def value_=(v: Int): Unit = ()
+  def `quoted name`: Int = 1
+  def generated(x: Int): Int = macro Impl.generated
+  // def commented = 1
+  @tailrec
+  final def recursive(x: Int): Int = if (x == 0) 0 else recursive(x - 1)
+  @annotation.tailrec private def recursiveToo(x: Int): Int = recursiveToo(x)
+  val single = "def inString = 1 { /*"
+  val quoted = `def inBackticks = 1`
+  val nested = s"a ${g("""def inNested = 1 }""")} $$ ${g("src/*", '}')} b"
+  val nestedTriple = s"""a ${g("""def inNestedTriple = 1""")} b"""
+  val raw = """def inTriple = 1 "
+    def inTripleToo = 1
+  """
+  undef(1)
+  object Inline { def abstractInline: Int }
+  def afterInline = 2
+  def abstractSemi: Int; def afterSemi = 3
+  val text = s"""{ ${inner} def inText = 1 { """"
+  val brace = '{'
+
+  def block(a: Int): Int = {
+    a + 1
+  }
+
+  def sameLine = inner * 2
+  def nextLine(f: (K, Int) => Boolean, named: String = "n"): Map[K, Int] =
+    Map.empty
+
+  def bounds[A <: AnyRef, B >: A](a: A)(b: => B, c: Int = 1)(implicit ev: A => B): (A, B) =
+    (a, b)
+
+  def functionType: Int => Int = _ + 1
+  def refinement: AnyRef { type T = Int } = new AnyRef { type T = Int }
+  def matched(x: Any): Int = x match {
+    case i: Int => i
+    case _ => 0
+  }
+  def wrapped(
+    a: Int, // the = sign
+    b: Int
+  )
+    (c: Int)
+    : Int
+    = a + b + c
+  def longType: Map[K, Int] with
+    Serializable = null
+  private[p] final def modified: Int = { def local = 1; local }
+}
+'''
+
+
+def case_scala_body_finds_the_methods_with_a_body(root):
+    pm = _pool()
+    methods = pm._scala_methods(SCALA_SOURCE)
+    names = [name for name, _ in methods]
+    bodies = [SCALA_SOURCE[body:body + 12] for _, body in methods]
+    expected = ["afterInline", "afterSemi", "block", "sameLine", "nextLine", "bounds",
+                "functionType", "refinement", "matched",
+                "wrapped", "longType", "modified", "local"]
+    return (
+        check("every method with a body is a target, and no other", names == expected, str(names)) +
+        check("each target's body starts after its own =", bodies == [
+            " 2\n  def abs", " 3\n  val tex", " {\n    a + 1", " inner * 2\n ",
+            "\n    Map.emp", "\n    (a, b)\n", " _ + 1\n  def", " new AnyRef ", " x match {\n ",
+            " a + b + c\n ", " null\n  priv", " { def local", " 1; local }\n"], str(bodies)) +
+        check("an unclosed block comment or string yields no target and ends",
+              not any(pm._scala_methods(text)
+                      for text in ("/* def f = 1", 's"${ def f = 1', '"""def f = 1')))
+    )
+
+
+def case_scala_body_throws_before_each_body(root):
+    pm = _pool()
+    throw = 'if (true) throw new IllegalStateException("yoriwake-mutated") else'
+    failures = 0
+    for before, after in (
+            ("def f(a: Int): Int = {\n    a\n  }", f"def f(a: Int): Int = {throw} {{\n    a\n  }}"),
+            ("def f = 1", f"def f = {throw} 1"),
+            ("def f=1", f"def f= {throw} 1"),
+            ("def f: Int =\n    1", f"def f: Int = {throw}\n    1"),
+            ("def f(x: Any) = x match {\n    case _ => 0\n  }",
+             f"def f(x: Any) = {throw} x match {{\n    case _ => 0\n  }}")):
+        path = write(root, "src/main/scala/p/F.scala",
+                     f"package p\n\nobject F {{\n  {before}\n}}\n")
+        name = pm.apply(root, "src/main/scala/p/F.scala", "scala-body", 0)
+        failures += check(f"{before!r} throws and keeps its body",
+                          name == "src/main/scala/p/F.scala::scala-body::f" and
+                          _read(path) == f"package p\n\nobject F {{\n  {after}\n}}\n", _read(path))
+    return failures + check("an index past the last method changes nothing",
+                            pm.scala_body(path, 1) is None)
+
+
+def case_scala_body_globs_the_scala_sources_only(root):
+    import target_ordering  # noqa: PLC0415
+    pm = _pool()
+    source = "package p\n\nobject F {\n  def f = 1\n}\n"
+    write(root, "src/main/scala/p/F.scala", source)
+    write(root, "src/main/scala/p/notes.txt", source)
+    write(root, "src/test/scala/p/FTest.scala", source)
+    targets = pm.mutation_targets(root, {"sources": ["src/main/scala"]})
+    default = target_ordering.mutation_targets(root, {"sources": ["src/main/scala"]})
+    return (
+        check("a .scala source under the roots is globbed, and nothing else",
+              targets == [("src/main/scala/p/F.scala", "scala-body", 0)], str(targets)) +
+        check("the default set draws none", default == [], str(default))
+    )
+
+
+def case_a_scala_file_is_covered_by_name_and_never_uncovered(root):
+    """A Scala file may declare any classes, so only a class of its own name says anything."""
+    pm = _pool()
+    named = ("a/src/main/scala/p/Named.scala", "scala-body", 0)
+    obj = ("src/main/scala/p/Obj.scala", "scala-body", 0)
+    other = ("a/src/main/scala/p/Other.scala", "scala-body", 0)
+    java = ("a/src/main/java/p/Other.java", "throw-entry", 0)
+    # A path no root explains, and a shape that induces no failure: unknown too, and drawn after.
+    schema = ("scripts/Odd.java", "schema", 0)
+    ordered, provenance = pm.by_coverage([schema, other, java, obj, named], {"p.Named", "p.Obj$"})
+    _, no_map = pm.by_coverage([named], set())
+    return (
+        check("a file named after a covered class, or object, is covered",
+              provenance[named] == provenance[obj] == "covered", str(provenance)) +
+        check("a file named after none is unknown", provenance[other] == "unknown",
+              str(provenance)) +
+        check("the covered come first, then the unknown answering ones, the uncovered last",
+              set(ordered[:2]) == {named, obj} and ordered[2:] == [other, schema, java],
+              str(ordered)) +
+        check("with no map nothing is covered", no_map[named] == "unknown", str(no_map))
+    )
+
+
+def case_a_scala_draw_spans_the_files_and_moves_with_the_seed(root):
+    """Read as unreached, a Scala project's targets stay in path order and a capped draw takes every
+    row from the first file."""
+    import family_order  # noqa: PLC0415
+    import run  # noqa: PLC0415
+    import target_ordering  # noqa: PLC0415
+    pm = _pool()
+    targets = [(f"m/src/main/scala/p/C{n}.scala", "scala-body", i)
+               for n in range(6) for i in range(20)]
+    java = [(f"m/src/main/java/p/J{n}.java", "body", 0) for n in range(4)]
+    reach = {**{f"p.C{n}": n + 1 for n in range(6)}, **{f"p.J{n}": n + 1 for n in range(4)}}
+    ordered = pm.by_reach(targets, reach, 1)
+    no_map = pm.by_reach(targets, {}, 1)
+    strata = family_order.strata(targets, reach)
+    candidates = run.preflight_candidates(targets, reach, set(reach), 1)
+    drawn, provenance = run.spanning_then_answerable(targets, reach, set(reach), 1, True)
+    return (
+        check("a pool run draws in that order, its Scala files covered",
+              sorted(drawn[:3]) == sorted(ordered[:3]) and
+              set(provenance.values()) == {"covered"}, str(drawn[:3])) +
+        check("the first three rows are a hub, a mid and a leaf",
+              [strata[t] for t in ordered[:3]] == [0, 1, 2], str(ordered[:3])) +
+        check("another seed draws another order", ordered != pm.by_reach(targets, reach, 2)) +
+        check("with no map the draw still spans the files",
+              len({t[0] for t in no_map[:16]}) > 3, str(no_map[:16])) +
+        check("no target is lost or invented",
+              sorted(ordered) == sorted(no_map) == sorted(targets)) +
+        check("the other families keep the default order",
+              pm.by_reach(java + targets, reach, 1)[:4] ==
+              target_ordering.by_reach(java, reach, 1)) +
+        check("a project with no body target has its Scala files for the preflight",
+              sorted(candidates) == sorted({t[0] for t in targets}), str(candidates)) +
+        check("one with a body target edits that",
+              sorted(run.preflight_candidates(java + targets, reach, set(reach), 1)) ==
+              sorted(t[0] for t in java))
     )
 
 
@@ -1301,6 +1507,11 @@ CASES = (case_java_constant, case_kotlin_constant, case_string_constant,
          case_build_script_adds_one_system_property_to_the_test_tasks,
          case_groovy_body_throws_at_entry,
          case_the_gate_rejects_a_bad_groovy_edit_rather_than_failing_the_build,
+         case_scala_body_finds_the_methods_with_a_body,
+         case_scala_body_throws_before_each_body,
+         case_scala_body_globs_the_scala_sources_only,
+         case_a_scala_file_is_covered_by_name_and_never_uncovered,
+         case_a_scala_draw_spans_the_files_and_moves_with_the_seed,
          case_a_forcing_family_draws_its_rows_and_no_more,
          case_demo_carries_every_forcing_family_it_can,
          case_line_shift_inserts_one_comment_line_at_a_method_body_start,

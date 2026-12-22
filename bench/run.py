@@ -834,6 +834,25 @@ def declared_in(checkout):
     return declared
 
 
+def spanning_then_answerable(targets, reach, covered, seed, pool):
+    """`(ordered, provenance)`: the targets spread over the map's reach counts, then the covered
+    first. `pool/v1` has its own of both, which can read a Scala file's class."""
+    if pool:
+        return pool_mutations.by_coverage(pool_mutations.by_reach(targets, reach, seed), covered)
+    return by_coverage(by_reach(targets, reach, seed), covered)
+
+
+def preflight_candidates(population, reach, covered, seed):
+    """The files the preflight may edit, in draw order: those with a `body` target, or on a project
+    with none, the Scala ones, whose `package` line takes the same comment."""
+    ordered = spanning_then_answerable(population, reach, covered, seed, pool=False)[0]
+    paths = ([path for path, kind, _ in ordered if kind == "body"]
+             or [path for path, kind, _ in
+                 spanning_then_answerable(population, reach, covered, seed, pool=True)[0]
+                 if kind == "scala-body"])
+    return list(dict.fromkeys(paths))
+
+
 def run_preflight(checkout, project, candidates, scratch, map_dir, map_backup, snapshot,
                   select_flags, task_args, classes_args):
     """Selects the behaviour-neutral edit once, like a row. Returns the record stamped `preflight`,
@@ -2350,10 +2369,10 @@ def compiler_rejected_the_source(log_path):
     """Whether the compile log carries a COMPILER diagnostic, as opposed to any other failure.
 
     `javac` and `kotlinc` both prefix a diagnostic with `error:`; Gradle additionally prints a
-    `Compilation error` task banner. `groovyc` prints neither: its diagnostics follow `startup
-    failed:`, and Gradle's banner for a Groovy compile task reads `Compilation failed`. Anything
-    non-zero without one of those is the build failing for a reason the generator did not cause, and
-    the caller keeps it as `build-failed`.
+    `Compilation error` task banner. `groovyc` and `scalac` print neither: groovyc's diagnostics
+    follow `startup failed:`, and Gradle's banner for a Groovy or Scala compile task reads
+    `Compilation failed`. Anything non-zero without one of those is the build failing for a reason
+    the generator did not cause, and the caller keeps it as `build-failed`.
     """
     try:
         with open(log_path, encoding="utf-8", errors="replace") as handle:
@@ -2363,12 +2382,16 @@ def compiler_rejected_the_source(log_path):
         # "cannot tell" is the one that keeps the row rather than discarding it.
         return False
     return ("error:" in log or "Compilation error" in log or "startup failed:" in log
-            or ("Compilation failed" in log and GROOVY_COMPILE_TASK.search(log) is not None))
+            or BANNER_COMPILE_FAILURE.search(log) is not None)
 
 
-# `compileGroovy`, `compileTestGroovy`, `compileIntegrationTestGroovy`: the tasks whose failure
-# banner is a Groovy compiler's.
-GROOVY_COMPILE_TASK = re.compile(r"compile\w*Groovy\b")
+# A Groovy or Scala compile task's own failure (`compileGroovy`, `compileTestScala`) with the
+# `Compilation failed` cause Gradle gives when the compiler rejects the source. The task and its
+# cause are read together: a mixed build's log also names a Scala task that passed beside a
+# `compileJava` that ran out of memory.
+BANNER_COMPILE_FAILURE = re.compile(
+    r"Execution failed for task '[^'\n]*\bcompile\w*(?:Groovy|Scala)'[^\n]*"
+    r"(?:\n[ \t]*>[^\n]*)*?\n[ \t]*> Compilation failed")
 
 
 def task_is_missing(log_path):
@@ -6122,11 +6145,10 @@ def main():
         # the sample across the map's own reach counts first; `by_coverage` then buckets it, and neither
         # stage disturbs the other's ordering.
         reach = reach_counts(map_dir)
-        pending = by_reach(pending, reach, args.target_seed)
-        # Answerable targets first. Without this the limit is spent on classes nothing loads, and the
+        # Answerable targets first, too. Without that the limit is spent on classes nothing loads, and the
         # sweep reports zero missed failures out of zero induced ones -- which is not a safety result.
         covered = covered_classes(map_dir)
-        ordered, provenance = (pool_mutations.by_coverage if pool else by_coverage)(pending, covered)
+        ordered, provenance = spanning_then_answerable(pending, reach, covered, args.target_seed, pool)
         if pool:
             # FAMILIES TAKE TURNS, so every family gets its first draw before any gets a second,
             # each family's targets in the order above. A family stops at its own target or cap.
@@ -6178,10 +6200,8 @@ def main():
                       if revert_set or forcing or neutral else all_targets)
         if reach is None:
             reach, covered = reach_counts(map_dir), covered_classes(map_dir)
-        candidates = [path for path, kind, _ in
-                      by_coverage(by_reach(population, reach, args.target_seed), covered)[0]
-                      if kind == "body"]
-        preflight = run_preflight(checkout, project, list(dict.fromkeys(candidates)), scratch,
+        candidates = preflight_candidates(population, reach, covered, args.target_seed)
+        preflight = run_preflight(checkout, project, candidates, scratch,
                                   map_dir, map_backup, snapshot, select_flags, [task_path],
                                   classes_args)
         RUN_STAMPS["preflight"] = preflight

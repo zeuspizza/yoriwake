@@ -33,6 +33,7 @@
  "junit5": "junit5",
  "kafka": "kafka",
  "kafka-core": "kafka",
+ "kafka-streams-scala": "kafka",
  "kestra": "kestra",
  "kotest": "kotest",
  "kotlinx-coroutines": "kotlinx-coroutines",

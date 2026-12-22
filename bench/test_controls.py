@@ -268,6 +268,8 @@ def case_each_pool_family_has_one_leg():
         failures += fail(f"the pool legs ask {sorted(fixture + corpus)}, not every family once")
     if "groovy-body" not in corpus:
         failures += fail("groovy-body is asked on the fixtures, none of which has a Groovy source")
+    if "scala-body" not in corpus:
+        failures += fail("scala-body is asked on the fixtures, none of which has a Scala source")
     on_fixtures = {"demo": _file(*(_row(f, missed=["p.T::t"]) for f in fixture))}
     if controls.set_failures(controls.run.POOL_SHAPES, on_fixtures):
         failures += fail("the fixture leg asked for a family only the corpus leg holds")
@@ -287,10 +289,10 @@ def case_each_pool_family_has_one_leg():
     if said:
         failures += fail(f"the corpus leg asked for a family the fixture leg asks: {said}")
     leg = controls.CORPUS_CONTROLS[controls.run.POOL_SHAPES]
-    if set(leg["projects"]) != {"moshi", "okhttp", "grails-core"} or \
+    if set(leg["projects"]) != {"moshi", "okhttp", "grails-core", "kafka-streams-scala"} or \
             leg["plants"] != (controls.PLANTED_MISS,):
-        failures += fail("the pool corpus leg is not moshi, okhttp and grails-core under the "
-                         "planted miss")
+        failures += fail("the pool corpus leg is not moshi, okhttp, grails-core and "
+                         "kafka-streams-scala under the planted miss")
     refused = {**on_fixtures, "demo-kotlin": _file(_row(
         "override-add", outcome="full-run", full_run_kind="daemon-refused"))}
     notes = controls.set_notes(controls.run.POOL_SHAPES, refused)
@@ -311,7 +313,8 @@ def case_a_family_with_no_miss_possible_row_is_uncontrolled_only_by_name():
                              _row("renamed", outcome="full-run", full_run_kind="startup-coverage",
                                   induced=["p.T::t"]),
                              _row("schema")),
-              "grails-core": _file(_row("groovy-body", missed=["p.T::t"]))}
+              "grails-core": _file(_row("groovy-body", missed=["p.T::t"])),
+              "kafka-streams-scala": _file(_row("scala-body", missed=["p.T::t"]))}
     said = controls.set_failures(controls.run.POOL_SHAPES, forced, corpus=True)
     if said:
         failures += fail(f"declared uncontrolled families with no row able to miss failed: {said}")

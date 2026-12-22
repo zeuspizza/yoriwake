@@ -25,10 +25,11 @@
 #   Expect this to be the more expensive of the two rows if it qualifies at all.
 #
 # A RECALL ROW IS POSSIBLE HERE, unlike grails-core: `core/src/main/java` sits beside the Scala
-#   tree, so `target_ordering.mutation_targets` has something to glob. What it will NOT do is
-#   mutate the Scala, so a recall figure from this row says nothing about Scala sources -- see the
-#   glob in `bench/target_ordering.py`. Both roots are named below so the `git log` pathspec
-#   covers real Scala commits even though only the Java half yields mutation targets.
+#   tree, so `target_ordering.mutation_targets` has something to glob. What it will NOT do is mutate
+#   the Scala, so a recall figure from this row says nothing about Scala sources -- see the glob in
+#   `bench/target_ordering.py`. (`pool/v1`'s `scala-body` does, on `kafka-streams-scala`.) Both
+#   roots are named below so the `git log` pathspec covers real Scala commits even though only the
+#   Java half yields mutation targets.
 name = "kafka-core"
 
 # HOW DEEP A SWEEP OF THIS PROJECT GOES, and why this number (re-priced after the

@@ -144,29 +144,29 @@ or "does not apply", never zero. Figures derived from these fields carry the cav
   carries both the complement and the full arm. `assert_recall.py --against <0.1 file> <file>`
   compares recall outcomes on full-arm truth, refuses `complement` rows, and names a difference
   whose 0.1 reason lists a path the reset removed as the reset's.
-- **Planted-miss controls** (`bench/controls.py`): the plugin is built in a scratch clone
-  with `controls.PLANTED_MISS` applied (a narrowed run drops every test it selected through coverage), and the
-  fixtures `demo`, `demo-kotlin` and `order-dependent` are swept against it with `run.py --control`
-  into `results/control/` (scratch `logs/<project>.control/`, its own map stamp and evidence). Every
-  project must report a miss; `corpus_state.py` and `readme_charts.py` refuse a file holding a
-  `control` row. `--set` runs a named set's control into `results/control/<set>/`: `pool/v1`
-  (demo, demo-kotlin) and `revert/v1` (spring-framework's spring-beans) under the same plant,
-  where every family must report a miss on some project (pool/v1's fixtures ask body and its own
-  families but `groovy-body`; `--corpus` asks aliased, constant, renamed, schema and `groovy-body`
-  on moshi, okhttp and grails-core, drawing only those with `run.py --families`). A family with no row that narrowed and induced a
-  failure cannot show a miss: it passes as UNCONTROLLED, printed with its reason, only when
-  `controls.UNCONTROLLED` declares it (`renamed`, `schema`), and fails otherwise;
-  `forcing/v1` (demo, demo-kotlin; `--corpus`: ktlint for `dependency-revert`) under `planted_no_force()`, which reads every forcing family's paths as unread,
-  and with `NO_FORCE_RULES` (the classpath-files and environment refusals that force those rows
-  behind the path rule) off, where every family's row must narrow as the harness detects it, a
-  family a test reads the file of (`READ_BY_A_TEST`) must report a miss, and the families only
-  asked to narrow are printed, with any of their rows whose failing test coverage selected; and
+- **Planted-miss controls** (`bench/controls.py`): the plugin is built in a scratch clone with
+  `controls.PLANTED_MISS` applied (a narrowed run drops every test it selected through coverage),
+  and the fixtures `demo`, `demo-kotlin` and `order-dependent` are swept against it with `run.py
+  --control` into `results/control/` (scratch `logs/<project>.control/`, its own map stamp and
+  evidence). Every project must report a miss; `corpus_state.py` and `readme_charts.py` refuse a
+  file holding a `control` row. `--set` runs a named set's control into `results/control/<set>/`:
+  `pool/v1` (demo, demo-kotlin) and `revert/v1` (spring-framework's spring-beans) under the same
+  plant, where every family must report a miss on some project (pool/v1's fixtures ask body and its
+  own families but `groovy-body` and `scala-body`; `--corpus` asks those two, aliased, constant,
+  renamed and schema on moshi, okhttp, grails-core and kafka-streams-scala, drawing only those with
+  `run.py --families`). A family with no row that narrowed and induced a failure cannot show a miss:
+  it passes as UNCONTROLLED, printed with its reason, only when `controls.UNCONTROLLED` declares it
+  (`renamed`, `schema`), and fails otherwise; `forcing/v1` (demo, demo-kotlin; `--corpus`: ktlint
+  for `dependency-revert`) under `planted_no_force()`, which reads every forcing family's paths as
+  unread, and with `NO_FORCE_RULES` (the classpath-files and environment refusals that force those
+  rows behind the path rule) off, where every family's row must narrow as the harness detects it, a
+  family a test reads the file of (`READ_BY_A_TEST`) must report a miss, and the families only asked
+  to narrow are printed, with any of their rows whose failing test coverage selected; and
   `neutral/v1` (every demo fixture, no plant), whose null change must be a full run of kind
-  `empty-change-set` that ran tests and whose neutral edit (the preflight's comment) must induce
-  no failure and report no miss. `run.py --shapes neutral/v1`
-  runs only with `--control`, and `--control` runs on a corpus checkout only for `revert/v1`,
-  `forcing/v1` and `pool/v1`, its map stamped `shared-control`. `--verdict` judges a leg's results
-  files on disk without running it.
+  `empty-change-set` that ran tests and whose neutral edit (the preflight's comment) must induce no
+  failure and report no miss. `run.py --shapes neutral/v1` runs only with `--control`, and
+  `--control` runs on a corpus checkout only for `revert/v1`, `forcing/v1` and `pool/v1`, its map
+  stamped `shared-control`. `--verdict` judges a leg's results files on disk without running it.
 - Both arms write one map directory per task. `run.py` re-captures when the map on disk was
   recorded by the other arm (`jvm-mode.tsv`) or has another schema than the checkout's
   `AgentContract.MAP_SCHEMA_VERSION`.
