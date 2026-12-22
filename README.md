@@ -239,9 +239,10 @@ flowchart LR
 
 ## Limits
 
-- **Known problem in 0.11.0: tests can run on an old jar.** On Gradle without the configuration
-  cache, when an artifact transform rewrites another project's jar for the test classpath
-  ([when, and what to do](docs/reference.md#known-in-0110-not-fixed-yet)).
+- **Known problem in 0.11.0, on Gradle without the configuration cache.** An Android module that
+  depends on a plain JVM module fails every clean build with `Failed to transform`; rarely, where a
+  plugin rewrites another project's jar, tests can run on the old one. Run with
+  `--configuration-cache` ([both cases](docs/reference.md#known-in-0110-not-fixed-yet)).
 - **Only the test JVM is seen.** A test that depends on a change through a database, another
   process or a file kept between test JVMs can be skipped when it should have failed: keep a full
   run after merge or nightly. Order-dependent tests need pinning.

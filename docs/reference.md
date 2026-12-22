@@ -1116,20 +1116,29 @@ Three things differ:
 What a default setup can meet comes first. The [changelog](../CHANGELOG.md) marks those known to be
 in 0.10.0 too.
 
-**Can run your tests on old code, on default settings:**
+**Fails a build, or runs tests on old code, on default settings.** Both cases are on Gradle without the
+configuration cache, with yoriwake applied, in every mode, a plain run included. Ordinary Java and
+Kotlin multi-module builds are not affected.
 
-- **Gradle, when an artifact transform rewrites another project's jar for the test classpath, and the
-  configuration cache is off.** Your build, or a plugin in it, registers such a transform, and the
-  test task takes its result. With yoriwake applied, the transform can read the jar an earlier build
-  left, before this build makes the new one. The tests then run on the old code, and the build can stay
-  green after a change that breaks them. It happens in every mode, in a plain run without
-  `-Pyoriwake.select` too.
-  - *How to tell:* from a clean checkout, where there is no old jar, the build fails instead with
-    `Failed to transform <name>.jar (project :<name>)`.
-  - *What to do until this is fixed:* run with `--configuration-cache`, where it does not happen, or
-    turn yoriwake off with `-Pyoriwake.disabled`.
-  - *Since when:* the failing clean build is in 0.8.0 to 0.10.0 too; tests on an old jar were seen on
-    0.10.0. Seen in a small build with a transform that copies the jar.
+- **Android: every clean build fails.** You meet this when an Android app or library module depends on
+  a plain JVM module (`java-library`). The build stops with:
+
+  ```
+  Could not resolve all files for configuration ':app:debugUnitTestRuntimeClasspath'.
+  > Failed to transform jvm.jar (project :jvm)
+  ```
+
+  A CI that starts from a fresh checkout meets it on every run. Over the output of an earlier build
+  the tests run, on the new code. An Android module that depends only on Android modules is fine.
+- **Rare, and silent: tests run on an old jar.** You can meet this when a plugin, or your own build,
+  rewrites another project's jar for the tests with an artifact transform. Seen with
+  `org.gradlex.extra-java-module-info` 1.9 and with a transform of a build's own. A clean build fails
+  as above. A build over an earlier build's output can test the old jar, and stay green after a
+  change that breaks the tests.
+- **What to do until this is fixed:** run with `--configuration-cache`, which worked in every one of
+  these builds, or turn yoriwake off with `-Pyoriwake.disabled`.
+- **Since 0.8.0.** Tried on Gradle 8.14 with the Android Gradle plugin 8.13.2, and on 9.8.0 with 9.5.2;
+  published 0.10.0 does the same.
 
 **Can leave out a test, on default settings:**
 
