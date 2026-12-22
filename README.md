@@ -242,7 +242,8 @@ flowchart LR
 - **Known problem in 0.11.0, on Gradle.** An Android module that depends on a plain JVM module fails
   every clean build with `Failed to transform`; on Gradle 8.14 any Android module fails when a build
   reuses a configuration cache entry; rarely, where a plugin rewrites another project's jar, tests
-  can run on the old one ([the cases, and what to do](docs/reference.md#known-in-0110-not-fixed-yet)).
+  can run on the old one ([the cases, and what to do](https://github.com/zeuspizza/yoriwake/blob/be500ff3b62a5a7786f4a8ef255404e10b6ae5de/docs/reference.md#known-in-0110-not-fixed-yet)).
+  Fixed in 0.12.0.
 - **Only the test JVM is seen.** A test that depends on a change through a database, another
   process or a file kept between test JVMs can be skipped when it should have failed: keep a full
   run after merge or nightly. Order-dependent tests need pinning.

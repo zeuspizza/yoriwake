@@ -426,7 +426,7 @@ class BuildEditByEffectFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
-    fun `a build edit runs every test, naming why, when what the tasks the test task depends on write cannot be told`(@TempDir dir: File) {
+    fun `a build edit runs every test, naming why, when a task the test task depends on declares no outputs, whatever its inputs`(@TempDir dir: File) {
         val script = minimalBuild.replace(
             "tasks.test { useJUnitPlatform() }",
             """
@@ -445,8 +445,8 @@ class BuildEditByEffectFunctionalTest : FunctionalTestSupport() {
         val output = selecting(dir)
 
         assertEquals(all, ranTests(dir), output)
-        assertEquals("build-edit-inputs-unrecorded", refusal(dir), output)
-        assertContains(output, "could not be told (java.lang.IllegalStateException: no text for this value)")
+        assertEquals("build-edit-task-actions", refusal(dir), output)
+        assertContains(output, ":prepare, which declares no outputs")
     }
 
     @Test

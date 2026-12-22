@@ -1,0 +1,188 @@
+package io.github.zeuspizza.yoriwake.gradle.facts
+
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.file.FileCollection
+import org.gradle.api.internal.artifacts.ivyservice.resolveengine.artifact.LocalFileDependencyBackedArtifactSet
+import org.gradle.api.internal.artifacts.transform.DefaultTransformNodeDependency
+import org.gradle.api.internal.artifacts.transform.TransformNodeDependency
+import org.gradle.api.internal.artifacts.transform.TransformedArtifactSet
+import org.gradle.api.internal.artifacts.transform.TransformedExternalArtifactSet
+import org.gradle.api.internal.artifacts.transform.TransformedProjectArtifactSet
+import org.gradle.api.internal.file.FileCollectionBackedFileTree
+import org.gradle.api.internal.file.FileCollectionInternal
+import org.gradle.api.internal.file.FileCollectionStructureVisitor
+import org.gradle.api.internal.file.FileCollectionStructureVisitor.VisitType
+import org.gradle.api.internal.file.FileTreeInternal
+import org.gradle.api.internal.file.FilteredFileCollection
+import org.gradle.api.internal.file.FilteredFileTree
+import org.gradle.api.internal.file.SubtractingFileCollection
+import org.gradle.api.internal.file.collections.FileSystemMirroringFileTree
+import org.gradle.api.internal.file.collections.ProviderBackedFileCollection
+import org.gradle.api.internal.provider.BuildableBackedProvider
+import org.gradle.api.internal.provider.ProviderInternal
+import org.gradle.api.internal.provider.ValueSupplier
+import org.gradle.api.internal.tasks.AbstractTaskDependencyResolveContext
+import org.gradle.api.internal.tasks.TaskDependencyContainer
+import org.gradle.api.tasks.util.PatternSet
+import java.io.File
+import java.lang.reflect.Modifier
+
+/**
+ * What a file collection holds as far as it can be told before the tasks it depends on ran: its
+ * [files], and the artifacts of [projects] a transform rewrites, whose own files are not among them.
+ */
+internal class EarlyFiles(val files: Set<File>, val projects: Set<TransformedProject>)
+
+/** A project's artifact behind a transform; [variant] tells its main jar from its test fixtures'. */
+internal data class TransformedProject(val id: ProjectComponentIdentifier, private val variant: Any)
+
+/** The paths of those of a build's own projects, [buildPath] being its path in the build tree; an included build's are not. */
+internal fun Collection<TransformedProject>.pathsIn(buildPath: String): Set<String> =
+    filter { it.id.build.buildPath == buildPath }.mapTo(mutableSetOf()) { it.id.projectPath }
+
+/**
+ * Lists [collection] without starting an artifact transform of a project's output, or null when that
+ * cannot be told. Everything read while the build is configured, once its task graph is ready, or as
+ * the configuration cache stores its entry goes through here.
+ *
+ * `FileCollection.files` starts them, and Gradle keeps what a transform gave for the rest of the
+ * build: of a jar not built yet, a failure the test task then reports; of one an earlier build left,
+ * the old classes, which the tests then ran on, green, whatever the change broke.
+ *
+ * Walked as Gradle's configuration cache walks a collection to store it, through types that are
+ * Gradle's own. One that has other types, or a new kind of transformed set, gives null: a caller
+ * then takes the files for unknown, and never lists them the other way.
+ */
+internal fun earlyFiles(collection: FileCollection): EarlyFiles? =
+    runCatching { EarlyWalk().also { (collection as FileCollectionInternal).visitStructure(it) }.found() }.getOrNull()
+
+/** With [lists] false, only tells whether a collection holds something back: it lists no file. */
+private class EarlyWalk(private val lists: Boolean = true) : FileCollectionStructureVisitor {
+    private val files = linkedSetOf<File>()
+    private val projects = linkedSetOf<TransformedProject>()
+
+    /** Whether a set was met whose files Gradle may only list by running a transform. */
+    private var heldBack = false
+
+    fun found() = EarlyFiles(files, projects)
+
+    /**
+     * These walk the collection they are made from themselves, or list it as a whole, and would run
+     * its transforms: that one is walked in their place. A tree, which every copy and archive task
+     * has for its input, only where it holds something back: its roots then stand for what is in them.
+     */
+    override fun startVisit(source: FileCollectionInternal.Source, fileCollection: FileCollectionInternal): Boolean = when (fileCollection) {
+        is FileCollectionBackedFileTree -> !walkedInPlace(fileCollection.collection)
+        is FilteredFileTree -> !walkedInPlace(fileCollection.tree)
+        is ProviderBackedFileCollection -> !transforms(fileCollection.provider)
+        is FilteredFileCollection -> {
+            val walk = walked(fileCollection.collection)
+            add(walk, walk.files.filter { fileCollection.filterSpec.isSatisfiedBy(it) })
+            false
+        }
+        is SubtractingFileCollection -> {
+            val walk = walked(fileCollection.left)
+            val without = walked(fileCollection.right)
+            add(walk, walk.files - without.files)
+            heldBack = heldBack || without.heldBack
+            false
+        }
+        else -> true
+    }
+
+    override fun prepareForVisit(source: FileCollectionInternal.Source): VisitType = when (source) {
+        // A library's file is there already: no task of the build makes it.
+        is TransformedExternalArtifactSet -> VisitType.Visit
+        is TransformedProjectArtifactSet -> {
+            heldBack = true
+            source.targetVariant.let { projects += TransformedProject(it.componentId as ProjectComponentIdentifier, it) }
+            VisitType.NoContents
+        }
+        // Files named in a dependency, which a task may make: as they are named, transformed or not.
+        is LocalFileDependencyBackedArtifactSet -> {
+            heldBack = true
+            walked(source.dependencyMetadata.files).let { add(it, it.files) }
+            VisitType.NoContents
+        }
+        is TransformedArtifactSet -> error("a kind of transformed artifact this release does not know: ${source.javaClass.name}")
+        else -> VisitType.Visit
+    }
+
+    override fun visitCollection(source: FileCollectionInternal.Source, contents: Iterable<File>) {
+        if (lists) files += contents
+    }
+
+    override fun visitFileTree(root: File, patterns: PatternSet, fileTree: FileTreeInternal) {
+        if (lists) files += fileTree.files
+    }
+
+    /** An archive's or a single file's tree: the file itself, as listing an archive unpacks it. */
+    override fun visitFileTreeBackedByFile(file: File, fileTree: FileTreeInternal, sourceTree: FileSystemMirroringFileTree) {
+        files += file
+    }
+
+    /**
+     * Whether [provider]'s value comes of a transform of a project's output, as the `elements` of a
+     * configuration do, whose projects are then noted. Asking for the value would run it. One whose
+     * producer is not known Gradle asks for itself, to learn what it depends on.
+     */
+    private fun transforms(provider: ProviderInternal<*>): Boolean {
+        val producer = provider.producer
+        if (!producer.isKnown) return false
+        val found = TransformedSources()
+        found.visit(producer)
+        if (found.projects.isEmpty()) return false
+        // Made from the transformed files by a function of the build's, which may name others beside them.
+        check(provider is BuildableBackedProvider<*, *>) { "a provider made from a transform's output, whose files cannot be told" }
+        val elementsOf = provider.valuesOfFields().firstNotNullOf { it as? FileCollectionInternal }
+        walked(elementsOf).let { add(it, it.files) }
+        heldBack = true
+        return true
+    }
+
+    private fun walkedInPlace(collection: FileCollectionInternal): Boolean {
+        val holds = EarlyWalk(lists = false).also { collection.visitStructure(it) }.heldBack
+        if (holds) walked(collection).let { walk ->
+            // With what lies in a root, as the root of the repository stands for no module of it.
+            add(walk, walk.files + if (lists) walk.files.flatMap { it.listFiles().orEmpty().asList() } else emptyList())
+        }
+        return holds
+    }
+
+    private fun walked(collection: FileCollection): EarlyWalk =
+        EarlyWalk(lists).also { (collection as FileCollectionInternal).visitStructure(it) }
+
+    private fun add(walk: EarlyWalk, found: Collection<File>) {
+        files += found
+        projects += walk.projects
+        heldBack = heldBack || walk.heldBack
+    }
+}
+
+/** The projects whose transformed output a value depends on, told by what Gradle would schedule for it. */
+private class TransformedSources : AbstractTaskDependencyResolveContext() {
+    val projects = linkedSetOf<TransformedProject>()
+
+    /**
+     * As Gradle walks a producer, but for one made of others (`zip`, `orElse`, a list of providers):
+     * Gradle asks those for their tasks alone, which leaves a transform out.
+     */
+    fun visit(producer: ValueSupplier.ValueProducer) {
+        val parts = producer.valuesOfFields().flatMap { it as? List<*> ?: listOf(it) }.filterIsInstance<ValueSupplier.ValueProducer>()
+        if (parts.isEmpty()) producer.visitDependencies(this) else parts.forEach(::visit)
+    }
+
+    override fun add(dependency: Any) {
+        when (dependency) {
+            is DefaultTransformNodeDependency -> dependency.nodes.map { it.targetComponentVariant }.forEach { variant ->
+                (variant.componentId as? ProjectComponentIdentifier)?.let { projects += TransformedProject(it, variant) }
+            }
+            is TransformNodeDependency -> error("a kind of transform dependency this release does not know: ${dependency.javaClass.name}")
+            is TaskDependencyContainer -> dependency.visitDependencies(this)
+        }
+    }
+}
+
+/** What an object of Gradle's holds that it has no accessor for. */
+private fun Any.valuesOfFields(): List<Any?> = javaClass.declaredFields.filterNot { Modifier.isStatic(it.modifiers) }
+    .map { field -> field.apply { isAccessible = true }.get(this) }

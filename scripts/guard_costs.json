@@ -82,6 +82,7 @@
   "functional/DependencyBumpFunctionalTest": {"baseline": 24, "guard": 25},
   "functional/DevelocityFunctionalTest": {"baseline": 23, "guard": 27},
   "functional/DoctorFunctionalTest": {"baseline": 21, "guard": 22},
+  "functional/EarlyClasspathFunctionalTest": {"baseline": 30, "guard": 25},
   "functional/EnvironmentFingerprintFunctionalTest": {"baseline": 28, "guard": 28},
   "functional/FullRunRequestFunctionalTest": {"baseline": 35, "guard": 36},
   "functional/GeneratedClasspathFilesFunctionalTest": {"baseline": 33, "guard": 29},

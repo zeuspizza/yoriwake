@@ -36,6 +36,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.outsideRoot
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.change.DependencyRule
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathConfigurations
+import io.github.zeuspizza.yoriwake.gradle.facts.earlyFiles
 import io.github.zeuspizza.yoriwake.gradle.facts.moduleIdentities
 import io.github.zeuspizza.yoriwake.gradle.facts.moduleProperties
 import io.github.zeuspizza.yoriwake.gradle.facts.ownBuildFile
@@ -66,6 +67,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.includedBuildDirs
 import io.github.zeuspizza.yoriwake.gradle.wiring.ProjectSettings
 import io.github.zeuspizza.yoriwake.gradle.wiring.dependencyOutputs
 import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedDependency
+import io.github.zeuspizza.yoriwake.gradle.wiring.testInputsSettings
 import io.github.zeuspizza.yoriwake.gradle.wiring.testInputsView
 import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedAction
 import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
@@ -222,9 +224,19 @@ internal abstract class ExplainTask : DefaultTask() {
         val jvmArguments: org.gradle.api.provider.Provider<List<String>>,
         /** Whether `narrowDependencies` is set. */
         val narrowDependencies: Boolean = true,
-        /** What the test task runs its tests with, and its first action no record shows, read as the entry is stored. */
-        val testInputs: org.gradle.api.provider.Provider<Pair<TestInputs.View, String>>? = null,
+        /**
+         * What the test task runs its tests with but for its files, what the tasks it depends on write,
+         * and its first action no record shows, read as the entry is stored.
+         */
+        val testInputs: org.gradle.api.provider.Provider<Triple<Map<String, String>, Set<File>, String>>? = null,
     )
+
+    /** The test task's input files beyond its classpath, as the run lists them; every one of [changed] when they are not known. */
+    private fun taskInputsOf(changed: List<String>): List<String> {
+        val inputs = earlyFiles(testInputs ?: return emptyList())
+        val owned = testOwned?.let(::earlyFiles)
+        return if (inputs == null || owned == null) changed else extraTaskInputs(rootDir, inputs.files, owned.files)
+    }
 
     /** Each glob the build declares every test of this task depends on: resolved, and as written. */
     @get:Internal("matched against the change set in the action; the task is untracked")
@@ -600,7 +612,18 @@ internal abstract class ExplainTask : DefaultTask() {
                         val read = held.testInputs?.orNull
                         val rules = environment
                         if (read == null || rules == null) DependencyRule.Effect.Unrecorded("what the test task runs its tests with could not be read")
-                        else DependencyRule.effectOf(read.second.ifEmpty { null }, TestInputs.check(copy, read.first, rules))
+                        else {
+                            val (settings, written, untrusted) = read
+                            // This task waits for the test task's classpath, not for its other inputs.
+                            val inputs = testInputs?.let(::earlyFiles)
+                            val owned = testOwned?.let(::earlyFiles)
+                            if (untrusted.isEmpty() && (inputs == null || owned == null || !owned.projects.containsAll(inputs.projects))) {
+                                DependencyRule.Effect.Unrecorded("the test task has an input that is known only once the tasks it depends on ran")
+                            } else {
+                                val view = testInputsView(settings, rootDir, written, inputs?.files.orEmpty(), owned?.files.orEmpty())
+                                DependencyRule.effectOf(untrusted.ifEmpty { null }, TestInputs.check(copy, view, rules))
+                            }
+                        }
                     },
                 )
             }
@@ -613,7 +636,7 @@ internal abstract class ExplainTask : DefaultTask() {
                     editedTestClassStrict = values[SettingsCatalog.editedTestClassStrict],
                     otherModulesStrict = values[SettingsCatalog.otherModulesStrict],
                     loadedClassesStrict = values[SettingsCatalog.loadedClassesStrict],
-                    taskInputs = { extraTaskInputs(rootDir, testInputs?.files.orEmpty(), testOwned?.files.orEmpty()) },
+                    taskInputs = { taskInputsOf(paths) },
                     testJvmArgs = { environmentView.orNull?.jvmArgs.orEmpty() },
                     stamp = stamp,
                     moved = driftOnly,
@@ -997,8 +1020,10 @@ internal abstract class ExplainTask : DefaultTask() {
                         val jacoco = test.extensions.findByName("jacoco") as? org.gradle.testing.jacoco.plugins.JacocoTaskExtension
                         val written = outputs.orNull
                         if (written == null) null
-                        else testInputsView(test, rootDir, written, JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions)) to
-                            (untrustedAction(test, jacoco?.isEnabled == true) ?: untrustedDependency(written)).orEmpty()
+                        else Triple(
+                            testInputsSettings(test, rootDir, JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions)), written,
+                            (untrustedAction(test, jacoco?.isEnabled == true) ?: untrustedDependency(written)).orEmpty(),
+                        )
                     },
                 )
                 // What the test task compiles, so a changed source is read as the run will read

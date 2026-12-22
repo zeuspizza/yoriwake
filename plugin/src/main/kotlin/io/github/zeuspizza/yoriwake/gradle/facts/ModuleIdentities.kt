@@ -2,9 +2,13 @@ package io.github.zeuspizza.yoriwake.gradle.facts
 
 import org.gradle.api.Project
 import org.gradle.api.artifacts.ArtifactCollection
+import org.gradle.api.artifacts.Configuration
+import org.gradle.api.artifacts.component.ComponentIdentifier
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.provider.Provider
+import org.gradle.api.tasks.SourceSetContainer
+import org.gradle.api.tasks.testing.Test
 import java.io.File
 
 // Which files of a project's runtime classpaths are library modules, and which configurations its
@@ -21,7 +25,11 @@ internal fun moduleIdentities(project: Project): Provider<Map<File, String>> = p
     project.configurations.filter { it.isCanBeResolved && it.name.endsWith("RuntimeClasspath", ignoreCase = true) }
         .forEach { configuration ->
             runCatching {
-                configuration.incoming.artifactView { it.lenient(true) }.artifacts.artifacts.forEach { artifact ->
+                // Libraries only: resolving a project's artifact here would transform it before its task ran.
+                configuration.incoming.artifactView { view ->
+                    view.lenient(true)
+                    view.componentFilter { it is ModuleComponentIdentifier }
+                }.artifacts.artifacts.forEach { artifact ->
                     val id = artifact.id.componentIdentifier as? ModuleComponentIdentifier ?: return@forEach
                     identities[artifact.file.absoluteFile] = identityOf(id.group, id.module, id.version, artifact.file.name)
                 }
@@ -31,28 +39,60 @@ internal fun moduleIdentities(project: Project): Provider<Map<File, String>> = p
 }
 
 /**
- * The artifacts of this project's runtime classpaths, held as Gradle's own collections: resolved
- * when [projectArtifacts] reads them in a task action, so a transform's output is the one under the
- * running Gradle user home, after the task that produces its input has run.
+ * The projects' artifacts on the runtime classpath a test task runs on, held as Gradle's own
+ * collection: resolved when [projectArtifacts] reads it in a task action, so a transform's output is
+ * the one under the running Gradle user home, after the task that produces its input has run.
+ * [known] is false when the task's classpath holds a project behind a transform that none of them tells.
  */
-internal fun runtimeArtifacts(project: Project): Provider<List<ArtifactCollection>> = project.provider {
-    project.configurations.filter { it.isCanBeResolved && it.name.endsWith("RuntimeClasspath", ignoreCase = true) }
-        .map { configuration -> configuration.incoming.artifactView { it.lenient(true) }.artifacts }
+internal class RuntimeArtifacts(val collections: List<ArtifactCollection>, val known: Boolean)
+
+/**
+ * [RuntimeArtifacts] of [test]: only of projects behind a transform on the task's classpath itself,
+ * and only from its own suite's configuration. The tasks that build another's may not have run by then.
+ */
+internal fun runtimeArtifacts(project: Project, test: Test): Provider<RuntimeArtifacts> = project.provider {
+    val early = earlyFiles(test.classpath)
+    val projects = early?.projects.orEmpty().mapTo(mutableSetOf<ComponentIdentifier>()) { it.id }
+    val suite = if (projects.isEmpty()) null else suiteClasspath(project, test)
+    RuntimeArtifacts(
+        listOfNotNull(suite).map { configuration ->
+            configuration.incoming.artifactView { view ->
+                view.lenient(true)
+                view.componentFilter { it in projects }
+            }.artifacts
+        },
+        known = early != null && (projects.isEmpty() || suite != null && holds(suite, projects)),
+    )
+}
+
+/** Whether [configuration] resolves to each of [projects]; false when it cannot be told. */
+private fun holds(configuration: Configuration, projects: Set<ComponentIdentifier>): Boolean = runCatching {
+    configuration.incoming.resolutionResult.allComponents.mapTo(mutableSetOf()) { it.id }.containsAll(projects)
+}.getOrDefault(false)
+
+/** The configuration of [test]'s own runtime classpath: its source set's, or the one its name gives, as Android's and Kotlin's. */
+private fun suiteClasspath(project: Project, test: Test): Configuration? {
+    val sourceSets = project.extensions.findByType(SourceSetContainer::class.java)
+        ?.filter { it.output.classesDirs === test.testClassesDirs }?.map { it.runtimeClasspathConfigurationName }.orEmpty()
+    val named = listOf(test.name, test.name.removePrefix("test").replaceFirstChar(Char::lowercase)).map { it + "RuntimeClasspath" }
+    return (sourceSets + named).firstNotNullOfOrNull { name -> project.configurations.findByName(name)?.takeIf { it.isCanBeResolved } }
 }
 
 /**
  * The files of [classpath] in Gradle's transform cache under [gradleUserHome] that [artifacts]
  * resolves to a project, of this build or one it includes. Nothing is resolved when no file of
- * [classpath] lies in that cache; a collection that fails to resolve gives none.
+ * [classpath] lies in that cache; a collection that fails to resolve gives none. All of them when they
+ * cannot be told from a library's, so each counts by its content: its path may hide a change.
  */
-internal fun projectArtifacts(artifacts: Provider<List<ArtifactCollection>>, classpath: Collection<File>, gradleUserHome: File): Set<File> {
+internal fun projectArtifacts(artifacts: Provider<RuntimeArtifacts>, classpath: Collection<File>, gradleUserHome: File): Set<File> {
     val transformed = classpath.map(File::getAbsoluteFile).filter { file ->
         file.relativeToOrNull(gradleUserHome.absoluteFile)?.invariantSeparatorsPath
             ?.let { !it.startsWith("..") && TRANSFORM_CACHE.containsMatchIn(it) } == true
     }.toSet()
     if (transformed.isEmpty()) return emptySet()
-    val collections = runCatching { artifacts.get() }.getOrDefault(emptyList())
-    return collections.flatMapTo(mutableSetOf()) { collection ->
+    val told = runCatching { artifacts.get() }.getOrNull()
+    if (told?.known != true) return transformed
+    return told.collections.flatMapTo(mutableSetOf()) { collection ->
         runCatching {
             collection.artifacts.filter { it.id.componentIdentifier is ProjectComponentIdentifier }.map { it.file.absoluteFile }
         }.getOrDefault(emptyList())

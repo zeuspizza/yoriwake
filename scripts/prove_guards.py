@@ -227,6 +227,8 @@ TRACKED_TEXT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/
 DEVELOCITY_DETECTION = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/DevelocityDetection.kt"
 FORCING_PATHS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ForcingPaths.kt"
 PROJECT_FACTS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/ProjectFacts.kt"
+EARLY_FILES = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/EarlyFiles.kt"
+MODULE_IDENTITIES = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/ModuleIdentities.kt"
 CLASSPATH_FACTS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/ClasspathFacts.kt"
 COVERAGE_DECODER = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/CoverageDecoder.kt"
 LINE_ONLY = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/LineOnly.kt"
@@ -614,7 +616,7 @@ def unit_suite():
     done = gradle(
         [":plugin:test",
          "--tests", "*ChangeSelectionTest*", "--tests", "*AuditTest*", "--tests", "*BuildMemoTest*",
-         "--tests", "*InstrumentationScopeTest*", "--tests", "*EffectiveScopeTest*",
+         "--tests", "*InstrumentationScopeTest*", "--tests", "*EarlyFilesTest*", "--tests", "*EffectiveScopeTest*",
          # The query's answer file, its inputs and its scans: an answer narrower than the run.
          "--tests", "*QueryReportTest*",
          # A class missing from this filter proves nothing: its guards report "nothing caught it",
@@ -5255,7 +5257,7 @@ MUTATIONS = [
      "        val reached = mutableSetOf<String>()",
      functional_suite, "a sibling's resource in a jar a task the test depends on copies outside the sibling forces the run"),
     ("a file a task the test task depends on reads reaches nothing", CLASSPATH_FACTS,
-     "                if (task != test) read += task.inputs.files.files",
+     "                    read += inputs.files\n",
      "",
      functional_suite, "a sibling's file a task the test depends on copies elsewhere forces the run"),
     ("a sibling's script may call project(...) anywhere", BUILD_FILE_REACH,
@@ -7154,7 +7156,7 @@ MUTATIONS = [
      "    return listOf(declared).all { jar == it.protectionDomain?.codeSource?.location }",
      unit_suite, "a subclass named as Gradle's generated one but from another jar is not trusted"),
     ("a dependency task without outputs is trusted", TEST_TASK_WIRING,
-     "    dependencyOutputs.firstOrNull { it.parent == NO_OUTPUTS }?.let { \"${it.name.substringBefore('@')}, which declares no outputs\" }",
+     "    dependencyOutputs.firstOrNull { it.parent == NO_OUTPUTS }?.let { \"${it.name}, which declares no outputs\" }",
      "    null",
      functional_suite, "a sibling's task without outputs that the test task depends on runs every test when its script changes, and the test it breaks fails"),
     ("what a task the test task depends on writes is not compared", TEST_TASK_WIRING,
@@ -7721,6 +7723,35 @@ MUTATIONS = [
      "            droppedInclude(mapDir),\n        ) { a, b ->",
      "            null,\n        ) { a, b ->",
      maven_suite, "a Maven map an earlier release recorded under an inner wildcard runs everything once and is recorded again"),
+    # Listed before the build made them, a sibling's jar was the one an earlier build left, and the tests ran on it, green.
+    ("the test classpath is listed as Gradle lists it before the build made it", EARLY_FILES,
+     "            VisitType.NoContents\n        }\n        // Files named",
+     "            VisitType.Visit\n        }\n        // Files named",
+     functional_suite, "tests run on the jar this build makes, not on the one an earlier build left"),
+    ("a collection of an unknown kind is listed as Gradle lists it", EARLY_FILES,
+     "visitStructure(it) }.found() }.getOrNull()",
+     "visitStructure(it) }.found() }.getOrElse { EarlyFiles(collection.files, emptySet()) }",
+     unit_suite, "a collection that is not Gradle's own as this release knows it is unknown, and never listed"),
+    ("a copy task's input lists its jars before they are made", EARLY_FILES,
+     "        is FileCollectionBackedFileTree -> !walkedInPlace(fileCollection.collection)\n",
+     "",
+     functional_suite, "nothing asks for a module's jar before the build made it, whatever the run"),
+    ("a provider of a configuration's jars is asked for them before they are made", EARLY_FILES,
+     "        is ProviderBackedFileCollection -> !transforms(fileCollection.provider)\n",
+     "",
+     functional_suite, "nothing asks for a module's jar before the build made it, whatever the run"),
+    ("a module behind a transform is not told as reached", EARLY_FILES,
+     "            source.targetVariant.let { projects += TransformedProject(it.componentId as ProjectComponentIdentifier, it) }\n",
+     "",
+     functional_suite, "a module whose jar only a dependency of the test task transforms still counts as reached"),
+    ("a test task's own classpath is told by its suite's configuration whole", MODULE_IDENTITIES,
+     "                view.componentFilter { it in projects }\n",
+     "",
+     functional_suite, "a test task with a classpath of its own resolves no more than that"),
+    ("every suite's classpath is resolved as one starts", MODULE_IDENTITIES,
+     "                    view.componentFilter { it is ModuleComponentIdentifier }\n",
+     "",
+     functional_suite, "a later suite's classpath is not resolved as an earlier one starts"),
 ]
 # THE TESTS EACH SUITE RUNS, so a change to a test selects the guards that test is what proves.
 SUITE_TESTS = {

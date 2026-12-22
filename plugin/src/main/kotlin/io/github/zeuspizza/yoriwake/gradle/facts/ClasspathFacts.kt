@@ -54,11 +54,16 @@ internal data class ClasspathFacts(
     /** See [ClasspathView.closureModules]; absent, or null here, when it cannot be told. */
     val closure: org.gradle.api.provider.Provider<Set<String>>? = null,
     /** The runtime classpaths' artifacts, read when a task runs; none in tests of other rules. */
-    val runtimeArtifacts: org.gradle.api.provider.Provider<List<org.gradle.api.artifacts.ArtifactCollection>>? = null,
+    val runtimeArtifacts: org.gradle.api.provider.Provider<RuntimeArtifacts>? = null,
     /** Module directory to its source sets ([ProjectFacts.sourceSets]); absent when it cannot be told. */
     val sourceSetLayouts: org.gradle.api.provider.Provider<Map<String, List<SourceSetLayout>>>? = null,
+    /** This build's path in the build tree, which tells its projects from an included build's. */
+    val buildPath: String = ":",
 ) : ClasspathView {
     override fun classpathFiles(): Set<File> = classpath.files
+
+    /** The classpath for a task that does not depend on it, and so may run before the tasks that make it. */
+    fun listedEarly(): Set<File> = checkNotNull(earlyFiles(classpath)) { "the test classpath could not be listed before it is built" }.files
 
     override fun sourceSets(): Map<String, List<SourceSetLayout>> = sourceSetLayouts.readOrNull() ?: emptyMap()
 
@@ -70,7 +75,14 @@ internal data class ClasspathFacts(
 
     override fun testOutputFiles(): Set<File> = testOutputs.files
 
-    override fun compileTimeFiles(): Set<File> = compileTime.files
+    /** Another suite's compile classpath is among them, whose tasks may not have run when this is asked. */
+    override fun compileTimeFiles(): Set<File> {
+        val early = checkNotNull(earlyFiles(compileTime)) { "the compile classpaths could not be listed" }
+        return early.files + directoriesOf(early.projects.pathsIn(buildPath))
+    }
+
+    /** A file in each of [modules]' build directories, by which a rule that matches files finds the module. */
+    private fun directoriesOf(modules: Set<String>): List<File> = modules.mapNotNull { buildDirs[it] }.map { File(it, "transformed") }
 
     /**
      * [declared] with the modules the task reaches by a path it hands its test JVM or a task it
@@ -191,9 +203,10 @@ internal fun classpathFacts(
     buildFiles = facts.buildFiles,
     // Read when the change set reaches outside this module, as `declared` is.
     // Absent, never thrown, when an input cannot be resolved: the configuration cache stores it.
-    handed = project.provider { if (reaches) runCatching { handedPaths(test) }.getOrNull() else emptySet() },
+    handed = project.provider { if (reaches) runCatching { handedPaths(test, project.rootDir, facts.moduleDirs, project.rootProject.buildTreePath) }.getOrNull() else emptySet() },
     closure = if (reaches) dependencyClosure(project, test, facts.moduleDirs) else project.provider { emptySet<String>() },
-    runtimeArtifacts = runtimeArtifacts(project),
+    runtimeArtifacts = runtimeArtifacts(project, test),
+    buildPath = project.rootProject.buildTreePath,
     // Read when the change set reaches outside this module, as `declared` is: resolving every
     // source set's output may configure the tasks that compile it.
     sourceSetLayouts = project.provider {
@@ -205,11 +218,16 @@ internal fun classpathFacts(
 }
 
 /** What [test] hands its test JVM by path; see [ClasspathView.handedPaths]. */
-internal fun handedPaths(test: Test): Set<File> {
+internal fun handedPaths(test: Test, rootDir: File, moduleDirs: Map<String, String>, buildPath: String): Set<File> {
     val workingDir = test.workingDir
     val values = io.github.zeuspizza.yoriwake.gradle.capture.JvmArgFiles.expand(test.allJvmArgs, workingDir) +
         test.environment.values.map { it?.toString().orEmpty() }
-    return handedPathTokens(values, workingDir) + workingDir + test.inputs.files.files
+    val inputs = checkNotNull(earlyFiles(test.inputs.files)) { "the test task's inputs could not be listed" }
+    // The classpath's own are told by its resolution; another input's by the project's directory.
+    val others = (inputs.projects - checkNotNull(earlyFiles(test.classpath)) { "the test classpath could not be listed" }.projects)
+        .pathsIn(buildPath)
+    return handedPathTokens(values, workingDir) + workingDir + inputs.files +
+        moduleDirs.filterValues { it in others }.keys.map(rootDir::resolve)
 }
 
 /**
@@ -231,10 +249,15 @@ internal fun dependencyClosure(
     project.gradle.taskGraph.whenReady { graph ->
         runCatching {
             val read = mutableSetOf<File>()
+            val transformed = mutableSetOf<TransformedProject>()
             modulesDependedOn(test, build) { task ->
-                if (task != test) read += task.inputs.files.files
+                if (task != test) {
+                    val inputs = checkNotNull(earlyFiles(task.inputs.files)) { "the inputs of ${task.path} could not be listed" }
+                    read += inputs.files
+                    transformed += inputs.projects
+                }
                 if (graph.hasTask(task)) graph.getDependencies(task) else task.taskDependencies.getDependencies(task)
-            } + modulesHolding(read, rootDir, moduleDirs)
+            } + modulesHolding(read, rootDir, moduleDirs) + moduleDirs.values.intersect(transformed.pathsIn(build.buildTreePath))
         }.getOrNull()?.let { closure.set(it) }
     }
     return closure

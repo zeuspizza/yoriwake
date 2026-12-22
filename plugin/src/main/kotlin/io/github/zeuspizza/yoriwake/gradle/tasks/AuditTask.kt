@@ -102,7 +102,7 @@ internal abstract class AuditTask : DefaultTask() {
                 scanOrExplain(
                     resolve = {
                         TaskArtifacts(
-                            it.classpath.files, it.buildDirs.values, it.testOutputs.files,
+                            it.listedEarly(), it.buildDirs.values, it.testOutputs.files,
                         )
                     },
                     scan = { artifacts -> artifacts.classesInlining(prefixes) },
@@ -111,7 +111,7 @@ internal abstract class AuditTask : DefaultTask() {
             ceiling = facts?.let {
                 runCatching {
                     classFileCeiling(
-                        it, TaskArtifacts(it.classpath.files, it.buildDirs.values, it.testOutputs.files),
+                        it, TaskArtifacts(it.listedEarly(), it.buildDirs.values, it.testOutputs.files),
                         CoverageDecoder.readJacocoVersion(mapDir),
                     )
                 }.getOrNull()
