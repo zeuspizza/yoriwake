@@ -70,7 +70,7 @@ through each on Gradle and Maven, with what each prints.
 plugins {
     java
     jacoco
-    id("io.github.zeuspizza.yoriwake") version "0.10.0"
+    id("io.github.zeuspizza.yoriwake") version "0.11.0"
 }
 ```
 
@@ -87,7 +87,7 @@ plugins {
 <plugin>
   <groupId>io.github.zeuspizza</groupId>
   <artifactId>yoriwake-maven-plugin</artifactId>
-  <version>0.10.0</version>
+  <version>0.11.0</version>
   <extensions>true</extensions>
 </plugin>
 ```

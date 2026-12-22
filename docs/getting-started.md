@@ -21,14 +21,14 @@ should select for:
 plugins {
     java
     jacoco
-    id("io.github.zeuspizza.yoriwake") version "0.10.0"
+    id("io.github.zeuspizza.yoriwake") version "0.11.0"
 }
 ```
 
 Where the test setup lives in a convention plugin of an included build, such as `build-logic/`,
 apply `jacoco` and yoriwake in that convention plugin, and add the plugin to that build's
 dependencies by its marker:
-`implementation("io.github.zeuspizza.yoriwake:io.github.zeuspizza.yoriwake.gradle.plugin:0.10.0")`.
+`implementation("io.github.zeuspizza.yoriwake:io.github.zeuspizza.yoriwake.gradle.plugin:0.11.0")`.
 
 Maven needs Maven 3.9.0+, Surefire or Failsafe 3.0.0+ on the JUnit Platform or plain JUnit 4, and
 `git` on `PATH`.
@@ -39,7 +39,7 @@ the root POM (in a build whose root only aggregates, the shared parent):
 <plugin>
   <groupId>io.github.zeuspizza</groupId>
   <artifactId>yoriwake-maven-plugin</artifactId>
-  <version>0.10.0</version>
+  <version>0.11.0</version>
   <extensions>true</extensions>
 </plugin>
 <plugin>
