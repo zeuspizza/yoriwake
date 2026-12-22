@@ -265,6 +265,158 @@ class DependencyRuleTest {
         assertEquals(RefusalKind.DEPENDENCY_IN_JVM_ARGUMENTS, verdict.kind)
     }
 
+    private val gradleHome get() = File(root, "gradle-home")
+
+    /** [content] in `lib/<module>/data.txt` of the jar Gradle's transform [hash] wrote as [name] at [time]. */
+    private fun transformed(hash: String, name: String, module: String, content: String, time: Long = 1_000_000_000_000L): File {
+        val file = File(gradleHome, "caches/8.14/transforms/$hash/transformed/$name").apply { parentFile.mkdirs() }
+        ZipOutputStream(file.outputStream()).use {
+            it.putNextEntry(ZipEntry("lib/$module/data.txt").apply { this.time = time })
+            it.write(content.toByteArray())
+            it.closeEntry()
+        }
+        return file
+    }
+
+    private fun recordTransformed(vararg classpath: Pair<File, String?>) = ClasspathRecord.of(
+        listOf(own) + classpath.map { it.first }, classpath.mapNotNull { (file, module) -> module?.let { file to "dev.lib:$it" } }.toMap(),
+        listOf(File(root, "app/build").path), root, mapOf(ClasspathFiles.GRADLE_USER_HOME to gradleHome),
+    )
+
+    private fun transformedKey(name: String) = "dependency:<gradle-user-home>/caches/8.14/transforms/*/transformed/$name"
+
+    @Test
+    fun `a transform whose parameters name the bumped jar moves that module alone`() {
+        recordInMap(
+            recordTransformed(transformed("a1", "lib-json-1.0.jar", "json", "1.0") to "lib-json", transformed("b1", "lib-math-1.0.jar", "math", "1.0") to "lib-math"),
+        )
+        bumpJson()
+
+        val verdict = assertIs<Verdict.Accepted>(
+            decide(
+                listOf("gradle/libs.versions.toml"),
+                recordTransformed(
+                    transformed("a2", "lib-json-1.1.jar", "json", "1.1") to "lib-json",
+                    transformed("b2", "lib-math-1.0.jar", "math", "1.0", time = 1_500_000_000_000L) to "lib-math",
+                ),
+            )
+        )
+
+        assertEquals(listOf("dev.lib:lib-json"), verdict.modules)
+        assertTrue(verdict.discount(transformedKey("lib-json-1.0.jar")) && verdict.discount(transformedKey("lib-json-1.1.jar")))
+        assertEquals(false, verdict.discount(transformedKey("lib-math-1.0.jar")))
+    }
+
+    @Test
+    fun `a moved module does not account for another file that took its transformed jar's key`() {
+        val math = transformed("b1", "math/classes.jar", "math", "1.0") to "lib-math"
+        val json = transformed("a1", "classes.jar", "json", "1.0")
+        val loose = transformed("c1", "classes.jar", "loose", "1.0")
+        recordInMap(recordTransformed(json to "lib-json", loose to null, math))
+        bumpJson()
+
+        // lib-json's new version is no `classes.jar`, so the loose file's key loses its `#2`.
+        val verdict = assertIs<Verdict.Accepted>(
+            decide(
+                listOf("gradle/libs.versions.toml"),
+                recordTransformed(transformed("a2", "lib-json-1.1.jar", "json", "1.1") to "lib-json", loose to null, math),
+            )
+        )
+
+        assertEquals(listOf("dev.lib:lib-json"), verdict.modules)
+        assertEquals(false, verdict.discount(transformedKey("classes.jar")), "the loose file holds it now")
+        assertTrue(verdict.discount(transformedKey("lib-json-1.1.jar")))
+    }
+
+    @Test
+    fun `a bumped transformed jar whose repeated name the test JVM's arguments hold forces`() {
+        val first = transformed("b1", "classes.jar", "math", "1.0") to "lib-math"
+        val old = transformed("a1", "classes.jar", "json", "1.0") to "lib-json"
+        recordInMap(recordTransformed(first, old))
+        bumpJson()
+
+        val verdict = assertIs<Verdict.Forced>(
+            decide(
+                listOf("gradle/libs.versions.toml"),
+                recordTransformed(first, transformed("a2", "lib-json-1.1.jar", "json", "1.1") to "lib-json"),
+                jvmArguments = listOf("-javaagent:agents/classes.jar"),
+            )
+        )
+
+        assertEquals(RefusalKind.DEPENDENCY_IN_JVM_ARGUMENTS, verdict.kind)
+    }
+
+    @Test
+    fun `a module that leaves with a transformed directory does not account for another entry beneath the same key`() {
+        val directory = File(gradleHome, "caches/8.14/transforms/a1/transformed/lib").apply { File(this, "lib/json").mkdirs() }
+        val loose = transformed("c1", "lib/x.jar", "loose", "1.0")
+        val math = transformed("b1", "lib-math-1.0.jar", "math", "1.0") to "lib-math"
+        recordInMap(recordTransformed(directory to "lib-json", loose to null, math))
+        bumpJson()
+
+        val verdict = assertIs<Verdict.Accepted>(decide(listOf("gradle/libs.versions.toml"), recordTransformed(loose to null, math)))
+
+        assertTrue(verdict.discount(transformedKey("lib")))
+        assertEquals(false, verdict.discount(transformedKey("lib/x.jar")))
+    }
+
+    @Test
+    fun `what a transform wrote beside a bumped module's jar is not the module's to account for`() {
+        val old = transformed("a1", "classes.jar", "json", "1.0")
+        recordInMap(recordTransformed(old to "lib-json"))
+        bumpJson()
+
+        val verdict = assertIs<Verdict.Accepted>(
+            decide(listOf("gradle/libs.versions.toml"), recordTransformed(transformed("a2", "classes.jar", "json", "1.1") to "lib-json"))
+        )
+
+        assertTrue(verdict.discount(transformedKey("classes.jar")))
+        assertEquals(false, verdict.discount(transformedKey("classes.jar") + " (written beside it)"))
+    }
+
+    @Test
+    fun `a module gone from the classpath passes its transformed jar's key to the next, and takes what lay beside it along`() {
+        val math = transformed("b1", "classes.jar", "math", "1.0") to "lib-math"
+        recordInMap(recordTransformed(transformed("a1", "classes.jar", "json", "1.0") to "lib-json", math))
+        bumpJson()
+
+        val shifted = assertIs<Verdict.Accepted>(decide(listOf("gradle/libs.versions.toml"), recordTransformed(math)))
+        assertEquals(listOf("dev.lib:lib-json", "dev.lib:lib-math"), shifted.modules)
+        assertTrue(shifted.discount(transformedKey("classes.jar")) && shifted.discount(transformedKey("classes.jar") + "#2"))
+        assertEquals(false, shifted.discount(transformedKey("classes.jar") + " (written beside it)"), "it may be the next module's")
+
+        recordInMap(recordTransformed(transformed("a1", "lib-json-1.0.jar", "json", "1.0") to "lib-json", math))
+        val gone = assertIs<Verdict.Accepted>(decide(listOf("gradle/libs.versions.toml"), recordTransformed(math)))
+        assertTrue(gone.discount(transformedKey("lib-json-1.0.jar") + " (written beside it)"))
+    }
+
+    /** A jar as [transformed]'s, with the module descriptor [declaration] compiles to at [version]. */
+    private fun modular(hash: String, declaration: String, version: String): File {
+        val sources = File(root, "module-$hash").apply { mkdirs() }
+        File(sources, "module-info.java").writeText(declaration)
+        val compiler = javax.tools.ToolProvider.getSystemJavaCompiler()
+        check(compiler.run(null, null, null, "--module-version", version, "-d", sources.path, File(sources, "module-info.java").path) == 0)
+        val file = File(gradleHome, "caches/8.14/transforms/$hash/transformed/lib-json.jar").apply { parentFile.mkdirs() }
+        ZipOutputStream(file.outputStream()).use {
+            it.putNextEntry(ZipEntry("module-info.class"))
+            // Compiled for a JDK newer than any that runs this test, as a library's may be.
+            it.write(File(sources, "module-info.class").readBytes().also { bytes -> bytes[7] = 99 })
+            it.closeEntry()
+        }
+        return file
+    }
+
+    @Test
+    fun `a transformed jar whose module descriptor declares something else forces, and one with another version alone does not`() {
+        recordInMap(recordTransformed(modular("a1", "module lib.json { requires java.sql; }", "1.0") to "lib-json"))
+        bumpJson()
+        fun decideWith(jar: File) = decide(listOf("gradle/libs.versions.toml"), recordTransformed(jar to "lib-json"))
+
+        assertEquals(listOf("dev.lib:lib-json"), assertIs<Verdict.Accepted>(decideWith(modular("a2", "module lib.json { requires java.sql; }", "1.1"))).modules)
+        val verdict = assertIs<Verdict.Forced>(decideWith(modular("a3", "module lib.json { }", "1.1")))
+        assertContains(verdict.reason, "module descriptor")
+    }
+
     @Test
     fun `a module gone from the classpath is named as moved`() {
         recordInMap(record(own, jsonOld, math))

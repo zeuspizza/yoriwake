@@ -277,8 +277,9 @@ class ChangedDependenciesFunctionalTest : FunctionalTestSupport() {
 
     /**
      * `dev.vendor:vendor:1.0` from a file repository in [repository], on the test runtime classpath
-     * only through an artifact transform whose output carries the time it ran, as a transform that
-     * does not write its output byte for byte alike on every run does. The transform prints where.
+     * only through an artifact transform whose output carries the time it ran in its entries'
+     * timestamps, as Android's `android.jar` does, and in `stamp.txt` what [repository]'s file of
+     * that name holds, which the transform does not declare. The transform prints where it wrote.
      */
     private fun transformedBuild(repository: File): String = "import java.util.zip.*\n" + minimalBuild + "\n" + """
         val stamped = Attribute.of("stamped", Boolean::class.javaObjectType)
@@ -296,7 +297,7 @@ class ChangedDependenciesFunctionalTest : FunctionalTestSupport() {
                         }
                     }
                     zip.putNextEntry(ZipEntry("stamp.txt"))
-                    zip.write(System.nanoTime().toString().toByteArray())
+                    zip.write(File("${repository.invariantSeparatorsPath}/stamp.txt").readBytes())
                     zip.closeEntry()
                 }
                 println("[stamp] transformed into " + out.absolutePath)
@@ -335,6 +336,7 @@ class ChangedDependenciesFunctionalTest : FunctionalTestSupport() {
             </project>
             """.trimIndent()
         )
+        File(repository, "stamp.txt").writeText("one\n")
     }
 
     /**
@@ -360,11 +362,12 @@ class ChangedDependenciesFunctionalTest : FunctionalTestSupport() {
             .build().output
     }
 
-    @Test
-    fun `a transformed dependency Gradle writes again with other bytes selects as before`(
-        @TempDir dir: File,
-        @TempDir repository: File,
-    ) {
+    /**
+     * Captures with `dev.vendor:vendor:1.0` transformed, changes Beta, and selects on a fresh
+     * machine, where the same transform writes the same path again with other bytes, [stamp] in its
+     * `stamp.txt`. Returns the selecting run's output.
+     */
+    private fun writtenAgain(dir: File, repository: File, stamp: String): String {
         published(repository, "flavor=a\n")
         build(dir, "build.gradle.kts" to transformedBuild(repository), oneClass, oneTest, secondClass, secondTest, classOrderByName)
         committed(dir)
@@ -372,6 +375,7 @@ class ChangedDependenciesFunctionalTest : FunctionalTestSupport() {
         val captured = assertNotNull(transformedInto(capture), capture)
         val capturedBytes = captured.readBytes()
         changeBeta(dir)
+        File(repository, "stamp.txt").writeText(stamp)
 
         // Beside the task's shared TestKit home, not under a @TempDir: on Windows the new daemon keeps
         // files open in it, and JUnit could not delete it.
@@ -385,8 +389,30 @@ class ChangedDependenciesFunctionalTest : FunctionalTestSupport() {
         )
         assertTrue("/transforms/" in selected.invariantSeparatorsPath, selected.path)
         assertFalse(capturedBytes.contentEquals(selected.readBytes()), "the transform wrote the same bytes again")
+        return output
+    }
+
+    @Test
+    fun `a transformed dependency Gradle writes again with other timestamps selects as before`(
+        @TempDir dir: File,
+        @TempDir repository: File,
+    ) {
+        val output = writtenAgain(dir, repository, stamp = "one\n")
+
         assertEquals(setOf("dev.sample.BetaTest"), ranTests(dir), output)
         assertEquals(null, decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE], output)
+    }
+
+    @Test
+    fun `a transformed dependency Gradle writes again with other content runs every test`(
+        @TempDir dir: File,
+        @TempDir repository: File,
+    ) {
+        val output = writtenAgain(dir, repository, stamp = "two\n")
+
+        assertEquals(setOf("dev.sample.AlphaTest", "dev.sample.BetaTest"), ranTests(dir), output)
+        assertEquals("dependencies-changed", decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE], output)
+        assertTrue(output.lines().any { it.startsWith("[yoriwake] :test: ") && "stamped-vendor-1.0.jar" in it }, output)
     }
 
     @Test
@@ -501,9 +527,9 @@ class ChangedDependenciesFunctionalTest : FunctionalTestSupport() {
         assertTrue(project, "Gradle reports no project for the transformed jar\n$capture")
         val capturedRow = assertNotNull(libRow(dir), table(dir).readText())
         assertTrue(capturedRow != "named", "the transformed project jar is named by its path: $capturedRow")
-        // The same transform's output for each module jar stays named by its path.
+        // The same transform's output for each module jar is read by its content too.
         val moduleRows = table(dir).readLines().filter { "/transforms/" in it && !it.substringBefore('\t').endsWith("copied-lib.jar") }
-        assertTrue(moduleRows.isNotEmpty() && moduleRows.all { it.substringAfter('\t') == "named" }, moduleRows.joinToString("\n"))
+        assertTrue(moduleRows.isNotEmpty() && moduleRows.none { it.substringAfter('\t') == "named" }, moduleRows.joinToString("\n"))
 
         changeBeta(dir)
         File(dir, "lib/gen/ignored.txt").writeText("Y")

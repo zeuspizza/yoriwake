@@ -809,85 +809,252 @@ class ClasspathFilesTest {
         assertEquals(mapOf("dependency:<maven-repository>/org/apache/commons/lang3/3.18.0-SNAPSHOT/lang3-3.18.0-SNAPSHOT.jar" to "changed"), moved.files)
     }
 
-    private fun transformed(hash: String) = "caches/8.14/transforms/$hash/transformed/a.jar"
+    /** `caches/8.14/transforms/<hash>/transformed/<name>` under the Gradle user home. */
+    private fun transformed(hash: String, name: String = "a.jar") = "caches/8.14/transforms/$hash/transformed/$name"
+
+    /** The row of a transformed file: its workspace's hash is no part of it. */
+    private fun transformedRow(name: String = "a.jar") = "dependency:<gradle-user-home>/${transformed("*", name)}"
 
     @Test
-    fun `a transformed jar is named by its path, whatever bytes Gradle writes there again`(@TempDir base: File) {
-        val machine = Machine(base)
-        val output = jar(File(machine.gradleHome, transformed("abc")), 0L, "a.txt" to "one")
-        val before = found(machine.table(output))
-
-        assertEquals("named", before["dependency:<gradle-user-home>/${transformed("abc")}"], before.toString())
-
-        jar(output, 1L, "a.txt" to "two")
-
-        assertTrue(ClasspathFiles.compare(before, found(machine.table(output))).isEmpty)
-    }
-
-    @Test
-    fun `a transformed jar under another hash moves the table, one row gone and one appeared`(@TempDir base: File) {
+    fun `a transformed jar is one row wherever Gradle writes it, moved by its entries and never their timestamps`(@TempDir base: File) {
         val machine = Machine(base)
         val before = found(machine.table(jar(File(machine.gradleHome, transformed("abc")), 0L, "a.txt" to "one")))
 
-        val moved = ClasspathFiles.compare(before, found(machine.table(jar(File(machine.gradleHome, transformed("def")), 0L, "a.txt" to "one"))))
+        assertTrue(transformedRow() in before, before.toString())
+        val elsewhere = jar(File(machine.gradleHome, transformed("def")), 1_000_000_000_000L, "a.txt" to "one")
+        assertTrue(ClasspathFiles.compare(before, found(machine.table(elsewhere))).isEmpty)
 
-        assertEquals("gone", moved.files["dependency:<gradle-user-home>/${transformed("abc")}"], moved.files.toString())
-        assertEquals("appeared", moved.files["dependency:<gradle-user-home>/${transformed("def")}"], moved.files.toString())
+        // The same path as recorded, with other content.
+        val again = jar(File(machine.gradleHome, transformed("abc")), 0L, "a.txt" to "two")
+        assertEquals(mapOf(transformedRow() to "changed"), ClasspathFiles.compare(before, found(machine.table(again))).files)
+    }
+
+    @Test
+    fun `a transformed jar that gains a directory entry moves`(@TempDir base: File) {
+        val machine = Machine(base)
+        val output = jar(File(machine.gradleHome, transformed("abc")), 0L, "a/b/c.txt" to "one")
+        val before = found(machine.table(output))
+
+        jar(output, 0L, "a/b/" to "", "a/b/c.txt" to "one")
+
+        assertEquals(mapOf(transformedRow() to "changed"), ClasspathFiles.compare(before, found(machine.table(output))).files)
+    }
+
+    @Test
+    fun `a transformed jar not called one is read by its entries too`(@TempDir base: File) {
+        val machine = Machine(base)
+        val output = jar(File(machine.gradleHome, transformed("abc", "a.aar")), 0L, "a.txt" to "one")
+        val before = found(machine.table(output))
+
+        jar(output, 1_000_000_000_000L, "a.txt" to "one")
+
+        assertTrue(ClasspathFiles.compare(before, found(machine.table(output))).isEmpty)
     }
 
     @Test
     fun `transformed jars from two Gradle user homes and two roots compare equal`(@TempDir base: File) {
         val tables = listOf("one", "two").map { name ->
             val machine = Machine(File(base, name))
-            found(machine.table(jar(File(machine.gradleHome, transformed("abc")), name.length.toLong(), "a.txt" to name)))
+            found(machine.table(jar(File(machine.gradleHome, transformed(name)), name.length.toLong(), "a.txt" to "a")))
         }
 
         assertEquals(tables[0], tables[1])
     }
 
     @Test
-    fun `a transformed jar of the build's own project is read by its content, never its entry timestamps`(@TempDir base: File) {
+    fun `a transformed directory is read by its files and directories`(@TempDir base: File) {
         val machine = Machine(base)
-        val output = jar(File(machine.gradleHome, transformed("abc")), 0L, "a.txt" to "one")
-        val key = "dependency:<gradle-user-home>/${transformed("abc")}"
-        fun table() = found(ClasspathFiles.table(listOf(output), listOf(), machine.root, machine.homes, projectArtifacts = setOf(output)))
-        val before = table()
+        fun output(hash: String) = File(machine.gradleHome, transformed(hash, "classes"))
+        file(output("abc"), "dev/A.class", "a")
+        file(output("def"), "dev/A.class", "a")
+        val before = found(machine.table(output("abc")))
 
-        assertNotEquals("named", before[key], before.toString())
-        jar(output, 1L, "a.txt" to "one")
-        assertTrue(ClasspathFiles.compare(before, table()).isEmpty)
-        jar(output, 1L, "a.txt" to "two")
-        assertEquals(mapOf(key to "changed"), ClasspathFiles.compare(before, table()).files)
-        assertEquals("named", found(machine.table(output))[key])
+        assertTrue(ClasspathFiles.compare(before, found(machine.table(output("def")))).isEmpty)
+        File(output("def"), "dev/empty").mkdirs()
+        assertEquals(mapOf(transformedRow("classes") to "changed"), ClasspathFiles.compare(before, found(machine.table(output("def")))).files)
+        file(output("abc"), "dev/A.class", "b")
+        assertEquals(mapOf(transformedRow("classes") to "changed"), ClasspathFiles.compare(before, found(machine.table(output("abc")))).files)
     }
 
     @Test
-    fun `what a transformed project jar's manifest names gets no row`(@TempDir base: File) {
+    fun `a transformed directory holding a file that cannot be read never compares equal`(@TempDir base: File) {
         val machine = Machine(base)
-        file(base, "vendor/b.jar", "b")
-        val output = File(machine.gradleHome, transformed("abc")).apply { parentFile.mkdirs() }
-        ZipOutputStream(output.outputStream()).use { zip ->
-            zip.putNextEntry(ZipEntry("META-INF/MANIFEST.MF"))
-            zip.write("Manifest-Version: 1.0\r\nClass-Path: ${File(base, "vendor/b.jar").toURI()}\r\n\r\n".toByteArray())
-            zip.closeEntry()
+        val output = File(machine.gradleHome, transformed("abc", "classes"))
+        val hidden = file(output, "dev/A.class", "a")
+        makeUnreadable(hidden)
+        try {
+            assumeTrue(runCatching { hidden.readBytes() }.isFailure, "this user can read a file denied to it (root?)")
+            val memo = DigestMemo()
+            fun table() = found(ClasspathFiles.table(listOf(output), listOf(), machine.root, machine.homes, digests = memo))
+
+            assertEquals(mapOf(transformedRow("classes") to "unreadable"), ClasspathFiles.compare(table(), table()).files)
+        } finally {
+            makeReadable(hidden)
         }
-
-        val rows = dependencies(ClasspathFiles.table(listOf(output), listOf(), machine.root, machine.homes, projectArtifacts = setOf(output)))
-
-        assertEquals(setOf("dependency:<gradle-user-home>/${transformed("abc")}", ClasspathFiles.DEPENDENCY_ORDER), rows.keys)
     }
 
     @Test
-    fun `a table that named a transformed project jar by its path differs in that row alone`(@TempDir base: File) {
+    fun `two transformed jars of one name get a row each, and swapping their content moves both`(@TempDir base: File) {
+        val machine = Machine(base)
+        val one = jar(File(machine.gradleHome, transformed("abc", "classes.jar")), 0L, "a.txt" to "one")
+        val two = jar(File(machine.gradleHome, transformed("def", "classes.jar")), 0L, "a.txt" to "two")
+        val before = found(machine.table(one, two))
+        val both = setOf(transformedRow("classes.jar"), transformedRow("classes.jar") + "#2")
+
+        assertEquals(both, before.keys.filterTo(mutableSetOf()) { "/transforms/" in it })
+        assertEquals(both, ClasspathFiles.compare(before, found(machine.table(two, one))).files.keys)
+    }
+
+    @Test
+    fun `a table that named transformed jars by their path moves once`(@TempDir base: File) {
         val machine = Machine(base)
         val output = jar(File(machine.gradleHome, transformed("abc")), 0L, "a.txt" to "one")
-        val recorded = found(machine.table(output))
+        val recorded = mapOf("dependency:<gradle-user-home>/${transformed("abc")}" to "named")
 
-        val moved = ClasspathFiles.compare(
-            recorded, found(ClasspathFiles.table(listOf(output), listOf(), machine.root, machine.homes, projectArtifacts = setOf(output))),
+        val moved = ClasspathFiles.compare(recorded, found(machine.table(output)) - ClasspathFiles.DEPENDENCY_ORDER)
+
+        assertEquals(
+            mapOf("dependency:<gradle-user-home>/${transformed("abc")}" to "gone", transformedRow() to "appeared"), moved.files,
         )
+    }
 
-        assertEquals(mapOf("dependency:<gradle-user-home>/${transformed("abc")}" to "changed"), moved.files)
+    private val besideRow get() = transformedRow() + " (written beside it)"
+
+    @Test
+    fun `what a transform wrote beside its jar has a row, and another file the jar's manifest names has none`(@TempDir base: File) {
+        val machine = Machine(base)
+        val vendor = file(base, "vendor/b.jar", "b")
+        fun output(hash: String, beside: String, time: Long): File {
+            jar(File(machine.gradleHome, transformed(hash, "lib/c.jar")), time, "c.txt" to beside)
+            jar(File(machine.gradleHome, transformed(hash, "lib/d.aar")), time, "d.txt" to "d")
+            return jar(
+                File(machine.gradleHome, transformed(hash)), time,
+                "META-INF/MANIFEST.MF" to "Manifest-Version: 1.0\r\nClass-Path: ${vendor.toURI()} lib/c.jar\r\n\r\n",
+            )
+        }
+        val before = found(machine.table(output("abc", "one", 0L)))
+
+        assertEquals(setOf(transformedRow(), besideRow, ClasspathFiles.DEPENDENCY_ORDER), before.keys)
+        vendor.writeText("other")
+        assertTrue(ClasspathFiles.compare(before, found(machine.table(output("def", "one", 1_000_000_000_000L)))).isEmpty)
+        assertEquals(mapOf(besideRow to "changed"), ClasspathFiles.compare(before, found(machine.table(output("def", "two", 0L)))).files)
+    }
+
+    @Test
+    fun `an executable bit a transform sets beside its jar moves the row`(@TempDir base: File) {
+        val machine = Machine(base)
+        val tool = file(machine.gradleHome, transformed("abc", "bin/tool"), "run")
+        val output = jar(File(machine.gradleHome, transformed("abc")), 0L, "a.txt" to "a")
+        val before = found(machine.table(output))
+        assumeTrue(!tool.canExecute() && tool.setExecutable(true) && File.separatorChar == '/', "no executable bit here")
+
+        assertEquals(mapOf(besideRow to "changed"), ClasspathFiles.compare(before, found(machine.table(output))).files)
+    }
+
+    @Test
+    fun `unchanged files beside a jar whose name moved are no move of their own, and changed ones are`(@TempDir base: File) {
+        val machine = Machine(base)
+        fun output(hash: String, name: String, beside: String): File {
+            file(machine.gradleHome, transformed(hash, "listing.txt"), beside)
+            return jar(File(machine.gradleHome, transformed(hash, name)), 0L, "a.txt" to name)
+        }
+        val before = found(machine.table(output("abc", "x-1.0.jar", "one")))
+        fun moved(beside: String) = ClasspathFiles.compare(before, found(machine.table(output("def", "x-1.1.jar", beside)))).files
+            .keys - ClasspathFiles.DEPENDENCY_ORDER
+        val entries = setOf(transformedRow("x-1.0.jar"), transformedRow("x-1.1.jar"))
+
+        assertEquals(entries, moved("one"))
+        assertEquals(entries + entries.map { "$it (written beside it)" }, moved("two"))
+    }
+
+    @Test
+    fun `classpath entries of one workspace are nothing beside each other`(@TempDir base: File) {
+        val machine = Machine(base)
+        val one = jar(File(machine.gradleHome, transformed("abc")), 0L, "a.txt" to "a")
+        val two = jar(File(machine.gradleHome, transformed("abc", "lib/b.jar")), 0L, "b.txt" to "b")
+
+        val rows = found(machine.table(one, two))
+
+        // The directory holding the second is no file of its own either.
+        assertEquals(setOf(transformedRow(), transformedRow("lib/b.jar"), ClasspathFiles.DEPENDENCY_ORDER), rows.keys)
+    }
+
+    @Test
+    fun `files beside a jar too large to read for it move with the workspace Gradle gives them`(@TempDir base: File) {
+        val machine = Machine(base)
+        fun output(hash: String): File {
+            val image = File(machine.gradleHome, transformed(hash, "distribution.img")).apply { parentFile.mkdirs() }
+            java.io.RandomAccessFile(image, "rw").use { it.setLength(65L * 1024 * 1024) }
+            return jar(File(machine.gradleHome, transformed(hash)), 0L, "a.txt" to "a")
+        }
+        val before = found(machine.table(output("abc")))
+
+        assertTrue(ClasspathFiles.compare(before, found(machine.table(output("abc")))).isEmpty)
+        assertEquals(mapOf(besideRow to "changed"), ClasspathFiles.compare(before, found(machine.table(output("def")))).files)
+    }
+
+    @Test
+    fun `a link to nothing beside a jar compares by its target, and is not unreadable`(@TempDir base: File) {
+        val machine = Machine(base)
+        val output = jar(File(machine.gradleHome, transformed("abc")), 0L, "a.txt" to "a")
+        val link = File(output.parentFile, "broken").toPath()
+        assumeTrue(runCatching { java.nio.file.Files.createSymbolicLink(link, java.nio.file.Path.of("missing")) }.isSuccess, "no links here")
+        val before = found(machine.table(output))
+
+        assertTrue(ClasspathFiles.compare(before, found(machine.table(output))).isEmpty)
+        java.nio.file.Files.delete(link)
+        java.nio.file.Files.createSymbolicLink(link, java.nio.file.Path.of("elsewhere"))
+        assertEquals(mapOf(besideRow to "changed"), ClasspathFiles.compare(before, found(machine.table(output))).files)
+    }
+
+    @Test
+    fun `a transformed directory holding one that cannot be listed never compares equal`(@TempDir base: File) {
+        val machine = Machine(base)
+        val output = File(machine.gradleHome, transformed("abc", "classes"))
+        file(output, "dev/A.class", "a")
+        val hidden = File(output, "hidden").apply { mkdirs() }
+        makeUnreadable(hidden)
+        try {
+            assumeTrue(hidden.listFiles() == null, "this user can list a directory denied to it (root?)")
+
+            assertEquals(
+                mapOf(transformedRow("classes") to "unreadable"),
+                ClasspathFiles.compare(found(machine.table(output)), found(machine.table(output))).files,
+            )
+        } finally {
+            makeReadable(hidden)
+        }
+    }
+
+    @Test
+    fun `a build's memo gives a file's digest again until its length or time moves, one file of a directory at a time`(@TempDir base: File) {
+        val machine = Machine(base)
+        val output = jar(File(machine.gradleHome, transformed("abc")), 0L, "a.txt" to "one")
+        val directory = File(machine.gradleHome, transformed("abc", "classes"))
+        val inside = file(directory, "dev/A.class", "one")
+        val memo = DigestMemo()
+        fun table() = found(ClasspathFiles.table(listOf(output, directory), listOf(), machine.root, machine.homes, digests = memo))
+        val before = table()
+        val time = java.nio.file.Files.getLastModifiedTime(output.toPath())
+
+        assertEquals(before, found(machine.table(output, directory)), "the memo changes no digest")
+        java.nio.file.Files.setLastModifiedTime(jar(output, 0L, "a.txt" to "two").toPath(), time)
+        assertEquals(before, table(), "told by its length and time")
+        output.setLastModified(time.toMillis() + 5_000)
+        inside.writeText("longer")
+        assertEquals(setOf(transformedRow(), transformedRow("classes")), ClasspathFiles.compare(before, table()).files.keys)
+    }
+
+    @Test
+    fun `transformed jars are keyed as the table keys them`(@TempDir base: File) {
+        val machine = Machine(base)
+        val classpath = listOf("abc", "def").map { jar(File(machine.gradleHome, transformed(it, "classes.jar")), 0L, "a.txt" to it) }
+
+        val keys = ClasspathFiles.keys(classpath, listOf(), machine.root, machine.homes)
+
+        assertEquals(listOf(transformedRow("classes.jar"), transformedRow("classes.jar") + "#2"), keys.map { it.key })
+        assertTrue(keys.all { it.transformed != null && it.key in found(machine.table(*classpath.toTypedArray())) })
+        assertEquals(listOf("classes.jar", "classes.jar"), keys.map { ClasspathFiles.fileNameOf(it.key) })
     }
 
     @Test

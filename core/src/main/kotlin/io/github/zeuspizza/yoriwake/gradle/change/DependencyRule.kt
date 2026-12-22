@@ -772,7 +772,7 @@ internal object DependencyRule {
         for (entry in moved) {
             val file = entry.file ?: continue
             for (argument in arguments) {
-                val oldName = before.getValue(entry.identity).key.substringAfterLast('/')
+                val oldName = before.getValue(entry.identity).key.let(ClasspathFiles::fileNameOf)
                 if (argument.contains(file.absolutePath) || argument.contains(file.name) || argument.contains(oldName)) {
                     return Verdict.Forced(
                         RefusalKind.DEPENDENCY_IN_JVM_ARGUMENTS,
@@ -792,16 +792,33 @@ internal object DependencyRule {
                         "`Multi-Release`), or the map does not record it, so other files may be on the class path",
                 )
             }
+            if (old[ClasspathRecord.DESCRIPTOR] != new[ClasspathRecord.DESCRIPTOR]) {
+                return Verdict.Forced(
+                    RefusalKind.DEPENDENCY_ADDED,
+                    "the bumped ${entry.identity}, which an artifact transform wrote, changed its module descriptor, or the map does " +
+                        "not record it, so the test JVM may load other modules before anything is recorded",
+                )
+            }
             val changed = (old.keys + new.keys).filter { dir ->
-                dir != ClasspathRecord.MANIFEST &&
+                dir != ClasspathRecord.MANIFEST && dir != ClasspathRecord.DESCRIPTOR &&
                     (old[dir] == null || old[dir] != new[dir] || old[dir] == ClasspathFiles.UNREADABLE)
             }
             directories += changed
             shadowed(entry, changed, current)?.let { return it }
         }
-        val keys = (moved.flatMap { listOf(it.key, before.getValue(it.identity).key) } + gone.map { before.getValue(it).key }).toSet()
+        // A key two files share (`classes.jar`, `classes.jar#2`) may pass from a moved module to another
+        // file. Another module that took it moved too; the change of a file that is none is not accounted for.
+        val accounted = moved.mapTo(HashSet()) { it.identity } + gone
+        val owners = listOf(recorded, current).map { record -> record.entries.associateBy { it.key } }
+        val movedKeys = (moved.flatMap { listOf(it.key, before.getValue(it.identity).key) } + gone.map { before.getValue(it).key })
+            .filterTo(hashSetOf()) { key -> owners.mapNotNull { it[key] }.all { it.kind == ClasspathRecord.MODULE && it.identity in accounted } }
+        // What a transform wrote beside a module that is gone went with it, unless its key has another owner.
+        val keys = movedKeys + gone.map { before.getValue(it).key }.filter { it in movedKeys && it !in owners[1] }.map { it + TransformedEntries.BESIDE }
         val discount = { row: String ->
-            row == ClasspathFiles.DEPENDENCY_ORDER || keys.any { key -> row == key || row.startsWith("$key!/") || row.startsWith("$key/") }
+            row == ClasspathFiles.DEPENDENCY_ORDER || keys.any { key ->
+                // A dependency has one row, whose key another's may begin with now that neither names its workspace.
+                row == key || !key.startsWith(ClasspathFiles.DEPENDENCY_PREFIX) && (row.startsWith("$key!/") || row.startsWith("$key/"))
+            }
         }
         return Verdict.Accepted(candidates, (moved.map { it.identity } + gone).sorted(), directories.toList(), discount, renamed = renamed)
     }

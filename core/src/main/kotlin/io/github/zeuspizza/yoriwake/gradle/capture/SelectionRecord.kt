@@ -5,8 +5,10 @@ import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.agent.select.SelectionRecordFile
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
+import io.github.zeuspizza.yoriwake.gradle.change.DigestMemo
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
+import io.github.zeuspizza.yoriwake.gradle.change.TransformedEntries
 import io.github.zeuspizza.yoriwake.gradle.wiring.AgentJar
 import java.io.File
 import java.security.MessageDigest
@@ -250,9 +252,8 @@ internal object SelectionRecord {
      * [readOnlyHomes] is named as its copy in [gradleUserHome] would be, wherever that cache lies.
      *
      * A file or directory outside [rootDir] is digested by its content too, unless it is in Gradle's
-     * module cache or its transform cache, whose paths name their content and the transform's inputs
-     * (but for a transform of a project's artifact in [projectArtifacts], read as the
-     * classpath-files table reads it, without what its manifest names):
+     * module cache, whose paths name their content. One in Gradle's transform cache is named and
+     * read as the classpath-files table names and reads it, wherever the Gradle user home lies:
      * a snapshot in a local repository or an included
      * build elsewhere can change at the same path between two runs at one commit, and so can what
      * its manifest `Class-Path` names, which is on the test JVM's class path too. What is under
@@ -273,8 +274,8 @@ internal object SelectionRecord {
         gradleUserHome: File,
         /** Which copies of tracked text files git wrote with `\r\n`; shared within one Maven execution. */
         text: TrackedText = TrackedText(rootDir),
-        /** The files Gradle resolves to one of the build's own projects; see [ClasspathFiles.table]. */
-        projectArtifacts: Set<File> = emptySet(),
+        /** The running build's digests of transformed jars; see [ClasspathFiles.table]. */
+        digests: DigestMemo? = null,
         /** The file budget, shared as [ClasspathFiles.table] shares it. */
         maxFiles: Int = ClasspathFiles.MAX_FILES,
         /**
@@ -283,7 +284,8 @@ internal object SelectionRecord {
          */
         readOnlyHomes: Map<File, String> = ClasspathFiles.readOnlyModuleCache()?.let { mapOf(it to "caches/modules-2") }.orEmpty(),
     ): String {
-        val projects = projectArtifacts.mapTo(hashSetOf(), File::getAbsoluteFile)
+        val transforms = TransformedEntries(digests ?: DigestMemo()).apply { readAhead(files.toList()) }
+        val transformed = mutableListOf<TransformedEntries.Transformed>()
         // The files read in directories from outside the build: any directory may be put there.
         var outside = 0
         val built = mutableListOf<File>()
@@ -298,14 +300,12 @@ internal object SelectionRecord {
                         ?.let { if (prefix.isEmpty() || it.isEmpty()) prefix + it else "$prefix/$it" }
                 }
             // Before the root, as the classpath-files table does, for a Gradle user home kept in the checkout.
-            // A fresh Gradle user home runs a transform again, and its output need not come out byte for
-            // byte alike; the workspace's name is a hash of the transform's inputs.
-            if (inHome != null && TRANSFORM_CACHE.containsMatchIn(inHome) && file.absoluteFile in projects) {
-                val digest = ClasspathFiles.contentDigest(file)
+            inHome?.let { transforms.of(file, it) }?.let { entry ->
+                val digest = transforms.digest(entry)
                 if (digest == ClasspathFiles.UNREADABLE) return unmatched("gradle:$inHome could not be read")
-                return@map "gradle:$inHome $digest"
+                transformed += entry
+                return@map "gradle:${entry.key} $digest"
             }
-            if (inHome != null && TRANSFORM_CACHE.containsMatchIn(inHome)) return@map "gradle:$inHome"
             file.relativeToOrNull(rootDir)?.takeUnless { it.path.startsWith("..") }?.invariantSeparatorsPath?.let {
                 // The walk leaves out the root's `.gradle`, so what the build keeps there is read here;
                 // the plugin's own agent jar is told by its path, as a build's jar may share its name.
@@ -338,6 +338,7 @@ internal object SelectionRecord {
         val following = ClasspathFiles.classPathRows(read, files.toList(), gradleUserHome, maxFiles, outside)
             ?: return unmatched(ClasspathFiles.namedBudgetSpent(maxFiles).reason)
         val followed = following.rows
+        val beside = transforms.beside(transformed).map { (key, digest) -> "gradle:$key $digest" }
         val content = when (val walk = runCatching {
             ClasspathFiles.walk(built, emptyList(), rootDir, classes = true, text = text, gradleUserHome = gradleUserHome, maxFiles = maxFiles, spent = following.files)
         }
@@ -347,7 +348,7 @@ internal object SelectionRecord {
         }
         (followed.entries + content.entries).firstOrNull { it.value == ClasspathFiles.UNREADABLE }
             ?.let { return unmatched("${it.key} could not be read") }
-        return sha256(named + followed.map { (key, digest) -> "$key $digest" } + content.map { (path, digest) -> "built $path $digest" })
+        return sha256(named + beside + followed.map { (key, digest) -> "$key $digest" } + content.map { (path, digest) -> "built $path $digest" })
     }
 
     // The reason rides in the digest so that a complement refusing over it can say why.
@@ -357,9 +358,6 @@ internal object SelectionRecord {
     private fun unmatchedReason(digest: String) = digest.takeIf { it.startsWith(UNMATCHED) }?.substringAfter(' ', "")
 
     private const val UNMATCHED = "unmatched:"
-
-    /** Gradle's immutable transform workspaces under its user home. */
-    private val TRANSFORM_CACHE = Regex("^caches/[^/]+/transforms/")
 
     /**
      * A file's bytes, or a directory's files by relative path and bytes; `absent` when neither.

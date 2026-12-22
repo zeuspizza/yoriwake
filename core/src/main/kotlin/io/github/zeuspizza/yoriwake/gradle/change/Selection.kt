@@ -446,7 +446,7 @@ internal fun classpathFilesRule(
     val walk = runCatching {
         ClasspathFiles.table(
             facts.classpathFiles(), facts.buildDirs.values, facts.rootDir, facts.dependencyHomes, text = text,
-            projectArtifacts = facts.projectArtifacts(),
+            digests = facts.digestMemo(),
         )
     }.getOrElse { ClasspathFiles.Walk.Refused(it.toString()) }
     return when (walk) {

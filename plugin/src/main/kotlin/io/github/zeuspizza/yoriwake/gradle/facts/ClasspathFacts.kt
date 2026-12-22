@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.gradle.facts
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathScope
+import io.github.zeuspizza.yoriwake.gradle.change.DigestMemo
 import io.github.zeuspizza.yoriwake.gradle.wiring.cacheDir
 import org.gradle.api.Project
 import org.gradle.api.tasks.testing.Test
@@ -53,8 +54,8 @@ internal data class ClasspathFacts(
     val handed: org.gradle.api.provider.Provider<Set<File>>? = null,
     /** See [ClasspathView.closureModules]; absent, or null here, when it cannot be told. */
     val closure: org.gradle.api.provider.Provider<Set<String>>? = null,
-    /** The runtime classpaths' artifacts, read when a task runs; none in tests of other rules. */
-    val runtimeArtifacts: org.gradle.api.provider.Provider<RuntimeArtifacts>? = null,
+    /** The build's digests of transformed jars; null for a task that declares no use of the service. */
+    val transformDigests: org.gradle.api.provider.Provider<TransformDigests>? = null,
     /** Module directory to its source sets ([ProjectFacts.sourceSets]); absent when it cannot be told. */
     val sourceSetLayouts: org.gradle.api.provider.Provider<Map<String, List<SourceSetLayout>>>? = null,
     /** This build's path in the build tree, which tells its projects from an included build's. */
@@ -67,11 +68,7 @@ internal data class ClasspathFacts(
 
     override fun sourceSets(): Map<String, List<SourceSetLayout>> = sourceSetLayouts.readOrNull() ?: emptyMap()
 
-    override fun projectArtifacts(): Set<File> {
-        val artifacts = runtimeArtifacts ?: return emptySet()
-        val gradleUserHome = dependencyHomes[ClasspathFiles.GRADLE_USER_HOME] ?: return emptySet()
-        return projectArtifacts(artifacts, classpath.files, gradleUserHome)
-    }
+    override fun digestMemo(): DigestMemo? = transformDigests.memo()
 
     override fun testOutputFiles(): Set<File> = testOutputs.files
 
@@ -205,7 +202,6 @@ internal fun classpathFacts(
     // Absent, never thrown, when an input cannot be resolved: the configuration cache stores it.
     handed = project.provider { if (reaches) runCatching { handedPaths(test, project.rootDir, facts.moduleDirs, project.rootProject.buildTreePath) }.getOrNull() else emptySet() },
     closure = if (reaches) dependencyClosure(project, test, facts.moduleDirs) else project.provider { emptySet<String>() },
-    runtimeArtifacts = runtimeArtifacts(project, test),
     buildPath = project.rootProject.buildTreePath,
     // Read when the change set reaches outside this module, as `declared` is: resolving every
     // source set's output may configure the tasks that compile it.

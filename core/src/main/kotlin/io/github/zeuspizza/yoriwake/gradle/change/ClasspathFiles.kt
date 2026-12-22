@@ -197,14 +197,12 @@ internal object ClasspathFiles {
      * directory. An entry under one is a dependency, a local repository inside the checkout included,
      * unless a root or build directory holding it lies deeper, as a checkout in the user's home does.
      *
-     * Named by their path and never read: Gradle's module cache wherever it lies (a read-only cache
-     * included, keyed alike), whose paths carry each file's SHA-1, Gradle's transform cache (whose
-     * directory is a hash of the transform's input, parameters and implementation, so a fresh user
-     * home running it again keeps the path). A transform cache entry in [projectArtifacts], the
-     * files Gradle resolves to one of the build's own projects, is read by content instead, a jar
-     * entry by entry: the build's runtime classpath normalization takes part in that hash, so a
-     * change in a file it ignores leaves the path as it was. The plugin's own agent jar gets no row. Every other
-     * entry under a home is read whole: a released version in the Maven repository, a generated
+     * Named by its path and never read: Gradle's module cache wherever it lies (a read-only cache
+     * included, keyed alike), whose paths carry each file's SHA-1. An entry of Gradle's transform
+     * cache is keyed without its workspace's hash and read by content
+     * ([TransformedEntries], through [digests] when given), with a row for what its transform wrote beside it: the hash moves with every parameter of
+     * the transform, and stays when the transform reads something it does not declare. The plugin's
+     * own agent jar gets no row. Every other entry under a home is read whole: a released version in the Maven repository, a generated
      * Gradle API jar or a wrapper distribution's jar can be replaced in place, its path unchanged.
      * `mavenLocal()` under the user's home and what a build keeps under [PROJECT_CACHE_DIR] are
      * keyed by their path and read by content. Any other
@@ -220,9 +218,8 @@ internal object ClasspathFiles {
      * [ABSENT] when missing, since a file that later appears there shadows every later entry. A
      * classpath entry that is a link into another directory has each token resolved from the
      * link's target too ([classPathOf]), that row keyed with [REAL_PATH] appended. A file on the classpath or already named, or in
-     * Gradle's module cache under the [GRADLE_USER_HOME] home, gets none, and so does what a transform
-     * cache entry in [projectArtifacts] names, as for any transform cache entry. The files of the
-     * directories named count against [maxFiles] with those of the `<outside>` directories and those
+     * Gradle's module cache under the [GRADLE_USER_HOME] home, gets none, and nor does what a transform
+     * cache entry names. The files of the directories named count against [maxFiles] with those of the `<outside>` directories and those
      * [walk] reads; past it the table refuses.
      */
     fun table(
@@ -232,10 +229,9 @@ internal object ClasspathFiles {
         homes: Map<String, File>,
         maxFiles: Int = MAX_FILES,
         text: TrackedText = TrackedText(rootDir),
-        projectArtifacts: Set<File> = emptySet(),
+        digests: DigestMemo? = null,
     ): Walk {
         val root = rootDir.absoluteFile
-        val projects = projectArtifacts.mapTo(hashSetOf(), File::getAbsoluteFile)
         val roots = buildDirs.map { File(it).absoluteFile } + root
         val state = File(root, ".gradle")
         fun File.holds(entry: File) = entry == this || entry.path.startsWith(path + File.separator)
@@ -250,6 +246,8 @@ internal object ClasspathFiles {
         val rows = sortedMapOf<String, String>()
         val order = mutableListOf<String>()
         val repeated = mutableMapOf<String, Int>()
+        val transforms = TransformedEntries(digests ?: DigestMemo()).apply { readAhead(classpath) }
+        val transformedEntries = mutableListOf<TransformedEntries.Transformed>()
         // Each entry read by content with its row's key, for what its manifest's `Class-Path` names.
         val following = ArrayDeque<Pair<String, File>>()
         // The files read in directories from outside the build: any directory may be put there.
@@ -267,14 +265,16 @@ internal object ClasspathFiles {
             }
             val moduleCache = entry.invariantSeparatorsPath.substringAfter(MODULE_CACHE_FILES, "")
             val relative = home?.let { entry.relativeTo(it.value).invariantSeparatorsPath }
+            val transformed = relative?.takeIf { home.key == GRADLE_USER_HOME }?.let { transforms.of(entry, it) }
             val key = if (moduleCache.isNotEmpty()) {
                 // Gradle's module cache names each file by its SHA-1, under the user home or a read-only
                 // cache alike, so one key serves both.
                 "$DEPENDENCY_PREFIX$MODULE_CACHE/$moduleCache".also { rows[it] = NAMED_BY_PATH }
+            } else if (transformed != null) {
+                "$DEPENDENCY_PREFIX$GRADLE_USER_HOME/${transformed.key}".also { rows[it] = transforms.digest(transformed) }
             } else if (home != null && relative != null && (home.key != USER_HOME || relative.startsWith(MAVEN_LOCAL))) {
                 val digest = when {
-                    home.key == GRADLE_USER_HOME && NAMED_LAYOUTS.any { it.containsMatchIn(relative) } ->
-                        if (entry in projects) contentDigest(entry) else NAMED_BY_PATH
+                    home.key == GRADLE_USER_HOME && NAMED_LAYOUTS.any { it.containsMatchIn(relative) } -> NAMED_BY_PATH
                     // A jar the build writes there itself is made again on each fresh checkout.
                     home.key == PROJECT_CACHE_DIR -> contentDigest(entry)
                     home.key == USER_HOME -> contentDigest(entry)
@@ -295,13 +295,17 @@ internal object ClasspathFiles {
                 "$DEPENDENCY_PREFIX$OUTSIDE/${entry.name}$suffix".also { rows[it] = digest }
             }
             order += key
-            // What a transformed jar's manifest names is never compared, whichever way its row is read.
-            if (home?.key == GRADLE_USER_HOME && entry in projects) continue
+            // What a transformed jar's manifest names is compared only where its own transform wrote it.
+            if (transformed != null) {
+                transformedEntries += transformed
+                continue
+            }
             if (rows[key] != NAMED_BY_PATH) following.addLast(key to entry)
         }
         val named = classPathRows(following, classpath, gradleUserHome, maxFiles, outside)
             ?: return namedBudgetSpent(maxFiles)
         rows += named.rows
+        transforms.beside(transformedEntries).forEach { (key, digest) -> rows["$DEPENDENCY_PREFIX$GRADLE_USER_HOME/$key"] = digest }
         rows[DEPENDENCY_ORDER] = sha256(ByteArrayInputStream(order.joinToString("\n").toByteArray()))
         return when (val walk = walk(
             classpath, buildDirs, rootDir, maxFiles, text = text, dependency = { homeOf(it) != null },
@@ -376,8 +380,8 @@ internal object ClasspathFiles {
     /** How [table] reads a dependency entry for its row; [BUILT] marks build output, which has none. */
     enum class Read { BUILT, NAMED, CONTENT, WHOLE }
 
-    /** One classpath entry with the key [table] gives it, and how its row is read. */
-    data class Key(val file: File, val key: String, val read: Read)
+    /** One classpath entry with the key [table] gives it, how its row is read, and as what a transform wrote it, if one did. */
+    data class Key(val file: File, val key: String, val read: Read, val transformed: TransformedEntries.Transformed? = null)
 
     /**
      * The key [table] gives each entry of [classpath], in classpath order: a dependency row's key, or
@@ -393,6 +397,7 @@ internal object ClasspathFiles {
         fun homeOf(entry: File) = byDepth.firstOrNull { (_, home) -> home.holds(entry) && home != entry }
             ?.takeIf { (_, home) -> roots.none { it.holds(entry) && it.path.length >= home.path.length } }
         val repeated = mutableMapOf<String, Int>()
+        val transforms = TransformedEntries()
         val keys = mutableListOf<Key>()
         for (entry in classpath.map(File::getAbsoluteFile).distinct()) {
             if (isPluginAgent(entry)) continue
@@ -403,8 +408,10 @@ internal object ClasspathFiles {
             }
             val moduleCache = entry.invariantSeparatorsPath.substringAfter(MODULE_CACHE_FILES, "")
             val relative = home?.let { entry.relativeTo(it.value).invariantSeparatorsPath }
+            val transformed = relative?.takeIf { home.key == GRADLE_USER_HOME }?.let { transforms.of(entry, it) }
             keys += when {
                 moduleCache.isNotEmpty() -> Key(entry, "$DEPENDENCY_PREFIX$MODULE_CACHE/$moduleCache", Read.NAMED)
+                transformed != null -> Key(entry, "$DEPENDENCY_PREFIX$GRADLE_USER_HOME/${transformed.key}", Read.CONTENT, transformed)
                 home != null && relative != null && (home.key != USER_HOME || relative.startsWith(MAVEN_LOCAL)) -> Key(
                     entry, "$DEPENDENCY_PREFIX${home.key}/$relative",
                     when {
@@ -421,6 +428,11 @@ internal object ClasspathFiles {
         }
         return keys
     }
+
+    /** The name of the file a [Key.key] names, without the `#2` a repeated key ends in. */
+    fun fileNameOf(key: String): String = key.substringAfterLast('/').replace(REPEATED, "")
+
+    private val REPEATED = Regex("#[0-9]+$")
 
     /** A `Class-Path` token with a file it names, [real] when resolved against the naming jar's real path. */
     private data class Token(val token: String, val file: File?, val real: Boolean)
@@ -699,6 +711,8 @@ internal object ClasspathFiles {
      * Every file whose digest differs from [recorded], that appeared, or that is gone. A file that
      * could not be read at either end counts as moved. A manifest's [ATTRIBUTES_SUFFIX] row is no
      * file: a map recorded before it existed would otherwise read every manifest's as appeared.
+     * What a transform wrote beside an entry, unchanged but keyed after another file name since the
+     * entry's own version moved, is no move of its own: the entry's row is.
      */
     fun compare(recorded: Map<String, String>, current: Map<String, String>): Moved {
         val moved = sortedMapOf<String, String>()
@@ -714,6 +728,15 @@ internal object ClasspathFiles {
         }
         for (path in recorded.keys) {
             if (path !in current && !path.endsWith(ATTRIBUTES_SUFFIX)) moved[path] = "gone"
+        }
+        fun beside(how: String) = moved.filter { (path, was) ->
+            was == how && path.endsWith(TransformedEntries.BESIDE) && moved[path.removeSuffix(TransformedEntries.BESIDE)] == how
+        }.keys
+        val appeared = beside("appeared").toMutableList()
+        for (gone in beside("gone")) {
+            val now = appeared.firstOrNull { current.getValue(it) == recorded.getValue(gone) } ?: continue
+            appeared -= now
+            moved -= listOf(gone, now)
         }
         return Moved(moved)
     }
@@ -831,14 +854,9 @@ internal object ClasspathFiles {
     /** What a classpath entry that does not exist records. */
     private const val ABSENT = "absent"
 
-    /**
-     * Layouts under the Gradle user home whose paths name what they hold: the module cache by each
-     * file's SHA-1, the transform cache by a hash of what produced the file, but for a project's
-     * artifact ([table]'s `projectArtifacts`).
-     */
+    /** Layouts under the Gradle user home whose paths name what they hold: the module cache, by each file's SHA-1. */
     private val NAMED_LAYOUTS = listOf(
         Regex("^caches/modules-2/"),
-        Regex("^caches/[^/]+/transforms/"),
     )
 
     /** A file's bytes, or a directory's files by relative path and bytes; [ABSENT] when neither. */
@@ -850,12 +868,24 @@ internal object ClasspathFiles {
         }
     }.getOrDefault(UNREADABLE)
 
-    /** As [wholeDigest], but a jar by each entry's name and bytes, never its entry timestamps. */
-    internal fun contentDigest(entry: File): String {
-        if (!entry.isFile || !(entry.name.endsWith(".jar") || entry.name.endsWith(".zip"))) return wholeDigest(entry)
+    /** Whether [file] is an archive by its name. */
+    internal fun namesAnArchive(file: File): Boolean = ARCHIVE_SUFFIXES.any(file.name::endsWith)
+
+    /** The digest of [file]'s bytes; throws when it cannot be read. */
+    internal fun bytesOf(file: File): String = file.inputStream().use(::sha256)
+
+    internal fun digestOf(lines: List<String>): String = sha256(ByteArrayInputStream(lines.joinToString("\n").toByteArray()))
+
+    /**
+     * As [wholeDigest], but a jar by each entry's name and bytes, never its entry timestamps. One a
+     * transform wrote ([transformed]) by its directory entries' names too, and whatever the file is
+     * called: Gradle may write it again with other timestamps, and the JVM opens it as a jar.
+     */
+    internal fun contentDigest(entry: File, transformed: Boolean = false): String {
+        if (!entry.isFile || !(transformed || entry.name.endsWith(".jar") || entry.name.endsWith(".zip"))) return wholeDigest(entry)
         return runCatching {
             JarFile(entry, false).use { zip ->
-                val lines = zip.entries().asSequence().filterNot { it.isDirectory }.sortedBy { it.name }
+                val lines = zip.entries().asSequence().filter { transformed || !it.isDirectory }.sortedBy { it.name }
                     .map { "${it.name}\u0000${zip.getInputStream(it).use(::sha256)}" }.toList()
                 sha256(ByteArrayInputStream(lines.joinToString("\n").toByteArray()))
             }

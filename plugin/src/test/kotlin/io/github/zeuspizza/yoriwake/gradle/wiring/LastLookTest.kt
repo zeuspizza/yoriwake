@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.gradle.wiring
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
+import io.github.zeuspizza.yoriwake.gradle.change.DigestMemo
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -226,30 +227,24 @@ class LastLookTest {
     }
 
     @Test
-    fun `a selecting run's hand-over carries the project artifacts its table read by content`(@TempDir base: File) {
+    fun `a transformed file rewritten after it was compared is seen, its length and time unchanged`(@TempDir base: File) {
         val root = File(base, "repo").apply { mkdirs() }
         val home = File(base, "gradle-home")
-        val transformed = File(home, "caches/9.8.0/transforms/abc/transformed/lib.jar").apply { parentFile.mkdirs() }
-        java.util.zip.ZipOutputStream(transformed.outputStream()).use { zip ->
-            zip.putNextEntry(java.util.zip.ZipEntry("a.txt"))
-            zip.write("one".toByteArray())
-            zip.closeEntry()
-        }
-        val classpath = listOf(transformed)
+        val output = File(home, "caches/9.8.0/transforms/abc/transformed/classes")
+        val inside = File(output, "dev/A.class").apply { parentFile.mkdirs(); writeText("one") }
+        val classpath = listOf(output)
         val homes = mapOf(ClasspathFiles.GRADLE_USER_HOME to home)
         val table = assertIs<ClasspathFiles.Walk.Found>(
-            ClasspathFiles.table(classpath, emptyList(), root, homes, projectArtifacts = setOf(transformed)),
+            ClasspathFiles.table(classpath, emptyList(), root, homes, digests = DigestMemo()),
         ).digests
-
-        LastLook.write(base, root, emptyList(), classes = false, table, homes, projectArtifacts = setOf(transformed))
-        val handed = LastLook.read(LastLook.handOver(base).readText())!!
         LastLook.write(base, root, emptyList(), classes = false, table, homes)
-        val without = LastLook.read(LastLook.handOver(base).readText())!!
+        val handed = LastLook.read(LastLook.handOver(base).readText())!!
 
-        assertEquals(setOf(transformed.absoluteFile), handed.projectArtifacts)
         assertNull(LastLook.whatMoved(handed) { LastLook.again(classpath, it) })
-        assertEquals(emptySet(), without.projectArtifacts)
-        assertNotNull(LastLook.whatMoved(without) { LastLook.again(classpath, it) })
+        val time = java.nio.file.Files.getLastModifiedTime(inside.toPath())
+        inside.writeText("two")
+        java.nio.file.Files.setLastModifiedTime(inside.toPath(), time)
+        assertNotNull(LastLook.whatMoved(handed) { LastLook.again(classpath, it) }, "its length and time are the ones compared")
     }
 
     @Test

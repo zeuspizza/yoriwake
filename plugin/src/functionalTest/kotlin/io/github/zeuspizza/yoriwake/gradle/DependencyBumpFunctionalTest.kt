@@ -8,6 +8,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
@@ -179,6 +180,53 @@ class DependencyBumpFunctionalTest : FunctionalTestSupport() {
 
         assertEquals(setOf("dev.sample.JsonTest"), ranTests(dir), output)
         assertContains(output, "leave what the test task runs its tests with as the map recorded it")
+    }
+
+    /**
+     * Every jar of the test runtime classpath through a transform whose parameters list the
+     * libraries' jars, as a transform that writes module descriptors does: one library's bump
+     * writes every jar again, in another workspace. `jars` prints the classpath: an action of the
+     * test task's own would keep the bump from being judged by its effect.
+     */
+    private val transformedClasspath = """
+        val moduled = Attribute.of("moduled", Boolean::class.javaObjectType)
+        abstract class ToModule : TransformAction<ToModule.Parameters> {
+            interface Parameters : TransformParameters { @get:Input val jars: ListProperty<String> }
+            @get:InputArtifact abstract val input: Provider<FileSystemLocation>
+            override fun transform(outputs: TransformOutputs) {
+                val jar = input.get().asFile
+                jar.copyTo(outputs.file(jar.nameWithoutExtension + "-module.jar"))
+            }
+        }
+        dependencies {
+            attributesSchema { attribute(moduled) }
+            artifactTypes.getByName("jar").attributes.attribute(moduled, false)
+            registerTransform(ToModule::class) {
+                from.attribute(moduled, false).attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, "jar")
+                to.attribute(moduled, true).attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, "jar")
+                parameters.jars.set(listOf(libs.lib.json, libs.lib.math).map { it.get().toString() })
+            }
+        }
+        configurations.testRuntimeClasspath { attributes.attribute(moduled, true) }
+        tasks.register("jars") {
+            val jars = configurations.testRuntimeClasspath.get().incoming.files
+            doLast { jars.files.forEach { println("[classpath] " + it.invariantSeparatorsPath) } }
+        }
+    """.trimIndent()
+
+    private fun transformedInto(dir: File, jar: String) =
+        runner(dir, "jars").build().output.lines().first { it.startsWith("[classpath] ") && it.endsWith("/$jar") }.also { assertContains(it, "/transforms/") }
+
+    @Test
+    fun `a bump that writes every transformed jar again runs only the tests that reached the bumped one`(@TempDir dir: File) {
+        captured(dir, transformedClasspath, keepRecord = true)
+        val before = transformedInto(dir, "lib-math-1.0-module.jar")
+        bump(dir, catalog(json = "1.1"))
+
+        val output = select(dir)
+
+        assertNotEquals(before, transformedInto(dir, "lib-math-1.0-module.jar"))
+        assertEquals(setOf("dev.sample.JsonTest"), ranTests(dir), output)
     }
 
     @Test

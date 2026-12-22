@@ -450,19 +450,27 @@ class SelectionRecordTest {
         }
     }
 
+    /** `a.jar` holding [flavor], written by the transform [hash] under [home]. */
+    private fun transformed(home: File, hash: String, time: Long, flavor: String) =
+        File(home, "caches/8.14/transforms/$hash/transformed/a.jar").apply { parentFile.mkdirs(); writeZip(this, time, flavor) }
+
     @Test
-    fun `the classpath digest names a transformed jar by its path, and reads one elsewhere under the Gradle home`(@TempDir root: File) {
+    fun `the classpath digest leaves out a transformed jar's workspace and entry timestamps`(@TempDir root: File) {
+        val home = File(root, "home/.gradle")
+        val digest = { file: File -> SelectionRecord.classpathDigest(listOf(file), File(root, "here"), home) }
+
+        assertEquals(
+            digest(transformed(home, "abc", 1_000_000_000_000L, "a")), digest(transformed(home, "def", 1_500_000_000_000L, "a")),
+        )
+    }
+
+    @Test
+    fun `the classpath digest moves with a transformed jar's content at the same path, and with a jar's elsewhere under the Gradle home`(@TempDir root: File) {
         val home = File(root, "home/.gradle")
         val here = File(root, "here")
-        val transformed = { hash: String ->
-            File(home, "caches/8.14/transforms/$hash/transformed/a.jar").apply { parentFile.mkdirs(); if (!exists()) writeText("a") }
-        }
         val digest = { file: File -> SelectionRecord.classpathDigest(listOf(file), here, home) }
-        val before = digest(transformed("abc"))
 
-        transformed("abc").writeText("b")
-        assertEquals(before, digest(transformed("abc")))
-        assertNotEquals(before, digest(transformed("def")))
+        assertNotEquals(digest(transformed(home, "abc", 0L, "a")), digest(transformed(home, "abc", 0L, "b")))
 
         val accessors = File(home, "caches/8.14/kotlin-dsl/accessors/abc/a.jar").apply { parentFile.mkdirs(); writeText("a") }
         val read = digest(accessors)
@@ -471,31 +479,49 @@ class SelectionRecordTest {
     }
 
     @Test
-    fun `the classpath digest reads a transformed jar of the build's own project by its entries`(@TempDir root: File) {
+    fun `a transformed jar that cannot be read digests to a value no run matches`(@TempDir root: File) {
+        val home = File(root, "home/.gradle")
+        val hidden = transformed(home, "abc", 0L, "a")
+        makeUnreadable(hidden)
+        try {
+            assumeTrue(runCatching { hidden.readBytes() }.isFailure, "this user can read a file denied to it (root?)")
+            val digest = { SelectionRecord.classpathDigest(listOf(hidden), File(root, "here"), home) }
+
+            assertNotEquals(digest(), digest())
+        } finally {
+            makeReadable(hidden)
+        }
+    }
+
+    @Test
+    fun `the classpath digest moves with what a transform wrote beside its jar, and not with another file the jar's manifest names`(@TempDir root: File) {
         val home = File(root, "home/.gradle")
         val here = File(root, "here")
-        val transformed = File(home, "caches/9.8.0/transforms/abc/transformed/lib.jar").apply { parentFile.mkdirs() }
-        val digest = { SelectionRecord.classpathDigest(listOf(transformed), here, home, projectArtifacts = setOf(transformed)) }
-        writeZip(transformed, 1_000_000_000_000L, "a")
+        val transformed = File(home, "caches/8.14/transforms/abc/transformed/a.jar").also { jar(it, "lib/b.jar ../../../../vendor.jar", "") }
+        val beside = File(transformed.parentFile, "lib/b.jar").also { jar(it, null, "a") }
+        val elsewhere = File(home, "caches/vendor.jar").also { jar(it, null, "a") }
+        val digest = { SelectionRecord.classpathDigest(listOf(transformed), here, home) }
         val before = digest()
 
-        writeZip(transformed, 1_500_000_000_000L, "a")
-        assertEquals(before, digest(), "an entry's timestamp is not its content")
-        writeZip(transformed, 1_500_000_000_000L, "b")
+        jar(elsewhere, null, "b")
+        assertEquals(before, digest(), "what else it names is not compared")
+        jar(beside, null, "b")
         assertNotEquals(before, digest())
     }
 
     @Test
-    fun `the classpath digest names a transformed jar by its path in a Gradle user home inside the checkout`(@TempDir root: File) {
+    fun `the classpath digest reads a transformed jar in a Gradle user home inside the checkout by its entries`(@TempDir root: File) {
         val here = File(root, "here")
         val home = File(here, ".gradle")
-        val transformed = File(home, "caches/8.14/transforms/abc/transformed/a.jar").apply { parentFile.mkdirs(); writeText("a") }
+        val transformed = File(home, "caches/8.14/transforms/abc/transformed/a.jar").apply { parentFile.mkdirs() }
         val digest = { SelectionRecord.classpathDigest(listOf(transformed), here, home) }
+        writeZip(transformed, 1_000_000_000_000L, "a")
         val before = digest()
 
-        transformed.writeText("b")
-
+        writeZip(transformed, 1_500_000_000_000L, "a")
         assertEquals(before, digest())
+        writeZip(transformed, 1_500_000_000_000L, "b")
+        assertNotEquals(before, digest())
 
         val module = File(home, "caches/modules-2/files-2.1/dev.sample/lib/1.0/0a1b2c/lib-1.0.jar").apply { parentFile.mkdirs(); writeText("a") }
         val named = SelectionRecord.classpathDigest(listOf(module), here, home)
