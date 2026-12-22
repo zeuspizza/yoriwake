@@ -11,6 +11,7 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 import org.junit.platform.engine.TestDescriptor;
 
 /**
@@ -60,9 +61,31 @@ final class NativeTestIds {
      * engine need not accept its own id as a selector (ArchUnit's fails on it, and the image with it).
      */
     void leaveOut(TestDescriptor test) {
-        if (!test.isRoot() && !RequestFilters.exclude(test)) {
-            leftOut.add(test.getUniqueId().toString());
+        leaveOut(listable(Collections.singletonList(test), at -> false));
+    }
+
+    /**
+     * The ids of those of {@code tests} the image would hold: one the build's filters leave out only
+     * when {@code runsExcluded} says its runner runs it all the same. For tests about to leave the tree
+     * with a class above them: once off it, they no longer have the tags that class gave them.
+     */
+    static List<String> listable(List<TestDescriptor> tests, Predicate<TestDescriptor> runsExcluded) {
+        List<String> ids = new ArrayList<>();
+        for (TestDescriptor test : tests) {
+            boolean runs = runsExcluded.test(test);
+            if (!test.isRoot() && !RequestFilters.exclude(test)) {
+                runs = true;
+            }
+            if (runs) {
+                ids.add(test.getUniqueId().toString());
+            }
         }
+        return ids;
+    }
+
+    /** Takes the {@link #listable} ids of tests left out together. */
+    void leaveOut(List<String> ids) {
+        leftOut.addAll(ids);
     }
 
     /**

@@ -8,6 +8,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -29,6 +30,7 @@ import org.junit.platform.engine.support.descriptor.MethodSource;
  * nothing. The same holds for such a class reached as a member of a {@code Suite}, and for a JUnit 3
  * test reached through a sub-suite, which vintage shows as a container with no class. Leaving out such
  * a test changes nothing that runs and only makes the record claim it was left out, so it is kept.
+ * Vintage does drop the runner itself, whatever it lists, so the filter may leave out all of it.
  *
  * <p>Any other runner may answer an exclusion in its own way: drop a test it was not asked to, or
  * describe itself differently afterwards, and vintage then runs none of its tests. So only the
@@ -132,6 +134,9 @@ final class VintageRunners {
     /** Memo: a test's class name -> whether it is a JUnit 3 test case. */
     private final Map<String, Boolean> testCases = new ConcurrentHashMap<>();
 
+    /** Memo: a test's class name -> whether only JUnit 3 can run it. */
+    private final Map<String, Boolean> onlyJUnit3 = new ConcurrentHashMap<>();
+
     /** The runner last read, since discovery visits one runner's tests before the next's. */
     private Listed listed;
 
@@ -142,6 +147,10 @@ final class VintageRunners {
         boolean unknown;
         final ClassLoader loader;
         final List<TestDescriptor> all = new ArrayList<>();
+        /** The classes the runner's own names as members, itself included, and those they name. */
+        final Set<Class<?>> held = new LinkedHashSet<>();
+        /** Those of them that are a JUnit 3 suite. Vintage shows only the name each suite was given. */
+        final Set<Class<?>> suites = new LinkedHashSet<>();
         /** The tests of each description. */
         final Map<String, List<TestDescriptor>> tests = new HashMap<>();
 
@@ -195,6 +204,10 @@ final class VintageRunners {
         if (listed == null || listed.runner != runner) {
             Listed read = new Listed(runner);
             read(runner, read);
+            TestSource source = runner.getSource().orElse(null);
+            if (source instanceof ClassSource) {
+                hold(((ClassSource) source).getJavaClass(), read);
+            }
             listed = read;
         }
         return listed;
@@ -211,6 +224,26 @@ final class VintageRunners {
         }
         for (TestDescriptor child : at.getChildren()) {
             read(child, into);
+        }
+    }
+
+    /** Notes a class the runner holds and, for a suite of classes, each one it names. */
+    private void hold(Class<?> type, Listed into) {
+        if (!into.held.add(type)) {
+            return;
+        }
+        if (kinds.computeIfAbsent(type.getName(), name -> kindOf(type)) == Kind.JUNIT3_SUITE) {
+            into.suites.add(type);
+        }
+        try {
+            Class<?> runWith = runnerOf(type);
+            if (runWith != null) {
+                for (Class<?> member : membersOf(runWith, type)) {
+                    hold(member, into);
+                }
+            }
+        } catch (Throwable unreadable) {
+            // Its members stay unknown, as before they were read.
         }
     }
 
@@ -244,6 +277,79 @@ final class VintageRunners {
             return in == null || !in.unknown ? Collections.<TestDescriptor>emptyList() : in.all;
         } catch (Throwable unreadable) {
             return Collections.emptyList();
+        }
+    }
+
+    /**
+     * Every test {@code at} lists when it is a vintage runner that runs one of them whatever the
+     * filter answers, else none. Read before any of them is left out. Never throws.
+     */
+    List<TestDescriptor> underSuiteRunner(TestDescriptor at) {
+        try {
+            int engineDepth = vintageDepth(at.getUniqueId());
+            if (engineDepth == 0 || at.getUniqueId().getSegments().size() != engineDepth + 1) {
+                return Collections.emptyList();
+            }
+            List<TestDescriptor> all = listedWith(at).all;
+            for (TestDescriptor leaf : all) {
+                if (runsAnyway(leaf)) {
+                    return all;
+                }
+            }
+            return Collections.emptyList();
+        } catch (Throwable unreadable) {
+            return Collections.emptyList();
+        }
+    }
+
+    /**
+     * Whether what the map holds of this leaf may be less than the test does. JUnit 4 reports a test
+     * an assumption aborted as passed when a JUnit 3 suite adapts its class, so its coverage may
+     * stop at the assumption, and a runner that is not known may run it in any way. JUnit 3 itself
+     * reports an assumption a {@code TestCase} fails as a failure. Never throws.
+     */
+    boolean mayHideAnAbort(TestDescriptor leaf) {
+        try {
+            if (!runsAnyway(leaf)) {
+                return false;
+            }
+            Listed in = listedWith(leaf);
+            for (TestDescriptor at = leaf; at != null; at = at == in.runner ? null : at.getParent().orElse(null)) {
+                Kind kind = kindOfClass(classNameOf(at), in.loader);
+                if (kind == Kind.NOT_FILTERABLE || kind == Kind.UNKNOWN) {
+                    return true;
+                }
+            }
+            return !isOnlyJUnit3(classNameOf(leaf), in.loader);
+        } catch (Throwable unreadable) {
+            return true;
+        }
+    }
+
+    /**
+     * Whether a JUnit 3 suite the leaf's runner holds adapts the leaf's class. Such a member of a
+     * {@code Suite} that is the adapter itself shows as the adapted class, like a plain member: only
+     * a class the {@code Suite} does not name tells them apart.
+     */
+    private boolean adapted(TestDescriptor leaf, Listed in) {
+        String className = classNameOf(leaf);
+        if (in.suites.isEmpty() || className == null || isOnlyJUnit3(className, in.loader)) {
+            return false;
+        }
+        for (Class<?> member : in.held) {
+            if (member.getName().equals(className)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** The JUnit 3 suites the vintage runner {@code at} holds, by class. Never throws. */
+    Set<Class<?>> suitesHeldBy(TestDescriptor at) {
+        try {
+            return listedWith(at).suites;
+        } catch (Throwable unreadable) {
+            return Collections.emptySet();
         }
     }
 
@@ -288,7 +394,22 @@ final class VintageRunners {
             String className = classNameOf(leaf);
             ClassLoader from = loader;
             return classless && className != null
-                    && testCases.computeIfAbsent(className, name -> isTestCase(name, from));
+                    && testCases.computeIfAbsent(className, name -> isTestCase(name, from))
+                    || adapted(leaf, listedWith(leaf));
+        } catch (Throwable unreadable) {
+            return false;
+        }
+    }
+
+    /**
+     * Whether vintage runs this leaf though one of the build's own filters excludes it. As
+     * {@link #runsAnyway}, but for a test right in a JUnit 3 suite, in no sub-suite, which its runner does
+     * drop; one a {@code TestSetup} wraps looks the same and counts as dropped. Never throws.
+     */
+    boolean runsExcluded(TestDescriptor leaf) {
+        try {
+            return runsAnyway(leaf)
+                    && kindOfClass(classNameOf(leaf.getParent().get()), listedWith(leaf).loader) != Kind.JUNIT3_SUITE;
         } catch (Throwable unreadable) {
             return false;
         }
@@ -370,6 +491,16 @@ final class VintageRunners {
         if (!seen.add(type)) {
             return false;
         }
+        for (Class<?> member : membersOf(runner, type)) {
+            if (kindOf(member, seen) == Kind.UNKNOWN) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The classes a suite's class names. */
+    private static Class<?>[] membersOf(Class<?> runner, Class<?> type) throws ReflectiveOperationException {
         Class<?>[] members = {};
         if (runner.getName().equals(ENCLOSED_RUNNER)) {
             members = type.getClasses();
@@ -379,12 +510,7 @@ final class VintageRunners {
                 members = (Class<?>[]) annotation.annotationType().getMethod("value").invoke(annotation);
             }
         }
-        for (Class<?> member : members) {
-            if (kindOf(member, seen) == Kind.UNKNOWN) {
-                return true;
-            }
-        }
-        return false;
+        return members;
     }
 
     /** Whether a {@code Parameterized} class names a factory of its own for the runner of each set. */
@@ -443,6 +569,33 @@ final class VintageRunners {
         } catch (Throwable unreadable) {
             return false;
         }
+    }
+
+    /**
+     * Whether JUnit 3 runs the class, adapted or not: a {@code TestCase} that names no JUnit 4 runner
+     * and no JUnit 4 test, for a runner around it may build one for those.
+     */
+    private boolean isOnlyJUnit3(String className, ClassLoader loader) {
+        return className != null && onlyJUnit3.computeIfAbsent(className, name -> {
+            try {
+                ClassLoader from = loader != null ? loader : Thread.currentThread().getContextClassLoader();
+                Class<?> type = Class.forName(name, false, from);
+                return extendsNamed(type, TEST_CASE) && runnerOf(type) == null && !declaresJUnit4Tests(type);
+            } catch (Throwable unreadable) {
+                return false;
+            }
+        });
+    }
+
+    private static boolean declaresJUnit4Tests(Class<?> type) {
+        for (Method method : type.getMethods()) {
+            for (Annotation annotation : method.getAnnotations()) {
+                if (annotation.annotationType().getName().equals("org.junit.Test")) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static boolean extendsNamed(Class<?> type, String name) {

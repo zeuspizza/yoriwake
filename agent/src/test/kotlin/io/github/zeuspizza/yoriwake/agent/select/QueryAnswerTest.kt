@@ -107,6 +107,19 @@ class QueryAnswerTest {
     }
 
     @Test
+    fun `a pin naming a vintage suite's class keeps the tests it holds, as the run does`() {
+        val inSuite = "[engine:junit-vintage]/[runner:com.acme.Outer\$AllTests]/[test:Sub]/[test:runs(com.acme.MemberTest)]"
+        for (pin in listOf("com.acme.Outer\$AllTests", "com.acme.Outer.AllTests")) {
+            val answer = answer(
+                AgentContract.CHANGED_CLASSES_PROPERTY to "com.acme.Alpha", AgentContract.ALWAYS_RUN_PROPERTY to pin,
+                ids = listOf(alpha, inSuite), lines = records + "SUCCESSFUL\t1000000\tcom.acme.Member\t$inSuite",
+            )
+
+            assertEquals(Verdict.ALWAYS_RUN, answer.tests.single { it.id == inSuite }.verdict)
+        }
+    }
+
+    @Test
     fun `a pin names a vintage test by its class and method, in a suite too`() {
         val vintage = "[engine:junit-vintage]/[runner:com.acme.OldTest]/[test:works(com.acme.OldTest)]"
         val inSuite = "[engine:junit-vintage]/[runner:com.acme.AllTests]/[test:com.acme.MemberTest]/[test:runs(com.acme.MemberTest)]"

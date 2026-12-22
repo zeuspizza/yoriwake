@@ -6,12 +6,15 @@ import io.github.zeuspizza.yoriwake.agent.select.FilterRule
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.platform.engine.FilterResult
 import org.junit.platform.engine.TestDescriptor
 import org.junit.platform.engine.TestSource
 import org.junit.platform.engine.UniqueId
 import org.junit.platform.engine.support.descriptor.AbstractTestDescriptor
 import org.junit.platform.engine.support.descriptor.ClassSource
 import org.junit.platform.engine.support.descriptor.MethodSource
+import org.junit.platform.launcher.PostDiscoveryFilter
+import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder
 import java.io.File
 import java.util.Optional
 import kotlin.test.assertContains
@@ -40,6 +43,8 @@ class SelectionFilterTest {
         AgentContract.CHANGED_PATHS_PROPERTY,
         AgentContract.PROJECT_DIR_PROPERTY,
         AgentContract.DEPENDS_ON_TESTS_PROPERTY,
+        AgentContract.MODE_PROPERTY,
+        AgentContract.NATIVE_TEST_IDS_PROPERTY,
     )
 
     @AfterEach
@@ -363,15 +368,14 @@ class SelectionFilterTest {
         writeMap(dir, record("Alpha", "com.acme.A"), record("Beta", "com.acme.B"))
         selectingAgainst(dir, "com.acme.A")
         System.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, "@annotated.Fixtures\$Container")
-        val filter = SelectionFilter(false)
 
         val annotated = Sourced(testId("Beta"), true, ClassSource.from("annotated.Fixtures\$Direct"))
         val plain = Sourced(testId("Beta"), true, ClassSource.from("annotated.Fixtures\$Plain"))
         val unreadable = Sourced(testId("Beta"), true, ClassSource.from("dev.sample.NoSuchClass"))
 
-        assertTrue(filter.apply(annotated).included())
-        assertTrue(filter.apply(plain).excluded())
-        assertTrue(filter.apply(unreadable).included())
+        assertTrue(SelectionFilter(false).apply(annotated).included())
+        assertTrue(SelectionFilter(false).apply(plain).excluded())
+        assertTrue(SelectionFilter(false).apply(unreadable).included())
     }
 
     /** The test of a `@Nested` class [declaring] declares, run under its subclass [ran]. */
@@ -991,6 +995,350 @@ class SelectionFilterTest {
         assertEquals(3, Regex("=(\\d+)").findAll(line).sumOf { it.groupValues[1].toInt() }, line)
     }
 
+    /** A vintage runner whose removal does [removal]: vintage's own always lets it go. */
+    private class Stuck(id: String, private val source: TestSource, private val removal: () -> Unit) :
+        AbstractTestDescriptor(UniqueId.parse(id), id) {
+        override fun getType() = TestDescriptor.Type.CONTAINER
+        override fun getSource(): Optional<TestSource> = Optional.of(source)
+        override fun removeFromHierarchy() = removal()
+    }
+
+    /**
+     * The tree of a vintage runner of [top], a JUnit 3 suite, over [tests], each a class and a method
+     * below the sub-suite `Sub`; below [prefix], a Platform `@Suite`'s id. Its engine is the parent.
+     */
+    private fun suiteTree(
+        vararg tests: Pair<Class<*>, String>, top: Class<*> = VintageSuites.Nested::class.java, prefix: String = "",
+        removal: (() -> Unit)? = null,
+    ): TestDescriptor {
+        val engine = Descriptor("$prefix[engine:junit-vintage]", test = false)
+        val id = "${engine.uniqueId}/[runner:${top.name}]"
+        val runner = removal?.let { Stuck(id, ClassSource.from(top), it) } ?: Sourced(id, test = false, ClassSource.from(top))
+        engine.addChild(runner)
+        val sub = Descriptor("$id/[test:Sub]", test = false).also(runner::addChild)
+        for ((type, method) in tests) {
+            sub.addChild(Sourced("${sub.uniqueId}/[test:$method(${type.name})]", test = true, MethodSource.from(type.name, method)))
+        }
+        return runner
+    }
+
+    /**
+     * Asks the filter of each descriptor below and including [runner], as the launcher does: it ignores
+     * the exclusion of one that still has children, and vintage drops none of the suite's tests.
+     */
+    private fun SelectionFilter.visit(runner: TestDescriptor): Map<String, Pair<Boolean, String?>> {
+        val answers = LinkedHashMap<String, Pair<Boolean, String?>>()
+        runner.accept { at -> answers[at.uniqueId.toString()] = apply(at).let { it.included() to it.reason.orElse(null) } }
+        return answers
+    }
+
+    private val case = VintageSuites.Case::class.java
+    private val twoTests = arrayOf<Pair<Class<*>, String>>(case to "testOne", case to "testTwo")
+
+    @Test
+    fun `a JUnit 3 suite none of whose tests runs is left out whole, each test recorded once`(@TempDir dir: File) {
+        val tests = leavesOf(suiteTree(*twoTests))
+        val filter = reachingOnly(dir, null, tests)
+
+        // Surefire discovers it twice, each time as a new tree.
+        repeat(2) {
+            val runner = suiteTree(*twoTests)
+            val engine = runner.parent.get()
+
+            assertEquals(mapOf(runner.uniqueId.toString() to (false to "not reachable from the change")), filter.visit(runner))
+            assertEquals(emptySet(), engine.children)
+        }
+
+        for (test in tests.map { it.uniqueId.toString() }) assertEquals(listOf("$test\texcluded\tSKIPPED"), rowsOf(filter, dir, test))
+        assertEquals("[yoriwake] of 2 tests discovered: skipped=2", tallyOf(filter))
+    }
+
+    @Test
+    fun `the tests of a JUnit 3 suite left out are listed for the native test image, one the build excludes only if the suite runs it`(
+        @TempDir dir: File,
+    ) {
+        val keys = listOf(NativeTestIds.LISTENER_ENABLED, NativeTestIds.LISTENER_DIR)
+        val before = keys.associateWith(System::getProperty)
+
+        /** The tests listed when selection leaves out the suite, its two in a sub-suite or not, and the build excludes [excluded]. */
+        fun listed(name: String, vararg excluded: String, flat: Boolean = false, observing: Boolean = false): List<String> {
+            val ids = File(dir, "$name-ids")
+            // Finds a test by the class above it, as a tag on that class does.
+            val own = PostDiscoveryFilter { test ->
+                val inTree = test.parent.flatMap { it.parent }.isPresent
+                FilterResult.includedIf(!inTree || excluded.none { it in "${test.uniqueId}" })
+            }
+            System.setProperty(AgentContract.NATIVE_TEST_IDS_PROPERTY, "true")
+            System.setProperty(NativeTestIds.LISTENER_ENABLED, "true")
+            System.setProperty(NativeTestIds.LISTENER_DIR, ids.path)
+            System.setProperty(AgentContract.OBSERVE_PROPERTY, "$observing")
+            val request = LauncherDiscoveryRequestBuilder.request().filters(own).build()
+            val runner = suiteTree(*twoTests)
+            if (flat) {
+                val sub = runner.children.single()
+                runner.removeChild(sub)
+                sub.children.toList().forEach(runner::addChild)
+            }
+            val filter = reachingOnly(File(dir, name), null, leavesOf(runner))
+            RequestFilters().launcherDiscoveryStarted(request)
+            filter.visit(runner)
+            RequestFilters().launcherDiscoveryFinished(request)
+            recordOf(filter, File(dir, name))
+            return ids.listFiles().orEmpty().flatMap(File::readLines).map { it.substringAfterLast("[test:").substringBefore('(') }
+        }
+        try {
+            assertEquals(listOf("testOne", "testTwo"), listed("all"))
+            // The runner drops a test of the suite itself, not one of a sub-suite, which runs though the build excludes it.
+            assertEquals(listOf("testOne", "testTwo"), listed("sub", "testTwo"))
+            assertEquals(listOf("testOne"), listed("flat", "testTwo", flat = true))
+            assertEquals(emptyList(), listed("observed", observing = true))
+        } finally {
+            before.forEach { (key, value) -> if (value == null) System.clearProperty(key) else System.setProperty(key, value) }
+        }
+    }
+
+    private fun leavesOf(at: TestDescriptor): List<TestDescriptor> = at.descendants.filter(TestDescriptor::isTest)
+
+    @Test
+    fun `a JUnit 3 suite with a reached, new or failed test runs whole`(@TempDir dir: File) {
+        val whole = true to "CLASS_RUNS_WHOLE"
+        fun answers(name: String, reached: Int?, vararg recorded: String): List<Pair<Boolean, String?>> {
+            val runner = suiteTree(*twoTests)
+            val tests = leavesOf(runner)
+            val filter = reachingOnly(File(dir, name), reached?.let(tests::get), tests)
+            if (recorded.isNotEmpty()) writeMap(File(dir, name), record("Alpha", "com.acme.A"), *recorded)
+            val answers = filter.visit(runner)
+            assertTrue(runner.parent.isPresent, name)
+            return tests.map { answers.getValue(it.uniqueId.toString()) }
+        }
+        val ids = leavesOf(suiteTree(*twoTests)).map { it.uniqueId }
+
+        assertEquals(listOf(true to "REACHES_CHANGE", whole), answers("first", 0))
+        assertEquals(listOf(whole, true to "REACHES_CHANGE"), answers("last", 1))
+        val one = "SUCCESSFUL\t1000000\tcom.acme.B\t${ids[0]}"
+        assertEquals(listOf(whole, true to "NOT_IN_MAP"), answers("new", null, one))
+        assertEquals(
+            listOf(whole, true to "NOT_KNOWN_TO_PASS"),
+            answers("failed", null, one, "FAILED\t1000000\tcom.acme.B\t${ids[1]}"),
+        )
+        // One it reported while running is listed nowhere: only the suite can run it.
+        assertEquals(
+            listOf(whole, whole),
+            answers("grown", null, one, one.replace("testOne", "testTwo"), one.replace("[test:testOne", "[dynamic:grown")),
+        )
+    }
+
+    @Test
+    fun `a vintage class that lists a reached test only when discovered again runs whole then`(@TempDir dir: File) {
+        val three = twoTests + (case to "testThree")
+        val tests = leavesOf(suiteTree(*three))
+        val filter = reachingOnly(File(dir, "suite"), tests[2], tests)
+        assertTrue(filter.visit(suiteTree(*twoTests)).values.none { it.first })
+        val again = suiteTree(*three)
+        val answers = filter.visit(again)
+        assertTrue(again.parent.isPresent)
+        assertEquals(List(3) { true }, leavesOf(again).map { answers.getValue(it.uniqueId.toString()).first })
+
+        val own = VintageSuites.OwnFilter::class.java
+        val listed = listedBy(own, "first", "second", "reached")
+        val other = reachingOnly(File(dir, "runner"), listed[2], listed)
+        assertEquals(listOf(false, false), listedBy(own, "first", "second").map { other.apply(it).included() })
+        assertEquals(listOf(true, true, true), listed.map { other.apply(it).included() })
+    }
+
+    @Test
+    fun `a pin or a declared dependency on one test or on the class keeps a JUnit 3 suite`(@TempDir dir: File) {
+        val suite = VintageSuites.Nested::class.java.name
+        fun answers(name: String): Set<Pair<Boolean, String?>> {
+            val runner = suiteTree(*twoTests)
+            val tests = leavesOf(runner)
+            val answers = reachingOnly(File(dir, name), null, tests).visit(runner)
+            assertTrue(runner.parent.isPresent, name)
+            return tests.map { answers.getValue(it.uniqueId.toString()) }.toSet()
+        }
+        val pinned = true to "always-run by configuration"
+        val declared = true to "the build declares it depends on a changed path"
+
+        System.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, "*.testTwo")
+        assertEquals(setOf(true to "CLASS_RUNS_WHOLE", pinned), answers("test"))
+        System.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, suite)
+        assertEquals(setOf(pinned), answers("class"))
+        System.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, suite.replace('$', '.'))
+        assertEquals(setOf(pinned), answers("source name"))
+        System.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, "@org.junit.FixMethodOrder")
+        val annotated = suiteTree(*twoTests, top = VintageSuites.OrderedSuite::class.java)
+        assertEquals(true, reachingOnly(File(dir, "annotation"), null, leavesOf(annotated)).visit(annotated).values.all { it.first })
+        System.clearProperty(AgentContract.ALWAYS_RUN_PROPERTY)
+        System.setProperty(AgentContract.CHANGED_PATHS_PROPERTY, "db/V2.sql")
+        System.setProperty(AgentContract.DEPENDS_ON_TESTS_PROPERTY, entry("db/**", "*.testTwo"))
+        assertEquals(setOf(true to "CLASS_RUNS_WHOLE", declared), answers("declared test"))
+        System.setProperty(AgentContract.DEPENDS_ON_TESTS_PROPERTY, entry("db/**", suite))
+        assertEquals(setOf(declared), answers("declared class"))
+    }
+
+    @Test
+    fun `a JUnit 3 suite holding a test an assumption may have aborted runs whole`(@TempDir dir: File) {
+        val junit4 = VintageSuites.JUnit4Case::class.java
+        val unfiltered = VintageSuites.NotFilterable::class.java
+        for ((index, held) in listOf(
+            VintageSuites.Adapter::class.java to arrayOf(junit4 to "one"),
+            VintageSuites.AdapterInSuite::class.java to arrayOf(case to "testOne", junit4 to "one"),
+            VintageSuites.Nested::class.java to arrayOf(case to "testOne", VintageSuites.AdaptedCase::class.java to "testOne"),
+            VintageSuites.Nested::class.java to arrayOf(case to "testOne", VintageSuites.MarkedCase::class.java to "testOne"),
+            VintageSuites.Nested::class.java to arrayOf(case to "testOne", String::class.java to "unknown"),
+            unfiltered to arrayOf(unfiltered to "one"),
+            unfiltered to arrayOf(case to "testOne"),
+            VintageSuites.OwnRunnerSuite::class.java to arrayOf(case to "testOne"),
+        ).withIndex()) {
+            val runner = suiteTree(*held.second, top = held.first)
+            val answers = reachingOnly(File(dir, "$index"), null, leavesOf(runner)).visit(runner)
+
+            assertTrue(runner.parent.isPresent, "$index")
+            assertEquals(List(held.second.size) { true to "CLASS_RUNS_WHOLE" }, leavesOf(runner).map { answers.getValue(it.uniqueId.toString()) }, "$index")
+        }
+    }
+
+    @Test
+    fun `a class a JUnit 3 suite adapts as a member of a Suite is kept, a plain member is not`(@TempDir dir: File) {
+        val junit4 = VintageSuites.JUnit4Case::class.java
+        val (_, adapted) = suiteOf(VintageSuites.AdapterMember::class.java, "Adapted" to junit4, "Case" to case)
+        val (_, plain) = suiteOf(VintageSuites.JUnit4Suite::class.java, "Plain" to junit4)
+
+        assertEquals(listOf(true, false), adapted.map(reachingOnly(File(dir, "adapted"), null, adapted)::apply).map { it.included() })
+        assertEquals(listOf(false), plain.map(reachingOnly(File(dir, "plain"), null, plain)::apply).map { it.included() })
+    }
+
+    @Test
+    fun `a pin or a declared dependency on a JUnit 3 suite keeps the Suite it is a member of`(@TempDir dir: File) {
+        fun kept(name: String): Boolean {
+            val (runner, tests) = mixedSuite()
+            reachingOnly(File(dir, name), null, tests).visit(runner)
+            return runner.parent.isPresent
+        }
+        val suite = VintageSuites.Nested::class.java.name
+
+        System.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, "com.acme.Elsewhere")
+        assertFalse(kept("elsewhere"))
+        System.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, suite.replace('$', '.'))
+        assertTrue(kept("pinned"))
+        System.clearProperty(AgentContract.ALWAYS_RUN_PROPERTY)
+        System.setProperty(AgentContract.CHANGED_PATHS_PROPERTY, "db/V2.sql")
+        System.setProperty(AgentContract.DEPENDS_ON_TESTS_PROPERTY, entry("db/**", suite))
+        assertTrue(kept("declared"))
+    }
+
+    /** A `Suite` of a JUnit 3 suite and a plain JUnit 4 class, one test each; the runner and the two tests. */
+    private fun mixedSuite(): Pair<TestDescriptor, List<TestDescriptor>> {
+        val (engine, tests) = suiteOf(
+            VintageSuites.NestedAndPlain::class.java, "Nested" to VintageSuites.Nested::class.java, "Plain" to VintageSuites.JUnit4Case::class.java,
+        )
+        val member = tests[0].parent.get()
+        val held = Sourced("${member.uniqueId}/[test:testOne(${case.name})]", test = true, MethodSource.from(case.name, "testOne"))
+        member.removeChild(tests[0])
+        (member as AbstractTestDescriptor).addChild(held)
+        return engine.children.single() to listOf(held, tests[1])
+    }
+
+    @Test
+    fun `a Suite holding a JUnit 3 suite goes whole, or keeps it and still leaves out its plain members' tests`(@TempDir dir: File) {
+        val (whole, all) = mixedSuite()
+        reachingOnly(File(dir, "none"), null, all).visit(whole)
+        assertFalse(whole.parent.isPresent)
+
+        val (kept, tests) = mixedSuite()
+        val answers = reachingOnly(File(dir, "one"), tests[0], tests).visit(kept)
+        assertEquals(listOf(true to "REACHES_CHANGE", false to "not reachable from the change"), tests.map { answers.getValue(it.uniqueId.toString()) })
+
+        val (other, others) = mixedSuite()
+        val opposite = reachingOnly(File(dir, "other"), others[1], others).visit(other)
+        assertEquals(listOf(true to "CLASS_RUNS_WHOLE", true to "REACHES_CHANGE"), others.map { opposite.getValue(it.uniqueId.toString()) })
+    }
+
+    @Test
+    fun `a JUnit 3 suite left out takes the Platform Suite it leaves empty`(@TempDir dir: File) {
+        fun visited(name: String, vararg beside: String): TestDescriptor {
+            val suite = Registering(platformSuite)
+            Descriptor("[engine:junit-platform-suite]", test = false).addChild(suite)
+            val runner = suiteTree(*twoTests, prefix = "$platformSuite/")
+            suite.addChild(runner.parent.get())
+            beside.forEach { suite.addChild(Descriptor(it, test = true)) }
+            val filter = reachingOnly(File(dir, name), null, leavesOf(runner))
+            assertTrue(filter.apply(runner).excluded())
+            return suite
+        }
+
+        assertFalse(visited("alone").parent.isPresent)
+        assertTrue(visited("beside", "$platformSuite/[method:kept()]").parent.isPresent)
+    }
+
+    @Test
+    fun `an observing run keeps a JUnit 3 suite and records what a selecting run would leave out`(@TempDir dir: File) {
+        val runner = suiteTree(*twoTests)
+        val tests = leavesOf(runner)
+        reachingOnly(dir, null, tests)
+        System.setProperty(AgentContract.OBSERVE_PROPERTY, "true")
+        val filter = SelectionFilter(false)
+
+        assertTrue(filter.visit(runner).values.all { it.first })
+
+        assertTrue(runner.parent.isPresent)
+        for (test in tests.map { it.uniqueId.toString() }) {
+            assertEquals(listOf("#?$test\texcluded\tSKIPPED"), rowsOf(filter, dir, "#?$test"))
+        }
+        assertEquals("[yoriwake] of 2 tests discovered: skipped=2", tallyOf(filter))
+    }
+
+    @Test
+    fun `optimistic mode leaves out a JUnit 3 suite, a test it waives a rule for recorded so`(@TempDir dir: File) {
+        val runner = suiteTree(*twoTests)
+        val (first, second) = leavesOf(runner)
+        reachingOnly(dir, null, listOf(first, second))
+        // The second ran after the changed class was first loaded in its JVM.
+        val alpha = testId("Alpha")
+        File(dir, AgentContract.POSITIONS_FILE).writeText("k\t1\t${first.uniqueId}\nj\t1\t$alpha\nj\t2\t${second.uniqueId}\n")
+        File(dir, AgentContract.FIRST_TOUCH_FILE).writeText("j\t1\tcom.acme.A\n")
+        System.setProperty(AgentContract.MODE_PROPERTY, "optimistic")
+        val filter = SelectionFilter(false)
+
+        filter.visit(runner)
+
+        assertFalse(runner.parent.isPresent)
+        assertEquals(listOf("${first.uniqueId}\texcluded\tSKIPPED"), rowsOf(filter, dir, "${first.uniqueId}"))
+        assertEquals(listOf("${second.uniqueId}\texcluded\tLOOSENED"), rowsOf(filter, dir, "${second.uniqueId}"))
+    }
+
+    @Test
+    fun `a JUnit 3 suite that cannot be removed runs, and is recorded so`(@TempDir dir: File) {
+        for ((index, removal) in listOf<() -> Unit>({ throw IllegalStateException("boom") }, {}).withIndex()) {
+            val runner = suiteTree(*twoTests, removal = removal)
+            val filter = reachingOnly(File(dir, "$index"), null, leavesOf(runner))
+
+            assertTrue(filter.visit(runner).values.all { it.first })
+            for (test in leavesOf(runner)) {
+                assertEquals(listOf("${test.uniqueId}\tincluded\tCLASS_RUNS_WHOLE"), rowsOf(filter, File(dir, "$index"), "${test.uniqueId}"))
+            }
+        }
+    }
+
+    @Test
+    fun `a full run runs a JUnit 3 suite none of whose tests is reached`(@TempDir dir: File) {
+        val runner = suiteTree(*twoTests)
+        reachingOnly(dir, null, leavesOf(runner))
+        System.setProperty(AgentContract.UNMAPPABLE_PATHS_PROPERTY, "build.gradle.kts")
+
+        assertTrue(SelectionFilter(false).visit(runner).values.all { it.first })
+        assertTrue(runner.parent.isPresent)
+    }
+
+    @Test
+    fun `a complement run runs a JUnit 3 suite the selecting run left out`(@TempDir dir: File) {
+        complementing(dir)
+        val runner = suiteTree(*twoTests)
+
+        assertTrue(SelectionFilter(false).visit(runner).values.all { it.first })
+        assertTrue(runner.parent.isPresent)
+    }
+
     private val hiddenIn = "[engine:junit-platform-suite]/[suite:com.acme.S]/[engine:junit-jupiter]"
 
     /** What a run whose change reaches [reached] answers for a class template [id] whose test `a` the map holds. */
@@ -1028,6 +1376,293 @@ class SelectionFilterTest {
         template(dir, id)
 
         assertEquals(true to "NOT_IN_MAP", answer(Descriptor("$id/[method:a()]", test = true)))
+    }
+
+    /** The rows [filter] would write for [id], notes and rule lines left out. */
+    private fun rowsOf(filter: SelectionFilter, dir: File, id: String): List<String> =
+        recordOf(filter, dir).lines().filter { it.startsWith("$id\t") }
+
+    private fun tallyOf(filter: SelectionFilter): String {
+        val run = SelectionFilter::class.java.getDeclaredField("run").apply { isAccessible = true }.get(filter)
+        return run.javaClass.getDeclaredMethod("tallyLine").apply { isAccessible = true }.invoke(run) as String
+    }
+
+    @Test
+    fun `a test discovered twice is judged and recorded once`(@TempDir dir: File) {
+        // Surefire discovers every class to find those with tests, then again to run them.
+        writeMap(dir, record("Alpha", "com.acme.A"), record("Beta", "com.acme.B"))
+        selectingAgainst(dir, "com.acme.A")
+        val filter = SelectionFilter(false)
+
+        val passes = List(2) {
+            listOf("Alpha", "Beta").map { filter.apply(Descriptor(testId(it), test = true)).included() }
+        }
+
+        assertEquals(List(2) { listOf(true, false) }, passes)
+        for (cls in listOf("Alpha", "Beta")) {
+            assertEquals(1, rowsOf(filter, dir, testId(cls)).size, recordOf(filter, dir))
+        }
+        assertTrue(tallyOf(filter).startsWith("[yoriwake] of 2 tests discovered:"), tallyOf(filter))
+    }
+
+    @Test
+    fun `an observing run observes a test discovered twice once`(@TempDir dir: File) {
+        writeMap(dir, record("Alpha", "com.acme.A"), record("Beta", "com.acme.B"))
+        selectingAgainst(dir, "com.acme.A")
+        System.setProperty(AgentContract.OBSERVE_PROPERTY, "true")
+        val filter = SelectionFilter(false)
+
+        repeat(2) { assertTrue(filter.apply(Descriptor(testId("Beta"), test = true)).included()) }
+
+        assertEquals(1, rowsOf(filter, dir, testId("Beta")).size, recordOf(filter, dir))
+        assertEquals(1, rowsOf(filter, dir, "#?${testId("Beta")}").size, recordOf(filter, dir))
+    }
+
+    @Test
+    fun `a test whose judgment fails is recorded once however often it is discovered`(@TempDir dir: File) {
+        writeMap(dir, record("Alpha", "com.acme.A"), record("Beta", "com.acme.B"))
+        selectingAgainst(dir, "com.acme.A")
+        val failing = object : TestDescriptor by Descriptor(testId("Beta"), test = true) {
+            override fun getTags(): Set<org.junit.platform.engine.TestTag> = throw IllegalStateException("boom")
+        }
+        val filter = SelectionFilter(false)
+
+        repeat(2) { assertTrue(filter.apply(failing).included()) }
+
+        assertEquals(listOf("${testId("Beta")}\tincluded\tSELECTION_FAILED"), rowsOf(filter, dir, testId("Beta")))
+    }
+
+    @Test
+    fun `a container left out as a leaf is kept once it is discovered with children`(@TempDir dir: File) {
+        // The earlier answer was for the container alone; leaving it out now would drop its tests undecided.
+        writeMap(dir, record("Alpha", "com.acme.A"), record("Beta", "com.acme.B"))
+        selectingAgainst(dir, "com.acme.A")
+        val filter = SelectionFilter(false)
+        val id = "[engine:junit-jupiter]/[class:Beta]"
+
+        assertTrue(filter.apply(Descriptor(id, test = false)).excluded())
+        val container = Descriptor(id, test = false).apply { addChild(Descriptor(testId("Gamma"), test = true)) }
+
+        assertTrue(filter.apply(container).included())
+    }
+
+    private val platformSuite = "[engine:junit-platform-suite]/[suite:com.acme.PlatformSuite]"
+    private val innerSuite = "$platformSuite/[engine:junit-platform-suite]/[suite:com.acme.InnerSuite]"
+
+    /** A container that may register tests while it runs: a repeated method, or a suite, which always says so. */
+    private open class Registering(id: String) : AbstractTestDescriptor(UniqueId.parse(id), id) {
+        override fun getType() = TestDescriptor.Type.CONTAINER
+        override fun mayRegisterTests() = true
+    }
+
+    /** The tree of the tests [ids], each with the containers its id names, as the engines build it. */
+    private fun treeOf(vararg ids: String, suite: (String) -> AbstractTestDescriptor = ::Registering): TestDescriptor {
+        val nodes = LinkedHashMap<String, AbstractTestDescriptor>()
+        fun nodeOf(id: String): AbstractTestDescriptor = nodes.getOrPut(id) {
+            val type = id.substringAfterLast("/[").removePrefix("[").substringBefore(":")
+            val node = when (type) {
+                "suite" -> suite(id)
+                "test-template" -> Registering(id)
+                else -> Descriptor(id, test = type == "method")
+            }
+            id.substringBeforeLast("/[", "").takeIf(String::isNotEmpty)?.let { nodeOf(it).addChild(node) }
+            node
+        }
+        ids.forEach(::nodeOf)
+        return nodes.values.single(TestDescriptor::isRoot)
+    }
+
+    /** Filters the tree as the launcher does; returns the suites and tests it still holds. */
+    private fun SelectionFilter.discover(root: TestDescriptor): Set<String> {
+        root.accept { descriptor ->
+            val answer = apply(descriptor)
+            if (!descriptor.isRoot && descriptor.children.isEmpty() && answer.excluded()) descriptor.removeFromHierarchy()
+        }
+        root.accept(TestDescriptor::prune)
+        return root.descendants.filter(TestDescriptor::containsTests).map { it.uniqueId.toString() }
+            .filter { Regex("\\[(suite|method|test-template):[^/]*]$").containsMatchIn(it) }.toSet()
+    }
+
+    /** A selecting run whose change reaches `reached()` of a test class only. */
+    private fun selectingInSuites(dir: File, vararg tests: String): SelectionFilter {
+        writeMap(dir, *tests.map { "SUCCESSFUL\t1000000\t${if ("reached" in it) "com.acme.A" else "com.acme.B"}\t$it" }.toTypedArray(),
+            record("Alpha", "com.acme.A"))
+        selectingAgainst(dir, "com.acme.A")
+        return SelectionFilter(false)
+    }
+
+    @Test
+    fun `a Platform Suite goes with the last of its tests left out`(@TempDir dir: File) {
+        val tests = arrayOf(
+            "$platformSuite/[engine:junit-jupiter]/[class:com.acme.One]/[method:a()]",
+            "$platformSuite/[engine:junit-jupiter]/[class:com.acme.Two]/[method:b()]",
+            "$platformSuite/[engine:junit-vintage]/[runner:com.acme.Three]/[method:c()]",
+        )
+        val filter = selectingInSuites(dir, *tests)
+        val root = treeOf(*tests)
+        val suite = root.children.single()
+
+        root.accept { descriptor ->
+            assertEquals(root, suite.parent.orElse(null), "the suite left before its last test")
+            if (filter.apply(descriptor).excluded()) {
+                // The suite stays until its last test is left out.
+                assertEquals(descriptor.uniqueId.toString() != tests.last(), suite.parent.isPresent, "$descriptor")
+                if (suite.parent.isPresent) descriptor.removeFromHierarchy()
+            }
+        }
+
+        assertEquals(emptySet(), root.children)
+        for (test in tests) assertEquals(listOf("$test\texcluded\tSKIPPED"), rowsOf(filter, dir, test))
+    }
+
+    @Test
+    fun `a Platform Suite goes though its vintage runner did not drop a test left out`(@TempDir dir: File) {
+        val tests = arrayOf(
+            "$platformSuite/[engine:junit-vintage]/[runner:com.acme.One]/[method:a()]",
+            "$platformSuite/[engine:junit-jupiter]/[class:com.acme.Two]/[method:b()]",
+        )
+        val filter = selectingInSuites(dir, *tests)
+        val root = treeOf(*tests)
+
+        // Left in the tree, as vintage leaves it until the launcher prunes its class.
+        root.accept { filter.apply(it) }
+
+        assertEquals(emptySet(), root.children)
+    }
+
+    @Test
+    fun `a Platform Suite goes again when it is discovered again`(@TempDir dir: File) {
+        val test = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.One]/[method:a()]"
+        val filter = selectingInSuites(dir, test)
+
+        repeat(2) { assertEquals(emptySet(), filter.discover(treeOf(test))) }
+
+        assertEquals(1, rowsOf(filter, dir, test).size)
+    }
+
+    @Test
+    fun `a Platform Suite with a test left keeps it, wherever it is`(@TempDir dir: File) {
+        val one = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.One]"
+        val skipped = "$one/[method:a()]"
+        for ((index, kept) in listOf(
+            "$one/[method:reached()]",
+            "$one/[nested-class:Inner]/[method:reached()]",
+            "$platformSuite/[engine:junit-jupiter]/[class:com.acme.Two]/[method:reached()]",
+            "$platformSuite/[engine:junit-vintage]/[runner:com.acme.Three]/[method:reached()]",
+            "$one/[test-template:reached()]",
+            "$innerSuite/[engine:junit-jupiter]/[class:com.acme.Two]/[method:reached()]",
+        ).withIndex()) {
+            for (tests in listOf(arrayOf(skipped, kept), arrayOf(kept, skipped))) {
+                val filter = selectingInSuites(File(dir, "$index-${tests[0] == kept}"), *tests)
+                val left = filter.discover(treeOf(*tests))
+
+                assertContains(left, kept)
+                assertContains(left, platformSuite)
+                assertFalse(skipped in left, left.toString())
+            }
+        }
+    }
+
+    @Test
+    fun `a Platform Suite with a test the map has never seen keeps it`(@TempDir dir: File) {
+        val skipped = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.One]/[method:a()]"
+        val new = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.Two]/[method:added()]"
+
+        assertEquals(setOf(platformSuite, new), selectingInSuites(dir, skipped).discover(treeOf(skipped, new)))
+    }
+
+    @Test
+    fun `a suite inside a Platform Suite goes on its own, and takes the outer one when nothing is left`(@TempDir dir: File) {
+        val inner = "$innerSuite/[engine:junit-jupiter]/[class:com.acme.One]/[method:a()]"
+        val outer = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.Two]"
+        val reached = "$outer/[method:reached()]"
+
+        assertEquals(
+            setOf(platformSuite, reached),
+            selectingInSuites(File(dir, "kept"), inner, reached).discover(treeOf(inner, reached)),
+        )
+        for ((index, tests) in listOf(
+            arrayOf(inner),
+            arrayOf(inner, "$outer/[method:b()]"),
+            arrayOf("$outer/[method:b()]", inner),
+        ).withIndex()) {
+            assertEquals(emptySet(), selectingInSuites(File(dir, "$index"), *tests).discover(treeOf(*tests)))
+        }
+    }
+
+    @Test
+    fun `a Platform Suite that held no test to begin with stays, and keeps the suite around it`(@TempDir dir: File) {
+        val skipped = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.One]/[method:a()]"
+
+        assertEquals(setOf(platformSuite), selectingInSuites(File(dir, "alone")).discover(treeOf(platformSuite)))
+        assertEquals(
+            setOf(platformSuite, innerSuite),
+            selectingInSuites(File(dir, "inner"), skipped).discover(treeOf(skipped, innerSuite)),
+        )
+    }
+
+    @Test
+    fun `a test with children of its own keeps its Platform Suite`(@TempDir dir: File) {
+        // The launcher ignores the exclusion of a descriptor with children, so the test runs.
+        val feature = "$platformSuite/[engine:other]/[method:whole()]"
+        val step = "$feature/[method:step()]"
+
+        assertEquals(
+            setOf(platformSuite, feature),
+            selectingInSuites(dir, feature, step).discover(treeOf(feature, step)),
+        )
+    }
+
+    @Test
+    fun `a container that may register tests keeps its Platform Suite though its listed ones are left out`(@TempDir dir: File) {
+        val template = "$platformSuite/[engine:other]/[test-template:grows()]"
+        val listed = "$template/[method:a()]"
+
+        assertEquals(setOf(platformSuite, template), selectingInSuites(dir, listed).discover(treeOf(listed)))
+    }
+
+    @Test
+    fun `a Platform Suite whose tests a complement run leaves out goes, and one with a test to run stays`(@TempDir dir: File) {
+        val ran = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.One]/[method:a()]"
+        val notRun = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.One]/[method:b()]"
+        complementing(dir, ran)
+
+        assertEquals(emptySet(), SelectionFilter(false).discover(treeOf(ran)))
+        assertEquals(setOf(platformSuite, notRun), SelectionFilter(false).discover(treeOf(ran, notRun)))
+    }
+
+    @Test
+    fun `an observing run leaves a Platform Suite whole`(@TempDir dir: File) {
+        val test = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.One]/[method:a()]"
+        selectingInSuites(dir, test)
+        System.setProperty(AgentContract.OBSERVE_PROPERTY, "true")
+
+        assertEquals(setOf(platformSuite, test), SelectionFilter(false).discover(treeOf(test)))
+    }
+
+    @Test
+    fun `a Platform Suite that cannot be removed still has its test left out`(@TempDir dir: File) {
+        val inner = "$innerSuite/[engine:junit-jupiter]/[class:com.acme.One]/[method:a()]"
+        for ((index, removal) in listOf<() -> Unit>({ throw IllegalStateException("boom") }, {}).withIndex()) {
+            val filter = selectingInSuites(File(dir, "$index"), inner)
+            val stuck = { id: String ->
+                if (id != innerSuite) Registering(id)
+                else object : Registering(id) {
+                    override fun removeFromHierarchy() = removal()
+                }
+            }
+
+            assertEquals(setOf(platformSuite, innerSuite), filter.discover(treeOf(inner, suite = stuck)))
+            assertEquals(listOf("$inner\texcluded\tSKIPPED"), rowsOf(filter, File(dir, "$index"), inner))
+        }
+    }
+
+    @Test
+    fun `a container another engine calls a suite is no Platform Suite`(@TempDir dir: File) {
+        val own = "[engine:other]/[suite:com.acme.PlatformSuite]"
+        val test = "$own/[method:a()]"
+
+        assertEquals(setOf(own), selectingInSuites(dir, test).discover(treeOf(test)))
     }
 
     @Test
