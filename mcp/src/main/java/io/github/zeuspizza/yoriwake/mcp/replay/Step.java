@@ -13,7 +13,8 @@ import java.util.regex.Pattern;
 final class Step {
 
     private static final Pattern CLASS = Pattern.compile("\\[class:([^\\]]+)\\]");
-    private static final Pattern NESTED = Pattern.compile("\\[nested-class:([^\\]]+)\\]");
+    // fq-: how JUnit 5.14.5 and 6.2 name a nested class declared in a supertype, by its binary name.
+    private static final Pattern NESTED = Pattern.compile("\\[(?:nested-class:|fq-nested-class:(?:[^\\]]*\\$)?)([^\\]]+)\\]");
     private static final Pattern METHOD = Pattern.compile("\\[(?:method|test-template|test-factory):([^\\]]+)\\]");
 
     private Step() {
@@ -99,7 +100,7 @@ final class Step {
         return false;
     }
 
-    /** The test's class as the JVM names it, nested classes joined by {@code $}; null when the id has none. */
+    /** The class the test runs under, nested classes joined by {@code $}; null when the id has none. */
     static String className(String id) {
         Matcher top = CLASS.matcher(id);
         if (!top.find()) {
@@ -113,6 +114,15 @@ final class Step {
         return name.toString();
     }
 
+    /**
+     * The class a build's own filter names to run the test alone: as {@link #className}, but without
+     * a nested class declared in a supertype, whose test Gradle 9 finds by the subclass only.
+     */
+    static String filterClass(String id) {
+        int inherited = id.indexOf("/[fq-nested-class:");
+        return className(inherited < 0 ? id : id.substring(0, inherited));
+    }
+
     /** The method part of the id as written there, such as {@code adds()}; null for a class-level id. */
     static String method(String id) {
         Matcher method = METHOD.matcher(id);
@@ -121,7 +131,7 @@ final class Step {
 
     /** The {@code --tests} filter that runs the test alone: its class, and its method by name. */
     static String filter(String id) {
-        String className = className(id);
+        String className = filterClass(id);
         String method = method(id);
         if (className == null) {
             return null;
@@ -132,7 +142,9 @@ final class Step {
 
     /**
      * The re-run's result for {@code id} from the trial's per-test lines ({@code result \t class \t
-     * name}): failed when any matching line failed, passed when one passed, else no result.
+     * name}): failed when any matching line failed, passed when one passed, else no result. None
+     * for a nested class declared in a supertype: a line names the declaring class, so it does not
+     * say which subclass ran the test.
      */
     static Classify.Outcome outcome(List<String> trialTests, String id) {
         String className = className(id);

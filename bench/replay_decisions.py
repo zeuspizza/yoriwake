@@ -59,7 +59,8 @@ INPUT_NOTE_PREFIX = "input."
 UNION_FILES = ("loaded.txt", "loaded-scope", "loaded-provenance")
 CONTAINER_SEGMENT = re.compile(r"\[(test-template|test-factory|dynamic-container)[^\]]*\]$")
 # The descriptor ids a class and method can be read from, for the three engines the corpus runs.
-CLASS_SEGMENT = re.compile(r"\[(?:class|runner|spec|nested-class):([^\]]+)\]")
+CLASS_SEGMENT = re.compile(
+    r"\[(?:(?:class|runner|spec|nested-class):|fq-nested-class:(?:[^\]]*\$)?)([^\]]+)\]")
 METHOD_SEGMENT = re.compile(r"\[(?:method|test|feature|test-template|iteration):([^\]]+)\]")
 
 

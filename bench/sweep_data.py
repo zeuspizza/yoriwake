@@ -480,7 +480,8 @@ def widest_windows(map_dir, classes, top=5):
 
 
 # The descriptor segments a class and method are read from, as replay_decisions.name_of reads them.
-_CLASS_SEGMENT = re.compile(r"\[(?:class|runner|spec|nested-class):([^\]]+)\]")
+_CLASS_SEGMENT = re.compile(
+    r"\[(?:(?:class|runner|spec|nested-class):|fq-nested-class:(?:[^\]]*\$)?)([^\]]+)\]")
 _METHOD_SEGMENT = re.compile(r"\[(?:method|test|feature|test-template|iteration):([^\]]+)\]")
 
 

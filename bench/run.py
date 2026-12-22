@@ -3961,7 +3961,7 @@ def ran_but_passed(induced, selected_failed, missed, undetermined, nondeterminis
 # A decision record's segments, as `replay_decisions.name_of` reads them: which class a test belongs
 # to, and the method of a plain test -- Jupiter's `[method:m(fq.Type)]` or Vintage's
 # `[test:m(fq.Class)]`. A template, factory, feature or dynamic test is not a plain method.
-RECORD_CLASS_SEGMENT = re.compile(r"\[(class|class-template|runner|spec|nested-class):([^\]]+)\]")
+RECORD_CLASS_SEGMENT = re.compile(r"\[(class|class-template|runner|spec|(?:fq-)?nested-class):([^\]]+)\]")
 RECORD_PLAIN_SEGMENT = re.compile(r"\[(method|test):([^\]]+)\]$")
 RECORD_SEPARATOR = "]/["
 
@@ -3975,8 +3975,18 @@ def record_class(test_id):
     name = None
     for kind, value in RECORD_CLASS_SEGMENT.findall(test_id):
         value = urllib.parse.unquote(value)
-        name = f"{name}${value}" if kind == "nested-class" and name else value
+        if kind == "fq-nested-class":
+            value = value.rpartition("$")[2]
+        name = f"{name}${value}" if kind.endswith("nested-class") and name else value
     return name
+
+
+def result_class(test_id):
+    """The class the results XML names a recorded id by: `record_class`'s, but for a nested class
+    declared in a supertype, which the XML names by its declaring class. JUnit 5.14.5 and 6.2 write
+    that name in the id (`fq-nested-class`); an earlier id does not say where it is declared."""
+    _, inherited, rest = test_id.rpartition("[fq-nested-class:")
+    return record_class(f"[class:{rest}") if inherited else record_class(test_id)
 
 
 def record_plain_name(test_id):
@@ -4018,7 +4028,7 @@ class RecordIndex:
         for test, verdict in decisions["decided"]:
             if test not in leaves:
                 continue
-            cls = record_class(test)
+            cls = result_class(test)
             if cls is None:
                 continue
             if verdict.partition("/")[0] == "included":

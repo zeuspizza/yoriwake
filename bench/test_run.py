@@ -2517,16 +2517,21 @@ def case_attribution_reads_every_record_shape():
                      "[test:next%5BUtf8%5D(p.V)]")
     nested = f"{_ENGINE}/[class-template:p.Outer]/[nested-class:Inner]/[method:n()]"
     plain_nested = f"{_ENGINE}/[class:p.Plain]/[nested-class:Inner]/[method:o()]"
+    # A nested class two classes inherit: the XML names both tests by the class that declares it.
+    inherited = [f"{_ENGINE}/[class:p.{sub}]/[fq-nested-class:p.Base$Inner]/[method:{method}()]"
+                 for sub, method in (("Sub", "both"), ("Other", "both"), ("Sub", "one"))]
     param = f"{_ENGINE}/[class:p.J]/[method:k(org.junit.jupiter.api.TestInfo, int)]"
     spock = "[engine:spock]/[spec:p.S]/[feature:$spock_feature_0_1]"
     kotest = "[engine:kotest]/[spec:p.K]/[test:a context]/[test:a leaf]"
     others = {cls: f"{_ENGINE}/[class:{cls}]/[method:other()]"
-              for cls in ("p.V", "p.Outer$Inner", "p.Plain$Inner", "p.J", "p.S", "p.K")}
-    record = _record(included=[vintage, parameterized, nested, plain_nested, param, spock, kotest],
+              for cls in ("p.V", "p.Outer$Inner", "p.Plain$Inner", "p.J", "p.S", "p.K",
+                          "p.Base$Inner")}
+    record = _record(included=[vintage, parameterized, nested, plain_nested, param, spock, kotest, *inherited],
                      excluded=list(others.values()))
     keys = _xml_keys(record)
     for test, shared in ((("p.V", "m"), False), (("p.V", "next[Utf8]"), False),
                          (("p.Outer$Inner", "n"), False), (("p.Plain$Inner", "o"), False),
+                         (("p.Base$Inner", "one"), False), (("p.Base$Inner", "both"), True),
                          (("p.J", "k(TestInfo, int)"), False), (("p.S", "a feature"), True),
                          (("p.K", "a leaf"), True), (("p.Missing", "x"), True)):
         if keys.shared(test) is not shared:
@@ -5337,6 +5342,15 @@ def case_a_complement_runs_the_dropped_tests_classes_whole():
                            _id("p.DropTest", "d")])
     if run.complement_classes(decisions) != ["p.DropTest", "p.Outer"]:
         failures += fail(f"the complement's classes are {run.complement_classes(decisions)}")
+    inherited = f"{_JUP}/[class:p.SubTest]/[fq-nested-class:p.Base$Inner]/[method:e()]"
+    deeper = inherited.replace("/[method:", "/[nested-class:Deep]/[method:")
+    named = [name(test) for test in (inherited, deeper) for name in (run.record_class, run.result_class)]
+    if named != ["p.SubTest$Inner", "p.Base$Inner", "p.SubTest$Inner$Deep", "p.Base$Inner$Deep"]:
+        failures += fail(f"an inherited nested class is named {named}")
+    if run.sweep_data._decided_name(inherited) != ("Inner", "e"):
+        failures += fail("an inherited nested class is not named as an own one in a decided name")
+    if run.complement_classes(_narrowed([], [inherited])) != ["p.SubTest"]:
+        failures += fail("the complement of an inherited nested test does not run its subclass")
     if run.complement_filters(["p.Outer"]) != ["--tests", "p.Outer", "--tests", "p.Outer$*"]:
         failures += fail("the complement does not run a class whole, nested classes included")
     unnamed = _narrowed([], [f"{_JUP}/[test-factory:x()]"])

@@ -221,7 +221,7 @@ def loosened_keys(explanations, ran):
     for explanation in explanations:
         for entry in explanation.get("loosened") or []:
             test = entry.get("test") if isinstance(entry, dict) else None
-            cls = run.record_class(test or "")
+            cls = run.result_class(test or "")
             if not cls:
                 continue
             plain = run.record_plain_name(test)
@@ -470,7 +470,7 @@ WHOLE_CLASS = ("CLASS_GRANULARITY", "CLASS_RUNS_WHOLE")
 WHOLE_CLASS_REASON = "whole classes"
 # A class template a Platform Suite hides the tests of is decided whole, by its class's own id. The
 # query lists the tests the map holds, so it can neither list that id nor announce it.
-HIDDEN_TEMPLATE = re.compile(r"/\[(nested-)?class-template:[^/]*\]$")
+HIDDEN_TEMPLATE = re.compile(r"/\[((fq-)?nested-)?class-template:[^/]*\]$")
 
 
 # The id segments that name a test's class, as the product's `QueryAnswer.classOf` reads them.
@@ -487,6 +487,9 @@ def class_of(test_id):
             found = value
         elif kind == "nested-class" and found is not None:
             found = f"{found}${value}"
+        elif kind == "fq-nested-class" and found is not None:
+            # Declared in a supertype: named by its binary name, and run under the class above it.
+            found = f"{found}${value.rpartition('$')[2]}"
     return found
 
 

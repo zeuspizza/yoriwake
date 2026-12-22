@@ -83,6 +83,13 @@ public final class QueryAnswer {
             if (className != null) {
                 classes.add(className);
             }
+            if (id.contains("/[fq-nested-class:")) {
+                // The subclass may hold no test of its own, and its file names none of these.
+                String subclass = classOf(id.substring(0, id.indexOf("/[fq-nested-class:")));
+                if (subclass != null) {
+                    classes.add(subclass);
+                }
+            }
             String lifted = discoveryLevel(id);
             // A test, unless it was lifted to a container. Spock's data-driven feature is both, and
             // the filter judges it as a test.
@@ -123,7 +130,7 @@ public final class QueryAnswer {
         if (alwaysRun.size() == 0) {
             return false;
         }
-        boolean pinned = alwaysRun.matches(FilterRule.nameOf(id));
+        boolean pinned = alwaysRun.matches(FilterRule.nameOf(id)) | alwaysRun.matches(inheritedNameOf(id));
         String className = classOf(id);
         if (className != null) {
             String method = methodOf(id);
@@ -171,6 +178,11 @@ public final class QueryAnswer {
                 found = segment[1];
             } else if ("nested-class".equals(kind) && found != null) {
                 found = found + "$" + segment[1];
+            } else if ("fq-nested-class".equals(kind) && found != null) {
+                // How JUnit 5.14.5 and 6.2 write a nested class declared in a supertype of the class
+                // above it: by the declaring class's binary name, which the test does not run under.
+                // The id does not say where a simple name holding a $ starts: its last part is taken.
+                found = found + "$" + segment[1].substring(segment[1].lastIndexOf('$') + 1);
             }
         }
         return found;
@@ -187,9 +199,19 @@ public final class QueryAnswer {
         if (id.contains("[engine:junit-vintage]/[runner:")) {
             return classOf(id);
         }
-        String className = id.contains("/[nested-class:") ? classOf(id) : null;
+        String className = id.contains("nested-class:") ? classOf(id) : null;
         String method = className == null ? null : methodOf(id);
         return method == null ? className : className + "." + method;
+    }
+
+    /**
+     * {@link FilterRule#nameOf} of {@code id} as JUnit wrote it before 5.14.5, {@code Inner.method}
+     * for a nested class declared in a supertype; null for an id that names none. Beside the name of
+     * the id itself, never in its place: a pattern may name either.
+     */
+    public static String inheritedNameOf(String id) {
+        return !id.contains("/[fq-nested-class:") ? null
+                : FilterRule.nameOf(id.replaceAll("/\\[fq-nested-class:(?:[^\\]]*\\$)?", "/[nested-class:"));
     }
 
     /**

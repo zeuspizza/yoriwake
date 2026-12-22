@@ -253,7 +253,7 @@ final class MavenBuild implements Build {
         }
         Set<String> filters = new LinkedHashSet<>();
         for (String id : ids) {
-            String className = Step.className(id);
+            String className = Step.filterClass(id);
             String method = Step.method(id);
             if (className != null) {
                 int paren = method == null ? -1 : method.indexOf('(');

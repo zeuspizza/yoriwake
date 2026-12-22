@@ -318,6 +318,59 @@ class EngineSupportTest {
     }
 
     @Test
+    fun `a pin or a scoped dependsOn naming an inherited nested class under its subclass runs its test on JUnit 5_14_5`(@TempDir dir: File) {
+        project(
+            dir,
+            """
+                testImplementation(platform("org.junit:junit-bom:5.14.5"))
+                testImplementation("org.junit.jupiter:junit-jupiter")
+                testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+            """.trimIndent(),
+            "useJUnitPlatform()",
+            twice("Alpha", "n * 2"), twice("Beta", "n * 2"),
+            "src/test/java/dev/engine/Contract.java" to """
+                package dev.engine;
+                import org.junit.jupiter.api.*;
+                abstract class Contract {
+                    @Nested class Save { @Test void inherited() { new Alpha().twice(1); } }
+                }
+            """.trimIndent(),
+            "src/test/java/dev/engine/AlphaTest.java" to "package dev.engine;\nclass AlphaTest extends Contract {}\n",
+            "src/test/java/dev/engine/BetaTest.java" to """
+                package dev.engine;
+                class BetaTest { @org.junit.jupiter.api.Test void reached() { new Beta().twice(1); } }
+            """.trimIndent(),
+            "fixtures/data.json" to "{}\n",
+        )
+        File(dir, "build.gradle.kts").appendText(
+            """
+
+            yoriwake {
+                pathIgnore.add("fixtures/**")
+                providers.gradleProperty("scoped").orNull?.let { dependsOn("test", "fixtures/**", it) }
+            }
+            """.trimIndent()
+        )
+        File(dir, ".gitignore").writeText("build/\n.gradle/\n")
+        git(dir, "init")
+        git(dir, "commit", "--allow-empty", "-m", "base")
+        git(dir, "add", ".")
+        git(dir, "commit", "-m", "sample")
+        runner(dir, "test").build()
+        File(dir, "src/main/java/dev/engine/Beta.java").writeText(twice("Beta", "n + n").second)
+        File(dir, "fixtures/data.json").writeText("{ \"a\": 1 }\n")
+        val ran = { naming: String ->
+            File(dir, "build/test-results").deleteRecursively()
+            runner(dir, "test", "-Pyoriwake.select", naming).build()
+            ranCases(dir).map { it.substringAfterLast(".").substringBefore("(") }.toSet()
+        }
+
+        assertEquals(setOf("reached"), ran("-Pyoriwake.alwaysRun=dev.engine.NoSuchTest"))
+        assertEquals(setOf("reached", "inherited"), ran("-Pyoriwake.alwaysRun=dev.engine.AlphaTest\$Save"))
+        assertEquals(setOf("reached", "inherited"), ran("-Pscoped=dev.engine.AlphaTest\$Save"))
+    }
+
+    @Test
     fun `Jupiter's parallel mode switched on by a task action on JUnit 6 records nothing`(@TempDir dir: File) {
         // The plugin reads the build script before any task action runs, so only the agent, reading
         // the configuration through the JUnit Platform's API, sees the switch. A recording run, as a

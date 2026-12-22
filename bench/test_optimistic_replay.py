@@ -67,6 +67,10 @@ def case_class_rounding_keeps_a_sibling_only_while_its_class_has_a_test_that_sta
         failures += fail("b runs with a, which stays")
     if _id("p.U", "e") in stays:
         failures += fail("no test of p.U stays, so its rounding brings nothing back")
+    for segment in ("nested-class:N", "fq-nested-class:p.Base$N"):
+        nested = "[engine:junit-jupiter]/[class:p.V]/[" + segment + "]/[method:n()]"
+        if nested not in opt.kept({_id("p.V", "own"): ("reaches-change",), nested: ("class-granularity",)}, opt.PAIR):
+            failures += fail(f"rounding keeps the outermost class whole, with its {segment}")
     if opt.kept(rules, opt.PAIR, rounding=False) != {A}:
         failures += fail("without rounding only a stays")
     return failures
@@ -92,11 +96,14 @@ def case_failures_join_through_escapes_nested_classes_templates_and_display_name
     vintage = ("[engine:junit-vintage]/[runner:p.R]/[test:%5BV%5D]/"
                "[test:next%5BV%5D(p.R)]")
     nested = "[engine:junit-jupiter]/[class:p.O]/[nested-class:N]/[method:m()]"
+    inherited = "[engine:junit-jupiter]/[class:p.O]/[fq-nested-class:p.Base$N]/[method:i()]"
+    deeper = inherited.replace("/[method:i()]", "/[nested-class:D]/[method:j()]")
     template = "[engine:junit-jupiter]/[class:p.K]/[test-template:t(p.K$Args)]"
     spock = "[engine:spock]/[spec:p.S]/[feature:$spock_feature_0_0]"
-    joiner = opt.Joiner({vintage: (), nested: (), template: (), spock: ()})
+    joiner = opt.Joiner({vintage: (), nested: (), inherited: (), deeper: (), template: (), spock: ()})
     expected = {"p.R::next[V]": ("exact", [vintage]), "p.R::[V] > next[V]": ("method", [vintage]),
                 "p.O$N::m": ("exact", [nested]),
+                "p.Base$N::i": ("exact", [inherited]), "p.Base$N$D::j": ("exact", [deeper]),
                 'p.K::"t(Args).args=x"': ("method", [template]),
                 "p.S::reads [a: 1, #0]": ("class", [spock]),
                 "p.Z::m": (None, [])}

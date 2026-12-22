@@ -218,6 +218,10 @@ public class SelectionFilter implements PostDiscoveryFilter {
                 names.add(name.replace('$', '.'));
             }
         }
+        String inherited = QueryAnswer.inheritedNameOf(id);
+        if (inherited != null) {
+            names.add(inherited);
+        }
         return run.declaredSelects(names.toArray(new String[0]));
     }
 
@@ -300,6 +304,7 @@ public class SelectionFilter implements PostDiscoveryFilter {
             AlwaysRun alwaysRun = run.alwaysRun();
             String id = descriptor.getUniqueId().toString();
             boolean pinned = alwaysRun.matches(FilterRule.nameOf(id));
+            pinned |= alwaysRun.matches(QueryAnswer.inheritedNameOf(id));
             String ran = QueryAnswer.ranAs(id);
             if (ran != null) {
                 pinned |= alwaysRun.matches(ran);
@@ -575,7 +580,8 @@ public class SelectionFilter implements PostDiscoveryFilter {
      */
     private static boolean hidesTests(TestDescriptor descriptor) {
         List<UniqueId.Segment> segments = descriptor.getUniqueId().getSegments();
-        String type = segments.get(segments.size() - 1).getType();
+        // JUnit 5.14.5 and 6.2 start the type of a nested class declared in a supertype with fq-.
+        String type = segments.get(segments.size() - 1).getType().replaceFirst("^fq-", "");
         return descriptor.getChildren().isEmpty()
                 && ("class-template".equals(type) || "nested-class-template".equals(type));
     }
