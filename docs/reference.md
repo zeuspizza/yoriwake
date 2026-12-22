@@ -307,9 +307,7 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   [Who can write the map you restore](#who-can-write-the-map-you-restore).
 - a class of the task's own output compiled for a newer Java than the plugin reads, or than the
   project's JaCoCo officially instruments (`class-file-unsupported`), or a test JVM newer than the
-  agent reads (`test-jvm-unsupported`); see [New JDKs](#new-jdks);
-- a task in the same build makes a GraalVM native test image from the ids of the tests this task runs
-  (`native-test-ids`); see [GraalVM native tests](#graalvm-native-tests).
+  agent reads (`test-jvm-unsupported`); see [New JDKs](#new-jdks).
 
 Tests named on the command line with `--tests`, or added to the task's filter after the build
 script ran, all run: a selecting run declines selection for that task (`tests-named`), runs every
@@ -923,24 +921,30 @@ same.
 
 ## GraalVM native tests
 
-GraalVM's `org.graalvm.buildtools.native` plugin has the test task list the ids of the tests it ran,
-and `nativeTestCompile` builds the native test image from that list alone. A test yoriwake leaves out
-would be missing from the image too, and `nativeTest` would pass without it.
+GraalVM's native plugins (`org.graalvm.buildtools.native` on Gradle,
+`org.graalvm.buildtools:native-maven-plugin` on Maven) have the test run list the ids of the tests that
+ran, and build the native test image from that list alone: a test missing from it is never tested
+natively, and the build passes.
+Tested with version 1.1.21 of both plugins and images built by GraalVM Community 17.0.9.
 
-- **`test` and `nativeTest` in one build** run every test, and the console names the image build.
-  The reason is that the selection comes from what the tests ran on the JVM: a test no change reaches
-  there can still fail natively, where reachability metadata or build arguments changed.
-- **To keep narrowing**, run `test` with `-Pyoriwake.select` in a build without `nativeTest`, and
-  `test nativeTest` in another. Going from the first to the second in one checkout runs `test` again.
-- **Unaffected:** `nativeCompile`, which takes no test ids; a build without a native image; an
-  observing run, which leaves nothing out; and tests named with `--tests`, which are your own filter.
-- **A complement run** (`-Pyoriwake.complement`) that makes the image runs every test and records. A
-  budgeted recording (`-Pyoriwake.isolatedCaptureBudget`) that makes it records every class in shared
-  JVMs, since the classes it isolates run in a later task the image build does not wait for.
-- **Not covered:** `nativeTest -x test` after a build whose `test` narrowed builds the image from the
-  ids that run left; run `test nativeTest` instead. Nor is a build script that hands the image build a
-  copy of the test task's ids. Nor is Maven, whose `org.graalvm.buildtools:native-maven-plugin` builds
-  its image from the ids Surefire and Failsafe wrote: leave `-Dyoriwake.select` off there.
+- **An image made from a narrowed run holds every test.** A selecting or complement run adds the ids of
+  the tests it left out, in a file of its own (`junit-platform-unique-ids-yoriwake-…txt`) beside JUnit's.
+  It narrows on the JVM only: a test no change reaches there can still fail natively, where
+  reachability metadata or build arguments changed. It holds for an image made in the same build and in
+  a later one (`nativeTest -x test`).
+- A test the build itself leaves out, by a tag or a name filter, is not added.
+- If that file cannot be written, the console says that an image made from there lacks the tests, and
+  on Gradle the test task is not up to date for the next build.
+- **A budgeted recording** (`-Pyoriwake.isolatedCaptureBudget`, Gradle) in a build that makes the image
+  records every class in shared JVMs, since the classes it isolates run in a later task the image build
+  does not wait for.
+- **A project that turns on JUnit's `UniqueIdTrackingListener` itself**, without GraalVM's plugin, gets
+  the ids of the tests that ran and no others, unless a task of the same Gradle build makes a native test
+  image from them.
+- **On Maven the lists stay until `mvn clean`**, JUnit's and this one: the image can still name a test
+  since renamed or removed, as it does without yoriwake.
+- **Not covered:** `nativeTest -x test` after a budgeted recording whose `testYoriwakeIsolated` did not
+  run builds the image without the classes it was to run; run `test nativeTest` instead.
 
 ## Kover
 
@@ -1198,9 +1202,6 @@ in 0.10.0 too.
   classpath](#generated-files-on-the-test-classpath) or to use a changed dependency jar, its class
   can be left out. A changed class of your build runs it, except in the last class of a test JVM. Pin
   such a class with `alwaysRun`.
-- **On Maven, GraalVM native tests are built after a run that left tests out.** `native-maven-plugin`'s
-  `test` goal builds its image from the ids of the tests that ran on the JVM, so the image holds only
-  those. Run the build that makes the image without `-Dyoriwake.select`.
 - **A resource names another module's file in an unusual form** (since 0.6.0). When the only thing
   that names the file is a resource of the tested module that is compressed, or in an encoding that
   does not keep ASCII bytes as they are and is not UTF-16, the name is not found, and an edit to the

@@ -9,6 +9,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.NARROW_PLAIN_JU
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.NARROW_PLAIN_RUNNERS_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.LOADED_DIR_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.NATIVE_REVIEWED_STRICT_PROPERTY
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.NATIVE_TEST_IDS_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.MAP_DIR_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.MODE_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.OBSERVE_PROPERTY
@@ -64,6 +65,7 @@ import io.github.zeuspizza.yoriwake.gradle.facts.earlyFiles
 import io.github.zeuspizza.yoriwake.gradle.facts.moduleIdentities
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
+import io.github.zeuspizza.yoriwake.gradle.report.NativeImageIds
 import io.github.zeuspizza.yoriwake.gradle.runPlan
 import io.github.zeuspizza.yoriwake.gradle.tasks.AuditTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.DoctorTask
@@ -315,6 +317,23 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 test.doFirst(YORIWAKE_ACTION) { test.logger.lifecycle("[yoriwake] ${test.path}: $line") }
             }
         }
+        // Applied by now, if at all: this runs once every build script has. Only the task an image is made
+        // from has JUnit's listener on; any other test task writes nothing.
+        if ((selecting || runPlan.complementing) && project.plugins.hasPlugin(GRAALVM_PLUGIN)) {
+            test.systemProperty(NATIVE_TEST_IDS_PROPERTY, "true")
+        } else if (selecting || runPlan.complementing) {
+            // Another project's image may be made from the ids this task lists. An input: without it, `test`
+            // would be up to date in a build that makes the image after one that listed none left out.
+            val image = nativeTestImageBuild(project, test, buildMemo)
+            test.inputs.property("yoriwake.nativeTestIdsReadBy", image).optional(true)
+            test.doFirst(YORIWAKE_ACTION) { if (image.isPresent) test.systemProperty(NATIVE_TEST_IDS_PROPERTY, "true") }
+        }
+        if (selecting || runPlan.complementing) {
+            // A list that could not be written is said by the run that tried: up to date or from the cache,
+            // the next build would make the image without those tests and say nothing.
+            test.outputs.upToDateWhen { !NativeImageIds.notListed(mapDir) }
+            test.outputs.doNotCacheIf("the last run could not list the tests it left out") { NativeImageIds.notListed(mapDir) }
+        }
         if (runPlan.observing) {
             // Beside the selecting properties configureSelection sets, or a decline's refusal.
             test.systemProperty(OBSERVE_PROPERTY, "true")
@@ -378,14 +397,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // Registered in this order because `doFirst` prepends: the recorder must run before the
         // parallelism check can throw, so `yoriwakeAudit` can name the cause; the isolation after
         // that check, which may switch capture off.
-        val imageBuild = nativeTestImageBuild(project, test, buildMemo)
-        if (runPlan.selecting || runPlan.complementing || settings.isolatedCaptureBudget != null) {
-            // An input of every run that may leave tests to another: without it, `test` would be up to
-            // date in a build that makes the image after one that left tests out of the same tree.
-            test.inputs.property("yoriwake.nativeTestIds", imageBuild).optional(true)
-        }
         isolateWhileCapturing(test, runPlan)
-        isolateWithinBudget(test, runPlan, mapDir, fromBuildScript, imageBuild)
+        isolateWithinBudget(project, test, runPlan, mapDir, fromBuildScript, buildMemo)
         refuseInJvmParallelism(
             test, mapDir, runPlan.declines.firstOrNull()?.kind, runPlan.observing,
             values[SettingsCatalog.recordSequentially], recording = runPlan.asked == RunPlan.Kind.RECORD,
@@ -396,14 +409,12 @@ internal class TestTaskWiring(internal val settings: Settings) {
         recordTaskFacts(test, mapDir)
         if (runPlan.declines.isEmpty()) {
             // Registered before the marker's deletion, so it runs after it and may write one.
-            if (runPlan.complementing) {
-                configureComplement(project, test, mapDir, runPlan, agent, buildMemo, lineEndingsStrict, imageBuild)
-            }
+            if (runPlan.complementing) configureComplement(project, test, mapDir, runPlan, agent, buildMemo, lineEndingsStrict)
             // One a declined run left when its decode never ran must not discard this capture.
             val leftAlone = declinedLeftAloneMarker(recordsDir)
             test.doFirst(YORIWAKE_ACTION) { leftAlone.delete() }
             configureSelection(project, test, mapDir, buildMemo, runPlan, fromBuildScript, values, environment,
-                projectDir, declarations.filter { it.task == test.name }, imageBuild)
+                projectDir, declarations.filter { it.task == test.name })
         } else {
             declineSelection(test, mapDir, runPlan)
         }
@@ -852,7 +863,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
      * Registered beside [isolateWhileCapturing], so it runs after the refusals that switch capture off.
      */
     private fun isolateWithinBudget(
-        test: Test, runPlan: RunPlan, mapDir: File, fromBuildScript: TestPatterns, imageBuild: Provider<String>,
+        project: Project, test: Test, runPlan: RunPlan, mapDir: File, fromBuildScript: TestPatterns, buildMemo: BuildMemo?,
     ) {
         val budget = settings.isolatedCaptureBudget ?: return
         val pending = File(mapDir, IsolatedPick.PENDING_FILE)
@@ -880,6 +891,10 @@ internal class TestTaskWiring(internal val settings: Settings) {
         test.outputs.upToDateWhen { false }
         val forks = settings.isolatedCaptureForks
         val companion = IsolatedCompanion.nameFor(test.name)
+        val imageBuild = nativeTestImageBuild(project, test, buildMemo)
+        // An input: without it, `test` would be up to date in a build that makes the image after one that
+        // left classes to a companion that never ran.
+        test.inputs.property("yoriwake.nativeTestIds", imageBuild).optional(true)
         test.doFirst(YORIWAKE_ACTION) {
             discard()
             if (test.systemProperties[RECORDS_DIR_PROPERTY]?.toString().isNullOrEmpty()) return@doFirst
@@ -1491,6 +1506,8 @@ private val TEST_RETRY_ACTIONS = setOf("InitTaskAction", "FinalizeTaskAction")
     .mapTo(HashSet()) { TEST_RETRY_CONFIGURER + it }
 
 private const val TEST_RETRY_CONFIGURER = "org.gradle.testretry.internal.config.TestTaskConfigurer\$"
+
+private const val GRAALVM_PLUGIN = "org.graalvm.buildtools.native"
 
 /**
  * The action `org.graalvm.buildtools.native` adds to a test task it builds a native test image from:

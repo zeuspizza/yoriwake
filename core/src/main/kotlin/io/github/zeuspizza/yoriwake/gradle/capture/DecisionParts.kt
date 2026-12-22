@@ -57,7 +57,7 @@ internal object DecisionParts {
     )
 
     /** Notes that repeat within one record, so every distinct one is kept. */
-    private val REPEATED = setOf(AgentContract.DEPENDS_ON_TAG_NOTE)
+    private val REPEATED = setOf(AgentContract.DEPENDS_ON_TAG_NOTE, AgentContract.NATIVE_TEST_IDS_NOTE)
 
     /** Repeated notes ending in whether something matched, which holds once one test JVM says so. */
     private val MATCHED = setOf(AgentContract.DEPENDS_ON_TESTS_NOTE, AgentContract.ALWAYS_RUN_NOTE)

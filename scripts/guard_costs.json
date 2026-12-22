@@ -144,6 +144,7 @@
   "maven/MapProvenanceFunctionalTest": {"baseline": 67, "guard": 77},
   "maven/MapReplacedFunctionalTest": {"baseline": 29, "guard": 22},
   "maven/MavenTrialFunctionalTest": {"baseline": 30, "guard": 38},
+  "maven/NativeTestIdsFunctionalTest": {"baseline": 40, "guard": 35},
   "maven/OptimisticModeFunctionalTest": {"baseline": 10, "guard": 10},
   "maven/PathsNoTestReadsFunctionalTest": {"baseline": 27, "guard": 29},
   "maven/ReleasedDependenciesFunctionalTest": {"baseline": 21, "guard": 19},

@@ -19,6 +19,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.change.classFileCeiling
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
+import io.github.zeuspizza.yoriwake.gradle.report.NativeImageIds
 import io.github.zeuspizza.yoriwake.gradle.report.Observation
 import io.github.zeuspizza.yoriwake.gradle.report.UnmatchedDeclarations
 import io.github.zeuspizza.yoriwake.gradle.wiring.declinedLeftAloneMarker
@@ -210,6 +211,8 @@ internal class DecodeRun(
                 }
             }
         }
+        // Complement runs leave tests out too, and only one that did notes this.
+        if (marker.isFile) runCatching { NativeImageIds.line(taskPath, mapDir)?.let(logger::warn) }
         // Before every return below, and before the selection record consumes the run's token.
         if (mergesDecisions && marker.isFile) mergeDecisions()
         // Before every return below, so each of them leaves a report of this run.

@@ -57,7 +57,11 @@ class MavenHostTest {
 
     @Test
     fun `no contract property is read outside the host`() {
-        val allowed = setOf("\"java.specification.version\"", "\"os.name\"", "\"java.home\"", "\"java.io.tmpdir\"", "property", "DRY_RUN_PROPERTY")
+        val allowed = setOf(
+            "\"java.specification.version\"", "\"os.name\"", "\"java.home\"", "\"java.io.tmpdir\"", "property", "DRY_RUN_PROPERTY",
+            // JUnit's, which GraalVM's plugin sets on the test JVM itself.
+            "LISTENER_ENABLED", "LISTENER_DIR", "LISTENER_PREFIX",
+        )
         val read = Regex("""(?:System\.getProperty|Boolean\.getBoolean)\(\s*([^,)]+)""")
         val offenders = File("src/main/java").walk()
             .filter { it.isFile && it.extension == "java" && "/host/" !in it.invariantSeparatorsPath }

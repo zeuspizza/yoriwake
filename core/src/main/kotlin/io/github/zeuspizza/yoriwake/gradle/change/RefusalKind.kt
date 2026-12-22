@@ -205,13 +205,6 @@ internal enum class RefusalKind(val token: String, val requested: Boolean = fals
      */
     TEST_JVM_UNSUPPORTED(io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TEST_JVM_UNSUPPORTED_KIND),
 
-    /**
-     * A task of this build makes a GraalVM native test image from the ids of the tests this task runs,
-     * so a test left out here would be missing from the image. Running the tests in a build that makes
-     * no image lifts this.
-     */
-    NATIVE_TEST_IDS("native-test-ids"),
-
     /** A changed path matches the build's `dependsOn` for this task: the build declared every test depends on it. */
     DECLARED_PATH_CHANGED("declared-path-changed"),
 
