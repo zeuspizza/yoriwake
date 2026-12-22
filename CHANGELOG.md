@@ -19,7 +19,7 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 **Your map:** left alone. Some narrowing starts only once the map is recorded again: Spring 7 scans on Java 24 or later, and the native libraries reviewed in this release ([From 0.10.0 to 0.11.0](docs/reference.md#from-0100-to-0110)).
 
-**0.10.0 can leave out a test that should run,** with the build green, in the cases the first seven entries under Fixed name. Upgrade, or run without `-Pyoriwake.select` until you do.
+**0.10.0 can leave out a test that should run,** with the build green, in the cases the first seven entries under Fixed name. Upgrade, or run without `-Pyoriwake.select` until you do; for a file a `dependsOn` entry names on Gradle, add `--rerun` as well.
 
 ### Known limitations
 
@@ -114,15 +114,19 @@ Also: the settings the doctor recommends from a replay do not count possible (or
 - A test of a `@ParameterizedClass` inside a JUnit Platform `@Suite`, pinned by tag or method name,
   could be left unrun, in 0.10.0 too: such a class now always runs. Map: left alone.
 - `pathIgnore` keeps a changed submodule that is or holds a build file, a module or a source directory,
-  so each bump of one holding any build file runs every test. 0.10.0 ignored such a bump. An ignored
-  submodule's readers run after each change to it. Map: left alone.
+  so each bump of one holding any build file runs every test. An ignored submodule's readers run after
+  each change to it. Map: left alone. 0.10.0 ignored such a bump, and on Gradle loses a test when the
+  submodule's build logic changes a value it sets only as the test task starts (`doFirst`); a changed
+  class or resource was still noticed.
 - A map replaced after its change set was computed no longer leaves tests out. A Gradle build that
   restores its map in a task or `doFirst` runs every test: restore it before the build starts.
-  0.10.0 selected from such a map without the changes since its capture commit. Map: left alone.
+  0.10.0 loses a test that only a change committed after that map was recorded reaches. Map: left alone.
 - A class's `alwaysRun` or scoped `dependsOn` entry reaches the `@Nested` tests it inherits. Map: left alone.
-  0.10.0 misses them under an `alwaysRun` entry that names the class.
+  0.10.0 leaves them out when `alwaysRun` names the class, the `@Nested` class is declared in its superclass
+  and the change does not reach them.
 - A second edit of a path `dependsOn`, `otherModulesStrict` or `strict` watches runs the test task again, not from up to date or the build cache. Map: left alone.
-  0.10.0 leaves the task up to date after a second edit of a `dependsOn` path.
+  0.10.0 leaves the task up to date, so no test runs, on a second edit of a `dependsOn` path after a run
+  that passed with the first.
 - Maven: tests on the module path start with yoriwake applied. Map: left alone.
 - A budgeted recording's isolated task runs only the picked classes, one JVM per test class. Map:
   left alone; an older pick is re-made.
