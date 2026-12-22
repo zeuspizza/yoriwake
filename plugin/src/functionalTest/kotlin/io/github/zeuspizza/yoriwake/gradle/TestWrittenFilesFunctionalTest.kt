@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
+import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -771,6 +772,39 @@ class TestWrittenFilesFunctionalTest : FunctionalTestSupport() {
         val without = runner(dir, ":app:test", "-Pyoriwake.select").build().output
         assertEquals(withLogWriter, ranTests(app(dir)), without)
         assertEquals("unmappable-paths", decisionNotes(dir)[AgentContract.FULL_RUN_KIND_NOTE], without)
+    }
+
+    @Test
+    fun `under testWrittenPathsUnread a log that only grew leaves the task up to date`(@TempDir dir: File) {
+        fixture(dir, extra = arrayOf(logName, onLog("AaWritesLogTest", appends)))
+        capture(dir)
+        changeBeta(app(dir))
+        // The results stay in place: only the task's inputs may decide whether it runs.
+        fun selecting() = runner(dir, ":app:test", "-Pyoriwake.select", unread).build()
+        selecting()
+        File(app(dir), "logs/app.log").appendText("more")
+
+        val grown = selecting()
+
+        assertEquals(TaskOutcome.UP_TO_DATE, grown.task(":app:test")?.outcome, grown.output)
+    }
+
+    @Test
+    fun `under testWrittenPathsUnread a second edit of a written file runs the test whose tag names it`(@TempDir dir: File) {
+        val tagged = onLog("AbTaggedTest", "").let { (path, source) ->
+            path to source.replace("class AbTaggedTest", "@org.junit.jupiter.api.Tag(\"yoriwake-depends-on:logs/**\")\nclass AbTaggedTest")
+        }
+        fixture(dir, extra = arrayOf(logName, onLog("AaWritesLogTest", appends), tagged))
+        capture(dir)
+        changeBeta(app(dir))
+        fun selecting() = runner(dir, ":app:test", "-Pyoriwake.select", unread).build()
+        assertContains(selecting().output, leftOut)
+        File(app(dir), "logs/app.log").appendText("more")
+
+        val second = selecting()
+
+        assertEquals(TaskOutcome.SUCCESS, second.task(":app:test")?.outcome, second.output)
+        assertContains(ranTests(app(dir)), "dev.sample.AbTaggedTest", second.output)
     }
 
     @Test

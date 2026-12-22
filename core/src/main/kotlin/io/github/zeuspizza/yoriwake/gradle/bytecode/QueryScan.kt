@@ -4,7 +4,12 @@ import io.github.zeuspizza.yoriwake.agent.select.AlwaysRun
 import io.github.zeuspizza.yoriwake.agent.select.DependsOn
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.Opcodes
+import java.io.ByteArrayInputStream
+import java.io.DataInputStream
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 
 /**
@@ -69,6 +74,78 @@ internal object QueryScan {
         if (read > budget) return Tags(found.toList(), "more than ${budget / (1024 * 1024)} MB of classes on the test runtime classpath")
         return Tags(found.toList(), null)
     }
+
+    /** What one jar holds, so a jar on many tasks' classpaths is read once per daemon. */
+    private class JarGlobs(val globs: Set<String>, val bytes: Long)
+
+    private val jars = ConcurrentHashMap<String, JarGlobs>()
+
+    /**
+     * The glob of every `yoriwake-depends-on:` constant in the classes of [classpath]'s directories
+     * and jars, as written; null when they cannot be told: an entry that cannot be read, or more than
+     * [budget] bytes of classes. A constant that only starts as a tag does, built further at run
+     * time, is in the answer too, for the caller to refuse.
+     */
+    fun dependsOnGlobs(classpath: Collection<File>, budget: Long = TAG_BUDGET_BYTES): Set<String>? = runCatching {
+        val globs = sortedSetOf<String>()
+        // Counted from a remembered jar as well, so the answer does not depend on what the daemon read before.
+        var read = 0L
+        for (entry in classpath) {
+            if (entry.isDirectory) {
+                entry.walkTopDown().filter { it.isFile && it.name.endsWith(".class") }.forEach {
+                    val bytes = it.readBytes()
+                    read += bytes.size
+                    if (read > budget) return null
+                    globs += globsIn(bytes)
+                }
+            } else if (entry.isFile && (entry.name.endsWith(".jar") || entry.name.endsWith(".zip"))) {
+                val jar = globsOfJar(entry, budget)
+                read += jar.bytes
+                if (read > budget) return null
+                globs += jar.globs
+            }
+        }
+        globs
+    }.getOrNull()
+
+    private fun globsOfJar(jar: File, budget: Long): JarGlobs {
+        val stat = Files.readAttributes(jar.toPath(), BasicFileAttributes::class.java)
+        if (jars.size > MAX_JARS) jars.clear()
+        return jars.computeIfAbsent("${jar.absolutePath}\u0000${stat.size()}\u0000${stat.lastModifiedTime()}\u0000${stat.fileKey()}\u0000$budget") {
+            val globs = mutableSetOf<String>()
+            var read = 0L
+            ZipFile(jar).use { zip ->
+                // Past the budget the tags cannot be told anyway.
+                zip.entries().asSequence().filter { it.name.endsWith(".class") }.takeWhile { read <= budget }.forEach { entry ->
+                    val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                    read += bytes.size
+                    globs += globsIn(bytes)
+                }
+            }
+            JarGlobs(globs, read)
+        }
+    }
+
+    private val DEPENDS_ON = DependsOn.TAG_PREFIX.toByteArray(Charsets.UTF_8)
+
+    private fun globsIn(bytes: ByteArray): List<String> {
+        // Most classes hold none, and only one that does is parsed.
+        if (!contains(bytes, DEPENDS_ON)) return emptyList()
+        val reader = ClassReader(bytes)
+        return (1 until reader.itemCount).mapNotNull { item ->
+            val offset = reader.getItem(item)
+            if (offset == 0 || reader.readByte(offset - 1) != UTF8_CONSTANT) return@mapNotNull null
+            val length = Short.SIZE_BYTES + reader.readUnsignedShort(offset)
+            // Trimmed, as JUnit trims a tag.
+            DependsOn.globOf(DataInputStream(ByteArrayInputStream(bytes, offset, length)).readUTF().trim())
+        }
+    }
+
+    /** A class file's constant-pool tag for a string's characters. */
+    private const val UTF8_CONSTANT = 1
+
+    /** Far above one build's own jars; past it the daemon has outlived many builds. */
+    private const val MAX_JARS = 10_000
 
     private fun contains(haystack: ByteArray, needle: ByteArray): Boolean {
         val first = needle[0]

@@ -187,6 +187,9 @@ class EarlyClasspathFunctionalTest : FunctionalTestSupport() {
         val runs = listOf(
             "recording" to suites,
             "selecting" to arrayOf(*suites, *selecting),
+            // The content of a changed path a tag may name, or the tests may have written, is judged by the classpath.
+            "selecting past written files" to arrayOf(*suites, *selecting, "-Pyoriwake.testWrittenPathsUnread"),
+            "explaining beside a selecting run" to arrayOf(":app:yoriwakeExplainTest", *suites, *selecting, "-Pyoriwake.testWrittenPathsUnread"),
             "observing" to arrayOf(*suites, "-Pyoriwake.observe", "-Pyoriwake.base=HEAD"),
             "budgeted" to arrayOf(*suites, "-Pyoriwake.isolatedCaptureBudget=3x"),
             "explaining" to arrayOf(":app:yoriwakeExplainTest", *suites, "-Pyoriwake.base=HEAD"),
@@ -197,6 +200,7 @@ class EarlyClasspathFunctionalTest : FunctionalTestSupport() {
         // A sibling's change is what has a selecting run ask which modules the task reaches, a build file's which tasks write for it.
         File(dir, "lib/src/main/java/dev/lib/Value.java").appendText("// changed\n")
         File(dir, "app/build.gradle.kts").appendText("\n// changed\n")
+        File(dir, "app/out.log").writeText("written\n")
         val found = mutableListOf<String>()
         for ((name, arguments) in runs) for (cached in listOf(false, true)) {
             clean(dir)

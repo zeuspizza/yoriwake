@@ -281,11 +281,16 @@ internal fun TestTaskWiring.configureSelection(
         // system properties below.
         listKey("depends-on", declarations.filter { it.tests == null && paths.any { path -> PathGlob.matches(it.resolved, path) } }.map { it.resolved }),
     ).joinToString("")
+    val change = ChangeDetection.split(paths, project.rootDir)
     test.inputs.property(
         "yoriwake.changeSet",
-        changeSetDigest(ChangeDetection.split(paths, project.rootDir)) + settingsKey +
-            contentKey(project, paths.filterNot { ignore?.matches(it) == true }, declarations, everyPath = otherModulesStrict || !pathIgnoreDefaults) +
+        changeSetDigest(change) + settingsKey +
             (ignore?.let { ":" + ignoredContentDigest(project, it, paths) } ?: ""),
+    )
+    changedContentInputs(
+        project, test, paths, change.unmappablePaths, ignore, declarations, notReadByTests,
+        everyPath = otherModulesStrict || !pathIgnoreDefaults, projectDir, ideStateStrict, mapDir,
+        bases = listOfNotNull(against, stamp), classpathFacts, buildMemo,
     )
     test.systemProperty(SELECT_PROPERTY, "true")
     // A test's declared-dependency tag is relative to its project; the agent resolves it against this.
@@ -1046,28 +1051,9 @@ private fun java.security.MessageDigest.addContents(project: Project, paths: Lis
 }
 
 /**
- * The content of each of [paths], those no `pathIgnore` entry matches ([ignoredContentDigest] holds the
- * others), that a `dependsOn` entry matches, or of [everyPath], as a suffix of the
- * change set's key: the settings that ask for these paths' tests to run ask it of a second edit too,
- * and nothing else of the task's inputs may hold them. Empty when there is none, so a build without
- * those settings keeps the key it had. Read through a provider, as [ignoredContentDigest] is.
- */
-private fun contentKey(
-    project: Project,
-    paths: List<String>,
-    declarations: List<Declarations.Declaration>,
-    everyPath: Boolean,
-): String {
-    val asked = paths.filter { path -> everyPath || declarations.any { PathGlob.matches(it.resolved, path) } }
-    if (asked.isEmpty()) return ""
-    val digest = java.security.MessageDigest.getInstance("SHA-256")
-    digest.addContents(project, asked)
-    return ":content-" + digest.digest().joinToString("") { "%02x".format(it) }
-}
-
-/**
- * Under `ideStateStrict`, the changed IDE files by name and content, and which of them a diff from
- * [against] reports: one git starts to track becomes a change without its name or content moving.
+ * Under `ideStateStrict`, which of the changed IDE files a diff from [against] reports: one git starts
+ * to track becomes a change without its name or content moving. Its content is an input of its own
+ * ([changedContentInputs]).
  */
 internal fun ideStateDigest(project: Project, paths: List<String>, against: List<String>, buildMemo: BuildMemo?): String {
     val ide = paths.filter(NotRead::isIdeState).sorted()
@@ -1077,7 +1063,7 @@ internal fun ideStateDigest(project: Project, paths: List<String>, against: List
             ChangeDetection.trackedPaths(project.providers, project.rootDir, it, buildMemo).orEmpty()
         }
         ide.forEach { path ->
-            digest.addContents(project, listOf(path))
+            digest.update(path.toByteArray(Charsets.UTF_8))
             digest.update(if (path in tracked) 1 else 0)
         }
     }

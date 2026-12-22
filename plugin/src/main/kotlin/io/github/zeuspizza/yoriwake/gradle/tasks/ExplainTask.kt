@@ -56,7 +56,6 @@ import io.github.zeuspizza.yoriwake.gradle.report.writeUnanswered
 import io.github.zeuspizza.yoriwake.gradle.report.QueryReport
 import io.github.zeuspizza.yoriwake.gradle.change.QueryInputs
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
-import io.github.zeuspizza.yoriwake.gradle.wiring.AgentJar
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import io.github.zeuspizza.yoriwake.agent.select.QueryAnswer
 import io.github.zeuspizza.yoriwake.gradle.wiring.DevelocityDetection
@@ -66,6 +65,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import io.github.zeuspizza.yoriwake.gradle.wiring.TestPatterns
 import io.github.zeuspizza.yoriwake.gradle.wiring.buildLogicDirs
 import io.github.zeuspizza.yoriwake.gradle.wiring.includedBuildDirs
+import io.github.zeuspizza.yoriwake.gradle.wiring.isAgentJar
 import io.github.zeuspizza.yoriwake.gradle.wiring.ProjectSettings
 import io.github.zeuspizza.yoriwake.gradle.wiring.dependencyOutputs
 import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedDependency
@@ -77,6 +77,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.checkEnvironment
 import io.github.zeuspizza.yoriwake.gradle.wiring.environmentRefusal
 import io.github.zeuspizza.yoriwake.gradle.wiring.environmentView
 import io.github.zeuspizza.yoriwake.gradle.wiring.extraTaskInputs
+import io.github.zeuspizza.yoriwake.gradle.wiring.hasContentJudgedByClasspath
 import io.github.zeuspizza.yoriwake.gradle.wiring.readFilterVerdict
 import io.github.zeuspizza.yoriwake.gradle.wiring.unionFilterOf
 import io.github.zeuspizza.yoriwake.gradle.wiring.trustedDigest
@@ -1032,7 +1033,8 @@ internal abstract class ExplainTask : DefaultTask() {
                     project.provider {
                         val jacoco = test.extensions.findByName("jacoco") as? org.gradle.testing.jacoco.plugins.JacocoTaskExtension
                         val written = outputs.orNull
-                        if (written == null) null
+                        // Beside a selecting run whose inputs may not be asked for yet, not known.
+                        if (written == null || hasContentJudgedByClasspath(test)) null
                         else Triple(
                             testInputsSettings(test, rootDir, JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions)), written,
                             (untrustedAction(test, jacoco?.isEnabled == true) ?: untrustedDependency(written)).orEmpty(),
@@ -1131,6 +1133,3 @@ internal fun plainClassesLeftOut(
 
 /** Enough to see the pattern; a 300-class refactor should not print 300 lines. */
 private const val REPORTED_REFUSALS = 12
-
-/** The plugin's own agent jar, which holds the tags' strings as constants and so is no evidence of one. */
-private fun isAgentJar(file: File) = file.name == AgentJar.RESOURCE && file.parentFile?.name == AgentJar.DIRECTORY
