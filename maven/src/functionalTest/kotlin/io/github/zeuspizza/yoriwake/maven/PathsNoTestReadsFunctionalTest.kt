@@ -223,7 +223,8 @@ class PathsNoTestReadsFunctionalTest {
             val project = captured(File(dir, case), configuration, "ui/package.json" to "{}\n", "ui/lint.js" to "1\n", runsNode)
             write(project, "ui/lint.js", "2\n")
 
-            val output = selecting(project, "-Dyoriwake.strict")
+            // Strict turns lineEndingsStrict on too, under which this map, recorded without it, runs every test.
+            val output = selecting(project, "-Dyoriwake.strict", "-Dyoriwake.lineEndingsStrict=false")
 
             if (case == "strict") {
                 assertContains(ran(output), "dev.demo.lib.UiScriptTest", "$case: $output")

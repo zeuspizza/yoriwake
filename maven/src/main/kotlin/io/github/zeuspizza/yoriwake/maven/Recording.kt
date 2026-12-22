@@ -285,7 +285,7 @@ internal class Recording(
                 ?: File(project.build.directory, if (execution.artifactId == FAILSAFE) "failsafe-reports" else "surefire-reports").path
         )
         // One index listing for this execution's digests, never kept past it: a later execution reads afresh.
-        val text = TrackedText(root)
+        val text = TrackedText(root, byBytes = settingsOf(project)[SettingsCatalog.lineEndingsStrict])
         // On the configuration as the POM set it, before the parallel switches below, so a flagged
         // selecting run, which keeps them on, compares equal to the capture.
         val environment = fingerprints(project, execution, mapDir, configuration, classpath, arguments(host.let { resolved(project, it).orEmpty() }), text)

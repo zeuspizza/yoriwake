@@ -7,6 +7,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
+import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
 import org.gradle.api.Action
 import org.gradle.api.Describable
 import org.gradle.api.Task
@@ -130,7 +131,12 @@ internal class LastLook(private val mapDir: File, private val agentArgument: Str
         val stamped: List<String> = emptyList(),
         /** The build's runtime classpath normalization, which the comparing action applied. */
         val normalization: RuntimeNormalization? = null,
-    )
+        /** Whether the comparing action digested under `lineEndingsStrict`. */
+        val lineEndingsStrict: Boolean = false,
+    ) {
+        /** Which copies of tracked text files the comparing action digested with their line endings aside. */
+        fun text() = TrackedText(rootDir, byBytes = lineEndingsStrict)
+    }
 
     companion object {
         /** The name it runs under, which [moveLast] finds it by. */
@@ -168,10 +174,11 @@ internal class LastLook(private val mapDir: File, private val agentArgument: Str
         internal fun again(classpath: Collection<File>, compared: Compared): ClasspathFiles.Walk =
             if (compared.homes.isEmpty()) ClasspathFiles.walk(
                 classpath, compared.buildDirs, compared.rootDir, classes = compared.classes,
-                gradleUserHome = compared.gradleUserHome,
+                text = compared.text(), gradleUserHome = compared.gradleUserHome,
             )
             else ClasspathFiles.table(
-                classpath, compared.buildDirs, compared.rootDir, compared.homes, projectArtifacts = compared.projectArtifacts,
+                classpath, compared.buildDirs, compared.rootDir, compared.homes, text = compared.text(),
+                projectArtifacts = compared.projectArtifacts,
             )
 
         /**
@@ -262,7 +269,7 @@ internal class LastLook(private val mapDir: File, private val agentArgument: Str
         /**
          * Written by a comparing action, with the walk's [rootDir], [buildDirs] and [classes], and
          * the table's [homes] and [projectArtifacts] when it compared one, or the walk's [gradleUserHome],
-         * and the build's [stamped] files and [normalization].
+         * the build's [stamped] files and [normalization], and whether [lineEndingsStrict] was on.
          */
         fun write(
             mapDir: File,
@@ -275,6 +282,7 @@ internal class LastLook(private val mapDir: File, private val agentArgument: Str
             projectArtifacts: Set<File> = emptySet(),
             stamped: List<String> = emptyList(),
             normalization: RuntimeNormalization? = null,
+            lineEndingsStrict: Boolean = false,
         ) {
             val lines = listOf("root\t${Tsv.escape(rootDir.absolutePath)}", "classes\t$classes") +
                 buildDirs.map { "build\t${Tsv.escape(it)}" } +
@@ -284,6 +292,7 @@ internal class LastLook(private val mapDir: File, private val agentArgument: Str
                 stamped.map { "stamped\t${Tsv.escape(it)}" } +
                 normalization?.resources.orEmpty().map { "normalized-resource\t${Tsv.escape(it)}" } +
                 normalization?.attributes.orEmpty().map { "normalized-attribute\t${Tsv.escape(it)}" } +
+                listOfNotNull("line-endings-strict\ttrue".takeIf { lineEndingsStrict }) +
                 digests.map { (path, digest) -> "file\t${Tsv.escape(path)}\t$digest" }
             writeAtomically(handOver(mapDir), lines.joinToString("\n", postfix = "\n$END\n"))
         }
@@ -302,6 +311,7 @@ internal class LastLook(private val mapDir: File, private val agentArgument: Str
             val stamped = mutableListOf<String>()
             val resources = mutableListOf<String>()
             val attributes = mutableListOf<String>()
+            var lineEndingsStrict = false
             for (line in lines.dropLast(1)) {
                 val parts = line.split('\t')
                 when {
@@ -315,13 +325,14 @@ internal class LastLook(private val mapDir: File, private val agentArgument: Str
                     parts.size == 2 && parts[0] == "stamped" -> stamped += Tsv.unescape(parts[1])
                     parts.size == 2 && parts[0] == "normalized-resource" -> resources += Tsv.unescape(parts[1])
                     parts.size == 2 && parts[0] == "normalized-attribute" -> attributes += Tsv.unescape(parts[1])
+                    line == "line-endings-strict\ttrue" -> lineEndingsStrict = true
                     else -> return null
                 }
             }
             val normalization = if (resources.isEmpty() && attributes.isEmpty()) null else RuntimeNormalization(resources, attributes)
             return Compared(
                 root ?: return null, buildDirs, classes ?: return null, digests, homes, gradleUserHome, projectArtifacts, stamped,
-                normalization,
+                normalization, lineEndingsStrict,
             )
         }
 

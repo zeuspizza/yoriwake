@@ -30,6 +30,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.LargeChange
 import io.github.zeuspizza.yoriwake.gradle.change.SelectionSetup
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
+import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.change.changedPaths
 import io.github.zeuspizza.yoriwake.gradle.change.defaultBase
@@ -637,6 +638,7 @@ internal abstract class ExplainTask : DefaultTask() {
                     protections = {
                         PathIgnore.Declaration(emptyList(), rootDir, sourceDirs, buildLogicDirs, emptySet(), moduleDirs = moduleDirs)
                     },
+                    text = TrackedText(rootDir, byBytes = values[SettingsCatalog.lineEndingsStrict]),
                     dependencies = dependencyContext,
                     narrowLineOnlyChanges = narrowLineOnly,
                     editedTestClassStrict = values[SettingsCatalog.editedTestClassStrict],

@@ -14,9 +14,12 @@ import java.security.MessageDigest
  * holds exactly the copy's bytes, so the `\r\n` is what git's checkout wrote. Git's attributes and
  * settings are never imitated here. Anything else, and any git failure, keeps the file's bytes
  * digest: a generated, binary or pinned file still compares by bytes, and a failure can only widen.
+ *
+ * With [byBytes], under `lineEndingsStrict`, no file qualifies.
  */
 internal class TrackedText(
     private val rootDir: File,
+    val byBytes: Boolean = false,
     private val git: (List<String>) -> String? = { ChangeDetection.rawGit(rootDir, it) },
 ) {
     /** Blob id to the tracked regular files holding it, relative to [rootDir]; null when git could not say. */
@@ -41,7 +44,7 @@ internal class TrackedText(
      * digest stays exactly what it was.
      */
     fun digest(bytes: ByteArray, relative: String): String? {
-        if (!hasCrlf(bytes)) return null
+        if (byBytes || !hasCrlf(bytes)) return null
         val lf = toLf(bytes)
         val paths = index?.get(blobId(lf)) ?: return null
         val checkedOut = paths.any { path ->

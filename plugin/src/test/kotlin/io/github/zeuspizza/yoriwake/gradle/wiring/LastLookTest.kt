@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.gradle.wiring
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
+import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -11,6 +12,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -92,6 +94,41 @@ class LastLookTest {
 
         info.writeText("flavor=b\n")
         assertContains(assertNotNull(LastLook.whatMoved(compared, classpath, walk)), "build-info.properties")
+    }
+
+    @Test
+    fun `the last look digests a copy git converted as the comparing action did, under lineEndingsStrict or not`(@TempDir root: File) {
+        fun git(vararg arguments: String) = assertEquals(
+            0,
+            ProcessBuilder(listOf("git", "-c", "user.email=t@e.com", "-c", "user.name=t", "-c", "commit.gpgsign=false") + arguments)
+                .directory(root).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor(),
+        )
+        val source = File(root, "src/a.txt").apply { parentFile.mkdirs(); writeText("one\n") }
+        git("init", "-q")
+        git("-c", "core.autocrlf=false", "add", ".")
+        git("commit", "-q", "-m", "base")
+        source.writeText("one\r\n")
+        val resources = File(root, "build/resources/test").apply { mkdirs() }
+        File(resources, "a.txt").writeText("one\r\n")
+        val classpath = listOf(resources)
+
+        // A selecting run's table, which has homes, and a complement's walk, which has none.
+        for (homes in listOf(mapOf(ClasspathFiles.GRADLE_USER_HOME to File(root, "gradle-home")), emptyMap())) {
+            val digests = listOf(true, false).map { strict ->
+                val text = TrackedText(root, byBytes = strict)
+                val compared = assertIs<ClasspathFiles.Walk.Found>(
+                    if (homes.isEmpty()) ClasspathFiles.walk(classpath, emptyList(), root, text = text)
+                    else ClasspathFiles.table(classpath, emptyList(), root, homes, text = text)
+                ).digests
+                LastLook.write(File(root, "map").apply { mkdirs() }, root, emptyList(), classes = false, compared, homes, lineEndingsStrict = strict)
+                val read = assertNotNull(LastLook.read(LastLook.handOver(File(root, "map")).readText()))
+
+                assertEquals(strict, read.lineEndingsStrict)
+                assertNull(LastLook.whatMoved(read, classpath) { LastLook.again(classpath, it) }, "strict $strict, homes $homes")
+                compared
+            }
+            assertNotEquals(digests[0]["build/resources/test/a.txt"], digests[1]["build/resources/test/a.txt"])
+        }
     }
 
     @Test

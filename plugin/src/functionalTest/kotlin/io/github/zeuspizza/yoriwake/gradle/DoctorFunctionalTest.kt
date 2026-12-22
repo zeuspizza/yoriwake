@@ -213,6 +213,42 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `lineEndingsStrict is offered for the resources on the task's classpath git checks out with other line endings`(@TempDir dir: File) {
+        build(
+            dir,
+            "settings.gradle.kts" to "include(\"app\", \"lib\", \"other\")",
+            "app/build.gradle.kts" to "$minimalBuild\ndependencies { implementation(project(\":lib\")) }\n",
+            "lib/build.gradle.kts" to "plugins { java }\n",
+            "other/build.gradle.kts" to "plugins { java }\n",
+            "app/" + oneClass.first to oneClass.second, "app/" + oneTest.first to oneTest.second,
+            "app/src/test/resources/expected.txt" to "one\ntwo\n",
+            "app/src/test/resources/pinned.txt" to "one\n",
+            "lib/src/main/resources/shipped.txt" to "one\n",
+            "other/src/main/resources/elsewhere.txt" to "one\n",
+            ".gitattributes" to "pinned.txt text eol=lf\n",
+        )
+        ignoreBuildOutputs(dir)
+        git(dir, "init")
+        git(dir, "config", "core.autocrlf", "false")
+        git(dir, "add", ".")
+        git(dir, "-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-m", "base")
+        fun doctor() = runner(dir, ":app:yoriwakeDoctor").build().output
+
+        val asCommitted = doctor()
+        assertFalse("lineEndingsStrict closes a gap" in asCommitted, asCommitted)
+
+        git(dir, "config", "core.autocrlf", "true")
+        dir.walkTopDown().filter { it.extension == "txt" && "resources" in it.path && "build" !in it.relativeTo(dir).path.split(File.separator) }
+            .toList().forEach(File::delete)
+        git(dir, "checkout", "--", ".")
+        val converted = doctor()
+        assertContains(converted, "lineEndingsStrict closes a gap")
+        assertContains(converted, "app/src/test/resources/expected.txt, lib/src/main/resources/shipped.txt")
+        assertContains(converted, "yoriwake { lineEndingsStrict = true }")
+        assertFalse("elsewhere.txt" in converted || "pinned.txt" in converted, converted)
+    }
+
+    @Test
     fun `a build that shows no gap gets no block`(@TempDir dir: File) {
         committed(dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest, "web-ui/package.json" to "{}\n", "README.md" to "x\n")
 

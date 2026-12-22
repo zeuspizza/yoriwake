@@ -81,6 +81,23 @@ class ComplementFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `under lineEndingsStrict a record from a checkout with other line endings leaves nothing out, one's own does`(@TempDir root: File) {
+        val dir = File(root, "select")
+        val other = File(root, "complement")
+        val strict = "-Pyoriwake.lineEndingsStrict"
+        selected(dir, strict)
+        git(root, "clone", "-q", "-c", "core.autocrlf=true", dir.absolutePath, other.absolutePath)
+        val saved = File(root, "saved").apply { File(dir, ".gradle/yoriwake").copyRecursively(this) }
+
+        val elsewhere = runner(other, "test", "-Pyoriwake.complement=${saved.absolutePath}", strict).build().output
+        assertEquals(everyTest, ranTests(other), elsewhere)
+        assertEquals("complement-record-mismatch", decisionNotes(other)[AgentContract.REFUSAL_KIND_NOTE], elsewhere)
+
+        val here = runner(dir, "test", COMPLEMENT, strict).build().output
+        assertEquals(early, ranTests(dir), here)
+    }
+
+    @Test
     fun `a fail-fast selecting run leaves no record, so a test whose result it dropped runs in the complement`(@TempDir dir: File) {
         captured(dir)
         File(dir, "src/main/java/dev/sample/Alpha.java").writeText(
@@ -942,18 +959,18 @@ class ComplementFunctionalTest : FunctionalTestSupport() {
     }
 
     /** A committed sample whose map was recorded at HEAD. */
-    private fun captured(dir: File, forkEvery: Boolean = false, parameterised: Boolean = false, extraBuild: String = "") {
+    private fun captured(dir: File, forkEvery: Boolean = false, parameterised: Boolean = false, extraBuild: String = "", vararg flags: String) {
         writeSample(dir, forkEvery, parameterised, extraBuild)
         committed(dir)
-        runner(dir, "test").build()
+        runner(dir, "test", *flags).build()
     }
 
     /** [captured], then a committed change to Alpha and a selecting run that ran XrayTest and ZuluTest. */
-    private fun selected(dir: File) {
-        captured(dir)
+    private fun selected(dir: File, vararg flags: String) {
+        captured(dir, flags = flags)
         changeAlpha(dir)
         commit(dir, "change alpha")
-        runner(dir, "test", SELECT, BASE).build()
+        runner(dir, "test", SELECT, BASE, *flags).build()
         assertEquals(setOf("XrayTest", "ZuluTest"), selectionRecord(dir)?.let(::ranIn), "the selecting run left no record")
     }
 

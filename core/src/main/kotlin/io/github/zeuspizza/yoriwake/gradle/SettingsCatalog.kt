@@ -400,6 +400,21 @@ internal object SettingsCatalog {
             Level.TASK,
         ),
     )
+    val lineEndingsStrict = Entry(
+        "lineEndingsStrict", Type.Flag, false, SettingNames.LINE_ENDINGS_STRICT, narrowing = false, Read.ALWAYS,
+        extension = "lineEndingsStrict", mavenElement = "lineEndingsStrict", mavenProperty = SettingNames.LINE_ENDINGS_STRICT,
+        closes = Gap(
+            "line-endings-converted",
+            "a test that asserts the exact bytes of a text resource on its classpath is skipped when the map or " +
+                "selection record comes from a checkout with other line endings",
+            true, "true",
+            "a map from a checkout with other line endings runs the tests recorded reading each text resource git " +
+                "converts, or every test when the map cannot say which, and a selection record from one is not used; a map " +
+                "recorded without the setting runs every test once; " +
+                "or pin the files a test reads byte for byte with `eol=` in `.gitattributes`",
+            Level.TASK,
+        ),
+    )
     /** Turns on every setting in [COVERED_BY_STRICT] the build does not set itself. */
     val strict = Entry(
         "strict", Type.Flag, false, SettingNames.STRICT, narrowing = false, Read.ALWAYS,
@@ -417,7 +432,7 @@ internal object SettingsCatalog {
         fullRunBranches, fullRunEveryBuilds, fullRunEveryDays, largeChangeThreshold, pathIgnore, pathIgnoreDefaults,
         pathIgnoreNodeStrict, stampedFiles, stampedConstants, notReadByTests, dependsOn, environmentInclude,
         systemPropertyIgnore, loadedClassesStrict, normalizationStrict, nativeReviewedStrict,
-        editedTestClassStrict, otherModulesStrict, ideStateStrict, strict,
+        editedTestClassStrict, otherModulesStrict, ideStateStrict, lineEndingsStrict, strict,
     )
 
     /**
