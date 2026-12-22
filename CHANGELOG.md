@@ -17,9 +17,9 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [0.11.0] - GAP(date of the tag)
 
-**Your map:** left alone. Some narrowing starts only once the map is recorded again: Spring 7 scans on Java 24 or later, and the native libraries reviewed in this release ([From 0.10.0 to 0.11.0](docs/reference.md#from-0100-to-0110)).
-
 **0.10.0 can leave out a test that should run,** with the build green, in the cases the first seven entries under Fixed name. Upgrade, or run without `-Pyoriwake.select` until you do; for a file a `dependsOn` entry names on Gradle, add `--rerun` as well.
+
+**Your map:** left alone. Some narrowing starts only once the map is recorded again: Spring 7 scans on Java 24 or later, and the native libraries reviewed in this release ([From 0.10.0 to 0.11.0](docs/reference.md#from-0100-to-0110)).
 
 ### Known limitations
 

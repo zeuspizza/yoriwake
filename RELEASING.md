@@ -14,10 +14,10 @@ change after 1.0.0 is linked here once it exists.
 
 There is no release calendar. Releases follow these rules:
 
-- **A test that should have run and did not.** As soon as such a silent skip is confirmed, the safe
-  step (run without `-Pyoriwake.select`) is published as an advisory naming the affected releases,
-  before any fix exists. The fix then ships as a patch on its release line, as soon as the
-  maintainer can and ahead of other work, often within days. No window is promised.
+- **A test that should have run and did not.** The fix of such a silent skip ships as a patch on its
+  release line, as soon as the maintainer can and ahead of other work, often within days. No window
+  is promised. The release that fixes it says so first, at the top of its notes and of its changelog
+  entry: the affected version, the exact condition, and what to do until you upgrade.
 - **Everything else.** Minor versions ship when ready, at most 8 weeks apart while
   `## [Unreleased]` in the changelog or a fragment in `changelog.d/` holds a user-visible change.
 
@@ -172,8 +172,8 @@ release waits for every one.
 - For a patch, a pull request on `main` adds its `## [<version>]` section to `CHANGELOG.md`,
   removes its fixes' lines from `## [Unreleased]` and their fragments from `changelog.d/`, and
   sets the versions step 5b names, unless a newer minor already did.
-- If the release fixes a silent skip, the advisory is updated with the fixed version, and adopters
-  who reported it are told.
+- If the release fixes a silent skip, check that its notes open with the affected version, the exact
+  condition and what to do until the upgrade, and tell the adopters who reported it.
 - The maintainer re-checks the private sharing gate against this release. Nothing about yoriwake is
   shared in public channels while a known defect that can skip a test that should have run is
   open on this release.
@@ -202,10 +202,12 @@ releases that read it exist:
 A report that a test should have run and did not is handled first:
 
 1. Confirm it.
-2. Publish an advisory on this repository's Security tab naming the affected releases and the safe
-   step: run without `-Pyoriwake.select` until the fix ships. This costs no gate and goes out the
-   day the skip is confirmed.
+2. Find the exact condition and the affected version, by running the case on the latest release, and
+   what avoids it until the fix ships: a run without `-Pyoriwake.select`, or more where that is not
+   enough. Tell whoever reported it.
 3. Fix it on `main` with a test that fails without the fix.
 4. Cut a patch candidate on the release line and run it through every gate above, for as long as
    they take; no gate is shortened to ship sooner.
-5. Tag, publish, and update the advisory with the fixed version.
+5. Name the affected version, the condition and what to do until the upgrade at the top of the
+   changelog entry, which becomes the release's notes. Tag, publish, and tell the adopters who
+   reported it.
