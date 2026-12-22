@@ -17,13 +17,13 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [0.11.0] - GAP(date of the tag)
 
-**0.10.0 can leave out a test that should run,** with the build green, in the cases the first eight entries under Fixed name. Upgrade, or run without `-Pyoriwake.select` until you do. Two cases on Gradle need `--rerun` instead: a second edit of a file a `dependsOn` entry names, and the build after a recording with `isolatedCaptureBudget` in which a test JVM died.
+**0.10.0 can leave out a test that should run,** with the build green, in the cases the first nine entries under Fixed name. Upgrade, or run without `-Pyoriwake.select` until you do. Two cases on Gradle need `--rerun` instead: a second edit of a file a `dependsOn` entry names, and the build after a recording with `isolatedCaptureBudget` in which a test JVM died.
 
 **0.6.0 to 0.10.0 can print or store a secret you pass to a test JVM in the same argument as an agent or a jar.** If you do, replace it, and delete old caches, artifacts and logs. A secret in an argument of its own is not affected.
 - With `-agentpath:` or `-agentlib:`, a recording run writes the whole argument to `raw/` in yoriwake's directory, on Gradle and Maven. yoriwake-action and the reference's CI recipe leave `raw/` out of the cache; a cache of all of `.gradle/yoriwake` or `.yoriwake/` holds it.
 - With a jar's name, such as `-javaagent:x-1.2.jar=token=...`, a selecting run, explain or query can print the whole argument after a dependency update changes that library's version on the test classpath, on Gradle and Maven (0.6.0 and 0.7.0 only with `narrowDependencies`). It is then in the build log, in `decisions.tsv`, `explain.json` and `query.json`, and on Maven in `run.properties`. The line to look for says `is named in the test JVM's arguments`.
 
-**Your map:** left alone. Some narrowing starts only once the map is recorded again: Spring 7 scans on Java 24 or later, and the native libraries reviewed in this release ([From 0.10.0 to 0.11.0](docs/reference.md#from-0100-to-0110)).
+**Your map:** repaired on the next build, where it was recorded with JaCoCo `includes` that have a wildcard before their end, such as `*.core.*`: the first selecting run runs every test (`map-records-incomplete`) and records it again; one recorded with a test JVM per class waits for its next recording run. Every other map is left alone. Some narrowing starts only once the map is recorded again: Spring 7 scans on Java 24 or later, and the native libraries reviewed in this release ([From 0.10.0 to 0.11.0](docs/reference.md#from-0100-to-0110)).
 
 ### Known limitations
 
@@ -149,6 +149,10 @@ Can leave a secret on disk:
 - Gradle: when a test JVM of a recording with `isolatedCaptureBudget` died, the build was red once and
   the next ones were green without running that class, since 0.7.0. Such a recording now always runs
   again. Map: left alone.
+- JaCoCo `includes` such as `*.core.*` no longer leave out a test that only reads a class they match
+  (Gradle and Maven). 0.10.0 loses such a test on default settings, when the `includes` mix a package
+  prefix (`com.acme.app.*`) with a pattern that has a wildcard elsewhere, and the test reads the class
+  as a file, as ArchUnit does. Map: one recorded with them runs every test once and is recorded again.
 - Maven: tests on the module path start with yoriwake applied. Map: left alone.
 - A budgeted recording's isolated task runs only the picked classes, one JVM per test class. Map:
   left alone; an older pick is re-made.
