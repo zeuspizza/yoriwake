@@ -728,6 +728,47 @@ class EngineSupportTest {
     }
 
     @Test
+    fun `a class under a runner of the project's own runs whole or not at all`(@TempDir dir: File) {
+        fun test(name: String, vararg methods: Pair<String, String>) = "src/test/java/dev/engine/$name.java" to
+            "package dev.engine;\nimport org.junit.*;\n@org.junit.runner.RunWith(OwnRunner.class)\npublic class $name {\n" +
+            methods.joinToString("") { (method, body) -> "    @Test public void $method() { $body }\n" } + "}\n"
+        project(
+            dir,
+            """
+                testImplementation(platform("org.junit:junit-bom:5.11.4"))
+                testImplementation("junit:junit:4.13.2")
+                testRuntimeOnly("org.junit.vintage:junit-vintage-engine")
+                testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+            """.trimIndent(),
+            "useJUnitPlatform(); forkEvery = 1",
+            subject,
+            "src/main/java/dev/engine/Other.java" to
+                "package dev.engine;\npublic class Other { public int one() { return 1; } }\n",
+            "src/test/java/dev/engine/OwnRunner.java" to """
+                package dev.engine;
+                import org.junit.runners.BlockJUnit4ClassRunner;
+                public class OwnRunner extends BlockJUnit4ClassRunner {
+                    public OwnRunner(Class<?> type) throws Exception { super(type); }
+                }
+            """.trimIndent(),
+            test("UnreachedTest", "one" to "Assert.assertEquals(1, new Other().one());", "two" to ""),
+            test("ReachedTest", "beside" to "", "reached" to "Assert.assertEquals(2, new Subject().twice(1));"),
+        )
+        File(dir, ".gitignore").writeText("build/\n.gradle/\n")
+        git(dir, "init")
+        git(dir, "commit", "--allow-empty", "-m", "base")
+        git(dir, "add", ".")
+        git(dir, "commit", "-m", "sample")
+        runner(dir, "test").build()
+        File(dir, "build/test-results").deleteRecursively()
+        val source = File(dir, "src/main/java/dev/engine/Subject.java")
+        source.writeText(source.readText().replace("n * 2", "n + n"))
+        val output = runner(dir, "test", "-Pyoriwake.select").build().output
+
+        assertEquals(setOf("dev.engine.ReachedTest.beside", "dev.engine.ReachedTest.reached"), ranCases(dir), output)
+    }
+
+    @Test
     fun `a reached test two suites of a JUnit 4 suite hold runs`(@TempDir dir: File) {
         fun suite(name: String, members: String) = "src/test/java/dev/engine/$name.java" to """
             package dev.engine;

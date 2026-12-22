@@ -1392,18 +1392,19 @@ applies the same change: `./gradlew -I scripts/junit-vintage.init.gradle.kts tes
   or in an adapted JUnit 4 class. Its tests are never left out: those selection would skip
   are recorded `CLASS_RUNS_WHOLE` and counted `class-runs-whole`, also when a JUnit Platform
   `@Suite` runs the vintage engine. A plain JUnit 3 `TestCase`, alone or in a `Suite`, is still narrowed.
-- A runner Yoriwake does not know runs its class whole the same way, and with it the whole `Suite`
-  its class is a member of: it may drop or rename more than the test it is asked to leave out. A
-  subclass of a known runner, a project's own included, is not known. Known, by exact class, are
-  JUnit's own (`Parameterized` with its default factory), Mockito's, Spring's, Robolectric's,
-  AndroidX's `AndroidJUnit4`, `io.cucumber.junit.Cucumber`, Spock 1's, ScalaTest's, specs2's,
-  `RandomizedRunner`, `JUnitParamsRunner`, Zohhak's, Concordion's, Serenity's for JUnit, Arquillian,
-  `JUnitQuickcheck`, Jukito, `TestParameterInjector`, `VertxUnitRunner`, EasyMock's, Unitils',
-  GwtMockito's, JMockit's, `CdiRunner`, `CdiTestRunner` and junit-toolbox's `ParallelRunner`; and
-  PowerMock's, unless a method carries one of its annotations or it delegates to a runner that is
-  not known. `DataProviderRunner` and the older `cucumber.api.junit.Cucumber` run whole: their 1.x
-  versions lose a kept test. To narrow such a class, move it to a runner on the list or to JUnit
-  Jupiter.
+- A class whose runner Yoriwake does not know runs whole when one of its tests is to run, and not at
+  all when none is: such a runner may drop or rename more than the test it is asked to leave out. A
+  `Suite` with such a class in it is judged as one. An `@Ignore`d test counts as one to run, so a
+  class holding one always runs its others. A subclass of a known runner, a project's own included,
+  is not known. Known, by exact class, are JUnit's own (`Parameterized` with its default factory),
+  Mockito's, Spring's, Robolectric's, AndroidX's `AndroidJUnit4`, `io.cucumber.junit.Cucumber`,
+  Spock 1's, ScalaTest's, specs2's, `RandomizedRunner`, `JUnitParamsRunner`, Zohhak's, Concordion's,
+  Serenity's for JUnit, Arquillian, `JUnitQuickcheck`, Jukito, `TestParameterInjector`,
+  `VertxUnitRunner`, EasyMock's, Unitils', GwtMockito's, JMockit's, `CdiRunner`, `CdiTestRunner` and
+  junit-toolbox's `ParallelRunner`; and PowerMock's, unless a method carries one of its annotations
+  or it delegates to a runner that is not known. `DataProviderRunner` and the older
+  `cucumber.api.junit.Cucumber` are not on it: their 1.x versions lose a kept test. To run single
+  tests of such a class, move it to a runner on the list or to JUnit Jupiter.
 - A test listed twice below one runner, as when two suites of a `Suite` hold its class, runs in both
   places when it runs in one: vintage leaves out both or neither.
 - A vintage test's id names no class, so its class's `@BeforeClass` and `@AfterClass` run in a

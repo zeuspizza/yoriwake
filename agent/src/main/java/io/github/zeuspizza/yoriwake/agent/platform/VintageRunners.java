@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.agent.platform;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -32,7 +33,7 @@ import org.junit.platform.engine.support.descriptor.MethodSource;
  * <p>Any other runner may answer an exclusion in its own way: drop a test it was not asked to, or
  * describe itself differently afterwards, and vintage then runs none of its tests. So only the
  * runners seen to drop one test and leave the rest as they were are filtered, and every other runs
- * whole. One of the others as a member of a {@code Suite} keeps the whole suite, which hands each
+ * whole, or not at all when none of its tests is to run: then whatever it drops is right. One of the others as a member of a {@code Suite} keeps the whole suite, which hands each
  * exclusion to every member.
  *
  * <p>Read from the test classes by reflection, as JUnit 4's own runner builder chooses; no JUnit 4
@@ -45,6 +46,8 @@ final class VintageRunners {
     private static final String FILTERABLE = "org.junit.runner.manipulation.Filterable";
     private static final String TEST_CASE = "junit.framework.TestCase";
 
+    private static final String ENCLOSED_RUNNER = "org.junit.experimental.runners.Enclosed";
+    private static final String SUITE_CLASSES = "org.junit.runners.Suite$SuiteClasses";
     private static final String POWERMOCK_RUNNER = "org.powermock.modules.junit4.PowerMockRunner";
     private static final String POWERMOCK_DELEGATE = "org.powermock.modules.junit4.PowerMockRunnerDelegate";
     private static final String POWERMOCK_ANNOTATIONS = "org.powermock.core.classloader.annotations.";
@@ -63,7 +66,7 @@ final class VintageRunners {
             "org.junit.internal.runners.JUnit38ClassRunner",
             "org.junit.runners.Suite",
             "org.junit.runners.Parameterized",
-            "org.junit.experimental.runners.Enclosed",
+            ENCLOSED_RUNNER,
             "org.junit.experimental.categories.Categories",
             "org.junit.experimental.theories.Theories",
             "org.mockito.junit.MockitoJUnitRunner",
@@ -78,6 +81,7 @@ final class VintageRunners {
             "org.springframework.test.context.junit4.SpringRunner",
             "org.robolectric.RobolectricTestRunner",
             "org.robolectric.ParameterizedRobolectricTestRunner",
+            "org.robolectric.RobolectricTestParameterInjector",
             "androidx.test.ext.junit.runners.AndroidJUnit4",
             "androidx.test.runner.AndroidJUnit4",
             "junitparams.JUnitParamsRunner",
@@ -137,6 +141,7 @@ final class VintageRunners {
         /** Whether a class in it is run by a runner of {@link Kind#UNKNOWN}. */
         boolean unknown;
         final ClassLoader loader;
+        final List<TestDescriptor> all = new ArrayList<>();
         /** The tests of each description. */
         final Map<String, List<TestDescriptor>> tests = new HashMap<>();
 
@@ -197,6 +202,7 @@ final class VintageRunners {
 
     private void read(TestDescriptor at, Listed into) {
         if (at.getChildren().isEmpty()) {
+            into.all.add(at);
             into.tests.computeIfAbsent(described(at), none -> new ArrayList<>()).add(at);
         }
         // A test's class too: a runner that names its class in its own way shows no class of its own.
@@ -228,15 +234,30 @@ final class VintageRunners {
         });
     }
 
-    /** Whether vintage runs this leaf though the filter leaves it out. Never throws. */
+    /**
+     * Every test the leaf's runner lists, the leaf included, when how it filters is not known; else
+     * none. The same list for each of them, until discovery builds a new tree. Never throws.
+     */
+    List<TestDescriptor> underUnknownRunner(TestDescriptor leaf) {
+        try {
+            Listed in = listedWith(leaf);
+            return in == null || !in.unknown ? Collections.<TestDescriptor>emptyList() : in.all;
+        } catch (Throwable unreadable) {
+            return Collections.emptyList();
+        }
+    }
+
+    /** Whether vintage may run this leaf though the filter leaves it out. Never throws. */
     boolean runsWhole(TestDescriptor leaf) {
+        return !underUnknownRunner(leaf).isEmpty() || runsAnyway(leaf);
+    }
+
+    /** Whether vintage runs this leaf though the filter leaves out every test beside it too. Never throws. */
+    boolean runsAnyway(TestDescriptor leaf) {
         try {
             int engineDepth = vintageDepth(leaf.getUniqueId());
             if (engineDepth == 0) {
                 return false;
-            }
-            if (listedWith(leaf).unknown) {
-                return true;
             }
             ClassLoader loader = null;
             boolean classless = false;
@@ -249,7 +270,8 @@ final class VintageRunners {
                 if (source instanceof ClassSource) {
                     Class<?> type = ((ClassSource) source).getJavaClass();
                     loader = type.getClassLoader();
-                    if (kinds.computeIfAbsent(type.getName(), name -> kindOf(type)) != Kind.FILTERS) {
+                    Kind kind = kinds.computeIfAbsent(type.getName(), name -> kindOf(type));
+                    if (kind == Kind.JUNIT3_SUITE || kind == Kind.NOT_FILTERABLE) {
                         return true;
                     }
                     aboveClass = true;
@@ -287,19 +309,19 @@ final class VintageRunners {
         return 0;
     }
 
-    /** In JUnit 4's builder order: ignored, then {@code @RunWith}, then a {@code suite()} method. */
     private static Kind kindOf(Class<?> type) {
+        return kindOf(type, new HashSet<>());
+    }
+
+    /** In JUnit 4's builder order: ignored, then {@code @RunWith}, then a {@code suite()} method. */
+    private static Kind kindOf(Class<?> type, Set<Class<?>> seen) {
         try {
-            Class<?> runWith = null;
             for (Annotation annotation : type.getAnnotations()) {
-                String name = annotation.annotationType().getName();
-                if (name.equals("org.junit.Ignore")) {
+                if (annotation.annotationType().getName().equals("org.junit.Ignore")) {
                     return Kind.FILTERS;
                 }
-                if (name.equals("org.junit.runner.RunWith")) {
-                    runWith = (Class<?>) annotation.annotationType().getMethod("value").invoke(annotation);
-                }
             }
+            Class<?> runWith = runnerOf(type);
             if (runWith != null) {
                 if (extendsNamed(runWith, SUITE_RUNNER)) {
                     return Kind.JUNIT3_SUITE;
@@ -309,7 +331,8 @@ final class VintageRunners {
                 }
                 try {
                     return FILTER_ONE_TEST.contains(runWith.getName())
-                            && !buildsOwnParameters(type) && !splitsTests(runWith, type) ? Kind.FILTERS : Kind.UNKNOWN;
+                            && !buildsOwnParameters(type) && !splitsTests(runWith, type)
+                            && !holdsUnknown(runWith, type, seen) ? Kind.FILTERS : Kind.UNKNOWN;
                 } catch (Throwable unreadable) {
                     return Kind.UNKNOWN;
                 }
@@ -323,6 +346,45 @@ final class VintageRunners {
         } catch (Throwable unreadable) {
             return Kind.FILTERS;
         }
+    }
+
+    /** The class's {@code @RunWith}; an inner class without one takes that of the class around it. */
+    private static Class<?> runnerOf(Class<?> type) throws ReflectiveOperationException {
+        for (Class<?> at = type; at != null; ) {
+            for (Annotation annotation : at.getAnnotations()) {
+                if (annotation.annotationType().getName().equals("org.junit.runner.RunWith")) {
+                    return (Class<?>) annotation.annotationType().getMethod("value").invoke(annotation);
+                }
+            }
+            at = at.isMemberClass() && !Modifier.isStatic(at.getModifiers()) ? at.getEnclosingClass() : null;
+        }
+        return null;
+    }
+
+    /**
+     * Whether a class this suite holds has a runner that is not known. Asked of the classes the suite
+     * names, since a runner may show its tests under names that lead to no class.
+     */
+    private static boolean holdsUnknown(Class<?> runner, Class<?> type, Set<Class<?>> seen)
+            throws ReflectiveOperationException {
+        if (!seen.add(type)) {
+            return false;
+        }
+        Class<?>[] members = {};
+        if (runner.getName().equals(ENCLOSED_RUNNER)) {
+            members = type.getClasses();
+        }
+        for (Annotation annotation : type.getAnnotations()) {
+            if (annotation.annotationType().getName().equals(SUITE_CLASSES)) {
+                members = (Class<?>[]) annotation.annotationType().getMethod("value").invoke(annotation);
+            }
+        }
+        for (Class<?> member : members) {
+            if (kindOf(member, seen) == Kind.UNKNOWN) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Whether a {@code Parameterized} class names a factory of its own for the runner of each set. */
