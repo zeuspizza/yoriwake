@@ -56,13 +56,12 @@ import io.github.zeuspizza.yoriwake.gradle.change.configuredListing
 import io.github.zeuspizza.yoriwake.gradle.change.head
 import io.github.zeuspizza.yoriwake.gradle.change.validated
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
+import io.github.zeuspizza.yoriwake.gradle.facts.TransformDigests
+import io.github.zeuspizza.yoriwake.gradle.facts.memo
 import io.github.zeuspizza.yoriwake.gradle.facts.dependencyHomes
 import io.github.zeuspizza.yoriwake.gradle.facts.earlyFiles
 import io.github.zeuspizza.yoriwake.gradle.facts.moduleIdentities
-import io.github.zeuspizza.yoriwake.gradle.facts.projectArtifacts
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
-import io.github.zeuspizza.yoriwake.gradle.facts.RuntimeArtifacts
-import io.github.zeuspizza.yoriwake.gradle.facts.runtimeArtifacts
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.runPlan
 import io.github.zeuspizza.yoriwake.gradle.tasks.AuditTask
@@ -575,8 +574,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         val rootDir = project.rootDir
         val homes = dependencyHomes(project)
         val identities = moduleIdentities(project)
-        val artifacts = runtimeArtifacts(project, test)
-        val gradleUserHome = project.gradle.gradleUserHomeDir
+        val digests = TransformDigests.usedBy(test, project)
         val modules = File(mapDir, ClasspathRecord.MODULES_FILE)
         test.systemProperty(AgentContract.JAR_MODULES_PROPERTY, modules.absolutePath)
         test.doFirst(YORIWAKE_ACTION) {
@@ -589,15 +587,14 @@ internal class TestTaskWiring(internal val settings: Settings) {
             // The resolved classpath, for a later bump to be compared with; none recorded leaves a
             // bump forcing until a capture records one.
             runCatching {
-                val record = ClasspathRecord.of(classpath.files, identities.get(), buildDirs, rootDir, homes)
+                val record = ClasspathRecord.of(classpath.files, identities.get(), buildDirs, rootDir, homes, digests.memo())
                 ClasspathRecord.write(ClasspathRecord.pending(mapDir), ClasspathRecord.pendingDirs(mapDir), record)
                 ClasspathRecord.writeModules(modules, record)
             }.onFailure { test.logger.info("[yoriwake] ${test.path}: no resolved classpath recorded ($it)") }
             val walk = runCatching {
-                val files = classpath.files
                 ClasspathFiles.table(
-                    files, buildDirs, rootDir, homes, text = TrackedText(rootDir, byBytes = lineEndingsStrict),
-                    projectArtifacts = projectArtifacts(artifacts, files, gradleUserHome),
+                    classpath.files, buildDirs, rootDir, homes, text = TrackedText(rootDir, byBytes = lineEndingsStrict),
+                    digests = digests.memo(),
                 )
             }
                 .getOrElse { ClasspathFiles.Walk.Refused(it.toString()) }
@@ -1334,12 +1331,13 @@ internal class StampIdentity(
     private val gradleUserHome: File,
     /** The plugin's own `-javaagent` argument, left out of the configuration digest. */
     private val agentArgument: String?,
-    /** The runtime classpaths' artifacts, for which transformed jars are a project's. */
-    private val runtimeArtifacts: Provider<RuntimeArtifacts>,
     private val lineEndingsStrict: Boolean,
+    /** The build's digests of transformed jars. */
+    private val digests: Provider<TransformDigests>?,
 ) : java.io.Serializable {
 
-    fun observe(test: Test): SelectionRecord.Reading {
+    /** [again]: every transformed jar read anew, as for a complement, which nothing checks after this. */
+    fun observe(test: Test, again: Boolean = false): SelectionRecord.Reading {
         val git = ChangeDetection.directRunner(rootDir)
         val top = git.run(listOf("rev-parse", "--show-toplevel"))?.firstOrNull()
         val buildRoot = top?.let { runCatching { rootDir.canonicalFile.relativeTo(File(it).canonicalFile).invariantSeparatorsPath }.getOrNull() }
@@ -1352,10 +1350,9 @@ internal class StampIdentity(
             buildPath = buildPath,
             configuration = configurationOf(test, agentArgument),
         ) {
-            val files = test.classpath.files
             SelectionRecord.classpathDigest(
-                files, rootDir, gradleUserHome, TrackedText(rootDir, byBytes = lineEndingsStrict),
-                projectArtifacts = projectArtifacts(runtimeArtifacts, files, gradleUserHome),
+                test.classpath.files, rootDir, gradleUserHome, TrackedText(rootDir, byBytes = lineEndingsStrict),
+                digests = if (again) null else digests.memo(),
             )
         }
     }
@@ -1363,7 +1360,7 @@ internal class StampIdentity(
     companion object {
         fun of(project: Project, test: Test, agent: File?, lineEndingsStrict: Boolean) = StampIdentity(
             project.rootDir, test.path, project.buildTreePath, project.gradle.gradleUserHomeDir,
-            agent?.let(AgentJar::argument), runtimeArtifacts(project, test), lineEndingsStrict,
+            agent?.let(AgentJar::argument), lineEndingsStrict, TransformDigests.usedBy(test, project),
         )
     }
 }

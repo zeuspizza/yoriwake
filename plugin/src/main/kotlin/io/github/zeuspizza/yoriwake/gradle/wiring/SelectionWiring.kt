@@ -82,6 +82,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.widenForInlining
 import io.github.zeuspizza.yoriwake.gradle.change.withClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.wouldRunEverything
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
+import io.github.zeuspizza.yoriwake.gradle.facts.TransformDigests
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathConfigurations
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
@@ -223,7 +224,7 @@ internal fun TestTaskWiring.configureSelection(
 
     // Resolved to plain values and providers here: a task action may not touch Project under
     // the configuration cache.
-    val classpathFacts = classpathFacts(project, test, paths)
+    val classpathFacts = classpathFacts(project, test, paths).copy(transformDigests = TransformDigests.usedBy(test, project))
     val rootDir = project.rootDir
     val ignore = pathIgnoreDeclaration(
         project, pathIgnore, pathIgnoreDefaults, sourceDirs, listOfNotNull(against, stamp), paths, buildMemo,
@@ -310,7 +311,7 @@ internal fun TestTaskWiring.configureSelection(
         DependencyRule.Context(
             git = ChangeDetection.directRunner(rootDir),
             raw = { ChangeDetection.rawGit(rootDir, it) },
-            current = { ClasspathRecord.of(classpath.files, identities.get(), buildDirs, rootDir, homes) },
+            current = { ClasspathRecord.of(classpath.files, identities.get(), buildDirs, rootDir, homes, classpathFacts.digestMemo()) },
             jvmArguments = { test.allJvmArgs + test.systemProperties.values.map { it.toString() } },
             configurations = { configurations.get() },
             ownBuildFile = ownBuildFile(classpathFacts),
@@ -369,8 +370,7 @@ internal fun TestTaskWiring.configureSelection(
             ),
             GradleSelectingHost(
                 test, jacoco, mapDir, rootDir, classpathFacts.buildDirs.values, classpathFacts.dependencyHomes,
-                classpathFacts::projectArtifacts, stampedFiles, normalization.takeIf { filters != null },
-                lineEndingsStrict,
+                stampedFiles, normalization.takeIf { filters != null }, lineEndingsStrict,
             ),
         )
     }
@@ -565,7 +565,7 @@ internal fun TestTaskWiring.configureComplement(
         copy.delete()
         runCatching { lastLook.delete() }
         if (declinedUnderDevelocity(test) || namedTestsLeftAlone(test, leftAlone) || refusedAtExecution(test)) return@doFirst
-        val mismatch = identity.observe(test).mismatchWith(recorded)
+        val mismatch = identity.observe(test, again = true).mismatchWith(recorded)
             ?: runCatching { copy.parentFile.mkdirs(); writeAtomically(copy, validated) }
                 .exceptionOrNull()?.let { "its copy could not be written ($it)" }
             // The build's own doFirst actions run after this: the last look compares the build's
@@ -1111,7 +1111,6 @@ private class GradleSelectingHost(
     private val rootDir: File? = null,
     private val buildDirs: Collection<String> = emptyList(),
     private val homes: Map<String, File> = emptyMap(),
-    private val projectArtifacts: () -> Set<File> = { emptySet() },
     private val stampedFiles: List<String> = emptyList(),
     private val normalization: RuntimeNormalization? = null,
     private val lineEndingsStrict: Boolean = false,
@@ -1132,7 +1131,7 @@ private class GradleSelectingHost(
     override fun handOver(compared: Map<String, String>): Boolean =
         runCatching {
             LastLook.write(
-                mapDir, requireNotNull(rootDir), buildDirs, classes = false, compared, homes, projectArtifacts = projectArtifacts(),
+                mapDir, requireNotNull(rootDir), buildDirs, classes = false, compared, homes,
                 stamped = stampedFiles, normalization = normalization, lineEndingsStrict = lineEndingsStrict,
             )
         }.isSuccess

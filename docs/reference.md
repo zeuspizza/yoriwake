@@ -386,28 +386,31 @@ naming it (`classpath-files-changed`). A jar or directory a walked jar's manifes
 names is on the test JVM's class path too, so it counts the same way, its class files included,
 wherever it lies but in Gradle's module cache under the Gradle user home. A dependency jar or directory that moved runs
 everything (`dependencies-changed`), naming it: one in Gradle's module cache by its path, which
-names its content, one in Gradle's transform cache by its path, which names the transform's input,
-parameters and implementation, and every other one by its content. A transform's entry written
-again, as on a fresh machine or after Gradle's cache cleanup, may hold other bytes at the same
-path, and they run nothing. A transformed jar of one of the build's own projects counts by its
-content instead: a `normalization { runtimeClasspath { ignore(...) } }` rule keeps its path across
-a change in a file the rule ignores. While Gradle keeps the old output, the tests read it, as
-without the plugin; every test runs once Gradle writes it again. The limits: a transform
-that reads something it does not declare (an environment variable, an `@Internal` parameter's
-file) or whose declared input normalization leaves out something its output carries keeps its
-path across that change, as Gradle's own up-to-date check does; so does such a project jar put on
-the classpath as plain files (`files(view.files)`), for which Gradle reports no project; what a
-transformed jar's manifest `Class-Path` names is not compared; and a transform whose input path differs between machines,
-under Gradle's default absolute-path normalization, writes under another path there and runs
-everything once. A file a dependency read by its content names
-in its manifest `Class-Path`, such as a `lib/a.jar` beside a vendor jar, counts the same way, by its
-content, whether it is there or not. Where such a dependency is reached through a symbolic link,
-each name counts both from its path as given and from its real path, since which one the test JVM
-opens depends on how it was started. Each name is read as the JDK's class loader
-reads it, so a `lib/a[1].jar` counts too. A name the class loader takes for a file that cannot be told (a
-malformed `%` escape, a file on another host) and a named directory holding a file that cannot be
-read run everything on every run, and the files of a named directory count against the same
-200,000 files as the build's own (`classpath-files-unrecorded` past them).
+names its content, and every other one by its content.
+A jar or directory an artifact transform wrote counts by its content too: a jar by its entries,
+directory entries included and entry timestamps left out. So does every other file that transform
+wrote beside it, such as the resources of an exploded AAR; past 5,000 files or 64 MB of them, as
+beside the jars of an unpacked distribution, the transform's input, parameters and implementation
+count in their place. Where in its transform cache Gradle keeps the output counts for nothing, so a
+bump that has a transform write every jar again, as one whose parameters list the whole classpath
+does, moves only the jars whose content changed, and a fresh machine or Gradle's cache cleanup moves
+none. While Gradle keeps an old output, such as that of a transform that reads something it does not
+declare (an environment variable, an `@Internal` parameter's file), the tests read it, as without
+the plugin; every test runs once Gradle writes it again with other content. A transform that writes
+something different on every run, such as a timestamp file, or a jar that carries the commit,
+therefore runs everything on each fresh machine, and one whose output depends on the machine (its
+JDK, its line separator, an absolute path) runs everything on every machine but the one that
+recorded the map. The limits: what a transformed jar's manifest `Class-Path` names is not compared,
+unless the same transform wrote it, and neither are the order and the compression of a jar's
+entries. A file a dependency read by its content names in its manifest `Class-Path`, such as a
+`lib/a.jar` beside a vendor jar, counts the same way, by its content, whether it is there or not.
+Where such a dependency is reached through a symbolic link, each name counts both from its path as
+given and from its real path, since which one the test JVM opens depends on how it was started. Each
+name is read as the JDK's class loader reads it, so a `lib/a[1].jar` counts too. A name the class
+loader takes for a file that cannot be told (a malformed `%` escape, a file on another host) and a
+named directory holding a file that cannot be read run everything on every run, and the files of a
+named directory count against the same 200,000 files as the build's own
+(`classpath-files-unrecorded` past them).
 
 The JDK's class loader reads each of your jars' manifests itself, to open the jar and to define a
 package from it, and keeps only what it acts on: `Class-Path`, `Multi-Release`,
@@ -3780,6 +3783,15 @@ format versioning.
 - **A script that reads `doctor.json`:** its `version` is 2. Run the doctor again before its wizard,
   which refuses a file 0.10.0 wrote.
 - **A hand-written CI recipe:** set `YORIWAKE_VERSION` to `0.11.0`, one ordinary cache miss.
+
+### From 0.11.0 to 0.12.0
+
+- **Your map is left alone.** The format stays at 7. A task's first selecting run on 0.12.0 runs
+  every test once where its classpath holds a jar an artifact transform wrote, as every Android unit
+  test's does.
+- **What runs changes without a new flag (Gradle):** a jar an artifact transform wrote counts by its
+  content, not by where Gradle keeps it; see
+  [Generated files on the test classpath](#generated-files-on-the-test-classpath).
 
 ## Prior art
 
