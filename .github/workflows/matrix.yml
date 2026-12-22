@@ -62,8 +62,9 @@ jobs:
     name: ${{ matrix.cell.os }} / Gradle ${{ matrix.cell.gradle }} / JDK ${{ matrix.cell.jdk }}
     needs: candidate
     runs-on: ${{ matrix.cell.runner }}
-    # Twice the estimate until a candidate's run measures it; a hung cell stops here, not at six hours.
-    timeout-minutes: 150
+    # At 0.11.0 two Windows cells were cut at 150 minutes, about nine tenths through; a hung cell
+    # stops here, not at six hours.
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
