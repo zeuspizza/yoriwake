@@ -56,9 +56,11 @@ import io.github.zeuspizza.yoriwake.gradle.change.head
 import io.github.zeuspizza.yoriwake.gradle.change.validated
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.facts.dependencyHomes
+import io.github.zeuspizza.yoriwake.gradle.facts.earlyFiles
 import io.github.zeuspizza.yoriwake.gradle.facts.moduleIdentities
 import io.github.zeuspizza.yoriwake.gradle.facts.projectArtifacts
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
+import io.github.zeuspizza.yoriwake.gradle.facts.RuntimeArtifacts
 import io.github.zeuspizza.yoriwake.gradle.facts.runtimeArtifacts
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.runPlan
@@ -72,7 +74,6 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoScoping.applyJacocoInclu
 import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoScoping.deriveScope
 import java.io.File
 import org.gradle.api.Project
-import org.gradle.api.artifacts.ArtifactCollection
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.testing.Test
@@ -567,7 +568,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         val rootDir = project.rootDir
         val homes = dependencyHomes(project)
         val identities = moduleIdentities(project)
-        val artifacts = runtimeArtifacts(project)
+        val artifacts = runtimeArtifacts(project, test)
         val gradleUserHome = project.gradle.gradleUserHomeDir
         val modules = File(mapDir, ClasspathRecord.MODULES_FILE)
         test.systemProperty(AgentContract.JAR_MODULES_PROPERTY, modules.absolutePath)
@@ -1324,7 +1325,7 @@ internal class StampIdentity(
     /** The plugin's own `-javaagent` argument, left out of the configuration digest. */
     private val agentArgument: String?,
     /** The runtime classpaths' artifacts, for which transformed jars are a project's. */
-    private val runtimeArtifacts: Provider<List<ArtifactCollection>>,
+    private val runtimeArtifacts: Provider<RuntimeArtifacts>,
 ) : java.io.Serializable {
 
     fun observe(test: Test): SelectionRecord.Reading {
@@ -1348,7 +1349,7 @@ internal class StampIdentity(
     companion object {
         fun of(project: Project, test: Test, agent: File?) = StampIdentity(
             project.rootDir, test.path, project.buildTreePath, project.gradle.gradleUserHomeDir,
-            agent?.let(AgentJar::argument), runtimeArtifacts(project),
+            agent?.let(AgentJar::argument), runtimeArtifacts(project, test),
         )
     }
 }
@@ -1522,11 +1523,10 @@ internal fun dependencyOutputs(project: Project, test: Test, failure: Property<S
     outputs.set(null as Iterable<File>?)
     project.gradle.taskGraph.whenReady { graph ->
         runCatching {
-            // A classpath Gradle cannot list before a task it depends on ran, such as AGP's classes
-            // transformed for a plugin that instruments them (Hilt): the tasks of this project writing
-            // it stand for it. Another project's may reach it only through a transform, so its own
-            // output is still compared.
-            val owned = runCatching { (test.classpath.files + test.testClassesDirs.files).map { it.absoluteFile.normalize() } }.getOrNull()
+            // A classpath that cannot be listed before a task it depends on ran: the tasks of this
+            // project writing it stand for it. Another project's output may reach it only through a
+            // transform, which is not started here ([earlyFiles]), so that output is still compared.
+            val owned = earlyFiles(test.classpath + test.testClassesDirs)?.files?.map { it.absoluteFile.normalize() }
             val producers = if (owned != null) emptySet() else
                 (test.classpath.buildDependencies.getDependencies(test) + test.testClassesDirs.buildDependencies.getDependencies(test))
                     .filter { it.project == test.project }.toSet()
@@ -1542,12 +1542,13 @@ internal fun dependencyOutputs(project: Project, test: Test, failure: Property<S
                 if (task.actions.isEmpty()) queue += dependencies(task)
             }
             tasks.filter { it.actions.isNotEmpty() }.flatMap { task ->
-                val files = task.outputs.files.files.map { it.absoluteFile.normalize() }
+                val files = checkNotNull(earlyFiles(task.outputs.files)) { "the outputs of ${task.path} could not be listed" }
+                    .files.map { it.absoluteFile.normalize() }
                 when {
                     task in producers -> emptyList()
                     files.any { file -> owned.orEmpty().any { file.startsWith(it) || it.startsWith(file) } } -> emptyList()
-                    // No file shows what a task with no outputs does: its inputs stand for it.
-                    files.isEmpty() -> listOf(File(NO_OUTPUTS, task.path + "@" + inputsOf(task)))
+                    // No file shows what a task with no outputs does: see [untrustedDependency].
+                    files.isEmpty() -> listOf(File(NO_OUTPUTS, task.path))
                     else -> files
                 }
             }.toSet()
@@ -1556,24 +1557,15 @@ internal fun dependencyOutputs(project: Project, test: Test, failure: Property<S
     return outputs
 }
 
-/** [task]'s input properties and files, by digest, identity hashes left out. */
-private fun inputsOf(task: org.gradle.api.Task): String {
-    val text = task.inputs.properties.toSortedMap().entries.joinToString("\u0000") { (name, value) ->
-        name + "=" + (if (value is Provider<*>) value.orNull else value).toString().replace(IDENTITY, "@")
-    } + "\u0000" + task.inputs.files.files.sorted().joinToString("\u0000") { it.path + "=" + TestInputs.contentOf(it) }
-    return java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
-}
-
 /** The parent [dependencyOutputs] names a task with no outputs under, a path no file has. */
 private const val NO_OUTPUTS = "\u0000no-outputs"
 
 /**
  * A task the test task depends on that runs actions but declares no outputs, among [dependencyOutputs]'
- * files; null when there is none. Its inputs stand for it in the record, not its code: an edit to
- * what its action writes outside the build, or where nothing records a read, would match the record.
+ * files; null when there is none. Nothing tells what it does, so no build edit is judged by its effect.
  */
 internal fun untrustedDependency(dependencyOutputs: Set<File>): String? =
-    dependencyOutputs.firstOrNull { it.parent == NO_OUTPUTS }?.let { "${it.name.substringBefore('@')}, which declares no outputs" }
+    dependencyOutputs.firstOrNull { it.parent == NO_OUTPUTS }?.let { "${it.name}, which declares no outputs" }
 
 /**
  * What [test] runs its tests with apart from its classpath and test classes, as it is about to start
@@ -1583,9 +1575,13 @@ internal fun untrustedDependency(dependencyOutputs: Set<File>): String? =
  * yoriwake agent arguments, and the relaxed empty-run checks of a selecting run. The fork settings
  * are read before an isolated capture's own action raises them.
  */
-internal fun testInputsView(
-    test: Test, rootDir: File, dependencyOutputs: Set<File>?, allJvmArgs: List<String> = test.allJvmArgs,
-): TestInputs.View {
+internal fun testInputsView(test: Test, rootDir: File, dependencyOutputs: Set<File>?): TestInputs.View =
+    testInputsView(
+        testInputsSettings(test, rootDir), rootDir, dependencyOutputs, test.inputs.files.files, test.classpath.files + test.testClassesDirs.files,
+    )
+
+/** The part of [testInputsView] that lists no file, which a task other than [test] may keep. */
+internal fun testInputsSettings(test: Test, rootDir: File, allJvmArgs: List<String> = test.allJvmArgs): Map<String, String> {
     val root = rootDir.absoluteFile.normalize()
     val components = sortedMapOf<String, String>()
     // A task path a nested input's description names: an isolated capture runs a companion task.
@@ -1605,16 +1601,6 @@ internal fun testInputsView(
     components["setting:framework"] = test.options.javaClass.name.removeSuffix("_Decorated")
     components["setting:forkEvery"] = test.forkEvery.toString()
     components["setting:maxParallelForks"] = test.maxParallelForks.toString()
-    val owned = (test.classpath.files + test.testClassesDirs.files).map { it.absoluteFile.normalize() }
-    val outside = sortedSetOf<String>()
-    test.inputs.files.files.map { it.absoluteFile.normalize() }.filter { file -> owned.none { file.startsWith(it) } }.forEach { file ->
-        if (file.startsWith(root)) {
-            components["file:" + file.relativeTo(root).invariantSeparatorsPath] = TestInputs.contentOf(file)
-        } else if (!ownAgentJar(file)) {
-            outside += file.path
-        }
-    }
-    components["files-outside-root"] = outside.toString()
     val arguments = JvmArgFiles.expand(allJvmArgs, test.workingDir).filterNot(::ownAgent)
     components["jvm-args"] = arguments.filterNot { it.startsWith("-D") }.joinToString("\u0000")
     // Every system property but yoriwake's, those systemPropertyIgnore leaves out of the environment
@@ -1626,6 +1612,29 @@ internal fun testInputsView(
         if (daemon[name] != now) components["env:$name"] = now
     }
     daemon.keys.filterNot { it in test.environment }.forEach { components["env-removed:$it"] = "-" }
+    return components
+}
+
+/**
+ * [settings] ([testInputsSettings]) with the test task's input files, [inputs], but those of its
+ * classpath and test classes, [classpath], and what the tasks it depends on wrote. The two are listed
+ * once the tasks that make them ran.
+ */
+internal fun testInputsView(
+    settings: Map<String, String>, rootDir: File, dependencyOutputs: Set<File>?, inputs: Set<File>, classpath: Set<File>,
+): TestInputs.View {
+    val root = rootDir.absoluteFile.normalize()
+    val components = settings.toSortedMap()
+    val owned = classpath.map { it.absoluteFile.normalize() }
+    val outside = sortedSetOf<String>()
+    inputs.map { it.absoluteFile.normalize() }.filter { file -> owned.none { file.startsWith(it) } }.forEach { file ->
+        if (file.startsWith(root)) {
+            components["file:" + file.relativeTo(root).invariantSeparatorsPath] = TestInputs.contentOf(file)
+        } else if (!ownAgentJar(file)) {
+            outside += file.path
+        }
+    }
+    components["files-outside-root"] = outside.toString()
     if (dependencyOutputs == null) {
         components[TestInputs.DEPENDENCY_OUTPUT + "?"] = "unknown"
     } else {
@@ -1633,8 +1642,7 @@ internal fun testInputsView(
         inRoot.flatMap { file -> if (file.isDirectory) file.walk().filter(File::isFile).toList() else listOf(file) }
             .forEach { file -> components[TestInputs.DEPENDENCY_OUTPUT + file.relativeTo(root).invariantSeparatorsPath] = TestInputs.contentOf(file) }
         // Outside the root by path and content alike, homes replaced by the record's rules; a task
-        // with no outputs by its path and a digest of its inputs, so a task that starts writing
-        // nothing shows, and so does a change to its inputs.
+        // with no outputs by its path, so a task that starts writing nothing shows.
         val outside = elsewhere.flatMap { file -> if (file.isDirectory) file.walk().filter(File::isFile).toList() else listOf(file) }
             .map { it.path + "=" + TestInputs.contentOf(it) }.sorted()
         if (outside.isNotEmpty()) components[TestInputs.DEPENDENCY_OUTPUT + "outside-root"] = outside.joinToString("\u0000")

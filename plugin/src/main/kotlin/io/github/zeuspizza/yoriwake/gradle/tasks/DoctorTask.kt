@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingSnapshot
 import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
+import io.github.zeuspizza.yoriwake.gradle.facts.earlyFiles
 import io.github.zeuspizza.yoriwake.gradle.facts.handedPaths
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.wiring.extraTaskInputs
@@ -278,10 +279,12 @@ internal abstract class DoctorTask : DefaultTask() {
                             task.sourceDirs, memo,
                         )
                     }.onSuccess { task.pathIgnore = it }.onFailure { task.pathIgnoreUnread = it.message ?: it.toString() }
-                    task.handed.set(project.provider { runCatching { handedPaths(test).toList() }.getOrNull() })
+                    task.handed.set(project.provider { runCatching { handedPaths(test, project.rootDir, projectFacts.moduleDirs, project.rootProject.buildTreePath).toList() }.getOrNull() })
                     val root = project.rootDir
                     task.taskInputs.set(project.provider {
-                        runCatching { extraTaskInputs(root, test.inputs.files.files, test.classpath.files + test.testClassesDirs.files) }.getOrNull()
+                        earlyFiles(test.inputs.files)?.let { inputs ->
+                            earlyFiles(test.classpath + test.testClassesDirs)?.let { owned -> extraTaskInputs(root, inputs.files, owned.files) }
+                        }
                     })
                     task.testClassesDirs.from(test.testClassesDirs)
                     task.outsideProcesses.set(project.provider { runCatching { outsideProcessTasks(test) }.getOrNull() })

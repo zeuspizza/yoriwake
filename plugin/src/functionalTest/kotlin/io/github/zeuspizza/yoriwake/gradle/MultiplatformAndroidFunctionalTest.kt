@@ -264,6 +264,63 @@ class MultiplatformAndroidFunctionalTest : FunctionalTestSupport() {
         assertNarrows(dir, "-I", script, tasks = tasks)
     }
 
+    /** Android's own transform takes the JVM module's jar, which a clean build has not made when it is configured. */
+    @Test
+    fun `an Android module on a plain JVM module runs its tests in a clean build, on the jar the build makes, and reuses its configuration`(@TempDir dir: File) {
+        for (kind in listOf("application", "library")) {
+            val project = File(dir, kind).apply { mkdirs() }
+            fun value(n: Int) = "package dev.jvm;\npublic class Value { public int get() { return $n; } }\n"
+            build(
+                project,
+                "build.gradle.kts" to "",
+                "gradle.properties" to "android.useAndroidX=true\n",
+                "jvm/build.gradle.kts" to "plugins { `java-library` }\n" +
+                    "java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }",
+                "jvm/src/main/java/dev/jvm/Value.java" to value(1),
+                "app/build.gradle.kts" to """
+                    plugins { id("com.android.$kind") version "$agp"; jacoco; $yoriwake }
+                    android {
+                        namespace = "dev.droid"
+                        compileSdk = 35
+                        defaultConfig { minSdk = 24 }
+                        compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+                        testOptions { unitTests.all { it.useJUnitPlatform() } }
+                    }
+                    dependencies {
+                        implementation(project(":jvm"))
+                        testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
+                        testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+                    }
+                """.trimIndent(),
+                "app/src/main/AndroidManifest.xml" to
+                    "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"><application/></manifest>",
+                "app/src/main/java/dev/droid/App.java" to "package dev.droid;\npublic class App { }\n",
+                "app/src/test/java/dev/droid/JvmTest.java" to """
+                    package dev.droid;
+                    import org.junit.jupiter.api.Test;
+                    import static org.junit.jupiter.api.Assertions.assertEquals;
+                    class JvmTest { @Test void value() { assertEquals(1, new dev.jvm.Value().get()); } }
+                """.trimIndent(),
+            )
+            finishModule(project)
+            File(project, "settings.gradle.kts").writeText(
+                "pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }\n" +
+                    "dependencyResolutionManagement { repositories { google(); mavenCentral() } }\n" +
+                    "rootProject.name = \"droid\"\ninclude(\"jvm\", \"app\")\n",
+            )
+            commit(project, "modules")
+            fun uncached(vararg args: String) = androidRunner(project).withArguments(":app:testDebugUnitTest", *args, "--stacktrace", "--no-watch-fs")
+
+            assertContains(uncached().build().output, ":app:testDebugUnitTest map updated")
+            File(project, "build/android-user-home/cache").mkdirs()
+            androidRunner(project, ":app:testDebugUnitTest").build()
+            // Android's variants leave a choice that fails among what yoriwake asks for; stored, no later build could read its entry.
+            repeat(2) { assertContains(androidRunner(project, ":app:testDebugUnitTest").build().output, "Configuration cache entry reused") }
+            File(project, "jvm/src/main/java/dev/jvm/Value.java").writeText(value(2))
+            assertContains(uncached("-Pyoriwake.select", "-Pyoriwake.base=HEAD").buildAndFail().output, "JvmTest > value() FAILED")
+        }
+    }
+
     private companion object {
         const val THRICE = "package dev.droid\nfun thrice(n: Int) = n * 3\n"
     }

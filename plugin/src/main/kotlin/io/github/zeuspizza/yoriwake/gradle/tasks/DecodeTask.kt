@@ -244,6 +244,8 @@ internal abstract class DecodeTask : DefaultTask() {
                 // Empty, stated rather than defaulted: these facts never reach
                 // `modulesOnClasspath`, so resolving `declared` would buy nothing.
                 task.facts = classpathFacts(project, test, changedPaths = emptyList())
+                // Its test task's, and so made by now: Gradle 9 warns of a task that reads a transform's output undeclared.
+                task.dependsOn(task.facts.classpath)
             }
         }
     }
