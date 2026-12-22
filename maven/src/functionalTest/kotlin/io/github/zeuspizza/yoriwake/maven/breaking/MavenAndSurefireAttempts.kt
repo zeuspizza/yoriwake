@@ -1246,4 +1246,269 @@ class MavenAndSurefireAttempts : MavenBreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
+
+    // Track: code reading. Boundary: the changed paths reach the test JVM as one comma-separated
+    // property, each path escaped, and a scoped dependsOn entry's glob is matched against the path
+    // unescaped. The changed file's name holds the separator, the escape character and what an escape
+    // looks like, and the test hands it to a process by a path built at run time.
+    @Test
+    fun `a scoped dependsOn entry matches a changed path whose name holds an escape`(@TempDir dir: File) {
+        val seedTest = source(
+            "src/test/java/dev/sample/SeedTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class SeedTest {
+                @Test void seed() throws Exception {
+                    String path = new StringBuilder("lqs.C2%05,dees/serutxif").reverse().toString();
+                    Process cat = new ProcessBuilder("cat", path).start();
+                    assertEquals("1", new String(cat.getInputStream().readAllBytes()).trim());
+                }
+            }
+            """,
+        )
+        val pom = withYoriwake(
+            minimalPom,
+            "<pathIgnore><path>fixtures/**</path></pathIgnore>" +
+                "<dependsOn><entry>default-test=/fixtures/seed,50%2C.sql{dev.sample.SeedTest}</entry></dependsOn>",
+        )
+
+        val result = attempt(dir, "dev.sample.SeedTest", Aim.Row("DECLARES_CHANGED_PATH"), twoClasses + seedTest + ("fixtures/seed,50%2C.sql" to "1"), pom = pom) { project ->
+            File(project, "fixtures/seed,50%2C.sql").writeText("2")
+        }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: Android packaging is told by the module's packaging name, whatever
+    // defines its lifecycle. A build extension here gives `apklib` the plain compile and test goals, so
+    // every other thing the lifecycle reads of the module is a jar module's.
+    @Test
+    fun `an apklib module whose lifecycle is a jar's runs every test`(@TempDir dir: File) {
+        val repository = File(dir, "repository/dev/sample/apklib-lifecycle/1.0").apply { mkdirs() }
+        File(repository, "apklib-lifecycle-1.0.pom").writeText(
+            "<project><modelVersion>4.0.0</modelVersion><groupId>dev.sample</groupId>" +
+                "<artifactId>apklib-lifecycle</artifactId><version>1.0</version></project>",
+        )
+        JarOutputStream(File(repository, "apklib-lifecycle-1.0.jar").outputStream()).use { jar ->
+            jar.putNextEntry(JarEntry("META-INF/plexus/components.xml"))
+            jar.write(
+                """
+                <component-set><components><component>
+                  <role>org.apache.maven.lifecycle.mapping.LifecycleMapping</role>
+                  <role-hint>apklib</role-hint>
+                  <implementation>org.apache.maven.lifecycle.mapping.DefaultLifecycleMapping</implementation>
+                  <configuration><lifecycles><lifecycle><id>default</id><phases>
+                    <process-resources>org.apache.maven.plugins:maven-resources-plugin:3.3.1:resources</process-resources>
+                    <compile>org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile</compile>
+                    <process-test-resources>org.apache.maven.plugins:maven-resources-plugin:3.3.1:testResources</process-test-resources>
+                    <test-compile>org.apache.maven.plugins:maven-compiler-plugin:3.13.0:testCompile</test-compile>
+                    <test>org.apache.maven.plugins:maven-surefire-plugin:3.5.6:test</test>
+                  </phases></lifecycle></lifecycles></configuration>
+                </component></components></component-set>
+                """.trimIndent().toByteArray(),
+            )
+        }
+        val pom = minimalPom.replacing("<version>1.0</version>", "<version>1.0</version>\n  <packaging>apklib</packaging>")
+            .replacing(
+                "<build>\n",
+                "<pluginRepositories><pluginRepository><id>apklib-lifecycle</id>" +
+                    "<url>${File(dir, "repository").toURI()}</url></pluginRepository></pluginRepositories>\n  <build>\n" +
+                    "    <extensions><extension><groupId>dev.sample</groupId><artifactId>apklib-lifecycle</artifactId>" +
+                    "<version>1.0</version></extension></extensions>\n",
+            )
+
+        val result = try {
+            attempt(dir, "dev.sample.BetaTest", Aim.Forced("maven-android-packaging"), twoClasses, pom) { breakBeta(it) }
+        } finally {
+            File(FunctionalMaven.localRepo, "dev/sample/apklib-lifecycle").deleteRecursively()
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    /** [minimalPom] on plain JUnit 4, narrowed, every class in one JVM, by name. */
+    private val junit4Pom = withYoriwake(minimalPom, "<narrowPlainRunners>true</narrowPlainRunners>")
+        .replacing("<groupId>org.junit.jupiter</groupId>", "<groupId>junit</groupId>")
+        .replacing("<artifactId>junit-jupiter</artifactId>", "<artifactId>junit</artifactId>\n      <version>4.13.2</version>")
+        .replacing(surefireConfiguration, "<runOrder>alphabetical</runOrder><forkCount>1</forkCount><reuseForks>true</reuseForks>")
+
+    /** A plain JUnit 4 class [name] whose one test runs [body]. */
+    private fun junit4(name: String, body: String) = source(
+        "src/test/java/dev/sample/$name.java",
+        """
+        package dev.sample;
+        import org.junit.Test;
+        import static org.junit.Assert.assertEquals;
+        public class $name {
+            @Test public void one() { $body }
+        }
+        """,
+    )
+
+    // Track: code reading. Boundary: Surefire hands its JUnit 4 provider's classes to one notifier in a
+    // reused JVM, so a class that runs after the one that first loaded the changed class shares its JVM
+    // with it. The target reads only a static the earlier class filled from the change.
+    @Test
+    fun `a plain JUnit 4 class reading state an earlier class built from the change runs on Maven`(@TempDir dir: File) {
+        val sources = listOf(
+            oneClass, secondClass,
+            source("src/main/java/dev/sample/Registry.java", "package dev.sample;\npublic class Registry { public static int value = 3; }"),
+            junit4("A0UnrelatedTest", "assertEquals(2, new Alpha().twice(1));"),
+            junit4("A1FillingTest", "Registry.value = new Beta().thrice(1);"),
+            junit4("A9ReadingTest", "assertEquals(3, Registry.value);"),
+        )
+
+        val result = attempt(dir, "dev.sample.A9ReadingTest", Aim.Row("shares-jvm-changed-class"), sources, pom = junit4Pom) { breakBeta(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    private val idle = source("src/main/java/dev/other/core/Idle.java", "package dev.other.core;\npublic class Idle { public int one() { return 1; } }")
+
+    private val idleReader = source(
+        "src/test/java/dev/sample/ReaderTest.java",
+        """
+        package dev.sample;
+        import java.io.InputStream;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertFalse;
+        class ReaderTest {
+            @Test void declaresNoMore() throws Exception {
+                try (InputStream in = getClass().getResourceAsStream("/dev/other/core/Idle.class")) {
+                    assertFalse(new String(in.readAllBytes(), "ISO-8859-1").contains("added"));
+                }
+            }
+        }
+        """,
+    )
+
+    /** Leaves the map as 0.10.0 did: the includes cut to prefixes, and no record of a class none of them starts. */
+    private fun asRecordedBefore011(project: File) {
+        val map = File(project, ".yoriwake/yoriwake").walkTopDown().single { it.name == "effective-scope" }.parentFile
+        check(!File(map, "scope").exists()) { "the map keeps the classes of some prefixes alone" }
+        val dropped = map.listFiles()!!.filter { it.isFile && it.name.endsWith("touch.tsv") }.count { file ->
+            val lines = file.readLines()
+            val kept = lines.filterNot { "dev.other.core.Idle" in it }
+            file.writeText(kept.joinToString("") { it + "\n" })
+            kept.size < lines.size
+        }
+        check(dropped > 0) { "the map held no record of the read" }
+        File(map, "scope").writeText("dev.sample\n*.core\n")
+    }
+
+    private fun changeIdle(project: File) = File(project, idle.first)
+        .writeText("package dev.other.core;\npublic class Idle { public int one() { return 1; } public int added() { return 2; } }\n")
+
+    private fun including(vararg patterns: String) = minimalPom.replace(
+        "<goals><goal>prepare-agent</goal></goals>",
+        "<goals><goal>prepare-agent</goal></goals><configuration><includes>" +
+            patterns.joinToString("") { "<include>$it</include>" } + "</includes></configuration>",
+    )
+
+    // Track: code reading. Boundary: the refusal reads the scope file an earlier release left. A recording
+    // of some tests merges with that map's rows and writes the scope file as this release does.
+    @Test
+    fun `an earlier release's Maven map that some tests were recorded into since still lacks what the others read`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.ReaderTest", Aim.Forced("map-records-incomplete"),
+            listOf(oneClass, oneTest, secondClass, secondTest, idle, idleReader), pom = including("dev.sample.*", "*.core.*"),
+        ) { project ->
+            asRecordedBefore011(project)
+            FunctionalMaven.run(defaultMaven, project, "verify", "-Dtest=AlphaTest", "-Dsurefire.failIfNoSpecifiedTests=false", "-Dmaven.test.failure.ignore=true").succeeded()
+            project.walkTopDown().filter { it.name == "surefire-reports" }.toList().forEach { it.deleteRecursively() }
+            changeIdle(project)
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: the load observer catches what it throws, and the JVM ignores what a
+    // transformer throws. A class first used where the stack has just overflowed is defined with next to no
+    // stack left: JaCoCo's agent overflows on it and records nothing of it, so the load alone holds the test.
+    @Test
+    fun `a class first loaded where the stack overflowed selects the test that used it on Maven`(@TempDir dir: File) {
+        val limits = source("src/main/java/dev/sample/Limits.java", "package dev.sample;\npublic class Limits { public static int deepest() { return 7; } }")
+        val result = attempt(
+            dir, "dev.sample.DeepTest", Aim.Row("shares-jvm-changed-class"),
+            listOf(
+                oneClass, oneTest, limits,
+                source(
+                    "src/main/java/dev/sample/Walker.java",
+                    """
+                    package dev.sample;
+                    public class Walker {
+                        public int walk(int depth) {
+                            try { return walk(depth + 1); } catch (StackOverflowError e) { return Limits.deepest(); }
+                        }
+                    }
+                    """,
+                ),
+                source(
+                    "src/test/java/dev/sample/DeepTest.java",
+                    """
+                    package dev.sample;
+                    import org.junit.jupiter.api.Test;
+                    import static org.junit.jupiter.api.Assertions.assertEquals;
+                    class DeepTest { @Test void fallsBack() { assertEquals(7, new Walker().walk(0)); } }
+                    """,
+                ),
+                source(
+                    "src/test/java/dev/sample/LimitsTest.java",
+                    """
+                    package dev.sample;
+                    import org.junit.jupiter.api.Test;
+                    import static org.junit.jupiter.api.Assertions.assertTrue;
+                    class LimitsTest { @Test void positive() { assertTrue(Limits.deepest() > 0); } }
+                    """,
+                ),
+            ),
+        ) { File(it, limits.first).writeText(limits.second.replace("return 7", "return 8")) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: a map recorded with a test JVM per class is not recorded again by the
+    // selecting run refused over it, so the next one meets the same map and must refuse it too.
+    @Test
+    fun `an earlier release's Maven map is refused or recorded again by each run`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.ReaderTest", Aim.Forced("map-records-incomplete"),
+            listOf(oneClass, oneTest, secondClass, secondTest, idle, idleReader), pom = including("dev.sample.*", "*.core.*"),
+        ) { project ->
+            FunctionalMaven.run(defaultMaven, project, "verify", "-Dyoriwake.isolatedCapture").succeeded()
+            asRecordedBefore011(project)
+            FunctionalMaven.run(defaultMaven, project, *selecting.toTypedArray()).succeeded()
+            project.walkTopDown().filter { it.name == "surefire-reports" }.toList().forEach { it.deleteRecursively() }
+            changeIdle(project)
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: the include comes from a POM property, so the text in the POM names no
+    // wildcard; what decides whether the prefixes hold the scope is its value.
+    @Test
+    fun `an include with an inner wildcard that a POM property holds keeps the read of its classes`(@TempDir dir: File) {
+        val pom = including("dev.sample.*", "${'$'}{covered}").replace("<properties>", "<properties><covered>*.core.*</covered>")
+        val result = attempt(
+            dir, "dev.sample.ReaderTest", Aim.Row("shares-jvm-changed-class"),
+            listOf(
+                oneClass, oneTest, idle, idleReader,
+                source(
+                    "src/test/java/dev/sample/ZIdleTest.java",
+                    """
+                    package dev.sample;
+                    import org.junit.jupiter.api.Test;
+                    import static org.junit.jupiter.api.Assertions.assertEquals;
+                    class ZIdleTest { @Test void one() { assertEquals(1, new dev.other.core.Idle().one()); assertEquals(2, new Alpha().twice(1)); } }
+                    """,
+                ),
+            ),
+            pom = pom,
+        ) { changeIdle(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
 }

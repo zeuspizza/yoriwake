@@ -356,4 +356,41 @@ class OncePerJvmStateAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
+
+    // Track: code reading. Boundary: a budgeted recording is two tasks and one map. The JVM of the class it
+    // picked dies, the next recording has nothing changed to run for, and a selecting run then reads the map.
+    @Test
+    fun `a class whose own JVM died in a budgeted recording is recorded by the next one and selected`(@TempDir dir: File) {
+        fun slow(name: String, body: String) = source(
+            "src/test/java/dev/sample/$name.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class $name { @Test void one() throws Exception { Thread.sleep(500); $body } }
+            """,
+        )
+        val budget = arrayOf("-Pyoriwake.isolatedCaptureBudget=2.2x", "-Pyoriwake.isolatedCaptureForks=1")
+        val result = attempt(
+            dir, "dev.sample.A9LaterTest", Aim.Row("reaches-change"),
+            listOf(
+                codec, other, classOrderByName,
+                source("src/main/java/dev/sample/Late.java", "package dev.sample;\npublic class Late { public int two() { return 2; } }"),
+                slow("A0UnrelatedTest", "assertEquals(1, new Other().one());"),
+                slow("A5CodecTest", "assertEquals(\"cba\", new Codec().encode(\"abc\"));"),
+                slow("A9LaterTest", "if (new java.io.File(\"die\").exists()) Runtime.getRuntime().halt(1); assertEquals(2, new Late().two());"),
+            ),
+        ) {
+            File(it, ".git/info/exclude").appendText("\ndie\n")
+            File(it, "die").writeText("")
+            val died = runner(it, "test", *budget).run().output
+            check("testYoriwakeIsolated FAILED" in died) { died }
+            check(File(it, "die").delete())
+            check("map updated" in runner(it, "test", *budget).build().output) { "the next recording left the map as it was" }
+            File(it, "build/test-results").deleteRecursively()
+            File(it, "src/main/java/dev/sample/Late.java").run { writeText(readText().replace("return 2", "return 3")) }
+        }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
 }
