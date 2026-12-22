@@ -48,13 +48,13 @@ Can leave out a test, only with a setting you turned on:
 Can fail a build; no test is lost:
 
 - Maven: a build that records fails the project's own `jacoco:check`; run the check in a build with `-Dyoriwake.enabled=false`. 0.10.0 does the same. The new trial fails on it too, and on a licence check (Apache RAT): turn that check off for the trial.
-- Maven: Apache RAT 0.15 refuses yoriwake's files in `.yoriwake/`, so a recording build fails its `check`. Add `<exclude>.yoriwake/**</exclude>` to its `<excludes>`. 0.10.0 does the same.
+- Maven: Apache RAT 0.13 to 0.16 refuses yoriwake's files in `.yoriwake/`, so a recording build fails its `check`. Add `<exclude>.yoriwake/**</exclude>` to its `<excludes>`. 0.10.0 does the same.
 - A JUnit Platform `@Suite` whose tests are all left out. `@Suite(failIfNoTests = false)` avoids it.
 - Gradle: a test retry plugin together with `narrowPlainRunners`. Leave `narrowPlainRunners` off where you retry.
 
 Answers wrongly; no test is lost:
 
-- Maven: `yoriwake:replay` reports every replayed commit as running the whole suite, because the `.mvn/extensions.xml` it adds counts as a changed path. It says nothing about what you would save; use `-Dyoriwake.observe` for that. Ordinary selecting builds are not affected.
+- Maven: `yoriwake:replay` reports every replayed commit as running the whole suite, because the `.mvn/extensions.xml` it adds counts as a changed path. It says nothing about what you would save; use `-Dyoriwake.observe` for that, or do both: add `/.mvn/extensions.xml` to `.git/info/exclude` and run `mvn yoriwake:replay -Dmaven.test.failure.ignore=true` (a module that uses a changed sibling's jar still reads as running everything). Ordinary selecting builds are not affected. 0.10.0 does the same.
 
 Can leave a secret on disk:
 

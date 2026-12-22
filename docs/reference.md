@@ -1170,10 +1170,10 @@ in 0.10.0 too.
 
 - **Maven, with a coverage check:** a recording run fails the project's own `jacoco:check`. Run the
   check in a build of its own ([Your JaCoCo report](#your-jacoco-report)).
-- **Maven, with Apache RAT 0.15** (`org.apache.rat:apache-rat-plugin`): its `check` refuses the files
+- **Maven, with Apache RAT 0.13 to 0.16** (`org.apache.rat:apache-rat-plugin`): its `check` refuses the files
   yoriwake writes in `.yoriwake/`, so a recording build fails. Add
   `<excludes><exclude>.yoriwake/**</exclude></excludes>` to its `<configuration>`. RAT 0.16.1, 0.17
-  and 0.18 passed without it.
+  and 0.18 pass without it.
 - **Maven, trying yoriwake with the `trial` goal:** a licence or coverage check of the project fails
   it. Turn that check off for the trial ([The Maven trial](#the-maven-trial)).
 - **A JUnit Platform `@Suite` whose tests are all left out** fails with
@@ -1189,7 +1189,10 @@ in 0.10.0 too.
   (`unmappable-paths`, a share of 100%), because the `.mvn/extensions.xml` the replay itself adds
   counts as a changed path. So it says nothing about what you would save, and neither does a
   `yoriwake:doctor` run that replays. Ordinary selecting builds are not affected: see what they would
-  skip with [`-Dyoriwake.observe`](#observing-before-you-select).
+  skip with [`-Dyoriwake.observe`](#observing-before-you-select). To replay all the same, do both:
+  add the line `/.mvn/extensions.xml` to `.git/info/exclude`, and run `mvn yoriwake:replay` with the
+  property `maven.test.failure.ignore` set to `true` on the command line. A module that uses a
+  changed sibling's jar still reads as running everything.
 
 **Can leave a secret on disk:**
 
@@ -3118,17 +3121,19 @@ shared-JVM window alone, so optimistic mode leaves it out. So does a test that o
 changed constant or annotation (a scan, a condition, a reflective lookup), which the safe rule
 selects through the same windows.
 
-What it misses, measured at 0.11.0 (`2b528a8`): replayed offline from the per-test rules recorded
-on GAP(sweep: narrowed changes) narrowed generated edits in GAP(sweep: projects) open-source
-projects, it would have missed GAP(sweep: missed) of the GAP(sweep: at risk) failures the two
-windows put at risk (GAP(sweep: share)), with GAP(sweep: suites over 5%) the suites over 5%: suites
-not to use it on. How far it narrows: it ran GAP(sweep: tests run) of the GAP(sweep: tests the safe
-rule ran) tests the safe rule ran on those edits (GAP(sweep: share) fewer); on the GAP(sweep: edits)
-of them in single-JVM suites the median ran GAP(sweep: points) percentage points less of the suite,
-but the answer is per suite: GAP(sweep: the suites it narrows most, and those it hardly narrows).
-Shares of tests, not of time. On the real commits measured it missed GAP(history: missed of at
-risk), a weak figure on its own: few real commits break a test.
-[What each setting buys](#what-each-setting-buys-measured) sets it beside the other settings.
+What it misses, measured at 0.11.0 (`2b528a8`): replayed offline from the per-test rules recorded on
+379 narrowed generated edits in 39 open-source projects, it would have missed 40 of the 4,043
+failures the two windows put at risk (0.99%), 25 of them in one Spring Boot application,
+realworld-springboot-java (of its 88). With it, dubbo, kafka and opentelemetry-java are the suites
+over 5%: suites not to use it on. How far it narrows: it ran 252,156 of the 640,562 tests the safe
+rule ran on those edits (60.6% fewer); on the 242 of them in single-JVM suites the median ran 52.7
+percentage points less of the suite, but the answer is per suite: 66 to 94 points on grpc-java,
+camel, spring-test, spring-boot, mockk, dubbo, spring-security, moshi, realworld-springboot-java,
+mockito and spring-framework; at most 6 on kestra, micronaut-core, conductor, armeria, iceberg,
+junit5, kotlinx-serialization, spring-boot-webmvc-test and spring-petclinic. Shares of tests, not of
+time. On the 17 real commits measured, 1 failure was at risk and the mode would have run that test,
+which says little: few real commits break a test. [What each setting
+buys](#what-each-setting-buys-measured) sets it beside the other settings.
 
 What the run says and keeps:
 
@@ -3246,7 +3251,7 @@ the Gradle plugin.
 - **A licence check that walks the root module's tree** sees `.yoriwake/` too, which `.gitignore`
   does not hide from it: `com.mycila:license-maven-plugin` fails `check` on its files and adds
   headers to some with `format`. Add `<exclude>.yoriwake/**</exclude>` to its `<excludes>`; until
-  then each build prints a warning naming the plugin. Apache RAT 0.15 fails its `check` the same way,
+  then each build prints a warning naming the plugin. Apache RAT 0.13 to 0.16 fails its `check` the same way,
   with the same exclude as the remedy and no warning.
 - **Develocity's workspace id** (`.mvn/.develocity/develocity-workspace-id`), untracked, is build
   state, as `.yoriwake/` is: it neither forces a selecting run nor keeps a complement run from
@@ -3330,50 +3335,59 @@ the Gradle plugin.
 
 ## What each setting buys, measured
 
-Measured at 0.11.0 (`2b528a8`) on two samples, on GitHub's shared runners. Generated edits:
-GAP(sweep: changes) single-file changes that break tests, in GAP(sweep: projects) open-source Gradle
-and Maven projects, each selected against a map recorded with each setting. Real commits:
-GAP(history: commits measured) commits of GAP(history: projects) projects, chosen by kind of change
-([by kind](#real-commits-per-project)), each selected against its parent's map and checked against
-its own full run; the real-commit columns do not compare with earlier releases'
+Measured at 0.11.0 (`2b528a8`) on two samples, on GitHub's shared runners. Generated edits: 502
+single-file changes, 234 of which broke a test, in 42 open-source Gradle and Maven projects, each
+selected against a map recorded with each setting. Real commits: 17 commits of 6 projects, chosen by
+kind of change ([by kind](#real-commits-per-project)), each selected against its parent's map and
+checked against its own full run; the real-commit columns do not compare with earlier releases'
 ([history](history.md)). Rows of one sample, not rates.
 
 | Setting | Projects | Changes | Failures missed | Tests selected per change (median) | Share of suite (median) | Recording time vs default | Real commits: test executions of full | Real commits: missed of at risk |
 |---|--:|--:|--:|--:|--:|---|--:|--:|
-| Default (shared recording) | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) | 1x | GAP(history) | GAP(history) |
-| Isolated recording (`isolatedCapture`), forks GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(history) | GAP(history) |
-| &nbsp;&nbsp;default on the same rows |  | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) |  |  |  |
-| Isolated-capture budget (`isolatedCaptureBudget`), 2x | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) | not measured | not measured |
-| &nbsp;&nbsp;default on the same rows |  | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) |  |  |  |
-| Optimistic mode (`mode=optimistic`) | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) | same as default (records nothing of its own) | GAP(history) | GAP(history) |
-| &nbsp;&nbsp;default on the same rows |  | GAP(sweep) | GAP(sweep) | GAP(sweep) | GAP(sweep) |  |  |  |
+| Default (shared recording) | 42 | 502 (379 narrowed) | 0 of 5,320 | 1,464 | 100.0% | 1x | 79.2% | 0 of 1 |
+| Isolated recording (`isolatedCapture`), forks 2, 4 | 36 | 431 (382 narrowed) | 6 of 4,915 (6 order-dependent) | 648 | 52.6% | 4.20x (median of 36 projects) | not measured | not measured |
+| &nbsp;&nbsp;default on the same rows |  | 431 (346 narrowed) | 0 of 4,915 | 1,523 | 100.0% |  |  |  |
+| Isolated-capture budget (`isolatedCaptureBudget`), 2x | 28 | 346 (316 narrowed) | 0 of 3,432 | 1,013 | 80.6% | 1.06x (median of 28 projects) | not measured | not measured |
+| &nbsp;&nbsp;default on the same rows |  | 346 (293 narrowed) | 0 of 3,432 | 1,452 | 100.0% |  |  |  |
+| Optimistic mode (`mode=optimistic`) | 39 | 379 (379 narrowed) | 40 of 4,050 | 172 | 28.7% | same as default (records nothing of its own) | 77.9% | 0 of 1 |
+| &nbsp;&nbsp;default on the same rows |  | 379 (379 narrowed) | 0 of 4,050 | 1,137 | 100.0% |  |  |  |
 
 - **Failures missed:** the induced failures a setting's selection did not run, of those induced on
-  the same changes; only a change that narrowed could miss one. GAP(sweep: the default's misses, and
-  which of the isolated recording's and the budget's are [order-dependent](#what-is-not-supported)).
-  Optimistic mode's misses are the cost it is chosen for.
+  the same changes; only a change that narrowed could miss one. The default and the budget missed
+  none. Every miss of the isolated recording is an [order-dependent test](#what-is-not-supported):
+  it passes alone and fails only in the order the narrowed run put it in. Optimistic mode's misses
+  are the cost it is chosen for.
 - **Each setting is compared on the changes both it and the default measured**, with the default's
-  figures on those changes beneath it. GAP(sweep: the projects without an isolated, a budget or any
-  result, and why). The budget row is the first budgeted recording after a shared one. Optimistic
-  mode is replayed offline from each narrowed change's decision record.
-- **Tests and shares count tests, not time.** GAP(sweep: why the default's median share is what it
-  is); a narrowed run also keeps its fixed costs (configuration, compilation, JVM start).
+  figures on those changes beneath it. Isolated recording and the budget are Gradle-only here:
+  camel, dubbo, jsoup and spring-petclinic-maven are Maven projects. Isolated recording was not
+  tried on bitwarden-android (its test classes, each in a JVM of its own, need more time than the
+  job has) and kotest (one of its tests hangs in a JVM of its own), and one kafka change that
+  stalled has no result. The budget has no result for anki-android, duckduckgo-android, iceberg,
+  kafka and kestra, whose recordings ran out of the job's time, was not tried on kafka-core, and
+  picked no class to isolate on kotest, kotlinx-serialization, moshi and okhttp. The budget row is
+  the first budgeted recording after a shared one. Optimistic mode is replayed offline from each
+  narrowed change's decision record.
+- **Tests and shares count tests, not time.** The default's median share is 100% because most
+  changes still ran the whole suite; a narrowed run also keeps its fixed costs (configuration,
+  compilation, JVM start).
 - **Recording time** is each project's recording with the setting over its shared recording in the
   same job, the median of those ratios.
-- **Real commits** rarely break a test: GAP(history: failures at risk, and in which projects). A "0
-  missed" there is weak alone; the generated edits stay the figure for what a setting misses.
-  GAP(history: what the isolated and optimistic rows cover).
-- **Where a miss was possible:** over the GAP(sweep: projects) projects of the same run, the
-  default's selections left out tests on GAP(sweep: miss-possible changes) changes that broke tests;
-  GAP(sweep: induced failures) failures were induced there and GAP(sweep: missed) missed.
+- **Real commits** rarely break a test: 1 failure was at risk on these 17, in jsoup, on a commit
+  that ran every test. "0 missed" there says next to nothing; the generated edits stay the figure
+  for what a setting misses. The isolated recording was not measured on them, and optimistic mode's
+  row counts all 17.
+- **Where a miss was possible:** over the 48 projects of the same run, the default's selections left
+  out tests on 96 changes that broke tests; 1,016 failures were induced there and none was seen
+  missed. 2 of them could not be judged, since two tests share the failing test's name.
 
 ### Real commits, per project
 
 The default setting's real-commit figures above, by kind of change and per project, at 0.11.0
-(`2b528a8`): commits picked from the projects' histories for the kind of change each makes, each
-selected against its parent's map and checked against its own full run. Fewer executions is the share
-of test executions the selection did not run, pooled; at risk is the tests that fail at a commit and
-passed at its parent. One run each.
+(`f469328`, the same plugin as `2b528a8`): commits picked from the projects' histories for the kind
+of change each makes, each selected against its parent's map and checked against its own full run.
+Fewer executions is the share of test executions the selection did not run, pooled; at risk is the
+tests that fail at a commit and passed at its parent. One run each, and one or two commits per kind:
+a row says what happened on those commits, not what a kind of change usually does.
 
 At 0.10.0 (`aaad2f9`, released 2026-12-13), over the 20 latest commits of 12 projects, 224 of them
 measured, selection skipped 26.9% of test executions and missed 0 of 6 failures at risk
@@ -3383,33 +3397,36 @@ so that later releases can be compared on the same ones.
 
 | Kind of change | Commits measured | Narrowed | Test executions selected / full | Fewer executions | Missed of at risk |
 |---|--:|--:|--:|--:|--:|
-| leaf body | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
-| central class | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
-| constant or interface | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
-| kotlin move | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
-| resource | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
-| build script | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
-| dependency bump | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
-| docs only | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
-| test only | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
-| All kinds | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
-| armeria's commits, added outside the pick | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
+| leaf body | 2 | 0 | 9,146 / 9,146 | 0.0% | none at risk |
+| central class | 2 | 0 | 3,437 / 3,437 | 0.0% | 0 of 1 |
+| constant or interface | 2 | 1 | 3,052 / 4,568 | 33.2% | none at risk |
+| kotlin move | 1 | 0 | 1,253 / 1,253 | 0.0% | none at risk |
+| resource | 2 | 0 | 5,873 / 5,873 | 0.0% | none at risk |
+| build script | 2 | 2 | 0 / 2,328 | 100.0% | none at risk |
+| dependency bump | 2 | 1 | 1,688 / 2,952 | 42.8% | none at risk |
+| docs only | 2 | 2 | 0 / 3,686 | 100.0% | none at risk |
+| test only | 2 | 0 | 9,034 / 9,034 | 0.0% | none at risk |
+| All kinds | 17 | 6 | 33,483 / 42,277 | 20.8% | 0 of 1 |
+| armeria's commits, added outside the pick | 6 | 0 | 5,070 / 5,070 | 0.0% | none at risk |
 
 | Project | Commits measured | Narrowed | Test executions selected / full | Fewer executions | Missed of at risk |
 |---|--:|--:|--:|--:|--:|
-| armeria | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
-| commons-io | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
-| grails-core | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
-| grpc-java | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
-| httpcomponents-client | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
-| jsoup | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
-| moshi | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
-| resilience4j | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
-| shenyu | GAP(history) | GAP(history) | GAP(history) | GAP(history) | GAP(history) |
+| armeria | 6 | 0 | 5,070 / 5,070 | 0.0% | none at risk |
+| commons-io | 2 | 0 | 12,218 / 12,218 | 0.0% | none at risk |
+| grails-core | 1 | 1 | 0 / 632 | 100.0% | none at risk |
+| grpc-java | 1 | 1 | 0 / 1,516 | 100.0% | none at risk |
+| jsoup | 6 | 3 | 5,125 / 10,507 | 51.2% | 0 of 1 |
+| moshi | 2 | 1 | 1,253 / 2,517 | 50.2% | none at risk |
+| shenyu | 5 | 0 | 14,887 / 14,887 | 0.0% | none at risk |
 
-GAP(history: the median project, where the failures at risk were, the commits left out and why, the
-isolated map's figures, and the two commits walked because they broke tests: commons-io `6c9f737d`
-and resilience4j `a8a33164`).
+No commit was left out. The one failure at risk, on a jsoup commit, was in a test the commit left
+alone; that commit ran every test. In the builds of commons-io's two commits JaCoCo's agent did not
+reach the test JVM, so yoriwake declined them and every test ran; shenyu's five and armeria's six
+ran every test too. Isolated recording was not measured on these commits.
+
+Two more commits were walked because each broke tests it left unchanged; they are in no row above.
+commons-io `6c9f737d` narrowed and missed 0 of 179 failures at risk. resilience4j `a8a33164` ran
+every test, on the isolated map too, so its one failure could not be missed.
 
 ## For coding agents
 
