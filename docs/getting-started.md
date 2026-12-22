@@ -68,9 +68,13 @@ Android and Kotlin Multiplatform builds have their own limits:
 [supported hosts](reference.md#supported-hosts). Every version supported:
 [supported matrix](reference.md#supported-matrix).
 
-**Android, in 0.11.0:** if an Android module depends on a plain JVM module, add `--configuration-cache`
-to each Gradle command below, or a clean build fails with `Failed to transform`
-([known problem](reference.md#known-in-0110-not-fixed-yet)).
+**Android, in 0.11.0,** there is a [known problem](reference.md#known-in-0110-not-fixed-yet):
+
+- On Gradle 8.14, run every command below without the configuration cache. If an Android module depends
+  on a plain JVM module, make that module's jar first, in a build of its own (`./gradlew :jvm:jar`),
+  or a clean build fails with `Failed to transform`.
+- On Gradle 9.8, if an Android module depends on a plain JVM module, add `--configuration-cache` to each
+  Gradle command below.
 
 **Commit the build edit before going on.** Until it is committed, the build-script or POM edit is
 part of every change, and a changed build file can run every test

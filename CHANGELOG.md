@@ -17,7 +17,7 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 ## [0.11.0] - 2026-12-23
 
-**Known problem in this release,** on Gradle without the configuration cache: an Android module that depends on a plain JVM module fails every clean build, and, rarely, tests can run on an old jar. Run with `--configuration-cache`. See the first of the known limitations below.
+**Known problem in this release,** on Gradle: an Android module that depends on a plain JVM module fails every clean build without the configuration cache, on Gradle 8.14 any Android module fails when a build reuses a configuration cache entry, and, rarely, tests can run on an old jar. See the first of the known limitations below for what to do.
 
 **0.10.0 can leave out a test that should run,** with the build green, in the cases the first ten entries under Fixed name. Upgrade, or run without `-Pyoriwake.select` until you do. Two cases on Gradle need `--rerun` instead: a second edit of a file a `dependsOn` entry names, and the build after a recording with `isolatedCaptureBudget` in which a test JVM died.
 
@@ -31,10 +31,12 @@ See [Upgrading and your map](docs/reference.md#upgrading-and-your-map).
 
 Not fixed in this release ([What is not supported](https://github.com/zeuspizza/yoriwake/blob/v0.11.0/docs/reference.md#what-is-not-supported)).
 
-Fails a build, or runs tests on old code, on default settings. On Gradle without the configuration cache, in every mode, since 0.8.0. Ordinary Java and Kotlin multi-module builds are not affected. Until this is fixed, run with `--configuration-cache`, or turn yoriwake off with `-Pyoriwake.disabled`.
+Fails a build, or runs tests on old code, on default settings. On Gradle, in every mode. Ordinary Java and Kotlin multi-module builds are not affected. 0.10.0 does all of this too; clean builds have failed this way since 0.8.0.
 
-- Android: an app or library module that depends on a plain JVM module (`java-library`) fails every clean build, so every CI run from a fresh checkout: `Could not resolve all files for configuration ':app:debugUnitTestRuntimeClasspath'`, `Failed to transform jvm.jar (project :jvm)`. A module that depends only on Android modules is fine.
-- Rare, and silent: where a plugin (seen with `org.gradlex.extra-java-module-info` 1.9) or your own build rewrites another project's jar for the tests, a clean build fails the same way, and a build over an earlier build's output can test the old jar and stay green.
+- Android, without the configuration cache: an app or library module that depends on a plain JVM module (`java-library`) fails every clean build, so every CI run from a fresh checkout: `Could not resolve all files for configuration ':app:debugUnitTestRuntimeClasspath'`, `Failed to transform jvm.jar (project :jvm)`. A module that depends only on Android modules is fine.
+- Android on Gradle 8.14 (Android Gradle plugin 8.13.2), with the configuration cache: every build that reuses an entry fails with ``Could not load the value of field `capturedArgs` ``, in any Android module. With 9.5.2 on Gradle 9.8.0 the cache works.
+- Rare, and silent, without the configuration cache: where a plugin (seen with `org.gradlex.extra-java-module-info` 1.9) or your own build rewrites another project's jar for the tests, a clean build fails the same way, and a build over an earlier build's output can test the old jar and stay green.
+- Until this is fixed: on Android with Gradle 8.14, run without the configuration cache, and before a clean build make the JVM modules' jars in a build of their own (`./gradlew :jvm:jar`), then run the tests. In the other cases, run with `--configuration-cache`. Or turn yoriwake off with `-Pyoriwake.disabled`.
 
 Can leave out a test, on default settings:
 
