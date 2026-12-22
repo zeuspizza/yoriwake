@@ -20,9 +20,9 @@
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/card-local-dark.svg">
     <img alt="Local only: no server, no account" src="docs/images/card-local.svg">
   </picture></a>
-  <a href="docs/reference.md#real-commits-per-project"><picture>
+  <a href="docs/reference.md#what-each-setting-buys-measured"><picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/card-missed-dark.svg">
-    <img alt="0 of 1 failures missed on 17 real commits" src="docs/images/card-missed.svg">
+    <img alt="0 of 1,016 provoked failures missed on 96 generated edits" src="docs/images/card-missed.svg">
   </picture></a>
   <a href="docs/reference.md#real-commits-per-project"><picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/card-skipped-dark.svg">
@@ -171,6 +171,8 @@ and the default both measured:
 | `-Pyoriwake.isolatedCaptureBudget=2x` | 80.6% | 0 of 3,432 | 1.06x |
 | `-Pyoriwake.mode=optimistic` | 28.7% | 40 of 4,050 | 1x |
 
+- Selection could have missed a test on 96 edits of the whole run, which provoked 1,016 failures:
+  none was seen missed, and 2 of them could not be judged, since two tests share a name.
 - The default and the budget missed none. Every miss of isolated recording is an order-dependent test,
   which no setting protects.
 - Optimistic mode's misses are the cost it is chosen for; 25 of the 40 are in one Spring Boot
