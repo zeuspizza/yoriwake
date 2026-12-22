@@ -50,6 +50,8 @@ internal object AbsenceEvidence {
      *   refusal.
      * @param inlinesAccountedFor true when the caller accounts for every inlined copy of these
      *   classes, which waives the refusal of Kotlin classes and nothing else.
+     * @param testOutput which prefixes are this task's own test output: a test class there may
+     *   declare constants that cannot leave it. See [constantsStayInTestClass].
      */
     fun assess(
         prefixes: Collection<String>,
@@ -57,6 +59,7 @@ internal object AbsenceEvidence {
         compiled: CompiledClasses,
         namedInResources: NamedInResources,
         inlinesAccountedFor: Boolean = false,
+        testOutput: TestOutput = TestOutput { false },
     ): Map<String, Verdict> {
         if (scopes.isEmpty()) {
             return prefixes.associateWith {
@@ -71,7 +74,7 @@ internal object AbsenceEvidence {
         val everyClass = classesByPrefix.values.filterNotNull().flatten().map { it.first }
         val named = namedInResources.matching(everyClass)
         return prefixes.associateWith { prefix ->
-            verdictFor(prefix, matchers, classesByPrefix[prefix], named, inlinesAccountedFor)
+            verdictFor(prefix, matchers, classesByPrefix[prefix], named, inlinesAccountedFor, testOutput)
         }
     }
 
@@ -81,6 +84,7 @@ internal object AbsenceEvidence {
         classes: List<Pair<String, ByteArray>>?,
         namedInResources: Set<String>,
         inlinesAccountedFor: Boolean,
+        testOutput: TestOutput,
     ): Verdict {
         if (classes.isNullOrEmpty()) {
             return Verdict(false, "no compiled class could be found for $prefix")
@@ -94,7 +98,10 @@ internal object AbsenceEvidence {
             if (matchers.any { (_, excludes) -> excludes != null && excludes.matches(name) }) {
                 return Verdict(false, "$name was excluded from instrumentation, so no probe existed")
             }
-            val recordable = Recordability.of(bytes, inlinesAccountedFor)
+            val recordable = Recordability.of(
+                bytes, inlinesAccountedFor,
+                constantsAccountedFor = constantsStayInTestClass(prefix, name, bytes, testOutput),
+            )
             if (!recordable.recordable) {
                 return Verdict(false, "$name cannot be recorded: ${recordable.reason}")
             }
@@ -106,6 +113,25 @@ internal object AbsenceEvidence {
         }
         return Verdict(true, null)
     }
+
+    /**
+     * Whether [name] is a top-level class of this task's test output that declares a test and whose
+     * constants are all private and stored in no field of its own; discovery runs its tests anyway.
+     * javac copies a private constant only into classes of the same file, which share the prefix.
+     * groovyc also copies one into another file's class, whose bytes then move with the value: the
+     * comparison of compiled classes finds it, and a comparison that did not run forces. A nested
+     * class is not covered, under its outer class's prefix or judged under its own name, as a class
+     * whose bytes alone moved is.
+     */
+    private fun constantsStayInTestClass(
+        prefix: String,
+        name: String,
+        bytes: ByteArray,
+        testOutput: TestOutput,
+    ): Boolean = name == prefix && '$' !in name &&
+        Recordability.declaresTestMethod(bytes) &&
+        !Recordability.declaresEscapableConstant(bytes) &&
+        testOutput.containsAllOf(prefix)
 
     /**
      * [verdicts] with every provable prefix refused that compiles to a class carrying a

@@ -34,6 +34,50 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
         assertFalse("in dev.demo.lib.CounterTest" in selecting, output)
     }
 
+    /** Changes Greeter and adds a test class with a `@TempDir` field and a constant declared [access]. */
+    private fun addPeekTest(project: File, access: String) {
+        File(project, "lib/src/test/java/dev/demo/lib/PeekTest.java").writeText(
+            """
+            package dev.demo.lib;
+            import java.io.File;
+            import org.junit.jupiter.api.Test;
+            import org.junit.jupiter.api.io.TempDir;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class PeekTest {
+                $access static final int LENGTH = 10000;
+                @TempDir File tempDir;
+                @Test void greetsANumber() { assertEquals("Hello, 10000", new Greeter().greet("" + LENGTH)); }
+            }
+            """.trimIndent() + "\n",
+        )
+        git(project, "add", ".")
+        editGreeter(project)
+    }
+
+    @Test
+    fun `a new test class with a private constant beside a changed class still narrows`(@TempDir dir: File) {
+        val project = captured(dir)
+        addPeekTest(project, "private")
+
+        val output = selecting(project)
+
+        assertEquals(listOf("excluded", "SKIPPED"), counterDecision(project), output)
+        assertContains(output, "Running dev.demo.lib.PeekTest")
+        assertContains(output, "Running dev.demo.lib.GreeterTest")
+        assertFalse("carries annotations the map did not record" in output, output)
+    }
+
+    @Test
+    fun `a new test class with a public constant runs every test and says why it is not exempt`(@TempDir dir: File) {
+        val project = captured(dir)
+        addPeekTest(project, "public")
+
+        val output = selecting(project)
+
+        assertContains(output, "Running dev.demo.lib.CounterTest")
+        assertContains(output, "the new-test exemption does not apply: dev.demo.lib.PeekTest cannot be recorded: it declares a compile-time constant")
+    }
+
     @Test
     fun `a change inside a local class runs the tests that ran it, named by its binary name`(@TempDir dir: File) {
         val project = committed(dir)

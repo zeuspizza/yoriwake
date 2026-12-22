@@ -2628,6 +2628,18 @@ MUTATIONS = [
      "            if (annotations.isEmpty() || (discovered && Recordability.declaresTestMethod(bytes))) {",
      "            if (true) {",
      functional_suite, "a class-level annotation keeps a class nothing executes or loads forcing"),
+    # A Java test class's private constant stays in its own file. One another class can read, or a field
+    # carries out, may be held by a class no recorded test links to the change.
+    ("a test class's constant is waived though another class could hold it", ABSENCE_EVIDENCE,
+     "        !Recordability.declaresEscapableConstant(bytes) &&\n", "",
+     unit_suite, "a new test class with a constant others can read forces and says the constant is why"),
+    ("a test-output helper's private constant is waived with no test of its own", ABSENCE_EVIDENCE,
+     "        Recordability.declaresTestMethod(bytes) &&\n", "",
+     unit_suite, "a test-output helper with a private constant and no test is no test class of the task"),
+    ("a new test class with a private constant loses the exemption again", ABSENCE_EVIDENCE,
+     "                constantsAccountedFor = constantsStayInTestClass(prefix, name, bytes, testOutput),",
+     "                constantsAccountedFor = false,",
+     functional_suite, "a new test class with a private constant beside a changed class still narrows"),
     # The annotations kotlinc writes unasked (`DebugMetadata` on every coroutine lambda) say nothing a
     # framework acts on. Counted as class-level annotations, they refuse every such lambda again.
     ("kotlinc's own annotations keep a Kotlin class from narrowing again", RECORDABILITY,

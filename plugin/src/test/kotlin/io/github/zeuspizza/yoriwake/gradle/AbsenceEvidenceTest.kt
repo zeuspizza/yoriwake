@@ -155,6 +155,68 @@ class AbsenceEvidenceTest {
         assertTrue(verdict.reason!!.contains("compile-time constant"))
     }
 
+    private fun inTestOutput(
+        prefix: String,
+        compiled: AbsenceEvidence.CompiledClasses = this.compiled,
+        inlinesAccountedFor: Boolean = false,
+        testOutput: AbsenceEvidence.TestOutput = AbsenceEvidence.TestOutput { it == prefix },
+    ) = AbsenceEvidence.assess(
+        listOf(prefix), listOf(EffectiveScope(emptyList(), emptyList())), compiled, namedNowhere,
+        inlinesAccountedFor, testOutput,
+    ).getValue(prefix)
+
+    private val testWithPrivateConstant = "io.github.zeuspizza.yoriwake.gradle.fixtures.TestClassWithPrivateConstant"
+
+    @Test
+    fun `a test class of this task whose constants are private is provable`() {
+        assertTrue(inTestOutput(testWithPrivateConstant).provable)
+        assertFalse(inTestOutput(testWithPrivateConstant, testOutput = nothingInTestOutput).provable, "its tests are not this run's")
+    }
+
+    @Test
+    fun `a test class whose constant another class could hold is not provable`() {
+        for (shape in listOf("TestClassWithSharedConstant", "TestClassWithCachedConstant")) {
+            val verdict = inTestOutput("io.github.zeuspizza.yoriwake.gradle.fixtures.$shape")
+
+            assertFalse(verdict.provable, shape)
+            assertTrue(verdict.reason!!.contains("compile-time constant"), shape)
+        }
+    }
+
+    @Test
+    fun `a test-output helper with a private constant and no test is not provable`() {
+        // Nothing discovers it, so nothing of its own runs in its place.
+        val helper = "io.github.zeuspizza.yoriwake.gradle.fixtures.HasReturnedPrivateConstant"
+        val verdict = inTestOutput(helper)
+
+        assertFalse(verdict.provable)
+        assertTrue(verdict.reason!!.contains("compile-time constant"))
+    }
+
+    @Test
+    fun `a class beside or nested in a test class keeps the constant refusal, even judged by its own name`() {
+        val nested = "$testWithPrivateConstant\$Inner"
+        val both = AbsenceEvidence.CompiledClasses {
+            listOf(testWithPrivateConstant to bytesOf(testWithPrivateConstant), nested to bytesOf(testWithPrivateConstant))
+        }
+
+        assertFalse(inTestOutput(testWithPrivateConstant, both).provable)
+        // A second top-level class of the file is not the class the source is named after.
+        val second = AbsenceEvidence.CompiledClasses {
+            listOf(testWithPrivateConstant to bytesOf(testWithPrivateConstant), "${testWithPrivateConstant}Second" to bytesOf(testWithPrivateConstant))
+        }
+        assertFalse(inTestOutput(testWithPrivateConstant, second).provable)
+        assertFalse(inTestOutput(nested, { listOf(nested to bytesOf(testWithPrivateConstant)) }).provable)
+    }
+
+    @Test
+    fun `a Kotlin test class with a private constant is refused, its inlined copies accounted for or not`() {
+        val kotlin = "io.github.zeuspizza.yoriwake.gradle.fixtures.KotlinTestWithPrivateConstant"
+
+        assertFalse(inTestOutput(kotlin).provable)
+        assertFalse(inTestOutput(kotlin, inlinesAccountedFor = true).provable)
+    }
+
     // A framework acts on a class's annotation without loading it: a Dagger module whose `@Binds`
     // are abstract, or a bean a scan registers from the class file alone.
     @Test

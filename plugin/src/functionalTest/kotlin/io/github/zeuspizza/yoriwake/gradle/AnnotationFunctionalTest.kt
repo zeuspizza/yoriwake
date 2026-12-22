@@ -257,6 +257,48 @@ class AnnotationFunctionalTest : FunctionalTestSupport() {
         assertEquals(null, decisionNotes(dir)["refusal-kind"], output)
     }
 
+    /** A test class with a `@TempDir` field and a constant declared [access]. */
+    private fun peekTest(access: String) = "src/test/java/dev/sample/PeekTest.java" to """
+        package dev.sample;
+        import java.io.File;
+        import org.junit.jupiter.api.Test;
+        import org.junit.jupiter.api.io.TempDir;
+        import static org.junit.jupiter.api.Assertions.assertEquals;
+        class PeekTest {
+            $access static final int LENGTH = 10000;
+            @TempDir File tempDir;
+            @Test void twiceTheLength() { assertEquals(20000, new Service().twice(LENGTH)); }
+        }
+    """.trimIndent()
+
+    @Test
+    fun `a new test class with a private constant beside a changed class still narrows`(@TempDir dir: File) {
+        val (path, text) = peekTest("private")
+        val output = selectAfter(dir, afterEdit = { File(dir, path).writeText(text) }) { it.replace("n * 2", "n + n") }
+
+        assertNarrowedTo(dir, both + "dev.sample.PeekTest", output)
+    }
+
+    @Test
+    fun `a new test class with a public constant runs every test and says why it is not exempt`(@TempDir dir: File) {
+        val (path, text) = peekTest("public")
+        val output = selectAfter(dir, afterEdit = { File(dir, path).writeText(text) }) { it.replace("n * 2", "n + n") }
+
+        assertEquals(all + "dev.sample.PeekTest", ranTests(dir), output)
+        assertEquals("annotations-unrecorded", decisionNotes(dir)["refusal-kind"], output)
+        assertContains(output, "the new-test exemption does not apply: dev.sample.PeekTest cannot be recorded: it declares a compile-time constant")
+    }
+
+    @Test
+    fun `a recorded test class whose private constant changes runs its own tests`(@TempDir dir: File) {
+        val peek = peekTest("private")
+        val output = selectAfter(
+            dir, edited = peek.first, extra = listOf(peek), captured = all + "dev.sample.PeekTest",
+        ) { it.replace("10000", "20000").replace("(20000, new", "(40000, new") }
+
+        assertNarrowedTo(dir, setOf("dev.sample.PeekTest"), output)
+    }
+
     @Test
     fun `an annotation change on a test helper nothing executes runs only the tests after its JVM loaded it`(
         @TempDir dir: File,

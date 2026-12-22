@@ -27,6 +27,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.annotationRefusal
 import io.github.zeuspizza.yoriwake.gradle.change.compareDigests
 import io.github.zeuspizza.yoriwake.gradle.change.constantHolderRefusal
 import io.github.zeuspizza.yoriwake.gradle.change.digestRule
+import io.github.zeuspizza.yoriwake.gradle.change.establish
 import io.github.zeuspizza.yoriwake.gradle.change.establishAfterWidening
 import io.github.zeuspizza.yoriwake.gradle.change.movedNamePairable
 import io.github.zeuspizza.yoriwake.gradle.change.ownTestClassesByBytes
@@ -1993,6 +1994,66 @@ class ChangeSelectionTest {
             io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope(listOf("$fixtures.*"), emptyList()).serialize() + "\n"
         )
         File(this, CoverageDecoder.CLASS_DIGESTS_FILE).writeText(held.joinToString("") { "$it\tabc\n" })
+    }
+
+    /** What [establish] and the widening say of one new class of this task's test output. */
+    private fun newInTestOutput(dir: File, name: String): Pair<Established, InlineWidening> {
+        val facts = oneModule(dir, compiled(name))
+        val established = establish(
+            {}, heldMap(dir), ChangeDetection.Change(setOf(name), emptyList(), inlinableSourceChanged = false), facts,
+        )
+        // Recorded as they are now, so the constant's own refusal does not answer first.
+        val constants = mapOf(name to Recordability.constantDigest(compiled(name).second)!!)
+        return established to widenForInlining(
+            listOf(name), facts, constants, inlinableSourceChanged = false, recordedAnnotations = emptyMap(),
+            ownTestClasses = established.testClasses, testClassRefusals = established.testClassRefusals,
+        )
+    }
+
+    @Test
+    fun `a new test class with a private constant is exempt from the annotation refusal`(@TempDir dir: File) {
+        val name = "$fixtures.TestClassWithPrivateConstant"
+
+        val (established, widening) = newInTestOutput(dir, name)
+
+        assertEquals(setOf(name), established.testClasses)
+        assertEquals(setOf(name), established.exemptTestClasses)
+        assertEquals(emptyMap(), established.testClassRefusals)
+        assertFalse(widening.forces, widening.refusal)
+    }
+
+    @Test
+    fun `a new test class with a constant others can read forces and says the constant is why`(@TempDir dir: File) {
+        val name = "$fixtures.TestClassWithSharedConstant"
+
+        val (established, widening) = newInTestOutput(dir, name)
+
+        assertEquals(emptySet(), established.testClasses)
+        assertEquals(setOf(name), established.testClassRefusals.keys)
+        assertEquals(RefusalKind.ANNOTATIONS_UNRECORDED, widening.refusalKind)
+        assertContains(widening.refusal!!, "the new-test exemption does not apply: $name cannot be recorded: it declares a compile-time constant")
+    }
+
+    @Test
+    fun `a test-output helper with a private constant and no test is no test class of the task`(@TempDir dir: File) {
+        val name = "$fixtures.HasReturnedPrivateConstant"
+
+        val (established, _) = newInTestOutput(dir, name)
+
+        assertEquals(emptySet(), established.testClasses)
+        assertEquals(setOf(name), established.testClassRefusals.keys)
+    }
+
+    @Test
+    fun `a refused helper that declares no test is not told about the new-test exemption`() {
+        val name = "com.acme.TestConfig"
+
+        val refusal = annotationRefusal(setOf(name), emptyMap(), testClassRefusals = mapOf(name to "a reason")) {
+            listOf(name to profiled(name, "a"))
+        }
+
+        assertEquals(RefusalKind.ANNOTATIONS_UNRECORDED, refusal?.refusalKind)
+        assertFalse("exemption" in refusal?.refusal.orEmpty(), refusal?.refusal)
     }
 
     private val kotlinRefusal = "it is Kotlin, whose inline members are copied into their call sites"
