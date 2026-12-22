@@ -207,9 +207,8 @@ class AbsenceAttemptsFunctionalTest {
         assertEquals(before, union(project))
     }
 
-    @Test
-    fun `an execution on JUnit 4 alone records a map, and under narrowPlainRunners a class nothing executes leaves out every class`(@TempDir dir: File) {
-        val project = committed(dir)
+    /** Moves the demo's tests to JUnit 4 with no Platform beside it, so Surefire picks its `surefire-junit4` provider. */
+    private fun onJUnit4Alone(project: File) {
         File(project, "pom.xml").edit {
             it.replace(
                 Regex("""<groupId>org\.junit\.jupiter</groupId>\s*<artifactId>junit-jupiter</artifactId>"""),
@@ -225,6 +224,12 @@ class AbsenceAttemptsFunctionalTest {
             }
         }
         git(project, "commit", "-q", "-am", "JUnit 4 alone")
+    }
+
+    @Test
+    fun `an execution on JUnit 4 alone records a map, and under narrowPlainRunners a class nothing executes leaves out every class`(@TempDir dir: File) {
+        val project = committed(dir)
+        onJUnit4Alone(project)
         val captured = capture(project).succeeded().output
 
         assertFalse("records no coverage" in captured, captured)
@@ -255,5 +260,39 @@ class AbsenceAttemptsFunctionalTest {
         assertContains(query.readText(), "\"run\": \"everything\"")
         ask("query", "-Dyoriwake.narrowPlainRunners")
         assertFalse("\"run\": \"everything\"" in query.readText(), query.readText())
+    }
+
+    @Test
+    fun `a dependsOn entry scoped to a plain JUnit 4 class runs it, and no other class, when its glob matches`(@TempDir dir: File) {
+        val project = committed(dir)
+        File(project, "pom.xml").edit {
+            it.replace(
+                "<extensions>true</extensions>",
+                // pathIgnore keeps the path from running every test; dependsOn still selects by it.
+                "<extensions>true</extensions><configuration><narrowPlainRunners>true</narrowPlainRunners>" +
+                    "<pathIgnore><path>lib/fixtures/**</path></pathIgnore>" +
+                    "<dependsOn><entry>default-test=fixtures/**{dev.demo.lib.GreeterTest}</entry></dependsOn></configuration>",
+            )
+        }
+        onJUnit4Alone(project)
+        val data = File(project, "lib/fixtures/data.json").also { it.parentFile.mkdirs() }
+        data.writeText("{}\n")
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "a fixture file")
+        capture(project).succeeded()
+        data.writeText("{ \"a\": 1 }\n")
+        git(project, "commit", "-q", "-am", "an edit of the fixture file")
+
+        val output = selectLib(project)
+
+        assertContains(output, "runs plain JUnit 4, so selection leaves out whole classes")
+        // Surefire names a class left out too, with no test run.
+        assertContains(output, Regex("""Tests run: 1, .* in dev\.demo\.lib\.GreeterTest"""))
+        assertContains(output, Regex("""Tests run: 0, .* in dev\.demo\.lib\.CounterTest"""))
+        val rows = File(libMap(project), "decisions.tsv").readLines()
+            .filter { it.isNotBlank() && !it.startsWith("#") }.map { it.split("\t") }
+        assertEquals("DECLARES_CHANGED_PATH", rows.single { "GreeterTest" in it[0] }[2], rows.toString())
+        assertEquals("SKIPPED", rows.single { "CounterTest" in it[0] }[2], rows.toString())
+        assertFalse("matched NO test" in output, output)
     }
 }
