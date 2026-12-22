@@ -468,6 +468,9 @@ TAGGED = ("ALWAYS_RUN", "DECLARES_CHANGED_PATH")
 # Rounding to whole classes is announced only in the answer's `incompleteReasons`.
 WHOLE_CLASS = ("CLASS_GRANULARITY", "CLASS_RUNS_WHOLE")
 WHOLE_CLASS_REASON = "whole classes"
+# A class template a Platform Suite hides the tests of is decided whole, by its class's own id. The
+# query lists the tests the map holds, so it can neither list that id nor announce it.
+HIDDEN_TEMPLATE = re.compile(r"/\[(nested-)?class-template:[^/]*\]$")
 
 
 # The id segments that name a test's class, as the product's `QueryAnswer.classOf` reads them.
@@ -518,7 +521,8 @@ def compare_query(answer, record, declined=False):
     also = answer.get("alsoRuns") or {}
     new_classes = {cls for key in NOT_IN_MAP_BY for cls in also.get(key) or []}
     whole = any(WHOLE_CLASS_REASON in why for why in answer.get("incompleteReasons") or [])
-    extra = [test for test in included if test not in listed]
+    extra = [test for test, why in included.items() if test not in listed
+             and not (why == "CLASS_RUNS_WHOLE" and HIDDEN_TEMPLATE.search(test))]
     found = {"unannounced": [], "unannounced-tagged": []}
     for test in extra:
         reason = included[test]

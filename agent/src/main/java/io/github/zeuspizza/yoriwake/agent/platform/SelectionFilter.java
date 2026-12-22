@@ -22,6 +22,7 @@ import org.junit.platform.engine.FilterResult;
 import org.junit.platform.engine.TestDescriptor;
 import org.junit.platform.engine.TestSource;
 import org.junit.platform.engine.TestTag;
+import org.junit.platform.engine.UniqueId;
 import org.junit.platform.engine.support.descriptor.ClassSource;
 import org.junit.platform.engine.support.descriptor.MethodSource;
 import org.junit.platform.launcher.PostDiscoveryFilter;
@@ -341,6 +342,10 @@ public class SelectionFilter implements PostDiscoveryFilter {
         if (!verdict.included() && vintageRunners.runsWhole(descriptor)) {
             verdict = Verdict.CLASS_RUNS_WHOLE;
         }
+        // One of its tests may be pinned or declare a changed path, and nothing here can tell.
+        if (!verdict.included() && hidesTests(descriptor)) {
+            verdict = Verdict.CLASS_RUNS_WHOLE;
+        }
         if (verdict == Verdict.CLASS_RUNS_WHOLE) {
             run.countClassRunsWhole();
             record(descriptor, verdict);
@@ -366,6 +371,17 @@ public class SelectionFilter implements PostDiscoveryFilter {
         return FilterResult.included(verdict.reasonToken());
     }
 
+
+    /**
+     * Whether this is a class template, such as a {@code @ParameterizedClass}, that lists no test. A
+     * Platform {@code @Suite} folds the tests into the class before any filter sees them.
+     */
+    private static boolean hidesTests(TestDescriptor descriptor) {
+        List<UniqueId.Segment> segments = descriptor.getUniqueId().getSegments();
+        String type = segments.get(segments.size() - 1).getType();
+        return descriptor.getChildren().isEmpty()
+                && ("class-template".equals(type) || "nested-class-template".equals(type));
+    }
 
     /**
      * What a complement run includes: everything when the record was written on another test JVM or

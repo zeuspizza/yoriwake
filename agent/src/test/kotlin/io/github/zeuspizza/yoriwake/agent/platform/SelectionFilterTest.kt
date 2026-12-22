@@ -780,6 +780,45 @@ class SelectionFilterTest {
         assertEquals(3, Regex("=(\\d+)").findAll(line).sumOf { it.groupValues[1].toInt() }, line)
     }
 
+    private val hiddenIn = "[engine:junit-platform-suite]/[suite:com.acme.S]/[engine:junit-jupiter]"
+
+    /** What a run whose change reaches [reached] answers for a class template [id] whose test `a` the map holds. */
+    private fun template(dir: File, id: String, reached: String = "com.acme.Z"): Pair<Boolean, String?> {
+        writeMap(
+            dir, "SUCCESSFUL\t1000000\tcom.acme.B\t$id/[class-template-invocation:#1]/[method:a()]",
+            record("Alpha", "com.acme.Z"),
+        )
+        selectingAgainst(dir, reached)
+        return answer(Sourced(id, test = false, ClassSource.from("com.acme.One")))
+    }
+
+    @Test
+    fun `a class template whose tests a Platform Suite hides is kept`(@TempDir dir: File) {
+        // One of them may be pinned or declare a changed path, and only the class can be seen.
+        val whole = true to "CLASS_RUNS_WHOLE"
+        assertEquals(whole, template(File(dir, "class"), "$hiddenIn/[class-template:com.acme.One]"))
+        assertEquals(
+            whole, template(File(dir, "nested"), "$hiddenIn/[class:com.acme.Two]/[nested-class-template:One]"),
+        )
+    }
+
+    @Test
+    fun `a class template a Platform Suite holds keeps the reason it is selected for`(@TempDir dir: File) {
+        val id = "$hiddenIn/[class-template:com.acme.One]"
+
+        assertEquals(true to "REACHES_CHANGE", template(File(dir, "reached"), id, reached = "com.acme.B"))
+        System.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, "com.acme.One")
+        assertEquals(true to "always-run by configuration", template(File(dir, "pinned"), id))
+    }
+
+    @Test
+    fun `a class template's listed test runs, since the map holds only its invocations`(@TempDir dir: File) {
+        val id = "[engine:junit-jupiter]/[class-template:com.acme.One]"
+        template(dir, id)
+
+        assertEquals(true to "NOT_IN_MAP", answer(Descriptor("$id/[method:a()]", test = true)))
+    }
+
     @Test
     fun `a test the change reaches is included`(@TempDir dir: File) {
         writeMap(dir, record("Alpha", "com.acme.A"), record("Beta", "com.acme.B"))
