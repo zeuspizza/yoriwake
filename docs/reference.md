@@ -2738,8 +2738,9 @@ findings; one git could not list gives a `not-checked` finding.
 - `outside-build-paths` (`widens`, once per build): trees outside every source set and build file
   that no [default](#the-defaults) leaves out, such as a Python project of system tests or a
   `scripts/` directory, with the share of commits that changed each (the five widest are named).
-  A change there runs every test, whether or not the map records a test reading the file. List a
-  tree no test reads in `pathIgnore`.
+  A change there runs every test, whether or not the map records a test reading the file; on Gradle
+  one in the directory of a project other than the root, only those of the test tasks that can
+  reach that project or the file ([How it works](#how-it-works)). List a tree no test reads in `pathIgnore`.
 - `commits-outside-classpath` (`ok`, per test task): the share of commits whose every kept path
   lies in modules not on the task's classpath, where selection can skip the task. It is an upper
   bound ("up to"): a compiled class that names such a file, or a build script that reaches across,

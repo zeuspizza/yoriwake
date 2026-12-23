@@ -20,9 +20,10 @@ internal object DoctorFeatures {
     /**
      * The build's findings from [window]: the trees outside every source set and build file that no
      * `pathIgnore` default leaves out, by [declaration]. [unread] says why git could not list the
-     * commits, which then gives one `not-checked` finding.
+     * commits, which then gives one `not-checked` finding. On Maven, by [host], every such file
+     * counts for every module.
      */
-    fun build(window: CommitWindow.Window?, unread: String?, declaration: PathIgnore.Declaration?): List<Finding> {
+    fun build(window: CommitWindow.Window?, unread: String?, declaration: PathIgnore.Declaration?, host: Doctor.Host = Doctor.Host.GRADLE): List<Finding> {
         unread?.let { return listOf(Doctor.notChecked("The recent commits' changed files", it)) }
         if (window == null || window.size < 2) return emptyList()
         if (declaration == null) {
@@ -48,7 +49,10 @@ internal object DoctorFeatures {
             Finding(
                 Doctor.Token.OUTSIDE_BUILD_PATHS.token, Doctor.Severity.WIDENS,
                 "${window.share(shasTouching.size)} changed files outside every source set and build file that no " +
-                    "pathIgnore default leaves out: a change there runs every test",
+                    "pathIgnore default leaves out: a change there runs every test" +
+                    if (host == Doctor.Host.GRADLE && byGroup.keys.any { inAProject(it, declaration) }) {
+                        ", and one in a project's own directory those of each test task that can reach the project or the file"
+                    } else "",
                 remedy = "list a tree no test reads in pathIgnore; see ${Doctor.REFERENCE}#what-recent-commits-tell",
                 details = details,
             ),
@@ -118,6 +122,10 @@ internal object DoctorFeatures {
         val rest = path.removePrefix(prefix)
         return if ('/' in rest) "$prefix${rest.substringBefore('/')}/" else "$prefix*"
     }
+
+    /** Whether [group] lies in a project other than the root's. */
+    private fun inAProject(group: String, declaration: PathIgnore.Declaration): Boolean =
+        declaration.moduleDirs.any { it.isNotEmpty() && group.startsWith("$it/") }
 
     /** "`system-tests/` (a Python project)", or the files at a module's root. */
     private fun describe(group: String, paths: List<String>, rootDir: File): String {

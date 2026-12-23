@@ -89,6 +89,16 @@ class DoctorFeaturesTest {
     }
 
     @Test
+    fun `a tree in a project's own directory runs the tests of the tasks that reach it on Gradle, every test on Maven`() {
+        val d = declaration(listOf("", "tools"))
+        fun said(path: String, host: Doctor.Host) = DoctorFeatures.build(window(listOf(path), listOf("README.md")), null, d, host).single().sentence
+        val everyTest = "a change there runs every test"
+        assertTrue(said("tools/scripts/x.py", Doctor.Host.GRADLE).endsWith("$everyTest, and one in a project's own directory those of each test task that can reach the project or the file"))
+        assertTrue(said("scripts/x.py", Doctor.Host.GRADLE).endsWith(everyTest))
+        assertTrue(said("tools/scripts/x.py", Doctor.Host.MAVEN).endsWith(everyTest))
+    }
+
+    @Test
     fun `one commit or no window gives nothing, a window git could not list or no declaration one not-checked`() {
         assertEquals(emptyList(), DoctorFeatures.build(window(listOf("ci/run.sh")), null, declaration()))
         assertEquals(emptyList(), DoctorFeatures.build(null, null, declaration()))
