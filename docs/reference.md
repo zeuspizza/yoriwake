@@ -493,6 +493,16 @@ named directory holding a file that cannot be read run everything on every run, 
 named directory count against the same 200,000 files as the build's own
 (`classpath-files-unrecorded` past them).
 
+A package scan or `getResource("templates/")` finds a directory of a jar only where the jar has an
+entry for the directory itself. Gradle's and Maven's jar tasks write one for each; another tool, or a
+step that writes the jar again, may write none. So when a directory of one of your own jars gains or
+loses its entry and keeps its files, every test runs (`classpath-files-changed`), the console naming
+the jar and `its directory entries`. An empty directory does not count, as an incremental compiler
+leaves one behind for a package that is gone: a test that asks for an empty one is not run. A package
+that comes or goes in a jar that has an entry for all its directories, or for none, counts by its
+files alone. In a jar that has one for some of them only, a new directory without one runs every test
+too. A map recorded by 0.11.0 or earlier holds none of this: it counts from the next recording on.
+
 The JDK's class loader reads each of your jars' manifests itself, to open the jar and to define a
 package from it, and keeps only what it acts on: `Class-Path`, `Multi-Release`,
 `Automatic-Module-Name`, and the `Specification-*`, `Implementation-*` and `Sealed` attributes a

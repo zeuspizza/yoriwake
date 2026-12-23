@@ -45,6 +45,13 @@ internal object ClasspathFiles {
     const val ATTRIBUTES_SUFFIX = "#attributes"
 
     /**
+     * Appended to a built jar's path for which of its directories have an entry of their own
+     * ([directoryEntries]): a package scan or `getResource("a/b/")` finds a directory only by it.
+     * No file, and no map before 0.12 holds it: [compare] leaves out one only one side has.
+     */
+    const val DIRECTORIES_SUFFIX = "!/#directory-entries"
+
+    /**
      * The manifest attributes the JDK's class loader acts on or hands to code: the class path and
      * multi-release flag it opens the jar with, the module name it gives the jar on the module
      * path, and what a package defined from the jar reports.
@@ -72,7 +79,8 @@ internal object ClasspathFiles {
      * each file of a directory, each entry of a jar, never a jar whole (an own jar keeps entry
      * timestamps, so its whole-file digest moves on every clean rebuild). Dependency jars from
      * elsewhere are not the build's output. Paths are relative to [rootDir]; a jar entry is
-     * `<jar>!/<entry>`. With [classes], class files are walked too.
+     * `<jar>!/<entry>`. With [classes], class files are walked too. Each jar has a row more, for
+     * the entries of its directories ([DIRECTORIES_SUFFIX]).
      *
      * What the manifest `Class-Path` of a walked jar, or of any other file walked whole, names is on
      * the test JVM's class path too, and on no classpath Gradle lists: the JDK's class loader opens
@@ -158,6 +166,7 @@ internal object ClasspathFiles {
                                     digestOf({ zip.getInputStream(zipped) }, zipped.name, text)
                                 }.getOrDefault(UNREADABLE)
                             }
+                            directoryEntries(zip.entries().asSequence().map { it.name })?.let { digests[jar + DIRECTORIES_SUFFIX] = it }
                             for ((token, named) in classPathOf(entry, zip.manifest, entry.normalize() in entries)) {
                                 if (named == null) {
                                     // Not resolved here, so it forces rather than guesses.
@@ -614,6 +623,7 @@ internal object ClasspathFiles {
          * beneath the root whose content changed and, for a jar's manifest, nothing the class
          * loader takes from it. Null when any move is not:
          * - a file that appeared or is gone, which is seen without a read;
+         * - the entries of a jar's directories, which a lookup that found none asked for;
          * - one that cannot be read;
          * - a class or source file, read as a class rather than a file;
          * - an archive inside a directory, compared whole but read by its entries;
@@ -626,6 +636,7 @@ internal object ClasspathFiles {
             val handed = mutableListOf<String>()
             for ((path, how) in files) {
                 if (path.startsWith(DEPENDENCY_PREFIX)) return null
+                if (path.endsWith(DIRECTORIES_SUFFIX)) return null
                 if (how != "changed" || path.endsWith(EXPOSED_SUFFIX) || path.endsWith(".class")) return null
                 // Recorded as the very file that was opened, whatever it is.
                 if (path in byPath) {
@@ -646,6 +657,7 @@ internal object ClasspathFiles {
             val real = files.filterKeys { !it.endsWith(EXPOSED_SUFFIX) || it.removeSuffix(EXPOSED_SUFFIX) !in files }
             val shown = real.entries.take(NAMED).joinToString(", ") { (path, how) ->
                 if (path.endsWith(EXPOSED_SUFFIX)) "${path.removeSuffix(EXPOSED_SUFFIX)} (its loaded attributes $how)"
+                else if (path.endsWith(DIRECTORIES_SUFFIX)) "${path.removeSuffix(DIRECTORIES_SUFFIX)} (its directory entries $how)"
                 else "$path ($how)"
             }
             return if (real.size > NAMED) "$shown and ${real.size - NAMED} more" else shown
@@ -739,6 +751,7 @@ internal object ClasspathFiles {
      * Every file whose digest differs from [recorded], that appeared, or that is gone. A file that
      * could not be read at either end counts as moved. A manifest's [ATTRIBUTES_SUFFIX] row is no
      * file: a map recorded before it existed would otherwise read every manifest's as appeared.
+     * Nor is a jar's [DIRECTORIES_SUFFIX] row, which moves only where both sides hold it.
      * What a transform wrote beside an entry, unchanged but keyed after another file name since the
      * entry's own version moved, is no move of its own: the entry's row is.
      */
@@ -747,6 +760,7 @@ internal object ClasspathFiles {
         for ((path, now) in current) {
             if (path.endsWith(ATTRIBUTES_SUFFIX)) continue
             val then = recorded[path]
+            if (then == null && path.endsWith(DIRECTORIES_SUFFIX)) continue
             moved[path] = when {
                 then == null -> "appeared"
                 now == UNREADABLE || then == UNREADABLE -> "unreadable"
@@ -755,6 +769,7 @@ internal object ClasspathFiles {
             }
         }
         for (path in recorded.keys) {
+            if (path.endsWith(DIRECTORIES_SUFFIX)) continue
             if (path !in current && !path.endsWith(ATTRIBUTES_SUFFIX)) moved[path] = "gone"
         }
         fun beside(how: String) = moved.filter { (path, was) ->
@@ -767,6 +782,33 @@ internal object ClasspathFiles {
             moved -= listOf(gone, now)
         }
         return Moved(moved)
+    }
+
+    /**
+     * Which directories holding a file, in a jar with the entries [names], have an entry of their own:
+     * `all`, as Gradle's and Maven's jar tasks write them, `none`, or else a digest of those that have
+     * none. So a package that comes or goes moves nothing in a jar written either of the first two
+     * ways: its files do. Null where no directory holds a file. An empty directory never counts: an
+     * incremental compiler leaves one behind in the output, which the jar then lists.
+     */
+    private fun directoryEntries(names: Sequence<String>): String? {
+        val listed = hashSetOf<String>()
+        val holding = hashSetOf<String>()
+        for (name in names) {
+            if (name.endsWith("/")) {
+                listed += name
+                continue
+            }
+            var end = name.lastIndexOf('/')
+            while (end > 0 && holding.add(name.substring(0, end + 1))) end = name.lastIndexOf('/', end - 1)
+        }
+        if (holding.isEmpty()) return null
+        val without = holding - listed
+        return when (without.size) {
+            0 -> "all"
+            holding.size -> "none"
+            else -> digestOf(without.sorted())
+        }
     }
 
     /**
