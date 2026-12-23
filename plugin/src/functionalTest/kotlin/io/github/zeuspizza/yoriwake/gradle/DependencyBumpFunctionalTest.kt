@@ -174,6 +174,26 @@ class DependencyBumpFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a catalog bump runs the class whose teardown is the first to use the moved jar`(@TempDir dir: File) {
+        captured(
+            dir, "",
+            "src/test/java/dev/sample/TeardownTest.java" to """
+                package dev.sample;
+                import org.junit.jupiter.api.*;
+                class TeardownTest {
+                    @Test void passes() {}
+                    @AfterAll static void tearDown() { TeardownTest.class.getResource("/lib/json/data.txt"); }
+                }
+            """.trimIndent(),
+        )
+        bump(dir, catalog(json = "1.1"))
+
+        val output = select(dir, "-Pyoriwake.narrowDependencies")
+
+        assertEquals(setOf("dev.sample.JsonTest", "dev.sample.TeardownTest"), ranTests(dir), output)
+    }
+
+    @Test
     fun `a query's narrowDependencies variant decides what the flag decides, beside the default's full run`(@TempDir dir: File) {
         captured(dir)
         bump(dir, catalog(json = "1.1"))

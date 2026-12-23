@@ -500,25 +500,31 @@ public final class Selector {
             }
         }
         if (!change.movedFiles().isEmpty()) {
-            Map<String, Integer> opens = movedFileWindows(map, tests, change.movedFiles());
+            List<MapReader.FirstTouch> opening = new ArrayList<>();
+            Map<String, Integer> opens = movedFileWindows(map, tests, change.movedFiles(), opening);
+            Set<String> owners = teardownOwners(map, tests, opening);
             for (MapReader.Entry test : tests) {
-                if (ranInWindow(map, test, opens) && selected.add(test.testId())) {
+                if ((ranInWindow(map, test, opens) || owners.contains(test.testId())) && selected.add(test.testId())) {
                     sharedJvmOnly.add(test.testId());
                 }
             }
         }
         if (!change.ignoredPaths().isEmpty()) {
-            Map<String, Integer> opens = ignoredPathWindows(map, change.ignoredPaths());
+            List<MapReader.FirstTouch> opening = new ArrayList<>();
+            Map<String, Integer> opens = ignoredPathWindows(map, change.ignoredPaths(), opening);
+            Set<String> owners = teardownOwners(map, tests, opening);
             for (MapReader.Entry test : tests) {
-                if (ranInOpenedWindow(map, test, opens) && selected.add(test.testId())) {
+                if ((ranInOpenedWindow(map, test, opens) || owners.contains(test.testId())) && selected.add(test.testId())) {
                     sharedJvmOnly.add(test.testId());
                 }
             }
         }
         if (!change.changedJars().isEmpty() || !change.missDirectories().isEmpty()) {
-            Map<String, Integer> opens = changedJarWindows(map, tests, change.changedJars(), change.missDirectories());
+            List<MapReader.FirstTouch> opening = new ArrayList<>();
+            Map<String, Integer> opens = changedJarWindows(map, tests, change.changedJars(), change.missDirectories(), opening);
+            Set<String> owners = teardownOwners(map, tests, opening);
             for (MapReader.Entry test : tests) {
-                if (ranInWindow(map, test, opens) && selected.add(test.testId())) {
+                if ((ranInWindow(map, test, opens) || owners.contains(test.testId())) && selected.add(test.testId())) {
                     sharedJvmOnly.add(test.testId());
                 }
             }
@@ -1020,11 +1026,15 @@ public final class Selector {
             }
         }
         if (!moved.isEmpty()) {
-            opened.put(Rule.SHARES_JVM_MOVED_CLASSPATH_FILE, movedFileWindows(map, tests, moved));
+            List<MapReader.FirstTouch> opening = new ArrayList<>();
+            opened.put(Rule.SHARES_JVM_MOVED_CLASSPATH_FILE, movedFileWindows(map, tests, moved, opening));
+            openers.put(Rule.SHARES_JVM_MOVED_CLASSPATH_FILE, opening);
         }
         boolean jarsChanged = !jars.isEmpty() || !missDirectories.isEmpty();
         if (jarsChanged) {
-            opened.put(Rule.SHARES_JVM_CHANGED_JAR, changedJarWindows(map, tests, jars, missDirectories));
+            List<MapReader.FirstTouch> opening = new ArrayList<>();
+            opened.put(Rule.SHARES_JVM_CHANGED_JAR, changedJarWindows(map, tests, jars, missDirectories, opening));
+            openers.put(Rule.SHARES_JVM_CHANGED_JAR, opening);
         }
         boolean unpositionedRun = !changed.isEmpty() || !bytes.isEmpty() || !moved.isEmpty() || jarsChanged;
         // An ignored path alone opens only its own window: the unobserved one belongs to the others.
@@ -1033,8 +1043,10 @@ public final class Selector {
             openers.remove(Rule.SHARES_JVM_UNOBSERVED);
         }
         if (!ignored.isEmpty()) {
-            Map<String, Integer> windows = ignoredPathWindows(map, ignored);
+            List<MapReader.FirstTouch> opening = new ArrayList<>();
+            Map<String, Integer> windows = ignoredPathWindows(map, ignored, opening);
             opened.put(Rule.SHARES_JVM_IGNORED_PATH, windows);
+            openers.put(Rule.SHARES_JVM_IGNORED_PATH, opening);
             unpositionedRun = unpositionedRun || !windows.isEmpty();
         }
         for (MapReader.Entry test : tests) {
@@ -1072,7 +1084,8 @@ public final class Selector {
      * The tests of each class whose teardown took one of the touches: a touch between two tests of
      * its JVM ran after the test before it, in the teardown of that test's class or the setup of
      * the next one, and running any test of the class runs its teardown again. The next class's
-     * tests run from the touch on already.
+     * tests run from the touch on already. A touch after the JVM's last test is its last class's; a
+     * shutdown hook's looks the same, and then runs that class for nothing.
      */
     private static Set<String> teardownOwners(MapReader.Result map, List<MapReader.Entry> tests,
             Collection<MapReader.FirstTouch> touches) {
@@ -1086,11 +1099,8 @@ public final class Selector {
             scopes.addAll(teardownScopes(ran, touch));
         }
         for (MapReader.Entry test : tests) {
-            for (String scope : scopes) {
-                if (test.testId().startsWith(scope)) {
-                    owners.add(test.testId());
-                    break;
-                }
+            if (scopes.contains(rerunScope(test.testId()))) {
+                owners.add(test.testId());
             }
         }
         return owners;
@@ -1109,23 +1119,28 @@ public final class Selector {
     }
 
     /**
-     * The class scopes of the tests before a touch taken between two tests of its JVM, back to the
-     * last one that passed. A skipped test, or one its container failed, is recorded without running
-     * and may stand between a class's last test and its teardown; one that did not pass may have run
-     * no test code either. Empty for a touch during a test, before the JVM's first test or after its
-     * last (startup or shutdown, which no class owns), and when one of those tests names no class.
+     * The {@link #rerunScope}s of the tests before a touch taken outside every test of its JVM, back
+     * to the last one that passed. A skipped test, or one its container failed, is recorded without
+     * running and may stand between a class's last test and its teardown; one that did not pass may
+     * have run no test code either. When one of them names no class and no runner, every test of the
+     * JVM before the touch, since nothing says where its teardown starts. Empty for a touch during a
+     * test or before the JVM's first.
      */
     private static Set<String> teardownScopes(Map<String, TreeMap<Integer, MapReader.Entry>> ran,
             MapReader.FirstTouch touch) {
         TreeMap<Integer, MapReader.Entry> inJvm = ran.get(touch.jvm());
-        if (inJvm == null || inJvm.containsKey(touch.sequence()) || inJvm.higherKey(touch.sequence()) == null) {
+        if (inJvm == null || inJvm.containsKey(touch.sequence())) {
             return Collections.emptySet();
         }
         Set<String> scopes = new HashSet<>();
-        for (MapReader.Entry before : inJvm.headMap(touch.sequence(), false).descendingMap().values()) {
-            String scope = TestClassIds.scopeOf(before.testId());
-            if (scope == null) {
-                return Collections.emptySet();
+        Collection<MapReader.Entry> earlier = inJvm.headMap(touch.sequence(), false).descendingMap().values();
+        for (MapReader.Entry before : earlier) {
+            String scope = rerunScope(before.testId());
+            if (scope.equals(before.testId())) {
+                for (MapReader.Entry each : earlier) {
+                    scopes.add(rerunScope(each.testId()));
+                }
+                return scopes;
             }
             scopes.add(scope);
             if (AgentContract.OUTCOME_SUCCESSFUL.equals(before.outcome())) {
@@ -1133,6 +1148,28 @@ public final class Selector {
             }
         }
         return scopes;
+    }
+
+    /**
+     * What runs a test's teardown again: its outermost class, or the runner a vintage id names in
+     * place of one; the test alone when its id names neither.
+     */
+    private static String rerunScope(String testId) {
+        String scope = TestClassIds.scopeOf(testId);
+        if (scope == null) {
+            scope = TestClassIds.runnerScopeOf(testId);
+        }
+        return scope == null ? testId : scope;
+    }
+
+    /** Whether every test a touch may be the teardown of names its class. */
+    private static boolean tornDownByClasses(Set<String> scopes) {
+        for (String scope : scopes) {
+            if (TestClassIds.scopeOf(scope) == null) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static void add(Map<String, EnumSet<Rule>> byTest, String testId, Rule rule) {
@@ -1257,7 +1294,8 @@ public final class Selector {
      * the changed class itself would not run: the window opens no earlier than the one a changed
      * class opens, since nothing shows a class's lines before it arrived. In a JVM whose stack traces
      * were not recorded, a test runs as for a changed class: by that window, its coverage or its own
-     * class. A test the map holds no position for runs. The arrival window is loosened as a changed
+     * class. Where the window opens in a teardown, that class's tests run ({@link #teardownOwners}). A
+     * test the map holds no position for runs. The arrival window is loosened as a changed
      * class's is, so it never opens where that one would not.
      */
     private static Set<String> linesObserved(MapReader.Result map, List<MapReader.Entry> tests,
@@ -1273,7 +1311,18 @@ public final class Selector {
                 seen.merge(touch.jvm(), touch.sequence(), Math::min);
             }
         }
-        Set<String> selected = new HashSet<>();
+        List<MapReader.FirstTouch> opening = new ArrayList<>();
+        for (Map.Entry<String, Integer> arrival : arrived.entrySet()) {
+            Integer first = seen.get(arrival.getKey());
+            if (!debug.recorded(arrival.getKey())) {
+                first = 0;
+            }
+            if (first != null) {
+                opening.add(new MapReader.FirstTouch(arrival.getKey(), Math.max(first, arrival.getValue()),
+                        AgentContract.FIRST_TOUCH_ANY));
+            }
+        }
+        Set<String> selected = teardownOwners(map, tests, opening);
         for (MapReader.Entry test : tests) {
             List<MapReader.Position> positions = map.positionsOf(test.testId());
             if (positions.isEmpty()) {
@@ -1305,10 +1354,11 @@ public final class Selector {
     /**
      * Where each JVM's window for the moved classpath files opens: at its first read of one of them,
      * of an archive holding one, or of every file; at its first record when its reads were not
-     * recorded, or the map records no reads at all. A file that moved no JVM read opens none.
+     * recorded, or the map records no reads at all. A file that moved no JVM read opens none. Every
+     * read that opens one is added to {@code opening}.
      */
     private static Map<String, Integer> movedFileWindows(MapReader.Result map, List<MapReader.Entry> tests,
-            Collection<String> moved) {
+            Collection<String> moved, List<MapReader.FirstTouch> opening) {
         Map<String, Integer> opens = new HashMap<>();
         MapReader.ResourceReads reads = map.resourceReads();
         for (MapReader.Entry test : tests) {
@@ -1324,6 +1374,7 @@ public final class Selector {
         for (MapReader.FirstTouch read : reads.reads()) {
             if (readsMoved(read.className(), moved)) {
                 opens.merge(read.jvm(), read.sequence(), Math::min);
+                opening.add(read);
             }
         }
         return opens;
@@ -1333,10 +1384,11 @@ public final class Selector {
      * Where each JVM's window for the library modules a dependency bump moved opens: at its first
      * touch of one of their jars, at its first lookup of an absent name in a changed directory, or
      * at the first touch of every jar or of every name; at its first record when its touches were not
-     * recorded, or the map records none. A module or directory no JVM touched opens none.
+     * recorded, or the map records none. A module or directory no JVM touched opens none. Every touch
+     * that opens one is added to {@code opening}.
      */
     private static Map<String, Integer> changedJarWindows(MapReader.Result map, List<MapReader.Entry> tests,
-            Collection<String> jars, Collection<String> missDirectories) {
+            Collection<String> jars, Collection<String> missDirectories, List<MapReader.FirstTouch> opening) {
         Map<String, Integer> opens = new HashMap<>();
         MapReader.JarTouches touched = map.jarTouches();
         MapReader.JarTouches missed = map.missTouches();
@@ -1353,6 +1405,7 @@ public final class Selector {
             for (MapReader.FirstTouch touch : touched.touches()) {
                 if (AgentContract.FIRST_TOUCH_ANY.equals(touch.className()) || jars.contains(touch.className())) {
                     opens.merge(touch.jvm(), touch.sequence(), Math::min);
+                    opening.add(touch);
                 }
             }
         }
@@ -1360,6 +1413,7 @@ public final class Selector {
             for (MapReader.FirstTouch touch : missed.touches()) {
                 if (AgentContract.FIRST_TOUCH_ANY.equals(touch.className()) || missDirectories.contains(touch.className())) {
                     opens.merge(touch.jvm(), touch.sequence(), Math::min);
+                    opening.add(touch);
                 }
             }
         }
@@ -1399,8 +1453,9 @@ public final class Selector {
                 tests.add(entry);
             }
         }
-        Map<String, Integer> opens = movedFileWindows(map, tests, moved);
-        Set<String> readers = new HashSet<>();
+        List<MapReader.FirstTouch> opening = new ArrayList<>();
+        Map<String, Integer> opens = movedFileWindows(map, tests, moved, opening);
+        Set<String> readers = teardownOwners(map, tests, opening);
         for (MapReader.Entry test : tests) {
             if (ranInWindow(map, test, opens)) {
                 readers.add(test.testId());
@@ -1418,6 +1473,12 @@ public final class Selector {
      * record.
      */
     public static Map<String, Integer> ignoredPathWindows(MapReader.Result map, Collection<String> ignored) {
+        return ignoredPathWindows(map, ignored, new ArrayList<MapReader.FirstTouch>());
+    }
+
+    /** {@link #ignoredPathWindows}, with every read that opens one added to {@code opening}. */
+    private static Map<String, Integer> ignoredPathWindows(MapReader.Result map, Collection<String> ignored,
+            List<MapReader.FirstTouch> opening) {
         Map<String, Integer> opens = new HashMap<>();
         MapReader.ResourceReads reads = map.resourceReads();
         if (anySource(ignored)) {
@@ -1435,6 +1496,7 @@ public final class Selector {
         for (MapReader.FirstTouch read : reads.reads()) {
             if (reads.recorded(read.jvm()) && readsIgnored(read.className(), ignored)) {
                 opens.merge(read.jvm(), read.sequence(), Math::min);
+                opening.add(read);
             }
         }
         return opens;
@@ -1767,7 +1829,7 @@ public final class Selector {
             named = true;
             TreeMap<Integer, MapReader.Entry> inJvm = ran.get(touch.jvm());
             if (inJvm != null && touch.sequence() > inJvm.firstKey() && !inJvm.containsKey(touch.sequence())
-                    && teardownScopes(ran, touch).isEmpty()) {
+                    && (inJvm.higherKey(touch.sequence()) == null || !tornDownByClasses(teardownScopes(ran, touch)))) {
                 return false;
             }
         }

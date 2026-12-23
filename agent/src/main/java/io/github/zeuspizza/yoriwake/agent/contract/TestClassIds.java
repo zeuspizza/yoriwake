@@ -11,6 +11,7 @@ package io.github.zeuspizza.yoriwake.agent.contract;
 public final class TestClassIds {
 
     private static final String CLASS_SEGMENT = "[class:";
+    private static final String RUNNER_SEGMENT = "[runner:";
     private static final String SPOCK_ENGINE = "[engine:spock]/";
     private static final String SPOCK_SPEC = SPOCK_ENGINE + "[spec:";
 
@@ -26,7 +27,19 @@ public final class TestClassIds {
         }
         // The outermost class: its @BeforeAll runs once before the first nested class, so scoping
         // to the innermost class would skip every sibling that shares that setup.
-        int start = earliest(id.indexOf(CLASS_SEGMENT), specSegmentAt(id.indexOf(SPOCK_SPEC)));
+        return throughSegmentAt(id, earliest(id.indexOf(CLASS_SEGMENT), specSegmentAt(id.indexOf(SPOCK_SPEC))));
+    }
+
+    /**
+     * The id up to and including its outermost {@code [runner:...]} segment, by which the Vintage
+     * engine names a JUnit 3 or 4 class or suite, at any depth. Null when the id has none.
+     */
+    public static String runnerScopeOf(String id) {
+        return id == null ? null : throughSegmentAt(id, id.indexOf(RUNNER_SEGMENT));
+    }
+
+    /** {@code id} up to the end of the segment starting at {@code start}; null without one. */
+    private static String throughSegmentAt(String id, int start) {
         if (start < 0) {
             return null;
         }
