@@ -8174,6 +8174,22 @@ MUTATIONS = [
      "    needs: [verify, suite-unit, suite-gradle, suite-gradle-nine, suite-maven]\n    if: github",
      "    needs: [verify, suite-unit, suite-gradle, suite-gradle-nine, suite-maven]\n    if: always() && github", ci_suite,
      "`attest-rehearsal` runs `if: always()"),
+    # A publishing job holds its files against the list in `verify`'s output, and `verify` lists and
+    # uploads them before any test runs.
+    ("a publishing job trusts the list beside the files", ".github/workflows/release.yml",
+     "They alone are not listed.\n      - name: check the files against their checksums\n        env:\n"
+     "          SUMS: ${{ needs.verify.outputs.sums }}\n        run: |\n          [ -n \"$SUMS\" ] &&",
+     "They alone are not listed.\n      - name: check the files against their checksums\n        env:\n"
+     "          SUMS: ${{ needs.verify.outputs.sums }}\n        run: |\n          true ||", ci_suite,
+     "`github-release` accepts an artifact replaced with its list"),
+    ("a publishing job signs a file nobody listed", ".github/workflows/release.yml",
+     '          [ -z "$unlisted" ] || { echo "the artifact holds files verify did not list: $unlisted"; exit 1; }\n'
+     "      # A re-run after the Portal",
+     "      # A re-run after the Portal", ci_suite, "`publish` accepts a-extra.jar beside the listed files"),
+    ("a tag tests before its files are listed", ".github/workflows/release.yml",
+     "      - name: build the release files without the suites\n",
+     "      - name: test first\n        run: python3 .github/test_ci.py\n"
+     "      - name: build the release files without the suites\n", ci_suite, "the files uploaded before any test"),
     ("a suite job accepts files of other bytes", ".github/release_reuse.py",
      "            if here != digest:", "            if False:", ci_suite,
      "yoriwake-agent.jar changed, or did not name it"),

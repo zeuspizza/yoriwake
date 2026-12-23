@@ -50,7 +50,10 @@ From 0.12.0 the build also pins the SHA-256 of every library, plugin and POM it 
 (`gradle/verification-metadata.xml`) and refuses other bytes, whichever repository or mirror serves
 them, beside the signing key too. The small builds the functional tests run as fixtures are not
 pinned: a rehearsal runs them apart from the attested files, a tag that tests in full on the runner
-that built its files, before they are listed.
+that built its files. In 0.12 such a tag lists its files after those builds; from 0.13.0 it lists and
+uploads them before any test, and fails unless the files its tests read are the listed ones. From
+0.13.0 the jobs that sign, upload and attach the files also hold them against the build job's own
+list, as the attesting job does, and refuse a file it does not name.
 You can check,
 for a version `<version>`:
 

@@ -5059,9 +5059,7 @@ DOC_TEST_CLASSES = ("ReferenceTest", "SettingsCatalogTest", "PublishedTokensTest
 DOC_TEST_CASES = ("case_security_names_the_release_key", "case_the_reference_table_and_the_matrix_cells_agree")
 DOC_TESTS_IF = ("github.event_name == 'push' && steps.decision.outputs.decision == 'rehearsed' && "
                 "steps.decision.outputs.checked_docs != 'false'")
-# Opposites on a tag; a dispatch, which makes no decision, always builds without the suites.
 FULL_BUILD_IF = "github.event_name == 'push' && steps.decision.outputs.decision != 'rehearsed'"
-RELEASE_ONLY_IF = "github.event_name == 'workflow_dispatch' || steps.decision.outputs.decision == 'rehearsed'"
 
 
 def _named_step(job, name):
@@ -5241,6 +5239,107 @@ def suite_job_problems(name, job):
     return found
 
 
+# Every step of `verify`, in order: a name, or the action of a step without one. The files are built,
+# listed, handed on and uploaded before anything runs a test.
+VERIFY_STEPS = [
+    "a rehearsal runs on a release line's candidate", "the version and its CHANGELOG section", "actions/checkout",
+    "actions/setup-java", "gradle/actions/setup-gradle", "the CHANGELOG has this version's section",
+    "Central's mirror first", "download the build's dependencies", "build the files a rehearsal lists",
+    "did a green run test these files", "build the release files without the suites", "collect the release files",
+    "hand the list to the jobs that compare with it", "the Maven Central bundle is complete", "actions/upload-artifact",
+    "the docs the tests read", "build and test", "the suites ran on the files to attest"]
+# The steps between the build that ships and the tests, which every event runs.
+ALWAYS = VERIFY_STEPS[VERIFY_STEPS.index("build the release files without the suites"):
+                      VERIFY_STEPS.index("the docs the tests read")]
+
+
+def step_names(job):
+    """Each step's name, or its action, or its command when it has neither."""
+    return [step.get("name") or step.get("uses", "").split("@")[0] or f"`{step.get('run')}`" for step in step_keys(job)]
+
+
+def verify_order_problems(verify):
+    """What lets a test run before the files that ship are listed and uploaded, or a tag that tests in
+    full ship other files than its tests read."""
+    found = []
+    steps = {step.get("name") or step.get("uses", "").split("@")[0]: step for step in step_keys(verify)}
+    order = step_names(verify)
+    if order != VERIFY_STEPS:
+        found.append(f"`verify`'s steps are {order}; expected {VERIFY_STEPS}, the files uploaded before any test")
+        return found
+    for name in VERIFY_STEPS[:VERIFY_STEPS.index("actions/upload-artifact")]:
+        if re.search(r"test_ci\.py|\bmvnw?\b", steps[name].get("run", "")):
+            found.append(f"`verify` runs tests in `{name}`, before the files are uploaded")
+    for name in ALWAYS:
+        if "if" in steps[name]:
+            found.append(f"`verify` runs `{name}` only `if: {steps[name]['if']}`")
+    given = steps["actions/upload-artifact"].get("with")
+    if given != "name: release-files path: release/ if-no-files-found: error retention-days: 30 overwrite: true":
+        found.append(f"`verify` uploads with `{given}`: a re-run after a red test must replace the files, and a run "
+                     "without them fail")
+    compared = {"name": "the suites ran on the files to attest", "if": FULL_BUILD_IF,
+                "env": "SUMS: ${{ steps.sums.outputs.sums }}",
+                "run": "rm -f plugin/build/sbom/yoriwake-gradle-plugin-0.0.0-rehearsal.cdx.json "
+                       "python3 .github/release_reuse.py same --suite unit "
+                       "python3 .github/release_reuse.py same --suite maven"}
+    if steps[compared["name"]] != compared:
+        found.append(f"`verify` compares the files its full tests read by {steps[compared['name']]}; expected {compared}")
+    return found
+
+
+# The check each publishing job makes of the files it downloads, against `verify`'s own output; the
+# signatures of the upload jobs are there too when the GitHub release is made.
+HANDED_CHECK = (
+    '[ -n "$SUMS" ] && [ "$(cat release/SHA256SUMS)" = "$SUMS" ] || '
+    '{{ echo "the release-files artifact does not hold the list verify made"; exit 1; }} '
+    "cd release sha256sum -c SHA256SUMS "
+    """[ -z "$(find . -name $'*\\n*')" ] || {{ echo "a file's name holds a newline"; exit 1; }} """
+    "unlisted=$(find . ! -type d ! -name '*.md5' ! -name '*.sha1' ! -name '*.sha256' ! -name '*.sha512' \\ "
+    "! -name 'maven-metadata.xml*' ! -path ./SHA256SUMS{} | sed 's|^\\./||' | grep -vxF -f <(cut -c67- SHA256SUMS) || true) "
+    '[ -z "$unlisted" ] || {{ echo "the artifact holds files verify did not list: $unlisted"; exit 1; }}')
+KEY = r"secrets[.\[]|toJSON\("
+# The keys of the jobs that build and publish: a default shell, a variable, a container or a job that may
+# fail would let a refused file or a red test pass.
+JOB_KEYS = {"verify": {"name", "runs-on", "permissions", "outputs"},
+            "publish": {"name", "needs", "if", "runs-on", "environment"},
+            "publish-maven": {"name", "needs", "if", "runs-on", "environment", "timeout-minutes"},
+            "github-release": {"name", "needs", "if", "runs-on", "permissions"}}
+# Every step of the publishing jobs, in order, as in VERIFY_STEPS: none replaces a file once it is compared.
+UPLOAD_SETUP = ["actions/checkout", "actions/setup-java", "gradle/actions/setup-gradle", "Central's mirror first",
+                "download the build's own plugins", "actions/download-artifact", "check the files against their checksums"]
+PUBLISHING_STEPS = {
+    "publish": [*UPLOAD_SETUP, "is this version on the Portal already", "sign", "actions/upload-artifact", "publish"],
+    "publish-maven": [*UPLOAD_SETUP, "is this version on Central already", "sign", "actions/upload-artifact", "bundle", "upload"],
+    "github-release": ["actions/checkout", *["actions/download-artifact"] * 3, "check the files against their checksums",
+                       "create the release"]}
+PUBLISHING = {"publish": "", "publish-maven": "", "github-release": " \\ ! -name '*.asc'"}
+
+
+def publishing_problems(jobs):
+    """What lets a publishing job sign, upload or attach files other than the ones `verify` listed."""
+    found = [f"`{name}` sets {sorted(set(job_keys(jobs[name])) - keys)} for the whole job"
+             for name, keys in JOB_KEYS.items() if set(job_keys(jobs[name])) - keys]
+    for name, signatures in PUBLISHING.items():
+        if "verify" not in re.findall(r"[\w-]+", job_keys(jobs[name]).get("needs", "")):
+            found.append(f"`{name}` does not wait for `verify`, so it has no list to compare with")
+        if step_names(jobs[name]) != PUBLISHING_STEPS[name]:
+            found.append(f"`{name}`'s steps are {step_names(jobs[name])}; expected {PUBLISHING_STEPS[name]}")
+        steps = step_keys(jobs[name])
+        check = {"name": "check the files against their checksums", "env": f"SUMS: {SUMS_FROM_VERIFY}",
+                 "run": HANDED_CHECK.format(signatures)}
+        downloads = [i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/download-artifact@")]
+        at = steps.index(check) if check in steps else -1
+        if at < 0:
+            found.append(f"`{name}` does not compare its files with the list `verify` handed on")
+        elif not downloads or at != downloads[-1] + 1:
+            found.append(f"`{name}` does not compare its files right after its last download")
+        elif any(re.search(KEY, value) for step in steps[:at] for value in step.values()):
+            found.append(f"`{name}` holds a key before it has compared its files")
+        if any(re.search(KEY, value) for value in job_keys(jobs[name]).values()):
+            found.append(f"`{name}` gives a key to every step, the ones before it compared its files too")
+    return found
+
+
 def attest_problems(jobs):
     """What lets a rehearsal attest files not every suite passed on, or a tag wait for a job that a
     tag skips."""
@@ -5318,7 +5417,7 @@ def release_problems(text):
     if found:
         return found
     allowed = {
-        "verify": [REHEARSAL_FILES, DOC_TESTS, ["build", ":maven:functionalTest"], RELEASE_ONLY],
+        "verify": [REHEARSAL_FILES, RELEASE_ONLY, DOC_TESTS, ["build", ":maven:functionalTest"]],
         "publish": [[":plugin:signReleaseRepository"], [":plugin:publishReleaseRepository"]],
         "attest": [],
         "attest-rehearsal": [],
@@ -5345,6 +5444,7 @@ def release_problems(text):
     for name in SUITE_JOBS:
         found += [f"`{name}` {problem}" for problem in suite_job_problems(name, jobs[name])]
     found += attest_problems(jobs) + handed_on_problems(jobs["verify"])
+    found += verify_order_problems(jobs["verify"]) + publishing_problems(jobs)
     # The tasks `verify` names gate the tag only when none is excluded again and a failure fails the job.
     for call in re.findall(r"\./gradlew\b[^\n]*", jobs["verify"]):
         if re.search(r"\s(?:-x|--exclude-task)\s|\|\|", call):
@@ -5373,9 +5473,6 @@ def release_problems(text):
     if f"        if: {FULL_BUILD_IF}\n" not in full:
         found.append(f"`verify`'s full build does not run on exactly the tags no rehearsal vouched for "
                      f"(`if: {FULL_BUILD_IF}`)")
-    if f"        if: {RELEASE_ONLY_IF}\n" not in _named_step(verify, "build the release files without the suites"):
-        found.append(f"`verify` builds without the suites on something other than a dispatch or a matched rehearsal "
-                     f"(`if: {RELEASE_ONLY_IF}`)")
     if "-PreleaseVersion=0.0.0-rehearsal" not in _named_step(verify, "build the files a rehearsal lists"):
         found.append("`verify` compares files of another version than the rehearsal's")
     decision = _named_step(verify, "did a green run test these files")
@@ -5417,7 +5514,7 @@ def release_problems(text):
         found.append("`publish` restores a Gradle cache beside the keys")
     if publish.count('-Pyoriwake.repository="$GITHUB_WORKSPACE/release/repository"') != 2:
         found.append("`publish` does not sign and upload the downloaded repository")
-    for needed in ("-Pyoriwake.sign", "ORG_GRADLE_PROJECT_signingKey", "sha256sum -c SHA256SUMS"):
+    for needed in ("-Pyoriwake.sign", "ORG_GRADLE_PROJECT_signingKey"):
         if needed not in publish:
             found.append(f"`publish` lacks `{needed}`")
     kept = _uploaded(publish, "portal-signatures")
@@ -5428,7 +5525,7 @@ def release_problems(text):
         found.append("`publish-maven` is not bound to the `release` environment")
     if "cache-disabled: true" not in central:
         found.append("`publish-maven` restores a Gradle cache beside the keys")
-    for needed in ("sha256sum -c SHA256SUMS", "central_bundle.py", "--signed", "-Pyoriwake.sign",
+    for needed in ("central_bundle.py", "--signed", "-Pyoriwake.sign",
                    "ORG_GRADLE_PROJECT_signingKey", '-Pyoriwake.repository="$GITHUB_WORKSPACE/release/repository"'):
         if needed not in central:
             found.append(f"`publish-maven` lacks `{needed}`, so it could upload files nobody signed or checked")
@@ -5491,7 +5588,7 @@ def case_a_release_that_rebuilds_or_spreads_a_key_is_reported():
         "Central signs its own build": (lambda at: text[:at] + text[at:].replace(
             "$GITHUB_WORKSPACE/release/repository", "$GITHUB_WORKSPACE/plugin/build/local-repository", 1))(
             text.find("  publish-maven:\n")),
-        "publish skips the attestation": text.replace("    needs: attest\n", "    needs: verify\n", 1),
+        "publish skips the attestation": text.replace("    needs: [verify, attest]\n", "    needs: verify\n", 1),
         "publish restores a cache": text.replace("cache-disabled: true", "cache-read-only: true", 1),
         "a pull request starts it": text.replace("on:\n", "on:\n  pull_request:\n", 1),
         "a fork's pull request starts it": text.replace("on:\n", "on:\n  pull_request_target:\n", 1),
@@ -5501,18 +5598,18 @@ def case_a_release_that_rebuilds_or_spreads_a_key_is_reported():
         "a rehearsal skips its own check": text.replace(
             "        if: github.event_name == 'workflow_dispatch'\n", "        if: false\n", 1),
         "a rehearsal publishes": text.replace(
-            "    needs: attest\n    if: github.event_name == 'push'\n", "    needs: attest\n", 1),
+            "    needs: [verify, attest]\n    if: github.event_name == 'push'\n", "    needs: [verify, attest]\n", 1),
         "a rehearsal on a tag ref publishes": text.replace(
-            "    needs: attest\n    if: github.event_name == 'push'\n",
-            "    needs: attest\n    if: startsWith(github.ref, 'refs/tags/v')\n", 1),
+            "    needs: [verify, attest]\n    if: github.event_name == 'push'\n",
+            "    needs: [verify, attest]\n    if: startsWith(github.ref, 'refs/tags/v')\n", 1),
         "a rehearsal uploads to Central": (lambda at: text[:at] + text[at:].replace(
-            "    needs: attest\n    if: github.event_name == 'push'\n", "    needs: attest\n", 1))(
+            "    needs: [verify, attest]\n    if: github.event_name == 'push'\n", "    needs: [verify, attest]\n", 1))(
             text.find("  publish-maven:\n")),
         "a rehearsal makes a GitHub release": text.replace(
-            "    needs: [publish, publish-maven]\n    if: github.event_name == 'push'\n",
-            "    needs: [publish, publish-maven]\n", 1),
+            "    needs: [verify, publish, publish-maven]\n    if: github.event_name == 'push'\n",
+            "    needs: [verify, publish, publish-maven]\n", 1),
         "the GitHub release skips Central": text.replace(
-            "    needs: [publish, publish-maven]\n", "    needs: publish\n", 1),
+            "    needs: [verify, publish, publish-maven]\n", "    needs: [verify, publish]\n", 1),
         "Central's job holds the Portal key": text.replace(
             "          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}\n",
             "          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}\n          K: ${{ secrets.GRADLE_PUBLISH_KEY }}\n", 1),
@@ -5537,9 +5634,6 @@ def case_a_release_that_rebuilds_or_spreads_a_key_is_reported():
         "a rehearsal runs the suites beside the files": text.replace(
             f"        if: {FULL_BUILD_IF}\n", "        if: steps.decision.outputs.decision != 'rehearsed'\n", 1),
         "a tag no rehearsal vouched for skips its tests": text.replace(f"        if: {FULL_BUILD_IF}\n", "        if: false\n", 1),
-        "a tag skips its tests without a rehearsal": text.replace(
-            f"        if: {RELEASE_ONLY_IF}\n", "        if: github.event_name == 'push'\n", 1),
-        "a tag skips its tests whatever was decided": text.replace(f"        if: {RELEASE_ONLY_IF}\n", "", 1),
         "the release-only build drops the SBOM check": text.replace(" :plugin:checkSbom", "", 1),
         "the decision step fails the job": text.replace("          set +e\n", "", 1),
         "the decision step stops on a red lookup": text.replace("          exit 0\n", "          test $decision = rehearsed\n", 1),
@@ -5556,7 +5650,7 @@ def case_a_release_that_rebuilds_or_spreads_a_key_is_reported():
             "          -PreleaseVersion=0.0.0-rehearsal --console=plain\n", '          -PreleaseVersion="$VERSION" --console=plain\n', 1),
         "the comparison build's files reach the release": text.replace(
             '              *) echo "$file is not of version $version"; exit 1 ;;\n', "              *) ;;\n", 1),
-        "Central skips the attestation": (lambda at: text[:at] + text[at:].replace("    needs: attest\n", "    needs: verify\n", 1))(
+        "Central skips the attestation": (lambda at: text[:at] + text[at:].replace("    needs: [verify, attest]\n", "    needs: verify\n", 1))(
             text.find("  publish-maven:\n")),
         "Central restores a cache": (lambda at: text[:at] + text[at:].replace("cache-disabled: true", "cache-read-only: true", 1))(
             text.find("  publish-maven:\n")),
@@ -5755,6 +5849,89 @@ def case_a_rehearsal_that_attests_files_a_suite_did_not_pass_on_is_reported():
     return problems
 
 
+def case_a_release_that_ships_files_verify_did_not_list_is_reported():
+    """A publishing job that trusts the downloaded list, and a test that runs before the files are listed."""
+    with open(RELEASE, encoding="utf-8") as handle:
+        text = handle.read()
+    build = "      - name: build the release files without the suites\n"
+    verify = release_jobs(text)["verify"]
+    after = _named_step(verify, "the suites ran on the files to attest")
+    upload = _uploaded(verify, "release-files") + "\n"
+    order = "the files uploaded before any test"
+
+    def first(name):
+        step = _named_step(verify, name)
+        return text.replace(step, "", 1).replace(build, step + build, 1)
+
+    mutants = {
+        "the full tests run before the files are built": (first("build and test"), order),
+        "the docs' tests run before the files are built": (first("the docs the tests read"), order),
+        "an unnamed test before the upload": (text.replace(build, "      - run: python3 .github/test_ci.py\n" + build, 1), order),
+        "the upload follows the tests": (text.replace(upload, "", 1).replace(after, after + upload, 1), order),
+        "a tag that tests in full builds no files first": (
+            text.replace(build, build + "        if: steps.decision.outputs.decision == 'rehearsed'\n", 1),
+            "`verify` runs `build the release files without the suites` only"),
+        "the full tests' files are not compared": (text.replace(after, "", 1), order),
+        "the comparison leaves the Maven suite out": (
+            text.replace(after, after.replace("          python3 .github/release_reuse.py same --suite maven\n", ""), 1),
+            "`verify` compares"),
+        "the comparison never runs": (text.replace(after, after.replace(FULL_BUILD_IF, "false"), 1), "`verify` compares"),
+        "a re-run cannot replace the files": (_in_job(text, "verify", "          overwrite: true\n", ""), "`verify` uploads with"),
+    }
+    mutants["a test inside a step before the upload"] = (
+        text.replace("          mkdir release\n", "          python3 .github/test_ci.py\n          mkdir release\n", 1),
+        "`verify` runs tests in `collect the release files`")
+    for name in JOB_KEYS:
+        for what, added in (("may fail", "    continue-on-error: true\n"), ("has a shell that carries on",
+                            "    defaults:\n      run:\n        shell: bash {0}\n"), ("sets a variable", "    env:\n      BASH_ENV: x\n"),
+                            ("runs in a container", "    container: x\n")):
+            mutants[f"{name} {what}"] = (_in_job(text, name, "    steps:\n", added + "    steps:\n"), f"`{name}` sets [")
+    check = "      - name: check the files against their checksums\n"
+    for name in PUBLISHING:
+        step = _named_step(release_jobs(text)[name], "check the files against their checksums")
+        download = "      - uses: actions/download-artifact@"
+        needs = f"    needs: {job_keys(release_jobs(text)[name])['needs']}\n"
+        listed = f"`{name}` does not compare its files with the list"
+        mutants.update({
+            f"{name} does not wait for verify": (
+                _in_job(text, name, needs, needs.replace("verify, ", "")), f"`{name}` does not wait for `verify`"),
+            f"{name} needs verify in a comment": (
+                _in_job(text, name, needs, needs.replace("verify, ", "").rstrip("\n") + " # verify\n"),
+                f"`{name}` does not wait for `verify`"),
+            f"{name} has no comparison": (_in_job(text, name, step, ""), listed),
+            f"{name} trusts the artifact's list": (
+                _in_job(text, name, step, check + "        run: cd release && sha256sum -c SHA256SUMS\n"), listed),
+            f"{name} may skip the comparison": (_in_job(text, name, check, check + "        if: false\n"), listed),
+            f"{name} carries on past the comparison": (
+                _in_job(text, name, check, check + "        continue-on-error: true\n"), listed),
+            f"{name} takes a file nobody listed": (_in_job(text, name, '[ -z "$unlisted" ]', "true"), listed),
+            f"{name} compares before its last download": (
+                _in_job(_in_job(text, name, step, ""), name, download, step + download, last=True), "right after its last download"),
+        })
+        for what, added in (("a command", "      - run: gh run download 1 -n release-files -D release\n"),
+                            ("another action", "      - uses: x/action-download-artifact@x\n"),
+                            ("the action in quotes", "      - uses: 'actions/download-artifact@x'\n")):
+            mutants[f"{name} replaces its files after the comparison by {what}"] = (
+                _in_job(text, name, step, step + added), f"`{name}`'s steps are")
+        if name != "github-release":
+            for key in ("secrets.SIGNING_KEY", "secrets['SIGNING_KEY']", "toJSON(secrets)"):
+                mutants[f"{name} holds {key} before it compares"] = (
+                    _in_job(text, name, "      - name: Central's mirror first\n",
+                            f"      - name: Central's mirror first\n        env:\n          K: ${{{{ {key} }}}}\n"),
+                    f"`{name}` holds a key before")
+            mutants[f"{name} gives every step a key"] = (
+                _in_job(text, name, "    steps:\n", "    env:\n      K: ${{ secrets['SIGNING_KEY'] }}\n    steps:\n"),
+                f"`{name}` gives a key to every step")
+    problems = 0
+    for what, (mutant, reported) in mutants.items():
+        found = release_problems(mutant)
+        if mutant == text:
+            problems += fail(f"the mutant `{what}` changed nothing; its anchor moved")
+        elif not any(reported in problem for problem in found):
+            problems += fail(f"`{what}` passed the release check, or was reported for something else: {found}")
+    return problems
+
+
 def case_the_rehearsal_runs_the_shards_verify_runs():
     """The same tasks, counts and tables as verify.yml, so a class it places in a shard has one here;
     the unit job leaves out only the suites the shards run, and the shards are all of those."""
@@ -5880,9 +6057,9 @@ def case_a_suite_job_accepts_only_the_listed_files():
     return problems
 
 
-def case_an_attest_job_refuses_a_list_that_verify_did_not_make():
+def case_no_job_takes_files_that_verify_did_not_list():
     """The list goes through the job's output and back: the step that writes it, GitHub's reading of
-    it, and the check of the downloaded artifact against it."""
+    it, and each attesting and publishing job's check of the downloaded artifact against it."""
     with open(RELEASE, encoding="utf-8") as handle:
         text = handle.read()
     write = verify_step(text, "hand the list to the jobs that compare with it")
@@ -5909,8 +6086,12 @@ def case_an_attest_job_refuses_a_list_that_verify_did_not_make():
             handed = re.fullmatch(r"sums<<(\w+)\n(.*)\n\1\n", handle.read(), re.S)
         if code or not handed:
             return problems + fail("`verify`'s list is no output GitHub can read")
-        for job in ("attest", "attest-rehearsal"):
+        for job in ("attest", "attest-rehearsal", *PUBLISHING):
             script = verify_step(text, "check the files against their checksums", job)
+
+            if script is None:
+                problems += fail(f"release.yml: `{job}` has no step checking the files against their checksums")
+                continue
 
             def attests(sums):
                 return _run_step(script, cwd=tmp, VERSION="9.8.7", SUMS=sums, GITHUB_OUTPUT=os.devnull,
@@ -5928,6 +6109,20 @@ def case_an_attest_job_refuses_a_list_that_verify_did_not_make():
             collect({**files, "a.jar": b"other"})
             if attests(handed.group(2)):
                 problems += fail(f"`{job}` accepts an artifact replaced with its list")
+            if job not in PUBLISHING:
+                continue
+            # Beside the listed files: what Gradle writes and no list names, a signature, which only the
+            # GitHub release downloads, and a jar the uploads would take.
+            collect(files)
+            for name, taken in (("a.jar.sha1", True), ("maven-metadata.xml", True), ("a.jar.asc", job == "github-release"),
+                                ("a-extra.jar", False), (".hidden.jar", False), ("SHA256SUMS.jar", False),
+                                ("../a.jar\nb.jar", False)):
+                path = os.path.join(tmp, "release", "repository", name)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                open(path, "w").close()
+                if attests(handed.group(2)) != taken:
+                    problems += fail(f"`{job}` {'refuses' if taken else 'accepts'} {name} beside the listed files")
+                os.remove(path)
     return problems
 
 
@@ -8971,7 +9166,8 @@ CASES = (
     case_a_rehearsal_that_attests_files_a_suite_did_not_pass_on_is_reported,
     case_the_rehearsal_runs_the_shards_verify_runs,
     case_a_suite_job_accepts_only_the_listed_files,
-    case_an_attest_job_refuses_a_list_that_verify_did_not_make,
+    case_no_job_takes_files_that_verify_did_not_list,
+    case_a_release_that_ships_files_verify_did_not_list_is_reported,
     case_a_tag_releases_its_version_and_a_dispatch_rehearses,
     case_a_rehearsal_runs_only_on_a_release_lines_candidate,
     case_the_changelog_check_finds_exactly_the_section_it_is_given,
