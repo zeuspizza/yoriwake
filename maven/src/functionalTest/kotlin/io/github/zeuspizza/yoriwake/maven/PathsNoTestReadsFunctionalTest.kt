@@ -616,6 +616,39 @@ class PathsNoTestReadsFunctionalTest {
     }
 
     @Test
+    fun `a pin or a scoped dependsOn naming an inherited nested class under its subclass runs its test on JUnit 5_14_5`(@TempDir dir: File) {
+        val demo = File(FunctionalMaven.demo, "pom.xml").readText()
+        val newer = demo.replace("<version>5.11.4</version>", "<version>5.14.5</version>")
+        assertNotEquals(demo, newer)
+        val project = captured(
+            dir,
+            "<pathIgnore><path>lib/fixtures/**</path></pathIgnore>" +
+                "<dependsOn><entry>default-test=fixtures/**{dev.demo.lib.SubTest\$Save}</entry></dependsOn>",
+            "pom.xml" to newer,
+            "lib/src/test/java/dev/demo/lib/Contract.java" to """
+                package dev.demo.lib;
+                import org.junit.jupiter.api.*;
+                abstract class Contract {
+                    @Nested class Save { @Test void inherited() { new Counter().twice(1); } }
+                }
+            """.trimIndent(),
+            "lib/src/test/java/dev/demo/lib/SubTest.java" to "package dev.demo.lib;\nclass SubTest extends Contract {}\n",
+            "lib/fixtures/data.json" to "{}\n",
+        )
+        write(project, "docs/guide.md", "# Guide, again\n")
+        val unnamed = selecting(project)
+        assertEquals(setOf("SKIPPED"), rowReasons(project, "inherited()"), unnamed)
+
+        val pinned = selecting(project, "-Dyoriwake.alwaysRun=dev.demo.lib.SubTest\$Save")
+        assertEquals(setOf("ALWAYS_RUN"), rowReasons(project, "inherited()"), pinned)
+
+        write(project, "lib/fixtures/data.json", "{ \"a\": 1 }\n")
+        val declared = selecting(project)
+        assertEquals(setOf("DECLARES_CHANGED_PATH"), rowReasons(project, "inherited()"), declared)
+        assertContains(declared, "Tests run: 1, Failures: 0", message = declared)
+    }
+
+    @Test
     fun `a scoped test pattern that names no test is reported once, across Surefire forks`(@TempDir dir: File) {
         val project = captured(
             dir,

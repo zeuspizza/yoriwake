@@ -1215,9 +1215,6 @@ in 0.10.0 too.
 
 **Can leave out a test, only with a setting you turned on:**
 
-- **`alwaysRun` or a scoped `dependsOn` names a nested class through the subclass that inherits it**
-  (`ASubTest$Inner`), on JUnit 5.14.5 or 6.2.0-M1; in 0.10.0 on earlier versions too. The entry matches
-  nothing. Name the subclass (`ASubTest`) instead.
 - **You use the [complement run](#running-what-a-selection-skipped), and the test task's `doFirst`
   writes a jar outside the build, on Gradle.** When it writes the jar differently in the complement
   run, the tests the selecting run ran do not run again with the new jar. Write the jar in a task of

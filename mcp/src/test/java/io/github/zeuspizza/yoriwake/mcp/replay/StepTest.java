@@ -91,6 +91,16 @@ class StepTest {
         assertEquals("a(int)", Step.method(nested));
         assertEquals("com.acme.AlphaTest$Inner.a", Step.filter(nested));
         assertEquals("com.acme.AlphaTest.adds", Step.filter(ALPHA));
+        String inherited = "[engine:junit-jupiter]/[class:com.acme.AlphaTest]/[fq-nested-class:com.acme.Base$Inner]/[nested-class:Deep]/[method:a()]";
+        assertEquals("com.acme.AlphaTest$Inner$Deep", Step.className(inherited));
+        assertEquals("com.acme.AlphaTest.a", Step.filter(inherited));
+    }
+
+    @Test
+    void anInheritedNestedTestHasNoResultSinceALineDoesNotNameItsSubclass() {
+        String inherited = "[engine:junit-jupiter]/[class:com.acme.AlphaTest]/[fq-nested-class:com.acme.Base$Inner]/[method:a()]";
+        List<String> lines = List.of("FAILURE\tcom.acme.Base$Inner\ta()", "SUCCESS\tcom.acme.AlphaTest\ta()");
+        assertEquals(Classify.Outcome.NO_RESULT, Step.outcome(lines, inherited));
     }
 
     @Test

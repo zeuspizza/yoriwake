@@ -378,10 +378,10 @@ class SelectionFilterTest {
         assertTrue(SelectionFilter(false).apply(unreadable).included())
     }
 
-    /** The test of a `@Nested` class [declaring] declares, run under its subclass [ran]. */
-    private fun inheritedNested(ran: String, declaring: String): TestDescriptor {
+    /** The test of a `@Nested` class [declaring] declares, run under its subclass [ran] and named by [segment]. */
+    private fun inheritedNested(ran: String, declaring: String, segment: String = "nested-class:Save"): TestDescriptor {
         val outer = Sourced("[engine:junit-jupiter]/[class:$ran]", false, ClassSource.from(ran))
-        val nested = Sourced("${outer.uniqueId}/[nested-class:Save]", false, ClassSource.from("$declaring\$Save"))
+        val nested = Sourced("${outer.uniqueId}/[$segment]", false, ClassSource.from("$declaring\$Save"))
         val test = Sourced("${nested.uniqueId}/[method:saves()]", true, MethodSource.from("$declaring\$Save", "saves", ""))
         outer.addChild(nested)
         nested.addChild(test)
@@ -416,6 +416,24 @@ class SelectionFilterTest {
         System.setProperty(AgentContract.CHANGED_PATHS_PROPERTY, "server/Main.java")
         System.setProperty(AgentContract.DEPENDS_ON_TESTS_PROPERTY, entry("server/**", "*PgRepoTest"))
         assertTrue(SelectionFilter(false).apply(test).included())
+    }
+
+    @Test
+    fun `an inherited nested class's own name reaches its tests, however JUnit writes its id`(@TempDir dir: File) {
+        for ((at, segment) in listOf("nested-class:Save", "fq-nested-class:com.acme.RepoContract\$Save").withIndex()) {
+            val test = inheritedNested("com.acme.PgRepoTest", "com.acme.RepoContract", segment)
+            assertFalse(pins(File(dir, "other$at"), "com.acme.MyRepoTest\$Save", test), "another subclass's on $segment")
+            for ((which, pattern) in listOf("com.acme.PgRepoTest\$Save", "com.acme.PgRepoTest.Save.saves", "Save.saves").withIndex()) {
+                assertTrue(pins(File(dir, "$at$which"), pattern, test), "$pattern on $segment")
+
+                System.clearProperty(AgentContract.ALWAYS_RUN_PROPERTY)
+                System.setProperty(AgentContract.CHANGED_PATHS_PROPERTY, "server/Main.java")
+                System.setProperty(AgentContract.DEPENDS_ON_TESTS_PROPERTY, entry("server/**", pattern))
+                assertTrue(SelectionFilter(false).apply(test).included(), "dependsOn $pattern on $segment")
+                System.clearProperty(AgentContract.CHANGED_PATHS_PROPERTY)
+                System.clearProperty(AgentContract.DEPENDS_ON_TESTS_PROPERTY)
+            }
+        }
     }
 
     @Test
@@ -1358,6 +1376,10 @@ class SelectionFilterTest {
         assertEquals(whole, template(File(dir, "class"), "$hiddenIn/[class-template:com.acme.One]"))
         assertEquals(
             whole, template(File(dir, "nested"), "$hiddenIn/[class:com.acme.Two]/[nested-class-template:One]"),
+        )
+        assertEquals(
+            whole,
+            template(File(dir, "inherited"), "$hiddenIn/[class:com.acme.Two]/[fq-nested-class-template:com.acme.Base\$One]"),
         )
     }
 

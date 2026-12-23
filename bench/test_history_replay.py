@@ -323,6 +323,11 @@ def case_optimistic_leaves_out_the_loosened_tests_from_the_safe_run():
         failures += fail(f"the optimistic decision: {first}")
     if rows[0]["missed"]:
         failures += fail("the optimistic miss leaked into the safe row")
+    inherited = "[engine:junit-jupiter]/[class:p.O]/[fq-nested-class:p.Base$N]/[method:i()]"
+    ran = {("p.Base$N", "i"), ("p.O$N", "i")}
+    keys = hr.loosened_keys([{"loosened": [{"test": inherited}]}], ran)
+    if keys != {("p.Base$N", "i")}:
+        failures += fail(f"an inherited nested test is loosened by the key {keys}")
     if rows[1]["optimistic"] != {"unanswered": True}:
         failures += fail(f"an unanswered ask was not said: {rows[1]['optimistic']}")
     s = hr.sums(rows)["optimistic"]
@@ -609,7 +614,12 @@ def case_a_query_answer_is_compared_with_what_its_selecting_run_included():
          record(**{A: "REACHES_CHANGE", C: "CLASS_RUNS_WHOLE"}), False, {}),
         ("a class template a suite hides the tests of", answer([A], complete=True),
          record(**{A: "REACHES_CHANGE", f"{NESTED}/[nested-class-template:N]": "CLASS_RUNS_WHOLE",
+                   f"{NESTED}/[fq-nested-class-template:p.Base$N]": "CLASS_RUNS_WHOLE",
                    f"{NESTED}/[class-template:p.U]": "CLASS_RUNS_WHOLE"}), False, {}),
+        ("a new test of an inherited nested class", answer([A], notInMapClasses=["p.T$N"]),
+         record(**{A: "REACHES_CHANGE",
+                   "[engine:junit-jupiter]/[class:p.T]/[fq-nested-class:p.Base$N]/[method:m()]": "NOT_IN_MAP"}),
+         False, {}),
         ("a class template included for a reason the answer should give", answer([A]),
          record(**{A: "REACHES_CHANGE", f"{NESTED}/[nested-class-template:N]": "ALWAYS_RUN"}), False,
          {"unannounced": {"count": 1, "tests": [f"{NESTED}/[nested-class-template:N]"]}}),

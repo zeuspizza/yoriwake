@@ -266,6 +266,7 @@ def case_names_are_read_from_each_engine_s_ids():
             ("[engine:junit-jupiter]/[class:com.A]/[method:t()]", ("com.A", "t")),
             ("[engine:junit-vintage]/[runner:com.A]/[test:t(com.A)]", ("com.A", "t")),
             ("[engine:junit-jupiter]/[class:com.A]/[nested-class:B]/[method:t(int)]", ("B", "t")),
+            ("[engine:junit-jupiter]/[class:com.A]/[fq-nested-class:com.S$B]/[method:t()]", ("B", "t")),
             ("[engine:junit-jupiter]/[class:com.A]", None)):
         if rd.name_of(test) != expected:
             failures += fail(f"{test} named {rd.name_of(test)}, expected {expected}")

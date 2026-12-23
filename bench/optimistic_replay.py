@@ -79,12 +79,16 @@ _METHOD_KINDS = ("method", "test", "feature", "test-template", "iteration")
 
 
 def test_identity(test_id):
-    """`(class, method)` of a decided unique id as JUnit XML names them: nested classes joined
+    """`(class, method)` of a decided unique id as JUnit XML names them, for joining a failure (the
+    class a test runs under is `run.record_class`): nested classes joined
     with `$`, escapes decoded, the method as its last segment spells it. Either half may be None."""
     classes, method = [], None
     for kind, value in _SEGMENT.findall(test_id):
         value = urllib.parse.unquote(value)
         if kind in _CLASS_KINDS:
+            classes = [value]
+        elif kind == "fq-nested-class":
+            # Declared in a supertype, whose name the XML gives it.
             classes = [value]
         elif kind == "nested-class" and classes:
             classes.append(value)
@@ -93,18 +97,23 @@ def test_identity(test_id):
     return ("$".join(classes) if classes else None), method
 
 
+def rounding_class(test_id):
+    """The outermost class a decided id names, which class rounding keeps whole, or None."""
+    return next((value for kind, value in _SEGMENT.findall(test_id) if kind in _CLASS_KINDS), None)
+
+
 def kept(rules, loosened, rounding=True):
     """The tests that stay when `loosened` is dropped from every rule line."""
     stays = {test for test, tokens in rules.items()
              if any(t not in loosened and t not in ROUNDING and t not in NO_RULE for t in tokens)}
     if not rounding:
         return stays
-    classes = {test_identity(test)[0] for test in stays}
+    classes = {rounding_class(test) for test in stays}
     # A class the plugin cannot filter runs whole on every selecting run, so no loosened set
     # reaches its tests; a class-granularity test only follows a sibling that stays.
     return stays | {test for test, tokens in rules.items()
                     if CLASS_RUNS_WHOLE in tokens
-                    or (CLASS_GRANULARITY in tokens and test_identity(test)[0] in classes)}
+                    or (CLASS_GRANULARITY in tokens and rounding_class(test) in classes)}
 
 
 class Joiner:

@@ -185,6 +185,30 @@ class QueryAnswerTest {
     }
 
     @Test
+    fun `an inherited nested class is named under the class that runs it`() {
+        val inherited = "[engine:junit-jupiter]/[class:com.acme.PgTest]/[fq-nested-class:com.acme.Shared\$Contract\$Save]"
+
+        assertEquals("com.acme.PgTest\$Save", QueryAnswer.classOf("$inherited/[method:works()]"))
+        assertEquals("com.acme.PgTest\$Save\$Deep", QueryAnswer.classOf("$inherited/[nested-class:Deep]/[method:works()]"))
+        assertEquals("com.acme.PgTest\$Save.works", QueryAnswer.ranAs("$inherited/[method:works()]"))
+        assertEquals("Save.works", QueryAnswer.inheritedNameOf("$inherited/[method:works()]"))
+        assertEquals(null, QueryAnswer.inheritedNameOf(alpha))
+    }
+
+    @Test
+    fun `a pin of an inherited nested class reaches its test, and the class that runs it is known`() {
+        val inherited = "[engine:junit-jupiter]/[class:com.acme.PgTest]/[fq-nested-class:com.acme.Contract\$Save]/[method:works()]"
+        for (pin in listOf("com.acme.PgTest\$Save", "Save.works")) {
+            val answer = answer(
+                AgentContract.CHANGED_CLASSES_PROPERTY to "com.acme.Alpha", AgentContract.ALWAYS_RUN_PROPERTY to pin,
+                ids = listOf(alpha, beta, inherited), lines = records,
+            )
+            assertEquals(Verdict.ALWAYS_RUN, answer.tests.single { it.id == inherited }.verdict, pin)
+            assertTrue(answer.knownClasses.containsAll(listOf("com.acme.PgTest", "com.acme.PgTest\$Save")), "${answer.knownClasses}")
+        }
+    }
+
+    @Test
     fun `a Spock iteration is lifted to its feature`() {
         val feature = "[engine:spock]/[spec:com.acme.MathSpec]/[feature:\$spock_feature_0_0]"
 
