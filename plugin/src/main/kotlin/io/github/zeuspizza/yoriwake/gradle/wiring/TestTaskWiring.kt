@@ -1761,9 +1761,20 @@ private val IDENTITY = Regex("""@[0-9a-f]{5,8}\b""")
 private fun ownAgent(argument: String) =
     argument.startsWith("-javaagent:") && JavaAgents.trusted(File(argument.removePrefix("-javaagent:").substringBefore('=')))
 
-/** The Java agents [test]'s JVM starts with besides yoriwake's and JaCoCo's, as configured when called. */
-internal fun foreignAgents(test: Test, allJvmArgs: List<String> = test.allJvmArgs): List<JavaAgents.Found> =
-    JavaAgents.foreign(startOptions(test, allJvmArgs))
+/**
+ * The Java agents [test]'s JVM starts with besides yoriwake's, JaCoCo's and the reviewed ones, as
+ * configured when called. Asked before the tasks that make the classpath ran, [classpath] is
+ * [earlyClasspath].
+ */
+internal fun foreignAgents(
+    test: Test, allJvmArgs: List<String> = test.allJvmArgs, classpath: () -> Collection<File> = { test.classpath.files },
+): List<JavaAgents.Found> = attachedAgents(test, allJvmArgs, classpath).foreign
+
+/** [test]'s classpath, no artifact transform started for it. Throws where that cannot be told: an agent then counts as unknown. */
+internal fun earlyClasspath(test: Test): () -> Collection<File> = { checkNotNull(earlyFiles(test.classpath)).files }
+
+private fun attachedAgents(test: Test, allJvmArgs: List<String>, classpath: () -> Collection<File>) =
+    JavaAgents.read(startOptions(test, allJvmArgs), classpath)
 
 /** What [test]'s JVM starts with, as configured when called. */
 internal fun startOptions(test: Test, allJvmArgs: List<String> = test.allJvmArgs): List<StartOptions.Option> =
@@ -1776,13 +1787,15 @@ internal fun startOptions(test: Test, allJvmArgs: List<String> = test.allJvmArgs
  */
 internal fun environmentView(
     test: Test, allJvmArgs: List<String> = test.allJvmArgs, strict: StrictStart = StrictStart(),
+    classpath: () -> Collection<File> = { test.classpath.files },
 ): EnvironmentFingerprint.View {
     val metadata = runCatching { test.javaLauncher.get().metadata }.getOrNull()
+    val agents = if (strict.names.isEmpty()) null else attachedAgents(test, allJvmArgs, classpath)
     return EnvironmentFingerprint.View(
         metadata?.javaRuntimeVersion, metadata?.vendor, test.executable,
         System.getProperty("os.name"), System.getProperty("os.arch"),
         JvmArgFiles.expand(allJvmArgs, test.workingDir), test.environment.mapValues { it.value?.toString().orEmpty() },
-        plain = if (strict.names.isEmpty()) emptyMap() else strict.components(foreignAgents(test, allJvmArgs), LastLook.isWrapped(LastLook.actionNames(test))),
+        plain = agents?.let { strict.components(it.foreign, LastLook.isWrapped(LastLook.actionNames(test)), it.reviewed) }.orEmpty(),
     )
 }
 

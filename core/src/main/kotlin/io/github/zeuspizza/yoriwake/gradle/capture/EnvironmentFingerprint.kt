@@ -49,6 +49,12 @@ internal object EnvironmentFingerprint {
     /** A [STRICT] component's value when the setting found nothing. */
     const val NOTHING_FOUND = "none"
 
+    /**
+     * The reviewed Java agents a recording under `javaAgentStrict` started with. They are no gap, but
+     * a test can depend on one being there, so a run under the setting compares them.
+     */
+    const val REVIEWED_AGENTS = STRICT + "reviewedAgents"
+
     private const val PROPERTY = "sys:"
     private const val VARIABLE = "env:"
     private const val JDK_VERSION = "jdk.version"
@@ -287,7 +293,7 @@ internal object EnvironmentFingerprint {
 
     /** Whether a recording under a strict setting found its gap for a JVM of this map. */
     fun strictFound(mapDir: File): Boolean = records.readBlocks(mapDir).orEmpty().values.any { components ->
-        components.any { (name, value) -> name.startsWith(STRICT) && value != NOTHING_FOUND }
+        components.any { (name, value) -> name.startsWith(STRICT) && name != REVIEWED_AGENTS && value != NOTHING_FOUND }
     }
 
     /** The map's salt, created when it has none. */
@@ -339,6 +345,9 @@ internal object EnvironmentFingerprint {
      * that leaves them out, so one run names the properties to ignore rather than one per run.
      */
     private fun describe(component: String, recorded: String?, now: String?, others: List<String> = emptyList()): String {
+        if (component == REVIEWED_AGENTS && recorded != null) {
+            return "the test JVM started with the reviewed Java agents $recorded when the map was recorded and $now now"
+        }
         if (component.startsWith(STRICT)) {
             val setting = component.removePrefix(STRICT)
             return if (recorded == null) "the map was recorded without $setting, and a run under it trusts only one recorded with it"

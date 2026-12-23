@@ -306,6 +306,7 @@ RAN_TESTS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/Ran
 SELECTION_RECORD_FILE = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/SelectionRecordFile.java"
 LISTENER_SWITCH = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/ListenerSwitch.java"
 START_OPTIONS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/StartOptions.kt"
+STRICT_START = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/StrictStart.kt"
 JAVA_AGENTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/JavaAgents.kt"
 SELECTION_RECORD = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/SelectionRecord.kt"
 CAPTURE_DECISION = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/CaptureDecision.kt"
@@ -6488,9 +6489,39 @@ MUTATIONS = [
      "        strictStartKind.orNull?.takeIf { false }?.let { it to strictStartReason.get() }?.let { (kind, reason) ->\n",
      functional_suite, "under javaAgentStrict a run whose test JVM starts with a Java agent runs every test, however it is attached"),
     ("Maven looks for no Java agent", MAVEN_RECORDING,
-     "                ?.refusal(fork.foreignAgents(project, configuration, hostArguments)),\n",
+     "                ?.refusal(fork.agents(project, configuration, hostArguments, classpath).foreign),\n",
      "                ?.refusal(emptyList()),\n",
      maven_suite, "under javaAgentStrict a fork that starts with a Java agent runs every test, and still records"),
+    # A reviewed agent is told by its published name, its version and the class it starts together.
+    # Each check left out trusts an agent nobody looked at.
+    ("a reviewed agent is told by its jar's name alone", JAVA_AGENTS,
+     "        if (premainClass != agent.premainClass) return false\n",
+     "        if (premainClass == null) return false\n",
+     unit_suite, "an agent only its name or only its manifest tells is unknown, as is a release nobody reviewed"),
+    ("any release of a reviewed agent is trusted", JAVA_AGENTS,
+     ".removePrefix(\"$artifact-\").removeSuffix(\".jar\") in versions\n",
+     ".isNotEmpty()\n",
+     unit_suite, "an agent only its name or only its manifest tells is unknown, as is a release nobody reviewed"),
+    ("a reviewed agent is trusted whatever a property has it rewrite", JAVA_AGENTS,
+     "        if (agent.unless != null && options.any { it.text.substringBefore('=') == \"-D${agent.unless}\" }) return false\n",
+     "",
+     unit_suite, "Mockito's agent counts where a property has it rewrite static initializers"),
+    ("a relative agent path is looked up from the daemon's directory", JAVA_AGENTS,
+     "        if (!jar.isAbsolute) return false\n",
+     "",
+     unit_suite, "a reviewed agent given by a relative path counts, as the test JVM resolves it from its own directory"),
+    ("a copy of a reviewed agent's class on the test classpath is not looked for", JAVA_AGENTS,
+     "        return agent.boot || runCatching {",
+     "        return true || runCatching {",
+     unit_suite, "a reviewed agent counts where the test classpath holds another copy of the class it starts"),
+    ("explain lists the test classpath for a reviewed agent before the build made it", TEST_TASK_WIRING,
+     "{ checkNotNull(earlyFiles(test.classpath)).files }",
+     "{ test.classpath.files }",
+     functional_suite, "nothing asks for a module's jar before the build made it, whatever the run"),
+    ("a map does not say which reviewed agents it was recorded with", STRICT_START,
+     "mapOf(EnvironmentFingerprint.REVIEWED_AGENTS to found(reviewed))",
+     "mapOf(EnvironmentFingerprint.REVIEWED_AGENTS to found(emptyList()))",
+     unit_suite, "a recording says which reviewed agents it started with, and an agent without a jar is named so"),
     # A launcher started while another discovers, or with yoriwake's listener switched off, looks like
     # the outer one: under nestedLauncherStrict the first is never filtered and the second selects nothing.
     ("the discovery listener counts no discovery", PLATFORM_EVENTS,

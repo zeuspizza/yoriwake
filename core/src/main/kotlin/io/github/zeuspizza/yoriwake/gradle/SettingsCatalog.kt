@@ -421,11 +421,11 @@ internal object SettingsCatalog {
         extension = "javaAgentStrict", mavenElement = "javaAgentStrict", mavenProperty = SettingNames.JAVA_AGENT_STRICT,
         closes = Gap(
             "java-agent-unobserved",
-            "a Java agent besides JaCoCo's that rewrites a JDK method can make it call or read what the capture does " +
+            "a Java agent yoriwake does not know that rewrites a JDK method can make it call or read what the capture does " +
                 "not see, so a test that depends on it is skipped",
             true, "true",
-            "every selecting run of this task runs the whole suite while such an agent is attached, one a mocking or " +
-                "coverage tool asks for (Mockito, Kover) too; a map recorded without the setting runs every test once",
+            "every selecting run of this task runs the whole suite while such an agent is attached; the reviewed releases " +
+                "of Mockito's, Byte Buddy's and Kover's agents do not count; a map recorded without the setting runs every test once",
             Level.TASK,
         ),
     )

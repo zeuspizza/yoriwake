@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.gradle.report
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
+import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
 import io.github.zeuspizza.yoriwake.gradle.change.NotRead
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor.Finding
@@ -380,10 +381,15 @@ internal object DoctorGaps {
         )
     }
 
-    /** Java agents the test JVM starts with besides yoriwake's and JaCoCo's, as the build configures them. */
+    /** Java agents the test JVM starts with besides yoriwake's, JaCoCo's and the reviewed ones, as the build configures them. */
     private fun javaAgents(facts: Doctor.TaskFacts): Outcome? {
-        val agents = facts.hostEvidence[SettingsCatalog.javaAgentStrict.closes!!.token].orEmpty()
-        return if (agents.isEmpty()) null else Evidence(
+        val (unnamed, agents) = facts.hostEvidence[SettingsCatalog.javaAgentStrict.closes!!.token].orEmpty()
+            .partition { it.startsWith(JavaAgents.UNNAMED) }
+        if (agents.isEmpty()) return if (unnamed.isEmpty()) null else Unread(
+            "which Java agent the test JVM starts with",
+            "its -javaagent names no jar; a property a build phase sets is known after that phase: run mvn package -DskipTests yoriwake:doctor",
+        )
+        return Evidence(
             "the test JVM starts with ${if (agents.size == 1) "a Java agent" else "Java agents"} yoriwake does not know, " +
                 "which can rewrite JDK methods unseen",
             agents,

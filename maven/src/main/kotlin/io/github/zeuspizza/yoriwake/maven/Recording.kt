@@ -375,7 +375,7 @@ internal class Recording(
             text = text,
             dependencies = dependencies,
             unseenStart = StrictStart.of(settingsOf(project)).takeIf { it.names.isNotEmpty() }
-                ?.refusal(fork.foreignAgents(project, configuration, hostArguments)),
+                ?.refusal(fork.agents(project, configuration, hostArguments, classpath).foreign),
             module = settingsOf(project),
             narrowLineOnlyChanges = settingsOf(project)[SettingsCatalog.narrowLineOnlyChanges],
             dependsOn = dependsOn[project.id].orEmpty().filter { it.execution == execution.executionId },
@@ -740,7 +740,7 @@ internal class Recording(
             } ?: Settings.Environment(emptyList(), emptyList())
             fork.of(
                 project, ForkEnvironment.Execution(execution.artifactId == FAILSAFE, execution.version), configuration, hostArguments, lists,
-                StrictStart.of(settingsOf(project)),
+                classpath, StrictStart.of(settingsOf(project)),
             )
                 .also { (view, rules) -> EnvironmentFingerprint.writePending(mapDir, view, rules) }
         }.onFailure { log.debug("[yoriwake] ${project.artifactId}: no environment fingerprint recorded ($it)") }.getOrNull()
@@ -910,8 +910,8 @@ internal class Recording(
         }
 
         /** The Java agents the fork starts with besides yoriwake's and JaCoCo's; see [startOptions]. */
-        fun foreignAgents(project: MavenProject, configuration: Xpp3Dom, hostArguments: List<String>): List<JavaAgents.Found> =
-            JavaAgents.foreign(startOptions(project, configuration, hostArguments))
+        fun agents(project: MavenProject, configuration: Xpp3Dom, hostArguments: List<String>, classpath: List<File>): JavaAgents.Attached =
+            JavaAgents.read(startOptions(project, configuration, hostArguments)) { classpath }
 
         /** What the fork starts with: [hostArguments], the arguments of [argLine], resolved, and its environment's. */
         fun startOptions(project: MavenProject, configuration: Xpp3Dom, hostArguments: List<String>): List<StartOptions.Option> =
@@ -933,6 +933,7 @@ internal class Recording(
             configuration: Xpp3Dom,
             hostArguments: List<String>,
             configured: Settings.Environment,
+            classpath: List<File>,
             strict: StrictStart = StrictStart(),
         ): Pair<EnvironmentFingerprint.View, EnvironmentFingerprint.Rules> {
             val lists = Settings.Environment(configured.systemPropertyIgnore + BUILD_CONTROL_PROPERTIES, configured.environmentInclude)
@@ -960,7 +961,8 @@ internal class Recording(
                 // A map recorded before user properties were compared stored none of them, and would
                 // otherwise match a run under a property it never saw.
                 plain = mapOf(USER_PROPERTIES_COMPONENT to "compared") +
-                    if (strict.names.isEmpty()) emptyMap() else strict.components(foreignAgents(project, configuration, hostArguments)),
+                    if (strict.names.isEmpty()) emptyMap() else agents(project, configuration, hostArguments, classpath)
+                        .let { strict.components(it.foreign, reviewed = it.reviewed) },
             )
             val rules = EnvironmentFingerprint.Rules(
                 // A map recorded with them, before they were left out, compares without them too.

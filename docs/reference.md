@@ -337,8 +337,8 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
 - a class of the task's own output compiled for a newer Java than the plugin reads, or than the
   project's JaCoCo officially instruments (`class-file-unsupported`), or a test JVM newer than the
   agent reads (`test-jvm-unsupported`); see [New JDKs](#new-jdks);
-- under `javaAgentStrict`, a test JVM that starts with a Java agent besides yoriwake's and JaCoCo's
-  (`java-agent`); see [Closing the known gaps](#closing-the-known-gaps);
+- under `javaAgentStrict`, a test JVM that starts with a Java agent besides yoriwake's, JaCoCo's and
+  the reviewed ones (`java-agent`); see [Closing the known gaps](#closing-the-known-gaps);
 - under `nestedLauncherStrict`, a build that switches yoriwake's JUnit Platform listener off
   (`listeners-deactivated`);
 - under `wrappedActionsStrict`, a test task whose actions the build wraps (`wrapped-task-actions`).
@@ -1503,7 +1503,8 @@ in 0.10.0 too.
   a call into a JDK class's bytecode, which then runs as the JDK's own code, and can remove the
   hooks yoriwake's agent relies on. Such calls are not recorded, and a test that depends on them can
   be skipped. Such agents are trusted as the JDK is, unless
-  [`javaAgentStrict`](#closing-the-known-gaps) is set.
+  [`javaAgentStrict`](#closing-the-known-gaps) is set, which trusts only the
+  [reviewed ones](#reviewed-java-agents).
 - **Runtime images holding more than the JDK, and exploded JDK builds.** A class the runtime image
   holds outside the `java.*` and `jdk.*` modules (JavaFX in some distributions) counts as yours, so
   a native library it loads makes every later test in that JVM run after any change. An exploded
@@ -2510,7 +2511,7 @@ The settings it suggests come in three blocks, never mixed:
   class orderer; `otherModulesStrict` for another module's directory a compiled class names;
   `ideStateStrict` for a committed IDE file the map records a test reading; `lineEndingsStrict` for a
   tracked text resource this checkout holds with other line endings than git keeps;
-  `javaAgentStrict` for a Java agent besides JaCoCo's the test JVM starts with;
+  `javaAgentStrict` for a Java agent the test JVM starts with that is neither JaCoCo's nor reviewed;
   `nestedLauncherStrict` for a pattern that switches yoriwake's JUnit Platform listener off;
   `wrappedActionsStrict` for a build that wraps the test task's actions; and, for
   the build, `trustedMaps` for a CI file that restores the map on pull requests
@@ -2740,11 +2741,10 @@ element.
 - `javaAgentStrict`: a Java agent the build attaches to the test JVM can rewrite a JDK method
   unseen, so a test that depends on it can be skipped ([What is not
   supported](#what-is-not-supported)). Set, a selecting or complement run whose test JVM starts with
-  a `-javaagent` besides yoriwake's and JaCoCo's runs every test (`java-agent`), and leaves no
-  selection record. The run looks for it in the test task's JVM arguments as the test JVM starts and
-  their argument files, and in `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS` and
-  OpenJ9's `OPENJ9_JAVA_OPTIONS` and `IBM_JAVA_OPTIONS`. A mocking or coverage tool's agent counts too (`mockito-core.jar`, Kover's), so
-  under it a build that attaches one always runs in full. Native agents (`-agentpath`, `-agentlib`)
+  a `-javaagent` besides yoriwake's, JaCoCo's and the [reviewed ones](#reviewed-java-agents) runs
+  every test (`java-agent`), and leaves no selection record. The run looks for it in the test task's
+  JVM arguments as the test JVM starts and their argument files, and in `JAVA_TOOL_OPTIONS`,
+  `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS` and OpenJ9's `OPENJ9_JAVA_OPTIONS` and `IBM_JAVA_OPTIONS`. Native agents (`-agentpath`, `-agentlib`)
   and an agent a test attaches to its own JVM do not count. Set it on the runs that record too: a
   map recorded without it, or while such an agent was attached, runs every test
   (`environment-changed`) until one is recorded with it and without the agent; a run without the
@@ -2790,6 +2790,35 @@ settings it turns on: `<strict>true</strict>` in the plugin's `<configuration>` 
 every module inherits covers them all, and `-Dyoriwake.strict` overrides it. When the doctor
 offers two or more settings `strict` covers, it names `strict` once, as the one line that turns
 them all on, where the build does not set them itself.
+
+### Reviewed Java agents
+
+`javaAgentStrict` does not count these agents. Every release listed was checked to leave the JDK
+methods yoriwake hooks as they are and to make no JDK class call anything but the agent's own code.
+With the newest one of each, each test records the classes it records without the agent, and a
+change selects the same tests.
+
+| Agent | Jar | Releases | What it does as the test JVM starts |
+|---|---|---|---|
+| Mockito | `mockito-core-<version>.jar` | every release from 5.14.0 to 5.25.0 | Keeps the JVM's instrumentation for the inline mock maker, which otherwise attaches an agent itself. |
+| Byte Buddy | `byte-buddy-agent-<version>.jar` | every release from 1.14.0 to 1.18.17, not the `-jdk5` builds | Keeps the JVM's instrumentation for code that asks `ByteBuddyAgent` for it. |
+| Kover | `kover-jvm-agent-<version>.jar` | every release from 0.9.0 to 0.9.11 | Adds coverage counters to the classes it covers, which call only Kover's own code. Without a filter those include libraries and the JDK's classes outside `java`, `sun`, `com.sun` and `jdk`. |
+
+- An agent is told by its jar's published name, version and manifest `Premain-Class` together. A
+  renamed or shaded copy, another version, or a jar given by a relative path counts as unknown.
+- The JVM starts an agent's class from the test classpath when that holds one of the same name. A
+  Mockito or Byte Buddy agent so counts when the classpath's copy is not a listed release.
+- Mockito's agent counts when the test JVM's options set `mockito.suppress.clinit`, which has it
+  remove static initializers from the classes named.
+- A test may need the agent itself, so a run that starts without a reviewed agent the map was
+  recorded with, or with another, runs every test (`environment-changed`). One a `doFirst` of the
+  build attaches is not compared.
+- What a test then does with the instrumentation, such as an inline mock of a JDK class, is as
+  without the agent: the setting does not judge it.
+- Every other agent counts. OpenTelemetry's rewrites JDK classes (`ClassLoader`, the executors,
+  `HttpURLConnection`). AspectJ's weaver puts aspects into your classes: a pointcut changed to match
+  more of them changes what their tests run, and without the setting those tests are skipped, since
+  none of them ran the aspect before.
 
 ## Observing before you select
 

@@ -689,8 +689,8 @@ public abstract class YoriwakeExtension {
     public abstract val lineEndingsStrict: org.gradle.api.provider.Property<Boolean>
 
     /**
-     * Runs every test of a selecting run whose test JVM starts with a Java agent besides yoriwake's and
-     * JaCoCo's: `javaAgentStrict = true`, or `-Pyoriwake.javaAgentStrict` for one invocation. Such an
+     * Runs every test of a selecting run whose test JVM starts with a Java agent besides yoriwake's,
+     * JaCoCo's and the reviewed ones: `javaAgentStrict = true`, or `-Pyoriwake.javaAgentStrict` for one invocation. Such an
      * agent can rewrite JDK methods unseen. Set it on the runs that record too. Off by default.
      */
     public abstract val javaAgentStrict: org.gradle.api.provider.Property<Boolean>

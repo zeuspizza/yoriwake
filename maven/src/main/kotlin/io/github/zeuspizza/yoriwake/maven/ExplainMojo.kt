@@ -161,12 +161,12 @@ internal class Explaining(private val session: MavenSession, private val project
             if (configuration.getChild("jvm") == null) configuration.addChild(Xpp3Dom("jvm").apply { value = "\${jvm}" })
             val fork = Recording.ForkEnvironment(session, root)
             val arguments = Recording.arguments(fork.resolved(project, fork.argLine(project, configuration)).orEmpty())
-            if (strictStart.names.isNotEmpty()) unseenStart = strictStart.refusal(fork.foreignAgents(project, configuration, arguments))
+            if (strictStart.names.isNotEmpty()) unseenStart = strictStart.refusal(fork.agents(project, configuration, arguments, classpath).foreign)
             fork.of(
                 project, Recording.ForkEnvironment.Execution(each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version),
                 configuration, arguments,
                 Settings.Environment(module[SettingsCatalog.systemPropertyIgnore] + ANSWER_SKIPS, module[SettingsCatalog.environmentInclude]),
-                strictStart,
+                classpath, strictStart,
             )
         }.getOrNull()
         // The goal's own switch is no part of the comparison, so a map that was recorded under it is said to be.
