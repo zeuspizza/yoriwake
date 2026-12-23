@@ -295,6 +295,11 @@ internal class Settings(
             project, session, SettingNames.COMPLEMENT_STAMP_STRICT, moduleConfiguration(project, session)?.getChild("complementStampStrict"),
         )
 
+        /** `-Dyoriwake.jdkInternalsStrict` over the module's `<jdkInternalsStrict>`; null when neither is given. */
+        fun jdkInternalsStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
+            project, session, SettingNames.JDK_INTERNALS_STRICT, moduleConfiguration(project, session)?.getChild("jdkInternalsStrict"),
+        )
+
         /** `-Dyoriwake.loadedClassesStrict` over the module's `<loadedClassesStrict>`; null when neither is given. */
         fun loadedClassesStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
             project, session, SettingNames.LOADED_CLASSES_STRICT, moduleConfiguration(project, session)?.getChild("loadedClassesStrict"),

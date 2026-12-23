@@ -39,6 +39,7 @@ internal object SettingNames {
     const val ENVIRONMENT_READS_STRICT = "yoriwake.environmentReadsStrict"
     const val COMPLEMENT_STAMP_STRICT = "yoriwake.complementStampStrict"
     const val DO_FIRST_ENVIRONMENT_STRICT = "yoriwake.doFirstEnvironmentStrict"
+    const val JDK_INTERNALS_STRICT = "yoriwake.jdkInternalsStrict"
     const val STRICT = "yoriwake.strict"
     const val TEST_WRITTEN_PATHS_UNREAD = "yoriwake.testWrittenPathsUnread"
 }

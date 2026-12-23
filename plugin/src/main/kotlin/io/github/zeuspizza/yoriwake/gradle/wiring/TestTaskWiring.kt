@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.ALWAYS_RUN_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.CAPTURE_ROOT_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.CHANGE_SET_FILE_PROPERTY
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.JDK_INTERNALS_STRICT_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.JUNIT4_HOOK_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.NARROW_PLAIN_JUNIT4
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.NARROW_PLAIN_RUNNERS_PROPERTY
@@ -44,6 +45,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.ScheduleSource
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
 import io.github.zeuspizza.yoriwake.gradle.capture.NamedText
 import io.github.zeuspizza.yoriwake.gradle.capture.StartOptions
+import io.github.zeuspizza.yoriwake.gradle.capture.StrictCapture
 import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
 import io.github.zeuspizza.yoriwake.gradle.capture.ValueDigests
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
@@ -377,6 +379,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         if (strictStart.nestedLauncher) test.systemProperty(AgentContract.NESTED_LAUNCHER_STRICT_PROPERTY, "true")
         // What a map holds of the environment follows these, so a recording that has no other reason to runs again.
         ENVIRONMENT_SETTINGS.filter { values[it] }.forEach { test.inputs.property("yoriwake.${it.name}", true) }
+        if (values[SettingsCatalog.jdkInternalsStrict]) test.systemProperty(JDK_INTERNALS_STRICT_PROPERTY, "true")
         val recording = settings.loaded && !strictUnion
         // Why it refused, not just that it did. A build's own `test.includes`/`excludes` define
         // which classes are tests and do not refuse; `--tests` and per-run filters narrow the run
@@ -1946,7 +1949,8 @@ internal fun environmentView(
         System.getProperty("os.name"), System.getProperty("os.arch"),
         // Without the key: this view is stored with the explain task.
         arguments, test.environment.filterKeys { !ValueDigests.isKeyVariable(it) }.mapValues { it.value?.toString().orEmpty() },
-        plain = agents?.let { strict.components(it.foreign, LastLook.isWrapped(LastLook.actionNames(test)), it.reviewed) }.orEmpty(),
+        plain = agents?.let { strict.components(it.foreign, LastLook.isWrapped(LastLook.actionNames(test)), it.reviewed) }.orEmpty() +
+            StrictCapture.components(StrictCapture.names(test.systemProperties)),
         arguments = arguments.filterNot(::ownAgent),
         localeFrom = MachineDefaults.LocaleFrom.ARGUMENTS,
     )

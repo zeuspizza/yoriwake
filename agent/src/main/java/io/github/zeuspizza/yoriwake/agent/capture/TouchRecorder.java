@@ -74,6 +74,8 @@ public final class TouchRecorder implements CaptureSession.Touches {
     private volatile boolean stacksLost;
     /** Whether every native library load is judged as unreviewed; read once the agent installs. */
     private volatile boolean reviewedStrict;
+    /** Whether being let into the JDK's loading internals touches every class; read once the agent installs. */
+    volatile boolean internalsStrict;
     /** The trace each thread last recorded, so the same trace read again is not walked again. */
     private final ThreadLocal<Object> lastTrace = new ThreadLocal<>();
 
@@ -120,6 +122,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
         reads.roots = roots;
         reviewedStrict = "true".equals(HostBuild.current().property(AgentContract.NATIVE_REVIEWED_STRICT_PROPERTY));
         String innerUnread = placeInnerAliases(HostBuild.current().property(AgentContract.INNER_DIRECTORIES_PROPERTY));
+        internalsStrict = "true".equals(HostBuild.current().property(AgentContract.JDK_INTERNALS_STRICT_PROPERTY));
         if (!roots.isEmpty()) {
             touch(AgentContract.TOUCH_RESOURCES_RECORDED, roots.get(0));
         }
@@ -127,6 +130,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
             instrumentation.addTransformer(new LoadObserver(this));
             // Loads what the definition and native sinks need, without recording anything.
             calledFromJdk();
+            JdkInternals.definedByPlatform("yoriwake/WarmUp");
             JdkCode.isJdk(java.util.function.Function.identity().getClass());
             nameIn(new byte[0]);
             ZipContent.holdsAZip(new File(""));
@@ -151,7 +155,8 @@ public final class TouchRecorder implements CaptureSession.Touches {
             ReadHooks.Installed hooks = ReadHooks.install(instrumentation, reads::read, this::lookup, this::defined,
                     this::childProcess, this::nativeCode, this::library, this::resolved, this::environmentRead,
                     jars::entry, jars::enumerated, this::stack, this::propertyRead, this::parsedPropertyRead,
-                    listings::listed);
+                    listings::listed,
+                    this::granted);
             if (modules != null && hooks.entries == null) {
                 recordJars(modules);
             }
@@ -168,6 +173,9 @@ public final class TouchRecorder implements CaptureSession.Touches {
             incomplete = hooks.reads != null ? hooks.reads : JdkCode.imageAltered();
             if (innerUnread != null && incomplete == null) {
                 incomplete = innerUnread;
+            }
+            if (incomplete == null && internalsStrict) {
+                incomplete = hooks.grants;
             }
             lookupsIncomplete = hooks.lookups != null ? hooks.lookups : nativeAgent();
             environmentIncomplete = hooks.environment;
@@ -769,6 +777,40 @@ public final class TouchRecorder implements CaptureSession.Touches {
         }
     }
 
+    /** The grant hooks' sink: {@link JdkInternals#granted}'s argument. */
+    void granted(Object granted) {
+        if (inside.get() == null) {
+            unobserved(() -> judged(() -> JdkInternals.granted((Object[]) granted)));
+        }
+    }
+
+    /** A class the platform loader is about to have, by its internal name. */
+    private void joinsTheJdk(String internalName) {
+        unobserved(() -> judged(() -> JdkInternals.definedByPlatform(internalName)));
+    }
+
+    /** Records what {@code reach} answers; one that cannot be judged counts as a reach. */
+    private Void judged(Supplier<String> reach) {
+        try {
+            internals(reach.get());
+        } catch (Throwable t) {
+            // No evidence of a reach, but under the setting nothing may go by unjudged.
+            internals(internalsStrict ? "a reach that could not be judged: " + t : null);
+        }
+        return null;
+    }
+
+    /** Records that the JDK's loading internals were {@code reached}, unless it is null. */
+    private void internals(String reached) {
+        if (reached == null) {
+            return;
+        }
+        touch(AgentContract.TOUCH_JDK_INTERNALS, reached);
+        if (internalsStrict) {
+            touch(AgentContract.TOUCH_ALL, "the JDK's class-loading internals were reached under jdkInternalsStrict: " + reached);
+        }
+    }
+
     /** The class name a class file declares, or null when it cannot be read. */
     static String nameIn(Object bytes) {
         try {
@@ -852,7 +894,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
     static final String AGENT_PACKAGE = "io.github.zeuspizza.yoriwake.";
 
     /** The agent's own classes, without the other code of this project that shares {@link #AGENT_PACKAGE}. */
-    private static final String AGENT_OWN_PACKAGE = "io.github.zeuspizza.yoriwake.agent.";
+    static final String AGENT_OWN_PACKAGE = "io.github.zeuspizza.yoriwake.agent.";
 
     private static final String UNNAMED = "a class was defined from bytes whose name could not be read";
 
@@ -974,6 +1016,9 @@ public final class TouchRecorder implements CaptureSession.Touches {
         public byte[] transform(ClassLoader loader, String className, Class<?> redefined,
                 ProtectionDomain domain, byte[] bytes) {
             try {
+                if (redefined == null && loader != null && loader == platform) {
+                    recorder.joinsTheJdk(className != null ? className : nameIn(bytes));
+                }
                 if (redefined == null && loader != null) {
                     // A class defined with no name given is named by its bytes.
                     String name = className != null ? className : nameIn(bytes);

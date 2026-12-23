@@ -260,7 +260,7 @@ class ListingTouchTest {
 
     @Test
     fun `listings are recorded only with every hook that feeds them, and a root`(@TempDir root: File) {
-        val installed = { entries: String?, listings: String? -> ReadHooks.Installed(null, null, null, true, entries, null, null, listings) }
+        val installed = { entries: String?, listings: String? -> ReadHooks.Installed(null, null, null, true, entries, null, null, listings, null) }
         val started = { recorder: TouchRecorder, hooks: ReadHooks.Installed ->
             recorder.recordListings(hooks)
             drained(recorder) == listOf(AgentContract.TOUCH_LISTINGS_RECORDED to "")

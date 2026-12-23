@@ -619,7 +619,9 @@ What it compares:
 - `TZ`, `LANG` and `LC_ALL`, and the environment variables `environmentInclude` lists, as
   `env:<name>`. A listed name is compared whether or not it is set;
 - with [settings of their own](#closing-the-known-gaps), the JVM's other options, the machine's time
-  zone and locale, every variable the tests read, and what the test task's `doFirst` actions set.
+  zone and locale, every variable the tests read, and what the test task's `doFirst` actions set;
+- whether the map was recorded under a strict setting that records more (`jdkInternalsStrict`), as
+  `strict.<setting>`, compared only by a run under that setting.
 
 On Maven the system properties are the `argLine`'s `-D` arguments, `<systemProperties>`, the
 properties in the file `systemPropertiesFile` names (a file that exists and cannot be read makes the
@@ -1501,7 +1503,8 @@ in 0.10.0 too.
     the exact name of a JDK class not yet loaded counts as that JDK class. No public entry point is
     on that path, a native method cannot be wrapped once its class is loaded, and code generators
     reflect into class loaders routinely to define classes, so forcing on such reflection would
-    widen ordinary suites;
+    widen ordinary suites. `jdkInternalsStrict` ([Closing the known gaps](#closing-the-known-gaps))
+    closes this case but for what it lists there, and leaves those generators' definitions out;
   - a class inside a dependency jar that names one of your test classes. The JVM resolves such a
     reference without a call the agent can see, and the check that nothing else names a test class
     searches this build's own classes and jars and every resource, not the classes of dependencies;
@@ -2646,7 +2649,8 @@ The settings it suggests come in three blocks, never mixed:
   or drive of this machine that shows a directory of the task's built classpath; `jvmArgumentsStrict` for
   an option of the test JVM that is no system property; `zoneAndLocaleStrict` for a test JVM that
   takes the machine's time zone or locale; `environmentReadsStrict` for a variable the map records a
-  test reading; `doFirstEnvironmentStrict` for an action the build adds to the test task; and, for
+  test reading; `doFirstEnvironmentStrict` for an action the build adds to the test task; `jdkInternalsStrict`
+  where the last recording saw a test JVM let into the JDK's loading internals; and, for
   the build, `trustedMaps` for a CI file that restores the map on pull requests
   without the action and without a trusted list ([how to write one](#who-can-write-the-map-you-restore)),
   and `complementStampStrict` for one that runs a complement.
@@ -2735,7 +2739,9 @@ offers gets a history, printed per task after the replay section and written to 
   - `doFirstEnvironmentStrict`: a commit's paths do not show what the build's own actions set as they
     run;
   - `complementStampStrict`: a commit's paths do not show what differs between the job that selects
-    and the one that complements it.
+    and the one that complements it;
+  - `jdkInternalsStrict`: a commit's paths do not show whether a test reaches a changed class
+    through the JDK's internals.
 - **Cost:** from the replay alone, which decides `pathIgnoreNodeStrict` and `pathIgnoreDefaults =
   false` at every commit as rows of their own (never in a combined row or a recommendation): the
   tests the setting runs beyond the default's over every judged commit (`pathIgnoreDefaults = false`
@@ -3053,6 +3059,21 @@ element.
   `secretNames` lists, is keyed, or without a key only set, empty or unset, so that
   another value of it is not seen. Map: left alone. The doctor offers it when a CI file runs a
   complement without it.
+- `jdkInternalsStrict`: a test that reaches a class through the JDK's class- or library-loading
+  internals (`Class.forName0`, a loader's protected `loadClass(String, boolean)`), or through a class
+  it defined into a JDK package, is skipped when that class changes ([What is not
+  supported](#what-is-not-supported)). Set, a test JVM counts as having touched every class from the
+  moment code that is not the JDK's is let in, so each later test in it runs whenever a class changes:
+  a non-public member of `Class`, `ClassLoader`, `Runtime` or `System`, any member of
+  `jdk.internal.loader` or the trusted `Lookup` made accessible; a private lookup in a class of
+  `java.lang` or `jdk.internal.loader`; or a class defined beside a class of the JDK. Being let in
+  counts, used or not. The members that define a class or name a package are left out, since the
+  capture sees what they define: Mockito, Byte Buddy, Spring, Objenesis and Groovy, as tested on JDK 17
+  and later, widen nothing. Still not seen: what `sun.misc.Unsafe` or `jdk.internal.misc.Unsafe` reaches,
+  the constructor of `MethodHandles.Lookup` made accessible, and public members called through
+  `--add-exports`. Set it on the runs that record: a map recorded without it runs every test
+  (`environment-changed`) until one is recorded with it. The doctor offers it when the last recording
+  saw such a reach, and names it.
 
 `strict` turns on every such setting that needs no input from you: today `pathIgnoreNodeStrict`,
 `pathIgnoreDefaults = false` and each of the settings above, and each such setting a later release
@@ -3862,7 +3883,7 @@ the Gradle plugin.
   `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>`, `<lineEndingsStrict>`,
   `<javaAgentStrict>`, `<nestedLauncherStrict>`, `<buildOutputStrict>`, `<aliasReadsStrict>`,
   `<jvmArgumentsStrict>`, `<zoneAndLocaleStrict>`, `<environmentReadsStrict>`,
-  `<complementStampStrict>` and `<strict>`, each overridden by its `-D`.
+  `<complementStampStrict>`, `<jdkInternalsStrict>` and `<strict>`, each overridden by its `-D`.
   `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
   `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
   (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for

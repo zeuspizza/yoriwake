@@ -69,6 +69,7 @@ internal object DoctorGaps {
         SettingsCatalog.environmentReadsStrict to Detector.Task(::environmentReads),
         SettingsCatalog.doFirstEnvironmentStrict to Detector.Task(::doFirstActions),
         SettingsCatalog.complementStampStrict to Detector.Build(::unstampedComplements),
+        SettingsCatalog.jdkInternalsStrict to Detector.Task(::jdkInternals),
     )
 
     /**
@@ -130,6 +131,8 @@ internal object DoctorGaps {
             "a commit's paths do not show the time zone or locale of the machine a run is on",
         SettingsCatalog.jvmArgumentsStrict.closes!!.token to
             "a commit's paths do not show the options a run's machine or command line gives the test JVM",
+        SettingsCatalog.jdkInternalsStrict.closes!!.token to
+            "a commit's paths do not show whether a test reaches a changed class through the JDK's internals",
     )
 
     /**
@@ -361,6 +364,16 @@ internal object DoctorGaps {
                 "an edited test class can reach unseen",
             hooks,
             roots = facts.testSourceDirs,
+        )
+    }
+
+    /** What the map's test JVMs were let into of the JDK's loading internals; none without a map. */
+    private fun jdkInternals(facts: Doctor.TaskFacts): Outcome? {
+        val reached = facts.hostEvidence[SettingsCatalog.jdkInternalsStrict.closes!!.token].orEmpty()
+        return if (reached.isEmpty()) null else Evidence(
+            "a test JVM of the last recording was let into the JDK's class- or library-loading internals, which reach a " +
+                "class by calls the capture does not see",
+            reached.take(5) + if (reached.size > 5) listOf("and ${reached.size - 5} more test classes") else emptyList(),
         )
     }
 

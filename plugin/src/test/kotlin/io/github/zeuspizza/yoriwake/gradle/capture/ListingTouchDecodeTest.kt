@@ -47,6 +47,19 @@ class ListingTouchDecodeTest {
     private fun rows(mapDir: File) = lines(mapDir).map { it.drop(1) }.sortedBy { it.toString() }
 
     @Test
+    fun `a reach into the JDK's internals is kept under the next test class and dates nothing`(@TempDir mapDir: File, @TempDir root: File) {
+        worker(mapDir, "1", 2, *started, Tsv.join("2", AgentContract.TOUCH_JDK_INTERNALS, "java.lang.Class.forName0"), Tsv.join("3", AgentContract.TOUCH_JDK_INTERNALS, "x"))
+
+        CoverageDecoder.decode(mapDir, listOf("com.acme"), rootDir = root)
+
+        assertEquals(
+            setOf(listOf("T12", "java.lang.Class.forName0"), listOf("", "x")),
+            lines(mapDir, CoverageDecoder.JDK_INTERNALS_FILE).map { it.drop(1) }.toSet(),
+        )
+        assertEquals(emptyList(), lines(mapDir, AgentContract.FIRST_TOUCH_FILE).filter { it.last() == AgentContract.FIRST_TOUCH_ANY })
+    }
+
+    @Test
     fun `each listing is kept by its kind at its first record, relative to the root`(@TempDir mapDir: File, @TempDir root: File, @TempDir elsewhere: File) {
         worker(
             mapDir, "1", 3, *started,

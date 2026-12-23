@@ -6,6 +6,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.MachineDefaults
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
+import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
@@ -195,6 +196,7 @@ class DoctorMojo : AbstractMojo() {
                         SettingsCatalog.jvmArgumentsStrict.closes!!.token to
                             forked?.let { DoctorGaps.jvmOptionsOf(it.arguments, it.environment.keys) }.orEmpty(),
                         SettingsCatalog.zoneAndLocaleStrict.closes!!.token to forked?.let(MachineDefaults()::taken).orEmpty(),
+                        SettingsCatalog.jdkInternalsStrict.closes!!.token to CoverageDecoder.jdkInternalsReached(mapDir),
                     ).filterValues { it.isNotEmpty() },
                     window = memo.window,
                     moduleDirs = view.moduleDirs,

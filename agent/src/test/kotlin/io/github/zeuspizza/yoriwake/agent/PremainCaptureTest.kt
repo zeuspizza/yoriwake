@@ -46,11 +46,16 @@ class PremainCaptureTest {
         run: Run = nextRun(),
         properties: List<String> = emptyList(),
         coverage: Boolean = true,
+        jvmArgs: List<String> = emptyList(),
+        /** The coverage agent starts after ours, as it does under Gradle. */
+        coverageLast: Boolean = false,
     ): Run {
         val coverageAgent = System.getProperty("yoriwake.script.coverageAgent")?.takeIf { coverage }
-        val command = listOf(File(System.getProperty("java.home"), "bin/java").path) + listOfNotNull(coverageAgent) +
+        val command = listOf(File(System.getProperty("java.home"), "bin/java").path) + listOfNotNull(coverageAgent.takeUnless { coverageLast }) + jvmArgs +
             listOf(
                 "-javaagent:" + System.getProperty("yoriwake.script.premainAgent"),
+            ) + listOfNotNull(coverageAgent.takeIf { coverageLast }) +
+            listOf(
                 "-cp", System.getProperty("yoriwake.script.classpath.plain"),
                 "-Dorg.gradle.test.worker=7",
             ) + properties.map { "-D$it" } +
@@ -219,6 +224,61 @@ class PremainCaptureTest {
             "the platforms whose directory streams are secure list relative to a handle",
         )
         assertFalse(touches.any { it[1] == AgentContract.TOUCH_LISTINGS_LOST }, touches.toString())
+    }
+
+    /** What each way of the internals script was recorded as, by the way's name: {kind, value} pairs. */
+    private fun intoTheJdk(strict: Boolean): Map<String, List<Pair<String, String>>> {
+        val run = nextRun()
+        val asked = capturing(run, root()) + listOf("${AgentContract.JDK_INTERNALS_STRICT_PROPERTY}=true").filter { strict }
+        val open = listOf("java.lang", "java.lang.invoke", "java.security", "jdk.internal.loader").flatMap { listOf("--add-opens", "java.base/$it=ALL-UNNAMED") }
+        premain("internals", run = run, properties = asked, coverage = false, jvmArgs = open)
+        val worker = File(run.records, "${AgentContract.WORKER_DIR_PREFIX}7")
+        val touches = File(worker, AgentContract.TOUCHES_FILE).readLines().map(Tsv::split).filter { it.size == 3 }
+            .filter { it[1] == AgentContract.TOUCH_JDK_INTERNALS || it[1] == AgentContract.TOUCH_ALL }
+        val ways = File(worker, AgentContract.INDEX_FILE).readLines().filter { it.isNotEmpty() }.map(Tsv::split)
+            .associate { it[0] to it[4].substringAfterLast("[method:").removeSuffix("]") }
+        return touches.groupBy({ ways[it[0]] ?: it[0] }, { it[1] to it[2] })
+    }
+
+    @Test
+    fun `the coverage agent's own class in the JDK is no reach, started before the agent or after it`() {
+        for (last in listOf(false, true)) {
+            val run = nextRun()
+            premain(
+                "read", File(root(), "fixture.txt").apply { writeText("x") }.path, run = run, coverageLast = last,
+                properties = capturing(run, root()) + "${AgentContract.JDK_INTERNALS_STRICT_PROPERTY}=true",
+            )
+            val touches = File(run.records, "${AgentContract.WORKER_DIR_PREFIX}7/${AgentContract.TOUCHES_FILE}")
+            assertContains(touches.readText(), "fixture.txt")
+            assertFalse(AgentContract.TOUCH_JDK_INTERNALS in touches.readText(), "last: $last")
+        }
+    }
+
+    @Test
+    fun `being let into the JDK's loading internals is recorded under its test, and touches every class when asked to`() {
+        val reached = mapOf(
+            "native-lookup" to "java.lang.Class.forName0",
+            "protected-load" to "java.lang.ClassLoader.loadClass",
+            "array" to "java.lang.ClassLoader.findClass",
+            "library" to "java.lang.Runtime.loadLibrary0",
+            "loader-package" to "jdk.internal.loader.BootLoader.loadClassOrNull",
+            "trusted-lookup" to "java.lang.invoke.MethodHandles\$Lookup.IMPL_LOOKUP",
+            "private-lookup" to "a private lookup in java.lang.ClassLoader",
+            "package-lookup" to "a private lookup in java.lang.Object",
+            "defined-by-lookup" to "a class defined into the JDK, java.lang.YoriwakeByLookup",
+            "defined-by-proxy" to "a class defined into the JDK, java.lang.YoriwakeByProxy",
+            "defined-by-platform" to "a class defined into the JDK, jdk.internal.util.YoriwakeByLoader",
+            "defined-by-platform-proxy" to "a class defined into the JDK, jdk.internal.util.YoriwakeByBoth",
+            "defined-by-secure" to "a class defined into the JDK, jdk.internal.util.YoriwakeBySecure",
+        )
+        val evidence = reached.mapValues { listOf(AgentContract.TOUCH_JDK_INTERNALS to it.value) }
+        assertEquals(evidence, intoTheJdk(strict = false), "and nothing for what the script names none-*")
+        assertEquals(
+            evidence.mapValues { (_, touches) ->
+                touches + (AgentContract.TOUCH_ALL to "the JDK's class-loading internals were reached under jdkInternalsStrict: ${touches.single().second}")
+            },
+            intoTheJdk(strict = true),
+        )
     }
 
     @Test

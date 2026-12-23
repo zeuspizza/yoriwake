@@ -1114,6 +1114,71 @@ class JvmSharedFunctionalTest : FunctionalTestSupport() {
         assertEquals(names("Q1NativeTest", "Q2ToolTest", "Q3LaterTest"), ran)
     }
 
+    /**
+     * A test that finds a test class through the JDK's own table of loaded classes, by reflection, which no
+     * hook sees; `java.lang` is open to it. Discovery loads every test class, so nothing else dates it.
+     */
+    private fun nativeLookup(dir: File, extra: String) = selectedAfter(
+        dir, "src/test/java/dev/sample/V3TargetTest.java", { it.replace("int limit = 1", "int limit = 7") },
+        first("V"),
+        test(
+            "V1InternalsTest",
+            """@Test void reaches() throws Exception {
+                java.lang.reflect.Method own = ClassLoader.class.getDeclaredMethod("findLoadedClass0", String.class);
+                own.setAccessible(true);
+                Object found = own.invoke(getClass().getClassLoader(), "dev.sample.V3Target".concat("Test"));
+                assertTrue(((Class<?>) found).getDeclaredMethods().length > 0);
+            }""",
+        ),
+        // The test before an edited class runs too, for what the class does as it is set up.
+        test("V2BetweenTest", "@Test void passes() { assertTrue(1 > 0); }"),
+        test("V3TargetTest", "@Test void passes() { int limit = 1; assertTrue(limit > 0); }"),
+        buildScript = orderedBuild.replace("useJUnitPlatform()", "useJUnitPlatform()\n            jvmArgs(\"--add-opens=java.base/java.lang=ALL-UNNAMED\")") + extra,
+    )
+
+    @Test
+    fun `a test class reached through the JDK's own lookup by reflection runs its test under jdkInternalsStrict alone, and the doctor offers it`(@TempDir dir: File) {
+        val usual = File(dir, "default").apply { mkdirs() }
+        assertEquals(names("V2BetweenTest", "V3TargetTest"), nativeLookup(usual, ""))
+        val offered = runner(usual, "yoriwakeDoctor").build().output
+        assertContains(offered, "jdkInternalsStrict = true")
+        assertContains(offered, "java.lang.ClassLoader.findLoadedClass0 (in dev.sample.V1InternalsTest, or before it)")
+
+        assertEquals(names("V1InternalsTest", "V2BetweenTest", "V3TargetTest"), nativeLookup(File(dir, "strict").apply { mkdirs() }, "\nyoriwake { jdkInternalsStrict = true }\n"))
+    }
+
+    @Test
+    fun `code generators widen nothing under jdkInternalsStrict`(@TempDir dir: File) {
+        val generators = orderedBuild
+            .replace("useJUnitPlatform()", "useJUnitPlatform()\n            jvmArgs(\"--add-opens=java.base/java.lang=ALL-UNNAMED\")")
+            .replace(
+                "testRuntimeOnly(\"org.junit.platform:junit-platform-launcher\")",
+                "testRuntimeOnly(\"org.junit.platform:junit-platform-launcher\")\n" +
+                    "    testImplementation(\"org.mockito:mockito-core:5.23.0\")\n    testImplementation(\"org.apache.groovy:groovy:4.0.33\")",
+            )
+        val ran = selectedAfter(
+            dir, "src/main/java/dev/sample/Other.java", { it.replace("return 1", "return 3") },
+            main("Greeter", "public class Greeter { public String hi() { return \"hi\"; } }"),
+            test(
+                "G1GeneratorsTest",
+                """@Test void generate() throws Exception {
+                    Greeter mocked = org.mockito.Mockito.mock(Greeter.class);
+                    org.mockito.Mockito.when(mocked.hi()).thenReturn("m");
+                    assertEquals("m", mocked.hi());
+                    var injected = new net.bytebuddy.ByteBuddy().subclass(Greeter.class).make().load(getClass().getClassLoader(),
+                        net.bytebuddy.dynamic.loading.ClassLoadingStrategy.Default.INJECTION).getLoaded();
+                    assertEquals("hi", ((Greeter) injected.getDeclaredConstructor().newInstance()).hi());
+                    assertEquals(3, new groovy.lang.GroovyShell().evaluate("class A { def x = 2; def y() { x + 1 } }; new A().y()"));
+                }""",
+            ),
+            test("G2LaterTest", "@Test void passes() { assertEquals(\"hi\", new Greeter().hi()); }"),
+            test("G3OtherTest", "@Test void one() { assertTrue(new Other().one() > 0); }"),
+            buildScript = generators + "\nyoriwake { jdkInternalsStrict = true }\n",
+        )
+
+        assertEquals(names("G3OtherTest"), ran)
+    }
+
     @Test
     fun `Netty's macOS DNS resolver and Amazon Corretto Crypto Provider narrow as reviewed libraries`(@TempDir dir: File) {
         val dns = nativeLoad(

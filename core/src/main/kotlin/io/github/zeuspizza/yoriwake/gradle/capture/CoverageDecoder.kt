@@ -55,6 +55,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCHES_FILE
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_ALL
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_DEFINED
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_JAR
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_JDK_INTERNALS
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_LISTED
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_LISTED_ARCHIVE
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_LISTINGS_LOST
@@ -400,7 +401,7 @@ internal object CoverageDecoder {
         val ordered = mergeOrder(mapDir, recaptured, decoded, datesTheMap)
         val (positions, firstTouches, namedTouches, modes, resourceTouches) = ordered
         val (jarTouches, missTouches, debugTouches, metadataFirstTouches, metadataNamedTouches) = ordered.drop(5)
-        val (discoveryTouches, unobservedCauses, listingTouches) = ordered.drop(10)
+        val (discoveryTouches, unobservedCauses, listingTouches, internalsReached) = ordered.drop(10)
 
         // Read before any write: its stamp names the records this capture merges with.
         val recordedJacoco = readJacocoVersion(mapDir)
@@ -419,6 +420,7 @@ internal object CoverageDecoder {
         writeAtomically(File(mapDir, JVM_MODE_FILE), modes.joinToString("") { "$it\n" })
         writeAtomically(File(mapDir, DISCOVERY_TOUCH_FILE), discoveryTouches.joinToString("") { "$it\n" })
         writeAtomically(File(mapDir, UNOBSERVED_CAUSE_FILE), unobservedCauses.joinToString("") { "$it\n" })
+        writeAtomically(File(mapDir, JDK_INTERNALS_FILE), internalsReached.joinToString("") { "$it\n" })
         writeAtomically(File(mapDir, RESOURCE_TOUCH_FILE), resourceTouches.joinToString("") { "$it\n" })
         writeAtomically(File(mapDir, JAR_TOUCH_FILE), jarTouches.joinToString("") { "$it\n" })
         writeAtomically(File(mapDir, MISS_TOUCH_FILE), missTouches.joinToString("") { "$it\n" })
@@ -823,6 +825,20 @@ internal object CoverageDecoder {
      */
     const val UNOBSERVED_CAUSE_FILE = "unobserved-cause.tsv"
 
+    /**
+     * `jvm \t class \t what`: each way that JVM's code was let into the JDK's class- or library-loading
+     * internals ([AgentContract.TOUCH_JDK_INTERNALS]), with the test class that ran first after it was, empty
+     * when none did. Plugin-private: the doctor reads it, and no selection does.
+     */
+    const val JDK_INTERNALS_FILE = "jdk-internals.tsv"
+
+    /** [JDK_INTERNALS_FILE] as the doctor names it: one line per test class, with the first of its ways. */
+    fun jdkInternalsReached(mapDir: File): List<String> = runCatching {
+        File(mapDir, JDK_INTERNALS_FILE).takeIf(File::isFile)?.readLines()
+    }.getOrNull().orEmpty().filter(String::isNotBlank).map(Tsv::split).filter { it.size == 3 }
+        .groupBy({ it[1] }, { it[2] }).toSortedMap()
+        .map { (test, ways) -> "${ways.min()} (${if (test.isEmpty()) "after the last test" else "in $test, or before it"})" }
+
     /** An [UNOBSERVED_CAUSE_FILE] table: the first touches, which date every class but a test class. */
     const val UNOBSERVED_FIRST = "first"
 
@@ -1186,6 +1202,8 @@ internal object CoverageDecoder {
         val unobservedCauses: List<String> = emptyList(),
         /** `jvm \t sequence \t kind \t value` rows; see [LISTING_TOUCH_FILE]. */
         val listingTouches: List<String> = emptyList(),
+        /** `jvm \t class \t what` rows; see [JDK_INTERNALS_FILE]. */
+        val internalsReached: List<String> = emptyList(),
     )
 
     /**
@@ -1290,6 +1308,7 @@ internal object CoverageDecoder {
         var discoveryTouched = emptySet<String>()
         var projectCodeInDiscovery = false
 
+        val internals = LinkedHashSet<String>()
         var expected = 1L
         for (worker in plans) {
             timeline.nextPlan()
@@ -1303,6 +1322,8 @@ internal object CoverageDecoder {
             val ownsTest = { testId: String ->
                 !testId.startsWith(CLASS_SCOPED_RECORD_PREFIX) && testId != UNATTRIBUTED_RECORD_ID
             }
+            // The outermost class of each test of the plan, by the test's place in it.
+            val classAt = java.util.TreeMap<Int, String>()
             // Before any touch is dated: one after the plan's last test is told by there being no later one.
             records.forEach { parts ->
                 val sequence = parts[0].toInt()
@@ -1337,6 +1358,7 @@ internal object CoverageDecoder {
                 if (attributable) {
                     positions += Tsv.join(jvm, timeline.position(sequence).toString(), testId)
                     testClasses += owners.firstOrNull()
+                    owners.firstOrNull()?.let { classAt[sequence] = it }
                     // From its first test on, a test class's own code may have handed its Class to any
                     // later test. A named touch, unlike a position, outlives a recapture of its tests.
                     owners.firstOrNull()?.let { if (inScope(it)) touchNamed(it, sequence) }
@@ -1375,6 +1397,7 @@ internal object CoverageDecoder {
             val discovery = readTouches(
                 worker, number, inScope, touch, touchNamedAndJars, resourceSink(rootDir, resource), jars, listings, debugTouch,
                 metadataRead, unobservedAt,
+                { what, sequence -> internals += Tsv.join(jvm, classAt.ceilingEntry(sequence)?.value.orEmpty(), what) },
             )
             // Project code that ran during discovery (a class orderer, a filter, a listener) was handed
             // every test class without a lookup by name, and may have kept what it read for later tests.
@@ -1428,6 +1451,7 @@ internal object CoverageDecoder {
                 },
             ),
             kindRows(listed),
+            internals.toList(),
         )
     }
 
@@ -1457,6 +1481,8 @@ internal object CoverageDecoder {
         metadataRead: MetadataSink,
         /** Why every class counts as touched from a sequence on, by table: [FIRST_TOUCH_ANY]'s cause. */
         unobserved: (String, Int, String) -> Unit,
+        /** Where [JDK_INTERNALS_FILE]'s rows go: evidence only, dating nothing. */
+        internals: (what: String, sequence: Int) -> Unit,
     ): Discovery? {
         // Discovery loads and inspects every test class; what it did stays out of the named touches.
         var planStarted = plan > 1
@@ -1550,6 +1576,7 @@ internal object CoverageDecoder {
                     }
                 }
                 TOUCH_ALL -> all(sequence, parts[2])
+                TOUCH_JDK_INTERNALS -> internals(parts[2], sequence)
                 else -> all(sequence, "a touch of a kind this plugin does not know: ${parts[1]}")
             }
         }
@@ -1781,6 +1808,7 @@ internal object CoverageDecoder {
             (retained(DISCOVERY_TOUCH_FILE) + decoded.flatMap(WorkerRecords::discoveryTouches)).distinct().sorted(),
             (retained(UNOBSERVED_CAUSE_FILE) + decoded.flatMap(WorkerRecords::unobservedCauses)).distinct().sorted(),
             (retained(LISTING_TOUCH_FILE) + decoded.flatMap(WorkerRecords::listingTouches)).distinct().sorted(),
+            (retained(JDK_INTERNALS_FILE) + decoded.flatMap(WorkerRecords::internalsReached)).distinct().sorted(),
         )
     }
 

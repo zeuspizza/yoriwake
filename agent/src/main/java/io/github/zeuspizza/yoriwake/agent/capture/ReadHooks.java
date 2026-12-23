@@ -73,6 +73,9 @@ final class ReadHooks {
     /** The holder's method the return hooks call. */
     static final String LOADED = "loaded";
 
+    /** The holder's method the grant hooks call. */
+    static final String GRANTED = "granted";
+
     /** The holder's method the entry hooks call. */
     static final String ENTRY = "entry";
 
@@ -344,6 +347,19 @@ final class ReadHooks {
     static final String[] LIST_PROVIDER = {"newDirectoryStream",
         "(Ljava/nio/file/Path;Ljava/nio/file/DirectoryStream$Filter;)Ljava/nio/file/DirectoryStream;", "1"};
 
+    /**
+     * Where the JDK lets code into members it would not otherwise reach, judged as each returns, a yes or a
+     * lookup: every {@code setAccessible} and {@code trySetAccessible} ends in the first. The slots are the
+     * three values the sink gets, {member, caller, declaring class} or {class, lookup, null}; and {lookup,
+     * bytes, null} for a class such a lookup defined, which the load observer is not asked to judge.
+     */
+    static final String[][] GRANTS = {
+        {"java/lang/reflect/AccessibleObject", "checkCanSetAccessible", "(Ljava/lang/Class;Ljava/lang/Class;Z)Z", "g0,1,2"},
+        {"java/lang/invoke/MethodHandles", "privateLookupIn",
+            "(Ljava/lang/Class;Ljava/lang/invoke/MethodHandles$Lookup;)Ljava/lang/invoke/MethodHandles$Lookup;", "g0,1"},
+        {"java/lang/invoke/MethodHandles$Lookup", "defineClass", "([B)Ljava/lang/Class;", "g0,1"},
+    };
+
     private ReadHooks() {}
 
     /** Why the hooks are not all in place, per kind; null when they are. */
@@ -365,13 +381,15 @@ final class ReadHooks {
         final String properties;
         /** The listing hooks report apart: missing them only leaves what the JVM listed unknown. */
         final String listings;
+        /** The grant hooks report apart: missing them, whether the JDK's internals were reached is unknown. */
+        final String grants;
 
         Installed(String reads, String lookups, String environment) {
-            this(reads, lookups, environment, false, reads, reads, reads, reads);
+            this(reads, lookups, environment, false, reads, reads, reads, reads, reads);
         }
 
         Installed(String reads, String lookups, String environment, boolean resolving, String entries, String stacks,
-                String properties, String listings) {
+                String properties, String listings, String grants) {
             this.reads = reads;
             this.lookups = lookups;
             this.environment = environment;
@@ -380,6 +398,7 @@ final class ReadHooks {
             this.stacks = stacks;
             this.properties = properties;
             this.listings = listings;
+            this.grants = grants;
         }
     }
 
@@ -394,7 +413,8 @@ final class ReadHooks {
             Consumer<Object> defines, Consumer<Object> processes, Consumer<Object> natives,
             Consumer<Object> libraries, Consumer<Object> resolved, Consumer<Object> environment,
             Consumer<Object> entries, Consumer<Object> enumerations, Consumer<Object> stacks,
-            Consumer<Object> properties, Consumer<Object> parsedProperties, Consumer<Object> listings) {
+            Consumer<Object> properties, Consumer<Object> parsedProperties, Consumer<Object> listings,
+            Consumer<Object> grants) {
         if (!instrumentation.isRetransformClassesSupported()) {
             String why = "this JVM cannot retransform classes";
             return new Installed(why, why, why);
@@ -411,6 +431,7 @@ final class ReadHooks {
         List<String[]> stackHooks = new ArrayList<>();
         List<String[]> propertyHooks = new ArrayList<>();
         List<String[]> listingHooks = new ArrayList<>();
+        List<String[]> grantHooks = new ArrayList<>();
         String stacksWhy = null;
         Injector injector;
         String providerWhy;
@@ -439,6 +460,7 @@ final class ReadHooks {
             holder.getField("PROP").set(null, properties);
             holder.getField("PARSED").set(null, parsedProperties);
             holder.getField("LIST").set(null, listings);
+            holder.getField("GRANT").set(null, grants);
             addAll(readHooks, READS, "SINK", false);
             providerWhy = addProviderHooks(readHooks);
             addAll(lookupHooks, LOOKUPS, "LOOKUP", false);
@@ -454,6 +476,7 @@ final class ReadHooks {
             addAll(listingHooks, LISTINGS, "LIST", false);
             addAll(listingHooks, HANDLE_LISTINGS, "LIST", true);
             addProviderListing(listingHooks);
+            addAll(grantHooks, GRANTS, "GRANT", false);
             for (String[] hook : STACKS) {
                 String key = hook[0] + '.' + hook[1] + hook[2];
                 if (declares(load(hook[0]), hook[1], hook[2])) {
@@ -471,7 +494,7 @@ final class ReadHooks {
             List<String[]> all = new ArrayList<>();
             for (List<String[]> hooks : Arrays.asList(readHooks, lookupHooks, defineHooks, processHooks, nativeHooks,
                     libraryHooks, resolutionHooks, environmentHooks, entryHooks, stackHooks, propertyHooks,
-                    listingHooks)) {
+                    listingHooks, grantHooks)) {
                 all.addAll(hooks);
             }
             injector = new Injector(all);
@@ -507,8 +530,9 @@ final class ReadHooks {
         String stackWhy = stacksWhy != null ? stacksWhy : installed("stack", stackHooks, injector, failed);
         String propertiesWhy = installed("property", propertyHooks, injector, failed);
         String listingsWhy = installed("listing", listingHooks, injector, failed);
+        String grantsWhy = installed("grant", grantHooks, injector, failed);
         return new Installed(readsWhy, lookupsWhy, environmentWhy, resolving, entriesWhy, stackWhy, propertiesWhy,
-                listingsWhy);
+                listingsWhy, grantsWhy);
     }
 
     /** Each hook with the holder field its sink sits in; when {@code ifPresent}, only where this JDK has it. */
@@ -724,7 +748,7 @@ final class ReadHooks {
     /**
      * {@code public final class java.lang.YoriwakeReadSink} with one {@code public static volatile
      * Consumer} per sink: {@code SINK, LOOKUP, DEFINE, PROCESS, NATIVE, LIBRARY, RESOLVED, ENV, ENTRY,
-     * ENUM, STACK, PROP, PARSED, LIST}, and
+     * ENUM, STACK, PROP, PARSED, LIST, GRANT}, and
      * {@code GUARD}, which {@link GuardHooks} sets; and the static {@code loaded} method that feeds
      * {@code RESOLVED}.
      */
@@ -733,13 +757,14 @@ final class ReadHooks {
         writer.visit(Opcodes.V11, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL | Opcodes.ACC_SYNTHETIC | Opcodes.ACC_SUPER,
                 HOLDER, null, "java/lang/Object", null);
         for (String field : new String[] {"SINK", "LOOKUP", "DEFINE", "PROCESS", "NATIVE", "LIBRARY", "RESOLVED", "ENV",
-                "GUARD", "ENTRY", "ENUM", "STACK", "PROP", "PARSED", "LIST"}) {
+                "GUARD", "ENTRY", "ENUM", "STACK", "PROP", "PARSED", "LIST", "GRANT"}) {
             writer.visitField(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_VOLATILE, field,
                     "L" + CONSUMER + ";", null, null).visitEnd();
         }
         writeLoaded(writer);
         writeEntry(writer);
         writeStack(writer);
+        writeGranted(writer);
         writer.visitEnd();
         return writer.toByteArray();
     }
@@ -841,6 +866,42 @@ final class ReadHooks {
         body.visitEnd();
     }
 
+    /**
+     * {@code static void granted(Object result, Object a, Object b, Object c)}: {@code GRANT} gets {a, b, c}
+     * when {@code result} is neither null nor {@code Boolean.FALSE}. The grant hooks call it, so the JDK
+     * method itself gains no branch and no frame.
+     */
+    private static void writeGranted(ClassWriter writer) {
+        MethodVisitor body = writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, GRANTED,
+                "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", null, null);
+        body.visitCode();
+        Label denied = new Label();
+        body.visitVarInsn(Opcodes.ALOAD, 0);
+        body.visitJumpInsn(Opcodes.IFNULL, denied);
+        body.visitVarInsn(Opcodes.ALOAD, 0);
+        body.visitFieldInsn(Opcodes.GETSTATIC, "java/lang/Boolean", "FALSE", "Ljava/lang/Boolean;");
+        body.visitJumpInsn(Opcodes.IF_ACMPEQ, denied);
+        body.visitFieldInsn(Opcodes.GETSTATIC, HOLDER, "GRANT", "L" + CONSUMER + ";");
+        body.visitVarInsn(Opcodes.ASTORE, 4);
+        body.visitVarInsn(Opcodes.ALOAD, 4);
+        body.visitJumpInsn(Opcodes.IFNULL, denied);
+        body.visitVarInsn(Opcodes.ALOAD, 4);
+        body.visitInsn(Opcodes.ICONST_3);
+        body.visitTypeInsn(Opcodes.ANEWARRAY, "java/lang/Object");
+        for (int i = 0; i < 3; i++) {
+            body.visitInsn(Opcodes.DUP);
+            body.visitInsn(Opcodes.ICONST_0 + i);
+            body.visitVarInsn(Opcodes.ALOAD, i + 1);
+            body.visitInsn(Opcodes.AASTORE);
+        }
+        body.visitMethodInsn(Opcodes.INVOKEINTERFACE, CONSUMER, "accept", "(Ljava/lang/Object;)V", true);
+        body.visitLabel(denied);
+        body.visitFrame(Opcodes.F_SAME, 0, null, 0, null);
+        body.visitInsn(Opcodes.RETURN);
+        body.visitMaxs(5, 5);
+        body.visitEnd();
+    }
+
     /** Prepends the sink call to each hooked method, and records which it found. */
     private static final class Injector implements ClassFileTransformer {
         final Set<String> found = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -861,6 +922,9 @@ final class ReadHooks {
             }
             if (hook[0].equals("s")) {
                 return new StackCall(visitor);
+            }
+            if (hook[0].startsWith("g")) {
+                return new GrantCall(visitor, hook[0].substring(1).split(","));
             }
             if (hook[0].startsWith("r")) {
                 String[] slots = hook[0].substring(1).split(",");
@@ -1045,6 +1109,46 @@ final class ReadHooks {
         @Override
         public void visitMaxs(int maxStack, int maxLocals) {
             super.visitMaxs(maxStack + 4, maxLocals);
+        }
+    }
+
+    /**
+     * Before each normal return, {@code granted(result, slot, slot, slot)} with the value about to be
+     * returned, boxed when it is a {@code boolean}, and null for a slot not given. A denial throws or
+     * returns {@code false}, and is no grant.
+     */
+    private static final class GrantCall extends MethodVisitor {
+        private final String[] slots;
+
+        GrantCall(MethodVisitor visitor, String[] slots) {
+            super(Opcodes.ASM9, visitor);
+            this.slots = slots;
+        }
+
+        @Override
+        public void visitInsn(int opcode) {
+            if (opcode == Opcodes.IRETURN || opcode == Opcodes.ARETURN) {
+                super.visitInsn(Opcodes.DUP);
+                if (opcode == Opcodes.IRETURN) {
+                    super.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Boolean", "valueOf", "(Z)Ljava/lang/Boolean;",
+                            false);
+                }
+                for (int i = 0; i < 3; i++) {
+                    if (i < slots.length) {
+                        super.visitVarInsn(Opcodes.ALOAD, Integer.parseInt(slots[i]));
+                    } else {
+                        super.visitInsn(Opcodes.ACONST_NULL);
+                    }
+                }
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, HOLDER, GRANTED,
+                        "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", false);
+            }
+            super.visitInsn(opcode);
+        }
+
+        @Override
+        public void visitMaxs(int maxStack, int maxLocals) {
+            super.visitMaxs(maxStack + 5, maxLocals);
         }
     }
 }

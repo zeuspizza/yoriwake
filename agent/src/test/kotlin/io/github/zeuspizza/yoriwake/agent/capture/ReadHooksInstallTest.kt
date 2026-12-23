@@ -32,7 +32,7 @@ class ReadHooksInstallTest {
     private fun install(instrumentation: Instrumentation) =
         ReadHooks.install(
             instrumentation, ignored, ignored, ignored, ignored, ignored, ignored, ignored, ignored, ignored, ignored, ignored,
-            ignored, ignored, ignored,
+            ignored, ignored, ignored, ignored,
         )
 
     @Test
@@ -45,6 +45,7 @@ class ReadHooksInstallTest {
         assertEquals(why, installed.stacks, "without the stack hooks no class's lines can be vouched unseen")
         assertEquals(why, installed.properties, "without the property hooks no property read can be named")
         assertEquals(why, installed.listings, "without the listing hooks nothing can be vouched unlisted")
+        assertEquals(why, installed.grants, "without the grant hooks the JDK's internals cannot be vouched unreached")
         assertFalse(installed.resolving)
         assertFalse("addTransformer" in calls)
     }

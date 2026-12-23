@@ -155,6 +155,39 @@ class AbsenceAttemptsFunctionalTest {
         assertContains(strict, "Running dev.demo.lib.CounterTest")
     }
 
+    /** First by name, and only lets itself into the JDK's own class lookup. */
+    private val internals = "lib/src/test/java/dev/demo/lib/AaInternalsTest.java" to """
+        package dev.demo.lib;
+        import java.lang.reflect.Method;
+        import org.junit.jupiter.api.Test;
+        class AaInternalsTest {
+            @Test void reaches() {
+                for (Method method : Class.class.getDeclaredMethods()) if (method.getName().equals("forName0")) method.setAccessible(true);
+            }
+        }
+    """.trimIndent()
+
+    @Test
+    fun `a test let into the JDK's class lookup runs when a class changes under jdkInternalsStrict alone`(@TempDir dir: File) {
+        val project = committed(
+            dir, "<runOrder>alphabetical</runOrder><argLine>@{argLine} --add-opens java.base/java.lang=ALL-UNNAMED</argLine>", internals,
+        )
+        capture(project).succeeded()
+        editGreeter(project)
+        assertFalse("Running dev.demo.lib.AaInternalsTest" in selectLib(project))
+        assertContains(FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib").succeeded().output, "<jdkInternalsStrict>true</jdkInternalsStrict>")
+
+        git(project, "reset", "-q", "--hard", "HEAD~1")
+        capture(project, "-Dyoriwake.jdkInternalsStrict").succeeded()
+        editGreeter(project)
+
+        val strict = FunctionalMaven.run(
+            maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1", "-Dyoriwake.jdkInternalsStrict",
+        ).succeeded().output
+        assertContains(strict, "Running dev.demo.lib.AaInternalsTest")
+        assertFalse("the map was recorded without" in strict, strict)
+    }
+
     /** First by name, and touches nothing GreeterTest does: two classes before it, out of its window. */
     private val unrelatedFirst = "lib/src/test/java/dev/demo/lib/AaUnrelatedTest.java" to """
         package dev.demo.lib;
