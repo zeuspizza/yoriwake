@@ -1258,14 +1258,14 @@ cells in step.
 | Test JVM JDK | 17 | all | `TestJvmRangeFunctionalTest.test JVM on JDK 17` |
 | Test JVM JDK | 21 | all | `TestJvmRangeFunctionalTest.test JVM on JDK 21` |
 | Test JVM JDK | 25, on Gradle 9.8.0 | `*/9.8.0/*` | `TestJvmRangeFunctionalTest.test JVM on JDK 25` |
-| OS | Linux | `linux/*/*` | `SelectionFunctionalTest` |
-| OS | macOS | `macos/*/*` | `SelectionFunctionalTest` |
-| OS | Windows | `windows/*/*` | `SelectionFunctionalTest` |
+| OS | Linux | `linux/*/*` | `SelectionFunctionalTest.a change selects only the tests that reach it` |
+| OS | macOS | `macos/*/*` | `SelectionFunctionalTest.a change selects only the tests that reach it` |
+| OS | Windows | `windows/*/*` | `SelectionFunctionalTest.a change selects only the tests that reach it` |
 | Engine | JUnit Jupiter 5.11.4, narrowed | all | `SelectionFunctionalTest.a change selects only the tests that reach it` |
 | Engine | JUnit Jupiter 6.1.3, narrowed | all | `EngineSupportTest.a Jupiter suite on JUnit 6 is captured and selected` |
 | Engine | JUnit 4.13.2 on the vintage engine 5.11.4, narrowed | all | `EngineSupportTest.a JUnit 4 suite on the vintage engine is captured and selected` |
 | Engine | Spock 2.3-groovy-4.0, narrowed | all | `EngineSupportTest.a Spock specification is captured and selected` |
-| Host | `java` | all | `SelectionFunctionalTest` |
+| Host | `java` | all | `SelectionFunctionalTest.a change selects only the tests that reach it` |
 
 The same run captures a map on Linux and selects against it on Linux, and shows that a map from
 another operating system is refused: one from Linux on macOS, and one from macOS on Linux, each run
