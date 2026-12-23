@@ -109,10 +109,6 @@ class GeneratedPackagesFunctionalTest : FunctionalTestSupport() {
     fun `a reused configuration and the build cache give the same report`(@TempDir dir: File) {
         sample(dir)
         val expected = withoutThePlugin(dir)
-        // The first run unpacks the agent jar onto the classpath, so its result is not the next one's.
-        runner(dir, *checks, "--build-cache").build()
-        runner(dir, *checks, "--build-cache").build()
-        File(dir, "build").deleteRecursively()
         runner(dir, *checks, "--build-cache").build()
         File(dir, "build").deleteRecursively()
 
@@ -130,7 +126,6 @@ class GeneratedPackagesFunctionalTest : FunctionalTestSupport() {
     @Test
     fun `the build after a clean one runs no test again and reuses its configuration`(@TempDir dir: File) {
         sample(dir)
-        // Unpacks the agent jar onto the classpath, which changes the task's inputs once per checkout.
         runner(dir, "test").build()
         File(dir, "build").deleteRecursively()
         File(dir, ".gradle/configuration-cache").deleteRecursively()
@@ -246,7 +241,7 @@ class GeneratedPackagesFunctionalTest : FunctionalTestSupport() {
 
         File(dir, "app/build.gradle.kts").appendText("\n" + rewriting)
         assertTrue(File(dir, "app/build/list.txt").delete())
-        val rewritten = runner(dir).withArguments(":app:test", "--stacktrace").build().output
+        val rewritten = runner(dir).withArguments(":app:test", "--rerun", "--stacktrace").build().output
 
         assertContains(rewritten, "could not add the compiled packages to JaCoCo's scope (whether :away, :lib is on its classpath is not known)")
     }

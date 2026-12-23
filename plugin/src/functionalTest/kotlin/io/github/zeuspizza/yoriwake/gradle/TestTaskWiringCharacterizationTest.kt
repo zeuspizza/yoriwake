@@ -263,7 +263,6 @@ class TestTaskWiringCharacterizationTest {
               +file .gradle/yoriwake/test-7f007aca/jar-modules.tsv
               +file .gradle/yoriwake/test-7f007aca/resource-digests.pending
             #16 Execute yoriwake
-              +file .gradle/yoriwake-agent/yoriwake-agent.jar
             #17 Execute doFirst {} action
             #18 Execute yoriwake last look
             #19 Execute executeTests

@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
+import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -114,6 +115,18 @@ class DevelocityFunctionalTest : FunctionalTestSupport() {
         assertLeftAlone(dir, before, output, "develocity-test-selection")
         assertContains(output, "Develocity Predictive Test Selection is enabled on this task")
         assertContains(output, "Develocity still chooses which test classes run")
+    }
+
+    @Test
+    fun `a task Develocity declines is answered from the build cache with no map in place`(@TempDir dir: File) {
+        recorded(dir, standInBuild())
+        fun build(): TaskOutcome? {
+            listOf(".gradle", "build").forEach { assertTrue(File(dir, it).deleteRecursively(), "could not delete $it") }
+            return runner(dir, "test", "-Ptd", "--build-cache").build().task(":test")?.outcome
+        }
+
+        assertEquals(TaskOutcome.SUCCESS, build())
+        assertEquals(TaskOutcome.FROM_CACHE, build())
     }
 
     @Test

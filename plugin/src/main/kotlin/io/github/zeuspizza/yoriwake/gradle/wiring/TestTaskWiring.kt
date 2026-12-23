@@ -445,7 +445,12 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // After it, so its action runs before the parallelism action turns the engines' switches
         // off: a selecting run compares the host's own values, which it keeps.
         recordEnvironment(test, mapDir, selecting, environment, dependencyOutputs(project, test), strictStart, lineEndingsStrict)
-        recordTaskFacts(test, mapDir)
+        val leavesNoMap = recordsNothing(
+            DevelocityDetection.provider(project, test), fromBuildScript,
+            sequentially = values[SettingsCatalog.recordSequentially] && runPlan.asked == RunPlan.Kind.RECORD,
+        ).takeIf { runPlan.kind == RunPlan.Kind.RECORD || runPlan.observing }
+        leavesNoMap?.let { recordWhereNoMapIs(test, mapDir, it) }
+        recordTaskFacts(test, mapDir, leavesNoMap)
         if (runPlan.declines.isEmpty()) {
             // Registered before the marker's deletion, so it runs after it and may write one.
             if (runPlan.complementing) configureComplement(project, test, mapDir, runPlan, buildMemo, lineEndingsStrict, buildOutputStrict, stampIdentity())
@@ -1043,7 +1048,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
      * Writes the test framework and parallelism beside the map for `yoriwakeAudit`; both settle too
      * late for configuration time. Registered after [refuseInJvmParallelism] so it runs first.
      */
-    private fun recordTaskFacts(test: Test, mapDir: java.io.File) {
+    private fun recordTaskFacts(test: Test, mapDir: java.io.File, recordsNothing: ((Test) -> Boolean)?) {
         test.doFirst(YORIWAKE_ACTION) { task ->
             task as Test
             val framework = when (task.options) {
@@ -1053,20 +1058,14 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 is org.gradle.api.tasks.testing.testng.TestNGOptions -> "TestNG"
                 else -> task.options.javaClass.simpleName
             }
-            val testng = task.options as? org.gradle.api.tasks.testing.testng.TestNGOptions
             Audit.TaskFacts.write(
                 mapDir,
                 framework,
-                ParallelismDetector.detect(
-                    systemProperties = task.systemProperties.mapValues { it.value?.toString() },
-                    jvmArgs = task.allJvmArgs,
-                    testRuntimeFiles = task.classpath.files,
-                    testngParallel = testng?.parallel,
-                    testngThreadCount = testng?.threadCount,
-                ),
+                inJvmParallelism(task),
                 // Set by the decline, which runs before this action.
                 develocity = task.systemProperties[REFUSED_KIND_PROPERTY]?.toString()
                     ?.takeIf { declinedUnderDevelocity(task) },
+                recorded = recordsNothing?.let { !it(task) },
             )
         }
     }
@@ -1094,14 +1093,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             // Already declined, with the host's JaCoCo left as the host set it, or with tests named,
             // which select nothing and, unless the run observes, capture nothing.
             if (declinedUnderDevelocity(test) || (!observing && declinedForNamedTests(test, planned))) return@doFirst
-            val testng = test.options as? org.gradle.api.tasks.testing.testng.TestNGOptions
-            val source = ParallelismDetector.detect(
-                systemProperties = test.systemProperties.mapValues { it.value?.toString() },
-                jvmArgs = test.allJvmArgs,
-                testRuntimeFiles = test.classpath.files,
-                testngParallel = testng?.parallel,
-                testngThreadCount = testng?.threadCount,
-            )
+            val source = inJvmParallelism(test)
             // Whether or not a route was found: one the detector cannot read (a JVM argument
             // provider, JAVA_TOOL_OPTIONS) is switched off too, or refused by the test JVM.
             val platform = test.options is org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions
@@ -1280,6 +1272,18 @@ internal class TestTaskWiring(internal val settings: Settings) {
     }
 
     /**
+     * Keeps a result found elsewhere from standing in for a recording this checkout has no map of: Gradle
+     * restores the task's reports and no map, and later selecting runs would run everything. The one
+     * condition does both: a task that is never up to date takes nothing from the build cache, though it
+     * still stores its result. A run that [recordsNothing] is answered as without yoriwake, and so is one
+     * whose task last ran here to record and left no map all the same: a suite whose tests commit never
+     * leaves one, and would run again on every build.
+     */
+    private fun recordWhereNoMapIs(test: Test, mapDir: File, recordsNothing: (Test) -> Boolean) {
+        test.outputs.upToDateWhen { (mapInPlace(mapDir) ?: (Audit.TaskFacts.read(mapDir).recorded == true)) || recordsNothing(it as Test) }
+    }
+
+    /**
      * Gives a selecting run its token and reads the stamp its selection record will carry, before
      * any other action of ours but the Develocity decline: the commit, whether the tree is clean,
      * the task, the build, the classpath and the task's configuration. See [SelectionRecord].
@@ -1319,9 +1323,17 @@ internal class TestTaskWiring(internal val settings: Settings) {
         }
         val agent = AgentJar.locationUnder(project.cacheDir())
         test.classpath += project.files(agent)
+        // A condition, since Gradle asks it on every run before it reads the task's inputs. Written by an action,
+        // the jar is new to the next build, which then runs every test again. Not a task of its own: every
+        // module shares the file, so none could declare it as its output, and what a task without outputs does
+        // is unknown to a build edit judged by its effect ([untrustedDependency]).
+        test.onlyIf("yoriwake's agent is in place") {
+            AgentJar.extractTo(agent.parentFile)
+            true
+        }
         val path = test.path
-        // Re-checked every run, so a cleaned cache directory gets its agent back.
         test.doFirst(YORIWAKE_ACTION) { task ->
+            // Again, for a build that replaced the task's conditions since.
             AgentJar.extractTo(agent.parentFile)
             swapLine.orNull?.let { task.logger.lifecycle("[yoriwake] $path: $it") }
         }
@@ -1998,6 +2010,33 @@ internal val DEVELOCITY_REFUSALS = setOf(
     RefusalKind.DEVELOCITY_TEST_SELECTION,
     RefusalKind.DEVELOCITY_UNDETERMINED,
 ).map { it.token }
+
+/** Whether this version reads the map in [mapDir], null for no map there; its version is the last file a recording writes. */
+private fun mapInPlace(mapDir: File): Boolean? =
+    File(mapDir, AgentContract.MAP_SCHEMA_VERSION_FILE).takeIf(File::isFile)
+        ?.let { file -> runCatching { file.readText().trim() }.getOrNull() == "${AgentContract.MAP_SCHEMA_VERSION}" }
+
+/**
+ * Whether a run that would record leaves no map by the way it starts: Develocity shapes it, its tests run
+ * in parallel in one JVM and not [sequentially], or it runs only some of them. Asked as the task starts.
+ */
+private fun recordsNothing(develocity: Provider<String>, fromBuildScript: TestPatterns, sequentially: Boolean): (Test) -> Boolean = { test ->
+    DevelocityDetection.decode(develocity.orNull) != null ||
+        readFilterVerdict(test, fromBuildScript).undatedBy(test.failFast) != null ||
+        !(sequentially && test.options is org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions) && inJvmParallelism(test) != null
+}
+
+/** The setting that runs [test]'s tests in parallel inside one JVM, or null. */
+private fun inJvmParallelism(test: Test): String? {
+    val testng = test.options as? org.gradle.api.tasks.testing.testng.TestNGOptions
+    return ParallelismDetector.detect(
+        systemProperties = test.systemProperties.mapValues { it.value?.toString() },
+        jvmArgs = test.allJvmArgs,
+        testRuntimeFiles = test.classpath.files,
+        testngParallel = testng?.parallel,
+        testngThreadCount = testng?.threadCount,
+    )
+}
 
 /**
  * Whether this run declined under Develocity. Every yoriwake action of the task that would write a

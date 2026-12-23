@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * What executes the test task again over a change set whose names did not move. Each build's own
@@ -96,6 +97,112 @@ class TestTaskKeyFunctionalTest : FunctionalTestSupport() {
         assertEquals(TaskOutcome.SUCCESS, fresh("{\"rows\": 2}\n"))
         assertEquals(TaskOutcome.SUCCESS, fresh("{\"rows\": 3}\n"))
         assertEquals(TaskOutcome.FROM_CACHE, fresh("{\"rows\": 2}\n"))
+    }
+
+    private fun mapIn(dir: File) = File(dir, ".gradle/yoriwake").listFiles().orEmpty().any { File(it, "coverage.tsv").isFile }
+
+    /** What a checkout holds before its first build; the build cache lies in Gradle's own home. */
+    private fun fresh(dir: File) = listOf(".gradle", "build").forEach {
+        assertTrue(File(dir, it).deleteRecursively(), "could not delete $it")
+    }
+
+    @Test
+    fun `a recording with no map in place runs whatever the build cache holds, one with a map takes its result`(@TempDir dir: File) {
+        recorded(dir, minimalBuild)
+        for (cache in listOf("--configuration-cache", "--no-configuration-cache")) {
+            fun build() = runner(dir).let { it.withArguments(it.arguments + listOf("test", "--build-cache", cache)) }.build()
+            fresh(dir)
+            build()
+            File(dir, "build").deleteRecursively()
+            // The cache does hold the result.
+            val used = build()
+            assertEquals(TaskOutcome.FROM_CACHE, used.task(":test")?.outcome, "$cache\n${used.output}")
+
+            fresh(dir)
+            val first = build()
+
+            assertEquals(TaskOutcome.SUCCESS, first.task(":test")?.outcome, "$cache\n${first.output}")
+            assertTrue(mapIn(dir), "$cache\n${first.output}")
+        }
+    }
+
+    @Test
+    fun `a recording whose map was deleted runs again, and so does one whose map another version wrote`(@TempDir dir: File) {
+        recorded(dir, minimalBuild)
+        assertTrue(File(dir, ".gradle/yoriwake").deleteRecursively())
+
+        val again = runner(dir, "test").build()
+        assertEquals(TaskOutcome.SUCCESS, again.task(":test")?.outcome, again.output)
+        assertTrue(mapIn(dir), again.output)
+
+        // As a restored cache entry of an older version holds it, with the task's result in the build cache.
+        File(dir, "build").deleteRecursively()
+        runner(dir, "test", "--build-cache").build()
+        val version = File(dir, ".gradle/yoriwake").listFiles()!!.map { File(it, "schema-version") }.single(File::isFile)
+        val current = version.readText()
+        version.writeText("1\n")
+        File(dir, "build").deleteRecursively()
+        val replaced = runner(dir, "test", "--build-cache").build()
+        assertEquals(TaskOutcome.SUCCESS, replaced.task(":test")?.outcome, replaced.output)
+        assertEquals(current, version.readText())
+    }
+
+    @Test
+    fun `a task that records nothing over parallel execution is up to date and from the build cache as before`(@TempDir dir: File) {
+        recorded(dir, minimalBuild + "\ntasks.test { systemProperty(\"junit.jupiter.execution.parallel.enabled\", \"true\") }\n")
+        val again = runner(dir, "test").build()
+        assertEquals(TaskOutcome.UP_TO_DATE, again.task(":test")?.outcome, again.output)
+        fresh(dir)
+        assertEquals(TaskOutcome.SUCCESS, runner(dir, "test", "--build-cache").build().task(":test")?.outcome)
+        fresh(dir)
+
+        val cached = runner(dir, "test", "--build-cache").build()
+
+        assertEquals(TaskOutcome.FROM_CACHE, cached.task(":test")?.outcome, cached.output)
+        // Recorded one test at a time, it does leave a map, though Gradle takes the flag for no input.
+        fresh(dir)
+        runner(dir, "test").build()
+        runner(dir, "test", "-Pyoriwake.recordSequentially").build()
+        assertTrue(mapIn(dir))
+        // The map in place is another version's, and nothing here replaces it.
+        File(dir, ".gradle/yoriwake").listFiles()!!.map { File(it, "schema-version") }.single(File::isFile).writeText("1\n")
+        repeat(2) { runner(dir, "test").build() }
+        assertEquals(TaskOutcome.UP_TO_DATE, runner(dir, "test").build().task(":test")?.outcome)
+    }
+
+    @Test
+    fun `a run of some tests is answered from the build cache with no map, and the whole suite after it records`(@TempDir dir: File) {
+        recorded(dir, minimalBuild)
+        fun some() = runner(dir, "test", "--tests", "*AlphaTest", "--build-cache").build()
+        fresh(dir)
+        some()
+        fresh(dir)
+
+        val cached = some()
+
+        assertEquals(TaskOutcome.FROM_CACHE, cached.task(":test")?.outcome, cached.output)
+
+        fresh(dir)
+        // Gradle takes the option for no input either.
+        runner(dir, "test", "--fail-fast").build()
+        val whole = runner(dir, "test").build()
+        assertEquals(TaskOutcome.SUCCESS, whole.task(":test")?.outcome, whole.output)
+        assertTrue(mapIn(dir), whole.output)
+    }
+
+    @Test
+    fun `a selecting run turned into a full run records where no map is in place`(@TempDir dir: File) {
+        recorded(dir, minimalBuild)
+        fun full() = select(dir, "-Pyoriwake.fullRun", "--build-cache")
+        full()
+        File(dir, "build").deleteRecursively()
+        assertEquals(TaskOutcome.FROM_CACHE, full().task(":test")?.outcome)
+        fresh(dir)
+
+        val first = full()
+
+        assertEquals(TaskOutcome.SUCCESS, first.task(":test")?.outcome, first.output)
+        assertTrue(mapIn(dir), first.output)
     }
 
     @Test

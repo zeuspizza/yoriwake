@@ -386,6 +386,8 @@ PLUGIN_BUILD = "plugin/build.gradle.kts"
 MAVEN_BUILD = "maven/build.gradle.kts"
 MCP_BUILD = "mcp/build.gradle.kts"
 MCP_JAR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/McpJar.kt"
+REPLACE_WHOLE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/ReplaceWhole.kt"
+AGENT_JAR = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/AgentJar.kt"
 QUERY_ANSWER = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/QueryAnswer.java"
 QUERY_REPORT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/report/QueryReport.kt"
 QUERY_INPUTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/QueryInputs.kt"
@@ -740,7 +742,7 @@ def unit_suite():
          # What the test-settings record leaves out as yoriwake's own.
          "--tests", "*TestInputsViewTest*",
          # The entry jar's extraction: written only when its bytes change, replaced whole.
-         "--tests", "*McpJarTest*",
+         "--tests", "*AgentJarTest*", "--tests", "*McpJarTest*",
          # What the doctor offers as a fix, and what it reads from the audit's computation.
          "--tests", "*DoctorTest*",
          # What the doctor recommends from a replay's table, and what it refuses to.
@@ -1787,6 +1789,56 @@ MUTATIONS = [
      "        val agent = AgentJar.locationUnder(project.cacheDir())",
      "        val agent = AgentJar.extractTo(File(project.cacheDir(), AgentJar.DIRECTORY))!!",
      functional_suite, "reuses its configuration-cache entry"),
+    # The jar is an input Gradle reads before the task's first action: put in place by an action alone, it
+    # is new to a fresh checkout's second build, and that build runs every test again.
+    ("the agent is put in place only by an action of the test task", TEST_TASK_WIRING,
+     "        test.onlyIf(\"yoriwake's agent is in place\") {\n"
+     "            AgentJar.extractTo(agent.parentFile)\n"
+     "            true\n"
+     "        }\n",
+     "",
+     functional_suite, "the second identical build of a fresh checkout runs no test task"),
+    # A result from the build cache brings no map: a CI job that starts without one would record none, and
+    # every selecting run after it would run every test.
+    ("a recording with no map is answered from the build cache", TEST_TASK_WIRING,
+     "        test.outputs.upToDateWhen { (mapInPlace(mapDir) ?: (Audit.TaskFacts.read(mapDir).recorded == true)) || recordsNothing(it as Test) }\n",
+     "",
+     functional_suite, "a recording with no map in place runs whatever the build cache holds, one with a map takes its result"),
+    ("a task declined over parallel execution runs again on every build", TEST_TASK_WIRING,
+     "        test.outputs.upToDateWhen { (mapInPlace(mapDir) ?: (Audit.TaskFacts.read(mapDir).recorded == true)) || recordsNothing(it as Test) }\n",
+     "        test.outputs.upToDateWhen { mapInPlace(mapDir) ?: (Audit.TaskFacts.read(mapDir).recorded == true) }\n",
+     functional_suite, "a task that records nothing over parallel execution is up to date and from the build cache as before"),
+    ("a run that left no map by the way it started stands for a recording", TEST_TASK_WIRING,
+     "                recorded = recordsNothing?.let { !it(task) },\n",
+     "                recorded = true,\n",
+     functional_suite, "a run of some tests is answered from the build cache with no map, and the whole suite after it records"),
+    ("an agent already in place is taken without looking at its bytes", AGENT_JAR,
+     "        if (!target.isFile || target.length() != bytes.size.toLong() || !target.readBytes().contentEquals(bytes)) {",
+     "        if (!target.isFile) {",
+     functional_suite, "an agent that is gone or another version's is put back without running a test"),
+    ("a build that replaced the test task's conditions starts its tests without the agent", TEST_TASK_WIRING,
+     "            // Again, for a build that replaced the task's conditions since.\n"
+     "            AgentJar.extractTo(agent.parentFile)\n",
+     "",
+     functional_suite, "a build that replaces the test task's conditions still starts its tests with the agent"),
+    ("the agent is rewritten on every extraction", AGENT_JAR,
+     "        if (!target.isFile || target.length() != bytes.size.toLong() || !target.readBytes().contentEquals(bytes)) {",
+     "        if (true) {",
+     unit_suite, "the same bytes leave the agent untouched"),
+    ("only the build's own user can read the agent", REPLACE_WHOLE,
+     '    val partial = File(target.parentFile, "${target.name}.${UUID.randomUUID()}.part").toPath()\n',
+     '    val partial = Files.createTempFile(target.parentFile.toPath(), target.name, UUID.randomUUID().toString())\n',
+     unit_suite, "the agent is as readable as any file the build writes"),
+    # Two builds of one checkout may both find no jar; on Windows the second cannot replace the one the
+    # first one's test JVM has open.
+    ("a jar another build put in place first fails the build", REPLACE_WHOLE,
+     "        if (target.isFile && target.readBytes().contentEquals(bytes)) return\n",
+     "",
+     unit_suite, "a file that cannot be replaced is taken when it holds the bytes by then, and named when it does not"),
+    ("the agent is written over the file a test JVM may have open", AGENT_JAR,
+     "            replaceWhole(target, bytes)\n",
+     "            target.parentFile.mkdirs()\n            target.writeBytes(bytes)\n",
+     unit_suite, "another version's agent is replaced whole, so a test JVM that opened it keeps what it opened"),
     ("the Isolated Projects decline stops firing", YORIWAKE_PLUGIN,
      "        if (declineIsolatedProjects(project, extension)) {\n            return\n        }\n",
      "", functional_suite, "Isolated Projects gets a named decline"),

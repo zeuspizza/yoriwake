@@ -173,8 +173,6 @@ class BuildOutputReadByPathFunctionalTest : FunctionalTestSupport() {
         sample(dir)
         fun outcome(vararg flags: String) = runner(dir, "test", *flags).build().task(":test")!!.outcome
         outcome(strict)
-        // The agent's jar, unpacked by the first run, joins the task's classpath in the second.
-        outcome(strict)
         assertEquals(TaskOutcome.UP_TO_DATE, outcome(strict), "nothing changed")
         assertEquals(TaskOutcome.SUCCESS, outcome(strict, "-Pstamp=b"))
         assertEquals(TaskOutcome.UP_TO_DATE, outcome(strict, "-Pstamp=b"), "recorded again")

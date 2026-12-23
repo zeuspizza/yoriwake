@@ -8,7 +8,8 @@
   "functional/KoverFunctionalTest",
   "functional/NewClassFunctionalTest",
   "maven/HostCoverageFunctionalTest",
-  "functional/GeneratedPackagesFunctionalTest"
+  "functional/GeneratedPackagesFunctionalTest",
+  "functional/AgentInPlaceFunctionalTest"
  ],
  "suites": {
   "fast/ci": {"baseline": 15, "guard": 8},
@@ -67,6 +68,7 @@
   "full": 153
  },
  "classes": {
+  "functional/AgentInPlaceFunctionalTest": {"baseline": 40, "guard": 40},
   "functional/AnnotationFunctionalTest": {"baseline": 40, "guard": 29},
   "functional/AuditAndExplainFunctionalTest": {"baseline": 24, "guard": 21},
   "functional/BootClassPathFunctionalTest": {"baseline": 32, "guard": 25},
