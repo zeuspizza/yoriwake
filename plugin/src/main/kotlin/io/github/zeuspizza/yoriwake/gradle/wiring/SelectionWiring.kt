@@ -190,7 +190,7 @@ internal fun TestTaskWiring.configureSelection(
     val trusted = trustedDigest(project, settings, mapDir)
 
     // Not read by a run that refuses over the map's age.
-    val sourceDirs by lazy { ForcingPaths.sourceDirs(project.rootDir, projectFacts(project, buildMemo).allSourceDirs) }
+    val sourceDirs by lazy { projectFacts(project, buildMemo).sourceDirPaths }
     val settled = SelectionSetup.settle(
         runPlan.widening!!,
         { ChangeDetection.changedPaths(project.providers, project.rootDir, it, buildMemo) },
@@ -828,8 +828,8 @@ private fun TestTaskWiring.refuseAStaleChangeSet(
     // cache, so git is asked directly.
     val rootDir = project.rootDir
     val facts = projectFacts(project, buildMemo)
-    val excluded = WorkingTree.excluded(rootDir, facts.buildDirs.values)
-    val sourceDirs = ForcingPaths.sourceDirs(rootDir, facts.allSourceDirs)
+    val excluded = facts.excludedPaths
+    val sourceDirs = facts.sourceDirPaths
     // The same git call as the change set's own, answered from the build's memo.
     val configuredTracked = listOfNotNull(against, stamp)
         .map { ChangeDetection.trackedPaths(project.providers, rootDir, it, buildMemo) }
@@ -1181,7 +1181,7 @@ private class GradleSelectingHost(
 
 /** [WorkingTree.drift] through a value source; one that could not be obtained is unlisted. */
 private fun worktreeDrift(project: Project, mapDir: File, buildMemo: BuildMemo?): WorkingTree.Drift {
-    val excluded = WorkingTree.excluded(project.rootDir, projectFacts(project, buildMemo).buildDirs.values)
+    val excluded = projectFacts(project, buildMemo).excludedPaths
     val listed = WorkingTree.configuredListing(project.rootDir, excluded, buildMemo) {
         ChangeDetection.cachedRawGit(project.providers, project.rootDir, buildMemo, it)
     }

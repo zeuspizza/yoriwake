@@ -3,8 +3,11 @@ package io.github.zeuspizza.yoriwake.gradle.wiring
 import org.gradle.testfixtures.ProjectBuilder
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
@@ -31,6 +34,36 @@ class CompiledScopeTest {
     fun `a file in a nested build directory is the inner module's`() {
         assertEquals(listOf(":lib"), onClasspath("/repo/build/modules/lib/libs/lib.jar"))
         assertEquals(listOf(":", ":lib"), onClasspath("/repo/build/classes/java/main", "/repo/build/modules/lib/libs/lib.jar"))
+    }
+
+    @Test
+    fun `a file equal to a build directory is in it, and one whose name only starts the same is not`() {
+        assertEquals(listOf(":off"), onClasspath("/repo/off/build"))
+        assertEquals(emptyList(), onClasspath("/repo/off/build2/libs/off.jar", "/repo/off"))
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `on Windows the case and the separator tell no two directories apart, and the drive does`() {
+        val module = CompiledScope.Module(":lib", File("C:\\Repo\\Lib\\build"), emptyList())
+        fun holds(path: String) = CompiledScope.onClasspath(listOf(module), listOf(File(path))).isNotEmpty()
+        assertEquals(listOf(true, false, false), listOf("c:/repo/lib/BUILD/libs/lib.jar", "D:/Repo/Lib/build/libs/lib.jar", "C:/Repo/Lib2/build").map(::holds))
+    }
+
+    /** The rule as it was before it was looked up: each file compared with every module's build directory. */
+    @Test
+    fun `it answers as comparing with every build directory does`() {
+        val random = Random(1)
+        fun some(least: Int) = at("/" + List(random.nextInt(least, 5)) { listOf("a", "ab", "A", "b").random(random) }.joinToString("/"))
+        repeat(2_000) {
+            val all = List(random.nextInt(0, 5)) { CompiledScope.Module(":$it", some(1), emptyList()) }
+            val files = List(random.nextInt(0, 4)) { some(0) }
+            val held = files.flatMap { file ->
+                val holders = all.filter { file.startsWith(it.buildDir) }
+                holders.filter { module -> module.buildDir.path.length == holders.maxOf { it.buildDir.path.length } }
+            }
+            assertEquals(all.filter { it in held }, CompiledScope.onClasspath(all, files), "$files in ${all.map { it.buildDir }}")
+        }
     }
 
     @Test

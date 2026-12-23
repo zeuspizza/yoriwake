@@ -14,6 +14,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.cachedRunner
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.normalizeSeparators
+import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import java.io.File
 import org.gradle.api.Project
 import org.gradle.api.tasks.testing.Test
@@ -69,7 +70,7 @@ internal fun changedContentInputs(
     val git = ChangeDetection.cachedRunner(project.providers, rootDir, buildMemo)
     val unseen = unmappable.toSet()
     val declaredUnread = NotRead.declared(notReadByTests)
-    val buildState = WorkingTree.buildState(rootDir, WorkingTree.excluded(rootDir, facts.buildDirs.values), withIdeState = false)
+    val buildState = WorkingTree.buildState(rootDir, projectFacts(project, buildMemo).excludedPaths, withIdeState = false)
     // git's own list: a tracked file in a build directory is a change like any other.
     val untracked by lazy { ChangeDetection.untrackedPaths(git).orEmpty().toSet() }
     val isIdeState = NotRead.ideStateFilter(ideStateStrict) { ChangeDetection.untrackedSince(git, rootDir, bases) }

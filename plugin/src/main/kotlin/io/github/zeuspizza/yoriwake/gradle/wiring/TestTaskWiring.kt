@@ -773,7 +773,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
 
     private fun startTree(project: Project, mapDir: File, memo: BuildMemo?) {
         val rootDir = project.rootDir
-        val excluded = WorkingTree.excluded(rootDir, projectFacts(project, memo).buildDirs.values)
+        val excluded = projectFacts(project, memo).excludedPaths
         val git = { arguments: List<String> -> ChangeDetection.cachedRawGit(project.providers, rootDir, memo, arguments) }
         val listed = WorkingTree.configuredListing(rootDir, excluded, memo, git)
         // Asked outside the memo's compute below: git memoises through the same map.
@@ -1767,7 +1767,7 @@ internal fun dependencyOutputs(project: Project, test: Test, failure: Property<S
             // A classpath that cannot be listed before a task it depends on ran: the tasks of this
             // project writing it stand for it. Another project's output may reach it only through a
             // transform, which is not started here ([earlyFiles]), so that output is still compared.
-            val owned = earlyFiles(test.classpath + test.testClassesDirs)?.files?.map { it.absoluteFile.normalize() }
+            val owned = earlyFiles(test.classpath + test.testClassesDirs)?.files?.let(::PathTree)
             val producers = if (owned != null) emptySet() else
                 (test.classpath.buildDependencies.getDependencies(test) + test.testClassesDirs.buildDependencies.getDependencies(test))
                     .filter { it.project == test.project }.toSet()
@@ -1787,7 +1787,7 @@ internal fun dependencyOutputs(project: Project, test: Test, failure: Property<S
                     .files.map { it.absoluteFile.normalize() }
                 when {
                     task in producers -> emptyList()
-                    files.any { file -> owned.orEmpty().any { file.startsWith(it) || it.startsWith(file) } } -> emptyList()
+                    owned != null && files.any(owned::meets) -> emptyList()
                     // No file shows what a task with no outputs does: see [untrustedDependency].
                     files.isEmpty() -> listOf(File(NO_OUTPUTS, task.path))
                     else -> files
@@ -1796,6 +1796,22 @@ internal fun dependencyOutputs(project: Project, test: Test, failure: Property<S
         }.onFailure { failure?.set(it.toString().lineSequence().first()) }.getOrNull()?.let { outputs.set(it) }
     }
     return outputs
+}
+
+/**
+ * Files and directories, asked whether a path is one of them, lies in one or holds one. By looking the
+ * path and its parents up, since a build asks it of every output of every task for each test task.
+ * [File] itself says when two names are the same file: by whole names, and on Windows whatever the
+ * case and the separator.
+ */
+internal class PathTree(files: Collection<File>) {
+    private val entries = files.mapTo(mutableSetOf()) { it.absoluteFile.normalize() }
+    private val holding = entries.flatMapTo(mutableSetOf(), ::upwards)
+
+    /** [path] is absolute and normalized. */
+    fun meets(path: File): Boolean = path in holding || upwards(path).any { it in entries }
+
+    private fun upwards(path: File) = generateSequence(path) { it.parentFile }.asIterable()
 }
 
 /** The parent [dependencyOutputs] names a task with no outputs under, a path no file has. */

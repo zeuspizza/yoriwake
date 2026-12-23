@@ -1,6 +1,8 @@
 package io.github.zeuspizza.yoriwake.gradle.facts
 
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin
+import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
+import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import org.gradle.api.Project
 import org.gradle.api.file.FileCollection
 import org.gradle.api.tasks.SourceSet
@@ -35,7 +37,12 @@ internal class ProjectFacts(
      * modules of [sourceSets].
      */
     val compiledSourceDirs: Set<File> = emptySet(),
+    private val rootDir: File,
 ) {
+    /** [allSourceDirs] and [buildDirs] by their paths from the root: told once per build, as every test task asks for them. */
+    val sourceDirPaths: List<String> by lazy { ForcingPaths.sourceDirs(rootDir, allSourceDirs) }
+    val excludedPaths: List<String> by lazy { WorkingTree.excluded(rootDir, buildDirs.values) }
+
     /** Module directory to its source sets' names, for the projects of [sourceSets]. */
     val sourceSetNames: Map<String, Set<String>> get() = sourceSets.mapValues { (_, sets) -> sets.mapTo(mutableSetOf()) { it.name } }
 }
@@ -105,7 +112,7 @@ internal fun projectFacts(project: Project, memo: BuildMemo?): ProjectFacts {
                 }
             }
         }
-        ProjectFacts(moduleDirs, buildDirs, sourceDirs, allSourceDirs, buildFiles, sourceSetFacts, compiledSourceDirs)
+        ProjectFacts(moduleDirs, buildDirs, sourceDirs, allSourceDirs, buildFiles, sourceSetFacts, compiledSourceDirs, project.rootDir)
     }
     val compute = { memo?.time(YoriwakePlugin.WALK_COUNTER, walk) ?: walk() }
     return if (memo == null) compute() else memo.value(YoriwakePlugin.FACTS_KEY + project.rootDir.path, compute)

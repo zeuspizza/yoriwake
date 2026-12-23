@@ -171,11 +171,11 @@ internal class CompiledScope(
          */
         internal fun onClasspath(modules: List<Module>, classpath: Collection<File>): List<Module> {
             val jars = modules.flatMap { module -> module.jars.map { it to module.path } }.toMap()
+            // Looked up, never compared one by one: every test task asks it of its whole classpath.
+            val buildDirs = modules.groupBy({ it.buildDir }, { it.path })
             val holding = classpath.map(File::getAbsoluteFile).flatMapTo(mutableSetOf()) { file ->
                 jars[file]?.let { return@flatMapTo listOf(it) }
-                val holders = modules.filter { file.startsWith(it.buildDir) }
-                val innermost = holders.maxOfOrNull { it.buildDir.path.length }
-                holders.filter { it.buildDir.path.length == innermost }.map { it.path }
+                generateSequence(file) { it.parentFile }.firstNotNullOfOrNull { buildDirs[it] }.orEmpty()
             }
             return modules.filter { it.behind || it.path in holding }
         }
