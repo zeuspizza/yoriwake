@@ -8,24 +8,31 @@ import org.gradle.api.tasks.testing.TestListener
 import org.gradle.api.tasks.testing.TestResult
 
 /**
- * Tells Gradle 8 that a test task ran no test because yoriwake left its tests out.
+ * Tells Gradle that a test task ran no test because yoriwake left its tests out.
  *
- * Gradle 8 announces that a test task without a filter that runs no test will fail in Gradle 9, and
- * `--warning-mode=fail` fails the build on it. Yoriwake filters inside the test JVM, where Gradle
- * does not see it. Gradle looks at the task's filter after the last test JVM ended and after this
- * listener, so a pattern added here makes the task count as filtered and leaves out no test.
+ * Yoriwake filters inside the test JVM, where Gradle does not see it. Gradle fails a task with name
+ * patterns of its own that ran no test ("No tests found for given includes"). For one without, Gradle 8
+ * announces that it will fail in Gradle 9, and `--warning-mode=fail` fails the build on that notice;
+ * [answersNotice] says this Gradle does. Gradle looks at the task's filter after the last test JVM
+ * ended and after this listener, so what is set here leaves out no test.
  *
- * The notice stays where yoriwake left out nothing. A task with name patterns of its own is not
- * touched: Gradle gives it no notice, and fails it when they match no test, which a mistyped one must.
+ * Only where a test JVM noted that yoriwake left out a test the build's own filters let through. A
+ * mistyped pattern lets none through and fails, and a task that holds no test keeps the notice.
  */
-internal class LeftOutEverything(private val test: Test, private val mapDir: File) : TestListener {
+internal class LeftOutEverything(
+    private val test: Test,
+    private val mapDir: File,
+    private val answersNotice: Boolean,
+) : TestListener {
 
     override fun afterSuite(suite: TestDescriptor, result: TestResult) {
         if (suite.parent != null || result.testCount > 0 || declinedUnderDevelocity(test)) return
-        if (!TestPatterns.of(test.filter).isEmpty() || !DecisionParts.leftOutATest(mapDir)) return
-        // Or Gradle fails the task because the added pattern matches no test.
+        if (!DecisionParts.leftOutOfTheBuild(mapDir)) return
+        val unfiltered = TestPatterns.of(test.filter).isEmpty()
+        if (unfiltered && !answersNotice) return
         test.filter.isFailOnNoMatchingTests = false
-        test.filter.excludeTestsMatching(LEFT_OUT_BY_YORIWAKE)
+        // A pattern of any kind: Gradle 8 gives a task with one no notice.
+        if (unfiltered) test.filter.excludeTestsMatching(LEFT_OUT_BY_YORIWAKE)
     }
 
     override fun beforeSuite(suite: TestDescriptor) {}

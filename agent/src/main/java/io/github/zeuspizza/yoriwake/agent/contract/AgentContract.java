@@ -987,6 +987,12 @@ public final class AgentContract {
     public static final String TALLY_NOTE = "tally";
 
     /**
+     * {@code 1} once a test was left out that the build's own filters let through, so without
+     * selection it would have run. Absent when none was, or when that could not be told.
+     */
+    public static final String LEFT_OUT_OF_THE_BUILD_NOTE = "left-out-of-the-build";
+
+    /**
      * {@code pinned \t patterns \t unreadable [\t class]}: the tests a pin kept, the always-run
      * entries configured, and the test classes pinned because their annotations could not be read,
      * with the first of them. Noted when a pin kept a test.

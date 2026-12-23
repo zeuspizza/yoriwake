@@ -200,6 +200,8 @@ public final class JUnit4Selection {
             return false;
         }
         leftOut++;
+        // The host's filters are done by now: what the runner still holds is what the build would run.
+        run.noteLeftOutOfTheBuild();
         return true;
     }
 

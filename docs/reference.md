@@ -1436,12 +1436,6 @@ in 0.10.0 too.
   setting left out that failed only inside the suite and passes alone (an order-dependent failure),
   does not keep it out. Read the possible misses in the replay's `settings.md` first.
 
-**Can fail a build, leaves out nothing:**
-
-- **Gradle, a selecting run that leaves out every test of a test task with a filter in the build script**
-  (`filter.includeTestsMatching` and the like): Gradle fails the task with "No tests found for given
-  includes". Set `filter.isFailOnNoMatchingTests = false` on the task for selecting runs.
-
 **Reads old coverage, leaves out nothing:**
 
 - **Gradle, a selecting run after another run in the same checkout, without `clean`:** a run yoriwake

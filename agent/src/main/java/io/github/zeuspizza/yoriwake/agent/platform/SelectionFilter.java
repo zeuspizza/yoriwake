@@ -407,6 +407,12 @@ public class SelectionFilter implements PostDiscoveryFilter {
         if (nativeTestIds != null && selected.excluded()) {
             nativeTestIds.leaveOut(descriptor);
         }
+        // An engine is no test: JUnit asks about one that found none. Nor is a node with children left
+        // out by this answer: JUnit asks about each of them, and the build's filters may keep it for them.
+        if (selected.excluded() && !run.leftOutOfTheBuild() && descriptor.getChildren().isEmpty()
+                && !descriptor.isRoot() && RequestFilters.keep(descriptor)) {
+            run.noteLeftOutOfTheBuild();
+        }
         return selected;
     }
 
@@ -560,6 +566,9 @@ public class SelectionFilter implements PostDiscoveryFilter {
         }
         List<String> forTheImage = nativeTestIds == null || run.observing()
                 ? Collections.<String>emptyList() : NativeTestIds.listable(tests, vintageRunners::runsExcluded);
+        // Asked before the runner leaves the tree: a test off it has lost the tags the class above gave it.
+        boolean theBuildRunsOne = tests.stream()
+                .anyMatch(test -> RequestFilters.keep(test) || vintageRunners.runsExcluded(test));
         // Before any row: a suite that cannot be removed runs, and its tests are judged one by one.
         if (!run.observing() && !removed(runner)) {
             return false;
@@ -572,6 +581,9 @@ public class SelectionFilter implements PostDiscoveryFilter {
                 run.count(Selector.Decision.Reason.SKIPPED);
                 record(tests.get(index), verdicts.get(index));
             }
+        }
+        if (theBuildRunsOne && !run.observing()) {
+            run.noteLeftOutOfTheBuild();
         }
         if (nativeTestIds != null) {
             nativeTestIds.leaveOut(forTheImage);

@@ -3,7 +3,6 @@ package io.github.zeuspizza.yoriwake.gradle.capture
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.agent.select.SelectionSummary
-import io.github.zeuspizza.yoriwake.agent.select.Verdict
 import java.io.File
 
 /**
@@ -84,12 +83,11 @@ internal object DecisionParts {
     }
 
     /**
-     * Whether a test JVM's part in [mapDir] lists a test yoriwake left out. A part that cannot be read
-     * lists none; an earlier run's are deleted before the tests start.
+     * Whether a test JVM's part in [mapDir] notes that yoriwake left out a test the build's own filters
+     * let through. A part that cannot be read says no; an earlier run's are deleted before the tests start.
      */
-    fun leftOutATest(mapDir: File): Boolean = partsIn(mapDir).any { file ->
-        val rows = runCatching { parse(file, HashMap()).rows }.getOrDefault(emptyList())
-        rows.any { Tsv.split(it).getOrNull(1) == Verdict.SKIPPED.inclusionToken() }
+    fun leftOutOfTheBuild(mapDir: File): Boolean = partsIn(mapDir).any { file ->
+        runCatching { parse(file, HashMap()).note(AgentContract.LEFT_OUT_OF_THE_BUILD_NOTE) }.getOrNull() == listOf("1")
     }
 
     private fun partsIn(mapDir: File): List<File> = mapDir.listFiles { file ->

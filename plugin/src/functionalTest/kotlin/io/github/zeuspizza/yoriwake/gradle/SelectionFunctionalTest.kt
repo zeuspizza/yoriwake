@@ -68,6 +68,47 @@ class SelectionFunctionalTest : FunctionalTestSupport() {
         assertContains(output, "excluded afterwards: []")
     }
 
+    private val gammaTest = "src/test/java/dev/sample/GammaTest.java" to oneTest.second.replace("AlphaTest", "GammaTest")
+
+    @Test
+    fun `a selecting run that leaves out every test the build script's filter matches passes`(@TempDir dir: File) {
+        val filters = listOf(
+            "includeTestsMatching(\"*AlphaTest\")",
+            "excludeTestsMatching(\"*GammaTest\")",
+            "includeTestsMatching(\"*Test\"); excludeTestsMatching(\"*GammaTest\")",
+        )
+        for ((index, filter) in filters.withIndex()) {
+            val sample = File(dir, "$index").apply { mkdirs() }
+            build(sample, gammaTest)
+            recordedBesideAnUnreachedClass(sample, minimalBuild + "\ntasks.test { filter { $filter } }\n")
+            File(sample, "build/test-results").deleteRecursively()
+
+            val output = runner(sample, "test", "-Pyoriwake.select", "--warning-mode=fail").build().output
+
+            val alpha = decisionReasons(sample).filterKeys { "AlphaTest" in it }.values.toSet()
+            assertEquals(setOf("SKIPPED"), alpha, "$filter\n$output")
+            assertEquals(emptySet(), ranTests(sample), "$filter\n$output")
+        }
+    }
+
+    @Test
+    fun `a selecting run fails on a mistyped filter, in the build script or on the command line`(@TempDir dir: File) {
+        // Gradle still hands AlphaTest to the test JVM: only its method is mistyped.
+        recordedBesideAnUnreachedClass(
+            dir,
+            minimalBuild + "\nproviders.gradleProperty(\"only\").orNull?.let { only -> " +
+                "tasks.test { filter { includeTestsMatching(only) } } }\n",
+        )
+        val script = arrayOf("-Ponly=*AlphaTest.mistyped")
+        val commandLine = arrayOf("--tests", "*AlphaTest.mistyped")
+
+        for (named in listOf(script, commandLine, arrayOf("-Ponly=*AlphaTest", *commandLine))) {
+            val output = runner(dir, "test", *named, "-Pyoriwake.select").buildAndFail().output
+
+            assertContains(output, "No tests found for given includes", message = named.joinToString(" "))
+        }
+    }
+
     @Test
     fun `a selecting run keeps Gradle's notice on a task whose classes hold no test`(@TempDir dir: File) {
         assumeFalse(FunctionalGradle.atLeast(9, 0), "Gradle 9 has a setting in place of the notice")
