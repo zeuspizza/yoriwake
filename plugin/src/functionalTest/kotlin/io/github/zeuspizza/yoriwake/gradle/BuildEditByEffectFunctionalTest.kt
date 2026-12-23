@@ -560,6 +560,65 @@ class BuildEditByEffectFunctionalTest : FunctionalTestSupport() {
         assertContains(output, "ValueTest > one() FAILED")
     }
 
+    @Test
+    fun `a sibling's jar a build edit gives directory entries runs the test that looked for the directory, and it fails`(@TempDir dir: File) {
+        // Gradle's jar task writes an entry for every directory, so the sibling writes its jar again as a tool that writes none.
+        val packing = "import java.util.zip.ZipEntry\nimport java.util.zip.ZipFile\nimport java.util.zip.ZipOutputStream\n" + betaLibrary + """
+            tasks.jar {
+                val listed = false
+                inputs.property("listed", listed)
+                doLast {
+                    val file = outputs.files.singleFile
+                    val kept = ZipFile(file).use { zip ->
+                        zip.entries().asSequence().filter { listed || !it.isDirectory }.map { it.name to zip.getInputStream(it).readBytes() }.toList()
+                    }
+                    ZipOutputStream(file.outputStream()).use { out ->
+                        for ((name, content) in kept) {
+                            out.putNextEntry(ZipEntry(name))
+                            out.write(content)
+                            out.closeEntry()
+                        }
+                    }
+                }
+            }
+        """.trimIndent() + "\n"
+        val folderTest = "src/test/java/dev/sample/FolderTest.java" to """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertNull;
+            class FolderTest { @Test void none() { assertNull(getClass().getClassLoader().getResource("templates/")); } }
+        """.trimIndent()
+        capturedWithSibling(dir, packing, usesBeta, gammaClass, gammaTest, "beta/src/main/resources/templates/a.txt" to "a", folderTest)
+        edit(dir, "beta/build.gradle.kts", "val listed = false", "val listed = true")
+
+        val output = failing(dir)
+
+        assertContains(output, "FolderTest > none() FAILED")
+        assertEquals("classpath-files-changed", refusal(dir), output)
+        assertContains(output, "beta.jar (its directory entries changed)")
+    }
+
+    @Test
+    fun `a package an incremental build leaves empty in a sibling's jar runs nothing extra`(@TempDir dir: File) {
+        val beta = "plugins { kotlin(\"jvm\") }\nrepositories { mavenCentral() }\nkotlin { jvmToolchain(21) }\n"
+        val kept = "beta/src/main/kotlin/dev/beta/Kept.kt" to "package dev.beta\n\nclass Kept\n"
+        capturedWithSibling(dir, beta, kotlinBuild + "\ndependencies { implementation(project(\":beta\")) }\n", kept)
+        val extra = File(dir, "beta/src/main/kotlin/dev/extra").apply { mkdirs() }
+        File(extra, "Extra.kt").writeText("package dev.extra\n\nclass Extra\n")
+        runner(dir, ":beta:jar").build()
+        extra.deleteRecursively()
+        // An empty change set runs every test.
+        changeBeta(dir)
+
+        val output = selecting(dir)
+
+        val names = java.util.zip.ZipFile(File(dir, "beta/build/libs/beta.jar")).use { zip -> zip.entries().asSequence().map { it.name }.toList() }
+        assertContains(names, "dev/extra/", "the compiler leaves no empty directory, so this shows nothing")
+        assertFalse("dev/extra/Extra.class" in names, names.toString())
+        assertEquals(setOf("dev.sample.BetaTest"), ranTests(dir), output)
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+    }
+
     /** The project's version, set in the root `gradle.properties`, names `beta`'s jar on the tested classpath. */
     private val versioned = "gradle.properties" to "version=1.2\n"
 

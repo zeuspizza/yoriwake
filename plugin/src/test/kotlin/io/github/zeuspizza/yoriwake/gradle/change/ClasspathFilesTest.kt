@@ -33,9 +33,10 @@ class ClasspathFilesTest {
 
     private fun found(walk: ClasspathFiles.Walk) = assertIs<ClasspathFiles.Walk.Found>(walk).digests
 
-    /** [found] without each jar manifest's loaded-attribute and attribute rows, for tests about which files are walked. */
-    private fun files(walk: ClasspathFiles.Walk) =
-        found(walk).filterKeys { !it.endsWith(ClasspathFiles.EXPOSED_SUFFIX) && !it.endsWith(ClasspathFiles.ATTRIBUTES_SUFFIX) }
+    /** [found] without the rows that are no file (a manifest's attributes, a jar's directory entries), for tests about which files are walked. */
+    private fun files(walk: ClasspathFiles.Walk) = found(walk).filterKeys { row ->
+        listOf(ClasspathFiles.EXPOSED_SUFFIX, ClasspathFiles.ATTRIBUTES_SUFFIX, ClasspathFiles.DIRECTORIES_SUFFIX).none(row::endsWith)
+    }
 
     @Test
     fun `a resource directory and an own jar give a row per non-class file, the jar per entry`(@TempDir root: File) {
@@ -58,6 +59,7 @@ class ClasspathFilesTest {
                 "lib/build/libs/lib.jar!/META-INF/MANIFEST.MF",
                 "lib/build/libs/lib.jar!/META-INF/MANIFEST.MF${ClasspathFiles.EXPOSED_SUFFIX}",
                 "lib/build/libs/lib.jar!/META-INF/MANIFEST.MF${ClasspathFiles.ATTRIBUTES_SUFFIX}",
+                "lib/build/libs/lib.jar${ClasspathFiles.DIRECTORIES_SUFFIX}",
             ),
             digests.keys,
         )
@@ -151,6 +153,68 @@ class ClasspathFilesTest {
         jar(lib, 1_700_000_000_000L, "META-INF/MANIFEST.MF" to "Build-Revision: r1\n", "a.txt" to "a")
 
         assertEquals(before, found(ClasspathFiles.walk(listOf(lib), listOf(), root)))
+    }
+
+    /** The rows of `lib.jar`, built with [entries]; one ending in `/` is a directory's. */
+    private fun ownJar(root: File, vararg entries: String): Map<String, String> {
+        val lib = jar(File(root, "lib.jar"), 0L, *entries.map { it to if (it.endsWith("/")) "" else "x" }.toTypedArray())
+        return found(ClasspathFiles.walk(listOf(lib), listOf(), root))
+    }
+
+    private val directoriesRow = "lib.jar" + ClasspathFiles.DIRECTORIES_SUFFIX
+
+    @Test
+    fun `an own jar moves with a directory's entry gained or lost`(@TempDir root: File) {
+        val without = ownJar(root, "a/b/c.txt", "dev/X.class")
+        val listed = ownJar(root, "a/", "a/b/", "a/b/c.txt", "dev/", "dev/X.class")
+        val gained = ClasspathFiles.compare(without, listed)
+
+        assertEquals(mapOf(directoriesRow to "changed"), gained.files)
+        assertEquals(mapOf(directoriesRow to "changed"), ClasspathFiles.compare(listed, without).files)
+        // One directory of several, which holds class files alone.
+        val classesAlone = ownJar(root, "a/", "a/b/", "a/b/c.txt", "dev/X.class")
+        assertEquals(mapOf(directoriesRow to "changed"), ClasspathFiles.compare(classesAlone, listed).files)
+
+        // A test that found no directory read no file, so none can be named as a reader.
+        assertEquals(null, gained.traceable(root))
+        assertEquals(emptySet(), ClasspathFiles.stamped(gained, listOf("**"), root))
+        assertEquals("lib.jar (its directory entries changed)", gained.named())
+    }
+
+    @Test
+    fun `a package that comes or goes moves no own jar whose directories all have an entry, or none`(@TempDir root: File) {
+        val without = ownJar(root, "a/c.txt", "dev/X.class")
+        assertEquals(emptyMap(), ClasspathFiles.compare(without, ownJar(root, "a/c.txt", "dev/X.class", "dev/more/Y.class")).files)
+        val listed = ownJar(root, "a/", "a/c.txt", "dev/", "dev/X.class")
+        val more = ownJar(root, "a/", "a/c.txt", "dev/", "dev/X.class", "dev/more/", "dev/more/Y.class")
+        assertEquals(emptyMap(), ClasspathFiles.compare(listed, more).files)
+        assertEquals(emptyMap(), ClasspathFiles.compare(more, listed).files)
+    }
+
+    @Test
+    fun `an empty directory an incremental compiler left behind moves no own jar`(@TempDir root: File) {
+        val listed = ownJar(root, "dev/", "dev/X.class")
+        val leftover = ownJar(root, "dev/", "dev/X.class", "dev/gone/")
+        assertEquals(listed, leftover)
+        assertEquals(ownJar(root, "dev/X.class"), ownJar(root, "dev/X.class", "gone/"))
+    }
+
+    @Test
+    fun `the first package of an own jar without one moves nothing, listed or not`(@TempDir root: File) {
+        val empty = ownJar(root, "a.txt")
+        assertFalse(directoriesRow in empty, empty.toString())
+        assertEquals(emptyMap(), ClasspathFiles.compare(empty, ownJar(root, "a.txt", "dev/X.class")).files)
+        assertEquals(emptyMap(), ClasspathFiles.compare(empty, ownJar(root, "a.txt", "dev/", "dev/X.class")).files)
+    }
+
+    @Test
+    fun `a map recorded before an own jar's directory entries were moves nothing for them`(@TempDir root: File) {
+        val now = ownJar(root, "a/", "a/c.txt")
+        assertTrue(directoriesRow in now, now.toString())
+        val older = now - directoriesRow
+
+        assertEquals(emptyMap(), ClasspathFiles.compare(older, now).files)
+        assertEquals(emptyMap(), ClasspathFiles.compare(now, older).files)
     }
 
     @Test
@@ -1960,6 +2024,10 @@ class ClasspathFilesTest {
         val appeared = assertIs<ClasspathFilesVerdict.Moved>(classpathFilesRule(map, view(root, listOf(gained)), discount = order, renamed = renamed))
         assertEquals(mapOf("$oldJar!/extra.txt" to "appeared"), appeared.moved.files)
         assertEquals(null, appeared.moved.traceable(root))
+
+        val listed = betaJar(root, newJar, "version.properties" to "v=1\n", "data.txt" to "same", "META-INF/" to "", "dev/" to "", "dev/beta/" to "")
+        val folders = assertIs<ClasspathFilesVerdict.Moved>(classpathFilesRule(map, view(root, listOf(listed)), discount = order, renamed = renamed))
+        assertEquals(mapOf(oldJar + ClasspathFiles.DIRECTORIES_SUFFIX to "changed"), folders.moved.files)
     }
 
     @Test

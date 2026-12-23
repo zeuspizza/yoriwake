@@ -266,7 +266,7 @@ class ReadByPathTest {
         val resources = file("build/resources/test/a.txt", "a\r\n").parentFile
         val library = jar("build/libs/lib.jar", "META-INF/MANIFEST.MF" to "Manifest-Version: 1.0\nBuild-Time: 1\n\n", "x.txt" to "x")
         val walked = assertIs<ClasspathFiles.Walk.Found>(ClasspathFiles.walk(listOf(resources, library), emptyList(), root)).digests
-            .filterKeys { !it.endsWith(ClasspathFiles.ATTRIBUTES_SUFFIX) }
+            .filterKeys { !it.endsWith(ClasspathFiles.ATTRIBUTES_SUFFIX) && !it.endsWith(ClasspathFiles.DIRECTORIES_SUFFIX) }
         assertEquals(4, walked.size, walked.keys.toString())
         assertEquals(walked, walked.mapValues { (path, _) -> ClasspathFiles.digestAt(root, path, TrackedText(root)) })
     }
