@@ -35,7 +35,10 @@ final class ResourceReads {
      * when it was not given, and then no non-class file is recorded.
      */
     volatile List<String> roots = new ArrayList<>();
-    /** The paths each path read so far is recorded under, so each is resolved at most once. */
+    /**
+     * What each path read so far that names its own file, no link on the way, is recorded under, so it is
+     * resolved once. Read and filled only while {@link #settled}.
+     */
     private final Map<String, List<String>> rootChecked = new java.util.concurrent.ConcurrentHashMap<>();
     /**
      * What a directory listed again is recorded under, nothing for one outside the root: a suite can
@@ -50,6 +53,12 @@ final class ResourceReads {
     private final Map<String, Boolean> rootAliases = new java.util.concurrent.ConcurrentHashMap<>();
     /** Under {@code aliasReadsStrict}, the project's directories a read may reach by another name; else null. */
     volatile InnerAliases inner;
+    /** {@link Path#toRealPath}, replaceable since no test can make a file system refuse it. */
+    interface RealPath {
+        Path of(Path path) throws IOException;
+    }
+
+    RealPath realPaths = Path::toRealPath;
     /** Whether two paths name the same file: a bind mount or a drive alias of the root is one. */
     private final TouchRecorder.SameFile sameFile;
 
@@ -98,7 +107,9 @@ final class ResourceReads {
             String path = opened instanceof File ? ((File) opened).getPath() : String.valueOf(opened);
             if (isClassOrSource(path)) {
                 if (!definingAClass()) {
-                    recorder.touchNamed(readKind(path), path);
+                    String kind = readKind(path);
+                    recorder.touchNamed(kind, path);
+                    touchLinked(kind, path);
                 }
                 // A source file a test opens is also a file it read, by its path: a snippet under
                 // `docs/` is one, and its class name, if any, says nothing about where it lives.
@@ -124,6 +135,10 @@ final class ResourceReads {
             // An archive read whole is a read of every entry in it.
             for (String form : recordedAs(absolute)) {
                 recorder.touchNamed(AgentContract.TOUCH_RESOURCE, form);
+                if (isClassOrSource(form)) {
+                    // Reached through a link whose own name does not say so.
+                    recorder.touchNamed(AgentContract.TOUCH_READ, form);
+                }
             }
         } catch (Throwable t) {
             recorder.incomplete = "a read could not be recorded: " + t;
@@ -179,6 +194,16 @@ final class ResourceReads {
         }
     }
 
+    /** Touches what a link in {@code path}, a class or source file's name, leads to beneath the root: as {@code kind} if that is one too. */
+    private void touchLinked(String kind, String path) {
+        String absolute = new File(path).getAbsolutePath();
+        for (String form : recordedAs(absolute)) {
+            if (!form.equals(absolute)) {
+                recorder.touchNamed(isClassOrSource(form) ? kind : AgentContract.TOUCH_RESOURCE, form);
+            }
+        }
+    }
+
     /** {@link #roots} for a root directory as the plugin gives it. */
     static List<String> rootsOf(String root) {
         List<String> found = new ArrayList<>();
@@ -226,20 +251,17 @@ final class ResourceReads {
         if (prefixes.isEmpty()) {
             return java.util.Collections.emptyList();
         }
-        // Resolved outside the map's lock: the answer is the same whichever thread computes it.
-        List<String> known = rootChecked.get(absolute);
-        if (known == null) {
-            known = placed(absolute, forms(absolute, prefixes), prefixes);
-            // A file not there yet, or one reached through a link inside the root, is asked about
-            // again: the file may appear, or the link be created or pointed elsewhere.
-            if (known == null) {
-                return java.util.Collections.emptyList();
-            }
-            if (known.size() == 1) {
-                rootChecked.putIfAbsent(absolute, known);
-            }
+        List<String> known = settled ? rootChecked.get(absolute) : null;
+        if (known != null) {
+            return known;
         }
-        return known;
+        List<String> forms = forms(absolute, prefixes);
+        List<String> all = withInnerPlace(absolute, forms, prefixes);
+        if (all.size() > forms.size()) {
+            // Not its only name after all: asked again, or a read of another kind would miss the second.
+            rootChecked.remove(absolute);
+        }
+        return all;
     }
 
     /**
@@ -254,9 +276,11 @@ final class ResourceReads {
         }
         String absolute = new File(path).getAbsolutePath();
         List<String> known = settled ? directories.get(absolute) : null;
-        if (known != null) {
-            return known;
-        }
+        return known != null ? known : placed(absolute, true);
+    }
+
+    /** {@link #directoryRecordedAs}'s answer, or that of any path there is nothing at, kept for a directory only. */
+    private List<String> placed(String absolute, boolean directory) {
         Path given;
         try {
             given = Paths.get(absolute);
@@ -274,15 +298,17 @@ final class ResourceReads {
                 existing = existing.getParent();
             }
         }
+        String byName = position(given.normalize().toString());
         if (real == null) {
-            return java.util.Collections.emptyList();
+            // A file system that resolves nothing, as some Windows volumes: the name is all there is.
+            return byName == null ? java.util.Collections.<String>emptyList() : java.util.Collections.singletonList(inRoot(byName));
         }
         Path located = existing.getNameCount() == followed.getNameCount() ? real
                 : real.resolve(followed.subpath(existing.getNameCount(), followed.getNameCount())).normalize();
-        String byName = position(given.normalize().toString());
         String byPlace = position(located.toString());
         if (byPlace != null && byPlace.equals(byName) && real == located) {
-            return keep(absolute, java.util.Collections.singletonList(inRoot(byPlace)));
+            List<String> own = java.util.Collections.singletonList(inRoot(byPlace));
+            return directory ? keep(absolute, own) : own;
         }
         java.util.Set<String> forms = new java.util.LinkedHashSet<>();
         if (byName != null) {
@@ -301,9 +327,9 @@ final class ResourceReads {
                 forms.add(AgentContract.FIRST_TOUCH_ANY);
             }
         }
-        // One beneath the root that is missing, or behind a link, is asked about each time, and so is one
+        // One that is missing, or beneath the root behind a link, is asked about each time, and so is one
         // behind a link that leads nowhere yet.
-        return forms.isEmpty() && followed == given ? keep(absolute, java.util.Collections.<String>emptyList())
+        return directory && forms.isEmpty() && followed == given && existing == given ? keep(absolute, java.util.Collections.<String>emptyList())
                 : new ArrayList<>(forms);
     }
 
@@ -314,7 +340,10 @@ final class ResourceReads {
         return forms;
     }
 
-    /** The JVM is about to make a link, or to move a directory or a link: no directory is remembered from here on. */
+    /**
+     * The JVM is about to make a link, or to move a directory or a link, or its doing so cannot be seen: where
+     * a path led before is not remembered from here on.
+     */
     void relocated() {
         settled = false;
     }
@@ -357,8 +386,8 @@ final class ResourceReads {
     }
 
     /** The real path of what exists at {@code path}, a Windows short (8.3) name spelled out. */
-    private static Path realPath(Path path) throws IOException {
-        Path real = path.toRealPath();
+    private Path realPath(Path path) throws IOException {
+        Path real = realPaths.of(path);
         return File.separatorChar == '\\' && real.toString().indexOf('~') >= 0
                 ? real.toFile().getCanonicalFile().toPath() : real;
     }
@@ -390,11 +419,35 @@ final class ResourceReads {
         return null;
     }
 
-    /** {@link #recordedAs}'s answer, or null when the file is not there to read. */
+    /** Where a file that is not there would be: in the places of its directory, which are remembered, unless it is a dangling link. */
+    private List<String> missing(Path file) {
+        Path directory = file.getParent();
+        if (directory == null || java.nio.file.Files.isSymbolicLink(file)) {
+            return placed(file.toString(), false);
+        }
+        List<String> places = new ArrayList<>();
+        for (String place : directoryRecordedAs(directory.toString())) {
+            if (!AgentContract.FIRST_TOUCH_ANY.equals(place)) {
+                places.add(place + File.separator + file.getFileName());
+            }
+        }
+        return places;
+    }
+
+    /** {@code absolute} without its {@code ..} steps, which may climb out of the root it starts beneath. */
+    private static String climbed(String absolute) {
+        try {
+            return absolute.contains("..") ? Paths.get(absolute).normalize().toString() : absolute;
+        } catch (java.nio.file.InvalidPathException kept) {
+            return absolute;
+        }
+    }
+
+    /** {@link #recordedAs}'s answer. */
     private List<String> forms(String absolute, List<String> prefixes) {
         String resolved;
         try {
-            resolved = new File(absolute).toPath().toRealPath().toString();
+            resolved = realPaths.of(new File(absolute).toPath()).toString();
         } catch (IOException | RuntimeException e) {
             resolved = null;
         }
@@ -406,21 +459,36 @@ final class ResourceReads {
                 // The real path still names the file.
             }
         }
-        String below = below(absolute, prefixes);
+        if (resolved == null) {
+            java.util.Set<String> places = new java.util.LinkedHashSet<>();
+            try {
+                // Nothing is there yet: kept by where a link on the way leads too, since a change can create it there.
+                places.addAll(missing(Paths.get(absolute)));
+            } catch (RuntimeException unasked) {
+                // A name no Path takes, or a place that may not be asked about: the name stands.
+                if (below(climbed(absolute), prefixes) != null) {
+                    places.add(absolute);
+                }
+            }
+            places.remove(AgentContract.FIRST_TOUCH_ANY);
+            return new ArrayList<>(places);
+        }
+        String below = below(climbed(absolute), prefixes);
         if (below != null) {
-            String resolvedBelow = resolved == null ? null : below(resolved, prefixes);
+            String resolvedBelow = below(resolved, prefixes);
+            // Only a file that is there under its own name: one that is missing, or a link out of the root,
+            // is asked about each time, since a link to another file of the root may take its place.
+            if (below.equals(resolvedBelow) && settled) {
+                rootChecked.put(absolute, java.util.Collections.singletonList(absolute));
+            }
             return resolvedBelow == null || resolvedBelow.equals(below)
                     ? java.util.Collections.singletonList(absolute)
                     : java.util.Arrays.asList(absolute, resolved);
         }
-        if (resolved != null && below(resolved, prefixes) != null) {
+        if (below(resolved, prefixes) != null) {
             // Through a link to the root, or a short name above it: the resolved path is the one
             // the decoder can key, even once the link is gone.
             return java.util.Arrays.asList(absolute, resolved);
-        }
-        if (resolved == null) {
-            // Nothing was read, and a file that is gone forces anyway.
-            return null;
         }
         try {
             // From the resolved path, so a link outside the root into an alias of it is followed.
@@ -435,9 +503,9 @@ final class ResourceReads {
     private static final String UNPLACED = File.separator;
 
     /** {@code forms} with the path {@link #inner} gives the file, unless one of them names it already. */
-    private List<String> placed(String absolute, List<String> forms, List<String> prefixes) {
+    private List<String> withInnerPlace(String absolute, List<String> forms, List<String> prefixes) {
         InnerAliases aliases = inner;
-        if (aliases == null || forms == null) {
+        if (aliases == null) {
             return forms;
         }
         Path real;

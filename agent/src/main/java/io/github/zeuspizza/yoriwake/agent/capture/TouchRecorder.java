@@ -65,7 +65,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
     /** The module jars this JVM reaches, and the names it misses in them. */
     private final JarReaches jars = new JarReaches(this);
     /** The class, source and other files this JVM reads. */
-    private final ResourceReads reads;
+    final ResourceReads reads;
     /** The directories and archives this JVM lists, and the class files it asks for as resources. */
     final Listings listings;
     /** Classes a stack trace element named so far, so a trace logged again costs no lock. */
@@ -267,6 +267,9 @@ public final class TouchRecorder implements CaptureSession.Touches {
     void recordListings(ReadHooks.Installed hooks) {
         if (hooks.listings == null && hooks.entries == null && !reads.roots.isEmpty()) {
             listings.record();
+        } else {
+            // What it links or moves is then not told to the reads either.
+            reads.relocated();
         }
     }
 

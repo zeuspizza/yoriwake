@@ -230,6 +230,209 @@ class TouchRecorderTest {
         assertTrue(File(root, "b/info.properties").toPath().toRealPath().toString() in drained(recorder).map { it.second })
     }
 
+    /** A recorder whose listing hooks are in place, so it is told of each link the JVM makes. */
+    private fun linkWatching(root: File) =
+        TouchRecorder(root.path).apply { recordListings(ReadHooks.Installed(null, null, null)) }
+
+    /** Links [link] to [target], as the JVM's own call of `createSymbolicLink` reports it. */
+    private fun TouchRecorder.linked(link: File, target: String) {
+        listings.listed(arrayOf<Any>(link.toPath(), Paths.get(target)))
+        java.nio.file.Files.createSymbolicLink(link.toPath(), Paths.get(target))
+    }
+
+    private fun resolved(file: File) = AgentContract.TOUCH_RESOURCE to file.toPath().toRealPath().toString()
+
+    @Test
+    fun `a file read through a link made where an earlier read found nothing is kept`(@TempDir root: File) {
+        val guide = File(root, "docs/guide.md").apply { parentFile.mkdirs(); writeText("a") }
+        val latest = File(root, "docs/latest.md")
+        // Not told of the link: a file that was missing is asked about again whoever makes it.
+        val recorder = TouchRecorder(root.path)
+        recorder.read(latest)
+        java.nio.file.Files.createSymbolicLink(latest.toPath(), Paths.get("guide.md"))
+        recorder.read(latest)
+
+        assertTrue(resolved(guide) in drained(recorder))
+    }
+
+    @Test
+    fun `a file read through a link that led out of the root before is kept`(@TempDir root: File, @TempDir elsewhere: File) {
+        val guide = File(root, "docs/guide.md").apply { parentFile.mkdirs(); writeText("a") }
+        val outside = File(elsewhere, "guide.md").apply { writeText("b") }
+        val latest = File(root, "docs/latest.md")
+        val recorder = TouchRecorder(root.path)
+        java.nio.file.Files.createSymbolicLink(latest.toPath(), outside.toPath())
+        recorder.read(latest)
+        java.nio.file.Files.delete(latest.toPath())
+        java.nio.file.Files.createSymbolicLink(latest.toPath(), Paths.get("guide.md"))
+        recorder.read(latest)
+
+        assertTrue(resolved(guide) in drained(recorder))
+    }
+
+    @Test
+    fun `a file read through a link that took a plain file's place is kept`(@TempDir root: File) {
+        val guide = File(root, "docs/guide.md").apply { parentFile.mkdirs(); writeText("a") }
+        val latest = File(root, "docs/latest.md").apply { writeText("b") }
+        val recorder = linkWatching(root)
+        recorder.read(latest)
+        latest.delete()
+        recorder.linked(latest, "guide.md")
+        recorder.read(latest)
+
+        assertTrue(resolved(guide) in drained(recorder))
+    }
+
+    @Test
+    fun `without the listing hooks no path is remembered, since a link goes unseen`(@TempDir root: File) {
+        val guide = File(root, "docs/guide.md").apply { parentFile.mkdirs(); writeText("a") }
+        val latest = File(root, "docs/latest.md").apply { writeText("b") }
+        val recorder = TouchRecorder(root.path).apply { recordListings(ReadHooks.Installed("missing", null, null)) }
+        recorder.read(latest)
+        latest.delete()
+        java.nio.file.Files.createSymbolicLink(latest.toPath(), Paths.get("guide.md"))
+        recorder.read(latest)
+
+        assertTrue(resolved(guide) in drained(recorder))
+    }
+
+    @Test
+    fun `a file looked for in vain through a link is kept where the link leads too`(@TempDir root: File, @TempDir elsewhere: File) {
+        val real = File(root, "real").apply { mkdirs() }
+        java.nio.file.Files.createSymbolicLink(File(root, "alias").toPath(), Paths.get("real"))
+        java.nio.file.Files.createSymbolicLink(File(root, "dangling.md").toPath(), Paths.get("real/later.md"))
+        java.nio.file.Files.createSymbolicLink(File(elsewhere, "project").toPath(), root.toPath())
+        val recorder = TouchRecorder(root.path)
+        listOf(File(root, "alias/new.md"), File(root, "dangling.md"), File(elsewhere, "project/real/third.md")).forEach(recorder::read)
+
+        val kept = drained(recorder).map { it.second }
+        for (name in listOf("new.md", "later.md", "third.md")) assertTrue(File(real, name).path in kept, "$name: $kept")
+    }
+
+    @Test
+    fun `a class file read through a link named as another class is a read of both`(@TempDir root: File) {
+        val codec = File(root, "Codec.class").apply { writeText("a") }
+        val link = java.nio.file.Files.createSymbolicLink(File(root, "Alias.class").toPath(), Paths.get("Codec.class")).toFile()
+        val recorder = TouchRecorder(root.path)
+        recorder.read(link)
+
+        assertEquals(
+            listOf(AgentContract.TOUCH_READ to link.path, AgentContract.TOUCH_READ to codec.toPath().toRealPath().toString()),
+            drained(recorder),
+        )
+    }
+
+    @Test
+    fun `a class file read through a link to its directory is a read of the class by its own place`(@TempDir root: File) {
+        val codec = File(root, "build/classes/com/acme/Codec.class").apply { parentFile.mkdirs(); writeText("a") }
+        java.nio.file.Files.createSymbolicLink(File(root, "short").toPath(), codec.parentFile.toPath())
+        val recorder = TouchRecorder(root.path)
+        recorder.read(File(root, "short/Codec.class"))
+
+        assertTrue(AgentContract.TOUCH_READ to codec.toPath().toRealPath().toString() in drained(recorder))
+    }
+
+    @Test
+    fun `a file read by a path that climbs out of the root is not kept, and one that comes back is`(@TempDir dir: File) {
+        val root = File(dir, "root").apply { mkdirs() }
+        File(root, "docs").mkdirs()
+        File(dir, "outside.md").writeText("a")
+        val inside = File(root, "inside.md").apply { writeText("a") }
+        val recorder = TouchRecorder(root.path)
+        recorder.read(File(root, "../outside.md"))
+        recorder.read(File(root, "docs/../../outside.md"))
+        recorder.read(File(root, "docs/../../missing.md"))
+        assertEquals(emptyList(), drained(recorder))
+
+        val back = File(root, "docs/../inside.md")
+        recorder.read(back)
+        assertTrue(drained(recorder).any { File(it.second).toPath().normalize() == inside.toPath() })
+    }
+
+    @Test
+    fun `a file is kept by its name where the file system refuses to resolve it`(@TempDir root: File, @TempDir elsewhere: File) {
+        val file = File(root, "data.txt").apply { writeText("a") }
+        val listed = File(root, "docs").apply { mkdirs() }
+        val refusals = listOf(java.nio.file.FileSystemException("Incorrect function"), SecurityException("not asked"))
+        for (refusal in refusals) {
+            val recorder = TouchRecorder(root.path)
+            recorder.incomplete = null
+            recorder.reads.realPaths = ResourceReads.RealPath { throw refusal }
+            recorder.read(file)
+            recorder.read(File(elsewhere, "other.txt"))
+
+            assertEquals(listOf(AgentContract.TOUCH_RESOURCE to file.absolutePath), drained(recorder), "$refusal")
+            assertEquals(null, recorder.incomplete, "$refusal")
+        }
+        val reads = TouchRecorder(root.path).reads.apply { realPaths = ResourceReads.RealPath { throw refusals.first() } }
+        assertEquals(listOf(listed.path), reads.directoryRecordedAs(listed.path))
+    }
+
+    @Test
+    fun `a file looked for in vain by the root's resolved path is kept beneath the root as given alone`(@TempDir dir: File) {
+        val real = File(dir, "real/root").apply { mkdirs() }.toPath().toRealPath().toFile()
+        val given = File(java.nio.file.Files.createSymbolicLink(File(dir, "way").toPath(), real.parentFile.toPath()).toFile(), "root")
+        val recorder = TouchRecorder(given.path)
+        recorder.read(File(real, "absent.txt"))
+
+        // The other form would name no file the decoder can place, which counts as every file.
+        assertEquals(listOf(AgentContract.TOUCH_RESOURCE to File(given, "absent.txt").path), drained(recorder))
+    }
+
+    @Test
+    fun `a directory outside the root is asked about again until it is there`(@TempDir root: File, @TempDir elsewhere: File) {
+        val config = File(root, "config").apply { mkdirs() }
+        val linked = File(elsewhere, "cfg")
+        val recorder = linkWatching(root)
+        recorder.read(File(linked, "absent.txt"))
+        // By another process: this JVM is told of no link.
+        java.nio.file.Files.createSymbolicLink(linked.toPath(), config.toPath())
+        recorder.read(File(linked, "absent.txt"))
+
+        assertTrue(AgentContract.TOUCH_RESOURCE to File(config, "absent.txt").path in drained(recorder))
+    }
+
+    @Test
+    fun `a file whose name no Path takes is kept by it`(@TempDir root: File) {
+        val name = File(root, "a\u0000b.txt")
+        val recorder = TouchRecorder(root.path)
+        recorder.read(name)
+
+        assertEquals(listOf(AgentContract.TOUCH_RESOURCE to name.absolutePath), drained(recorder))
+    }
+
+    @Test
+    fun `a file that is no class, read through a link named as one, is a read of the file`(@TempDir root: File) {
+        val data = File(root, "data.bin").apply { writeText("a") }
+        val link = java.nio.file.Files.createSymbolicLink(File(root, "Data.class").toPath(), Paths.get("data.bin")).toFile()
+        val recorder = TouchRecorder(root.path)
+        recorder.read(link)
+
+        assertTrue(resolved(data) in drained(recorder))
+    }
+
+    @Test
+    fun `a file looked for in vain again and again places its directory once`(@TempDir root: File) {
+        File(root, "docs").mkdirs()
+        val recorder = linkWatching(root)
+        val asked = mutableListOf<String>()
+        recorder.reads.realPaths = ResourceReads.RealPath { asked += it.toString(); it.toRealPath() }
+        repeat(5) { recorder.read(File(root, "docs/absent-$it.txt")) }
+
+        assertEquals(1, asked.count { it == File(root, "docs").path }, asked.toString())
+    }
+
+    @Test
+    fun `a class file read through a link under another name is a read of the class`(@TempDir root: File) {
+        val codec = File(root, "build/classes/com/acme/Codec.class").apply { parentFile.mkdirs(); writeText("a") }
+        val link = File(codec.parentFile, "codec.bin")
+        java.nio.file.Files.createSymbolicLink(link.toPath(), Paths.get("Codec.class"))
+        val recorder = TouchRecorder(root.path)
+        recorder.read(link)
+
+        assertTrue(AgentContract.TOUCH_READ to codec.toPath().toRealPath().toString() in drained(recorder))
+    }
+
     @Test
     fun `a jar entry read through another name for the root is kept beneath the root`(
         @TempDir root: File,
