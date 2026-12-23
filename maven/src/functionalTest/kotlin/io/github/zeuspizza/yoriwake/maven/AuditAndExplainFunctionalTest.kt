@@ -456,6 +456,9 @@ class AuditAndExplainFunctionalTest {
         val answer = File(map, "query.json").readText()
         assertContains(answer, "\"run\": \"everything\"")
         assertFalse("\"tests\"" in answer, answer)
+
+        val explained = FunctionalMaven.run(maven, project, "package", "-DskipTests", "yoriwake:explain", "-pl", "lib").succeeded().output
+        assertContains(explained, "a POM edit is judged here by its path alone")
     }
 
     @Test

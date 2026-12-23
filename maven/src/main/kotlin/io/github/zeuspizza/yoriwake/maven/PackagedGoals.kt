@@ -8,6 +8,9 @@ private val FROM_PACKAGE = setOf(
     "package", "pre-integration-test", "integration-test", "post-integration-test", "verify", "install", "deploy",
 )
 
+/** Those of [FROM_PACKAGE] by which JaCoCo's `prepare-agent-integration`, bound by default to the first, has run. */
+private val FROM_INTEGRATION = FROM_PACKAGE - "package"
+
 private val ANSWERING_GOAL = Regex("""(?:yoriwake|io\.github\.zeuspizza:yoriwake-maven-plugin(?::[^:]+)?):(doctor|explain|query)(?:@.*)?""")
 
 /**
@@ -31,6 +34,13 @@ internal fun skipsAnswerTests(name: String, value: String?): Boolean =
 
 /** Whether [goals] name a phase of the build, whose plugins then set the `argLine`; `clean` sets none. */
 internal fun hasPhase(goals: List<String>): Boolean = goals.any { ':' !in it && it != "clean" }
+
+/**
+ * Whether [goals] name a phase by which JaCoCo's [agentGoal] has set the `argLine`. Before it, an
+ * agent that is missing there cannot be told from one that is still to come.
+ */
+internal fun agentPrepared(goals: List<String>, agentGoal: String): Boolean =
+    if (agentGoal == JacocoAdoption.PREPARE_AGENT_INTEGRATION) goals.any { it in FROM_INTEGRATION } else hasPhase(goals)
 
 /**
  * What to warn before a doctor, explain or query goal among [goals] that runs before the jars exist,
