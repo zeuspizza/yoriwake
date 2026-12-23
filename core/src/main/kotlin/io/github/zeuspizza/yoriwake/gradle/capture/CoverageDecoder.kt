@@ -38,6 +38,11 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.RAW_SCHEMA_VERS
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.RAW_SCHEMA_VERSION_FILE
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.JARS_RECORDED
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.JAR_TOUCH_FILE
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.LISTINGS_RECORDED
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.LISTING_ARCHIVE
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.LISTING_DIRECTORY
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.LISTING_NAME
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.LISTING_TOUCH_FILE
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.MISS_TOUCH_FILE
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.RESOURCE_LOADER
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.RESOURCE_READ
@@ -50,6 +55,10 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCHES_FILE
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_ALL
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_DEFINED
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_JAR
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_LISTED
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_LISTED_ARCHIVE
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_LISTINGS_LOST
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_LISTINGS_RECORDED
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_LOADED
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_LOOKUP
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_LOADER_MANIFEST
@@ -60,6 +69,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_JARS_RECO
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_JAR_REACHED
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_MISSED
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_RESOURCE
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_RESOURCE_NAME
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_RESOURCES_RECORDED
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_STACK
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TOUCH_STACKS_RECORDED
@@ -390,7 +400,7 @@ internal object CoverageDecoder {
         val ordered = mergeOrder(mapDir, recaptured, decoded, datesTheMap)
         val (positions, firstTouches, namedTouches, modes, resourceTouches) = ordered
         val (jarTouches, missTouches, debugTouches, metadataFirstTouches, metadataNamedTouches) = ordered.drop(5)
-        val (discoveryTouches, unobservedCauses) = ordered.drop(10)
+        val (discoveryTouches, unobservedCauses, listingTouches) = ordered.drop(10)
 
         // Read before any write: its stamp names the records this capture merges with.
         val recordedJacoco = readJacocoVersion(mapDir)
@@ -412,6 +422,7 @@ internal object CoverageDecoder {
         writeAtomically(File(mapDir, RESOURCE_TOUCH_FILE), resourceTouches.joinToString("") { "$it\n" })
         writeAtomically(File(mapDir, JAR_TOUCH_FILE), jarTouches.joinToString("") { "$it\n" })
         writeAtomically(File(mapDir, MISS_TOUCH_FILE), missTouches.joinToString("") { "$it\n" })
+        writeAtomically(File(mapDir, LISTING_TOUCH_FILE), listingTouches.joinToString("") { "$it\n" })
         val decodedJvms = jvms.map { it.first }
         val retainedJvms = positions.map { Tsv.split(it).first() }.filterNot { it in decodedJvms }.distinct()
         val variableReads = variableReads(workers)
@@ -1173,6 +1184,8 @@ internal object CoverageDecoder {
         val discoveryTouches: List<String> = emptyList(),
         /** At most one `jvm \t table \t sequence \t cause` row per table; see [UNOBSERVED_CAUSE_FILE]. */
         val unobservedCauses: List<String> = emptyList(),
+        /** `jvm \t sequence \t kind \t value` rows; see [LISTING_TOUCH_FILE]. */
+        val listingTouches: List<String> = emptyList(),
     )
 
     /**
@@ -1261,6 +1274,10 @@ internal object CoverageDecoder {
         }
         val reached = HashMap<String, Int>()
         val missed = HashMap<String, Int>()
+        val listed = HashMap<Pair<String, String>, Int>()
+        val listings = listingSink(rootDir, jarModules?.keys.orEmpty(), inScope) { kind, value, sequence ->
+            listed.merge(kind to value, timeline.touched(sequence), ::minOf)
+        }
         val debug = HashMap<String, Int>()
         val debugTouch = { name: String, sequence: Int -> debug.merge(name, timeline.touched(sequence), ::minOf); Unit }
         // Why every class counts as touched, per table, as of the earliest such touch.
@@ -1352,11 +1369,12 @@ internal object CoverageDecoder {
                 touch(FIRST_TOUCH_ANY, 0)
                 touchNamedAndJars(FIRST_TOUCH_ANY, 0)
                 resource(RESOURCE_READ, FIRST_TOUCH_ANY, 0)
+                listings.all(0)
                 debugTouch(FIRST_TOUCH_ANY, 0)
             }
             val discovery = readTouches(
-                worker, number, inScope, touch, touchNamedAndJars, resourceSink(rootDir, resource), jars, debugTouch, metadataRead,
-                unobservedAt,
+                worker, number, inScope, touch, touchNamedAndJars, resourceSink(rootDir, resource), jars, listings, debugTouch,
+                metadataRead, unobservedAt,
             )
             // Project code that ran during discovery (a class orderer, a filter, a listener) was handed
             // every test class without a lookup by name, and may have kept what it read for later tests.
@@ -1387,11 +1405,13 @@ internal object CoverageDecoder {
         }
         // Checked, not assumed from the flag: a host that forks differently still gets the truth.
         val mode = if (isolated && testClasses.size <= 1 && null !in testClasses) MODE_ISOLATED else MODE_SHARED
-        val resourceRows = read.entries.sortedWith(compareBy({ it.key.first }, { it.key.second })).map { (key, sequence) ->
-            Tsv.join(jvm, sequence.toString(), key.first, key.second)
+        val kindRows = { touches: Map<Pair<String, String>, Int> ->
+            touches.entries.sortedWith(compareBy({ it.key.first }, { it.key.second })).map { (key, sequence) ->
+                Tsv.join(jvm, sequence.toString(), key.first, key.second)
+            }
         }
         return WorkerRecords(
-            lines, positions, rows(first), rows(named), Tsv.join(jvm, mode), unreadUnowned, resourceRows,
+            lines, positions, rows(first), rows(named), Tsv.join(jvm, mode), unreadUnowned, kindRows(read),
             rows(reached), rows(missed), rows(debug), metadataRows(first, firstOther), metadataRows(named, namedOther),
             discoveryTouched
                 .filter { name ->
@@ -1407,6 +1427,7 @@ internal object CoverageDecoder {
                     unobserved[UNOBSERVED_NAMED]?.let { Tsv.join(jvm, UNOBSERVED_NAMED, sequence.toString(), it.second) }
                 },
             ),
+            kindRows(listed),
         )
     }
 
@@ -1429,6 +1450,7 @@ internal object CoverageDecoder {
         touchNamed: (String, Int) -> Unit,
         resources: ResourceSink,
         jars: JarSink,
+        listings: ListingSink,
         /** Where [DEBUG_TOUCH_FILE]'s rows go: a class name, [FIRST_TOUCH_ANY] or [DEBUG_RECORDED]. */
         debug: (String, Int) -> Unit,
         /** Where a reviewed reader's reads of class files go: first touches no other touch dates. */
@@ -1451,6 +1473,7 @@ internal object CoverageDecoder {
             touchNamed(name, sequence)
             if (name == FIRST_TOUCH_ANY) {
                 resources.all(sequence)
+                listings.all(sequence)
                 debug(FIRST_TOUCH_ANY, if (planStarted) sequence else 0)
             }
         }
@@ -1505,11 +1528,17 @@ internal object CoverageDecoder {
                 TOUCH_JARS_RECORDED -> jars.recorded()
                 TOUCH_JAR_REACHED -> jars.reached(parts[2], sequence)
                 TOUCH_MISSED -> jars.missed(parts[2], sequence)
+                TOUCH_LISTINGS_RECORDED -> listings.recorded()
+                TOUCH_LISTED -> listings.directory(parts[2], sequence)
+                TOUCH_LISTED_ARCHIVE -> listings.archive(parts[2], sequence)
+                TOUCH_RESOURCE_NAME -> listings.name(parts[2], sequence)
+                TOUCH_LISTINGS_LOST -> listings.all(sequence)
                 TOUCH_JAR -> {
                     // Read whole by its own zip code: every entry of it. A jar outside the root holds
                     // no file the comparison hands over, so it reads none.
                     resources.archive(parts[2], sequence)
                     jars.opened(parts[2], sequence)
+                    listings.archive(parts[2], sequence)
                     val entries = runCatching { archiveEntries(parts[2]) }.getOrNull()
                     if (entries == null) {
                         all(sequence, "a jar read whole could not be listed: ${parts[2]}")
@@ -1562,6 +1591,52 @@ internal object CoverageDecoder {
             reached = { path, sequence -> reach(modules[path] ?: FIRST_TOUCH_ANY, sequence) },
             opened = { path, sequence -> modules[path]?.let { reach(it, sequence) } },
             missed = miss,
+            all = all,
+        )
+    }
+
+    /** Where [readTouches] reports what a JVM listed, and the class files it asked for as resources. */
+    private class ListingSink(
+        val recorded: () -> Unit,
+        val directory: (path: String, sequence: Int) -> Unit,
+        val archive: (path: String, sequence: Int) -> Unit,
+        val name: (name: String, sequence: Int) -> Unit,
+        val all: (sequence: Int) -> Unit,
+    )
+
+    /**
+     * Feeds [row] the rows of [LISTING_TOUCH_FILE]: the [LISTINGS_RECORDED] row once the JVM says it
+     * records them, each directory and archive by its path relative to [rootDir], each resource name
+     * that could be a class [inScope], and [FIRST_TOUCH_ANY] for what the JVM could not observe or this
+     * cannot key. Without [rootDir] no listing is known.
+     */
+    private fun listingSink(
+        rootDir: File?,
+        /** The library jars the JVM was told of; one opened whole from outside [rootDir] is no listing. */
+        libraries: Set<String>,
+        inScope: (String) -> Boolean,
+        row: (String, String, Int) -> Unit,
+    ): ListingSink {
+        val all = { sequence: Int ->
+            listOf(LISTING_DIRECTORY, LISTING_ARCHIVE, LISTING_NAME).forEach { row(it, FIRST_TOUCH_ANY, sequence) }
+        }
+        if (rootDir == null) {
+            all(0)
+            return ListingSink({}, { _, _ -> }, { _, _ -> }, { _, _ -> }, {})
+        }
+        return ListingSink(
+            recorded = { row(LISTINGS_RECORDED, "", 0) },
+            directory = { path, sequence ->
+                val key = if (path == FIRST_TOUCH_ANY) null else ClasspathFiles.keyOf(rootDir, path)
+                row(LISTING_DIRECTORY, key?.ifEmpty { "." } ?: FIRST_TOUCH_ANY, sequence)
+            },
+            archive = { path, sequence ->
+                val key = ClasspathFiles.keyOf(rootDir, path)
+                if (key != null || path !in libraries) {
+                    row(LISTING_ARCHIVE, key ?: path.replace(File.separatorChar, '/'), sequence)
+                }
+            },
+            name = { name, sequence -> if (namesForPath(name).any(inScope)) row(LISTING_NAME, name, sequence) },
             all = all,
         )
     }
@@ -1705,6 +1780,7 @@ internal object CoverageDecoder {
             (retained(METADATA_NAMED_TOUCH_FILE) + decoded.flatMap(WorkerRecords::metadataNamedTouches)).distinct().sorted(),
             (retained(DISCOVERY_TOUCH_FILE) + decoded.flatMap(WorkerRecords::discoveryTouches)).distinct().sorted(),
             (retained(UNOBSERVED_CAUSE_FILE) + decoded.flatMap(WorkerRecords::unobservedCauses)).distinct().sorted(),
+            (retained(LISTING_TOUCH_FILE) + decoded.flatMap(WorkerRecords::listingTouches)).distinct().sorted(),
         )
     }
 

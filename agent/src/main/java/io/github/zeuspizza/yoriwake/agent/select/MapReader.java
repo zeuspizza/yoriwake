@@ -224,6 +224,32 @@ public final class MapReader {
         }
     }
 
+    /**
+     * What each JVM listed, and the class files it asked for as resources, from {@link
+     * AgentContract#LISTING_TOUCH_FILE}: which JVMs recorded it, and the values of each kind over all
+     * of them. When each was listed is not kept: any one that could show a class is reason enough.
+     */
+    public static final class Listings {
+        private final Set<String> recorded;
+        private final Map<String, Set<String>> values;
+
+        Listings(Set<String> recorded, Map<String, Set<String>> values) {
+            this.recorded = recorded;
+            this.values = values;
+        }
+
+        /** Whether this JVM's listings were recorded; one that was not may have listed anything. */
+        public boolean recorded(String jvm) {
+            return recorded.contains(jvm);
+        }
+
+        /** The values of one kind, such as {@link AgentContract#LISTING_DIRECTORY}, sorted. */
+        public Set<String> values(String kind) {
+            Set<String> found = values.get(kind);
+            return found == null ? Collections.<String>emptySet() : found;
+        }
+    }
+
     /** Whether a map records the instrumentation scope its records were captured under. */
     public enum ScopeProvenance {
         /**
@@ -272,6 +298,7 @@ public final class MapReader {
         private ResourceReads resourceReads;
         private JarTouches jarTouches;
         private JarTouches missTouches;
+        private Listings listings;
         private JarTouches debugTouches;
         private final String unusableReason;
         private final Reason reason;
@@ -315,6 +342,7 @@ public final class MapReader {
             copy.resourceReads = resourceReads;
             copy.jarTouches = jarTouches;
             copy.missTouches = missTouches;
+            copy.listings = listings;
             copy.debugTouches = debugTouches;
             copy.metadataFirst = metadataFirst;
             copy.metadataNamed = metadataNamed;
@@ -435,6 +463,22 @@ public final class MapReader {
         /** The absent names each JVM looked up in a library module jar, by directory; null when the map records none. */
         public JarTouches missTouches() {
             return missTouches;
+        }
+
+        /** What each JVM listed; null when the map records none or it cannot be read. */
+        public Listings listings() {
+            return listings;
+        }
+
+        /** Every JVM a test of the map ran in. */
+        public Set<String> jvms() {
+            Set<String> jvms = new HashSet<>();
+            for (List<Position> ran : positions.values()) {
+                for (Position position : ran) {
+                    jvms.add(position.jvm());
+                }
+            }
+            return jvms;
         }
 
         /**
@@ -602,6 +646,7 @@ public final class MapReader {
         result.resourceReads = readResourceReads(new File(mapDir, AgentContract.RESOURCE_TOUCH_FILE));
         result.jarTouches = readJarTouches(new File(mapDir, AgentContract.JAR_TOUCH_FILE));
         result.missTouches = readJarTouches(new File(mapDir, AgentContract.MISS_TOUCH_FILE));
+        result.listings = readListings(new File(mapDir, AgentContract.LISTING_TOUCH_FILE));
         result.debugTouches = readJarTouches(new File(mapDir, AgentContract.DEBUG_TOUCH_FILE));
         result.instrumentationScope = scope;
         result.loadedClasses = loaded;
@@ -680,6 +725,40 @@ public final class MapReader {
             return null;
         }
         return new ResourceReads(recorded, sources, reads);
+    }
+
+    /** {@link AgentContract#LISTING_TOUCH_FILE}. Null when the file is missing or malformed, a kind this version does not know included. */
+    private static Listings readListings(File file) {
+        if (!file.isFile()) {
+            return null;
+        }
+        Set<String> recorded = new HashSet<>();
+        Map<String, Set<String>> values = new HashMap<>();
+        for (String kind : Arrays.asList(AgentContract.LISTING_DIRECTORY, AgentContract.LISTING_ARCHIVE, AgentContract.LISTING_NAME)) {
+            values.put(kind, new java.util.TreeSet<>());
+        }
+        try (BufferedReader reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.isEmpty()) {
+                    continue;
+                }
+                String[] parts = Tsv.split(line);
+                if (parts.length != 4 || parseSequence(parts[1]) == null) {
+                    return null;
+                }
+                if (AgentContract.LISTINGS_RECORDED.equals(parts[2])) {
+                    recorded.add(parts[0]);
+                } else if (values.containsKey(parts[2])) {
+                    values.get(parts[2]).add(parts[3]);
+                } else {
+                    return null;
+                }
+            }
+        } catch (IOException e) {
+            return null;
+        }
+        return new Listings(recorded, values);
     }
 
     /**

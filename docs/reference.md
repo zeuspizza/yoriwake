@@ -254,8 +254,8 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   it was), or the run is optimistic. A third exception selects nothing for the class: a capture of
   the whole task lists the classes its test JVMs loaded, and a class the capture held that is absent from that list, that no capturing
   test JVM loaded or read as a class or source file, and that JaCoCo was instrumenting under the
-  scope in force now is one no test depended on. It still forces when the class did not exist at the
-  capture, has no line a probe could fire on (a plain interface), is outside the packages the
+  scope in force now is one no test depended on. A class that did not exist at the capture is judged the
+  same way when [no test could have found it](#a-new-class). It still forces when the class has no line a probe could fire on (a plain interface), is outside the packages the
   build's sources declare, declares a constant, carries a class annotation, is named in a resource
   the task can read, or is a Kotlin class (except a file of nothing but `inline` functions, read
   through the classes that inlined it); when the capture left tests out for that run only
@@ -270,8 +270,8 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   an application another JVM runs (a server `docker compose` or a CI service started, a process the
   test starts), whose classes no list sees;
 - a changed source that compiles to a class the map never saw, when that class carries an
-  annotation, on itself or any member, other than the ones the Kotlin compiler writes on its own
-  (`annotations-unrecorded`); a map that recorded no annotations at all forces the same way. A new
+  annotation, on itself or any member, other than the ones the Kotlin compiler writes on its own (`annotations-unrecorded`), unless
+  [no test could have found it](#a-new-class); a map that recorded no annotations at all forces the same way. A new
   test class this task runs that declares a test is exempt, because its own tests run anyway. It
   loses the exemption when nothing vouches for it, and the message then says why: for example, it
   holds a compile-time constant another class could have copied (not private, stored in a field, or
@@ -813,6 +813,37 @@ entries (`gh cache delete`) and artifacts, and change the secret if it could be 
 names the variables, properties and files it still finds in a map. It cannot see one inside another
 value, such as an agent's option, so finding none does not clear a map recorded before.
 
+### A new class
+
+A class added since the capture is in nothing the map records. A test can still depend on it: one that
+lists a directory and checks every class in it, or asks for a file that was not there. So a new class
+runs only the tests of the changed classes that call it when no test JVM of the capture did anything
+that could have found it, and every test otherwise. These could have:
+
+- listing any directory below the root project (`File.list`, `Files.walk`, a classpath scan), whatever
+  the directory is and whether or not it is still there, or the entries of a jar that is not a library's;
+- asking for the class file or its source file as a resource, or looking the class up by name;
+- naming it: a compiled class outside the change, a resource, or a file a test read holds its name;
+- reading a file of a module's build directory that is not on the test classpath: the build can write a
+  list of its classes there just before the tests start;
+- anything that widens to every class (a child process, a native library that is not reviewed), and a
+  recording that is incomplete or older than this rule.
+
+A new class also runs everything when it carries an annotation that can be read at run time (one kept
+only in the class file, `RetentionPolicy.CLASS`, cannot), when no other class of its package that the capture held, itself unchanged, sits beside it in its output, when any module builds outside the root project, when the change adds more than 50 source files with new classes, and for every reason a class the
+capture held still forces. A new class of another module that declares a test counts whatever its
+annotations. One in the task's own test output keeps [its own rule](#when-it-refuses-to-select). The run
+says which of these it was.
+
+What the rule cannot see, each closed by [`loadedClassesStrict`](#closing-the-known-gaps):
+
+- a server, container or compiler daemon outside the test JVMs that scans the compiled classes;
+- a test that checks whether a directory exists, or a directory's or jar's time or size;
+- a list of classes in an encoded form, in a cache outside the root project, or written by the build just before the tests start to a place that is no module's build directory;
+- a copy of the classes outside the root project;
+- a file only probed for on disk under a name put together at run time, or by a class loader that is not
+  the JDK's and probes for files on its own.
+
 ## What coverage does not record
 
 Coverage records what each test executed. Some tests depend on a class without executing it, and
@@ -821,9 +852,8 @@ these are the rules that keep them selected:
 - **Annotations.** A framework's scan, condition, profile or qualifier, or an `@Aspect`'s pointcut,
   acts on a class through its annotations, and to read them it loads the class or opens its class
   file. The map holds both for every test, so a changed annotation runs the tests that executed,
-  loaded or read the class, as any other change to it does. A scan can also find a class by
-  listing a directory, which the map does not hold: a new class that carries an annotation runs
-  everything (see [above](#when-it-refuses-to-select)).
+  loaded or read the class, as any other change to it does. A scan can also find a class by listing a directory, which the map holds too: once
+  any test listed one, a new class runs everything (see [a new class](#a-new-class)).
 - **Rewritten bytes.** A weaver, a generator or a post-processor can change a class without
   touching its source. Such a class selects every test that executed it; one no test executed
   forces a full run. One exception: a class whose only difference is where its synthetic methods
@@ -2804,7 +2834,8 @@ element.
 
 - `loadedClassesStrict`: a class of the build that only a process outside the test JVMs loads, such
   as a server the tests start and call, is in no test JVM's loaded classes, so a change to it runs
-  no test ([State kept outside the test JVM](#what-is-not-supported)). Set, no list of the classes
+  no test ([State kept outside the test JVM](#what-is-not-supported)). Nor does a new class one of them
+  finds ([a new class](#a-new-class) lists what else that rule cannot see). Set, no list of the classes
   the test JVMs loaded is trusted or recorded, so a change to any class no test executes runs every
   test instead of none, from the run that sets it. The doctor offers it when Testcontainers is on
   the test runtime classpath or, on Gradle, when the test task depends on a task that starts a

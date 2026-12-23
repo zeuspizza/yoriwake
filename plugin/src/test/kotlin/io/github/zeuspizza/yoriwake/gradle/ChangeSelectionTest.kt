@@ -2072,6 +2072,7 @@ class ChangeSelectionTest {
         val after = establishAfterWidening(
             before, heldMap(dir, ordinary, inliner), facts,
             InlineWidening.widened(listOf(inliner, ordinary), setOf(inliner)), inlineOnly = emptySet(),
+            change = ChangeDetection.Change(emptySet(), emptyList()), unionFilter = null,
         )
 
         assertEquals(setOf(ordinary, inliner), after.provable)
@@ -2089,6 +2090,7 @@ class ChangeSelectionTest {
         val after = establishAfterWidening(
             before, heldMap(dir, ordinary), facts,
             InlineWidening.widened(listOf(ordinary), emptySet()), inlineOnly = setOf(ordinary),
+            change = ChangeDetection.Change(emptySet(), emptyList()), unionFilter = null,
         )
 
         assertEquals(emptySet(), after.provable)
@@ -2104,6 +2106,7 @@ class ChangeSelectionTest {
         val after = establishAfterWidening(
             Established(emptySet(), emptySet()), heldMap(dir, ordinary), facts,
             InlineWidening.widened(listOf(inliner, ordinary), setOf(inliner)), inlineOnly = emptySet(),
+            change = ChangeDetection.Change(emptySet(), emptyList()), unionFilter = null,
         )
 
         assertEquals(setOf(ordinary), after.provable)
@@ -2122,6 +2125,7 @@ class ChangeSelectionTest {
             Established(emptySet(), emptySet()), heldMap(dir, ordinary, "pkg.FooKt\$1"), facts,
             InlineWidening.widened(listOf(inliner, ordinary), setOf(inliner)), inlineOnly = emptySet(),
             recordedAs = { if (it == inliner) "pkg.FooKt\$1" else it },
+            change = ChangeDetection.Change(emptySet(), emptyList()), unionFilter = null,
         )
 
         assertEquals(setOf(ordinary, inliner), after.provable)

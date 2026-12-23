@@ -57,6 +57,9 @@ import java.util.stream.Stream;
  * variables the tests read, by name only, so a build can see the ones its environment fingerprint
  * does not compare. Reads of system properties are recorded the same way, by name only.
  *
+ * <p>Listings have one as well: a directory or an archive listed, and a class file asked for as a
+ * resource, can come across a class that does not exist yet, which no read or lookup names.
+ *
  * <p>The injected call is guarded by a null check and the sink never throws, so an open behaves
  * exactly as before.
  */
@@ -287,6 +290,60 @@ final class ReadHooks {
                     + "Ljava/lang/String;Ljava/lang/String;I)V",
             "java/lang/management/MonitorInfo.<init>(Ljava/lang/String;IILjava/lang/StackTraceElement;)V"));
 
+    /**
+     * Every way code comes across a file it has no name for, or asks for a class file as a resource: a
+     * directory listed through {@code File}, a jar's entries counted, and each lookup of a resource by
+     * the JDK's class loaders and module readers. The sink gets the directory, the zip or the name as
+     * the call starts, so one that finds nothing is seen too. The default provider's own listing is
+     * added per provider ({@link #LIST_PROVIDER}). The per-JDK scan checks these against every caller of
+     * the JDK's native directory calls, every class loader and every module reader.
+     */
+    static final String[][] LISTINGS = {
+        // Under every overload of list and listFiles, and a file: URL's listing of a directory.
+        {"java/io/File", "normalizedList", "()[Ljava/lang/String;", "0"},
+        // Lists nothing, but can change where a directory listed before leads, as PROVIDER_RELOCATIONS can.
+        {"java/io/File", "renameTo", "(Ljava/io/File;)Z", "-1"},
+        {"java/util/zip/ZipFile", "size", "()I", "0"},
+        {"java/lang/ClassLoader", "getResource", "(Ljava/lang/String;)Ljava/net/URL;", "1"},
+        {"java/lang/ClassLoader", "getResources", "(Ljava/lang/String;)Ljava/util/Enumeration;", "1"},
+        {"java/lang/ClassLoader", "findResource", "(Ljava/lang/String;Ljava/lang/String;)Ljava/net/URL;", "2"},
+        // A child-first loader asks these of itself, around getResource.
+        {"java/net/URLClassLoader", "findResource", "(Ljava/lang/String;)Ljava/net/URL;", "1"},
+        {"java/net/URLClassLoader", "findResources", "(Ljava/lang/String;)Ljava/util/Enumeration;", "1"},
+        // What Class.getResource and getResourceAsStream call in a named module.
+        {"jdk/internal/loader/BuiltinClassLoader", "findResource",
+            "(Ljava/lang/String;Ljava/lang/String;)Ljava/net/URL;", "2"},
+        {"jdk/internal/loader/BuiltinClassLoader", "findResourceAsStream",
+            "(Ljava/lang/String;Ljava/lang/String;)Ljava/io/InputStream;", "2"},
+        // A module read from a directory. One read from a jar looks its entries up through ZipFile.
+        {"jdk/internal/module/ModuleReferences$ExplodedModuleReader", "find", "(Ljava/lang/String;)Ljava/util/Optional;", "1"},
+        {"jdk/internal/module/ModuleReferences$ExplodedModuleReader", "open", "(Ljava/lang/String;)Ljava/util/Optional;", "1"},
+        {"jdk/internal/module/ModuleReferences$ExplodedModuleReader", "read", "(Ljava/lang/String;)Ljava/util/Optional;", "1"},
+    };
+
+    /** A directory listed relative to an open handle, hooked where this platform has it. */
+    static final String[][] HANDLE_LISTINGS = {
+        {"sun/nio/fs/UnixSecureDirectoryStream", "newDirectoryStream",
+            "(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Ljava/nio/file/SecureDirectoryStream;", "-1"},
+        {"sun/nio/fs/UnixSecureDirectoryStream", "move",
+            "(Ljava/nio/file/Path;Ljava/nio/file/SecureDirectoryStream;Ljava/nio/file/Path;)V", "-3"},
+    };
+
+    /**
+     * The default provider's ways to make a link or to put a directory elsewhere, each hooked as a read
+     * too ({@link #PROVIDER_READS}). The sink gets both paths, the link first.
+     */
+    static final String[][] PROVIDER_RELOCATIONS = {
+        {"copy", "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)V", "-3"},
+        {"move", "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)V", "-3"},
+        {"createSymbolicLink",
+            "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/attribute/FileAttribute;)V", "-3"},
+    };
+
+    /** The default file-system provider's listing, under every way {@code Files} lists or walks. */
+    static final String[] LIST_PROVIDER = {"newDirectoryStream",
+        "(Ljava/nio/file/Path;Ljava/nio/file/DirectoryStream$Filter;)Ljava/nio/file/DirectoryStream;", "1"};
+
     private ReadHooks() {}
 
     /** Why the hooks are not all in place, per kind; null when they are. */
@@ -306,13 +363,15 @@ final class ReadHooks {
         final String stacks;
         /** The property hooks report apart: missing them only leaves the properties read unnamed. */
         final String properties;
+        /** The listing hooks report apart: missing them only leaves what the JVM listed unknown. */
+        final String listings;
 
         Installed(String reads, String lookups, String environment) {
-            this(reads, lookups, environment, false, reads, reads, reads);
+            this(reads, lookups, environment, false, reads, reads, reads, reads);
         }
 
         Installed(String reads, String lookups, String environment, boolean resolving, String entries, String stacks,
-                String properties) {
+                String properties, String listings) {
             this.reads = reads;
             this.lookups = lookups;
             this.environment = environment;
@@ -320,6 +379,7 @@ final class ReadHooks {
             this.entries = entries;
             this.stacks = stacks;
             this.properties = properties;
+            this.listings = listings;
         }
     }
 
@@ -327,13 +387,14 @@ final class ReadHooks {
      * Installs every hook. Reads, definitions, child processes and native code report under
      * {@code reads}, since a miss in any of them hides a class from every rule; lookups under
      * {@code lookups}; reads of the environment under {@code environment}, and of system properties
-     * under {@code properties}. Each is null when all of its hooks are in place, or says why not.
+     * under {@code properties}; directory and archive listings and resource lookups under {@code
+     * listings}. Each is null when all of its hooks are in place, or says why not.
      */
     static Installed install(Instrumentation instrumentation, Consumer<Object> reads, Consumer<Object> lookups,
             Consumer<Object> defines, Consumer<Object> processes, Consumer<Object> natives,
             Consumer<Object> libraries, Consumer<Object> resolved, Consumer<Object> environment,
             Consumer<Object> entries, Consumer<Object> enumerations, Consumer<Object> stacks,
-            Consumer<Object> properties, Consumer<Object> parsedProperties) {
+            Consumer<Object> properties, Consumer<Object> parsedProperties, Consumer<Object> listings) {
         if (!instrumentation.isRetransformClassesSupported()) {
             String why = "this JVM cannot retransform classes";
             return new Installed(why, why, why);
@@ -349,6 +410,7 @@ final class ReadHooks {
         List<String[]> entryHooks = new ArrayList<>();
         List<String[]> stackHooks = new ArrayList<>();
         List<String[]> propertyHooks = new ArrayList<>();
+        List<String[]> listingHooks = new ArrayList<>();
         String stacksWhy = null;
         Injector injector;
         String providerWhy;
@@ -376,6 +438,7 @@ final class ReadHooks {
             parsedProperties.accept(Boolean.TRUE);
             holder.getField("PROP").set(null, properties);
             holder.getField("PARSED").set(null, parsedProperties);
+            holder.getField("LIST").set(null, listings);
             addAll(readHooks, READS, "SINK", false);
             providerWhy = addProviderHooks(readHooks);
             addAll(lookupHooks, LOOKUPS, "LOOKUP", false);
@@ -388,6 +451,9 @@ final class ReadHooks {
             addAll(entryHooks, ENUMERATIONS, "ENUM", true);
             addAll(propertyHooks, PROPERTIES, "PROP", false);
             addAll(propertyHooks, PARSED_PROPERTIES, "PARSED", false);
+            addAll(listingHooks, LISTINGS, "LIST", false);
+            addAll(listingHooks, HANDLE_LISTINGS, "LIST", true);
+            addProviderListing(listingHooks);
             for (String[] hook : STACKS) {
                 String key = hook[0] + '.' + hook[1] + hook[2];
                 if (declares(load(hook[0]), hook[1], hook[2])) {
@@ -404,7 +470,8 @@ final class ReadHooks {
             }
             List<String[]> all = new ArrayList<>();
             for (List<String[]> hooks : Arrays.asList(readHooks, lookupHooks, defineHooks, processHooks, nativeHooks,
-                    libraryHooks, resolutionHooks, environmentHooks, entryHooks, stackHooks, propertyHooks)) {
+                    libraryHooks, resolutionHooks, environmentHooks, entryHooks, stackHooks, propertyHooks,
+                    listingHooks)) {
                 all.addAll(hooks);
             }
             injector = new Injector(all);
@@ -439,7 +506,9 @@ final class ReadHooks {
                 : installed("entry", entryHooks, injector, failed);
         String stackWhy = stacksWhy != null ? stacksWhy : installed("stack", stackHooks, injector, failed);
         String propertiesWhy = installed("property", propertyHooks, injector, failed);
-        return new Installed(readsWhy, lookupsWhy, environmentWhy, resolving, entriesWhy, stackWhy, propertiesWhy);
+        String listingsWhy = installed("listing", listingHooks, injector, failed);
+        return new Installed(readsWhy, lookupsWhy, environmentWhy, resolving, entriesWhy, stackWhy, propertiesWhy,
+                listingsWhy);
     }
 
     /** Each hook with the holder field its sink sits in; when {@code ifPresent}, only where this JDK has it. */
@@ -475,6 +544,28 @@ final class ReadHooks {
             }
         }
         return channel ? null : "the default file-system provider " + provider.getName() + " has no newByteChannel";
+    }
+
+    /**
+     * Adds {@link #LIST_PROVIDER} for the class of the default provider that implements it; when none
+     * does, the hook is found nowhere and the listings are not recorded. A provider of the host's own
+     * makes every read unobserved, listings with them ({@link #addProviderHooks}).
+     */
+    private static void addProviderListing(List<String[]> into) {
+        Class<?> declaring = FileSystems.getDefault().provider().getClass();
+        while (!declares(declaring, LIST_PROVIDER[0], LIST_PROVIDER[1]) && declaring.getSuperclass() != FileSystemProvider.class
+                && declaring.getSuperclass() != null) {
+            declaring = declaring.getSuperclass();
+        }
+        into.add(new String[] {Type.getInternalName(declaring), LIST_PROVIDER[0], LIST_PROVIDER[1], LIST_PROVIDER[2], "LIST"});
+        for (Class<?> k = FileSystems.getDefault().provider().getClass(); k != null && k != FileSystemProvider.class;
+                k = k.getSuperclass()) {
+            for (String[] hook : PROVIDER_RELOCATIONS) {
+                if (declares(k, hook[0], hook[1])) {
+                    into.add(new String[] {Type.getInternalName(k), hook[0], hook[1], hook[2], "LIST"});
+                }
+            }
+        }
     }
 
     /** Whether {@code owner} itself declares a method or constructor with this name and descriptor, with a body. */
@@ -633,7 +724,7 @@ final class ReadHooks {
     /**
      * {@code public final class java.lang.YoriwakeReadSink} with one {@code public static volatile
      * Consumer} per sink: {@code SINK, LOOKUP, DEFINE, PROCESS, NATIVE, LIBRARY, RESOLVED, ENV, ENTRY,
-     * ENUM, STACK, PROP, PARSED}, and
+     * ENUM, STACK, PROP, PARSED, LIST}, and
      * {@code GUARD}, which {@link GuardHooks} sets; and the static {@code loaded} method that feeds
      * {@code RESOLVED}.
      */
@@ -642,7 +733,7 @@ final class ReadHooks {
         writer.visit(Opcodes.V11, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL | Opcodes.ACC_SYNTHETIC | Opcodes.ACC_SUPER,
                 HOLDER, null, "java/lang/Object", null);
         for (String field : new String[] {"SINK", "LOOKUP", "DEFINE", "PROCESS", "NATIVE", "LIBRARY", "RESOLVED", "ENV",
-                "GUARD", "ENTRY", "ENUM", "STACK", "PROP", "PARSED"}) {
+                "GUARD", "ENTRY", "ENUM", "STACK", "PROP", "PARSED", "LIST"}) {
             writer.visitField(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_VOLATILE, field,
                     "L" + CONSUMER + ";", null, null).visitEnd();
         }
@@ -753,20 +844,35 @@ final class ReadHooks {
     /** Prepends the sink call to each hooked method, and records which it found. */
     private static final class Injector implements ClassFileTransformer {
         final Set<String> found = java.util.concurrent.ConcurrentHashMap.newKeySet();
-        /** Owner, then name plus descriptor, to {slot, holder field}. */
-        final Map<String, Map<String, String[]>> wanted = new HashMap<>();
+        /** Owner, then name plus descriptor, to each hook's {slot, holder field}. */
+        final Map<String, Map<String, List<String[]>>> wanted = new HashMap<>();
 
         Injector(List<String[]> hooks) {
             for (String[] hook : hooks) {
                 wanted.computeIfAbsent(hook[0], owner -> new HashMap<>())
-                        .put(hook[1] + hook[2], new String[] {hook[3], hook[4]});
+                        .computeIfAbsent(hook[1] + hook[2], method -> new ArrayList<>())
+                        .add(new String[] {hook[3], hook[4]});
             }
+        }
+
+        private static MethodVisitor calling(String[] hook, MethodVisitor visitor) {
+            if (hook[0].equals("e")) {
+                return new EntryCall(visitor);
+            }
+            if (hook[0].equals("s")) {
+                return new StackCall(visitor);
+            }
+            if (hook[0].startsWith("r")) {
+                String[] slots = hook[0].substring(1).split(",");
+                return new ReturnCall(visitor, Integer.parseInt(slots[0]), Integer.parseInt(slots[1]));
+            }
+            return new SinkCall(visitor, Integer.parseInt(hook[0]), hook[1]);
         }
 
         @Override
         public byte[] transform(ClassLoader loader, String className, Class<?> redefined,
                 ProtectionDomain domain, byte[] bytes) {
-            Map<String, String[]> methods = redefined == null ? null : wanted.get(className);
+            Map<String, List<String[]>> methods = redefined == null ? null : wanted.get(className);
             if (methods == null) {
                 return null;
             }
@@ -781,20 +887,12 @@ final class ReadHooks {
                     public MethodVisitor visitMethod(int access, String name, String descriptor,
                             String signature, String[] exceptions) {
                         MethodVisitor visitor = super.visitMethod(access, name, descriptor, signature, exceptions);
-                        String[] hook = methods.get(name + descriptor);
-                        if (hook != null && (access & (Opcodes.ACC_NATIVE | Opcodes.ACC_ABSTRACT)) == 0) {
+                        List<String[]> hooks = methods.get(name + descriptor);
+                        if (hooks != null && (access & (Opcodes.ACC_NATIVE | Opcodes.ACC_ABSTRACT)) == 0) {
                             here.add(className + '.' + name + descriptor);
-                            if (hook[0].equals("e")) {
-                                return new EntryCall(visitor);
+                            for (String[] hook : hooks) {
+                                visitor = calling(hook, visitor);
                             }
-                            if (hook[0].equals("s")) {
-                                return new StackCall(visitor);
-                            }
-                            if (hook[0].startsWith("r")) {
-                                String[] slots = hook[0].substring(1).split(",");
-                                return new ReturnCall(visitor, Integer.parseInt(slots[0]), Integer.parseInt(slots[1]));
-                            }
-                            return new SinkCall(visitor, Integer.parseInt(hook[0]), hook[1]);
                         }
                         return visitor;
                     }

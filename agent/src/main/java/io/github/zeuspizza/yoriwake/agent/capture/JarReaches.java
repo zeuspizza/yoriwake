@@ -129,16 +129,21 @@ final class JarReaches {
     /**
      * The entry hooks' sink: {zip, name, entry or null} for every lookup of a jar entry by name. A
      * hit in a module jar reaches it; a miss there is kept until the window drains, and a hit
-     * anywhere answers a class miss of the same name.
+     * anywhere answers a class miss of the same name. {@link Listings} is told of every one, whether
+     * or not this JVM was told of any module jar.
      */
     void entry(Object looked) {
-        if (moduleJars == null || recorder.inside.get() != null) {
+        if (recorder.inside.get() != null) {
             return;
         }
         boolean[] mine = recorder.inside.enter();
         try {
             Object[] triple = (Object[]) looked;
             String name = (String) triple[1];
+            recorder.listings.entry(((ZipFile) triple[0]).getName(), name);
+            if (moduleJars == null) {
+                return;
+            }
             boolean found = triple[2] != null;
             String module = modulePath(((ZipFile) triple[0]).getName());
             if (found) {
@@ -176,14 +181,19 @@ final class JarReaches {
 
     /**
      * The enumeration hooks' sink: code listed a jar's entries, as a classpath scanner does. Listing
-     * a module jar reaches it, whatever the scanner then reads or finds nothing to read.
+     * a module jar reaches it, whatever the scanner then reads or finds nothing to read. {@link
+     * Listings} is told of every one, whether or not this JVM was told of any module jar.
      */
     void enumerated(Object zip) {
-        if (moduleJars == null || recorder.inside.get() != null) {
+        if (recorder.inside.get() != null) {
             return;
         }
         boolean[] mine = recorder.inside.enter();
         try {
+            recorder.listings.archive(((ZipFile) zip).getName());
+            if (moduleJars == null) {
+                return;
+            }
             String module = modulePath(((ZipFile) zip).getName());
             if (module != null) {
                 reached(module);

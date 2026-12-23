@@ -1412,9 +1412,9 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
     }
 
     @Test
-    fun `a class added after the capture forces until the next capture holds it`(@TempDir dir: File) {
-        // Absent from the union by construction, as from every touch: a test that lists the
-        // classes' directory depends on it without having read a file that existed then.
+    fun `a class added after the capture runs no test, and every test once one listed a directory`(@TempDir dir: File) {
+        // The union and the touches speak for the classes the capture held. A test that lists a directory
+        // below the root could have found the new one without having read a file that existed then.
         val project = committed(dir)
         FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
         assertNotNull(union(project))
@@ -1422,13 +1422,35 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
         git(project, "add", ".")
         git(project, "commit", "-q", "-m", "orphan")
 
-        val added = selectLib(project)
+        assertFalse("Running dev.demo.lib." in selectLib(project), "nothing calls the new class or could have found it")
 
-        assertContains(added, "Running dev.demo.lib.GreeterTest")
-        assertContains(added, "Running dev.demo.lib.CounterTest")
         FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
         editOrphan(project)
         assertFalse("Running dev.demo.lib." in selectLib(project), "an edit to a class the capture held")
+
+        File(project, "lib/src/main/java/dev/demo/lib/Orphan.java").delete()
+        File(project, "lib/src/test/java/dev/demo/lib/ListingTest.java").writeText(
+            """
+            package dev.demo.lib;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertTrue;
+            class ListingTest {
+                @Test void lists() { assertTrue(new java.io.File("src/main/java/dev/demo/lib").list().length > 0); }
+            }
+            """.trimIndent()
+        )
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "listing")
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
+        File(project, "lib/src/main/java/dev/demo/lib/Orphan.java").writeText(orphan(1))
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "orphan again")
+
+        val listed = selectLib(project)
+
+        assertContains(listed, "Running dev.demo.lib.GreeterTest")
+        assertContains(listed, "Running dev.demo.lib.CounterTest")
+        assertContains(listed, "Running dev.demo.lib.ListingTest")
     }
 
     @Test

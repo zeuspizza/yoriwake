@@ -185,7 +185,7 @@ val jdkIdentityTest by tasks.registering(Test::class) {
 }
 
 val jdkNestTest by tasks.registering(Test::class) {
-    onAgentJdk(listOf("JdkNestTest", "JdkBranchTest", "JdkStackScanTest"))
+    onAgentJdk(listOf("JdkNestTest", "JdkBranchTest", "JdkStackScanTest", "JdkListingScanTest"))
     withBootFixture()
     jvmArgs("--add-opens", "java.base/java.lang=ALL-UNNAMED")
 }

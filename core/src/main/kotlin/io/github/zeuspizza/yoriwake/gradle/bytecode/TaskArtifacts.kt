@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.bytecode
 
+import io.github.zeuspizza.yoriwake.gradle.change.RealPlace
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
 import org.objectweb.asm.Opcodes
@@ -279,7 +280,7 @@ internal class TaskArtifacts(
     }.getOrNull()
 
     /** A class's `SourceFile` attribute; "" when it has none, null when the bytes cannot be read. */
-    private fun sourceFileOf(bytes: ByteArray): String? = runCatching {
+    fun sourceFileOf(bytes: ByteArray): String? = runCatching {
         var source = ""
         ClassReader(bytes).accept(
             object : ClassVisitor(Opcodes.ASM9) {
@@ -481,6 +482,133 @@ internal class TaskArtifacts(
         }
         return namedInResources(listOf(prefix, internal)).isNotEmpty()
     }
+
+    /** The output directories and own jars that hold the class [name]; empty when one could not be read. */
+    fun outputsHolding(name: String): List<File> = runCatching {
+        val packageDir = name.substringBeforeLast('.', "").replace('.', '/')
+        val file = name.substringAfterLast('.') + ".class"
+        directories.filter { root -> packageDirs(root, packageDir).any { File(it, file).isFile } } +
+            ownJars.filter { jar -> classesInJar(jar, packageDir, name.substringAfterLast('.')).any { it.first == name } }
+    }.getOrDefault(emptyList())
+
+    /**
+     * Whether in every output directory and own jar that holds [name], versioned directories apart, some
+     * class of the same package that satisfies [witness] sits beside it. False when nothing holds it.
+     */
+    fun sitsBesideAnother(name: String, witness: (String) -> Boolean): Boolean = runCatching {
+        val packageDir = name.substringBeforeLast('.', "").replace('.', '/')
+        val file = name.substringAfterLast('.') + ".class"
+        val packageName = if (packageDir.isEmpty()) "" else packageDir.replace('/', '.') + "."
+        val beside = mutableListOf<List<String>>()
+        for (dir in directories.flatMap { packageDirs(it, packageDir) }) {
+            if (File(dir, file).isFile) beside += dir.list().orEmpty().toList()
+        }
+        for (jar in ownJars) {
+            ZipFile(jar).use { zip ->
+                zip.entries().asSequence().map { it.name }.filter { it.endsWith(".class") }
+                    .groupBy({ it.substringBeforeLast('/', "") }, { it.substringAfterLast('/') })
+                    .filterKeys { it.replace(VERSIONED_PACKAGE, "") == packageDir }
+                    .values.filterTo(beside) { file in it }
+            }
+        }
+        beside.isNotEmpty() && beside.all { siblings ->
+            siblings.any { it != file && it.endsWith(".class") && witness(packageName + it.removeSuffix(".class")) }
+        }
+    }.getOrDefault(false)
+
+    /** What a new source file could be written down as: its [classes], and its class and source [files] (`New.class`, `New.java`). */
+    class Mention(val classes: Set<String>, val files: Set<String>) {
+        private val qualified = classes + classes.map { it.replace('.', '/') }
+
+        /** Every form, for a text in which any occurrence counts. */
+        val forms: Set<String> = qualified + files
+
+        /** The last word of each form, by which a text is ruled out before [isIn] is asked. */
+        val words: Set<String> = (classes + files.map { it.substringBeforeLast('.') }).mapTo(mutableSetOf()) { WORD.findAll(it).lastOrNull()?.value.orEmpty() }
+
+        private val whole = qualified.map { Regex(Regex.escape(it) + "(?!$LETTER)") } + files.map { Regex("(?<!$LETTER)" + Regex.escape(it)) }
+
+        /** Whether [text] holds a form as a whole name: most class names begin or end another. */
+        fun isIn(text: String): Boolean = whole.any { it.containsMatchIn(text) }
+    }
+
+    /**
+     * Of [mentions], each written down in this build's own output, with where: a string of a compiled
+     * class for which [changed] is false, or a resource's path or content. The name of a class's own
+     * source file is not a mention. What cannot be searched to the end counts as a mention of every one.
+     */
+    fun mentionsOutside(mentions: Map<String, Mention>, changed: (String) -> Boolean): Map<String, String> {
+        val found = mutableMapOf<String, String>()
+        mentions.filterValues { mention -> mention.forms.any { form -> form.any { it.code > 127 } } }
+            .keys.associateWithTo(found) { "its name is not ASCII, so where it is written down cannot be told" }
+        fun unsearched(what: String) = (mentions.keys - found.keys).associateWithTo(found) { "$what could not be searched for its name" }
+        val needles = mentions.mapValues { (_, mention) -> mention.forms.flatMap { form -> OWN_RESOURCE_CHARSETS.map { form.toByteArray(it) } } }
+        fun search(path: String, size: Long, read: () -> ByteArray) {
+            val left = mentions - found.keys
+            if (left.isEmpty()) return
+            if (size > MAX_RESOURCE_BYTES) {
+                unsearched(path)
+            } else if (!path.endsWith(".class")) {
+                val bytes = read()
+                left.filter { (key, mention) -> mention.forms.any(path::contains) || needles.getValue(key).any { contains(bytes, it) } }
+                    .keys.associateWithTo(found) { "$path names it" }
+            } else if (!changed(path.replace(VERSIONED_ENTRY, "").removeSuffix(".class").replace('/', '.'))) {
+                mentionsIn(read(), left).associateWithTo(found) { "$path names it" }
+            }
+        }
+        var visited = 0
+        for (root in directories) {
+            val stack = ArrayDeque(listOf(root))
+            while (stack.isNotEmpty() && found.size < mentions.size) {
+                val directory = stack.removeLast()
+                val entries = directory.listFiles()
+                visited += entries?.size ?: 0
+                if (entries == null || visited > maxFiles) return found.also { unsearched(directory.path) }
+                for (entry in entries) {
+                    if (entry.isDirectory) stack.addLast(entry)
+                    else runCatching { search(entry.relativeTo(root).invariantSeparatorsPath, entry.length(), entry::readBytes) }.onFailure { unsearched(entry.path) }
+                }
+            }
+        }
+        for (jar in ownJars) {
+            runCatching {
+                ZipFile(jar).use { zip ->
+                    for (entry in zip.entries()) {
+                        if (!entry.isDirectory) search(entry.name, entry.size) { zip.getInputStream(entry).use { it.readBytes() } }
+                    }
+                }
+            }.onFailure { unsearched(jar.path) }
+        }
+        return found
+    }
+
+    /** The keys of [mentions] a UTF-8 entry of the class's constant pool holds: literals, annotation values and descriptors alike. */
+    private fun mentionsIn(bytes: ByteArray, mentions: Map<String, Mention>): Set<String> {
+        val byWord = mutableMapOf<String, MutableList<String>>()
+        mentions.forEach { (key, mention) -> mention.words.forEach { byWord.getOrPut(it) { mutableListOf() } += key } }
+        val reader = ClassReader(bytes)
+        val found = mutableSetOf<String>()
+        for (index in 1 until reader.itemCount) {
+            val offset = reader.getItem(index)
+            if (offset == 0 || bytes[offset - 1].toInt() != UTF8_ENTRY) continue
+            val text = String(bytes, offset + 2, reader.readUnsignedShort(offset), Charsets.UTF_8)
+            // A form with no word in it, such as `$`, is asked for in every text.
+            val asked = WORD.findAll(text).flatMapTo(byWord[""].orEmpty().toMutableSet()) { byWord[it.value].orEmpty() }
+            val named = asked.filter { mentions.getValue(it).isIn(text) }
+            if (named.isEmpty()) continue
+            val literal = (1 until reader.itemCount).any { other ->
+                reader.getItem(other).let { it != 0 && bytes[it - 1].toInt() == STRING_ENTRY && reader.readUnsignedShort(it) == index }
+            }
+            if (literal || text != sourceFileOf(bytes)) found += named
+        }
+        return found
+    }
+
+    /** Whether [file] is an entry of the classpath or lies in a directory of it. */
+    fun onClasspath(file: File): Boolean = runCatching {
+        val path = RealPlace.of(file).toPath()
+        (directories + jars).any { path.startsWith(RealPlace.of(it).toPath()) }
+    }.getOrDefault(false)
 
     /**
      * The library on this task's classpath that runs code in child JVMs the agent cannot see, which
@@ -1300,6 +1428,17 @@ internal class TaskArtifacts(
          * `classes/<language>/<sourceSet>` is three, Maven's `test-classes` one.
          */
         const val CLASS_ROOT_DEPTH = 4
+
+        /** A character a class name goes on with, `$` aside: a nested class's name mentions its outer one. */
+        const val LETTER = "[\\p{L}\\p{N}_]"
+        val WORD = Regex("$LETTER+")
+
+        /** The tags of a constant pool's `CONSTANT_Utf8` and `CONSTANT_String` entries. */
+        const val UTF8_ENTRY = 1
+        const val STRING_ENTRY = 8
+
+        /** As [VERSIONED_ENTRY], for a package's directory: the default package's ends with the number. */
+        val VERSIONED_PACKAGE = Regex("^META-INF/versions/([0-9]+)(/|$)")
 
         /** A multi-release jar's `META-INF/versions/<n>/` prefix. */
         val VERSIONED_ENTRY = Regex("^META-INF/versions/([0-9]+)/")

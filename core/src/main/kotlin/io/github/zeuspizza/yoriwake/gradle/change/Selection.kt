@@ -43,6 +43,8 @@ internal data class Established(
      * for it does not hold it. The classes that inlined one stand in for it; see [widenForInlining].
      */
     val inlinedAway: Set<String> = emptySet(),
+    /** What [UnfoundClasses] made of the changed files with a class the capture did not hold. */
+    val unfound: UnfoundClasses.Verdict = UnfoundClasses.Verdict.NONE,
 )
 
 internal fun establish(
@@ -64,6 +66,7 @@ internal fun establish(
     // A task that runs builds in child JVMs is one the union cannot speak for; the reason belongs
     // to the task, not to any one class.
     val runner = artifacts.unobservedJvmRunner()
+    var unfound = UnfoundClasses.Verdict.NONE
     val verdicts = if (runner != null) {
         report(
             "this task runs code in child JVMs the agent cannot observe ($runner is on " +
@@ -74,10 +77,11 @@ internal fun establish(
             AbsenceEvidence.Verdict(false, "this task runs code in JVMs the agent cannot see")
         }
     } else {
+        val absent = absenceVerdicts(report, mapDir, change.classPrefixes, artifacts)
+        unfound = unfoundOf(absent, mapDir, artifacts, change, facts, unionFilter)
         AbsenceEvidence.unannotated(
-            absenceVerdicts(report, mapDir, change.classPrefixes, artifacts),
-            artifacts::classesFor,
-        ) { prefix -> artifacts.onlyInTestOutput(artifacts.classesFor(prefix)) }
+            absent, artifacts::classesFor, { prefix -> artifacts.onlyInTestOutput(artifacts.classesFor(prefix)) }, unfound.newClasses,
+        )
     }
     // Living in the test output is not enough: a constants-only fixture is discovered by nothing,
     // inlined into every test that reads it and never covered. So a test class must clear the same
@@ -92,8 +96,8 @@ internal fun establish(
             !artifacts.namedOutsideItself(prefix)
     }
     // A test class discovery runs is judged by its own tests, so a new one is no absence at all;
-    // any other class the capture did not hold forces, as before there was a union.
-    val unheld = unheldAtCapture(mapDir, verdicts.filterValues { it.provable }.keys - exemptTestClasses, artifacts, recordedAs)
+    // any other class the capture did not hold forces unless no test could have found it.
+    val unheld = unheldAtCapture(mapDir, verdicts.filterValues { it.provable }.keys - exemptTestClasses, artifacts, recordedAs, unfound)
     val gated = verdicts + unheld
     // The same gates with the Kotlin refusal waived, which only the inlining classes can answer for.
     val inlineOnly = change.inlineOnly.intersect(change.classPrefixes)
@@ -103,7 +107,8 @@ internal fun establish(
         val candidates = AbsenceEvidence.unannotated(
             absenceVerdicts({}, mapDir, inlineOnly, artifacts, inlinesAccountedFor = true),
             artifacts::classesFor,
-        ) { prefix -> artifacts.onlyInTestOutput(artifacts.classesFor(prefix)) }
+            { prefix -> artifacts.onlyInTestOutput(artifacts.classesFor(prefix)) },
+        )
             .filterValues { it.provable }.keys
             .let { it - unheldAtCapture(mapDir, it, artifacts, recordedAs).keys }
         if (candidates.isEmpty()) emptySet() else runCatching {
@@ -122,7 +127,26 @@ internal fun establish(
         refusals = gated
             .filterValues { !it.provable }
             .mapValues { (_, verdict) -> verdict.reason.orEmpty() },
+        unfound = unfound,
     )
+}
+
+/** [UnfoundClasses.judge] over the files [absent] vouches for that are not this task's own test output. */
+private fun unfoundOf(
+    absent: Map<String, AbsenceEvidence.Verdict>,
+    mapDir: File,
+    artifacts: TaskArtifacts,
+    change: ChangeDetection.Change,
+    facts: ClasspathView,
+    unionFilter: String?,
+    /** An earlier answer, whose refused files keep their reasons. */
+    earlier: UnfoundClasses.Verdict = UnfoundClasses.Verdict.NONE,
+): UnfoundClasses.Verdict {
+    val candidates = absent.filter { (prefix, verdict) -> verdict.provable && !artifacts.onlyInTestOutput(artifacts.classesFor(prefix)) }.keys - earlier.reasons.keys
+    val held = (if (candidates.isEmpty()) null else CoverageDecoder.readClassDigests(mapDir))
+        ?: return UnfoundClasses.Verdict(emptySet(), emptySet(), earlier.reasons)
+    val now = UnfoundClasses.judge(candidates, mapDir, artifacts, change, facts, unionFilter, held)
+    return UnfoundClasses.Verdict(now.unfound, now.newClasses, earlier.reasons + now.reasons)
 }
 
 /**
@@ -147,6 +171,9 @@ internal fun establishAfterWidening(
     inlineOnly: Set<String>,
     /** The name a class was recorded under, as for [establish]. */
     recordedAs: (String) -> String = { it },
+    /** The change and the union filter [establish] was given. */
+    change: ChangeDetection.Change,
+    unionFilter: String?,
 ): Established {
     val candidates = widening.prefixes.toSet() - established.provable - inlineOnly
     if (candidates.isEmpty()) return established
@@ -154,11 +181,12 @@ internal fun establishAfterWidening(
         TaskArtifacts(facts.classpathFiles(), facts.buildDirs.values, facts.testOutputFiles())
     }.getOrNull() ?: return established
     if (artifacts.runsCodeInUnobservedJvms()) return established
+    val absent = absenceVerdicts({}, mapDir, candidates, artifacts, inlinesAccountedFor = true)
+    val unfound = unfoundOf(absent, mapDir, artifacts, change, facts, unionFilter, established.unfound)
     val verdicts = AbsenceEvidence.unannotated(
-        absenceVerdicts({}, mapDir, candidates, artifacts, inlinesAccountedFor = true),
-        artifacts::classesFor,
-    ) { prefix -> artifacts.onlyInTestOutput(artifacts.classesFor(prefix)) }
-    val gated = verdicts + unheldAtCapture(mapDir, verdicts.filterValues { it.provable }.keys, artifacts, recordedAs)
+        absent, artifacts::classesFor, { prefix -> artifacts.onlyInTestOutput(artifacts.classesFor(prefix)) }, unfound.newClasses,
+    )
+    val gated = verdicts + unheldAtCapture(mapDir, verdicts.filterValues { it.provable }.keys, artifacts, recordedAs, unfound)
     return established.copy(
         provable = established.provable + gated.filterValues { it.provable }.keys,
         refusals = established.refusals - candidates + gated
@@ -730,9 +758,11 @@ internal fun widenForInlining(
     recordedAs: (String) -> String = { it },
     /** [Established.testClassRefusals], for the annotation refusal to say why a test class is not exempt. */
     testClassRefusals: Map<String, String> = emptyMap(),
+    /** [Established.unfound], whose files the annotation refusal does not force on. */
+    unfound: UnfoundClasses.Verdict = UnfoundClasses.Verdict.NONE,
 ): InlineWidening = widen(
     prefixes, facts, recordedConstants, inlinableSourceChanged, digestRule, recordedAnnotations, ownTestClasses,
-    inlinedAway, lineOnly, inlineSources, recordedJacoco, recordedAs, testClassRefusals,
+    inlinedAway, lineOnly, inlineSources, recordedJacoco, recordedAs, testClassRefusals, unfound,
 ).let { widening -> if (lineOnly == null) widening else widening.withLines(widening.lines ?: LineOnly.NONE) }
 
 private fun widen(
@@ -749,6 +779,7 @@ private fun widen(
     recordedJacoco: String?,
     recordedAs: (String) -> String,
     testClassRefusals: Map<String, String>,
+    unfound: UnfoundClasses.Verdict,
 ): InlineWidening {
     val artifacts = runCatching {
         TaskArtifacts(facts.classpathFiles(), facts.buildDirs.values, facts.testOutputFiles())
@@ -817,7 +848,7 @@ private fun widen(
         ).withLines(lines)
     }
     // Last, so every refusal above keeps its own token when both apply.
-    annotationRefusal(prefixes, recordedAnnotations, ownTestClasses, recordedAs, testClassRefusals, artifacts::classesFor)
+    annotationRefusal(prefixes, recordedAnnotations, ownTestClasses, recordedAs, testClassRefusals, unfound, artifacts::classesFor)
         ?.let { return it.withDigest(digest).withLines(lines) }
     if (bytesUnknown) return bytesRefusal(digest).withLines(lines)
     // Asked per file, since the scan above answers for the change set as a whole. A scan that
@@ -1050,7 +1081,8 @@ internal fun absenceVerdicts(
  *
  * The union and the touches speak for the classes the capture held. One added since is absent from
  * both whatever depends on it: a test that lists the classes' directory would see it without having
- * read a file that existed then. Without the table, nothing is known to have been held.
+ * read a file that existed then. One of [unfound] is let through, since no test could have. Without the
+ * table, nothing is known to have been held.
  */
 private fun unheldAtCapture(
     mapDir: File,
@@ -1058,6 +1090,7 @@ private fun unheldAtCapture(
     artifacts: TaskArtifacts,
     /** The name a class was held under: a moved file's class was held under the old file's. */
     recordedAs: (String) -> String,
+    unfound: UnfoundClasses.Verdict = UnfoundClasses.Verdict.NONE,
 ): Map<String, AbsenceEvidence.Verdict> {
     if (prefixes.isEmpty()) {
         return emptyMap()
@@ -1066,9 +1099,10 @@ private fun unheldAtCapture(
         ?: return prefixes.associateWith {
             AbsenceEvidence.Verdict(false, "the map records no class digests, so the capture's classes are unknown")
         }
-    return prefixes.mapNotNull { prefix ->
+    return (prefixes - unfound.unfound).mapNotNull { prefix ->
         artifacts.classesFor(prefix)?.firstOrNull { (name, _) -> recordedAs(name) !in held }?.let { (name, _) ->
-            prefix to AbsenceEvidence.Verdict(false, "the capture did not hold $name")
+            val why = unfound.reasons[prefix]?.let { ", and $it" }.orEmpty()
+            prefix to AbsenceEvidence.Verdict(false, "the capture did not hold $name$why")
         }
     }.toMap()
 }
@@ -1529,9 +1563,9 @@ internal fun scopedChange(
  * forces. A class it holds never forces here, whatever its annotations are now, and neither does
  * one that is gone: an annotation acts only through a class someone loaded or a class file someone
  * read, both of which the map records per test, and the comparison of compiled classes selects
- * those tests. A class it lacks is new: a scan can find it by listing a directory, which the map
- * records nowhere, so it forces if it carries an annotation someone wrote
- * ([Recordability.carriesOnlyCompilerWrittenAnnotations]).
+ * those tests. A class it lacks is new: a scan can find it by listing a directory, so it forces if it
+ * carries an annotation someone wrote ([Recordability.carriesOnlyCompilerWrittenAnnotations]), unless
+ * its file is one of [unfound].
  *
  * A new test class this task runs is exempt, because its own tests are selected anyway, as tests
  * the map has no record of. That is a class from [ownTestClasses] that itself declares a test
@@ -1547,6 +1581,8 @@ internal fun annotationRefusal(
     recordedAs: (String) -> String = { it },
     /** [Established.testClassRefusals]: named in the refusal of a new class that declares a test. */
     testClassRefusals: Map<String, String> = emptyMap(),
+    /** [Established.unfound] as [establish] judged it; a Kotlin file is judged only after this. */
+    unfound: UnfoundClasses.Verdict = UnfoundClasses.Verdict.NONE,
     classesOf: (String) -> List<Pair<String, ByteArray>>?,
 ): InlineWidening? = runCatching {
     fun refuse(kind: RefusalKind, name: String, why: String) = InlineWidening.refuse(
@@ -1582,11 +1618,13 @@ internal fun annotationRefusal(
             if (prefix in ownTestClasses && Recordability.declaresTestMethod(bytes)) continue
             if (prefix in ownTestClasses && closureOfFeatures(name, bytes, prefix, classes)) continue
             if (compilerWritten) continue
+            if (prefix in unfound.unfound) continue
             val notExempt = testClassRefusals[prefix]?.takeIf { Recordability.declaresTestMethod(bytes) }
             return@runCatching refuse(
                 RefusalKind.ANNOTATIONS_UNRECORDED, name,
                 "is new and carries annotations the map did not record" +
-                    notExempt?.let { "; the new-test exemption does not apply: $it" }.orEmpty(),
+                    notExempt?.let { "; the new-test exemption does not apply: $it" }.orEmpty() +
+                    unfound.reasons[prefix]?.let { "; $it" }.orEmpty(),
             )
         }
     }
