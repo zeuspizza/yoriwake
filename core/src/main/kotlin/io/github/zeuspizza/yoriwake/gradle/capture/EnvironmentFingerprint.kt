@@ -39,6 +39,16 @@ internal object EnvironmentFingerprint {
      */
     val FIXED_VARIABLES = listOf("LANG", "LC_ALL", "TZ")
 
+    /**
+     * Starts the component a recording under a strict setting writes for it, the setting's name after
+     * it. A run without the setting does not compare it, and a map without it is no match for a run
+     * with the setting: its recording did not look for what the setting looks for.
+     */
+    const val STRICT = "strict."
+
+    /** A [STRICT] component's value when the setting found nothing. */
+    const val NOTHING_FOUND = "none"
+
     private const val PROPERTY = "sys:"
     private const val VARIABLE = "env:"
     private const val JDK_VERSION = "jdk.version"
@@ -203,6 +213,7 @@ internal object EnvironmentFingerprint {
                 when {
                     component.startsWith(PROPERTY) -> !rules.ignoresProperty(component.removePrefix(PROPERTY))
                     component.startsWith(VARIABLE) -> rules.comparesVariable(component.removePrefix(VARIABLE))
+                    component.startsWith(STRICT) -> component in current.components
                     else -> true
                 }
             }
@@ -263,6 +274,22 @@ internal object EnvironmentFingerprint {
         records.writePending(mapDir, compute(view, saltOf(mapDir), rules).components)
     }
 
+    /**
+     * Puts what the [STRICT] [components] found over the pending fingerprint's own, for what a
+     * `doFirst` of the build changed since it was written. Finding nothing changes nothing, as another
+     * task recording into the same map may have found something, and nothing pending stays nothing.
+     */
+    fun amendPending(mapDir: File, components: Map<String, String>) {
+        val pending = readPending(mapDir) ?: return
+        val found = components.filterValues { it != NOTHING_FOUND }
+        if (found.any { (name, value) -> pending[name] != value }) records.writePending(mapDir, (pending + found).toSortedMap(ORDER))
+    }
+
+    /** Whether a recording under a strict setting found its gap for a JVM of this map. */
+    fun strictFound(mapDir: File): Boolean = records.readBlocks(mapDir).orEmpty().values.any { components ->
+        components.any { (name, value) -> name.startsWith(STRICT) && value != NOTHING_FOUND }
+    }
+
     /** The map's salt, created when it has none. */
     fun saltOf(mapDir: File): ByteArray {
         mapDir.mkdirs()
@@ -312,6 +339,11 @@ internal object EnvironmentFingerprint {
      * that leaves them out, so one run names the properties to ignore rather than one per run.
      */
     private fun describe(component: String, recorded: String?, now: String?, others: List<String> = emptyList()): String {
+        if (component.startsWith(STRICT)) {
+            val setting = component.removePrefix(STRICT)
+            return if (recorded == null) "the map was recorded without $setting, and a run under it trusts only one recorded with it"
+            else "$setting found $recorded when the map was recorded and $now now"
+        }
         val what = when {
             recorded == null -> "$component is set now and was not when the map was recorded"
             now == null -> "$component was set when the map was recorded and is not now"

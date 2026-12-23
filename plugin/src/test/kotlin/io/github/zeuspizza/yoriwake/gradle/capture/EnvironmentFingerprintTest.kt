@@ -421,4 +421,39 @@ class EnvironmentFingerprintTest {
         EnvironmentFingerprint.write(mapDir, retained = emptyList(), decodedJvms = listOf("run/worker-1"), pending = null)
         assertIs<Verdict.Unrecorded>(EnvironmentFingerprint.check(mapDir, view(), rules()).verdict)
     }
+
+    private fun strict(value: String?) = view().copy(plain = value?.let { mapOf("strict.javaAgentStrict" to it) }.orEmpty())
+
+    @Test
+    fun `a map recorded without a strict setting is no match for a run with it, and a run without it compares nothing of it`() {
+        recordedUnder(strict(null))
+        val unvouched = assertIs<Verdict.Changed>(EnvironmentFingerprint.check(mapDir, strict("none"), rules()).verdict)
+        assertContains(unvouched.reason, "the map was recorded without javaAgentStrict")
+
+        recordedUnder(strict("none"))
+        assertEquals(Verdict.Matches, EnvironmentFingerprint.check(mapDir, strict("none"), rules()).verdict)
+        assertEquals(Verdict.Matches, EnvironmentFingerprint.check(mapDir, strict(null), rules()).verdict)
+
+        assertFalse(EnvironmentFingerprint.strictFound(mapDir))
+
+        recordedUnder(strict("apm.jar"))
+        assertTrue(EnvironmentFingerprint.strictFound(mapDir))
+        val found = assertIs<Verdict.Changed>(EnvironmentFingerprint.check(mapDir, strict("none"), rules()).verdict)
+        assertContains(found.reason, "javaAgentStrict found apm.jar when the map was recorded and none now")
+    }
+
+    @Test
+    fun `what is found after the environment was read replaces only its own component`() {
+        EnvironmentFingerprint.writePending(mapDir, strict("none"), rules())
+        val before = EnvironmentFingerprint.readPending(mapDir)!!
+
+        EnvironmentFingerprint.amendPending(mapDir, mapOf("strict.javaAgentStrict" to "apm.jar"))
+
+        assertEquals(before + ("strict.javaAgentStrict" to "apm.jar"), EnvironmentFingerprint.readPending(mapDir))
+        EnvironmentFingerprint.amendPending(mapDir, mapOf("strict.javaAgentStrict" to "none"))
+        assertEquals("apm.jar", EnvironmentFingerprint.readPending(mapDir)?.get("strict.javaAgentStrict"), "a second task that found nothing")
+        File(mapDir, EnvironmentFingerprint.PENDING_FILE).delete()
+        EnvironmentFingerprint.amendPending(mapDir, mapOf("strict.javaAgentStrict" to "apm.jar"))
+        assertFalse(File(mapDir, EnvironmentFingerprint.PENDING_FILE).exists(), "a run that records nothing keeps nothing pending")
+    }
 }

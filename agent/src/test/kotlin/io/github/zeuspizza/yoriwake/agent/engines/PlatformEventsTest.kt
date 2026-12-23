@@ -5,6 +5,7 @@ import io.github.zeuspizza.yoriwake.agent.capture.CaptureAccess
 import io.github.zeuspizza.yoriwake.agent.capture.JacocoAgent
 import io.github.zeuspizza.yoriwake.agent.capture.ProbeReporter
 import io.github.zeuspizza.yoriwake.agent.capture.ProbeResult
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.util.ServiceLoader
@@ -90,6 +91,43 @@ class PlatformEventsTest {
         }
 
         assertContains(reporter.results.single().diagnostic(), "Agent found but unusable")
+    }
+
+    /** Whether the listener takes a plan that starts now, told by its probe. */
+    private fun takesAPlan(): Boolean {
+        val reporter = RecordingReporter()
+        val events = PlatformEvents({ AgentLookup.Result.found(FakeAgent()) }, reporter)
+        events.testPlanExecutionStarted(null)
+        events.testPlanExecutionFinished(null)
+        return reporter.results.isNotEmpty()
+    }
+
+    @Test
+    fun `under nestedLauncherStrict a plan started while a launcher discovers is nested, and nothing is taken of it`() {
+        val discovery = DiscoveryEvents()
+        try {
+            discovery.launcherDiscoveryStarted(null)
+            assertFalse(PlatformEvents.nestedInDiscovery(), "without the setting")
+            assertTrue(takesAPlan(), "without the setting")
+
+            System.setProperty(AgentContract.NESTED_LAUNCHER_STRICT_PROPERTY, "true")
+            assertTrue(PlatformEvents.nestedInDiscovery())
+            assertFalse(takesAPlan())
+        } finally {
+            discovery.launcherDiscoveryFinished(null)
+            assertFalse(PlatformEvents.nestedInDiscovery(), "once the discovery is done")
+            assertTrue(takesAPlan(), "once the discovery is done")
+            System.clearProperty(AgentContract.NESTED_LAUNCHER_STRICT_PROPERTY)
+        }
+    }
+
+    @Test
+    fun `the discovery listener is discoverable through the JUnit Platform service loader`() {
+        val listeners = ServiceLoader.load(
+            org.junit.platform.launcher.LauncherDiscoveryListener::class.java, PlatformEventsTest::class.java.classLoader,
+        ).toList()
+
+        assertTrue(listeners.any { it is DiscoveryEvents }, "found ${listeners.map { it::class.java.name }}")
     }
 
     @Test

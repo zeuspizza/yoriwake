@@ -141,6 +141,15 @@ internal object ProjectSettings {
         SettingsCatalog.lineEndingsStrict to { s: Source ->
             s.settings.lineEndingsStrict ?: s.extension { it.lineEndingsStrict.getOrElse(false) } ?: false
         },
+        SettingsCatalog.javaAgentStrict to { s: Source ->
+            s.settings.javaAgentStrict ?: s.extension { it.javaAgentStrict.getOrElse(false) } ?: false
+        },
+        SettingsCatalog.nestedLauncherStrict to { s: Source ->
+            s.settings.nestedLauncherStrict ?: s.extension { it.nestedLauncherStrict.getOrElse(false) } ?: false
+        },
+        SettingsCatalog.wrappedActionsStrict to { s: Source ->
+            s.settings.wrappedActionsStrict ?: s.extension { it.wrappedActionsStrict.getOrElse(false) } ?: false
+        },
         SettingsCatalog.strict to { s: Source -> s.settings.strict ?: s.extension { it.strict.getOrElse(false) } ?: false },
     )
 

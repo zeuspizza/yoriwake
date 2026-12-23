@@ -56,6 +56,9 @@ internal object DoctorGaps {
         SettingsCatalog.otherModulesStrict to Detector.Task(::otherModules),
         SettingsCatalog.ideStateStrict to Detector.Task(::ideStateReads),
         SettingsCatalog.lineEndingsStrict to Detector.Task(::convertedResources),
+        SettingsCatalog.javaAgentStrict to Detector.Task(::javaAgents),
+        SettingsCatalog.nestedLauncherStrict to Detector.Task(::deactivatedListener),
+        SettingsCatalog.wrappedActionsStrict to Detector.Task(::wrappedActions),
     )
 
     /**
@@ -97,6 +100,12 @@ internal object DoctorGaps {
             "a commit's paths do not show whether a reviewed native library reads a changed class",
         SettingsCatalog.lineEndingsStrict.closes!!.token to
             "a commit's paths do not show which checkout the map or selection record comes from",
+        SettingsCatalog.javaAgentStrict.closes!!.token to
+            "a commit's paths do not show what a Java agent rewrites",
+        SettingsCatalog.nestedLauncherStrict.closes!!.token to
+            "a commit's paths do not show whether a test starts a JUnit launcher",
+        SettingsCatalog.wrappedActionsStrict.closes!!.token to
+            "a commit's paths do not show what a wrapper around the test task's actions does",
     )
 
     /**
@@ -370,6 +379,32 @@ internal object DoctorGaps {
             listOf(firstOf(files)),
         )
     }
+
+    /** Java agents the test JVM starts with besides yoriwake's and JaCoCo's, as the build configures them. */
+    private fun javaAgents(facts: Doctor.TaskFacts): Outcome? {
+        val agents = facts.hostEvidence[SettingsCatalog.javaAgentStrict.closes!!.token].orEmpty()
+        return if (agents.isEmpty()) null else Evidence(
+            "the test JVM starts with ${if (agents.size == 1) "a Java agent" else "Java agents"} yoriwake does not know, " +
+                "which can rewrite JDK methods unseen",
+            agents,
+        )
+    }
+
+    /** A pattern that switches yoriwake's JUnit Platform listener off, on a task that runs on the Platform. */
+    private fun deactivatedListener(facts: Doctor.TaskFacts): Outcome? {
+        val found = facts.hostEvidence[SettingsCatalog.nestedLauncherStrict.closes!!.token].orEmpty()
+        return if (found.isEmpty() || facts.framework != Audit.TaskFacts.PLATFORM) null else Evidence(
+            "the build switches yoriwake's JUnit Platform listener off, so a launcher a test starts cannot be told from the task's own",
+            found,
+        )
+    }
+
+    /** Test task actions the build wrapped by the time the task graph was ready, yoriwake's own among them (Gradle only). */
+    private fun wrappedActions(facts: Doctor.TaskFacts): Outcome? =
+        if (facts.hostEvidence[SettingsCatalog.wrappedActionsStrict.closes!!.token].isNullOrEmpty()) null else Evidence(
+            "the build wraps the test task's actions, yoriwake's last look at the task among them, so what the wrapper " +
+                "sets or writes after it is not seen",
+        )
 
     /** The first five of [names], and how many more there are. */
     private fun firstOf(names: List<String>): String =

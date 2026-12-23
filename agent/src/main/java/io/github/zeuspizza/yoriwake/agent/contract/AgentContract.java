@@ -78,6 +78,12 @@ public final class AgentContract {
      */
     public static final String NATIVE_REVIEWED_STRICT_PROPERTY = "yoriwake.native.reviewedStrict";
 
+    /**
+     * {@code true} when a launcher started while the outer one discovers tests is not filtered, and a
+     * run whose JUnit Platform listener is switched off runs every test. Unset, neither is told apart.
+     */
+    public static final String NESTED_LAUNCHER_STRICT_PROPERTY = "yoriwake.launcher.nestedStrict";
+
     /** The changed classes, comma-separated. */
     public static final String CHANGED_CLASSES_PROPERTY = "yoriwake.change.classes";
 
@@ -293,6 +299,13 @@ public final class AgentContract {
      * Defined here because the agent raises it too.
      */
     public static final String CHANGE_SET_STALE_KIND = "change-set-stale";
+
+    /**
+     * The refusal kind of a run under {@link #NESTED_LAUNCHER_STRICT_PROPERTY} whose build switches
+     * yoriwake's JUnit Platform listener off. Defined here because the agent raises it, from the
+     * configuration the test JVM itself reads.
+     */
+    public static final String LISTENERS_DEACTIVATED_KIND = "listeners-deactivated";
 
     /**
      * The refusal and full-run kind of a test JVM newer than the agent's ASM reads. Defined here

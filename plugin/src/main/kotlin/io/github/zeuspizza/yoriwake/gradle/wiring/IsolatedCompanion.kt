@@ -28,7 +28,12 @@ import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
  */
 internal object IsolatedCompanion {
 
-    fun nameFor(testName: String) = "${testName}YoriwakeIsolated"
+    private const val SUFFIX = "YoriwakeIsolated"
+
+    fun nameFor(testName: String) = testName + SUFFIX
+
+    /** The path of the test task whose map the task at [path] records into: its own but for a companion. */
+    fun sourceOf(path: String) = path.removeSuffix(SUFFIX)
 
     /** Registers the companion of [testName]; [mapDir] answers null for a task the plugin declined. */
     fun register(project: Project, testName: String, forks: IsolatedCaptureForks?, mapDir: (Test) -> File?) {

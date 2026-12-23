@@ -18,11 +18,14 @@ import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
+import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
+import io.github.zeuspizza.yoriwake.gradle.capture.StartOptions
 import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.change.DependencyRule
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
+import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.wiring.ParallelismDetector
@@ -280,6 +283,7 @@ internal class Recording(
             setProperty(AgentContract.CAPTURE_ROOT_PROPERTY, root.path)
             if (recordsLoaded(project)) setProperty(AgentContract.LOADED_DIR_PROPERTY, loadedDir.path)
             if (settingsOf(project)[SettingsCatalog.nativeReviewedStrict]) setProperty(AgentContract.NATIVE_REVIEWED_STRICT_PROPERTY, "true")
+            if (settingsOf(project)[SettingsCatalog.nestedLauncherStrict]) setProperty(AgentContract.NESTED_LAUNCHER_STRICT_PROPERTY, "true")
             // Plain JUnit 4 is captured by rewriting its RunNotifier. Never beside the Platform: on a
             // Vintage JVM both paths would steal each other's coverage windows.
             if (facts.junit4Provider != null) setProperty(AgentContract.JUNIT4_HOOK_PROPERTY, "true")
@@ -370,6 +374,8 @@ internal class Recording(
                 ?.let { "tests were named with -D${if (execution.artifactId == FAILSAFE) "it.test" else "test"}=$it" },
             text = text,
             dependencies = dependencies,
+            unseenStart = StrictStart.of(settingsOf(project)).takeIf { it.names.isNotEmpty() }
+                ?.refusal(fork.foreignAgents(project, configuration, hostArguments)),
             module = settingsOf(project),
             narrowLineOnlyChanges = settingsOf(project)[SettingsCatalog.narrowLineOnlyChanges],
             dependsOn = dependsOn[project.id].orEmpty().filter { it.execution == execution.executionId },
@@ -628,7 +634,9 @@ internal class Recording(
             // Surefire applies the user properties last: the fork gets the command line's value where the map keeps the POM's.
             session.userProperties.stringPropertyNames()
                 .filter { configuration.getChild("systemPropertyVariables")?.getChild(it) != null }
-                .map { "userProperty $it=${session.userProperties.getProperty(it)}" },
+                .map { "userProperty $it=${session.userProperties.getProperty(it)}" } +
+            // A record made without a strict setting is not used by a run with it.
+            StrictStart.of(settingsOf(project)).names.map { "strict $it" },
         text,
     )
 
@@ -730,7 +738,10 @@ internal class Recording(
             val lists = modules[project.id]?.let {
                 Settings.Environment(it[SettingsCatalog.systemPropertyIgnore], it[SettingsCatalog.environmentInclude])
             } ?: Settings.Environment(emptyList(), emptyList())
-            fork.of(project, ForkEnvironment.Execution(execution.artifactId == FAILSAFE, execution.version), configuration, hostArguments, lists)
+            fork.of(
+                project, ForkEnvironment.Execution(execution.artifactId == FAILSAFE, execution.version), configuration, hostArguments, lists,
+                StrictStart.of(settingsOf(project)),
+            )
                 .also { (view, rules) -> EnvironmentFingerprint.writePending(mapDir, view, rules) }
         }.onFailure { log.debug("[yoriwake] ${project.artifactId}: no environment fingerprint recorded ($it)") }.getOrNull()
     }
@@ -898,13 +909,31 @@ internal class Recording(
                 .let { if (defined) it else it.replace("\${argLine}", "").replace("@{argLine}", "").trim() }
         }
 
-        /** [hostArguments] are the arguments of [argLine], resolved; [configured] the module's [Settings.environmentOf]. */
+        /** The Java agents the fork starts with besides yoriwake's and JaCoCo's; see [startOptions]. */
+        fun foreignAgents(project: MavenProject, configuration: Xpp3Dom, hostArguments: List<String>): List<JavaAgents.Found> =
+            JavaAgents.foreign(startOptions(project, configuration, hostArguments))
+
+        /** What the fork starts with: [hostArguments], the arguments of [argLine], resolved, and its environment's. */
+        fun startOptions(project: MavenProject, configuration: Xpp3Dom, hostArguments: List<String>): List<StartOptions.Option> =
+            StartOptions.of(
+                hostArguments,
+                System.getenv() + configuration.getChild("environmentVariables")?.children.orEmpty()
+                    .associate { it.name to resolved(project, it.value) },
+                resolved(project, configuration.getChild("workingDirectory")?.value)
+                    ?.let { File(it).takeIf(File::isAbsolute) ?: File(project.basedir, it) } ?: project.basedir,
+            )
+
+        /**
+         * [hostArguments] are the arguments of [argLine], resolved; [configured] the module's
+         * [Settings.environmentOf]; [strict] its settings that judge how the fork starts.
+         */
         fun of(
             project: MavenProject,
             execution: Execution,
             configuration: Xpp3Dom,
             hostArguments: List<String>,
             configured: Settings.Environment,
+            strict: StrictStart = StrictStart(),
         ): Pair<EnvironmentFingerprint.View, EnvironmentFingerprint.Rules> {
             val lists = Settings.Environment(configured.systemPropertyIgnore + BUILD_CONTROL_PROPERTIES, configured.environmentInclude)
             val jvm = resolved(project, configuration.getChild("jvm")?.value)
@@ -930,7 +959,8 @@ internal class Recording(
                 environment,
                 // A map recorded before user properties were compared stored none of them, and would
                 // otherwise match a run under a property it never saw.
-                plain = mapOf(USER_PROPERTIES_COMPONENT to "compared"),
+                plain = mapOf(USER_PROPERTIES_COMPONENT to "compared") +
+                    if (strict.names.isEmpty()) emptyMap() else strict.components(foreignAgents(project, configuration, hostArguments)),
             )
             val rules = EnvironmentFingerprint.Rules(
                 // A map recorded with them, before they were left out, compares without them too.

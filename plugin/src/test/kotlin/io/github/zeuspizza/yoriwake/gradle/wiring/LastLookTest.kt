@@ -16,6 +16,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class LastLookTest {
 
@@ -276,5 +277,7 @@ class LastLookTest {
         assertEquals(emptyList(), LastLook.afterLastLook(listOf("Execute unnamed action", "Execute executeTests")))
         assertEquals(emptyList(), LastLook.afterLastLook(listOf("Execute executeTests", look, "Execute unnamed action")))
         assertEquals(emptyList(), LastLook.afterLastLook(List(3) { "Execute unnamed action" }))
+        assertTrue(LastLook.isWrapped(List(3) { null }), "a build that wraps every action")
+        assertFalse(LastLook.isWrapped(listOf("Execute doFirst", look, "Execute executeTests")))
     }
 }

@@ -304,6 +304,9 @@ MAVEN_AUDIT = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/AuditMoj
 MAVEN_LICENCE_WALK = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/LicenceWalk.kt"
 RAN_TESTS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/RanTests.java"
 SELECTION_RECORD_FILE = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/SelectionRecordFile.java"
+LISTENER_SWITCH = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/ListenerSwitch.java"
+START_OPTIONS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/StartOptions.kt"
+JAVA_AGENTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/JavaAgents.kt"
 SELECTION_RECORD = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/SelectionRecord.kt"
 CAPTURE_DECISION = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/CaptureDecision.kt"
 EXPLAIN_TASK = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/tasks/ExplainTask.kt"
@@ -672,6 +675,7 @@ def unit_suite():
          "--tests", "*WorkingTreeTest*",
          # The JVM argument files a test JVM is started with, and the fingerprint they feed.
          "--tests", "*JvmArgFilesTest*", "--tests", "*EnvironmentFingerprintTest*",
+         "--tests", "*JavaAgentsTest*",
          # Map provenance: the digest a trusted-map list is compared with, and the list of files it
          # covers.
          "--tests", "*MapProvenanceTest*", "--tests", "*MapFilesReadTest*",
@@ -3960,8 +3964,8 @@ MUTATIONS = [
      "SelectionRecord.Start(start.token, start.stamp, start.stamp.configuration)",
      functional_suite, "a system property only the selecting run's doFirst sets runs every test in the complement"),
     ("a complement run's last look never compares the configuration", LAST_LOOK,
-     "            configurationMoved(copy) { configurationOf(test, agentArgument) }",
-     "            configurationMoved(copy) { configurationOf(test, agentArgument) }.takeIf { false }",
+     "            configurationMoved(copy) { configurationOf(test, agentArgument, strict) }",
+     "            configurationMoved(copy) { configurationOf(test, agentArgument, strict) }.takeIf { false }",
      functional_suite, "a JVM argument only the complement's doFirst adds runs every test, naming the configuration"),
     # The agent's absolute path differs between checkouts: kept in the late digest, it forces every
     # complement run in another job.
@@ -3977,7 +3981,7 @@ MUTATIONS = [
      "            test.logger.info(\"[yoriwake] ${test.path}: --fail-fast drops the results of tests that finish after the first failure, so this run leaves no selection record\")\n"
      "            return\n"
      "        }\n"
-     "        val failure = addLateConfiguration(mapDir) { configurationOf(test, agentArgument) }\n"
+     "        val failure = addLateConfiguration(mapDir) { configurationOf(test, agentArgument, strict) }\n"
      "        if (failure != null) {\n"
      "            test.logger.info(\"[yoriwake] ${test.path}: the selection record's start could not be completed ($failure), so this run leaves no selection record\")\n"
      "            return\n"
@@ -3988,7 +3992,7 @@ MUTATIONS = [
      "            test.logger.info(\"[yoriwake] ${test.path}: --fail-fast drops the results of tests that finish after the first failure, so this run leaves no selection record\")\n"
      "            return\n"
      "        }\n"
-     "        val failure = addLateConfiguration(mapDir) { configurationOf(test, agentArgument) }\n"
+     "        val failure = addLateConfiguration(mapDir) { configurationOf(test, agentArgument, strict) }\n"
      "        if (failure != null) {\n"
      "            test.logger.info(\"[yoriwake] ${test.path}: the selection record's start could not be completed ($failure), so this run leaves no selection record\")\n"
      "            return\n"
@@ -5083,7 +5087,8 @@ MUTATIONS = [
      "            }\n", "",
      agent_suite, "a copy of the filter includes a test the attached filter deselects"),
     ("a filter a running test created deselects its nested launcher's tests", SELECTION_FILTER,
-     "        this(PlatformEvents.planExecuting());", "        this(false);",
+     "        this(PlatformEvents.planExecuting() || PlatformEvents.nestedInDiscovery(), PlatformEvents::place);",
+     "        this(PlatformEvents.nestedInDiscovery(), PlatformEvents::place);",
      agent_suite, "a filter created while a test plan executes serves a nested launcher and includes everything"),
     # Anchored on the count's increment, which also says whether the plan is outermost.
     ("the Platform listener stops saying a test plan is executing", PLATFORM_EVENTS,
@@ -6440,6 +6445,91 @@ MUTATIONS = [
      "workingTree in CRLF_HERE && !pinned &&",
      "workingTree in CRLF_HERE &&",
      unit_suite, "the text git converts here is listed under the resource roots only, and none it pins or a build wrote"),
+    # A Java agent of the build's own can rewrite JDK methods unseen: under javaAgentStrict a run
+    # that starts with one, or whose map was not recorded under the setting, runs everything.
+    ("an agent in the test JVM's environment is not looked for", START_OPTIONS,
+     "        return variable(\"JAVA_TOOL_OPTIONS\") +\n",
+     "        return emptyList<Option>() +\n",
+     functional_suite, "under javaAgentStrict a run whose test JVM starts with a Java agent runs every test, however it is attached"),
+    ("the last look ignores a Java agent", LAST_LOOK,
+     "            strict.refusal(agents, wrapped)\n",
+     "            null\n",
+     functional_suite, "under javaAgentStrict a run whose test JVM starts with a Java agent runs every test, however it is attached"),
+    ("an agent a doFirst attaches to a recording is not in its map", LAST_LOOK,
+     "            runCatching { EnvironmentFingerprint.amendPending(recordsInto, strict.components(agents, wrapped)) }\n",
+     "            runCatching { Unit }\n",
+     functional_suite, "under javaAgentStrict a map recorded without it, or with an agent attached, runs every test once"),
+    ("a strict setting is compared with a map that says nothing of it as absent", ENVIRONMENT_FINGERPRINT,
+     "                    component.startsWith(STRICT) -> component in current.components\n",
+     "                    component.startsWith(STRICT) -> false\n",
+     unit_suite, "a map recorded without a strict setting is no match for a run with it, and a run without it compares nothing of it"),
+    ("a run without a strict setting compares what a map says of it", ENVIRONMENT_FINGERPRINT,
+     "                    component.startsWith(STRICT) -> component in current.components\n",
+     "                    component.startsWith(STRICT) -> true\n",
+     unit_suite, "a map recorded without a strict setting is no match for a run with it, and a run without it compares nothing of it"),
+    ("a complement refused for how its test JVM starts says it left tests out", SELECTION_RECORD,
+     "            RefusalKind.LISTENERS_DEACTIVATED.token, RefusalKind.WRAPPED_TASK_ACTIONS.token,\n",
+     "",
+     unit_suite, "a complement run its start or its task made run every test says so"),
+    ("a Maven complement ignores how its fork starts", MAVEN_SELECTION,
+     "        val unusable = unseenStart ?: when {\n",
+     "        val unusable = when {\n",
+     maven_suite, "under javaAgentStrict a fork that starts with a Java agent runs every test, and still records"),
+    ("the listener switch is not read from junit-platform.properties", LISTENER_SWITCH,
+     "        if (file == null) {\n",
+     "        if (true) {\n",
+     agent_suite, "a system property is read before the configuration file, and either is named"),
+    ("a selecting run compares nothing of its strict settings", SELECTION_WIRING,
+     "environmentView(test, strict = strictStart), rules, observing,",
+     "environmentView(test), rules, observing,",
+     functional_suite, "under javaAgentStrict a map recorded without it, or with an agent attached, runs every test once"),
+    ("explain ignores a Java agent", EXPLAIN_TASK,
+     "        strictStartKind.orNull?.let { it to strictStartReason.get() }?.let { (kind, reason) ->\n",
+     "        strictStartKind.orNull?.takeIf { false }?.let { it to strictStartReason.get() }?.let { (kind, reason) ->\n",
+     functional_suite, "under javaAgentStrict a run whose test JVM starts with a Java agent runs every test, however it is attached"),
+    ("Maven looks for no Java agent", MAVEN_RECORDING,
+     "                ?.refusal(fork.foreignAgents(project, configuration, hostArguments)),\n",
+     "                ?.refusal(emptyList()),\n",
+     maven_suite, "under javaAgentStrict a fork that starts with a Java agent runs every test, and still records"),
+    # A launcher started while another discovers, or with yoriwake's listener switched off, looks like
+    # the outer one: under nestedLauncherStrict the first is never filtered and the second selects nothing.
+    ("the discovery listener counts no discovery", PLATFORM_EVENTS,
+     "        DISCOVERING.incrementAndGet();\n",
+     "        DISCOVERING.get();\n",
+     functional_suite, "under nestedLauncherStrict a launcher an engine starts while it discovers runs every test it discovers"),
+    ("a filter made early filters a launcher that runs nested", SELECTION_FILTER,
+     "                if (now == PlatformEvents.Place.NESTED) {\n",
+     "                if (false) {\n",
+     agent_suite, "under nestedLauncherStrict a filter made early includes everything once its launcher runs nested"),
+    ("a strict run stays up to date when an agent arrives in the environment", TEST_TASK_WIRING,
+     "        test.outputs.upToDateWhen { !stale(it as Test) }\n",
+     "",
+     functional_suite, "under javaAgentStrict a run whose test JVM starts with a Java agent runs every test, however it is attached"),
+    ("a launcher started during discovery records its tests as the task's", PLATFORM_EVENTS,
+     "        if (nestedInDiscovery()) {\n",
+     "        if (false) {\n",
+     agent_suite, "under nestedLauncherStrict a plan started while a launcher discovers is nested, and nothing is taken of it"),
+    ("a switched-off listener refuses nothing", SELECTION_FILTER,
+     "                refuseWithoutListeners(now);\n",
+     "",
+     agent_suite, "under nestedLauncherStrict a filter whose run has no listener includes everything, saying why"),
+    ("the Platform's listener patterns are read as whole names", LISTENER_SWITCH,
+     ".replace(\"*\", \".+\");",
+     ";",
+     agent_suite, "patterns match the listener as the Platform matches them"),
+    ("Gradle passes no nestedLauncherStrict", TEST_TASK_WIRING,
+     "        if (strictStart.nestedLauncher) test.systemProperty(AgentContract.NESTED_LAUNCHER_STRICT_PROPERTY, \"true\")\n",
+     "",
+     functional_suite, "under nestedLauncherStrict a run whose listeners are switched off runs every test"),
+    ("Maven passes no nestedLauncherStrict", MAVEN_RECORDING,
+     "            if (settingsOf(project)[SettingsCatalog.nestedLauncherStrict]) setProperty(AgentContract.NESTED_LAUNCHER_STRICT_PROPERTY, \"true\")\n",
+     "",
+     maven_suite, "under nestedLauncherStrict a fork whose listeners are switched off runs every test"),
+    # A build that wraps every action hides what runs after the last look.
+    ("a build that wraps the test task's actions still selects under wrappedActionsStrict", LAST_LOOK,
+     "        fun isWrapped(names: List<String?>): Boolean = \"Execute $NAME\" !in names\n",
+     "        fun isWrapped(names: List<String?>): Boolean = false\n",
+     functional_suite, "under wrappedActionsStrict a run whose build wraps the test task's actions runs every test"),
     ("strict turns on no setting it covers", YORIWAKE_PLUGIN,
      "        followStrict(project, extension, settings)\n",
      "",
@@ -6932,8 +7022,8 @@ MUTATIONS = [
      "            ?: return Check(Verdict.Matches, current.ignored)",
      functional_suite, "a map recorded with no fingerprint runs everything once"),
     ("the environment check is not registered", SELECTION_WIRING,
-     "    refuseAChangedEnvironment(test, mapDir, environment, jacoco, observing)",
-     "    if (false) refuseAChangedEnvironment(test, mapDir, environment, jacoco, observing)",
+     "    refuseAChangedEnvironment(test, mapDir, environment, jacoco, observing, StrictStart.of(values))",
+     "    if (false) refuseAChangedEnvironment(test, mapDir, environment, jacoco, observing, StrictStart.of(values))",
      functional_suite, "another value of a system property runs everything, and no value is printed or stored"),
     # Without it the old fingerprint stays, and every later selecting run refuses again.
     ("a refusal over the environment calls the map current and records nothing", SELECTING_STEP,
@@ -7765,8 +7855,8 @@ MUTATIONS = [
      maven_suite, "a complement run with another value in the systemPropertiesFile runs everything"),
     # A map recorded before user properties were compared stored none, and would match any.
     ("a Maven fingerprint does not say it compares user properties", MAVEN_RECORDING,
-     '                plain = mapOf(USER_PROPERTIES_COMPONENT to "compared"),',
-     '                plain = emptyMap(),',
+     '                plain = mapOf(USER_PROPERTIES_COMPONENT to "compared") +',
+     '                plain = emptyMap<String, String>() +',
      maven_suite, "a map recorded before user properties were compared runs every test once"),
     ("a Maven module's systemPropertyIgnore is not handed to the comparison", MAVEN_RECORDING,
      "                lists.systemPropertyIgnore + SESSION_DIRECTORIES, lists.environmentInclude, root.path,",
@@ -8780,9 +8870,9 @@ MUTATIONS = [
      unit_suite, "a build's own jar named like the plugin's agent is a dependency, its change seen"),
     # A build's own jar outside the root, or its own -javaagent, may be named like the plugin's
     # agent: told by name, it was left out of the test-settings record, and its change unseen.
-    ("the test-settings record tells the plugin's agent jar by its path", TEST_TASK_WIRING,
-     "private fun yoriwakeAgentJar(jar: File) = jar.name == AgentJar.RESOURCE && jar.parentFile?.name == AgentJar.DIRECTORY\n",
-     "private fun yoriwakeAgentJar(jar: File) = jar.name == AgentJar.RESOURCE\n",
+    ("the test-settings record tells the plugin's agent jar by its path", JAVA_AGENTS,
+     "    fun yoriwake(jar: File): Boolean = jar.name == AgentJar.RESOURCE && jar.parentFile?.name == AgentJar.DIRECTORY\n",
+     "    fun yoriwake(jar: File): Boolean = jar.name == AgentJar.RESOURCE\n",
      unit_suite, "a build's own -javaagent named like the plugin's agent is a recorded argument"),
     # ------------------------------------------------ the query and its MCP server
     #

@@ -642,4 +642,41 @@ class DoctorGapsTest {
         }
         assertTrue("<strict>true</strict>" in maven.readText(), maven.readText())
     }
+
+    @Test
+    fun `a task whose test JVM starts with another Java agent is offered javaAgentStrict, and only until it is set`() {
+        val task = facts(emptyList()).copy(
+            hostEvidence = mapOf(SettingsCatalog.javaAgentStrict.closes!!.token to listOf("mockito-core-5.14.2.jar")),
+        )
+        val offered = closes(task).single()
+        assertEquals("yoriwake { javaAgentStrict = true }", offered.line)
+        assertTrue("mockito-core-5.14.2.jar" in offered.details, offered.details.toString())
+        assertTrue(closes(facts(emptyList())).isEmpty(), "no other agent")
+        assertTrue(closes(task.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.javaAgentStrict.name to true)))).isEmpty())
+    }
+
+    @Test
+    fun `a Platform task whose build switches yoriwake's listener off is offered nestedLauncherStrict, and only until it is set`() {
+        val task = facts(emptyList()).copy(
+            hostEvidence = mapOf(SettingsCatalog.nestedLauncherStrict.closes!!.token to listOf("the system property x=*")),
+        )
+        val offered = closes(task).single()
+        assertEquals("yoriwake { nestedLauncherStrict = true }", offered.line)
+        assertTrue("the system property x=*" in offered.details, offered.details.toString())
+        assertTrue(closes(facts(emptyList())).isEmpty(), "nothing switched off")
+        assertTrue(closes(task.copy(framework = Audit.TaskFacts.JUNIT4)).isEmpty(), "no Platform listener there")
+        assertTrue(closes(task.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.nestedLauncherStrict.name to true)))).isEmpty())
+    }
+
+    @Test
+    fun `a task whose actions the build wraps is offered wrappedActionsStrict on Gradle, and only until it is set`() {
+        val task = facts(emptyList()).copy(
+            hostEvidence = mapOf(SettingsCatalog.wrappedActionsStrict.closes!!.token to listOf("the test task's actions are wrapped")),
+        )
+        val offered = closes(task).single()
+        assertEquals("yoriwake { wrappedActionsStrict = true }", offered.line)
+        assertTrue("wraps the test task's actions" in offered.details.first(), offered.details.toString())
+        assertTrue(closes(facts(emptyList())).isEmpty(), "actions left as they are")
+        assertTrue(closes(task.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.wrappedActionsStrict.name to true)))).isEmpty())
+    }
 }

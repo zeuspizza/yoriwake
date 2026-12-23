@@ -229,6 +229,16 @@ internal class Settings(
             project, session, SettingNames.LINE_ENDINGS_STRICT, moduleConfiguration(project, session)?.getChild("lineEndingsStrict"),
         )
 
+        /** `-Dyoriwake.javaAgentStrict` over the module's `<javaAgentStrict>`; null when neither is given. */
+        fun javaAgentStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
+            project, session, SettingNames.JAVA_AGENT_STRICT, moduleConfiguration(project, session)?.getChild("javaAgentStrict"),
+        )
+
+        /** `-Dyoriwake.nestedLauncherStrict` over the module's `<nestedLauncherStrict>`; null when neither is given. */
+        fun nestedLauncherStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
+            project, session, SettingNames.NESTED_LAUNCHER_STRICT, moduleConfiguration(project, session)?.getChild("nestedLauncherStrict"),
+        )
+
         /** `-Dyoriwake.loadedClassesStrict` over the module's `<loadedClassesStrict>`; null when neither is given. */
         fun loadedClassesStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
             project, session, SettingNames.LOADED_CLASSES_STRICT, moduleConfiguration(project, session)?.getChild("loadedClassesStrict"),

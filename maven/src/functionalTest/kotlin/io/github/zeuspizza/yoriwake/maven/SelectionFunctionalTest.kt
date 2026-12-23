@@ -670,13 +670,13 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
     @Test
     fun `under otherModulesStrict a change in a module this execution cannot see runs its tests`(@TempDir dir: File) {
         // The setting itself, and strict, which turns it on.
-        listOf("-Dyoriwake.otherModulesStrict", "-Dyoriwake.strict").forEach { flag ->
+        listOf(arrayOf("-Dyoriwake.otherModulesStrict"), FunctionalMaven.STRICT_AFTER_PLAIN_RECORDING).forEach { flags ->
+            val flag = flags.first()
             val project = captured(File(dir, flag.substringAfter('.')))
             editGreeter(project)
 
-            // Strict turns lineEndingsStrict on too, under which this map, recorded without it, runs every test.
             val output = FunctionalMaven.run(
-                maven, project, "verify", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1", flag, "-Dyoriwake.lineEndingsStrict=false",
+                maven, project, "verify", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1", *flags,
             ).succeeded().output
 
             assertFalse("not on this task's classpath" in selectingLine(output, "modp"), "$flag: $output")

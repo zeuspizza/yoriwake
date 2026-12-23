@@ -190,6 +190,27 @@ internal enum class RefusalKind(val token: String, val requested: Boolean = fals
     LATE_TASK_ACTION("late-task-action"),
 
     /**
+     * Under `javaAgentStrict`, the test JVM starts with a Java agent besides yoriwake's and JaCoCo's,
+     * whose rewrites of JDK methods no hook sees. A selecting or complement run runs everything;
+     * detaching the agent from the test task lifts this.
+     */
+    JAVA_AGENT("java-agent"),
+
+    /**
+     * Under `nestedLauncherStrict`, `junit.platform.execution.listeners.deactivate` switches yoriwake's
+     * JUnit Platform listener off, so a launcher a test starts would be filtered as the task's own. A
+     * selecting or complement run runs everything; a pattern that spares the listener lifts this.
+     */
+    LISTENERS_DEACTIVATED(io.github.zeuspizza.yoriwake.agent.contract.AgentContract.LISTENERS_DEACTIVATED_KIND),
+
+    /**
+     * Under `wrappedActionsStrict`, the build wraps the test task's actions, the plugin's own among
+     * them, so it cannot tell what runs after its last look at the task. A selecting or complement run
+     * runs everything; leaving the actions as they are lifts this.
+     */
+    WRAPPED_TASK_ACTIONS("wrapped-task-actions"),
+
+    /**
      * A class of the task's own output is compiled for a newer Java than the plugin's ASM reads, or
      * than the JaCoCo that recorded the map or captures this run officially instruments, so its
      * digest or its coverage cannot be trusted. A newer yoriwake, or a newer JaCoCo

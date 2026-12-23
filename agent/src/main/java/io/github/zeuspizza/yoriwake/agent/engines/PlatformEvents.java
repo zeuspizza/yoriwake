@@ -46,6 +46,9 @@ public class PlatformEvents implements TestExecutionListener {
     // Test plans executing in this JVM right now, whichever launcher runs them.
     private static final AtomicInteger EXECUTING = new AtomicInteger();
 
+    // Launchers discovering tests in this JVM right now, which DiscoveryEvents counts.
+    private static final AtomicInteger DISCOVERING = new AtomicInteger();
+
     // Test plans this JVM has captured, so each records into a directory of its own.
     private static final AtomicInteger CAPTURED = new AtomicInteger();
 
@@ -55,6 +58,45 @@ public class PlatformEvents implements TestExecutionListener {
      */
     public static boolean planExecuting() {
         return EXECUTING.get() > 0;
+    }
+
+    static void discoveryStarted() {
+        DISCOVERING.incrementAndGet();
+    }
+
+    static void discoveryFinished() {
+        DISCOVERING.decrementAndGet();
+    }
+
+    /**
+     * Whether the run tells a nested launcher apart where the default cannot; see
+     * {@link AgentContract#NESTED_LAUNCHER_STRICT_PROPERTY}.
+     */
+    public static boolean nestedLauncherStrict() {
+        return "true".equals(HostBuild.current().property(AgentContract.NESTED_LAUNCHER_STRICT_PROPERTY));
+    }
+
+    /**
+     * Whether a launcher that starts something now runs nested in another's discovery, such as one an
+     * engine's {@code discover()} starts: the outer one builds its filters before it discovers, and
+     * executes once it is done. Always false without {@link #nestedLauncherStrict()}.
+     */
+    public static boolean nestedInDiscovery() {
+        return DISCOVERING.get() > 0 && nestedLauncherStrict();
+    }
+
+    /** Where the launcher that applies a filter now stands to the one that runs the task's tests. */
+    public enum Place { OUTER, NESTED, UNKNOWN }
+
+    /**
+     * Where a launcher that applies its filters now stands, told by what this JVM does now rather than
+     * when the filter was built: a launcher made early may run later, inside a test or another's
+     * discovery. Filters apply within a discovery, so none counted means the Platform did not load
+     * {@link DiscoveryEvents}.
+     */
+    public static Place place() {
+        int discovering = DISCOVERING.get();
+        return planExecuting() || discovering > 1 ? Place.NESTED : discovering == 1 ? Place.OUTER : Place.UNKNOWN;
     }
 
     private final Supplier<AgentLookup.Result> lookup;
@@ -96,6 +138,11 @@ public class PlatformEvents implements TestExecutionListener {
             return;
         }
         outermost = EXECUTING.incrementAndGet() == 1;
+        if (nestedInDiscovery()) {
+            // Nothing is taken: what it runs is coverage of the JVM's startup, which every test follows.
+            outermost = false;
+            return;
+        }
         // A nested in-process Launcher gets its own instance, which loses the claim and does
         // nothing, so the nested run's coverage lands on the outer test.
         if (outputDir != null) {

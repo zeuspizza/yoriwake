@@ -34,11 +34,13 @@ import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.IsolatedPick
+import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
 import io.github.zeuspizza.yoriwake.gradle.capture.JvmArgFiles
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.capture.Schedule
 import io.github.zeuspizza.yoriwake.gradle.capture.ScheduleSource
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
+import io.github.zeuspizza.yoriwake.gradle.capture.StartOptions
 import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.change.CaptureStart
@@ -49,6 +51,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.change.Declarations
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
+import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTreeStartSource
@@ -345,6 +348,14 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // An input of every run, recording ones too: the digests a map keeps follow it. Only when on,
         // so a build without it keeps the key it had.
         if (lineEndingsStrict) test.inputs.property("yoriwake.lineEndingsStrict", true)
+        val strictStart = StrictStart.of(values)
+        // As above: a map says which of them it was recorded under, and a result found without one
+        // must not stand in for a run with it.
+        if (strictStart.names.isNotEmpty()) {
+            test.inputs.property("yoriwake.strictStart", strictStart.names)
+            runAgainOnAnUnseenStart(test, mapDir, strictStart, narrows = selecting || runPlan.complementing)
+        }
+        if (strictStart.nestedLauncher) test.systemProperty(AgentContract.NESTED_LAUNCHER_STRICT_PROPERTY, "true")
         val recording = settings.loaded && !strictUnion
         // Why it refused, not just that it did. A build's own `test.includes`/`excludes` define
         // which classes are tests and do not refuse; `--tests` and per-run filters narrow the run
@@ -406,11 +417,11 @@ internal class TestTaskWiring(internal val settings: Settings) {
         )
         // After it, so its action runs before the parallelism action turns the engines' switches
         // off: a selecting run compares the host's own values, which it keeps.
-        recordEnvironment(test, mapDir, selecting, environment, dependencyOutputs(project, test))
+        recordEnvironment(test, mapDir, selecting, environment, dependencyOutputs(project, test), strictStart)
         recordTaskFacts(test, mapDir)
         if (runPlan.declines.isEmpty()) {
             // Registered before the marker's deletion, so it runs after it and may write one.
-            if (runPlan.complementing) configureComplement(project, test, mapDir, runPlan, agent, buildMemo, lineEndingsStrict)
+            if (runPlan.complementing) configureComplement(project, test, mapDir, runPlan, agent, buildMemo, lineEndingsStrict, strictStart)
             // One a declined run left when its decode never ran must not discard this capture.
             val leftAlone = declinedLeftAloneMarker(recordsDir)
             test.doFirst(YORIWAKE_ACTION) { leftAlone.delete() }
@@ -427,7 +438,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // was asked to select, so tests named on it still run as named.
         if (runPlan.asked != RunPlan.Kind.RECORD) declineNamedTests(test, mapDir, fromBuildScript, runPlan.observing)
         reportResolvedConfiguration(project, test, mapDir, scopeOutcome, fromBuildScript)
-        if (selecting) startSelectionRecord(project, test, mapDir, agent, lineEndingsStrict)
+        if (selecting) startSelectionRecord(project, test, mapDir, agent, lineEndingsStrict, strictStart)
         // Next to last, so its action runs before every other one: the mode the test JVM and every
         // capture decision read is the one this run decided, whatever a build script set there.
         val decidedMode = Strictness.OPTIMISTIC.token().takeIf { selecting && settings.mode == Strictness.OPTIMISTIC }
@@ -645,6 +656,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         selecting: Boolean,
         rules: EnvironmentFingerprint.Rules,
         outputs: Provider<Set<File>>,
+        strictStart: StrictStart,
     ) {
         val pending = File(mapDir, EnvironmentFingerprint.PENDING_FILE)
         val inputsPending = File(mapDir, TestInputs.PENDING_FILE)
@@ -656,7 +668,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             if (declinedUnderDevelocity(test)) return@doFirst
             if (selecting && !fullRunMarker.isFile) return@doFirst
             // None recorded: the next selecting run runs everything and records one.
-            runCatching { EnvironmentFingerprint.writePending(mapDir, environmentView(test), rules) }
+            runCatching { EnvironmentFingerprint.writePending(mapDir, environmentView(test, strict = strictStart), rules) }
                 .onFailure { test.logger.info("[yoriwake] ${test.path}: no environment fingerprint recorded ($it)") }
             // None recorded: until the next capture records one, a build file's edit forces, or with
             // narrowDependencies is judged by its text.
@@ -786,7 +798,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             if (declinedUnderDevelocity(test)) return@doFirst
             val liveMapDir = test.systemProperties[MAP_DIR_PROPERTY]
 
-            val agentOnClasspath = test.classpath.files.any(::yoriwakeAgentJar)
+            val agentOnClasspath = test.classpath.files.any(JavaAgents::yoriwake)
 
             test.logger.lifecycle(
                 "[yoriwake] ${test.path} map=$liveMapDir scope=$scopeDescription " +
@@ -1166,12 +1178,30 @@ internal class TestTaskWiring(internal val settings: Settings) {
     }
 
     /**
+     * Keeps a result found under another start from standing in for this run: Gradle does not take a
+     * test task's environment for an input, so an agent `JAVA_TOOL_OPTIONS` attaches leaves the task up
+     * to date. A run that [narrows] runs again where the gap shows now; any run, where the map was
+     * recorded with it and it is gone, so that recording can replace the map.
+     */
+    private fun runAgainOnAnUnseenStart(test: Test, mapDir: File, strictStart: StrictStart, narrows: Boolean) {
+        val stale = { task: Test ->
+            val unseen = strictStart.refusal(foreignAgents(task), LastLook.isWrapped(LastLook.actionNames(task))) != null ||
+                strictStart.nestedLauncher && DeactivatedListener.source(task.systemProperties.mapValues { it.value?.toString() }, startOptions(task), emptyList()) != null
+            if (unseen) narrows else EnvironmentFingerprint.strictFound(mapDir)
+        }
+        test.outputs.upToDateWhen { !stale(it as Test) }
+        test.outputs.doNotCacheIf("how its test JVM starts hides what a strict setting looks for") { stale(it as Test) }
+    }
+
+    /**
      * Gives a selecting run its token and reads the stamp its selection record will carry, before
      * any other action of ours but the Develocity decline: the commit, whether the tree is clean,
      * the task, the build, the classpath and the task's configuration. See [SelectionRecord].
      */
-    private fun startSelectionRecord(project: Project, test: Test, mapDir: File, agent: File?, lineEndingsStrict: Boolean) {
-        val identity = StampIdentity.of(project, test, agent, lineEndingsStrict)
+    private fun startSelectionRecord(
+        project: Project, test: Test, mapDir: File, agent: File?, lineEndingsStrict: Boolean, strictStart: StrictStart,
+    ) {
+        val identity = StampIdentity.of(project, test, agent, lineEndingsStrict, strictStart)
         test.doFirst(YORIWAKE_ACTION) {
             File(mapDir, SelectionRecord.START_FILE).delete()
             if (declinedUnderDevelocity(test)) return@doFirst
@@ -1373,6 +1403,7 @@ internal class StampIdentity(
     private val lineEndingsStrict: Boolean,
     /** The build's digests of transformed jars. */
     private val digests: Provider<TransformDigests>?,
+    private val strictStart: StrictStart,
 ) : java.io.Serializable {
 
     /** [again]: every transformed jar read anew, as for a complement, which nothing checks after this. */
@@ -1387,7 +1418,7 @@ internal class StampIdentity(
             // Unknown reads as a root no build has, so it never matches.
             buildRoot = buildRoot ?: "?${rootDir.absolutePath}",
             buildPath = buildPath,
-            configuration = configurationOf(test, agentArgument),
+            configuration = configurationOf(test, agentArgument, strictStart),
         ) {
             SelectionRecord.classpathDigest(
                 test.classpath.files, rootDir, gradleUserHome, TrackedText(rootDir, byBytes = lineEndingsStrict),
@@ -1397,18 +1428,19 @@ internal class StampIdentity(
     }
 
     companion object {
-        fun of(project: Project, test: Test, agent: File?, lineEndingsStrict: Boolean) = StampIdentity(
+        fun of(project: Project, test: Test, agent: File?, lineEndingsStrict: Boolean, strictStart: StrictStart) = StampIdentity(
             project.rootDir, test.path, project.buildTreePath, project.gradle.gradleUserHomeDir,
-            agent?.let(AgentJar::argument), lineEndingsStrict, TransformDigests.usedBy(test, project),
+            agent?.let(AgentJar::argument), lineEndingsStrict, TransformDigests.usedBy(test, project), strictStart,
         )
     }
 }
 
 /**
  * The stamp's digest of [test]'s configuration as it is when called, leaving out [agentArgument],
- * the plugin's own `-javaagent` argument. Read where a run starts and again by [LastLook].
+ * the plugin's own `-javaagent` argument. Read where a run starts and again by [LastLook]. A setting
+ * of [strict] that is on is part of it, so a record made without one is not used by a run with it.
  */
-internal fun configurationOf(test: Test, agentArgument: String?): String = SelectionRecord.configurationDigest(
+internal fun configurationOf(test: Test, agentArgument: String?, strict: StrictStart = StrictStart()): String = SelectionRecord.configurationDigest(
     test.systemProperties,
     // Every argument the test JVM starts with, those of argument providers included, but the agents
     // and properties the plugin and JaCoCo set by run kind.
@@ -1418,7 +1450,8 @@ internal fun configurationOf(test: Test, agentArgument: String?): String = Selec
     },
     test.includes.sorted().map { "include $it" } + test.excludes.sorted().map { "exclude $it" } +
         test.filter.includePatterns.sorted().map { "filter.include $it" } +
-        test.filter.excludePatterns.sorted().map { "filter.exclude $it" },
+        test.filter.excludePatterns.sorted().map { "filter.exclude $it" } +
+        strict.names.map { "strict $it" },
     frameworkFilter(test),
 )
 
@@ -1696,7 +1729,7 @@ internal fun testInputsView(
     inputs.map { it.absoluteFile.normalize() }.filter { file -> owned.none { file.startsWith(it) } }.forEach { file ->
         if (file.startsWith(root)) {
             components["file:" + file.relativeTo(root).invariantSeparatorsPath] = TestInputs.contentOf(file)
-        } else if (!ownAgentJar(file)) {
+        } else if (!JavaAgents.trusted(file)) {
             outside += file.path
         }
     }
@@ -1726,26 +1759,30 @@ private val IDENTITY = Regex("""@[0-9a-f]{5,8}\b""")
 
 /** A `-javaagent` argument of yoriwake's own agent or of JaCoCo's, which yoriwake attaches and swaps. */
 private fun ownAgent(argument: String) =
-    argument.startsWith("-javaagent:") && ownAgentJar(File(argument.removePrefix("-javaagent:").substringBefore('=')))
+    argument.startsWith("-javaagent:") && JavaAgents.trusted(File(argument.removePrefix("-javaagent:").substringBefore('=')))
 
-/** The jar of yoriwake's agent or of JaCoCo's; JaCoCo's by its file name, as yoriwake swaps it wherever it is. */
-private fun ownAgentJar(jar: File) = yoriwakeAgentJar(jar) || jar.name.let { name ->
-    name == "jacocoagent.jar" || (name.startsWith("org.jacoco.agent") && name.endsWith(".jar"))
-}
+/** The Java agents [test]'s JVM starts with besides yoriwake's and JaCoCo's, as configured when called. */
+internal fun foreignAgents(test: Test, allJvmArgs: List<String> = test.allJvmArgs): List<JavaAgents.Found> =
+    JavaAgents.foreign(startOptions(test, allJvmArgs))
 
-/** yoriwake's own agent jar, told by its path, as a build's own jar or agent may share its name. */
-private fun yoriwakeAgentJar(jar: File) = jar.name == AgentJar.RESOURCE && jar.parentFile?.name == AgentJar.DIRECTORY
+/** What [test]'s JVM starts with, as configured when called. */
+internal fun startOptions(test: Test, allJvmArgs: List<String> = test.allJvmArgs): List<StartOptions.Option> =
+    StartOptions.of(allJvmArgs, test.environment.mapValues { it.value?.toString() }, test.workingDir)
 
 /**
  * What [test] says of its test JVM before starting it; see [EnvironmentFingerprint.View]. The OS is
- * the daemon's: the test JVM runs on the same machine.
+ * the daemon's: the test JVM runs on the same machine. A setting of [strict] that is on adds what it
+ * finds as a component of its own.
  */
-internal fun environmentView(test: Test, allJvmArgs: List<String> = test.allJvmArgs): EnvironmentFingerprint.View {
+internal fun environmentView(
+    test: Test, allJvmArgs: List<String> = test.allJvmArgs, strict: StrictStart = StrictStart(),
+): EnvironmentFingerprint.View {
     val metadata = runCatching { test.javaLauncher.get().metadata }.getOrNull()
     return EnvironmentFingerprint.View(
         metadata?.javaRuntimeVersion, metadata?.vendor, test.executable,
         System.getProperty("os.name"), System.getProperty("os.arch"),
         JvmArgFiles.expand(allJvmArgs, test.workingDir), test.environment.mapValues { it.value?.toString().orEmpty() },
+        plain = if (strict.names.isEmpty()) emptyMap() else strict.components(foreignAgents(test, allJvmArgs), LastLook.isWrapped(LastLook.actionNames(test))),
     )
 }
 

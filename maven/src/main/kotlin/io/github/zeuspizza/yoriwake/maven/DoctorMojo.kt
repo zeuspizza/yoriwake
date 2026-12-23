@@ -63,7 +63,8 @@ class DoctorMojo : AbstractMojo() {
         val home = File(root, Recording.MAPS_HOME)
         val git = ChangeDetection.directRunner(root)
         val gitFacts = Doctor.git(git, session.userProperties.getProperty(SettingNames.BASE)?.let { ChangeDetection.Base(it, "-D${SettingNames.BASE}") })
-        val runDeclines = RunDeclines(session, Recording.ForkEnvironment(session, root))
+        val fork = Recording.ForkEnvironment(session, root)
+        val runDeclines = RunDeclines(session, fork)
         val selection = Selection(session, root, LoggerFactory.getLogger(DoctorMojo::class.java))
         val sourceDirs = selection.sourceDirs()
         fun declaration(tracked: List<String>) =
@@ -171,6 +172,17 @@ class DoctorMojo : AbstractMojo() {
                             .filter { it.id != project.id && it.packaging != "pom" }
                             .map { it.basedir.relativeTo(root).invariantSeparatorsPath }.filter(String::isNotEmpty).sorted(),
                         SettingsCatalog.ideStateStrict.closes!!.token to memo.tracked?.ideFiles.orEmpty(),
+                        SettingsCatalog.javaAgentStrict.closes!!.token to runCatching {
+                            fork.foreignAgents(project, configuration, Recording.arguments(fork.resolved(project, fork.argLine(project, configuration)).orEmpty()))
+                        }.getOrDefault(emptyList()).map { it.toString() },
+                        SettingsCatalog.nestedLauncherStrict.closes!!.token to listOfNotNull(
+                            runCatching {
+                                runDeclines.deactivatedListener(
+                                    project, each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version, configuration,
+                                    classpath.getOrDefault(emptyList()),
+                                )
+                            }.getOrNull(),
+                        ),
                     ).filterValues { it.isNotEmpty() },
                     window = memo.window,
                     moduleDirs = view.moduleDirs,

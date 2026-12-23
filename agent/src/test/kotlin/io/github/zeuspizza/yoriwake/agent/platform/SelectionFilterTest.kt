@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.agent.platform
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.select.DependsOn
 import io.github.zeuspizza.yoriwake.agent.select.FilterRule
+import io.github.zeuspizza.yoriwake.agent.engines.PlatformEvents.Place
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -45,6 +46,8 @@ class SelectionFilterTest {
         AgentContract.DEPENDS_ON_TESTS_PROPERTY,
         AgentContract.MODE_PROPERTY,
         AgentContract.NATIVE_TEST_IDS_PROPERTY,
+        AgentContract.NESTED_LAUNCHER_STRICT_PROPERTY,
+        ListenerSwitch.PARAMETER,
     )
 
     @AfterEach
@@ -218,6 +221,46 @@ class SelectionFilterTest {
 
         assertTrue(SelectionFilter(false).apply(Descriptor(testId("Beta"), test = true)).excluded())
         assertTrue(nested.apply(Descriptor(testId("Beta"), test = true)).included(), "a nested launcher's test was deselected")
+    }
+
+    @Test
+    fun `under nestedLauncherStrict a filter whose run has no listener includes everything, saying why`(@TempDir dir: File) {
+        writeMap(dir, record("Alpha", "com.acme.A"), record("Beta", "com.acme.B"))
+        selectingAgainst(dir, "com.acme.A")
+        fun beta(filter: SelectionFilter = SelectionFilter(false)) = filter.apply(Descriptor(testId("Beta"), test = true))
+        System.setProperty(ListenerSwitch.PARAMETER, "*")
+
+        assertTrue(beta().excluded(), "without the setting")
+        System.setProperty(AgentContract.NESTED_LAUNCHER_STRICT_PROPERTY, "true")
+        val refusing = SelectionFilter(false)
+        val printed = java.io.ByteArrayOutputStream()
+        val console = System.out
+        System.setOut(java.io.PrintStream(printed, true))
+        try {
+            assertTrue(beta(refusing).included())
+        } finally {
+            System.setOut(console)
+        }
+        assertTrue("listener is switched off (the system property ${ListenerSwitch.PARAMETER}=*)" in printed.toString(), printed.toString())
+        assertTrue(beta(refusing).included(), "the second test as the first")
+        System.setProperty(ListenerSwitch.PARAMETER, "org.acme.*")
+        assertTrue(beta().excluded(), "a pattern that spares the listener")
+    }
+
+    @Test
+    fun `under nestedLauncherStrict a filter made early includes everything once its launcher runs nested`(@TempDir dir: File) {
+        writeMap(dir, record("Alpha", "com.acme.A"), record("Beta", "com.acme.B"))
+        selectingAgainst(dir, "com.acme.A")
+        var place = Place.NESTED
+        fun beta(filter: SelectionFilter) = filter.apply(Descriptor(testId("Beta"), test = true))
+
+        assertTrue(beta(SelectionFilter(false) { place }).excluded(), "without the setting")
+        System.setProperty(AgentContract.NESTED_LAUNCHER_STRICT_PROPERTY, "true")
+        assertTrue(beta(SelectionFilter(false) { place }).included(), "inside a test or another's discovery")
+        place = Place.OUTER
+        assertTrue(beta(SelectionFilter(false) { place }).excluded(), "the task's own launcher")
+        place = Place.UNKNOWN
+        assertTrue(beta(SelectionFilter(false) { place }).included(), "a Platform that loaded no discovery listener")
     }
 
     @Test

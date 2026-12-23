@@ -28,6 +28,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.change.INLINE_REFUSAL_KEY
 import io.github.zeuspizza.yoriwake.gradle.change.LargeChange
 import io.github.zeuspizza.yoriwake.gradle.change.SelectionSetup
+import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
@@ -73,10 +74,14 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedDependency
 import io.github.zeuspizza.yoriwake.gradle.wiring.testInputsSettings
 import io.github.zeuspizza.yoriwake.gradle.wiring.testInputsView
 import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedAction
+import io.github.zeuspizza.yoriwake.gradle.capture.StartOptions
 import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
 import io.github.zeuspizza.yoriwake.gradle.wiring.checkEnvironment
 import io.github.zeuspizza.yoriwake.gradle.wiring.environmentRefusal
+import io.github.zeuspizza.yoriwake.gradle.wiring.DeactivatedListener
+import io.github.zeuspizza.yoriwake.gradle.wiring.LastLook
 import io.github.zeuspizza.yoriwake.gradle.wiring.environmentView
+import io.github.zeuspizza.yoriwake.gradle.wiring.foreignAgents
 import io.github.zeuspizza.yoriwake.gradle.wiring.extraTaskInputs
 import io.github.zeuspizza.yoriwake.gradle.wiring.hasContentJudgedByClasspath
 import io.github.zeuspizza.yoriwake.gradle.wiring.readFilterVerdict
@@ -201,6 +206,16 @@ internal abstract class ExplainTask : DefaultTask() {
     /** What the test task says of its test JVM, read as the configuration cache stores its entry. */
     @get:Internal("compared with the map's fingerprint, which Gradle cannot fingerprint")
     abstract val environmentView: Property<EnvironmentFingerprint.View>
+
+    /** The refusal of a strict setting that finds its gap in how the test task starts its JVM: its token; unset for none. */
+    @get:Input
+    @get:Optional
+    abstract val strictStartKind: Property<String>
+
+    /** That refusal's reason, as the run prints it. */
+    @get:Input
+    @get:Optional
+    abstract val strictStartReason: Property<String>
 
     @get:Internal("the build's environmentInclude and systemPropertyIgnore, and the paths they normalize")
     var environment: EnvironmentFingerprint.Rules? = null
@@ -357,6 +372,16 @@ internal abstract class ExplainTask : DefaultTask() {
     private fun offPlatformRunsEverything(narrowPlainRunners: Boolean): Boolean =
         !onPlatform.getOrElse(true) &&
             !(plainJUnit4.getOrElse(false) && (narrowPlainRunners || narrowsPlainJUnit4.getOrElse(false)))
+
+    /** The refusal a run's test JVM makes under `nestedLauncherStrict`, told here from the same configuration; null for none. */
+    private fun withoutListener(testRuntimeFiles: Collection<File>): Pair<String, String>? {
+        if (!values[SettingsCatalog.nestedLauncherStrict] || plainJUnit4.getOrElse(false)) return null
+        val view = environmentView.orNull ?: return null
+        val source = DeactivatedListener.source(
+            parallelProperties.getOrElse(emptyMap()), StartOptions.of(view.jvmArgs, view.environment, workingDir = null), testRuntimeFiles,
+        ) ?: return null
+        return RefusalKind.LISTENERS_DEACTIVATED.token to DeactivatedListener.reason(source)
+    }
 
     private fun offPlatformReason() =
         "${taskPath.get()} does not run on the JUnit Platform, so a selecting run runs every test" +
@@ -538,6 +563,18 @@ internal abstract class ExplainTask : DefaultTask() {
                 return
             }
         }
+        // The run takes it last, over a refusal for the map's environment.
+        strictStartKind.orNull?.let { it to strictStartReason.get() }?.let { (kind, reason) ->
+            logger.lifecycle("[yoriwake] $taskPath would run everything: $reason")
+            unanswered(
+                base,
+                io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED,
+                reason,
+                refusalKind = kind,
+                branch = branch,
+            )
+            return
+        }
         // As the run checks it, before it selects.
         environment?.let { rules ->
             val (kind, reason) = environmentRefusal(checkEnvironment(mapDir, environmentView.get(), rules).verdict) ?: run {
@@ -552,6 +589,17 @@ internal abstract class ExplainTask : DefaultTask() {
                 io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED,
                 reason,
                 refusalKind = kind.token,
+                branch = branch,
+            )
+            return
+        }
+        withoutListener(testRuntimeFiles)?.let { (kind, reason) ->
+            logger.lifecycle("[yoriwake] $taskPath would run everything: $reason")
+            unanswered(
+                base,
+                io.github.zeuspizza.yoriwake.agent.select.Selector.Decision.FullRunKind.DAEMON_REFUSED,
+                reason,
+                refusalKind = kind,
                 branch = branch,
             )
             return
@@ -999,9 +1047,19 @@ internal abstract class ExplainTask : DefaultTask() {
                     task.sourceSetNames = facts.sourceSetNames
                 }
                 task.environment = environment
+                val strictStart = StrictStart.of(values)
                 task.environmentView.set(project.provider {
-                    environmentView(test, JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions))
+                    environmentView(test, JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions), strictStart)
                 })
+                // What a `doFirst` adds later is the run's to find.
+                val strictRefusal = project.provider<Pair<RefusalKind, String>> {
+                    if (strictStart.names.isEmpty()) null
+                    else strictStart.refusal(
+                        foreignAgents(test, JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions)), LastLook.isWrapped(LastLook.actionNames(test)),
+                    )
+                }
+                task.strictStartKind.set(strictRefusal.map { it.first.token })
+                task.strictStartReason.set(strictRefusal.map { it.second })
                 task.develocity.set(DevelocityDetection.provider(project, test))
                 // Through a provider: Gradle applies `--tests`, and an init script's `whenReady` adds
                 // patterns, after this runs. Both are seen when the configuration cache stores its

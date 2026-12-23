@@ -183,6 +183,8 @@ internal class Selection(
         narrowLineOnlyChanges: Boolean = module[SettingsCatalog.narrowLineOnlyChanges],
         /** The digest of the execution's own test filter, or null; see [Recording.unionFilterOf]. */
         unionFilter: String? = null,
+        /** The refusal of a strict setting that finds its gap in how the fork starts ([StrictStart.refusal]), or null. */
+        unseenStart: Pair<RefusalKind, String>? = null,
         /** The module's `dependsOn` entries naming this execution, from [Settings.dependsOnOf]. */
         dependsOn: List<Settings.DependsOn> = emptyList(),
         /** Root-relative paths a query adds to the change; they join it, never replace it. */
@@ -225,7 +227,7 @@ internal class Selection(
         if (optimistic) {
             val flag = "-D${SettingNames.MODE}=${Strictness.OPTIMISTIC.token()}"
             when {
-                plan.selecting && namedTests == null -> host.property(AgentContract.MODE_PROPERTY, Strictness.OPTIMISTIC.token())
+                plan.selecting && namedTests == null && unseenStart == null -> host.property(AgentContract.MODE_PROPERTY, Strictness.OPTIMISTIC.token())
                 plan.selecting || plan.declines.isNotEmpty() && !plan.observing ->
                     host.lifecycle("[yoriwake] $name: $flag is ignored: selection was declined, so this run records.")
                 plan.observing -> host.lifecycle("[yoriwake] $name: $flag has no effect on an observing run, which runs every test.")
@@ -238,13 +240,14 @@ internal class Selection(
         // Never one of an earlier run's: a selecting run writes its own, a complement its own copy.
         File(mapDir, SelectionRecord.START_FILE).delete()
         File(mapDir, AgentContract.COMPLEMENT_RECORD_FILE).delete()
-        if (plan.complementing) return complement(host, mapDir, plan.complementFrom.orEmpty(), stamp)
+        if (plan.complementing) return complement(host, mapDir, plan.complementFrom.orEmpty(), stamp, unseenStart)
         val observing = plan.observing
         // Beside the selecting properties below, or a decline's refusal.
         if (observing) host.property(AgentContract.OBSERVE_PROPERTY, "true")
         // As Gradle declines for --tests: narrowing tests someone named would leave some of them out.
         val declines = plan.declines +
-            listOfNotNull(namedTests?.takeIf { plan.selecting || observing }?.let { RunPlan.Decline(RefusalKind.TESTS_NAMED, it) })
+            listOfNotNull(namedTests?.takeIf { plan.selecting || observing }?.let { RunPlan.Decline(RefusalKind.TESTS_NAMED, it) }) +
+            listOfNotNull(unseenStart?.takeIf { plan.selecting || observing }?.let { (kind, reason) -> RunPlan.Decline(kind, reason) })
         if (declines.isNotEmpty()) {
             val first = declines.first()
             host.refuse(first.kind, first.reason)
@@ -466,7 +469,9 @@ internal class Selection(
      * A record that is missing or does not match makes it a recording run, named; one that matches
      * captures nothing and leaves the map and the record as they are.
      */
-    private fun complement(host: Host, mapDir: File, from: String, stamp: () -> SelectionRecord.Reading): RunPlan.Kind {
+    private fun complement(
+        host: Host, mapDir: File, from: String, stamp: () -> SelectionRecord.Reading, unseenStart: Pair<RefusalKind, String>?,
+    ): RunPlan.Kind {
         val record = if (from.isEmpty()) {
             File(mapDir, AgentContract.SELECTION_FILE)
         } else {
@@ -475,7 +480,7 @@ internal class Selection(
         val where = if (from.isEmpty()) "this build's map directory" else from
         val text = record.takeIf(File::isFile)?.let { runCatching { it.readText() }.getOrNull() }
         val read = SelectionRecord.read(text)
-        val unusable = when {
+        val unusable = unseenStart ?: when {
             // A trusted-map list makes a restored map directory unreviewed input, and the record in it is
             // outside the map's digest: only a record handed over by the run that wrote it is used.
             from.isEmpty() && trusted != null -> RefusalKind.COMPLEMENT_RECORD_MISMATCH to
