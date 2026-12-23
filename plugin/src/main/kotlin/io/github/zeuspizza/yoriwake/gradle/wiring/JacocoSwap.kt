@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.wiring
 
 import io.github.zeuspizza.yoriwake.gradle.bytecode.ClassFileSupport
+import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
 import org.gradle.api.Project
 import org.gradle.api.artifacts.Dependency
 import org.gradle.api.artifacts.DependencySet
@@ -192,6 +193,16 @@ internal object JacocoSwap {
         providers.filter { it !== agent }.forEach { copy.jvmArgs(it.asArguments()) }
         return copy.allJvmArgs
     }
+
+    /**
+     * The scope of the agent argument Gradle gives [test]'s JVMs if they start now; null when it
+     * gives none or it cannot be read. Off the argument, since `Task.extensions` may not be read
+     * while a task runs under the configuration cache.
+     */
+    fun agentScope(test: Test): EffectiveScope? = runCatching {
+        test.jvmArgumentProviders.singleOrNull { (it as? org.gradle.api.Named)?.name == GRADLE_AGENT_PROVIDER }
+            ?.let { EffectiveScope.fromAgentArguments(it.asArguments().toList()) }
+    }.getOrNull()
 
     /** The name Gradle's `jacoco` plugin gives the argument provider that attaches its agent. */
     private const val GRADLE_AGENT_PROVIDER = "jacocoAgent"

@@ -173,21 +173,42 @@ internal object InstrumentationScope {
      * A class compiled into the default package joins by its own name, where a source there gives
      * `*`: one generated class would otherwise have every library class instrumented.
      */
-    fun widened(patterns: List<String>, outputs: Collection<File>): List<String>? {
+    fun widened(patterns: List<String>, outputs: Collection<File>): List<String>? = widened(patterns, compiled(outputs))
+
+    /** The same for a caller that reads [compiled] for more than the scope. */
+    fun widened(patterns: List<String>, compiled: Compiled): List<String>? {
         val roots = patterns.mapTo(mutableSetOf()) { it.removeSuffix(".*") }
         if ("*" in roots) return null
         val packages = mutableSetOf<String>()
         val classes = sortedSetOf<String>()
-        outputs.forEach { output ->
-            compiledClasses(output) { name, simpleNames ->
-                if (name.isEmpty()) classes += simpleNames.map { it.substringBefore('$') }.filter(::namesPackage)
-                else if (roots.none { name == it || name.startsWith("$it.") }) packages += name
-            }
+        compiled.classes.forEach { (name, simpleNames) ->
+            if (name.isEmpty()) classes += simpleNames.map { it.substringBefore('$') }.filter(::namesPackage)
+            else if (roots.none { name == it || name.startsWith("$it.") }) packages += name
         }
         if (packages.isEmpty() && classes.isEmpty()) return null
         // `?` stands for the `$` of a nested class's name, which a shell that starts the test JVM would read.
         return toIncludePatterns(collapseToRoots(roots + packages)).orEmpty() + classes.flatMap { listOf(it, "$it?*") }
     }
+
+    /** What lies compiled in a build's output directories: each package, empty for the default one, to its classes' names. */
+    class Compiled(val classes: Map<String, Set<String>>) {
+        /** The packages the classes are in, but for the default one, which no prefix can name. */
+        val packages: Set<String> get() = classes.keys.filterTo(mutableSetOf()) { it.isNotEmpty() }
+    }
+
+    /** The classes compiled into [outputs]; a directory that cannot be listed holds none. */
+    fun compiled(outputs: Collection<File>): Compiled {
+        val classes = mutableMapOf<String, MutableSet<String>>()
+        outputs.forEach { output -> compiledClasses(output) { name, names -> classes.getOrPut(name, ::mutableSetOf) += names } }
+        return Compiled(classes)
+    }
+
+    /**
+     * [owned], as [ownedPackages] gave them, with the packages of [compiled] they do not cover: what
+     * the loaded-class union may speak for once the build's generated sources are compiled.
+     */
+    fun ownedPackages(owned: Collection<String>, compiled: Set<String>): List<String> =
+        ownedPackages(collapseToRoots(owned.toSet() + compiled))
 
     /**
      * Hands [found] each package of the classes compiled into [output], empty for the default one,

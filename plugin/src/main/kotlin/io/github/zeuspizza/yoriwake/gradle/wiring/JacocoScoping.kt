@@ -9,6 +9,7 @@ import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import org.gradle.api.Project
 import org.gradle.api.tasks.testing.Test
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
+import java.io.File
 
 /**
  * Scopes a `Test` task's JaCoCo to the build's own packages and makes Robolectric's location-less
@@ -32,14 +33,32 @@ internal object JacocoScoping {
     private fun derivePackageRoots(project: Project, buildMemo: BuildMemo?): Set<String> {
         // Resolved before the memo below, never inside it: both are `computeIfAbsent` on the same
         // map, and a reentrant mapping function throws `Recursive update`.
-        val sourceDirs = projectFacts(project, buildMemo).sourceDirs
+        val facts = projectFacts(project, buildMemo)
         val derive = {
-            InstrumentationScope.derive(sourceDirs) { opened ->
+            deriveRoots(facts.sourceDirs, facts.compiledSourceDirs, facts.buildDirs.values.map(::File)) { opened ->
                 buildMemo?.count(SOURCE_FILES_OPENED_COUNTER, opened.toLong())
             }
         }
         val compute = { buildMemo?.time(DERIVE_SCOPE_COUNTER, derive) ?: derive() }
         return if (buildMemo == null) compute() else buildMemo.value(SCOPE_KEY + project.rootDir.path, compute)
+    }
+
+    /**
+     * The package roots declared in [sourceDirs], leaving out those of [compiled] inside one of
+     * [buildDirs]: what lies there is what an earlier build generated, so with it the first build of a
+     * checkout and the second had different includes, and Gradle ran the tests again. [CompiledScope]
+     * adds their packages as the test task starts. Kept when no other directory declares a package,
+     * since a task without a scope is declined.
+     */
+    internal fun deriveRoots(
+        sourceDirs: List<File>,
+        compiled: Set<File>,
+        buildDirs: List<File>,
+        onFilesOpened: (Int) -> Unit = {},
+    ): Set<String> {
+        val written = sourceDirs.filterNot { dir -> dir in compiled && buildDirs.any { dir.startsWith(it) } }
+        val roots = InstrumentationScope.derive(written, onFilesOpened)
+        return if (roots.isNotEmpty() || written.size == sourceDirs.size) roots else InstrumentationScope.derive(sourceDirs, onFilesOpened)
     }
 
     /**
@@ -86,7 +105,8 @@ internal object JacocoScoping {
             )
         }
 
-        runCatching { jacoco.includes = patterns }.onFailure {
+        // A copy: the build may edit the list in place, and every test task is given these patterns.
+        runCatching { jacoco.includes = patterns.toMutableList() }.onFailure {
             return ScopeOutcome.NotApplied(
                 "setting jacoco includes failed: ${it.message}",
                 ScopeOutcome.NotApplied.Kind.INCLUDES_REJECTED,

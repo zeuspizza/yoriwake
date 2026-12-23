@@ -440,7 +440,7 @@ class BuildTimeInputsAttempts : DeclinedAttempt() {
     }
 
     // Track: code reading. Boundary: the scope a record was captured under is read back off the task
-    // when it runs (DecodeTask's effectiveScope), not taken from what JacocoScoping applied. A
+    // when it runs (LastLook), not taken from what JacocoScoping applied. A
     // projectsEvaluated hook the build script registers runs after yoriwake's own and narrows the
     // includes to one of the two packages yoriwake derived; the test that reaches a change inside
     // what is left must still be selected by its record.

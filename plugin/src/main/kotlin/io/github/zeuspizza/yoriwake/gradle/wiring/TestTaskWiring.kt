@@ -31,7 +31,6 @@ import io.github.zeuspizza.yoriwake.gradle.YoriwakeExtension
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin.Companion.CONFIGURE_COUNTER
 import io.github.zeuspizza.yoriwake.gradle.YoriwakePlugin.Companion.TEST_TASKS_COUNTER
-import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.ExtendedStamp
@@ -420,12 +419,6 @@ internal class TestTaskWiring(internal val settings: Settings) {
         }
         configureNonPlatformRunner(test, agent, selecting, runPlan.observing, values[SettingsCatalog.narrowPlainRunners])
 
-        // Carried as serialized text: a plain String round-trips through the configuration cache
-        // unchanged. Typed explicitly because Kotlin 2.0 infers `Provider<String?>` here.
-        val effectiveScope = project.provider<String> {
-            EffectiveScope.readFrom(test.extensions.findByName("jacoco"))?.serialize()
-        }
-
         val filterVerdict = project.provider { readFilterVerdict(test, fromBuildScript) }
         // Only when on, so a build without it keeps the key it had: a selecting run's record holds more under it.
         if (selecting && values[SettingsCatalog.complementStampStrict]) test.inputs.property("yoriwake.complementStampStrict", true)
@@ -478,8 +471,11 @@ internal class TestTaskWiring(internal val settings: Settings) {
         }
         // Before any action that would use the key: each reads a failure as something it could not compare.
         test.doFirst(YORIWAKE_ACTION) { if (!declinedUnderDevelocity(test)) requireUsableKey() }
-        // Last, so its action runs first; every other action returns on it. See declinedUnderDevelocity.
+        // Last but one, so every action below it returns on it. See declinedUnderDevelocity.
         declineUnderDevelocity(project, test, mapDir)
+        // Last, so its action runs first: whatever reads the JaCoCo agent, or keeps it on a declined
+        // run, sees the scope it starts with.
+        CompiledScope.register(project, test, mapDir, scopeOutcome, buildMemo)
         // Decided at execution time, since Gradle applies --tests after afterEvaluate. A filter of
         // the build script's own, the tests it leaves out on every run, still makes the whole task:
         // the union is kept with its digest. `wholeTask` also requires recording: a run with the
@@ -507,9 +503,6 @@ internal class TestTaskWiring(internal val settings: Settings) {
             DecodeTask.Inputs(
                 mapDir, scopeOutcome, selecting, runPlan.observing, runPlan.asked == RunPlan.Kind.SELECT, runPlan.complementing,
                 wholeTask, loadedScope, datesTheMap, undatedReason,
-                // What JaCoCo actually instruments, read back off the task so the host's excludes
-                // are in it. See EffectiveScope.
-                effectiveScope,
                 // What this run asked for; the decoder still checks that each JVM ran one class.
                 isolated = settings.isolatedCapture && !selecting,
                 isolatedWithinBudget = settings.isolatedWithinBudget != null && !selecting,
@@ -838,7 +831,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // Through a provider: Task.extensions may not be touched at execution time under the
         // configuration cache.
         val jacoco = { test.extensions.findByName("jacoco") as? JacocoTaskExtension }
-        val liveIncludes = project.provider { jacoco()?.includes?.toString() }
+        // The extension itself, not a provider: an action of ours may have widened the includes.
+        val extension = jacoco()
         // Whether a class is instrumented at all is orthogonal to the included packages, so it is
         // read back too. A failure would show only as Robolectric tests never attributing.
         val liveNoLocation = project.provider { jacoco()?.isIncludeNoLocationClasses?.toString() }
@@ -857,7 +851,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
 
             test.logger.lifecycle(
                 "[yoriwake] ${test.path} map=$liveMapDir scope=$scopeDescription " +
-                    "includes=${liveIncludes.orNull} " +
+                    "includes=${extension?.includes} " +
                     "nolocation=${liveNoLocation.orNull ?: "unknown"} " +
                     "exclloaders=${liveExcludedLoaders.orNull ?: "unknown"} " +
                     "agent=$agentOnClasspath forks=${test.maxParallelForks} " +
@@ -1967,7 +1961,8 @@ internal val DEVELOCITY_REFUSALS = setOf(
 /**
  * Whether this run declined under Develocity. Every yoriwake action of the task that would write a
  * file, a marker, a JVM argument, a system property or the host's JaCoCo returns first on it: the
- * decline runs before them, and nothing of ours may act on a run Develocity shapes.
+ * decline runs before them, and nothing of ours may act on a run Develocity shapes. But one:
+ * [CompiledScope] runs before the decline, since JaCoCo stays on there with the scope yoriwake gave it.
  */
 internal fun declinedUnderDevelocity(test: Test) =
     test.systemProperties[REFUSED_KIND_PROPERTY]?.toString() in DEVELOCITY_REFUSALS

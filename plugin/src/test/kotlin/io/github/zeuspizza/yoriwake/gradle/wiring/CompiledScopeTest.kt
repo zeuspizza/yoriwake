@@ -1,0 +1,64 @@
+package io.github.zeuspizza.yoriwake.gradle.wiring
+
+import org.gradle.testfixtures.ProjectBuilder
+import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+
+class CompiledScopeTest {
+
+    private val root = CompiledScope.Module(":", File("/repo/build"), listOf(File("/repo/build/classes/java/main")))
+    private val lib = CompiledScope.Module(":lib", File("/repo/build/modules/lib"), listOf(File("/repo/build/modules/lib/classes/java/main")))
+    private val off = CompiledScope.Module(":off", File("/repo/off/build"), listOf(File("/repo/off/build/classes/java/main")))
+    private val modules = listOf(root, lib, off)
+
+    private fun onClasspath(vararg files: String, of: List<CompiledScope.Module> = modules) =
+        CompiledScope.onClasspath(of, files.map(::File)).map { it.path }
+
+    @Test
+    fun `only a module with a file on the classpath counts`() {
+        assertEquals(listOf(":off"), onClasspath("/repo/off/build/libs/off.jar", "/home/.gradle/junit.jar"))
+        assertEquals(emptyList(), onClasspath("/repo/off/build-tools/x.jar"))
+    }
+
+    @Test
+    fun `a file in a nested build directory is the inner module's`() {
+        assertEquals(listOf(":lib"), onClasspath("/repo/build/modules/lib/libs/lib.jar"))
+        assertEquals(listOf(":", ":lib"), onClasspath("/repo/build/classes/java/main", "/repo/build/modules/lib/libs/lib.jar"))
+    }
+
+    @Test
+    fun `a jar counts for the module that makes it, wherever it lies`() {
+        // In the root's build directory, where a build may gather its modules' jars.
+        val gathered = CompiledScope.Module(":off", off.buildDir, off.classes, jars = setOf(File("/repo/build/libs/off.jar")))
+        assertEquals(listOf(":off"), onClasspath("/repo/build/libs/off.jar", of = listOf(root, lib, gathered)))
+        assertEquals(emptyList(), onClasspath("/elsewhere/other.jar", of = listOf(root, lib, gathered)))
+    }
+
+    @Test
+    fun `a module behind a transform counts, whose output names none`() {
+        val transformed = CompiledScope.Module(":lib", lib.buildDir, lib.classes, behind = true)
+        assertEquals(listOf(":lib"), onClasspath("/home/.gradle/caches/8.14/transforms/ab/transformed/lib.jar", of = listOf(root, transformed, off)))
+    }
+
+    @Test
+    fun `a task whose modules are not known keeps its scope and its run`(@TempDir dir: File) {
+        val project = ProjectBuilder.builder().withProjectDir(dir).build()
+        project.pluginManager.apply("java")
+        project.pluginManager.apply("jacoco")
+        val test = project.tasks.getByName("test") as org.gradle.api.tasks.testing.Test
+        test.classpath = project.files()
+        val jacoco = test.extensions.getByType(JacocoTaskExtension::class.java)
+        jacoco.includes = listOf("com.acme.*")
+        val map = File(dir, "map")
+
+        CompiledScope(map, listOf("com.acme.*"), jacoco, project.provider { true }).execute(test)
+
+        assertEquals(listOf("com.acme.*"), jacoco.includes)
+        StartScope.complete(map, null)
+        assertEquals(emptySet(), assertNotNull(StartScope.take(map)).packages)
+    }
+}

@@ -3,8 +3,8 @@ package io.github.zeuspizza.yoriwake.gradle.bytecode
 /**
  * What JaCoCo was actually instrumenting on the run that produced a map's records.
  *
- * Unlike [InstrumentationScope], which is what the sources declare, this is read back from the live
- * task at execution time, includes and excludes both: without the host's excludes, an excluded
+ * Unlike [InstrumentationScope], which is what the sources declare, this is read back from the
+ * agent's argument as the test JVM starts, includes and excludes both: without the host's excludes, an excluded
  * class would look identical to one nothing tests.
  *
  * Empty includes means "everything"; an unknown scope is represented by writing no file.
@@ -80,19 +80,8 @@ internal data class EffectiveScope(val includes: List<String>, val excludes: Lis
         }
 
         /**
-         * Reads the effective scope off a task's JaCoCo extension, or null when there is none.
-         * Reflective because the plugin does not depend on the JaCoCo plugin.
-         */
-        fun readFrom(jacoco: Any?): EffectiveScope? {
-            if (jacoco == null) return null
-            val includes = patterns(jacoco, "getIncludes") ?: return null
-            val excludes = patterns(jacoco, "getExcludes") ?: return null
-            return EffectiveScope(includes, excludes)
-        }
-
-        /**
          * The scope JaCoCo's agent is handed on a JVM's command line, from its `includes` and
-         * `excludes` options, as a host without a JaCoCo extension (Maven) hands it. Null when no
+         * `excludes` options. Null when no
          * argument loads JaCoCo's agent, more than one does, or its options do not read.
          */
         fun fromAgentArguments(arguments: List<String>): EffectiveScope? {
@@ -124,11 +113,5 @@ internal data class EffectiveScope(val includes: List<String>, val excludes: Lis
 
         /** JaCoCo's agent jar, by its file name as `prepare-agent` resolves it. */
         private val JACOCO_AGENT = Regex("""(?:jacocoagent|org\.jacoco\.agent)[^/\\=]*\.jar""")
-
-        private fun patterns(jacoco: Any, getter: String): List<String>? = runCatching {
-            val value = jacoco.javaClass.methods.first { it.name == getter }.invoke(jacoco)
-            @Suppress("UNCHECKED_CAST")
-            (value as? Collection<String>)?.toList()
-        }.getOrNull()
     }
 }
