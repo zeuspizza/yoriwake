@@ -113,6 +113,11 @@ jobs:
               exit 1
             }
           fi
+      # What ships is built from Central itself, never its mirror, and Central refuses a runner pool's
+      # shared address (429) for longer than Gradle retries: everything is downloaded here first,
+      # with minutes between tries, so no later step asks for a dependency of this build.
+      - name: download the build's dependencies
+        run: python3 .github/ci.py download-dependencies all
       # A tag first rebuilds, at the rehearsal's version, every file a rehearsal lists. The build is
       # reproducible, so these files equal a rehearsal's of this commit byte for byte when its tests
       # ran on this same code. They stay outside `release/`.
@@ -153,10 +158,18 @@ jobs:
         run: |
           python3 .github/test_ci.py case_security_names_the_release_key case_the_reference_table_and_the_matrix_cells_agree
           ./gradlew :plugin:test --tests '*ReferenceTest' --tests '*SettingsCatalogTest' --tests '*PublishedTokensTest' :agent:test --tests '*AgentContractTest' -PreleaseVersion="$VERSION" --console=plain
+      # The functional tests' fixture builds ship nothing, so they ask Central's mirror. Handed to that
+      # step alone and installed nowhere: this job's own build resolves nothing from it.
+      - name: Central's mirror for the fixture builds
+        id: fixtures
+        run: python3 .github/ci.py fixture-mirror >> "$GITHUB_OUTPUT"
       # `build` leaves the Maven plugin's own suite out; a tag publishes it only after that suite passed,
       # here or in the rehearsal whose files the decision matched.
       - name: build and test
         if: github.event_name == 'workflow_dispatch' || steps.decision.outputs.decision != 'rehearsed'
+        env:
+          YORIWAKE_CENTRAL_MIRROR: ${{ steps.fixtures.outputs.url }}
+          YORIWAKE_CENTRAL_MIRROR_INIT: ${{ steps.fixtures.outputs.init }}
         run: ./gradlew build :maven:functionalTest -PreleaseVersion="$VERSION" --console=plain -I .github/progress.init.gradle
       # The suites ran on the rehearsal's files, which differ from these only by the version string; the
       # checks that read the shipped files run again on these.

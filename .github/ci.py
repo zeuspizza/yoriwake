@@ -25,13 +25,17 @@ report the test task up to date and leave the previous run's results for the ass
     python .github/ci.py gradle-seed ~/.gradle-seed listings/*/test-kit-homes.txt --gradle 8.14
     python .github/ci.py gradle-seed-size ~/.gradle-seed
     python .github/ci.py central-mirror
+    python .github/ci.py fixture-mirror
+    python .github/ci.py download-dependencies all
     python .github/ci.py codeql-exclude sarif-results/actions.sarif
 """
 
 import argparse
 import ast
+import http.client
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -1025,6 +1029,70 @@ def rerun_on_download_failure(command, pause=60, sleep=time.sleep):
     return run_teed(command)[0]
 
 
+# A download the server refused for now: a rate limit or an error of its own.
+REFUSED_FOR_NOW = re.compile(r"status code:? (?:429|5\d\d)\b")
+# Seconds before each further try. A rate limit counts an address's requests over minutes, which
+# Gradle's own retries, 30 seconds in all, do not outlast.
+REFUSED_WAITS = (60, 120, 240, 480, 900)
+
+
+# What Gradle prints in place of a cause it named already.
+SAME_CAUSE = re.compile(r"due to earlier error|more failures? with (?:an )?identical cause")
+
+
+def innermost_causes(block):
+    """The causes in a failure block that name no further one: Gradle indents each below what it caused."""
+    causes = [(len(line) - len(line.lstrip()), line.strip().lstrip("> "))
+              for line in block.splitlines() if line.lstrip().startswith("> ")]
+    if not causes:
+        return [" ".join(block.split())]
+    return [text for (depth, text), below in zip(causes, causes[1:] + [(-1, "")]) if below[0] <= depth]
+
+
+def refused_for_now(output):
+    """The cause naming the download a repository refused for now, or None when the build failed for
+    any other reason too, a dropped connection included."""
+    causes = [cause for block in FAILURE_BLOCK.findall(output) for cause in innermost_causes(block)]
+    refused = [cause for cause in causes if REFUSED_FOR_NOW.search(cause)]
+    if not refused or any(cause not in refused and not SAME_CAUSE.search(cause) for cause in causes) \
+            or not download_failure(output):
+        return None
+    return refused[0]
+
+
+DOWNLOAD_INIT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "download-dependencies.init.gradle")
+# The modules whose dependencies each set covers; the build's own plugins come with every one.
+SHARED_MODULES = ("agent", "core", "mcp")
+DOWNLOAD_SETS = {"all": SHARED_MODULES + ("maven", "plugin"), "maven": SHARED_MODULES + ("maven",),
+                 "plugin": SHARED_MODULES + ("plugin",)}
+
+
+def download_dependencies(modules, spread=0, run=run_teed, sleep=time.sleep, delay=random.uniform):
+    """Downloads what a build of `modules` needs into the Gradle home, from the repositories the build
+    declares, trying again after each of `REFUSED_WAITS` while one refuses for now; the exit code of
+    the last try. Each try keeps what the ones before it downloaded.
+
+    Jobs that start together pass `spread`: each first waits a random part of those seconds."""
+    if spread:
+        pause = delay(0, spread)
+        print(f"starting in {pause:.0f}s, so that jobs started together do not ask together", flush=True)
+        sleep(pause)
+    command = ["./gradlew", "-I", DOWNLOAD_INIT, *(f":{module}:downloadDependencies" for module in modules),
+               "--console=plain"]
+    for wait in (*REFUSED_WAITS, None):
+        code, output = run(command)
+        why = refused_for_now(output) if code != 0 else None
+        if why is None:
+            return code
+        if wait is not None:
+            print(f"trying again in {wait // 60} min, refused for now: {why}", flush=True)
+            sleep(wait)
+    rerun = f"gh run rerun {os.environ.get('GITHUB_RUN_ID', '<run id>')} --failed"
+    print(f"still refused after {len(REFUSED_WAITS) + 1} tries over {sum(REFUSED_WAITS) // 60} minutes. No test ran, so "
+          f"this is no result: wait a while, then `{rerun}`", flush=True)
+    return code
+
+
 # Where each functional-test task keeps its TestKit homes, the Tooling API's included, and where a
 # home keeps what it downloaded: the plugin's functional tests name the homes, Gradle the cache layout.
 TEST_KIT_HOME = ".gradle-test-kit-"
@@ -1283,7 +1351,7 @@ def mirror_reachable(timeout=20):
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.status == 200
-    except OSError:
+    except (OSError, http.client.HTTPException):
         return False
 
 
@@ -1320,6 +1388,15 @@ def install_central_mirror(gradle_home, maven_home, reachable=mirror_reachable):
     print(f"Gradle and Maven builds ask {CENTRAL_MIRROR} instead of Central", file=sys.stderr)
     return [f"{CENTRAL_MIRROR_ENV}={CENTRAL_MIRROR}", f"{CENTRAL_MIRROR_INIT_ENV}={installed}",
             f"{MVNW_REPOURL_ENV}={CENTRAL_MIRROR.rstrip('/')}"]
+
+
+def fixture_mirror(reachable=mirror_reachable):
+    """The step outputs that point only the functional tests' fixture builds at the mirror, for a job
+    whose own build resolves from Central: nothing is installed. Both empty when it did not answer."""
+    answered = reachable()
+    if not answered:
+        print(f"the Central mirror {CENTRAL_MIRROR} did not answer: fixture builds resolve from Central", file=sys.stderr)
+    return [f"url={CENTRAL_MIRROR if answered else ''}", f"init={CENTRAL_MIRROR_INIT if answered else ''}"]
 
 
 # The one code-scanning result left out of the upload: the release check's matrix runs the commit a
@@ -1441,6 +1518,15 @@ def main(argv=None):
     sub.add_parser("central-mirror",
                    help="make this machine's Gradle and Maven builds ask Central's mirror instead of Central")
 
+    sub.add_parser("fixture-mirror",
+                   help="print url= and init= of Central's mirror for the functional tests' fixture builds alone")
+
+    downloading = sub.add_parser("download-dependencies",
+                                 help="download what a build needs, waiting out a repository that refuses for now")
+    downloading.add_argument("set", choices=sorted(DOWNLOAD_SETS))
+    downloading.add_argument("--spread", type=int, default=0,
+                             help="first wait a random part of these seconds, for jobs that start together")
+
     excluding = sub.add_parser("codeql-exclude",
                                help="drop the excluded code-scanning rule's results on its one file from a SARIF file")
     excluding.add_argument("sarif")
@@ -1458,6 +1544,13 @@ def main(argv=None):
             with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as handle:
                 handle.write("".join(line + "\n" for line in lines))
         return 0
+
+    if args.command == "fixture-mirror":
+        print("\n".join(fixture_mirror()))
+        return 0
+
+    if args.command == "download-dependencies":
+        return download_dependencies(DOWNLOAD_SETS[args.set], args.spread)
 
     if args.command == "codeql-exclude":
         print(f"removed {codeql_exclude(args.sarif)} result(s) of {CODEQL_EXCLUDED[0]} on {CODEQL_EXCLUDED[1]}")

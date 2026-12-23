@@ -3535,6 +3535,193 @@ def case_a_build_that_failed_on_a_download_runs_once_more():
     return problems
 
 
+def _downloaded(outputs, **options):
+    """(exit code, commands run, pauses, output) of download_dependencies over scripted builds."""
+    import contextlib
+    import io
+
+    commands, pauses, results = [], [], iter(outputs)
+
+    def run(command):
+        commands.append(command)
+        text, code = next(results)
+        return code, text
+
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = ci.download_dependencies(ci.DOWNLOAD_SETS["all"], run=run, sleep=pauses.append, **options)
+    return code, commands, pauses, out.getvalue()
+
+
+def _refused(status):
+    return _block("Execution failed for task ':core:downloadDependencies'.\n> Could not resolve all files for configuration "
+                  "':core:compileClasspath'.\n   > Could not download asm-9.10.1.jar (org.ow2.asm:asm:9.10.1)\n      > Could not GET "
+                  "'https://repo.maven.apache.org/maven2/org/ow2/asm/asm/9.10.1/asm-9.10.1.jar'. "
+                  f"Received status code {status} from server: refused")
+
+
+def case_the_release_s_download_waits_out_a_repository_that_refuses_for_now():
+    problems = 0
+    passed = ["BUILD SUCCESSFUL\n", 0]
+    if not ci.refused_for_now(_fixture("download-failure-429.txt")):
+        problems += fail("Gradle's own report of a 429, with a cause it does not repeat, is not read as a refusal")
+    for status in (429, 503):
+        code, commands, pauses, _ = _downloaded([[_refused(status), 1]] * 2 + [passed])
+        if (code, len(commands), pauses) != (0, 3, [60, 120]):
+            problems += fail(f"two {status}s then an answer: exit {code}, {len(commands)} tries, pauses {pauses}")
+    code, commands, pauses, out = _downloaded([[_refused(429), 1]] * 6)
+    if (code, len(commands), pauses) != (1, 6, [60, 120, 240, 480, 900]):
+        problems += fail(f"a 429 every time: exit {code}, {len(commands)} tries, pauses {pauses}")
+    if "gh run rerun" not in out.splitlines()[-1] or "--failed" not in out.splitlines()[-1]:
+        problems += fail(f"a 429 that outlasts every wait does not end with what to do: {out.splitlines()[-1]}")
+    return problems
+
+
+def case_the_release_s_download_fails_at_once_on_any_other_error():
+    problems = 0
+    broken = _block("Execution failed for task ':core:compileKotlin'.\n> Compilation error. See log.")
+    for what, text in (
+        ("a 404", _refused(404)), ("a 401", _refused(401)),
+        ("a missing artifact", _block("Could not resolve all files for configuration ':a'.\n> Could not find org.a:a:1.")),
+        ("a dropped connection", _fixture("download-failure-handshake.txt")),
+        ("a 429 beside another failure", _refused(429) + broken),
+        ("another failure before a 429", broken + _refused(429)),
+        ("a version that reads like a status", _block("Could not GET 'https://r.example/a-429.pom'.\n> Read timed out")),
+        ("a 429 beside another cause of the same failure", _block(
+            "Could not resolve all files for configuration ':a'.\n> Could not resolve org.a:a:1.\n"
+            "   > Could not GET 'https://r.example/a.pom'. Received status code 429 from server: Too Many Requests\n"
+            "> Could not resolve org.b:b:2.\n   > No matching variant of org.b:b:2 was found.")),
+        ("no failure block", "Killed\n"),
+    ):
+        code, commands, pauses, _ = _downloaded([[text, 3]])
+        if (code, len(commands), pauses) != (3, 1, []):
+            problems += fail(f"{what}: exit {code}, {len(commands)} tries, pauses {pauses}")
+    # A refusal that gives way to another error ends with that error.
+    code, commands, _, out = _downloaded([[_refused(429), 1], [broken, 3]])
+    if (code, len(commands)) != (3, 2) or "gh run rerun" in out:
+        problems += fail(f"an error behind a 429 was hidden: exit {code}, {len(commands)} tries, {out!r}")
+    return problems
+
+
+def case_the_release_s_download_covers_the_modules_a_job_names():
+    """One command for the whole build or for one plugin's, from the repositories the build declares;
+    jobs that start together each wait a part of `spread` first."""
+    problems = 0
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, "settings.gradle.kts"), encoding="utf-8") as handle:
+        modules = sorted(re.findall(r'^include\("([\w-]+)"\)', handle.read(), re.M))
+    if sorted(ci.DOWNLOAD_SETS["all"]) != modules:
+        problems += fail(f"the set `all` names {sorted(ci.DOWNLOAD_SETS['all'])}, the build {modules}")
+    for name in ("maven", "plugin"):
+        with open(os.path.join(root, name, "build.gradle.kts"), encoding="utf-8") as handle:
+            needed = {name, *re.findall(r'project\(":([\w-]+)"\)', handle.read())}
+        if not needed <= set(ci.DOWNLOAD_SETS[name]):
+            problems += fail(f"the set `{name}` lacks {sorted(needed - set(ci.DOWNLOAD_SETS[name]))}")
+    _, commands, pauses, _ = _downloaded([["", 0]], spread=60, delay=lambda low, high: (low + high) / 2)
+    if pauses != [30] or [part for part in commands[0] if part.endswith(":downloadDependencies")] \
+            != [f":{module}:downloadDependencies" for module in ci.DOWNLOAD_SETS["all"]]:
+        problems += fail(f"a spread start paused {pauses} and ran {commands}")
+    with open(ci.DOWNLOAD_INIT, encoding="utf-8") as handle:
+        script = handle.read()
+    if "'downloadDependencies'" not in script or re.search(r"\brepositories\s*[.{]|https?://", script):
+        problems += fail("the download's init script has no such task, or names a repository of its own")
+    # A lenient view, or one over fewer configurations, passes without the files and leaves the refusal
+    # to a later step.
+    if "lenient" in script or "configurations.findAll { it.canBeResolved }.each" not in script \
+            or "}.files.files" not in script:
+        problems += fail("the download's init script does not insist on every configuration's files")
+    # CycloneDX passes without a POM it could not download, and its SBOM then names no licence.
+    walk = ("findByName('cyclonedxDirectBom')\n            if (bom != null) {\n                downloadPoms(project, bom.includeConfigs",
+            '@pom")).singleFile', "if (!parent.isEmpty()) {\n            wanted.add(")
+    if any(part not in script for part in walk):
+        problems += fail("the download's init script leaves the SBOM's POMs to a step that passes without them")
+    return problems
+
+
+MIRROR_HANDED_ON = ("          YORIWAKE_CENTRAL_MIRROR: ${{ steps.fixtures.outputs.url }}\n"
+                    "          YORIWAKE_CENTRAL_MIRROR_INIT: ${{ steps.fixtures.outputs.init }}\n")
+
+
+def release_download_problems(job, before=""):
+    """What lets the release's own build ask Central after its first step, or ask anything but Central;
+    `before` is the workflow's text ahead of its jobs."""
+    steps = _steps(job)
+    found = []
+    download = [i for i, step in enumerate(steps)
+                if re.search(r"^        run: python3 \.github/ci\.py download-dependencies all$", step, re.M)]
+    builds = [i for i, step in enumerate(steps) if "./gradlew" in step]
+    if len(download) != 1 or not builds or download[0] > builds[0]:
+        found.append("builds before it downloaded the dependencies")
+    elif re.search(r"^        (?:if|continue-on-error):", steps[download[0]], re.M):
+        found.append("may skip the download, or carry on without it")
+    fixtures = [i for i, step in enumerate(steps) if ".github/ci.py fixture-mirror" in step]
+    suites = [i for i, step in enumerate(steps) if ":maven:functionalTest" in step]
+    elsewhere = (before + job).replace(MIRROR_HANDED_ON, "")
+    if len(fixtures) != 1 or len(suites) != 1 or fixtures[0] > suites[0] or MIRROR_HANDED_ON not in steps[suites[0]] \
+            or "YORIWAKE_CENTRAL_MIRROR" in elsewhere or "steps.fixtures" in elsewhere \
+            or '.github/ci.py fixture-mirror >> "$GITHUB_OUTPUT"' not in steps[fixtures[0]]:
+        found.append("does not hand the mirror to the fixture builds' step, and to it alone")
+    if re.search(r"ci\.py central-mirror|central-mirror\.init|init\.d|MVNW_REPOURL|googleapis", before + "\n".join(steps)):
+        found.append("points its own build at the mirror")
+    return found
+
+
+def case_the_release_downloads_first_and_only_its_fixture_builds_ask_the_mirror():
+    import contextlib
+    import io
+
+    job = _workflow_jobs("release.yml")["verify"]
+    with open(RELEASE, encoding="utf-8") as handle:
+        before = handle.read().split("\njobs:\n")[0]
+    problems = sum(fail(f"release.yml: `verify` {problem}") for problem in release_download_problems(job, before))
+    suite = "run: ./gradlew build :maven:functionalTest"
+    download = "run: python3 .github/ci.py download-dependencies all\n"
+    step = f"      - name: download the build's dependencies\n        {download}"
+    for what, edited in (
+        ("no download", job.replace(step, "")),
+        ("a download on a dispatch alone", job.replace(step, step + "        if: github.event_name == 'workflow_dispatch'\n")),
+        ("a download after the first build", job.replace(step, "") + step),
+        ("the mirror in the job's environment", job.replace("fixture-mirror >> \"$GITHUB_OUTPUT\"", "fixture-mirror >> \"$GITHUB_ENV\"")
+         .replace("          YORIWAKE_CENTRAL_MIRROR: ${{ steps.fixtures.outputs.url }}\n", "")),
+        ("the mirror installed", job.replace("ci.py fixture-mirror", "ci.py central-mirror")),
+        ("a download whose failure is dropped", job.replace(download, download.rstrip("\n") + " || true\n")),
+        ("the mirror's script on the shipping build", job.replace(suite, f"{suite} -I .github/central-mirror.init.gradle")),
+        ("the fixtures' script on the shipping build",
+         job.replace(suite, f"{suite} -I ${{{{ steps.fixtures.outputs.init }}}}")),
+        ("the mirror in the job's own environment",
+         job.replace("    steps:\n", "    env:\n      YORIWAKE_CENTRAL_MIRROR_INIT: x\n    steps:\n", 1)),
+    ):
+        if edited == job or not release_download_problems(edited):
+            problems += fail(f"{what} passed")
+    # The build files name Central by its own shorthand and nothing else, the plugins' settings included.
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    paths = ["settings.gradle.kts", "build.gradle.kts", "gradle.properties"] \
+        + [f"{module}/build.gradle.kts" for module in ci.DOWNLOAD_SETS["all"]]
+    for path in paths:
+        with open(os.path.join(root, path), encoding="utf-8") as handle:
+            text = handle.read()
+        # The `publishing` block's repositories are written to, never resolved from.
+        reads = re.sub(r"^publishing \{\n.*?^\}", "", text, flags=re.M | re.S)
+        reads = re.sub(r"^repositories \{\n    mavenCentral\(\)\n\}", "", reads, flags=re.M)
+        if re.search(r"\brepositories\s*[.{]", reads) \
+                or re.search(r"googleapis|YORIWAKE_CENTRAL_MIRROR|pluginManagement|dependencyResolutionManagement", text):
+            problems += fail(f"{path} resolves from more than Maven Central")
+    mirror = ci.fixture_mirror(reachable=lambda: True)
+    if mirror != [f"url={ci.CENTRAL_MIRROR}", f"init={ci.CENTRAL_MIRROR_INIT}"] \
+            or ci.fixture_mirror(reachable=lambda: False) != ["url=", "init="]:
+        problems += fail(f"the fixture builds' mirror is {mirror}, or is named when it does not answer")
+    original, printed = ci.fixture_mirror, io.StringIO()
+    ci.fixture_mirror = lambda: mirror
+    try:
+        with contextlib.redirect_stdout(printed):
+            ci.main(["fixture-mirror"])
+    finally:
+        ci.fixture_mirror = original
+    if printed.getvalue().splitlines() != mirror:
+        problems += fail(f"fixture-mirror prints {printed.getvalue()!r}, not a step's outputs")
+    return problems
+
+
 def case_output_the_console_cannot_encode_passes_through_untouched():
     """A Windows runner's console is cp1252: a character Gradle wrote in another encoding, decoded
     and re-encoded on the way through, raised there and lost the build's exit code."""
@@ -7598,6 +7785,10 @@ CASES = (
     case_every_corpus_job_starts_from_the_dependency_pack,
     case_a_failure_that_is_not_a_download_is_not_rerun,
     case_a_build_that_failed_on_a_download_runs_once_more,
+    case_the_release_s_download_waits_out_a_repository_that_refuses_for_now,
+    case_the_release_s_download_fails_at_once_on_any_other_error,
+    case_the_release_s_download_covers_the_modules_a_job_names,
+    case_the_release_downloads_first_and_only_its_fixture_builds_ask_the_mirror,
     case_on_windows_the_wrapper_script_runs_as_its_batch_file,
     case_output_the_console_cannot_encode_passes_through_untouched,
     case_the_matrix_cell_builds_through_the_download_rerun,

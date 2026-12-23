@@ -18,13 +18,14 @@ internal object DistributionFetch {
     /** The pause before each retry: three retries, about fourteen seconds in all. */
     val PAUSES = listOf(2_000L, 4_000L, 8_000L)
 
-    /** Where Central keeps [version]'s archive; the same file Apache's own archive host serves. */
-    fun uri(version: String): URI =
-        URI("https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/$version/apache-maven-$version-bin.tar.gz")
+    /** Where [repository], Central or its mirror, keeps [version]'s archive. */
+    fun uri(version: String, repository: String = "https://repo.maven.apache.org/maven2"): URI =
+        URI("${repository.trimEnd('/')}/org/apache/maven/apache-maven/$version/apache-maven-$version-bin.tar.gz")
 
     /**
      * Writes [version]'s archive to [target], retrying after each pause of [pauses] when a fetch
-     * fails on the network. A missing archive is not retried: it will not appear by waiting.
+     * fails on the network. A missing archive is not retried: it will not appear by waiting. Central's
+     * [mirror], when CI names one, is asked once; when it fails, or its archive is not [valid], Central is.
      */
     fun fetch(
         version: String,
@@ -32,7 +33,17 @@ internal object DistributionFetch {
         pauses: List<Long> = PAUSES,
         open: (URI) -> InputStream = ::openStream,
         pause: (Long) -> Unit = Thread::sleep,
+        mirror: String = System.getenv("YORIWAKE_CENTRAL_MIRROR").orEmpty(),
+        valid: (File) -> Boolean = { true },
     ) {
+        if (mirror.isNotEmpty()) {
+            try {
+                open(uri(version, mirror)).use { input -> target.outputStream().use { input.copyTo(it) } }
+                if (valid(target)) return
+            } catch (_: IOException) {
+                // Central has every version; the mirror may lack a new one.
+            }
+        }
         val uri = uri(version)
         for (attempt in 0..pauses.size) {
             try {
@@ -61,7 +72,7 @@ internal object DistributionFetch {
         archive: File,
         home: File,
         expected: String,
-        download: (String, File) -> Unit = { v, target -> fetch(v, target) },
+        download: (String, File) -> Unit = { v, target -> fetch(v, target) { sha512(it) == expected } },
     ) {
         if (archive.isFile && sha512(archive) == expected) return
         val fresh = File.createTempFile("download-", ".tar.gz", archive.parentFile)

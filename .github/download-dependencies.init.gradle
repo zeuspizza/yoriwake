@@ -1,0 +1,44 @@
+/*
+ * CI only, given with -I by `.github/ci.py download-dependencies`: adds a task to each project that
+ * downloads what its configurations resolve to, the Kotlin compiler and JaCoCo's tools included, and
+ * builds nothing. The build's own plugins are downloaded before any task runs.
+ *
+ * From the repositories the build itself declares: it adds, replaces and orders none.
+ *
+ * The POMs behind the SBOM too, parents included. CycloneDX asks for each as a file of its own, and
+ * when one is refused it warns, passes and writes an SBOM without that library's licence.
+ */
+def downloadPoms = { Project project, Collection<String> modules ->
+    def wanted = modules as LinkedList
+    def seen = [] as Set
+    while (!wanted.isEmpty()) {
+        def module = wanted.poll()
+        if (!seen.add(module)) {
+            continue
+        }
+        def pom = project.configurations.detachedConfiguration(project.dependencies.create("${module}@pom")).singleFile
+        def parent = new groovy.xml.XmlSlurper(false, false).parse(pom).parent
+        if (!parent.isEmpty()) {
+            wanted.add("${parent.groupId.text().trim()}:${parent.artifactId.text().trim()}:${parent.version.text().trim()}")
+        }
+    }
+}
+
+gradle.allprojects { project ->
+    project.tasks.register('downloadDependencies') {
+        doLast {
+            project.configurations.findAll { it.canBeResolved }.each { configuration ->
+                configuration.incoming.artifactView {
+                    componentFilter { it instanceof ModuleComponentIdentifier }
+                }.files.files
+            }
+            def bom = project.tasks.findByName('cyclonedxDirectBom')
+            if (bom != null) {
+                downloadPoms(project, bom.includeConfigs.get().collectMany { name ->
+                    project.configurations.getByName(name).incoming.resolutionResult.allComponents*.id
+                        .findAll { it instanceof ModuleComponentIdentifier }*.displayName
+                })
+            }
+        }
+    }
+}

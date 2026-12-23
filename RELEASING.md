@@ -52,10 +52,22 @@ published version cannot be taken back, so no `v*` tag exists until every gate b
   carries only cherry-picked fixes and the changelog commit of step 7:
   `git log v<previous>..<candidate>` lists nothing else.
 
-Every gate runs once, on the **gate commit**: a commit of the release line (`main` for a minor,
-`release/<major>.<minor>` for a patch) whose full SHA is written down before the first gate. A fix
-a gate finds is merged and makes the candidate. The candidate re-runs only what its diff from the
-gate commit touches, so the week of fixes between the two is not paid for twice:
+Search first, then freeze, then measure once:
+
+1. **Search.** The review (step 3) and the break suites (step 3b) run on the release line, their
+   fixes merged as they come, until a round finds nothing serious. The documentation and versions of
+   steps 5 and 5b and a minor's Gradle bump are merged by then too.
+2. **Freeze.** The release line's head (`main` for a minor, `release/<major>.<minor>` for a patch)
+   becomes the **gate commit**, and its full SHA is written down.
+3. **Measure.** The rehearsal (step 1a), the guards (2), the sweep (4), the matrix (7b) and the
+   early-access JDK (7c) run on the gate commit, once.
+
+After the freeze, product code changes only for a lost test: one that should have run and did not. A
+smaller finding becomes a known limitation in the changelog or the reference. What makes the release
+unsafe to ship is never one: a vulnerability, or files that cannot be attested or rebuilt (steps 1a,
+1b, 7d). Nor is a red gate: it stops the release, and what turns it green, such as step 7b's revert
+of a Gradle bump, may change product code too. Any such change, once merged, makes the candidate, which
+re-runs only what its diff from the gate commit touches:
 
 ```bash
 git diff --no-renames --name-only <gate commit> <candidate>   # any change
@@ -77,34 +89,41 @@ git diff --no-renames --name-only <gate commit> <candidate> -- \
   the wrapper, a version catalog, `core/src/main/resources`, where ASM's and JaCoCo's ceilings
   live): also step 7b's `matrix.yml` and step 7c's `jdk-ea.yml` at the candidate, since a Gradle,
   JDK or ASM/JaCoCo change is what they exist to prove.
-- **Any other change** (tests, documentation, CI, scripts): step 1a alone, and the break suites
+- **Any other change** (tests, CI, scripts): step 1a alone, and the break suites
   when the diff touches one.
-- **No change, or `CHANGELOG.md` and `changelog.d/` alone:** nothing; the gate commit's runs stand.
+- **No change, or only top-level Markdown, `docs/` and `changelog.d/`:** nothing; the gate commit's
+  runs stand, and the tag run repeats the tests that read a changed doc (Tagging, step 2).
 - A change merged after the gate commit that no gate reviewed gets steps 3 and 5 over
   `<gate commit>..<candidate>`.
 - A re-run that fails stops the release; its fix makes a new candidate, decided the same way
   against the last candidate whose runs were green.
 
 The guards, sweep and early-access workflows run the head of the branch they are dispatched from,
-so steps 2, 4 and 7c are dispatched back to back from the release line while its head is the gate
-commit (or the candidate), and each run's head SHA is recorded with the release: a run on another
-SHA does not count.
+so they are dispatched from the release line while its head is the gate commit (or the candidate),
+and each run's head SHA is recorded with the release: a run on another SHA does not count.
+
+The rehearsal is dispatched first, and the other runs only once every job of it that builds or tests
+has started, so that it neither waits for a runner behind them nor asks Maven Central in the same
+minute: Central counts requests per address, which hosted runners share. `release.yml` builds from
+Central itself, so on a rehearsal and on a tag it first downloads everything, and waits out a refusal
+(HTTP 429 or 5xx) for up to 30 minutes. A run that still failed on one before any test ran is no
+result: wait a while, then `gh run rerun <run id> --failed`, and note the attempt with the run's link.
 
 ## Checklist
 
-In order, at the gate commit, and again at the candidate where the diff above says so. Each step names who runs it and what it costs
-in GitHub Actions minutes;
-a step that has neither is removed. CI on this repository is public, so its standard runners cost
-no minutes against a budget.
+In the table's order, a step's number being its name: steps 3, 3b, 5 and 5b before the freeze, the others at
+the gate commit, and again at the candidate where the diff above says so. Each step names who runs it
+and what it costs in GitHub Actions minutes; a step that has neither is removed. CI on this repository
+is public, so its standard runners cost no minutes against a budget.
 
 | # | Step | Who | Actions minutes |
 |---|---|---|---|
+| 3 | One code review of the whole release diff, `v<previous>..<release line's head>`, so interactions between changes are seen. It also asks whether upgrading needs anything beyond the CHANGELOG's map lines (a map format change, a renamed or removed property or flag, a changed CI recipe or cache path); if so, the release notes and the reference's "Upgrading and your map" get a short "what you do" paragraph. Each confirmed finding is fixed in its own pull request, which runs `verify` and the guards it touches (every guard when it changes product code) and is reviewed before it merges, and the next round reads what was merged since. | maintainer | none |
+| 3b | An adversarial campaign at the release line's head, following the private campaign playbook: agents try to make a selecting run skip a test that should run, in every area of the code the release changed and one other in rotation, reading each rule's code for its boundary as well as writing attempts from known shapes. Its record passes the campaign check. Each attempt that held stays in a break suite (`./gradlew :plugin:breakAttempts`, which then passes on Gradle 8.14 and 9, or the Maven plugin's `./gradlew :maven:breakAttempts`, which then passes); each skipped test it finds is fixed in its own pull request, test first, with a fix that forces or widens and a mutation check that removes the fix; or the maintainer accepts it as a limit documented in [docs/reference.md](docs/reference.md). A candidate with product code changed runs it again over the families that diff touched. The break suites run locally, since no workflow runs them. | maintainer; agents run the attempts | none, run locally; one Gradle or Maven build at a time |
 | 1a | `.github/workflows/release.yml`, dispatched from the release line with the gate commit's full SHA, is green in `build and test` and `attest`, with `publish to the Gradle Plugin Portal`, `publish to Maven Central` and `github release` skipped: every step before publishing ran on that commit, as version `0.0.0-rehearsal`. The run's link is recorded with the release. A candidate whose `release.yml` has no dispatch (a patch on a line released before 0.4) records it as not available. | maintainer dispatches | none on this public repository; its wall time is one `build and test` job plus `attest` |
 | 1 | No local build: `verify.yml` on the push to `main` is green (its `unit and agent suites`, `functional on Gradle 8.14` and `functional on Gradle 9` jobs and `coverage gate` run everything `./gradlew build` runs, and `unit and agent suites` also runs `:maven:functionalTest`), and step 1a's `build and test` ran `./gradlew build :maven:functionalTest -PreleaseVersion=0.0.0-rehearsal`. The release's own version is built by the tag run's `build and test`, which re-runs the checks that read the shipped files before anything publishes. A push that changes only documentation no check reads skips `verify` (`docs/reference.md`, `docs/commands.md`, `docs/contract.md`, `docs/getting-started.md`, `llms.txt` and `SECURITY.md` still run it); the rehearsal builds it in full. | maintainer reads | none |
 | 1b | `python3 scripts/check_reproducible.py <final candidate> <version>` passes: two fresh clones build the same Gradle plugin jar, its nested agent jar, and the Maven plugin's jar, sources jar and javadoc jar. No workflow runs it. | maintainer, locally | none |
 | 2 | Every guard (see [CONTRIBUTING.md](CONTRIBUTING.md#the-guards)) fires: `.github/workflows/guards.yml` dispatched from the release line at the gate commit is green, its head SHA recorded; dispatched again on the candidate when product code changed. A shard cut by its limit or a runner fault runs again alone, with the others kept: dispatch with `shards` and `reuse` ([CONTRIBUTING.md](CONTRIBUTING.md#the-guards)). | maintainer dispatches | none on this public repository; its wall time is the run's own |
-| 3 | One code review of the whole release diff, `v<previous>..<gate commit>`, so interactions between changes are seen. It also asks whether upgrading needs anything beyond the CHANGELOG's map lines (a map format change, a renamed or removed property or flag, a changed CI recipe or cache path); if so, the release notes and the reference's "Upgrading and your map" get a short "what you do" paragraph. Each confirmed finding is fixed in its own pull request, which runs `verify` and the guards it touches (every guard when it changes product code) and is reviewed before it merges. | maintainer | none |
-| 3b | An adversarial campaign at the gate commit, following the private campaign playbook: agents try to make a selecting run skip a test that should run, in every area of the code the release changed and one other in rotation, reading each rule's code for its boundary as well as writing attempts from known shapes. Its record passes the campaign check. Each attempt that held stays in a break suite (`./gradlew :plugin:breakAttempts`, which then passes on Gradle 8.14 and 9, or the Maven plugin's `./gradlew :maven:breakAttempts`, which then passes); each skipped test it finds is fixed in its own pull request, test first, with a fix that forces or widens and a mutation check that removes the fix; or the maintainer accepts it as a limit documented in [docs/reference.md](docs/reference.md). A candidate with product code changed runs it again over the families that diff touched. The break suites run locally, since no workflow runs them. | maintainer; agents run the attempts | none, run locally; one Gradle or Maven build at a time |
 | 4 | A benchmark on real projects: `.github/workflows/sweep.yml` dispatched from the release line at the gate commit with `tier=full` and `only=all`, its head SHA recorded; whether each test that should have run did run is the same as at the previous release, or each difference is explained by a merged change. A candidate with product code changed dispatches it again with `tier=auto` and `base=<gate commit>`. | maintainer dispatches | none on this public repository; its wall time is the run's own |
 | 5 | Every new flag, DSL property, token and file is documented in [docs/reference.md](docs/reference.md), [docs/commands.md](docs/commands.md) or [docs/contract.md](docs/contract.md). | maintainer | none |
 | 5b | The README's Gradle and Maven snippets and every version `docs/getting-started.md` and `llms.txt` name, and the reference's CI examples (`YORIWAKE_VERSION`, the action's tag) name `<version>`. A minor sets them in a pull request merged before the candidate is cut, so step 7's diff stays `CHANGELOG.md` and the deleted `changelog.d/` fragments; a patch leaves the release branch's as they are, and its pull request on `main` after the release sets them. | maintainer | none |
@@ -115,9 +134,10 @@ no minutes against a budget.
 | 7d | Only when the final candidate differs from step 1a's rehearsal in more than top-level Markdown, `docs/` and changelog fragments: `.github/workflows/release.yml`, dispatched as in step 1a on the final candidate, is green in `build and test` and `attest`. Without a rehearsal of the final candidate or of such an ancestor of it, the tag run builds and tests in full first. | maintainer dispatches | none on this public repository; its wall time is step 1a's |
 | 8 | If the Portal description or tags changed: `./gradlew :plugin:publishPlugins --validate-only -PreleaseVersion=<version>` with the Portal keys. | maintainer | none |
 
-A gate that fails, or a confirmed finding left unfixed, stops the release. A campaign finding is open
+A gate that fails, or a confirmed finding left open, stops the release. A campaign finding is open
 until it is fixed with a mutation check or accepted by the maintainer as a documented limit; the
-release waits for every one.
+release waits for every one. After the freeze, a finding smaller than a lost test is closed by
+recording it as a known limitation, as above.
 
 ## Tagging and publishing
 
@@ -125,7 +145,7 @@ release waits for every one.
    `git tag -a v<version> <final candidate> -m v<version> && git push origin v<version>`. For a
    patch, also push the release branch: `git push origin release/<major>.<minor>`. A repository
    ruleset lets only the maintainer create `v*` tags, since a tag is what starts a release.
-2. `release.yml` first rebuilds, as version `0.0.0-rehearsal`, every file a rehearsal lists, and
+2. `release.yml` first downloads the build's dependencies, as in a rehearsal, then rebuilds, as version `0.0.0-rehearsal`, every file a rehearsal lists, and
    asks GitHub whether one run of `release.yml` attested every one, which it does only after
    `build and test` passed on them. That run must be a rehearsal from `main` or `release/*`, of the
    tagged commit or of an ancestor whose difference from it is only top-level Markdown, `docs/` and

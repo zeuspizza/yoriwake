@@ -36,7 +36,7 @@ class DistributionFetchFunctionalTest {
     fun `a fetch that times out twice and then succeeds writes the archive`(@TempDir dir: File) {
         val target = File(dir, "archive.tar.gz")
 
-        DistributionFetch.fetch("3.9.16", target, open = failingFirst(2) { SocketTimeoutException("Read timed out") }, pause = pauses::add)
+        DistributionFetch.fetch("3.9.16", target, open = failingFirst(2) { SocketTimeoutException("Read timed out") }, pause = pauses::add, mirror = "")
 
         assertEquals("archive", target.readText())
         assertEquals(listOf(2_000L, 4_000L), pauses)
@@ -45,7 +45,7 @@ class DistributionFetchFunctionalTest {
     @Test
     fun `a fetch that times out every time fails after the last retry`(@TempDir dir: File) {
         val failure = assertFailsWith<IOException> {
-            DistributionFetch.fetch("3.9.16", File(dir, "archive.tar.gz"), open = failingFirst(4) { SocketTimeoutException("Read timed out") }, pause = pauses::add)
+            DistributionFetch.fetch("3.9.16", File(dir, "archive.tar.gz"), open = failingFirst(4) { SocketTimeoutException("Read timed out") }, pause = pauses::add, mirror = "")
         }
 
         assertIs<SocketTimeoutException>(failure.cause)
@@ -55,9 +55,30 @@ class DistributionFetchFunctionalTest {
     @Test
     fun `a missing archive is not retried`(@TempDir dir: File) {
         assertFailsWith<FileNotFoundException> {
-            DistributionFetch.fetch("3.9.16", File(dir, "archive.tar.gz"), open = failingFirst(1) { FileNotFoundException("404") }, pause = pauses::add)
+            DistributionFetch.fetch("3.9.16", File(dir, "archive.tar.gz"), open = failingFirst(1) { FileNotFoundException("404") }, pause = pauses::add, mirror = "")
         }
 
+        assertEquals(emptyList(), pauses)
+    }
+
+    @Test
+    fun `the mirror is asked first, and Central when the mirror lacks the archive or serves another`(@TempDir dir: File) {
+        val target = File(dir, "archive.tar.gz")
+        val mirror = "https://mirror.example/maven2/"
+        val asked = mutableListOf<java.net.URI>()
+
+        DistributionFetch.fetch("3.9.16", target, open = { asked += it; "archive".byteInputStream() }, pause = pauses::add, mirror = mirror)
+        assertEquals(listOf(DistributionFetch.uri("3.9.16", mirror)), asked)
+
+        asked.clear()
+        val central = failingFirst(1) { FileNotFoundException("404") }
+        DistributionFetch.fetch("3.9.16", target, open = { asked += it; central(it) }, pause = pauses::add, mirror = mirror)
+        assertEquals(listOf("mirror.example", "repo.maven.apache.org"), asked.map { it.host })
+        assertEquals("archive", target.readText())
+
+        val bodies = ArrayDeque(listOf("cut", "archive"))
+        DistributionFetch.fetch("3.9.16", target, open = { bodies.removeFirst().byteInputStream() }, pause = pauses::add, mirror = mirror) { it.readText() == "archive" }
+        assertEquals("archive", target.readText())
         assertEquals(emptyList(), pauses)
     }
 
