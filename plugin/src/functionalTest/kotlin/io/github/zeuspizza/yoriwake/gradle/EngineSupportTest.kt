@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -576,7 +577,7 @@ class EngineSupportTest {
                     public void testOne() { assertEquals(1, new Other().one()); }
                 }
             """.trimIndent(),
-            // Its runner filters only the suite's top-level test, Sub, so it cannot drop testOne.
+            // Its runner filters only the suite's top-level test, Sub, so testOne goes with the whole class.
             "src/test/java/dev/engine/NestedSuiteTest.java" to """
                 package dev.engine;
                 import junit.framework.TestSuite;
@@ -633,20 +634,119 @@ class EngineSupportTest {
         val output = runner(dir, "test", "-Pyoriwake.select").build().output
 
         val rows = rowsByRunner(map)
-        for (whole in listOf("NestedSuiteTest", "AdapterSuiteTest")) {
-            assertEquals(setOf("included CLASS_RUNS_WHOLE"), rows[whole], "$whole: $rows")
+        assertEquals(setOf("included CLASS_RUNS_WHOLE"), rows["AdapterSuiteTest"], rows.toString())
+        for (leftOut in listOf("NestedSuiteTest", "ControlSuiteTest")) {
+            assertEquals(setOf("excluded SKIPPED"), rows[leftOut], "$leftOut: $rows")
         }
-        assertEquals(setOf("excluded SKIPPED"), rows["ControlSuiteTest"], rows.toString())
         // Discovered on their own too when Gradle hands every class to the engine.
         for (narrowed in listOf("Adapted", "ReachedCase")) {
             rows[narrowed]?.let { assertEquals(setOf("excluded SKIPPED"), it, "$narrowed: $rows") }
         }
         assertEquals(
-            setOf("dev.engine.PlainTest.doubles", "dev.engine.ReachedCase.testOne", "dev.engine.AdapterSuiteTest.one"),
-            ranCases(dir), rows.toString(),
+            setOf("dev.engine.PlainTest.doubles", "dev.engine.AdapterSuiteTest.one"), ranCases(dir), rows.toString(),
         )
-        // The task's one line counts both suites, each in a test JVM of its own.
-        assertContains(output, "${AgentContract.RULE_CLASS_RUNS_WHOLE}=2")
+        // The task's one line counts the suite kept whole, and not the one left out.
+        assertContains(output, "${AgentContract.RULE_CLASS_RUNS_WHOLE}=1")
+    }
+
+    /**
+     * Three JUnit 3 suites, each in its own JVM, captured: `SetupSuiteTest`, whose `TestSetup` alone
+     * runs `Prepare` and leaves the file `setup-ran`; `UnnamedSuiteTest`, whose `suite()` alone runs
+     * `Parts`; and `ReachedSuiteTest`, the only one with a test that reaches `Subject`.
+     */
+    private fun junit3Suites(dir: File): File {
+        fun case(name: String, body: String) = "src/test/java/dev/engine/$name.java" to
+            "package dev.engine;\npublic class $name extends junit.framework.TestCase { public void test$name() { $body } }\n"
+        fun suite(name: String, body: String) = "src/test/java/dev/engine/$name.java" to """
+            package dev.engine;
+            import junit.extensions.TestSetup;
+            import junit.framework.*;
+            public class $name {
+                public static Test suite() { $body }
+            }
+        """.trimIndent()
+        fun main(name: String, body: String) = "src/main/java/dev/engine/$name.java" to
+            "package dev.engine;\npublic class $name { public static int value() { return $body; } }\n"
+        project(
+            dir,
+            """
+                testImplementation(platform("org.junit:junit-bom:5.11.4"))
+                testImplementation("junit:junit:4.13.2")
+                testRuntimeOnly("org.junit.vintage:junit-vintage-engine")
+                testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+            """.trimIndent(),
+            """useJUnitPlatform(); forkEvery = 1; include("**/*SuiteTest.class")""",
+            subject,
+            main("Other", "1"),
+            main("Prepare", "3"),
+            main("Parts", "5"),
+            case("First", "assertEquals(1, Other.value());"),
+            case("Second", "assertEquals(1, Other.value());"),
+            case("Reached", "assertEquals(2, new Subject().twice(1));"),
+            suite(
+                "SetupSuiteTest",
+                "return new TestSetup(new TestSuite(First.class)) { protected void setUp() throws Exception {" +
+                    " Prepare.value(); new java.io.File(\"build/setup-ran\").createNewFile(); } };",
+            ),
+            suite(
+                "UnnamedSuiteTest",
+                "Parts.value(); TestSuite all = new TestSuite(); all.addTestSuite(First.class); all.addTestSuite(Second.class); return all;",
+            ),
+            suite(
+                "ReachedSuiteTest",
+                "TestSuite all = new TestSuite(); all.addTestSuite(Second.class); all.addTestSuite(Reached.class); return all;",
+            ),
+        )
+        File(dir, ".gitignore").writeText("build/\n.gradle/\n")
+        git(dir, "init")
+        git(dir, "commit", "--allow-empty", "-m", "base")
+        git(dir, "add", ".")
+        git(dir, "commit", "-m", "sample")
+        runner(dir, "test").build()
+        assertTrue(File(dir, "build/setup-ran").delete())
+        File(dir, "build/test-results").deleteRecursively()
+        return checkNotNull(File(dir, ".gradle/yoriwake").listFiles()?.singleOrNull(File::isDirectory))
+    }
+
+    @Test
+    fun `a JUnit 3 suite none of whose tests the change reaches does not run`(@TempDir dir: File) {
+        val map = junit3Suites(dir)
+        val source = File(dir, "src/main/java/dev/engine/Subject.java")
+        source.writeText(source.readText().replace("n * 2", "n + n"))
+
+        runner(dir, "test", "-Pyoriwake.select").build()
+
+        val rows = rowsByRunner(map)
+        assertEquals(setOf("testSecond", "testReached"), ranMethods(dir), rows.toString())
+        assertFalse(File(dir, "build/setup-ran").exists(), "the suite's setup ran")
+        assertEquals(setOf("included CLASS_RUNS_WHOLE", "included REACHES_CHANGE"), rows["ReachedSuiteTest"], rows.toString())
+        for (leftOut in listOf("SetupSuiteTest", "UnnamedSuiteTest")) {
+            assertEquals(setOf("excluded SKIPPED"), rows[leftOut], "$leftOut: $rows")
+        }
+    }
+
+    @Test
+    fun `a change only the setup of a JUnit 3 suite reaches runs the suite`(@TempDir dir: File) {
+        val map = junit3Suites(dir)
+        val source = File(dir, "src/main/java/dev/engine/Prepare.java")
+        source.writeText(source.readText().replace("return 3", "return 4"))
+
+        runner(dir, "test", "-Pyoriwake.select").build()
+
+        assertTrue(File(dir, "build/setup-ran").exists(), "the suite's setup did not run: ${decisionRecords(map)}")
+        assertContains(ranMethods(dir), "testFirst")
+    }
+
+    @Test
+    fun `a change only the suite method of a JUnit 3 suite reaches runs the suite`(@TempDir dir: File) {
+        val map = junit3Suites(dir)
+        val source = File(dir, "src/main/java/dev/engine/Parts.java")
+        source.writeText(source.readText().replace("return 5", "return 6"))
+
+        runner(dir, "test", "-Pyoriwake.select").build()
+
+        assertTrue(rowsByRunner(map)["UnnamedSuiteTest"].orEmpty().all { it.startsWith("included") }, decisionRecords(map))
+        assertTrue(ranMethods(dir).containsAll(setOf("testFirst", "testSecond")), decisionRecords(map))
     }
 
     @Test
@@ -823,6 +923,102 @@ class EngineSupportTest {
         val output = runner(dir, "test", "-Pyoriwake.select").build().output
 
         assertEquals(setOf("shared", "last"), ranCases(dir).map { it.substringAfterLast(".") }.toSet(), output)
+    }
+
+    /**
+     * A Platform `@Suite` whose tests reach only `Other`, beside a class that reaches only
+     * `Subject`, each in its own JVM, captured. Only the suite's `@BeforeSuite` runs `Prepare`.
+     */
+    private fun platformSuiteProject(dir: File): File {
+        project(
+            dir,
+            """
+                testImplementation(platform("org.junit:junit-bom:5.11.4"))
+                testImplementation("org.junit.jupiter:junit-jupiter")
+                testImplementation("org.junit.platform:junit-platform-suite")
+                testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+            """.trimIndent(),
+            """useJUnitPlatform(); forkEvery = 1; include("**/PlatformSuite.class", "**/PlainTest.class")""",
+            subject,
+            "src/main/java/dev/engine/Other.java" to """
+                package dev.engine;
+                public class Other { public int one() { return 1; } }
+            """.trimIndent(),
+            "src/main/java/dev/engine/Prepare.java" to """
+                package dev.engine;
+                public class Prepare { public static int ready() { return 3; } }
+            """.trimIndent(),
+            "src/test/java/dev/engine/PlatformSuite.java" to """
+                package dev.engine;
+                import org.junit.platform.suite.api.*;
+                @Suite
+                @SelectClasses({MemberTest.class, SecondTest.class})
+                public class PlatformSuite {
+                    @BeforeSuite static void prepare() { Prepare.ready(); }
+                }
+            """.trimIndent(),
+            "src/test/java/dev/engine/MemberTest.java" to """
+                package dev.engine;
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.assertEquals;
+                class MemberTest {
+                    @Test void member() { assertEquals(1, new Other().one()); }
+                }
+            """.trimIndent(),
+            "src/test/java/dev/engine/SecondTest.java" to """
+                package dev.engine;
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.assertEquals;
+                class SecondTest {
+                    @Test void second() { assertEquals(1, new Other().one()); }
+                }
+            """.trimIndent(),
+            "src/test/java/dev/engine/PlainTest.java" to """
+                package dev.engine;
+                import org.junit.jupiter.api.Test;
+                import static org.junit.jupiter.api.Assertions.assertEquals;
+                class PlainTest {
+                    @Test void doubles() { assertEquals(2, new Subject().twice(1)); }
+                }
+            """.trimIndent(),
+        )
+        File(dir, ".gitignore").writeText("build/\n.gradle/\n")
+        git(dir, "init")
+        git(dir, "commit", "--allow-empty", "-m", "base")
+        git(dir, "add", ".")
+        git(dir, "commit", "-m", "sample")
+        runner(dir, "test").build()
+        File(dir, "build/test-results").deleteRecursively()
+        return checkNotNull(File(dir, ".gradle/yoriwake").listFiles()?.singleOrNull(File::isDirectory))
+    }
+
+    private fun ranMethods(dir: File) = ranCases(dir).map { it.substringAfterLast(".").removeSuffix("()") }.toSet()
+
+    @Test
+    fun `a Platform Suite whose tests are all left out does not run, and the build passes`(@TempDir dir: File) {
+        val map = platformSuiteProject(dir)
+        val source = File(dir, "src/main/java/dev/engine/Subject.java")
+        source.writeText(source.readText().replace("n * 2", "n + n"))
+
+        // On its own the suite would fail the build: it finds no test.
+        runner(dir, "test", "-Pyoriwake.select").build()
+
+        val record = decisionRecords(map)
+        assertEquals(setOf("doubles"), ranMethods(dir), record)
+        assertTrue(ranTests(dir).none { "PlatformSuite" in it }, ranTests(dir).toString())
+        val rows = record.lines().filter { it.startsWith("[engine:junit-platform-suite]/") }.map { it.split("\t") }
+        assertEquals(List(2) { "excluded SKIPPED" }, rows.map { "${it[1]} ${it[2]}" }, record)
+    }
+
+    @Test
+    fun `a change only a Platform Suite's BeforeSuite method reaches runs the suite's tests`(@TempDir dir: File) {
+        val map = platformSuiteProject(dir)
+        val source = File(dir, "src/main/java/dev/engine/Prepare.java")
+        source.writeText(source.readText().replace("return 3", "return 4"))
+
+        runner(dir, "test", "-Pyoriwake.select").build()
+
+        assertTrue(ranMethods(dir).containsAll(setOf("member", "second")), decisionRecords(map))
     }
 
     /** Two Kotest specs, each reaching only its own subject; returns a writer of a subject's source. */

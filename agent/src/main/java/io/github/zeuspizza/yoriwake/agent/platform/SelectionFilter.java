@@ -14,6 +14,7 @@ import io.github.zeuspizza.yoriwake.agent.select.SelectionRun;
 import io.github.zeuspizza.yoriwake.agent.select.Selector;
 import io.github.zeuspizza.yoriwake.agent.select.Verdict;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -45,6 +46,8 @@ public class SelectionFilter implements PostDiscoveryFilter {
     // includes everything and records nothing. See AttachedLoader.
     private static final boolean ATTACHED = AttachedLoader.attached(SelectionFilter.class);
 
+    private static final String UNREACHED = "not reachable from the change";
+
     // Created while a test runs, so it serves a launcher that test started. What that launcher runs
     // is part of the running test, which the map describes whole: it includes everything and
     // records nothing, like a copy.
@@ -61,6 +64,13 @@ public class SelectionFilter implements PostDiscoveryFilter {
 
     /** Memo for {@link #anySiblingSelects}: outermost class id -> does anything in it select. */
     private final Map<String, Boolean> classSelects = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * What each id was first answered. A host may discover a test more than once in one JVM, as
+     * Surefire does to find the classes it runs: a later pass gets the same answer, and the test is
+     * recorded and counted once.
+     */
+    private final Map<String, FilterResult> judged = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** Which vintage tests their runner runs whatever this filter answers. */
     private final VintageRunners vintageRunners = new VintageRunners();
@@ -92,8 +102,26 @@ public class SelectionFilter implements PostDiscoveryFilter {
 
     @Override
     public FilterResult apply(TestDescriptor descriptor) {
+        // Read first: a suite's runner is off the tree once it is left out.
+        TestDescriptor parent = descriptor.getParent().orElse(null);
+        FilterResult answer = answerFor(descriptor);
+        // In every discovery pass, since each builds a new tree. The launcher ignores the exclusion
+        // of a descriptor with children, so such a test still runs.
+        if (answer.excluded() && descriptor.getChildren().isEmpty()) {
+            PlatformSuites.removeEmptied(parent, this::isLeftOut);
+        }
+        return answer;
+    }
+
+    private boolean isLeftOut(TestDescriptor descriptor) {
+        FilterResult answer = judged.get(descriptor.getUniqueId().toString());
+        return answer != null && answer.excluded();
+    }
+
+    private FilterResult answerFor(TestDescriptor descriptor) {
         // A filter that throws aborts discovery for the whole run. A failure here must cost
         // selectivity, never the ability to run tests.
+        String id = null;
         try {
             if (!ATTACHED) {
                 return FilterResult.included("a copy of the agent in another class loader does not select");
@@ -103,15 +131,49 @@ public class SelectionFilter implements PostDiscoveryFilter {
             }
             // The constructor already installed it, but the Platform swallows exceptions there.
             run.installRecordHook();
+            id = descriptor.getUniqueId().toString();
+            FilterResult earlier = judged.get(id);
+            if (earlier != null && (earlier.included() || !judgedThroughChildren(descriptor))
+                    && !nowRunsWithItsClass(descriptor, earlier)) {
+                return earlier;
+            }
             noteDependsOnTags(descriptor);
-            return decideFor(descriptor);
+            FilterResult answer = decideFor(descriptor);
+            judged.put(id, answer);
+            return answer;
         } catch (Throwable failure) {
             if (run != null) {
                 run.reportOnce("selection failed, so everything runs: " + failure);
             }
             record(descriptor, Verdict.SELECTION_FAILED);
-            return FilterResult.included("selection failed");
+            FilterResult answer = FilterResult.included("selection failed");
+            if (id != null) {
+                judged.put(id, answer);
+            }
+            return answer;
         }
+    }
+
+    /**
+     * Whether a vintage test left out in an earlier discovery now belongs to a class that runs: what
+     * a class lists may change between two, and leaving out part of this one can lose the rest.
+     */
+    private boolean nowRunsWithItsClass(TestDescriptor descriptor, FilterResult earlier) {
+        if (earlier.included() || run.complementing()) {
+            return false;
+        }
+        Selector.Decision current = run.decide();
+        return vintageRunners.runsWhole(descriptor) && !noneOfItsRunnerRuns(descriptor, current)
+                || anyRuns(vintageRunners.twins(descriptor), current);
+    }
+
+    /**
+     * Excluding a container would drop its tests undecided; a vintage runner goes only once each of
+     * its tests is ({@link #leavesOutSuite}). A leaf container (template or dynamic
+     * factory) is judged itself, since its children appear only at execution.
+     */
+    private static boolean judgedThroughChildren(TestDescriptor descriptor) {
+        return !descriptor.getChildren().isEmpty() && !descriptor.isTest();
     }
 
     /**
@@ -315,10 +377,10 @@ public class SelectionFilter implements PostDiscoveryFilter {
             record(descriptor, Verdict.SELECTION_NOT_REQUESTED);
             return FilterResult.included("selection not requested");
         }
-        boolean leaf = descriptor.getChildren().isEmpty();
-        if (!leaf && !descriptor.isTest()) {
-            // Excluding a container would drop its tests undecided. A leaf container (template or
-            // dynamic factory) is judged here, since its children appear only at execution.
+        if (judgedThroughChildren(descriptor)) {
+            if (leavesOutSuite(descriptor)) {
+                return FilterResult.excluded(UNREACHED);
+            }
             return FilterResult.included("a container whose children are judged individually");
         }
 
@@ -386,7 +448,7 @@ public class SelectionFilter implements PostDiscoveryFilter {
                 return FilterResult.included("another test in its class is selected");
             }
             record(descriptor, verdict);
-            return FilterResult.excluded("not reachable from the change");
+            return FilterResult.excluded(UNREACHED);
         }
         record(descriptor, verdict);
         return FilterResult.included(verdict.reasonToken());
@@ -414,13 +476,87 @@ public class SelectionFilter implements PostDiscoveryFilter {
     private boolean anyRuns(List<TestDescriptor> tests, Selector.Decision current) {
         for (TestDescriptor test : tests) {
             if (isPinned(test) || declaresChangedPath(test) || declaredSelects(test)
-                    || vintageRunners.runsAnyway(test)
-                    || FilterRule.verdictFor(run.inputs(), current, test.getUniqueId().toString(), test.isTest())
-                            .included()) {
+                    || vintageRunners.runsAnyway(test) || verdictOn(test, current).included()) {
                 return true;
             }
         }
         return false;
+    }
+
+    private Verdict verdictOn(TestDescriptor test, Selector.Decision current) {
+        return FilterRule.verdictFor(run.inputs(), current, test.getUniqueId().toString(), test.isTest());
+    }
+
+    /**
+     * Leaves out the class of a JUnit 3 suite, with every test in it, when none is to run. Vintage
+     * drops none of them one at a time, and ignores an excluded container that has children, but
+     * does let its runner be removed. Each test is recorded and counted here, since none is visited
+     * afterwards. An observing run leaves the tree alone, and the tests find their answers.
+     */
+    private boolean leavesOutSuite(TestDescriptor runner) {
+        List<TestDescriptor> tests = vintageRunners.underSuiteRunner(runner);
+        if (tests.isEmpty() || namesASuiteIn(runner)) {
+            return false;
+        }
+        Selector.Decision current = run.decide();
+        List<Verdict> verdicts = new ArrayList<>();
+        for (TestDescriptor test : tests) {
+            Verdict verdict = verdictOn(test, current);
+            if (verdict.included() || declaredSelects(test) || declaresChangedPath(test) || isPinned(test)
+                    || vintageRunners.mayHideAnAbort(test)) {
+                return false;
+            }
+            verdicts.add(verdict);
+        }
+        List<String> forTheImage = nativeTestIds == null || run.observing()
+                ? Collections.<String>emptyList() : NativeTestIds.listable(tests, vintageRunners::runsExcluded);
+        // Before any row: a suite that cannot be removed runs, and its tests are judged one by one.
+        if (!run.observing() && !removed(runner)) {
+            return false;
+        }
+        FilterResult answer = run.observing()
+                ? FilterResult.included("the run observes selection") : FilterResult.excluded(UNREACHED);
+        for (int index = 0; index < tests.size(); index++) {
+            if (judged.putIfAbsent(tests.get(index).getUniqueId().toString(), answer) == null) {
+                // The one reason a test is left out for; optimistic mode only words its row.
+                run.count(Selector.Decision.Reason.SKIPPED);
+                record(tests.get(index), verdicts.get(index));
+            }
+        }
+        if (nativeTestIds != null) {
+            nativeTestIds.leaveOut(forTheImage);
+        }
+        return true;
+    }
+
+    /**
+     * Whether a pin or a declared dependency names a JUnit 3 suite this runner holds. As a member of a
+     * {@code Suite} its class is in no test's id or source. Doubt keeps it.
+     */
+    private boolean namesASuiteIn(TestDescriptor runner) {
+        try {
+            boolean named = false;
+            for (Class<?> suite : vintageRunners.suitesHeldBy(runner)) {
+                String name = suite.getName();
+                AlwaysRun alwaysRun = run.alwaysRun();
+                // Every entry is asked, so each that matches counts as matched.
+                named |= alwaysRun.matches(name) | alwaysRun.matches(name.replace('$', '.'))
+                        | run.declaredSelects(name, name.replace('$', '.'))
+                        | (alwaysRun.hasAnnotations() && alwaysRun.matchesClass(name, ClassAnnotations.JVM::of));
+            }
+            return named;
+        } catch (Throwable unreadable) {
+            return true;
+        }
+    }
+
+    private static boolean removed(TestDescriptor runner) {
+        try {
+            runner.removeFromHierarchy();
+        } catch (Throwable unremovable) {
+            // Its place in the tree tells.
+        }
+        return !runner.getParent().isPresent();
     }
 
     /** Whether the selecting run left out a test vintage cannot tell from this one. */

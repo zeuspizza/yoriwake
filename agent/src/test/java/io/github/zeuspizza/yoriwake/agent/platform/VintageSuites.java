@@ -17,6 +17,7 @@ import org.junit.runner.manipulation.NoTestsRemainException;
 import org.junit.runner.notification.RunNotifier;
 import org.junit.runners.AllTests;
 import org.junit.runners.BlockJUnit4ClassRunner;
+import org.junit.runners.JUnit4;
 import org.junit.runners.Parameterized;
 import org.junit.runners.ParentRunner;
 import org.junit.runners.Suite;
@@ -63,6 +64,10 @@ public final class VintageSuites {
     public static class Inherited extends Nested {
     }
 
+    @org.junit.FixMethodOrder
+    public static class OrderedSuite extends Nested {
+    }
+
     @RunWith(AllTests.class)
     public static class UnderAllTests {
         public static Test suite() {
@@ -91,6 +96,30 @@ public final class VintageSuites {
             top.addTest(new JUnit4TestAdapter(JUnit4Case.class));
             return top;
         }
+    }
+
+    /** A JUnit 3 test case that an adapter runs as JUnit 4 does, assumptions included. */
+    @RunWith(JUnit4.class)
+    public static class AdaptedCase extends TestCase {
+        public void testOne() {
+        }
+    }
+
+    /** A JUnit 3 test case a runner of a project's own may run as a JUnit 4 class. */
+    public static class MarkedCase extends TestCase {
+        @org.junit.Test
+        public void testOne() {
+        }
+    }
+
+    @RunWith(Suite.class)
+    @Suite.SuiteClasses({Adapter.class, Case.class})
+    public static class AdapterMember {
+    }
+
+    @RunWith(Suite.class)
+    @Suite.SuiteClasses({Nested.class, JUnit4Case.class})
+    public static class NestedAndPlain {
     }
 
     @RunWith(Suite.class)
@@ -155,6 +184,11 @@ public final class VintageSuites {
 
     @RunWith(OwnFilterRunner.class)
     public static class OwnFilter {
+    }
+
+    @RunWith(Suite.class)
+    @Suite.SuiteClasses({Nested.class, OwnFilter.class})
+    public static class OwnRunnerSuite {
     }
 
     /** A suite whose members its constructor chooses. */

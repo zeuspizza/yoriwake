@@ -932,7 +932,8 @@ Tested with version 1.1.21 of both plugins and images built by GraalVM Community
   It narrows on the JVM only: a test no change reaches there can still fail natively, where
   reachability metadata or build arguments changed. It holds for an image made in the same build and in
   a later one (`nativeTest -x test`).
-- A test the build itself leaves out, by a tag or a name filter, is not added.
+- A test the build itself leaves out, by a tag or a name filter, is not added. One in a sub-suite of a
+  JUnit 3 `suite()` is, when the whole suite is left out: JUnit runs it whatever the build's filter says.
 - If that file cannot be written, the console says that an image made from there lacks the tests, and
   on Gradle the test task is not up to date for the next build.
 - **A budgeted recording** (`-Pyoriwake.isolatedCaptureBudget`, Gradle) in a build that makes the image
@@ -1236,8 +1237,6 @@ in 0.10.0 too.
   and 0.18 pass without it.
 - **Maven, trying yoriwake with the `trial` goal:** a licence or coverage check of the project fails
   it. Turn that check off for the trial ([The Maven trial](#the-maven-trial)).
-- **A JUnit Platform `@Suite` whose tests are all left out** fails with
-  `NoTestsDiscoveredException`. `@Suite(failIfNoTests = false)` avoids it.
 
 **Answers wrongly; no test is lost:**
 
@@ -1546,12 +1545,22 @@ applies the same change: `./gradlew -I scripts/junit-vintage.init.gradle.kts tes
   even one the map has never seen.
   `decisions.tsv` records its listed tests as `CLASS_RUNS_WHOLE`. A runner whose first such test
   appears after the map was recorded is judged by its listed tests until the next capture.
-- A class with a JUnit 3 `suite()` method (or `@RunWith` of `AllTests` or `SuiteMethod`), and one
-  whose runner is not `Filterable`, alone or as a member of a `Suite`, runs its tests under vintage
-  whatever selection leaves out: its runner cannot drop a test in a sub-suite, under a `TestSetup`
-  or in an adapted JUnit 4 class. Its tests are never left out: those selection would skip
-  are recorded `CLASS_RUNS_WHOLE` and counted `class-runs-whole`, also when a JUnit Platform
-  `@Suite` runs the vintage engine. A plain JUnit 3 `TestCase`, alone or in a `Suite`, is still narrowed.
+- A class with a JUnit 3 `suite()` method (or `@RunWith` of `AllTests` or `SuiteMethod`), alone or
+  as a member of a `Suite`, runs whole when one of its tests is to run, and otherwise not at all,
+  but for the cases below: its runner cannot drop a test in a sub-suite, under a `TestSetup` or in
+  an adapted JUnit 4 class. The tests kept with a reached one are recorded `CLASS_RUNS_WHOLE` and
+  counted `class-runs-whole`, also when a JUnit Platform `@Suite` runs the vintage engine. A plain
+  JUnit 3 `TestCase`, alone or in a `Suite`, is still narrowed.
+  - One that adapts a JUnit 4 class (`JUnit4TestAdapter`), or holds a test that is no JUnit 3
+    `TestCase`, always runs whole: JUnit reports a test an assumption aborted there as passed. So
+    does a class whose runner is not `Filterable`, and, on JUnit 5.3, every such class.
+  - Left out, its `TestSetup` does not run either. A change to a class only that setup or
+    `suite()` itself runs still runs it; its teardown has the limit of
+    [any class's](#what-is-not-supported).
+- An `alwaysRun` or scoped `dependsOn` entry naming a suite's class, JUnit 3 or JUnit 4, keeps
+  every test it holds when the build runs that class itself, and a `suite()` class that is a member
+  of such a `Suite` too. One naming a class whose `suite()` only another `suite()` calls reaches
+  nothing, and is reported as matching nothing: name the class the build runs.
 - A class whose runner Yoriwake does not know runs whole when one of its tests is to run, and not at
   all when none is: such a runner may drop or rename more than the test it is asked to leave out. A
   `Suite` with such a class in it is judged as one. An `@Ignore`d test counts as one to run, so a
@@ -1573,6 +1582,19 @@ applies the same change: `./gradlew -I scripts/junit-vintage.init.gradle.kts tes
   that is all of them.
 - Robolectric suites narrow through it; a suite whose test sources name a type only Robolectric's
   sandbox has needs vintage 5.13.4 or newer ([Android and Robolectric](#android-and-robolectric)).
+
+### JUnit Platform suites
+
+- A test inside a JUnit Platform `@Suite` is judged on its own, like any other. A `@Suite` whose
+  tests are all left out does not run, with its `@BeforeSuite` and `@AfterSuite`: run without a
+  test, it would fail the build. A `@Suite` inside another is left out the same way.
+- `decisions.tsv` records each of its tests. It names no suite, and neither does a test report.
+- A change only `@BeforeSuite` or `@AfterSuite` code reaches runs the suite with at least the test
+  class next to that code: the suite's first, or its last.
+- A `@Suite` still fails for finding no test when another filter, such as a tag, removes the last
+  tests selection kept, or when all it has left never gives a test: an inner `@Suite` without one, a
+  `@Disabled` parameterized or repeated test, a `@TestFactory` that returns nothing. A map holds no
+  row for those, so they are kept. `@Suite(failIfNoTests = false)` avoids that.
 
 ### Class templates inside a `@Suite`
 

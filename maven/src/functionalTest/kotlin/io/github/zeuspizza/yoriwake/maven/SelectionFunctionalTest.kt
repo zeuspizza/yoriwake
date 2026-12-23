@@ -81,7 +81,7 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
     }
 
     @Test
-    fun `a JUnit 3 suite the vintage engine runs whole is recorded so and not counted as would-be skipped`(@TempDir dir: File) {
+    fun `a JUnit 3 suite none of whose tests is reached is left out and counted, one adapting a JUnit 4 class is not`(@TempDir dir: File) {
         val project = committed(dir)
         intoPom(
             project, "lib",
@@ -98,7 +98,7 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
             }
             """.trimIndent() + "\n",
         )
-        // Its runner filters only the suite's top-level test, Sub, so it cannot drop testTwice.
+        // Its runner filters only the suite's top-level test, Sub, so testTwice goes with the whole class.
         File(tests, "NestedSuiteTest.java").writeText(
             """
             package dev.demo.lib;
@@ -114,25 +114,84 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
             }
             """.trimIndent() + "\n",
         )
+        File(tests, "Adapted.java").writeText(
+            """
+            package dev.demo.lib;
+            public class Adapted {
+                @org.junit.Test public void twice() { org.junit.Assert.assertEquals(4, new Counter().twice(2)); }
+            }
+            """.trimIndent() + "\n",
+        )
+        File(tests, "AdapterSuiteTest.java").writeText(
+            """
+            package dev.demo.lib;
+            public class AdapterSuiteTest {
+                public static junit.framework.Test suite() { return new junit.framework.JUnit4TestAdapter(Adapted.class); }
+            }
+            """.trimIndent() + "\n",
+        )
         git(project, "add", ".")
-        git(project, "commit", "-q", "-m", "a JUnit 3 suite")
+        git(project, "commit", "-q", "-m", "JUnit 3 suites")
         // A JVM per class, so the suite is not kept for running after the change in a shared JVM.
         FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.isolatedCapture").succeeded()
         editGreeter(project)
 
         val observed = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.observe", "-Dyoriwake.base=HEAD~1")
             .succeeded().output
-        val suite = { libDecisions(project).entries.single { "[runner:dev.demo.lib.NestedSuiteTest]" in it.key } }
-        assertContains(observed, "no test failed; 0 would-be misses; 1 tests would have been skipped")
-        assertEquals(listOf("included", "CLASS_RUNS_WHOLE"), suite().value, observed)
+        val suite = { name: String -> libDecisions(project).entries.single { "[runner:dev.demo.lib.$name]" in it.key }.value }
+        // The suite's test and CounterTest's; the adapted class runs whole.
+        assertContains(observed, "no test failed; 0 would-be misses; 2 tests would have been skipped")
+        assertTrue(observed.lines().any { "Tests run: 1, Failures: 0" in it && ("NestedSuiteTest" in it || "ReachedCase" in it) }, observed)
 
         val selected = selecting(project)
-        assertEquals(listOf("included", "CLASS_RUNS_WHOLE"), suite().value, selected)
+        assertEquals(listOf("excluded", "SKIPPED"), suite("NestedSuiteTest"), selected)
+        assertEquals(listOf("included", "CLASS_RUNS_WHOLE"), suite("AdapterSuiteTest"), selected)
         assertEquals(listOf("excluded", "SKIPPED"), counterDecision(project), selected)
-        assertTrue(
-            selected.lines().any { "Tests run: 1, Failures: 0" in it && ("NestedSuiteTest" in it || "ReachedCase" in it) },
-            "the suite did not run its test: $selected",
+        assertFalse(selected.lines().any { "Tests run:" in it && ("NestedSuiteTest" in it || "ReachedCase" in it) }, selected)
+        assertTrue(selected.lines().any { "Tests run: 1, Failures: 0" in it && ("AdapterSuiteTest" in it || "Adapted" in it) }, selected)
+    }
+
+    @Test
+    fun `a Platform Suite whose tests are all left out does not run, and the build passes`(@TempDir dir: File) {
+        val project = committed(dir)
+        intoPom(
+            project, "lib",
+            "<dependencies><dependency><groupId>org.junit.platform</groupId><artifactId>junit-platform-suite</artifactId>" +
+                "<scope>test</scope></dependency></dependencies>",
         )
+        val tests = File(project, "lib/src/test/java/dev/demo/lib")
+        // Not named as a test, so only the suite runs it.
+        File(tests, "Member.java").writeText(
+            """
+            package dev.demo.lib;
+            import org.junit.jupiter.api.Test;
+            class Member {
+                @Test void twice() { org.junit.jupiter.api.Assertions.assertEquals(4, new Counter().twice(2)); }
+            }
+            """.trimIndent() + "\n",
+        )
+        File(tests, "PlatformSuiteTest.java").writeText(
+            """
+            package dev.demo.lib;
+            import org.junit.platform.suite.api.*;
+            @Suite @SelectClasses(Member.class)
+            class PlatformSuiteTest {}
+            """.trimIndent() + "\n",
+        )
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "a Platform suite")
+        // A JVM per class, so the suite is not kept for running after the change in a shared JVM.
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.isolatedCapture").succeeded()
+        editGreeter(project)
+
+        val selected = selecting(project)
+
+        assertEquals(
+            listOf("excluded", "SKIPPED"),
+            libDecisions(project).entries.single { "[suite:dev.demo.lib.PlatformSuiteTest]" in it.key }.value, selected,
+        )
+        assertContains(selected, "in dev.demo.lib.GreeterTest")
+        assertFalse("in dev.demo.lib.PlatformSuiteTest" in selected || "in dev.demo.lib.Member" in selected, selected)
     }
 
     /**
@@ -921,10 +980,31 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
         val map = File(project, ".yoriwake/yoriwake").listFiles().orEmpty()
             .single { it.name.startsWith("dev.demo-lib-maven-surefire-plugin-default-test-") }
         return File(map, "decisions.tsv").readLines()
+            // Surefire discovers a class it runs twice in one JVM; its tests still have one row each.
+            .also { lines ->
+                val ids = lines.filter { it.isNotBlank() && (!it.startsWith("#") || it.startsWith("#?")) }
+                    .map { it.substringBefore("\t") }
+                assertEquals(ids.distinct(), ids, "a test has several rows")
+            }
             .map { it.removePrefix("#?") }
             .filter { it.isNotBlank() && !it.startsWith("#") }
             .map { it.split("\t") }
             .associate { it[0] to listOf(it[1], it[2]) }
+    }
+
+    @Test
+    fun `an execution that ran its tests lists each test once in the decision record`(@TempDir dir: File) {
+        val project = captured(dir)
+        editCounter(project)
+        editGreeter(project)
+
+        val output = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~2")
+            .succeeded().output
+
+        assertContains(output, "Tests run: 2, Failures: 0")
+        val decisions = libDecisions(project)
+        assertEquals(2, decisions.size, decisions.toString())
+        assertTrue(decisions.values.all { it[0] == "included" }, decisions.toString())
     }
 
     private fun counterDecision(project: File): List<String>? =

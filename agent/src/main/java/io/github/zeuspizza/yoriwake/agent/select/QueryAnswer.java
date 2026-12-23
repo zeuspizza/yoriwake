@@ -133,6 +133,11 @@ public final class QueryAnswer {
             }
             pinned |= alwaysRun.matches(sourced);
             pinned |= alwaysRun.matches(sourced.replace('$', '.'));
+            String ran = ranAs(id);
+            if (ran != null) {
+                pinned |= alwaysRun.matches(ran);
+                pinned |= alwaysRun.matches(ran.replace('$', '.'));
+            }
         }
         return pinned;
     }
@@ -173,11 +178,15 @@ public final class QueryAnswer {
 
     /**
      * {@code com.acme.Sub$Inner.method}, from the classes {@code id} runs a nested class's test under;
-     * null for any other test, whose source names its class. A {@code @Nested} class inherited from
-     * a supertype is declared there, so its test's source names the supertype, and only its id the
-     * class that runs it.
+     * or the class of the vintage runner a test runs under; null for any other test, whose source
+     * names its class. A {@code @Nested} class inherited from a supertype is declared there, so its
+     * test's source names the supertype, and only its id the class that runs it. A vintage test's
+     * source names its own class, never the suite that holds it.
      */
     public static String ranAs(String id) {
+        if (id.contains("[engine:junit-vintage]/[runner:")) {
+            return classOf(id);
+        }
         String className = id.contains("/[nested-class:") ? classOf(id) : null;
         String method = className == null ? null : methodOf(id);
         return method == null ? className : className + "." + method;

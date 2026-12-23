@@ -383,5 +383,6 @@ class FailsafeFunctionalTest {
         val map = maps(project).single { "failsafe" in it.name }
         val rows = File(map, "decisions.tsv").readLines().filter { "ApiServerIT" in it && !it.startsWith("#") }
         assertEquals(setOf("included\tDECLARES_CHANGED_PATH"), rows.map { it.substringAfter("\t") }.toSet(), rows.toString())
+        assertEquals(rows.distinctBy { it.substringBefore("\t") }, rows, "a test has several rows")
     }
 }
