@@ -33,18 +33,23 @@ internal object AgentJar {
      */
     fun argument(agent: File): String = "-javaagent:" + agent.absolutePath
 
-    /** Writes the bundled agent to [cacheDir] and returns it, or null when it is not bundled. */
-    fun extractTo(cacheDir: File): File? {
-        val bundled = javaClass.classLoader.getResourceAsStream(RESOURCE) ?: return null
-        val target = locationIn(cacheDir)
+    /** The bundled agent, unpacked once: every test task of every build compares the file in place with it. */
+    private val bundled: ByteArray? by lazy {
+        javaClass.classLoader.getResourceAsStream(RESOURCE)?.use { it.readBytes() }
+    }
 
-        bundled.use { source ->
-            val bytes = source.readBytes()
-            // Rewrite only on a content change, so the test task's classpath input stays up to date.
-            if (!target.isFile || target.length() != bytes.size.toLong() || !target.readBytes().contentEquals(bytes)) {
-                target.parentFile.mkdirs()
-                target.writeBytes(bytes)
-            }
+    /** Writes the bundled agent to [cacheDir] and returns it, or null when it is not bundled. */
+    fun extractTo(cacheDir: File): File? = bundled?.let { extractTo(cacheDir, it) }
+
+    /**
+     * Writes [bytes] as the jar in [cacheDir], only when the file holds other bytes, so the test task's
+     * classpath input stays up to date. Replaced whole: the test tasks of every module share the file,
+     * and one may be starting its test JVM on it.
+     */
+    internal fun extractTo(cacheDir: File, bytes: ByteArray): File {
+        val target = locationIn(cacheDir)
+        if (!target.isFile || target.length() != bytes.size.toLong() || !target.readBytes().contentEquals(bytes)) {
+            replaceWhole(target, bytes)
         }
         return target
     }

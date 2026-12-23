@@ -13,6 +13,12 @@ guess.
 - **The map.** Records are decoded on the Gradle daemon, never in the test JVM, into
   `.gradle/yoriwake/<task>-<hash>/`. It is plain text with no machine-specific field, one
   directory per test task, outside `build/` so `clean` leaves it alone.
+  On Gradle, a recording run that finds no map of its own there, or one of another format, runs the
+  tests even where the build cache holds their result, since a cached result brings no map. With a
+  map in place, and for a run that records nothing (`--tests`, `--fail-fast`, tests in parallel in
+  one JVM, Develocity), the build cache answers as without yoriwake. A map deleted since the last
+  run is recorded again. A recording that ended without a map, because HEAD moved while it ran or
+  the map could not be written, stays up to date until an input changes; `--rerun` records it.
 - **Change detection.** With `-Pyoriwake.select`, the plugin diffs the working tree against a base
   commit (the merge base with your branch's upstream by default, then with `origin/HEAD`;
   `origin/main`, `origin/master`, `main`, `master` as fallbacks) and widens that base back to the

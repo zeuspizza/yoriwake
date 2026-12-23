@@ -1,9 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.wiring
 
 import java.io.File
-import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 /**
  * Extracts the bundled entry jar, which a command forks as its own Java process so that a long run
@@ -46,16 +44,7 @@ internal object McpJar {
     internal fun extractTo(dir: File, bytes: ByteArray): File {
         val target = locationUnder(dir)
         if (target.isFile && target.length() == bytes.size.toLong() && Files.readAllBytes(target.toPath()).contentEquals(bytes)) return target
-        target.parentFile.mkdirs()
-        val partial = Files.createTempFile(target.parentFile.toPath(), target.name, ".part")
-        try {
-            Files.write(partial, bytes)
-            Files.move(partial, target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        } catch (e: IOException) {
-            Files.deleteIfExists(partial)
-            // On Windows a running process holds its jar open, and the file cannot be replaced.
-            throw IOException("could not replace $target (on Windows, a yoriwake process still running from it holds it): ${e.message}", e)
-        }
+        replaceWhole(target, bytes)
         return target
     }
 

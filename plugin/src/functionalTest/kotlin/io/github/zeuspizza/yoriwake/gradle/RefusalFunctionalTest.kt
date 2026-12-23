@@ -518,8 +518,10 @@ class RefusalFunctionalTest : FunctionalTestSupport() {
         git(dir, "-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-m", "base")
         runner(dir, "test", "-Pyoriwake.internal.loaded").build()
 
-        runner(dir, "test").build()
+        // Nothing changed since, so Gradle would leave the task alone.
+        val result = runner(dir, "test", "--rerun").build()
 
+        assertEquals(TaskOutcome.SUCCESS, result.task(":test")?.outcome, result.output)
         assertEquals(
             setOf("dev.sample.AlphaTest", "dev.sample.BetaTest"), ranTests(dir),
             "a refusal was overtaken by a selection request, and BetaTest was skipped",

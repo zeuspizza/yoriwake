@@ -498,8 +498,8 @@ def measure(project, checkout, scratch, *, runs=2, wrapper=None, flags=()):
     installed used to unpack its agent into the checkout DURING configuration, so the entry it
     stored recorded that file as absent and the next build discarded it -- two runs would never
     observe a hit on a fresh checkout, and the hit row is the one an adopter lives in. The plugin
-    now names the jar's path at configuration time and unpacks it in `doFirst`, so the second build
-    reuses; measured on demo and spring-boot, where build 1 of 3 reported "Configuration cache entry
+    now names the jar's path at configuration time and unpacks it as the test task starts, so the second
+    build reuses; measured on demo and spring-boot, where build 1 of 3 reported "Configuration cache entry
     reused" and build 2 added nothing.
 
     `--runs` still takes any count, because a project whose own build invalidates its entry for

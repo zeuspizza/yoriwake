@@ -301,7 +301,6 @@ class EnvironmentFingerprintFunctionalTest : FunctionalTestSupport() {
     fun `turning on a setting that adds to the environment records an up-to-date suite again`(@TempDir dir: File) {
         val untold = System.getenv() - "TZ"
         recorded(dir, environment = untold)
-        runner(dir, "test").withEnvironment(untold).build()
         for ((setting, component) in listOf(
             "jvmArgumentsStrict" to "jvm:arguments", "zoneAndLocaleStrict" to "tz.zone",
             "environmentReadsStrict" to "environment-reads", "doFirstEnvironmentStrict" to "dofirst-environment",

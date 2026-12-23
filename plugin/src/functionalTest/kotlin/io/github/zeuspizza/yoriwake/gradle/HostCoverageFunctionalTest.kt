@@ -140,8 +140,6 @@ class HostCoverageFunctionalTest : FunctionalTestSupport() {
     @Test
     fun `a rerun is up to date and a cached run restores the host file`(@TempDir dir: File) {
         build(dir, "build.gradle.kts" to build, *sources)
-        // The first run unpacks the agent jar onto the classpath, so the second still executes.
-        runner(dir, "test", "--build-cache").build()
         runner(dir, "test", "--build-cache").build()
         val stored = hostFile(dir).readBytes()
 

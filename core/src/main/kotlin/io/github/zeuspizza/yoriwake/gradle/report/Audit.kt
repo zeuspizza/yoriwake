@@ -174,6 +174,8 @@ internal object Audit {
         val agentNotOnArgLine: Boolean? = null,
         /** Whether the last build found no compiled test class for the task, or null when it found some or did not look. */
         val noTests: Boolean? = null,
+        /** Whether the last Gradle run was one that leaves a map unless something went wrong; null when it was asked not to record. */
+        val recorded: Boolean? = null,
     ) {
         companion object {
             /**
@@ -215,6 +217,7 @@ internal object Audit {
                     parallelismUnconfirmed = fields["parallelismUnconfirmed"]?.takeIf { it.isNotEmpty() },
                     agentNotOnArgLine = fields["agentNotOnArgLine"]?.toBooleanStrictOrNull(),
                     noTests = fields["noTests"]?.toBooleanStrictOrNull(),
+                    recorded = fields["recorded"]?.toBooleanStrictOrNull(),
                 )
             }
 
@@ -224,12 +227,13 @@ internal object Audit {
                 parallelism: String?,
                 develocity: String? = null,
                 agentNotOnArgLine: Boolean? = null,
+                recorded: Boolean? = null,
             ) {
                 update(mapDir) { previous ->
                     // Carried forward: written in `doFirst`, before this run records anything.
                     previous.copy(
                         framework = framework, parallelism = parallelism, develocity = develocity,
-                        agentNotOnArgLine = agentNotOnArgLine,
+                        agentNotOnArgLine = agentNotOnArgLine, recorded = recorded,
                         // This run's own, set by the parallelism action and the decode after this.
                         parallelismOverride = null, parallelismUnconfirmed = null, noTests = null,
                     )
@@ -307,7 +311,8 @@ internal object Audit {
                             "parallelismUnconfirmed=${next.parallelismUnconfirmed.orEmpty().replace('\n', ' ')}\n" +
                             // Only Maven writes it, so a Gradle task's file stays as it was.
                             next.agentNotOnArgLine?.let { "agentNotOnArgLine=$it\n" }.orEmpty() +
-                            next.noTests?.let { "noTests=$it\n" }.orEmpty(),
+                            next.noTests?.let { "noTests=$it\n" }.orEmpty() +
+                            next.recorded?.let { "recorded=$it\n" }.orEmpty(),
                     )
                 }
             }

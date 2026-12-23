@@ -1248,8 +1248,6 @@ class GeneratedClasspathFilesFunctionalTest : FunctionalTestSupport() {
     fun `turning lineEndingsStrict on runs an up-to-date recording again`(@TempDir dir: File) {
         textResourceProject(dir)
         fun outcome(vararg flags: String) = runner(dir, "test", *flags).build().task(":test")!!.outcome
-        // The first run unpacks the agent jar onto the classpath, so the second still executes.
-        outcome()
         outcome()
         assertEquals(TaskOutcome.UP_TO_DATE, outcome(), "nothing changed")
 

@@ -40,6 +40,7 @@
  },
  "plugin/linux/functionalTest": {
   "5": {
+   "io.github.zeuspizza.yoriwake.gradle.AgentInPlaceFunctionalTest": 4,
    "io.github.zeuspizza.yoriwake.gradle.AnnotationFunctionalTest": 2,
    "io.github.zeuspizza.yoriwake.gradle.AuditAndExplainFunctionalTest": 2,
    "io.github.zeuspizza.yoriwake.gradle.BootClassPathFunctionalTest": 1,
@@ -130,6 +131,7 @@
  },
  "plugin/linux/functionalTestGradle9": {
   "5": {
+   "io.github.zeuspizza.yoriwake.gradle.AgentInPlaceFunctionalTest": 4,
    "io.github.zeuspizza.yoriwake.gradle.AnnotationFunctionalTest": 5,
    "io.github.zeuspizza.yoriwake.gradle.AuditAndExplainFunctionalTest": 1,
    "io.github.zeuspizza.yoriwake.gradle.BootClassPathFunctionalTest": 1,

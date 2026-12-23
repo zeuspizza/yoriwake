@@ -386,8 +386,6 @@ class IsolatedCaptureBudgetFunctionalTest : FunctionalTestSupport() {
     fun `an up-to-date run deletes the JVM arguments an earlier release left beside the map`(@TempDir dir: File) {
         sample(dir)
         runner(dir, "test").build()
-        // The first run unpacks the agent jar onto the classpath, so the second still executes.
-        runner(dir, "test").build()
         val left = plantLeftArguments(dir)
 
         val output = runner(dir, "test").build().output
@@ -437,8 +435,7 @@ class IsolatedCaptureBudgetFunctionalTest : FunctionalTestSupport() {
     @Test
     fun `a selecting run with a budget, and a recording without one, can be up to date`(@TempDir dir: File) {
         sample(dir)
-        // The first run unpacks the agent jar and dates the map, both inputs, so the second still executes.
-        repeat(2) { runner(dir, "test").build() }
+        runner(dir, "test").build()
         assertEquals(TaskOutcome.UP_TO_DATE, runner(dir, "test").build().task(":test")?.outcome)
         val select = arrayOf("test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", *budget.toTypedArray())
         repeat(2) { runner(dir, *select).build() }
