@@ -841,6 +841,23 @@ class ClasspathFilesTest {
     }
 
     @Test
+    fun `a jar outside the build moves with a directory's entry gained or lost, and with an empty directory's`(@TempDir base: File) {
+        val machine = Machine(base)
+        val vendor = File(machine.home, "libs/vendor.jar")
+        val row = "dependency:<outside>/vendor.jar"
+        val before = found(machine.table(jar(vendor, 0L, "a/b/c.txt" to "one")))
+
+        jar(vendor, 1_000_000_000_000L, "a/b/c.txt" to "one")
+        assertTrue(ClasspathFiles.compare(before, found(machine.table(vendor))).isEmpty, "only its timestamps moved")
+
+        val gained = found(machine.table(jar(vendor, 0L, "a/b/" to "", "a/b/c.txt" to "one")))
+        assertEquals(mapOf(row to "changed"), ClasspathFiles.compare(before, gained).files)
+        assertEquals(mapOf(row to "changed"), ClasspathFiles.compare(gained, before).files)
+        val empty = found(machine.table(jar(vendor, 0L, "a/b/c.txt" to "one", "a/empty/" to "")))
+        assertEquals(mapOf(row to "changed"), ClasspathFiles.compare(before, empty).files)
+    }
+
+    @Test
     fun `a transformed jar not called one is read by its entries too`(@TempDir base: File) {
         val machine = Machine(base)
         val output = jar(File(machine.gradleHome, transformed("abc", "a.aar")), 0L, "a.txt" to "one")

@@ -65,9 +65,11 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.JdkInstallSource
 import io.github.zeuspizza.yoriwake.gradle.wiring.RuntimeNormalization
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import io.github.zeuspizza.yoriwake.gradle.wiring.TestPatterns
+import io.github.zeuspizza.yoriwake.gradle.wiring.asksModulePath
 import io.github.zeuspizza.yoriwake.gradle.wiring.buildLogicDirs
 import io.github.zeuspizza.yoriwake.gradle.wiring.includedBuildDirs
 import io.github.zeuspizza.yoriwake.gradle.wiring.isAgentJar
+import io.github.zeuspizza.yoriwake.gradle.wiring.modulePathOf
 import io.github.zeuspizza.yoriwake.gradle.wiring.ProjectSettings
 import io.github.zeuspizza.yoriwake.gradle.wiring.dependencyOutputs
 import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedDependency
@@ -248,6 +250,10 @@ internal abstract class ExplainTask : DefaultTask() {
         val identities: org.gradle.api.provider.Provider<Map<File, String>>,
         val configurations: org.gradle.api.provider.Provider<Set<String>>,
         val jvmArguments: org.gradle.api.provider.Provider<List<String>>,
+        /** Whether Gradle puts the tests on the module path when their classes declare a module. */
+        val infersModulePath: org.gradle.api.provider.Provider<Boolean>,
+        /** Whether the test JVM's own options, or an action no record shows, may hand it a module path. */
+        val asksModulePath: org.gradle.api.provider.Provider<Boolean>,
         /** Whether `narrowDependencies` is set. */
         val narrowDependencies: Boolean = true,
         /**
@@ -661,6 +667,7 @@ internal abstract class ExplainTask : DefaultTask() {
                         ClasspathRecord.of(facts.classpath.files, held.identities.get(), facts.buildDirs.values, rootDir, facts.dependencyHomes)
                     },
                     jvmArguments = { held.jvmArguments.get() },
+                    modulePath = { modulePathOf(held.asksModulePath.get(), held.infersModulePath.get(), facts.testOutputs.files) },
                     configurations = { held.configurations.get() },
                     ownBuildFile = ownBuildFile(facts),
                     moduleProperties = moduleProperties(facts.moduleDirs.keys),
@@ -1094,6 +1101,11 @@ internal abstract class ExplainTask : DefaultTask() {
                     project.provider {
                         JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions) +
                             test.systemProperties.values.map { it.toString() }
+                    },
+                    project.provider { test.modularity.inferModulePath.getOrElse(true) },
+                    project.provider {
+                        val jacoco = test.extensions.findByName("jacoco") as? org.gradle.testing.jacoco.plugins.JacocoTaskExtension
+                        asksModulePath(test, JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions), jacoco?.isEnabled == true)
                     },
                     values[SettingsCatalog.narrowDependencies],
                     project.provider {

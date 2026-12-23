@@ -193,10 +193,8 @@ internal class LastLook(
         val buildDirs: List<String>,
         val classes: Boolean,
         val digests: Map<String, String>,
-        /** [ClasspathFiles.table]'s homes when the comparing action compared a table; empty for a walk. */
+        /** [ClasspathFiles.table]'s homes. */
         val homes: Map<String, File> = emptyMap(),
-        /** The Gradle user home a walk took Gradle's module cache from; null for a table or none. */
-        val gradleUserHome: File? = null,
         /** The build's `stampedFiles`, which the comparing action left out of what moved. */
         val stamped: List<String> = emptyList(),
         /** The build's runtime classpath normalization, which the comparing action applied. */
@@ -252,18 +250,13 @@ internal class LastLook(
         fun handOver(mapDir: File) = File(mapDir, "classpath-files.compared")
 
         /**
-         * [classpath] digested as the comparing action did: a selecting run's table, with its
-         * dependencies, when the hand-over carries homes; else a complement's walk of build output.
-         * With either, the files under `buildOutputStrict` it carries.
+         * [classpath] digested as the comparing action did, its dependencies included, and for a
+         * complement the build's class files, with the files under `buildOutputStrict` it carries. Every
+         * file is read again, never through the build's digests: this look exists to see what changed since.
          */
         internal fun again(classpath: Collection<File>, compared: Compared): ClasspathFiles.Walk {
             val text = compared.text()
-            val walk = if (compared.homes.isEmpty()) ClasspathFiles.walk(
-                classpath, compared.buildDirs, compared.rootDir, classes = compared.classes,
-                text = text, gradleUserHome = compared.gradleUserHome,
-            )
-            // Every file read again, never through the build's digests: this look exists to see what changed since.
-            else ClasspathFiles.table(classpath, compared.buildDirs, compared.rootDir, compared.homes, text = text)
+            val walk = ClasspathFiles.table(classpath, compared.buildDirs, compared.rootDir, compared.homes, text = text, classes = compared.classes)
             return walk.plus(ReadByPath.again(compared.digests, compared.rootDir, text))
         }
 
@@ -355,9 +348,9 @@ internal class LastLook(
         }
 
         /**
-         * Written by a comparing action, with the walk's [rootDir], [buildDirs] and [classes], and
-         * the table's [homes] when it compared one, or the walk's [gradleUserHome],
-         * the build's [stamped] files and [normalization], and whether [lineEndingsStrict] was on.
+         * Written by a comparing action, with the table's [rootDir], [buildDirs], [classes] and
+         * [homes], the build's [stamped] files and [normalization], and whether
+         * [lineEndingsStrict] was on.
          */
         fun write(
             mapDir: File,
@@ -366,7 +359,6 @@ internal class LastLook(
             classes: Boolean,
             digests: Map<String, String>,
             homes: Map<String, File> = emptyMap(),
-            gradleUserHome: File? = null,
             stamped: List<String> = emptyList(),
             normalization: RuntimeNormalization? = null,
             lineEndingsStrict: Boolean = false,
@@ -374,7 +366,6 @@ internal class LastLook(
             val lines = listOf("root\t${Tsv.escape(rootDir.absolutePath)}", "classes\t$classes") +
                 buildDirs.map { "build\t${Tsv.escape(it)}" } +
                 homes.map { (name, home) -> "home\t${Tsv.escape(name)}\t${Tsv.escape(home.absolutePath)}" } +
-                listOfNotNull(gradleUserHome?.let { "gradle-user-home\t${Tsv.escape(it.absolutePath)}" }) +
                 stamped.map { "stamped\t${Tsv.escape(it)}" } +
                 normalization?.resources.orEmpty().map { "normalized-resource\t${Tsv.escape(it)}" } +
                 normalization?.attributes.orEmpty().map { "normalized-attribute\t${Tsv.escape(it)}" } +
@@ -392,7 +383,6 @@ internal class LastLook(
             val buildDirs = mutableListOf<String>()
             val digests = mutableMapOf<String, String>()
             val homes = mutableMapOf<String, File>()
-            var gradleUserHome: File? = null
             val stamped = mutableListOf<String>()
             val resources = mutableListOf<String>()
             val attributes = mutableListOf<String>()
@@ -405,7 +395,6 @@ internal class LastLook(
                     parts.size == 2 && parts[0] == "build" -> buildDirs += Tsv.unescape(parts[1])
                     parts.size == 3 && parts[0] == "file" -> digests[Tsv.unescape(parts[1])] = parts[2]
                     parts.size == 3 && parts[0] == "home" -> homes[Tsv.unescape(parts[1])] = File(Tsv.unescape(parts[2]))
-                    parts.size == 2 && parts[0] == "gradle-user-home" -> gradleUserHome = File(Tsv.unescape(parts[1]))
                     parts.size == 2 && parts[0] == "stamped" -> stamped += Tsv.unescape(parts[1])
                     parts.size == 2 && parts[0] == "normalized-resource" -> resources += Tsv.unescape(parts[1])
                     parts.size == 2 && parts[0] == "normalized-attribute" -> attributes += Tsv.unescape(parts[1])
@@ -415,7 +404,7 @@ internal class LastLook(
             }
             val normalization = if (resources.isEmpty() && attributes.isEmpty()) null else RuntimeNormalization(resources, attributes)
             return Compared(
-                root ?: return null, buildDirs, classes ?: return null, digests, homes, gradleUserHome, stamped,
+                root ?: return null, buildDirs, classes ?: return null, digests, homes, stamped,
                 normalization, lineEndingsStrict,
             )
         }

@@ -25,11 +25,11 @@ class LastLookTest {
     fun `what a comparing action hands over reads back as written`(@TempDir dir: File) {
         val digests = mapOf("app/build/resources/test/a\tb.txt" to "d1", "lib/build/libs/x.jar!/new\nline" to "d2")
 
-        LastLook.write(dir, File("/repo"), listOf("/out/app"), classes = true, digests, gradleUserHome = File("/gradle\thome"))
+        LastLook.write(dir, File("/repo"), listOf("/out/app"), classes = true, digests, mapOf("<home>" to File("/gradle\thome")))
         val read = LastLook.read(LastLook.handOver(dir).readText())!!
 
         assertEquals(File("/repo").absolutePath, read.rootDir.absolutePath)
-        assertEquals(File("/gradle\thome").absolutePath, read.gradleUserHome?.absolutePath)
+        assertEquals(mapOf("<home>" to File("/gradle\thome").absoluteFile), read.homes)
         assertEquals(listOf("/out/app"), read.buildDirs)
         assertEquals(true, read.classes)
         assertEquals(digests, read.digests)
@@ -79,11 +79,12 @@ class LastLookTest {
 
     @Test
     fun `a file read by path rewritten since it was compared forces, unless it is stamped or still absent`(@TempDir root: File) {
+        val table = assertIs<ClasspathFiles.Walk.Found>(ClasspathFiles.table(emptyList(), emptyList(), root, emptyMap())).digests
         val read = File(root, "build/fixture/stamp.txt").apply { parentFile.mkdirs(); writeText("a") }
         val text = TrackedText(root)
         val paths = listOf("build/fixture/stamp.txt", "build/fixture/absent.txt")
         fun compared(stamped: List<String> = emptyList()) = LastLook.Compared(
-            root, emptyList(), classes = false, ReadByPath.rows(ReadByPath.now(paths, root, text)), stamped = stamped,
+            root, emptyList(), classes = false, table + ReadByPath.rows(ReadByPath.now(paths, root, text)), stamped = stamped,
         )
         val before = compared()
         val stamped = compared(listOf("build/fixture/*"))
@@ -136,19 +137,19 @@ class LastLookTest {
         File(resources, "a.txt").writeText("one\r\n")
         val classpath = listOf(resources)
 
-        // A selecting run's table, which has homes, and a complement's walk, which has none.
-        for (homes in listOf(mapOf(ClasspathFiles.GRADLE_USER_HOME to File(root, "gradle-home")), emptyMap())) {
+        // A selecting run's table, and a complement's, which holds the build's class files too.
+        val homes = mapOf(ClasspathFiles.GRADLE_USER_HOME to File(root, "gradle-home"))
+        for (classes in listOf(false, true)) {
             val digests = listOf(true, false).map { strict ->
                 val text = TrackedText(root, byBytes = strict)
                 val compared = assertIs<ClasspathFiles.Walk.Found>(
-                    if (homes.isEmpty()) ClasspathFiles.walk(classpath, emptyList(), root, text = text)
-                    else ClasspathFiles.table(classpath, emptyList(), root, homes, text = text)
+                    ClasspathFiles.table(classpath, emptyList(), root, homes, text = text, classes = classes)
                 ).digests
-                LastLook.write(File(root, "map").apply { mkdirs() }, root, emptyList(), classes = false, compared, homes, lineEndingsStrict = strict)
+                LastLook.write(File(root, "map").apply { mkdirs() }, root, emptyList(), classes, compared, homes, lineEndingsStrict = strict)
                 val read = assertNotNull(LastLook.read(LastLook.handOver(File(root, "map")).readText()))
 
                 assertEquals(strict, read.lineEndingsStrict)
-                assertNull(LastLook.whatMoved(read, classpath) { LastLook.again(classpath, it) }, "strict $strict, homes $homes")
+                assertNull(LastLook.whatMoved(read, classpath) { LastLook.again(classpath, it) }, "strict $strict, classes $classes")
                 compared
             }
             assertNotEquals(digests[0]["build/resources/test/a.txt"], digests[1]["build/resources/test/a.txt"])
@@ -226,27 +227,32 @@ class LastLookTest {
     }
 
     @Test
-    fun `a selecting run's hand-over with dependency rows and a complement's without compare equal when nothing moved`(
-        @TempDir base: File,
-    ) {
+    fun `a complement's hand-over names each file its doFirst moved, wherever the file lies`(@TempDir base: File) {
         val root = File(base, "repo")
         val home = File(base, "gradle-home")
-        val resources = File(root, "app/build/resources/test").apply { mkdirs() }
-        File(resources, "a.txt").writeText("a")
+        val user = File(base, "user")
+        val classes = File(root, "app/build/classes").apply { mkdirs() }
+        val own = File(classes, "A.class").apply { writeText("a") }
         val module = File(home, "caches/modules-2/files-2.1/g/a/1/sha/a-1.jar").apply { parentFile.mkdirs(); writeText("jar") }
-        val classpath = listOf(resources, module)
-        val homes = mapOf(ClasspathFiles.GRADLE_USER_HOME to home)
-        val table = assertIs<ClasspathFiles.Walk.Found>(ClasspathFiles.table(classpath, emptyList(), root, homes)).digests
-        val walk = assertIs<ClasspathFiles.Walk.Found>(ClasspathFiles.walk(classpath, emptyList(), root, classes = true)).digests
-
-        LastLook.write(base, root, emptyList(), classes = false, table, homes)
-        val selecting = LastLook.read(LastLook.handOver(base).readText())!!
-        LastLook.write(base, root, emptyList(), classes = true, walk)
+        val transformed = File(home, "caches/8.14/transforms/abc/transformed/t.jar").apply { parentFile.mkdirs(); writeText("jar") }
+        val local = File(user, ".m2/repository/g/l/1/l-1.jar").apply { parentFile.mkdirs(); writeText("jar") }
+        val outside = File(base, "vendor/v.jar").apply { parentFile.mkdirs(); writeText("jar") }
+        // Off the classpath, as `buildOutputStrict` has the selection record name it.
+        val fixture = File(root, "app/build/fixtures/f.txt").apply { parentFile.mkdirs(); writeText("f") }
+        val classpath = listOf(classes, module, transformed, local, outside)
+        val homes = mapOf(ClasspathFiles.GRADLE_USER_HOME to home, ClasspathFiles.USER_HOME to user)
+        val table = assertIs<ClasspathFiles.Walk.Found>(ClasspathFiles.table(classpath, emptyList(), root, homes, classes = true)).digests
+        val byPath = ReadByPath.rows(ReadByPath.now(listOf("app/build/fixtures/f.txt"), root, TrackedText(root)))
+        LastLook.write(base, root, emptyList(), classes = true, table + byPath, homes)
         val complement = LastLook.read(LastLook.handOver(base).readText())!!
 
-        assertEquals(homes.mapValues { it.value.absoluteFile }, selecting.homes)
-        assertNull(LastLook.whatMoved(selecting) { LastLook.again(classpath, it) })
         assertNull(LastLook.whatMoved(complement) { LastLook.again(classpath, it) })
+        for (file in listOf(own, transformed, local, outside, fixture)) {
+            val before = file.readText()
+            file.writeText("other")
+            assertContains(assertNotNull(LastLook.whatMoved(complement) { LastLook.again(classpath, it) }, "$file"), file.name)
+            file.writeText(before)
+        }
     }
 
     @Test

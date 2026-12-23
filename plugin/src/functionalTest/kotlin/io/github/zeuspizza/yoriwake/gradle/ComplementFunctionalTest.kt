@@ -645,6 +645,63 @@ class ComplementFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a jar outside the build the test task's doFirst writes from a property differently runs every test`(@TempDir dir: File, @TempDir vendor: File) {
+        val jar = File(vendor, "vendor.jar")
+        for (flavor in listOf("a", "b")) java.util.zip.ZipOutputStream(File(vendor, "$flavor.jar").outputStream()).use {
+            it.putNextEntry(java.util.zip.ZipEntry("flavor.txt")); it.write(flavor.toByteArray()); it.closeEntry()
+        }
+        File(vendor, "a.jar").copyTo(jar)
+        captured(
+            dir,
+            extraBuild = "\n" + """
+                dependencies { "testImplementation"(files("${jar.invariantSeparatorsPath}")) }
+                tasks.test {
+                    val flavor = providers.gradleProperty("flavor").orElse("a")
+                    val vendor = file("${vendor.invariantSeparatorsPath}")
+                    doFirst { vendor.resolve(flavor.get() + ".jar").copyTo(vendor.resolve("vendor.jar"), overwrite = true) }
+                }
+            """.trimIndent(),
+        )
+        changeAlpha(dir)
+        commit(dir, "change alpha")
+        runner(dir, "test", SELECT, BASE).build()
+        assertEquals(setOf("XrayTest", "ZuluTest"), selectionRecord(dir)?.let(::ranIn), "the selecting run left no record")
+
+        val output = runner(dir, "test", COMPLEMENT, "-Pflavor=b").build().output
+
+        assertEquals(everyTest, ranTests(dir), output)
+        assertEquals(AgentContract.COMPLEMENT_RECORD_MISMATCH_KIND, decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE], output)
+    }
+
+    @Test
+    fun `a jar outside the build the test task's doFirst writes alike in both runs keeps the complement`(@TempDir dir: File, @TempDir vendor: File) {
+        val jar = File(vendor, "vendor.jar")
+        for (flavor in listOf("a", "b")) java.util.zip.ZipOutputStream(File(vendor, "$flavor.jar").outputStream()).use {
+            it.putNextEntry(java.util.zip.ZipEntry("flavor.txt")); it.write(flavor.toByteArray()); it.closeEntry()
+        }
+        File(vendor, "a.jar").copyTo(jar)
+        captured(
+            dir,
+            extraBuild = "\n" + """
+                dependencies { "testImplementation"(files("${jar.invariantSeparatorsPath}")) }
+                tasks.test {
+                    val flavor = providers.gradleProperty("flavor").orElse("a")
+                    val vendor = file("${vendor.invariantSeparatorsPath}")
+                    doFirst { vendor.resolve(flavor.get() + ".jar").copyTo(vendor.resolve("vendor.jar"), overwrite = true) }
+                }
+            """.trimIndent(),
+        )
+        changeAlpha(dir)
+        commit(dir, "change alpha")
+        runner(dir, "test", SELECT, BASE).build()
+        assertEquals(setOf("XrayTest", "ZuluTest"), selectionRecord(dir)?.let(::ranIn), "the selecting run left no record")
+
+        val output = runner(dir, "test", COMPLEMENT).build().output
+
+        assertEquals(early, ranTests(dir), output)
+    }
+
+    @Test
     fun `a task configured differently runs every test, naming its configuration`(@TempDir dir: File) {
         captured(dir, extraBuild = "\ntasks.test { systemProperty(\"sample.mode\", providers.gradleProperty(\"mode\").getOrElse(\"a\")) }\n")
         changeAlpha(dir)

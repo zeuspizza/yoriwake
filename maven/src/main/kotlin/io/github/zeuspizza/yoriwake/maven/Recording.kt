@@ -32,6 +32,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.change.DependencyRule
 import io.github.zeuspizza.yoriwake.gradle.change.InnerDirectories
+import io.github.zeuspizza.yoriwake.gradle.change.ModulePath
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
@@ -353,6 +354,10 @@ internal class Recording(
             raw = { ChangeDetection.rawGit(root, it) },
             current = { ClasspathRecord.of(classpath, identities, session.allProjects.map { it.build.directory }, root, dependencyHomes(session)) },
             jvmArguments = { forkSystemProperties(project, execution, configuration).map { valueOf(project, it) } + hostArguments },
+            modulePath = {
+                // Surefire puts there what the declared module requires, whatever gives that library its name.
+                if (onModulePath(project, execution, configuration, hostArguments)) ModulePath.Libraries.ANY else ModulePath.Libraries.NONE
+            },
             configurations = { null },
             ownBuildFile = { path -> path in poms() },
             buildDirs = session.allProjects.map { File(it.build.directory) },
@@ -474,6 +479,28 @@ internal class Recording(
                     "those whose runner runs exactly the class's own methods."
             )
         }
+    }
+
+    /**
+     * Whether the fork may take libraries from the module path: Surefire puts them there, unless
+     * `useModulePath` is false, when the tests or what it takes as the main classes declare a module.
+     * Failsafe takes the module's jar for the latter, to which a plugin may add the descriptor.
+     */
+    private fun onModulePath(project: MavenProject, execution: MojoExecution, configuration: Xpp3Dom, arguments: List<String>): Boolean {
+        fun configured(name: String) = resolved(project, configuration.getChild(name)?.value)
+        fun environment(name: String) = configuration.getChild("environmentVariables")?.getChild(name)?.value?.let { resolved(project, it) }
+            ?: System.getenv(name)
+        if (ModulePath.asked(arguments, ::environment)) return true
+        val failsafe = execution.artifactId == FAILSAFE
+        val uses = configured("useModulePath")
+            ?: Declines.property(project, session, if (failsafe) "failsafe.useModulePath" else "surefire.useModulePath")
+        if (uses?.trim().equals("false", ignoreCase = true)) return false
+        fun directory(path: String) = File(path).let { if (it.isAbsolute) it else File(project.basedir, path) }
+        val tests = directory(configured("testClassesDirectory") ?: project.build.testOutputDirectory)
+        val main = configured("classesDirectory")?.let(::directory)
+            ?: project.artifact?.file?.takeIf { failsafe && it.isFile }
+            ?: directory(project.build.outputDirectory)
+        return ModulePath.declares(listOf(tests, main))
     }
 
     /** Every model file read this session that lies in the checkout: each module's POM, and its parents'. */

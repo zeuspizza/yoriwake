@@ -441,11 +441,12 @@ naming it (`classpath-files-changed`). A jar or directory a walked jar's manifes
 names is on the test JVM's class path too, so it counts the same way, its class files included,
 wherever it lies but in Gradle's module cache under the Gradle user home. A dependency jar or directory that moved runs
 everything (`dependencies-changed`), naming it: one in Gradle's module cache by its path, which
-names its content, and every other one by its content.
-A jar or directory an artifact transform wrote counts by its content too: a jar by its entries,
-directory entries included and entry timestamps left out. So does every other file that transform
-wrote beside it, such as the resources of an exploded AAR; past 5,000 files or 64 MB of them, as
-beside the jars of an unpacked distribution, the transform's input, parameters and implementation
+names its content, and every other one by its content. A jar read by its content counts by its
+entries, those of its directories included, which a package scan or `getResource("templates/")`
+finds a directory by, and entry timestamps left out.
+A jar or directory an artifact transform wrote counts by its content too. So does every other file
+that transform wrote beside it, such as the resources of an exploded AAR; past 5,000 files or 64 MB
+of them, as beside the jars of an unpacked distribution, the transform's input, parameters and implementation
 count in their place. Where in its transform cache Gradle keeps the output counts for nothing, so a
 bump that has a transform write every jar again, as one whose parameters list the whole classpath
 does, moves only the jars whose content changed, and a fresh machine or Gradle's cache cleanup moves
@@ -1393,16 +1394,6 @@ in 0.10.0 too.
 
 **Can leave out a test, on default settings:**
 
-- **You update or replace a library jar.** Two changes in it can go unnoticed. Until this is fixed,
-  run every test on such a change (`-Pyoriwake.fullRun`, on Maven `-Dyoriwake.fullRun`).
-  - *Your tests run on the module path* (your tests or, on Maven, your main code have a
-    `module-info.java`), and the new version declares something else in its own module descriptor,
-    such as a service it now provides, or adds a package. A test that notices without using a class
-    of that library (it asks `ServiceLoader`, or tries `Class.forName`) can be left out.
-  - *The jar gains entries for its folders:* a jar you replace at the same path outside your project,
-    such as a `files(...)` dependency, or a new version packaged by another tool. A test that asks
-    for a folder in it, as Spring's classpath scan or `getResource("templates/")` does, may now find
-    it where it found nothing before, and can be left out.
 - **A resource names another module's file in an unusual form** (since 0.6.0). When the only thing
   that names the file is a resource of the tested module that is compressed, or in an encoding that
   does not keep ASCII bytes as they are and is not UTF-16, the name is not found, and an edit to the
@@ -1410,10 +1401,6 @@ in 0.10.0 too.
 
 **Can leave out a test, only with a setting you turned on:**
 
-- **You use the [complement run](#running-what-a-selection-skipped), and the test task's `doFirst`
-  writes a jar outside the build, on Gradle.** When it writes the jar differently in the complement
-  run, the tests the selecting run ran do not run again with the new jar. Write the jar in a task of
-  its own before the tests, or do not use the complement there.
 - **You take the settings the doctor recommends from a replay.** It counts a setting as safe when it
   missed none of the failures the replayed commits caused ("0 of m"). A possible miss, a test the
   setting left out that failed only inside the suite and passes alone (an order-dependent failure),
@@ -3283,7 +3270,8 @@ every test that ran at or after its JVM first reached the library's jar (a class
 entry found or read in it), and where that was outside every test, the tests of the class before it,
 whose teardown may have reached it. A directory whose entry names the new version changed also runs every
 test that ran at or after its JVM first looked there for a name no jar held: a probe for an optional
-class, a scan for a service file. Each test so selected names the rule `shares-jvm-changed-jar` in
+class, a scan for a service file, `getResource("templates/")` where the new version's jar gains an
+entry for that directory. Each test so selected names the rule `shares-jvm-changed-jar` in
 `decisions.tsv`.
 
 Everything else still runs every test, saying why:
@@ -3304,6 +3292,21 @@ Everything else still runs every test, saying why:
 - A library new to the classpath, or a bumped one whose manifest changes its `Class-Path` or
   `Multi-Release` (`dependency-added`): nothing recorded bounds what a new service provider or
   auto-configuration does.
+- Only where the tests run on the module path (`dependency-added`): a bumped library whose module
+  descriptor declares something else, its version aside; one that gains a package, for some JDK where
+  the jar holds files for several, which for a library with a descriptor is a directory holding any
+  file and for one without a directory holding classes; and a library that is gone. The JDK settles
+  these before any test runs, so no recorded lookup shows them. A library without a descriptor counts
+  by its module name and its `META-INF/services` files.
+  - Tests count as on the module path when their classes declare a module (a `module-info.java`; on
+    Maven the main classes' or, for Failsafe, the module's jar's too), unless `inferModulePath` or
+    `useModulePath` is off. On Gradle a library that names its module neither in a descriptor nor in
+    its manifest stays on the class path then, and its bumps narrow as anywhere else. Gradle before 9.5
+    finds a manifest only at the start of the jar, so one that moves to or from there in a library that
+    names its module runs every test.
+  - They also count when the test JVM's arguments, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` or
+    `_JAVA_OPTIONS` hold `--module-path`, `-p`, `--upgrade-module-path` or a file of further options,
+    and on Gradle when the test task has an action of the build's, which may add one.
 - A changed classpath order (`classpath-reordered`), or a bumped library that now holds a class a
   later classpath entry also holds (`dependency-shadows`).
 - A bumped coordinate on no runtime classpath of the task, or a notation in a configuration its
@@ -3653,8 +3656,10 @@ The configuration is read again right before the test JVM starts, after the task
 actions, in both runs; the complement uses the record only when that reading equals the selecting
 run's too. A system property or JVM argument that a `doFirst` sets differently in the two runs, or
 in only one of them, makes the complement run every test as `complement-record-mismatch`. One set
-there alike in both keeps the complement. Set what differs at configuration, or through a
-`jvmArgumentProviders` entry, so the complement names it as soon as it starts.
+there alike in both keeps the complement. The files on the classpath are read again then too, a jar
+outside the build included, but not those in Gradle's module cache: one a `doFirst` wrote
+differently makes the complement run every test the same way. Set what differs at configuration, or
+through a `jvmArgumentProviders` entry, so the complement names it as soon as it starts.
 
 That reading, and the last look at the classpath files, come from an action the plugin places
 right before the task's own, behind every `doFirst`. A build that inserts an action of its own
@@ -4350,10 +4355,16 @@ format versioning.
 
 - **Your map is left alone.** The format stays at 7. A task's first selecting run on 0.12.0 runs
   every test once where its classpath holds a jar an artifact transform wrote, as every Android unit
-  test's does.
+  test's does, or a jar from outside the build that holds entries for its directories and is read by
+  its content, such as an included build's, a `files(...)` one or one in `mavenLocal()`. The first
+  bump of a library runs more tests than later ones: every test where they run on the module path,
+  elsewhere also those that looked for a name the library's jar did not hold.
 - **What runs changes without a new flag (Gradle):** a jar an artifact transform wrote counts by its
   content, not by where Gradle keeps it; see
   [Generated files on the test classpath](#generated-files-on-the-test-classpath).
+- **What runs changes without a new flag:** where the tests run on the module path, a library bump
+  runs every test when the new version's module descriptor declares something else or it adds a
+  package; see [Dependency bumps](#dependency-bumps).
 
 ## Prior art
 
