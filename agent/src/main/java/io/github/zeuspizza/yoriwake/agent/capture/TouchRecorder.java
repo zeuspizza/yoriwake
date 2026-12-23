@@ -42,7 +42,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
      */
     private final Map<String, Map<String, Boolean>> seen = new HashMap<>();
     /** Written under {@link #lock}; volatile so the environment sink reads it without the lock. */
-    private volatile boolean planStarted;
+    volatile boolean planStarted;
     private List<String[]> pending = new ArrayList<>();
     private boolean installed;
     volatile String incomplete = "the yoriwake agent was not attached to this JVM";
@@ -156,6 +156,8 @@ public final class TouchRecorder implements CaptureSession.Touches {
                     this::childProcess, this::nativeCode, this::library, this::resolved, this::environmentRead,
                     jars::entry, jars::enumerated, this::stack, this::propertyRead, this::parsedPropertyRead,
                     listings::listed,
+                    "true".equals(HostBuild.current().property(AgentContract.ATTRIBUTE_READS_STRICT_PROPERTY))
+                            ? reads::attribute : null,
                     this::granted);
             if (modules != null && hooks.entries == null) {
                 recordJars(modules);

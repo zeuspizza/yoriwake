@@ -155,6 +155,43 @@ class AbsenceAttemptsFunctionalTest {
         assertContains(strict, "Running dev.demo.lib.CounterTest")
     }
 
+    /** First by name, and only asks how large Greeter's class file is, by a name no string holds. */
+    private val sizeOnly = "lib/src/test/java/dev/demo/lib/AaSizeTest.java" to """
+        package dev.demo.lib;
+        import java.nio.file.Files;
+        import java.nio.file.Path;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertTrue;
+        class AaSizeTest {
+            @Test void isSmall() throws Exception {
+                assertTrue(Files.size(Path.of("target", "classes", "dev", "demo", "lib", "Gree".concat("ter.class"))) < 9999);
+            }
+        }
+    """.trimIndent()
+
+    @Test
+    fun `a test that only asks a class file's size runs when the class changes under attributeReadsStrict alone`(@TempDir dir: File) {
+        val project = committed(dir, "<runOrder>alphabetical</runOrder>", sizeOnly)
+        fun strictly() = FunctionalMaven.run(
+            maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1", "-Dyoriwake.attributeReadsStrict",
+        ).succeeded().output
+        capture(project).succeeded()
+        editGreeter(project)
+
+        val narrowed = selectLib(project)
+        assertContains(narrowed, "Running dev.demo.lib.GreeterTest")
+        assertFalse("Running dev.demo.lib.AaSizeTest" in narrowed, narrowed)
+        assertContains(strictly(), "the map was recorded without attributeReadsStrict")
+
+        git(project, "reset", "-q", "--hard", "HEAD~1")
+        capture(project, "-Dyoriwake.attributeReadsStrict").succeeded()
+        editGreeter(project)
+
+        val strict = strictly()
+        assertContains(strict, "Running dev.demo.lib.AaSizeTest")
+        assertFalse("the map was recorded without" in strict, strict)
+    }
+
     /** First by name, and only lets itself into the JDK's own class lookup. */
     private val internals = "lib/src/test/java/dev/demo/lib/AaInternalsTest.java" to """
         package dev.demo.lib;

@@ -6,6 +6,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.MachineDefaults
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
+import io.github.zeuspizza.yoriwake.gradle.bytecode.AttributeQueries
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
@@ -173,6 +174,7 @@ class DoctorMojo : AbstractMojo() {
                         ?: if (memo.tracked == null && gitFacts is Doctor.Git.Checkout) "git could not list the tracked files" else null,
                     handed = runCatching { view.handedPaths() }.getOrNull(),
                     namedInClasses = DoctorGaps.namedInClasses(view.classpathFiles(), view.buildDirs.values, view.testOutputFiles()),
+                    attributeQueries = { AttributeQueries.inClasses(view.testOutputFiles()) },
                     trackedDirs = memo.tracked?.dirs,
                     hostEvidence = mapOf(
                         SettingsCatalog.otherModulesStrict.closes!!.token to session.allProjects

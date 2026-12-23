@@ -69,6 +69,7 @@ internal object DoctorGaps {
         SettingsCatalog.environmentReadsStrict to Detector.Task(::environmentReads),
         SettingsCatalog.doFirstEnvironmentStrict to Detector.Task(::doFirstActions),
         SettingsCatalog.complementStampStrict to Detector.Build(::unstampedComplements),
+        SettingsCatalog.attributeReadsStrict to Detector.Task(::attributeQueries),
         SettingsCatalog.jdkInternalsStrict to Detector.Task(::jdkInternals),
     )
 
@@ -131,6 +132,8 @@ internal object DoctorGaps {
             "a commit's paths do not show the time zone or locale of the machine a run is on",
         SettingsCatalog.jvmArgumentsStrict.closes!!.token to
             "a commit's paths do not show the options a run's machine or command line gives the test JVM",
+        SettingsCatalog.attributeReadsStrict.closes!!.token to
+            "a commit's paths do not show whether a test only asks after a changed file",
         SettingsCatalog.jdkInternalsStrict.closes!!.token to
             "a commit's paths do not show whether a test reaches a changed class through the JDK's internals",
     )
@@ -364,6 +367,16 @@ internal object DoctorGaps {
                 "an edited test class can reach unseen",
             hooks,
             roots = facts.testSourceDirs,
+        )
+    }
+
+    /** Test classes that query a file's attributes and name a class file, a classes directory or a source root. */
+    private fun attributeQueries(facts: Doctor.TaskFacts): Outcome? {
+        val asking = facts.attributeQueries() ?: return Unread("Whether a test asks a class file's size or existence", "the task's test classes could not be read")
+        return if (asking.isEmpty()) null else Evidence(
+            "a test class of this task asks after a file's size, time or existence and names class or source files, which " +
+                "it depends on unseen where it does not open them",
+            listOf(asking.take(5).joinToString() + if (asking.size > 5) ", and ${asking.size - 5} more" else ""),
         )
     }
 

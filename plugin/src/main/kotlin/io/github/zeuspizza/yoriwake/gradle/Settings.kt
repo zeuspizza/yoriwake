@@ -124,6 +124,9 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
     /** Null when not passed, so the build's `complementStampStrict` answers. */
     val complementStampStrict: Boolean? = lookup(COMPLEMENT_STAMP_STRICT)?.let { parseFlag(COMPLEMENT_STAMP_STRICT, it) }
 
+    /** Null when not passed, so the build's `attributeReadsStrict` answers. */
+    val attributeReadsStrict: Boolean? = lookup(ATTRIBUTE_READS_STRICT)?.let { parseFlag(ATTRIBUTE_READS_STRICT, it) }
+
     /** Null when not passed, so the build's `jdkInternalsStrict` answers. */
     val jdkInternalsStrict: Boolean? = lookup(JDK_INTERNALS_STRICT)?.let { parseFlag(JDK_INTERNALS_STRICT, it) }
     /** Null when not passed, so the build's `strict` answers. */
@@ -172,6 +175,7 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
         const val ENVIRONMENT_READS_STRICT = SettingNames.ENVIRONMENT_READS_STRICT
         const val COMPLEMENT_STAMP_STRICT = SettingNames.COMPLEMENT_STAMP_STRICT
         const val DO_FIRST_ENVIRONMENT_STRICT = SettingNames.DO_FIRST_ENVIRONMENT_STRICT
+        const val ATTRIBUTE_READS_STRICT = SettingNames.ATTRIBUTE_READS_STRICT
         const val JDK_INTERNALS_STRICT = SettingNames.JDK_INTERNALS_STRICT
         const val STRICT = SettingNames.STRICT
 

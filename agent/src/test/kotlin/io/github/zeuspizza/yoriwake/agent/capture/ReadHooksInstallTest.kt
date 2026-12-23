@@ -32,7 +32,7 @@ class ReadHooksInstallTest {
     private fun install(instrumentation: Instrumentation) =
         ReadHooks.install(
             instrumentation, ignored, ignored, ignored, ignored, ignored, ignored, ignored, ignored, ignored, ignored, ignored,
-            ignored, ignored, ignored, ignored,
+            ignored, ignored, ignored, ignored, ignored,
         )
 
     @Test
@@ -48,6 +48,33 @@ class ReadHooksInstallTest {
         assertEquals(why, installed.grants, "without the grant hooks the JDK's internals cannot be vouched unreached")
         assertFalse(installed.resolving)
         assertFalse("addTransformer" in calls)
+    }
+
+    /** Why each other public method of `File` and `Files` a test could learn an attribute by is not hooked. */
+    private val noQuery = mapOf(
+        "createNewFile" to "makes the file", "mkdir" to "makes a directory", "mkdirs" to "makes a directory",
+        "delete" to "removes it", "renameTo" to "moves it", "setReadOnly" to "sets it", "setLastModified" to "sets it",
+        "setWritable" to "sets it", "setReadable" to "sets it", "setExecutable" to "sets it", "isAbsolute" to "asks the name alone",
+        "getTotalSpace" to "the volume's", "getFreeSpace" to "the volume's", "getUsableSpace" to "the volume's",
+        "equals" to "asks the name alone", "hashCode" to "asks the name alone", "compareTo" to "asks the name alone",
+        "isSameFile" to "compares places, and is documented as unseen", "mismatch" to "opens both files, hooked",
+        "deleteIfExists" to "removes it",
+    )
+
+    @Test
+    fun `every query File and Files offer of a file's attributes is hooked, or named with why not`() {
+        val hooked = ReadHooks.ATTRIBUTES.map { it[0].substringAfterLast('/') + "." + it[1] }.toSet()
+        val answers = setOf(
+            java.lang.Boolean.TYPE, java.lang.Long.TYPE, Any::class.java, Map::class.java, Set::class.java,
+            java.nio.file.attribute.FileTime::class.java, java.nio.file.attribute.UserPrincipal::class.java,
+            java.nio.file.attribute.BasicFileAttributes::class.java, java.nio.file.attribute.FileAttributeView::class.java,
+        )
+        val queries = (java.io.File::class.java.declaredMethods + java.nio.file.Files::class.java.declaredMethods)
+            .filter { java.lang.reflect.Modifier.isPublic(it.modifiers) && !it.isSynthetic && it.returnType in answers && it.name !in noQuery }
+            // What copies, or takes a stream, transfers content.
+            .filterNot { it.name == "copy" }
+            .map { it.declaringClass.simpleName + "." + it.name }.toSet()
+        assertEquals(queries, hooked)
     }
 
     @Test

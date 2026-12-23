@@ -85,6 +85,12 @@ public final class AgentContract {
     public static final String NESTED_LAUNCHER_STRICT_PROPERTY = "yoriwake.launcher.nestedStrict";
 
     /**
+     * {@code true} when a test's query of a file's size, time, type, access or existence counts as a read
+     * of the file. Unset, only an open does.
+     */
+    public static final String ATTRIBUTE_READS_STRICT_PROPERTY = "yoriwake.attribute.readsStrict";
+
+    /**
      * {@code true} when code let into the JDK's class- or library-loading internals ({@link
      * #TOUCH_JDK_INTERNALS}) counts as having touched every class from there. Unset, that is only recorded.
      */

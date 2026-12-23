@@ -517,6 +517,8 @@ internal object Doctor {
         val trackedDirs: List<String>? = null,
         /** What the host's build model shows of a gap, by its token: each a line of evidence. */
         val hostEvidence: Map<String, List<String>> = emptyMap(),
+        /** The test classes that look like they ask after a class or source file unopened; null when they could not be read. */
+        val attributeQueries: () -> List<String>? = { emptyList() },
         /** The recent commits ([CommitWindow]); null when they were not read. */
         val window: CommitWindow.Window? = null,
         /** Each module's root-relative directory to its module path, the root's `""` among them. */

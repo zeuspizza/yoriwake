@@ -179,6 +179,9 @@ internal object ProjectSettings {
         SettingsCatalog.complementStampStrict to { s: Source ->
             s.settings.complementStampStrict ?: s.extension { it.complementStampStrict.getOrElse(false) } ?: false
         },
+        SettingsCatalog.attributeReadsStrict to { s: Source ->
+            s.settings.attributeReadsStrict ?: s.extension { it.attributeReadsStrict.getOrElse(false) } ?: false
+        },
         SettingsCatalog.jdkInternalsStrict to { s: Source ->
             s.settings.jdkInternalsStrict ?: s.extension { it.jdkInternalsStrict.getOrElse(false) } ?: false
         },

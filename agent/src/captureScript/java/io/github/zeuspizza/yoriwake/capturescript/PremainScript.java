@@ -15,6 +15,8 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.SecureDirectoryStream;
+import java.nio.file.attribute.BasicFileAttributeView;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Arrays;
 import java.util.zip.ZipFile;
 import org.gradle.api.internal.tasks.testing.junit.JUnitTestClassExecutor;
@@ -47,6 +49,9 @@ public final class PremainScript {
                 break;
             case "list":
                 list(args[1]);
+                break;
+            case "query":
+                query(args[1]);
                 break;
             case "internals":
                 Internals.run();
@@ -189,6 +194,55 @@ public final class PremainScript {
             }
             listed.toFile().list();
         });
+        System.setProperty(RUN_FINISHED_PROPERTY, "true");
+    }
+
+    /**
+     * One test for each way code asks after a file without opening it, each of a file named for the way,
+     * which is there; and one that has the JDK's own class loader ask after a class directory's files.
+     */
+    private static void query(String root) throws Exception {
+        listing("File.exists", () -> new File(root, "File.exists").exists());
+        listing("File.length", () -> new File(root, "File.length").length());
+        listing("File.lastModified", () -> new File(root, "File.lastModified").lastModified());
+        listing("File.isFile", () -> new File(root, "File.isFile").isFile());
+        listing("File.isDirectory", () -> new File(root, "File.isDirectory").isDirectory());
+        listing("File.isHidden", () -> new File(root, "File.isHidden").isHidden());
+        listing("File.canRead", () -> new File(root, "File.canRead").canRead());
+        listing("File.canWrite", () -> new File(root, "File.canWrite").canWrite());
+        listing("File.canExecute", () -> new File(root, "File.canExecute").canExecute());
+        listing("Files.size", () -> Files.size(Paths.get(root, "Files.size")));
+        listing("Files.exists", () -> Files.exists(Paths.get(root, "Files.exists")));
+        listing("Files.notExists", () -> Files.notExists(Paths.get(root, "Files.notExists")));
+        listing("Files.isRegularFile", () -> Files.isRegularFile(Paths.get(root, "Files.isRegularFile")));
+        listing("Files.isDirectory", () -> Files.isDirectory(Paths.get(root, "Files.isDirectory")));
+        listing("Files.isSymbolicLink", () -> Files.isSymbolicLink(Paths.get(root, "Files.isSymbolicLink")));
+        listing("Files.isHidden", () -> Files.isHidden(Paths.get(root, "Files.isHidden")));
+        listing("Files.isReadable", () -> Files.isReadable(Paths.get(root, "Files.isReadable")));
+        listing("Files.isWritable", () -> Files.isWritable(Paths.get(root, "Files.isWritable")));
+        listing("Files.isExecutable", () -> Files.isExecutable(Paths.get(root, "Files.isExecutable")));
+        listing("Files.getLastModifiedTime", () -> Files.getLastModifiedTime(Paths.get(root, "Files.getLastModifiedTime")));
+        listing("Files.getOwner", () -> Files.getOwner(Paths.get(root, "Files.getOwner")));
+        listing("Files.getPosixFilePermissions", () -> {
+            Path file = Paths.get(root, "Files.getPosixFilePermissions");
+            if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+                Files.getPosixFilePermissions(file);
+            } else {
+                file.toFile().exists();
+            }
+        });
+        listing("Files.getAttribute", () -> Files.getAttribute(Paths.get(root, "Files.getAttribute"), "size"));
+        listing("Files.readAttributes", () -> Files.readAttributes(Paths.get(root, "Files.readAttributes"), "*"));
+        listing("Files.readAttributes-class",
+                () -> Files.readAttributes(Paths.get(root, "Files.readAttributes-class"), BasicFileAttributes.class));
+        listing("Files.getFileAttributeView",
+                () -> Files.getFileAttributeView(Paths.get(root, "Files.getFileAttributeView"), BasicFileAttributeView.class));
+        Path direct = Paths.get(root, "provider");
+        listing("provider", () -> direct.getFileSystem().provider().checkAccess(direct));
+        listing("reflected", () -> File.class.getMethod("length").invoke(new File(root, "reflected")));
+        try (URLClassLoader loader = new URLClassLoader(new URL[] {new File(root, "classes").toURI().toURL()}, null)) {
+            listing("jdk", () -> loader.getResource("a/there.txt"));
+        }
         System.setProperty(RUN_FINISHED_PROPERTY, "true");
     }
 

@@ -117,6 +117,62 @@ final class ReadHooks {
     };
 
     /**
+     * Every way {@code File} and {@code Files} tell a file's size, time, type, access or existence
+     * without opening it, hooked only when the host asks for them. Their sink judges the caller, so
+     * that what the JDK asks for itself, a class loader above all, is no one's read.
+     */
+    static final String[][] ATTRIBUTES = {
+        {"java/io/File", "exists", "()Z", "0"},
+        {"java/io/File", "length", "()J", "0"},
+        {"java/io/File", "lastModified", "()J", "0"},
+        {"java/io/File", "isFile", "()Z", "0"},
+        {"java/io/File", "isDirectory", "()Z", "0"},
+        {"java/io/File", "isHidden", "()Z", "0"},
+        {"java/io/File", "canRead", "()Z", "0"},
+        {"java/io/File", "canWrite", "()Z", "0"},
+        {"java/io/File", "canExecute", "()Z", "0"},
+        {"java/nio/file/Files", "size", "(Ljava/nio/file/Path;)J", "0"},
+        {"java/nio/file/Files", "exists", "(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Z", "0"},
+        {"java/nio/file/Files", "notExists", "(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Z", "0"},
+        {"java/nio/file/Files", "isRegularFile", "(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Z", "0"},
+        {"java/nio/file/Files", "isDirectory", "(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Z", "0"},
+        {"java/nio/file/Files", "isSymbolicLink", "(Ljava/nio/file/Path;)Z", "0"},
+        {"java/nio/file/Files", "isHidden", "(Ljava/nio/file/Path;)Z", "0"},
+        {"java/nio/file/Files", "isReadable", "(Ljava/nio/file/Path;)Z", "0"},
+        {"java/nio/file/Files", "isWritable", "(Ljava/nio/file/Path;)Z", "0"},
+        {"java/nio/file/Files", "isExecutable", "(Ljava/nio/file/Path;)Z", "0"},
+        {"java/nio/file/Files", "getLastModifiedTime",
+            "(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/FileTime;", "0"},
+        {"java/nio/file/Files", "getOwner",
+            "(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/UserPrincipal;", "0"},
+        {"java/nio/file/Files", "getPosixFilePermissions",
+            "(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Ljava/util/Set;", "0"},
+        {"java/nio/file/Files", "getAttribute",
+            "(Ljava/nio/file/Path;Ljava/lang/String;[Ljava/nio/file/LinkOption;)Ljava/lang/Object;", "0"},
+        {"java/nio/file/Files", "readAttributes",
+            "(Ljava/nio/file/Path;Ljava/lang/String;[Ljava/nio/file/LinkOption;)Ljava/util/Map;", "0"},
+        {"java/nio/file/Files", "readAttributes", "(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)"
+            + "Ljava/nio/file/attribute/BasicFileAttributes;", "0"},
+        {"java/nio/file/Files", "getFileAttributeView", "(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)"
+            + "Ljava/nio/file/attribute/FileAttributeView;", "0"},
+    };
+
+    /** The same asked of the default file-system provider directly; hooked where its classes implement each. */
+    static final String[][] PROVIDER_ATTRIBUTES = {
+        {"checkAccess", "(Ljava/nio/file/Path;[Ljava/nio/file/AccessMode;)V", "1"},
+        {"isHidden", "(Ljava/nio/file/Path;)Z", "1"},
+        {"readAttributes", "(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)"
+            + "Ljava/nio/file/attribute/BasicFileAttributes;", "1"},
+        {"readAttributes", "(Ljava/nio/file/Path;Ljava/lang/String;[Ljava/nio/file/LinkOption;)Ljava/util/Map;", "1"},
+        {"getFileAttributeView", "(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)"
+            + "Ljava/nio/file/attribute/FileAttributeView;", "1"},
+        // JDK 20 and later.
+        {"exists", "(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Z", "1"},
+        {"readAttributesIfExists", "(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)"
+            + "Ljava/nio/file/attribute/BasicFileAttributes;", "1"},
+    };
+
+    /**
      * Defining a class no transformer is shown: a hidden class, and on older JDKs an anonymous one.
      * The sink gets the bytes. Each is hooked where this JDK has it.
      */
@@ -407,14 +463,15 @@ final class ReadHooks {
      * {@code reads}, since a miss in any of them hides a class from every rule; lookups under
      * {@code lookups}; reads of the environment under {@code environment}, and of system properties
      * under {@code properties}; directory and archive listings and resource lookups under {@code
-     * listings}. Each is null when all of its hooks are in place, or says why not.
+     * listings}. Each is null when all of its hooks are in place, or says why not. {@code attributes}
+     * is null when queries of a file's attributes are not to be hooked; they report under {@code reads}.
      */
     static Installed install(Instrumentation instrumentation, Consumer<Object> reads, Consumer<Object> lookups,
             Consumer<Object> defines, Consumer<Object> processes, Consumer<Object> natives,
             Consumer<Object> libraries, Consumer<Object> resolved, Consumer<Object> environment,
             Consumer<Object> entries, Consumer<Object> enumerations, Consumer<Object> stacks,
             Consumer<Object> properties, Consumer<Object> parsedProperties, Consumer<Object> listings,
-            Consumer<Object> grants) {
+            Consumer<Object> attributes, Consumer<Object> grants) {
         if (!instrumentation.isRetransformClassesSupported()) {
             String why = "this JVM cannot retransform classes";
             return new Installed(why, why, why);
@@ -463,6 +520,13 @@ final class ReadHooks {
             holder.getField("GRANT").set(null, grants);
             addAll(readHooks, READS, "SINK", false);
             providerWhy = addProviderHooks(readHooks);
+            if (attributes != null) {
+                // The file system's root: a directory, which records nothing.
+                attributes.accept(new java.io.File(java.io.File.separator));
+                holder.getField("ATTR").set(null, attributes);
+                addAll(readHooks, ATTRIBUTES, "ATTR", false);
+                addProviderAttributes(readHooks);
+            }
             addAll(lookupHooks, LOOKUPS, "LOOKUP", false);
             addAll(defineHooks, DEFINES, "DEFINE", true);
             addAll(processHooks, PROCESSES, "PROCESS", false);
@@ -568,6 +632,18 @@ final class ReadHooks {
             }
         }
         return channel ? null : "the default file-system provider " + provider.getName() + " has no newByteChannel";
+    }
+
+    /** Adds {@link #PROVIDER_ATTRIBUTES} for every class of the default provider that implements one. */
+    private static void addProviderAttributes(List<String[]> into) {
+        for (Class<?> k = FileSystems.getDefault().provider().getClass(); k != null && k != FileSystemProvider.class;
+                k = k.getSuperclass()) {
+            for (String[] hook : PROVIDER_ATTRIBUTES) {
+                if (declares(k, hook[0], hook[1])) {
+                    into.add(new String[] {Type.getInternalName(k), hook[0], hook[1], hook[2], "ATTR"});
+                }
+            }
+        }
     }
 
     /**
@@ -748,7 +824,7 @@ final class ReadHooks {
     /**
      * {@code public final class java.lang.YoriwakeReadSink} with one {@code public static volatile
      * Consumer} per sink: {@code SINK, LOOKUP, DEFINE, PROCESS, NATIVE, LIBRARY, RESOLVED, ENV, ENTRY,
-     * ENUM, STACK, PROP, PARSED, LIST, GRANT}, and
+     * ENUM, STACK, PROP, PARSED, LIST, ATTR, GRANT}, and
      * {@code GUARD}, which {@link GuardHooks} sets; and the static {@code loaded} method that feeds
      * {@code RESOLVED}.
      */
@@ -757,7 +833,7 @@ final class ReadHooks {
         writer.visit(Opcodes.V11, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL | Opcodes.ACC_SYNTHETIC | Opcodes.ACC_SUPER,
                 HOLDER, null, "java/lang/Object", null);
         for (String field : new String[] {"SINK", "LOOKUP", "DEFINE", "PROCESS", "NATIVE", "LIBRARY", "RESOLVED", "ENV",
-                "GUARD", "ENTRY", "ENUM", "STACK", "PROP", "PARSED", "LIST", "GRANT"}) {
+                "GUARD", "ENTRY", "ENUM", "STACK", "PROP", "PARSED", "LIST", "ATTR", "GRANT"}) {
             writer.visitField(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_VOLATILE, field,
                     "L" + CONSUMER + ";", null, null).visitEnd();
         }

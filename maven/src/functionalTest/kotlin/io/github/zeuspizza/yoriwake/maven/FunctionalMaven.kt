@@ -38,6 +38,7 @@ object FunctionalMaven {
         "-Dyoriwake.jvmArgumentsStrict=false",
         "-Dyoriwake.zoneAndLocaleStrict=false",
         "-Dyoriwake.environmentReadsStrict=false",
+        "-Dyoriwake.attributeReadsStrict=false",
         "-Dyoriwake.jdkInternalsStrict=false",
     )
 

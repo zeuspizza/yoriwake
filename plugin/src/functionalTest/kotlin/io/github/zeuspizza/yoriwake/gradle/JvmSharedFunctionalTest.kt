@@ -96,7 +96,61 @@ class JvmSharedFunctionalTest : FunctionalTestSupport() {
         assertEquals(names("A1RatesFirstTest", "A2RatesLaterTest"), ran)
     }
 
-    private fun staticInitialiser(dir: File, capture: List<String> = emptyList()) = selectedAfter(
+    /** A test that only asks how large Big's class file is, before the one that calls Big; its name is in no string. */
+    private val sizeOnly = arrayOf(
+        main("Big", "public class Big { public int size() { return 1; } }"),
+        first("S"),
+        test(
+            "S1SizeTest",
+            """@Test void isSmall() throws Exception {
+                String name = "Bi".concat("g.class");
+                assertTrue(java.nio.file.Files.size(java.nio.file.Path.of("build", "classes", "java", "main", "dev", "sample", name)) < 4096);
+            }""",
+        ),
+        test("S2BigTest", "@Test void calls() { assertTrue(new Big().size() > 0); }"),
+    )
+
+    @Test
+    fun `a test that only asks a class file's size runs when the class changes under attributeReadsStrict alone`(@TempDir dir: File) {
+        fun ran(name: String, buildScript: String) = selectedAfter(
+            File(dir, name).apply { mkdirs() }, "src/main/java/dev/sample/Big.java", { it.replace("return 1", "return 7") }, *sizeOnly,
+            buildScript = buildScript,
+        )
+        assertEquals(names("S2BigTest"), ran("default", orderedBuild))
+        assertEquals(names("S1SizeTest", "S2BigTest"), ran("strict", orderedBuild + "\nyoriwake { attributeReadsStrict = true }\n"))
+    }
+
+    @Test
+    fun `a map recorded without attributeReadsStrict runs every test once, and one recorded with it narrows`(@TempDir dir: File) {
+        build(dir, "build.gradle.kts" to orderedBuild, other, *sizeOnly)
+        committed(dir)
+        runner(dir, "test").build()
+        val big = File(dir, "src/main/java/dev/sample/Big.java")
+        fun select(answer: Int): String {
+            big.writeText(big.readText().replace(Regex("return \\d+"), "return $answer"))
+            File(dir, "build/test-results").deleteRecursively()
+            return runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-Pyoriwake.attributeReadsStrict").build().output
+        }
+
+        val before = select(7)
+        assertEquals("environment-changed", decisionNotes(dir)["refusal-kind"], before)
+        assertContains(before, "the map was recorded without attributeReadsStrict")
+
+        big.writeText(big.readText().replace(Regex("return \\d+"), "return 1"))
+        runner(dir, "test", "-Pyoriwake.attributeReadsStrict").build()
+        val after = select(8)
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], after)
+        assertEquals(names("S1SizeTest", "S2BigTest"), ranTests(dir), after)
+    }
+
+    @Test
+    fun `attributeReadsStrict selects as the default does where no test asks after a file`(@TempDir dir: File) {
+        val ran = staticInitialiser(dir, buildScript = orderedBuild + "\nyoriwake { attributeReadsStrict = true }\n")
+
+        assertEquals(names("A1RatesFirstTest", "A2RatesLaterTest"), ran)
+    }
+
+    private fun staticInitialiser(dir: File, capture: List<String> = emptyList(), buildScript: String = orderedBuild) = selectedAfter(
         dir, "src/main/java/dev/sample/Rates.java", { it.replace("\"eur\", 100", "\"eur\", 101") },
         main(
             "Rates",
@@ -118,7 +172,7 @@ class JvmSharedFunctionalTest : FunctionalTestSupport() {
         test("A1RatesFirstTest", "@Test void hasEur() { assertTrue(Rates.rate(\"eur\") > 0); }"),
         // Reads the initialised table without running a line of Rates.
         test("A2RatesLaterTest", "@Test void known() { assertTrue(Rates.TABLE.containsKey(\"eur\")); }"),
-        capture = capture,
+        capture = capture, buildScript = buildScript,
     )
 
     @Test

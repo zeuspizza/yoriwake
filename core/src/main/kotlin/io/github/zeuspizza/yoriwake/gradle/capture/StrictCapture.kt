@@ -11,6 +11,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 internal object StrictCapture {
 
     private val SETTINGS = listOf<SettingsCatalog.Entry<Boolean>>(
+        SettingsCatalog.attributeReadsStrict,
         SettingsCatalog.jdkInternalsStrict,
     )
 

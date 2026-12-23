@@ -108,6 +108,7 @@ doctor-gap	build-output-read-by-path
 doctor-gap	complement-unstamped
 doctor-gap	dofirst-environment
 doctor-gap	environment-reads
+doctor-gap	file-attribute-reads
 doctor-gap	ide-state-reads
 doctor-gap	inner-alias-reads
 doctor-gap	java-agent-unobserved

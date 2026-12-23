@@ -296,6 +296,67 @@ class TouchRecorderTest {
         assertTrue(resolved(guide) in drained(recorder))
     }
 
+    /** Asks [recorder] after [file] as this test's own code. */
+    private fun ask(recorder: TouchRecorder, vararg files: Any) = files.forEach(recorder.reads::attribute)
+
+    @Test
+    fun `a query of a class, source or other file beneath the root is a read of it, there or not`(@TempDir root: File, @TempDir elsewhere: File) {
+        val recorder = TouchRecorder(root.path)
+        val type = File(root, "build/classes/com/acme/Codec.class").apply { parentFile.mkdirs(); writeText("a") }
+        val source = File(root, "src/Codec.java").apply { parentFile.mkdirs(); writeText("a") }
+        val guide = File(root, "docs/guide.md").apply { parentFile.mkdirs(); writeText("a") }
+        val missing = File(root, "docs/missing.md")
+        ask(recorder, type, source.toPath(), guide, missing, File(elsewhere, "scratch.txt").apply { writeText("a") })
+
+        assertEquals(
+            listOf(
+                AgentContract.TOUCH_READ to type.path, AgentContract.TOUCH_READ to source.path,
+                AgentContract.TOUCH_RESOURCE to source.path, AgentContract.TOUCH_RESOURCE to guide.path,
+                AgentContract.TOUCH_RESOURCE to missing.path,
+            ),
+            drained(recorder),
+        )
+    }
+
+    @Test
+    fun `a query of a directory or an archive is no read`(@TempDir root: File) {
+        val recorder = TouchRecorder(root.path)
+        val archive = { name: String ->
+            File(root, name).also { jar -> ZipOutputStream(jar.outputStream()).use { it.putNextEntry(ZipEntry("a/A.class")); it.closeEntry() } }
+        }
+        ask(recorder, File(root, "docs").apply { mkdirs() }, archive("lib.jar"), archive("lib.zip"), File(root, "missing.jar"))
+        // As code that looks for the top of a repository does.
+        ask(recorder, File(root, "../.git-absent"), File(root, "docs/../../settings-absent.gradle"))
+
+        assertEquals(emptyList(), drained(recorder))
+    }
+
+    @Test
+    fun `a path queried in discovery is a read again once the plan started, and through a link made since`(@TempDir root: File) {
+        val guide = File(root, "docs/guide.md").apply { parentFile.mkdirs(); writeText("a") }
+        val latest = File(root, "docs/latest.md")
+        val recorder = linkWatching(root)
+        ask(recorder, latest)
+        recorder.drain()
+        recorder.planStarted()
+        ask(recorder, latest)
+        assertEquals(listOf(AgentContract.TOUCH_RESOURCE to latest.path), drained(recorder))
+        recorder.linked(latest, "guide.md")
+        ask(recorder, latest)
+
+        assertTrue(resolved(guide) in drained(recorder))
+    }
+
+    @Test
+    fun `a query the JDK makes for itself is no read`(@TempDir root: File) {
+        val guide = File(root, "docs/guide.md").apply { parentFile.mkdirs(); writeText("a") }
+        val recorder = TouchRecorder(root.path)
+        // The first frame past the agent's stands for the hooked method: here the list, whose caller is the JDK's stream.
+        java.util.stream.Stream.of<Any>(guide).forEach(recorder.reads::attribute)
+
+        assertEquals(emptyList(), drained(recorder))
+    }
+
     @Test
     fun `a file looked for in vain through a link is kept where the link leads too`(@TempDir root: File, @TempDir elsewhere: File) {
         val real = File(root, "real").apply { mkdirs() }
@@ -431,6 +492,10 @@ class TouchRecorderTest {
         recorder.read(link)
 
         assertTrue(AgentContract.TOUCH_READ to codec.toPath().toRealPath().toString() in drained(recorder))
+
+        val asked = TouchRecorder(root.path)
+        ask(asked, link)
+        assertTrue(AgentContract.TOUCH_READ to codec.toPath().toRealPath().toString() in drained(asked), "asked after")
     }
 
     @Test
