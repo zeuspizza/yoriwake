@@ -2574,6 +2574,237 @@ def case_an_old_baseline_cache_weakens_only_a_row_it_can_change():
     return failures
 
 
+# `p.Base` runs its own nested `Inner`, and `p.Sub` inherits it. Both reports name `p.Base$Inner`;
+# the listener's lines name the class each ran under, as real builds on Gradle 8.14 and 9.9 wrote them.
+_BASE_I, _SUB_I = ("p.Base$Inner", "i"), ("p.Base$Inner", "class p.Sub$Inner > i")
+_SUB_LINE = ("class p.Sub$Inner",)
+
+
+def _inherited(segment="nested-class:Inner"):
+    """The recorded ids of `Base`'s own run and of `Sub`'s; before JUnit 5.14.5 and 6.2 neither says
+    who declares the class, since then `Sub`'s segment does."""
+    return (f"{_ENGINE}/[class:p.Base]/[nested-class:Inner]/[method:i()]",
+            f"{_ENGINE}/[class:p.Sub]/[{segment}]/[method:i()]")
+
+
+def _nested_build(base=None, sub=None, listener=True):
+    """One build's outcomes: each run's result, None for a run left out."""
+    lines = [("p.Base$Inner", ancestors, "i()", "i()", result)
+             for ancestors, result in (((), base), (_SUB_LINE, sub)) if result]
+    ran = {_BASE_I}
+    failed = {_BASE_I} if "FAILURE" in (base, sub) else set()
+    methods, cause = run.method_outcomes(lines, ran, failed, listener)
+    return run.Outcomes(ran, failed, methods, cause)
+
+
+def case_a_new_failure_of_an_inherited_nested_test_is_never_failing_before():
+    """`Base`'s own run fails on the unmutated tree, the change breaks only `Sub`'s, and the
+    selection leaves `Sub` out."""
+    failures = 0
+    for segment in ("nested-class:Inner", "fq-nested-class:p.Base$Inner"):
+        base, sub = _inherited(segment)
+        for listener, expected in ((True, ([_SUB_I], [], [])), (False, ([], [], [_BASE_I]))):
+            before = _nested_build("FAILURE", "SUCCESS", listener)
+            full = _nested_build("FAILURE", "FAILURE", listener)
+            selected = _nested_build("FAILURE", None, listener)
+            keys = run.row_keys(selected, full, _record([base], [sub]), "full arm")
+            induced = run.subtract_baseline(run.keyed(full, keys.scheme)[1], before, keys)
+            found = run.unmatched(induced, run.keyed(selected, keys.scheme)[0], keys.shared)
+            if found != expected:
+                failures += fail(f"{segment}, {keys.scheme}: the new failure was read as {found}, "
+                                 f"with {induced} induced")
+        # Both classes selected, or everything run: caught, or old. The XML cannot say which.
+        for record in (_record([base, sub]), _record([base, sub], outcome="full-run")):
+            full = _nested_build("FAILURE", "FAILURE", False)
+            keys = run.row_keys(full, full, record, "full arm")
+            induced = run.subtract_baseline(full[1], _nested_build("FAILURE", "SUCCESS", False), keys)
+            found = run.unmatched(induced, full[0], keys.shared)
+            if found != ([], [], [_BASE_I]):
+                failures += fail(f"{segment}: a failure that may be new was read as {found}")
+    # Per-method arms and a baseline on XML keys, as an older cache gives: neither run's failure is
+    # subtracted, `Sub`'s is missed and `Base`'s may be the old one.
+    record = _record([_inherited()[0]], [_inherited()[1]])
+    full, selected = _nested_build("FAILURE", "FAILURE"), _nested_build("FAILURE")
+    keys = run.row_keys(selected, full, record, "full arm")
+    induced = run.subtract_baseline(full.methods.failed, run.Outcomes(None, {_BASE_I}, cause="old"), keys)
+    found = run.unmatched(induced, selected.methods.ran, keys.shared)
+    if found != ([_SUB_I], [], [_BASE_I]) or keys.stamp != run.XML:
+        failures += fail(f"a baseline on XML keys hid a new failure: {found}, stamped {keys.stamp}")
+    # The re-runs can name `Sub`'s run, so they still answer for its miss.
+    if keys.shared_alone(_SUB_I) or not run.RowKeys(run.XML, record, unsettled={_BASE_I}).shared_alone(_BASE_I):
+        failures += fail("an unsettled failure is asked about alone exactly when its key names its run")
+    # The old failure alone stays an old one where the listener names it.
+    old = _nested_build("FAILURE", "SUCCESS")
+    keys = run.row_keys(old, old, _record(_inherited()), "full arm")
+    if run.subtract_baseline(old.methods.failed, old, keys):
+        failures += fail("the declaring class's own old failure was read as new")
+    return failures
+
+
+def case_an_inherited_nested_test_one_class_runs_is_judged():
+    """An abstract `Base`: only `Sub` runs the nested test, so its XML key is that one test's,
+    though no recorded id names `Base`."""
+    failures = 0
+    _, sub = _inherited()
+    kept = _record([sub], [f"{_ENGINE}/[class:p.Sub]/[method:other()]"])
+    arm = _nested_build(None, "FAILURE", False)
+    keys = run.row_keys(arm, arm, kept, "full arm")
+    if run.unmatched({_BASE_I}, arm[0], keys.shared) != ([], [], []):
+        failures += fail("the only run of an inherited nested test was not read as caught")
+    if run.subtract_baseline({_BASE_I}, arm, keys):
+        failures += fail("the only run of an inherited nested test was not read as failing before")
+    # A nested class the reports name is its own, whatever else shares its simple name.
+    other = f"{_ENGINE}/[class:p.Other]/[nested-class:Inner]/[method:i()]"
+    both = run.Outcomes({_BASE_I, ("p.Other$Inner", "i")}, {_BASE_I})
+    keys = run.row_keys(both, both, _record([_inherited()[0]], [other]), "full arm")
+    if keys.shared(_BASE_I):
+        failures += fail("an unrelated nested class of the same simple name made a key shared")
+    return failures
+
+
+def case_a_paired_row_carries_a_failure_that_may_be_old():
+    """The isolated arm subtracts nothing itself, so it reads the shared row's doubt."""
+    failures = 0
+    base, sub = _inherited()
+    kept = _record([base, sub])
+    for scheme, induced in ((run.XML, _BASE_I), (run.PER_METHOD, _SUB_I)):
+        name = "::".join(induced)
+        shared_arm = run.RowKeys(scheme, kept, unsettled={induced})
+        # As a row whose baseline fell back is stamped: `xml`, whatever its failures are named by.
+        row = {"target": "T", "full_distinct": 1, "induced": [name], "result_keys": run.XML,
+               **shared_arm.failure_fields({induced})}
+        for listener in (True, False):
+            selected = _nested_build("FAILURE", "FAILURE", listener)
+            paired = run.paired_outcomes(row)
+            keys = run.row_keys(selected, paired, kept, "paired ground truth")
+            failed = run.keyed(paired, keys.scheme)[1]
+            found = run.unmatched(failed, run.keyed(selected, keys.scheme)[0], keys.shared)
+            if found != ([], [], sorted(failed)):
+                failures += fail(f"{scheme}, listener {listener}: read as {found}")
+            if keys.stamp != run.XML:
+                failures += fail(f"{scheme}, listener {listener}: a weaker pair is stamped {keys.stamp}")
+        forced = run.paired_forced_row({**row, "status": "checked"}, "T", "body", 0, (None, None), 4, 0)
+        if forced["shared_key"] != [name] or run.paired_outcomes(forced).unsettled != paired.unsettled:
+            failures += fail(f"{scheme}: a forced paired row lost the doubt: {forced['shared_key']}")
+    return failures
+
+
+def case_a_paired_row_that_names_no_runner_does_not_clear_a_miss():
+    """Written before a key named the class an inherited nested test ran under: `p.Base$Inner::i`
+    was `Sub`'s failure, and the isolated arm ran only `Base`."""
+    failures = 0
+    base, sub = _inherited()
+    row = {"target": "T", "full_distinct": 1, "induced": ["p.Base$Inner::i"], "collapsed_induced": [],
+           "result_keys": run.PER_METHOD}
+    keys = run.row_keys(_nested_build("FAILURE"), run.paired_outcomes(row), _record([base], [sub]), "paired")
+    if run.unmatched({_BASE_I}, {_BASE_I}, keys.shared) != ([], [], [_BASE_I]):
+        failures += fail("an older paired row's inherited nested failure was caught by another class's run")
+    top = run.paired_outcomes({**row, "induced": ["p.T::i"]})
+    if top.methods is None:
+        failures += fail("an older paired row with no nested failure was read on XML keys")
+    # Neither class selected: the failure still may be either's, so no re-run by name clears it.
+    selected = run.Outcomes({("p.T", "x")}, set())
+    keys = run.row_keys(selected, run.paired_outcomes(row), _record([], [base, sub]), "paired")
+    if not keys.shared_alone(_BASE_I):
+        failures += fail("a paired failure two excluded classes may own was asked about alone")
+    return failures
+
+
+def case_a_paired_arm_does_not_take_unrelated_nested_classes_for_inherited_ones():
+    """`Foo$Create` and `Bar$Create` are two classes. The isolated arm left `Bar` out, so its own
+    reports do not name it; the shared row says that nothing recorded was inherited."""
+    failures = 0
+    foo, bar = (f"{_ENGINE}/[class:p.{c}]/[nested-class:Create]/[method:i()]" for c in ("Foo", "Bar"))
+    failed = ("p.Foo$Create", "i")
+    both = run.Outcomes({failed, ("p.Bar$Create", "i")}, {failed})
+    record = _record([foo], [bar])
+    row = {"target": "T", "full_distinct": 2, "induced": ["p.Foo$Create::i"], "result_keys": run.XML,
+           **run.row_keys(both, both, record, "full arm").failure_fields({failed})}
+    keys = run.row_keys(run.Outcomes({failed}, {failed}), run.paired_outcomes(row), record, "paired")
+    if row["unreported_nested"] != [] or run.unmatched({failed}, {failed}, keys.shared) != ([], [], []):
+        failures += fail(f"a caught failure of p.Foo$Create was not read as caught: {row}")
+    # And it does say so of an inherited one.
+    arm = _nested_build("SUCCESS", "FAILURE", False)
+    named = run.row_keys(arm, arm, _record(_inherited()), "full arm").failure_fields({_BASE_I})
+    if named["unreported_nested"] != ["p.Sub$Inner"]:
+        failures += fail(f"the row names the inherited classes {named['unreported_nested']}")
+    return failures
+
+
+def case_a_baseline_cache_that_names_no_runner_is_not_read_per_method():
+    """Written before a key named the class an inherited nested test runs under, it holds `Sub`'s
+    old failure and `Base`'s under one name."""
+    failures = 0
+    with tempfile.TemporaryDirectory() as directory:
+        path, key = os.path.join(directory, "baseline-cache.json"), {"commit": "c"}
+        for cls, per_method in (("p.Base$Inner", False), ("p.T", True)):
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump({"key": key, "repeats": 2, "result_keys": run.PER_METHOD,
+                           "already_failing": [[cls, "i"]], "already_failing_methods": [[cls, "i"]]},
+                          handle)
+            cached = run.read_baseline_cache(path, key, 2)
+            if (cached.methods is not None) is not per_method:
+                failures += fail(f"a cache holding {cls} from before was read with {cached.methods}")
+        run.write_baseline_cache(path, key, 2, _nested_build("SUCCESS", "FAILURE"))
+        cached = run.read_baseline_cache(path, key, 2)
+        if cached.methods is None or cached.methods.failed != {_SUB_I}:
+            failures += fail("a cache written now lost the class a nested test ran under")
+    return failures
+
+
+def case_an_inherited_nested_test_is_re_run_under_the_class_it_ran_under():
+    """By its declaring class's name the re-run would answer for that class's own run."""
+    failures = 0
+    asked = []
+
+    def gradle(checkout, project, args, log):
+        asked.append([a for i, a in enumerate(args) if args[i - 1] == "--tests"])
+        return 1, 1.0
+
+    keys = _method_keys(_record([_inherited()[0]], [_inherited()[1]]))
+    deep = ("p.Base$Inner$Deep", "class p.Sub$Inner$Deep > d")
+    for test, expected in ((_SUB_I, ["p.Sub"]), (deep, ["p.Sub", "p.Sub$Inner"]),
+                           (_BASE_I, ["p.Base$Inner"])):
+        verdict = isolation.outcome_alone(
+            "checkout", {"name": "p"}, "m", *test, ".", "stem", gradle=gradle, task="test", keys=keys,
+            results_of=lambda *a, test=test: run.Outcomes({_BASE_I}, {_BASE_I},
+                                                          run.Methods({test}, {test})))
+        if asked[-1] != expected or verdict != isolation.FAILS_ALONE:
+            failures += fail(f"{test} was re-run by {asked[-1]}, answering {verdict}")
+    return failures
+
+
+def case_a_key_s_runner_is_no_method():
+    """The class an inherited nested test runs under says nothing of its method."""
+    failures = 0
+    template = ("p.Base$Inner", "class p.Sub$Inner > t(int) > v = 1")
+    if run.has_ancestor(_SUB_I) or not run.has_ancestor(template):
+        failures += fail("a runner was read as a template, or hid one")
+    if run.xml_key(_SUB_I) != _BASE_I or run.xml_key(template) != ("p.Base$Inner", "v = 1"):
+        failures += fail("a key naming its runner did not project onto its XML key")
+    if [sweep_data._result_name(*test)[1] for test in (_SUB_I, template)] != ["i", "t"]:
+        failures += fail("the method of a key naming its runner was read as the runner")
+    started = ("p.Base$Inner", "class p.Sub$Inner > initializationError")
+    if run.container_failures([started], [1], [1, 2]) != ([], [started]):
+        failures += fail("a container failure of an inherited nested class was read as a test")
+    # Kotlin's backticks put spaces in a nested class's name; a feature may begin with `class`.
+    spaced = ("p.Base$when it is empty", "class p.Sub$when it is empty > i")
+    if run.has_ancestor(spaced) or _method_keys(None).alone_filters(spaced) != ["--tests", "p.Sub"]:
+        failures += fail("a runner with a space in its name was not read")
+    if not run.has_ancestor(("p.Base$Spec", "class costs $5 > a row")):
+        failures += fail("a feature that begins with `class` was read as a runner")
+    # A nested class template is a nested class.
+    for segment in ("nested-class-template:Inner", "fq-nested-class-template:p.Base$Inner"):
+        if run.record_class(_inherited(segment)[1]) != "p.Sub$Inner":
+            failures += fail(f"[{segment}] was not read as a nested class")
+    # Two methods of one display name are still one key where the class is inherited.
+    lines = [("p.Base$Inner", _SUB_LINE, "same", name, "SUCCESS") for name in ("a()", "b()")]
+    methods, _ = run.method_outcomes(lines, {("p.Base$Inner", "same")}, set(), True)
+    if methods.collapsed != {("p.Base$Inner", "class p.Sub$Inner > same")}:
+        failures += fail(f"two methods on one display name did not collapse: {methods.collapsed}")
+    return failures
+
+
 def case_a_class_the_record_does_not_list_is_shared_on_a_narrowed_row():
     """a failure in a class the record never decided cannot be attributed, so on a narrowed
     XML row it is `shared_key`; on a forced row nothing moves."""
@@ -6621,6 +6852,14 @@ CASES = (case_every_case_in_this_file_is_registered,
          case_a_collapsed_per_method_key_is_shared_and_a_display_name_is_not,
          case_attribution_reads_every_record_shape,
          case_an_old_baseline_cache_weakens_only_a_row_it_can_change,
+         case_a_new_failure_of_an_inherited_nested_test_is_never_failing_before,
+         case_an_inherited_nested_test_one_class_runs_is_judged,
+         case_a_paired_row_carries_a_failure_that_may_be_old,
+         case_a_paired_row_that_names_no_runner_does_not_clear_a_miss,
+         case_a_paired_arm_does_not_take_unrelated_nested_classes_for_inherited_ones,
+         case_a_baseline_cache_that_names_no_runner_is_not_read_per_method,
+         case_an_inherited_nested_test_is_re_run_under_the_class_it_ran_under,
+         case_a_key_s_runner_is_no_method,
          case_a_class_the_record_does_not_list_is_shared_on_a_narrowed_row,
          case_the_gap_counts_leaf_ids_not_containers,
          case_every_selecting_run_names_why_it_narrowed_or_not,

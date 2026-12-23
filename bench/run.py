@@ -1932,8 +1932,9 @@ def method_key(cls, ancestors, display_name):
 
 
 def has_ancestor(test):
-    """Whether a per-method key names a template, factory or feature above the test."""
-    return KEY_SEPARATOR in test[1]
+    """Whether a per-method key names a template, factory or feature above the test. The class an
+    inherited nested test runs under is no such segment: it says which class, not which method."""
+    return KEY_SEPARATOR in sweep_data.runner_and_name(*test)[1]
 
 
 def xml_key(test):
@@ -1960,9 +1961,12 @@ class Outcomes(tuple):
     outcomes are not complete, and `cause` then says why.
     """
 
-    def __new__(cls, ran, failed, methods=None, cause=None):
+    def __new__(cls, ran, failed, methods=None, cause=None, unsettled=frozenset(),
+                unreported=None):
         self = super().__new__(cls, (ran, failed))
         self.methods, self.cause = methods, cause
+        # A paired row's (`RowKeys.unsettled`, `RecordIndex.unreported`); a build has neither.
+        self.unsettled, self.unreported = unsettled, unreported
         return self
 
 
@@ -1991,7 +1995,7 @@ def method_outcomes(lines, ran, failed, marked):
         if result == "FAILURE":
             keyed_failed.add(key)
             projected_failed.add(projected)
-        if not ancestors:
+        if not has_ancestor(key):
             own_names.setdefault(key, set()).add(name)
     if projected_ran != set(ran):
         return None, (f"listener lines give {len(projected_ran)} XML keys, the XML "
@@ -2290,10 +2294,11 @@ def container_failures(missed, selected_ran, full_ran):
     """
     if len(selected_ran) >= len(full_ran):
         return missed, []
-    containers = [test for test in missed if is_container_failure(test[1])]
+    containers = [test for test in missed
+                  if is_container_failure(sweep_data.runner_and_name(*test)[1])]
     if not containers:
         return missed, []
-    return [test for test in missed if not is_container_failure(test[1])], containers
+    return [test for test in missed if test not in containers], containers
 
 
 # THE DISCARD CEILING, stated here rather than discovered per project. A generator that cannot
@@ -3005,8 +3010,11 @@ def read_baseline_cache(path, key, repeats):
     xml = {tuple(pair) for pair in cached.get("already_failing") or []}
     if cached.get("result_keys") != PER_METHOD:
         return Outcomes(None, xml, cause="the baseline cache holds XML keys only")
-    return Outcomes(None, xml, Methods(None, {tuple(pair) for pair in
-                                              cached.get("already_failing_methods") or []}))
+    methods = {tuple(pair) for pair in cached.get("already_failing_methods") or []}
+    if not cached.get("names_runners") and any("$" in cls for cls, _ in methods):
+        return Outcomes(None, xml, cause="the baseline cache does not say which class ran an "
+                                         "inherited nested test")
+    return Outcomes(None, xml, Methods(None, methods))
 
 
 def write_baseline_cache(path, key, repeats, already_failing):
@@ -3015,6 +3023,8 @@ def write_baseline_cache(path, key, repeats, already_failing):
         json.dump({"key": key, "repeats": repeats,
                    "already_failing": sorted(list(pair) for pair in already_failing[1]),
                    "result_keys": PER_METHOD if methods is not None else XML,
+                   # Written since a key names the class an inherited nested test runs under.
+                   "names_runners": True,
                    "already_failing_methods": (sorted(list(pair) for pair in methods.failed)
                                                if methods is not None else None)}, handle)
 
@@ -3961,7 +3971,12 @@ def ran_but_passed(induced, selected_failed, missed, undetermined, nondeterminis
 # A decision record's segments, as `replay_decisions.name_of` reads them: which class a test belongs
 # to, and the method of a plain test -- Jupiter's `[method:m(fq.Type)]` or Vintage's
 # `[test:m(fq.Class)]`. A template, factory, feature or dynamic test is not a plain method.
-RECORD_CLASS_SEGMENT = re.compile(r"\[(class|class-template|runner|spec|(?:fq-)?nested-class):([^\]]+)\]")
+RECORD_CLASS_SEGMENT = re.compile(r"\[(class|class-template|runner|spec|(?:fq-)?nested-class(?:-template)?)"
+                                  r":([^\]]+)\]")
+# A nested class: by its simple name, and since JUnit 5.14.5 and 6.2, when it is declared in a
+# supertype, by that declaration's own name.
+RECORD_NESTED_SEGMENT = re.compile(r"\[nested-class(?:-template)?:")
+RECORD_INHERITED_SEGMENT = re.compile(r"\[fq-nested-class(?:-template)?:")
 RECORD_PLAIN_SEGMENT = re.compile(r"\[(method|test):([^\]]+)\]$")
 RECORD_SEPARATOR = "]/["
 
@@ -3975,9 +3990,9 @@ def record_class(test_id):
     name = None
     for kind, value in RECORD_CLASS_SEGMENT.findall(test_id):
         value = urllib.parse.unquote(value)
-        if kind == "fq-nested-class":
+        if kind.startswith("fq-"):
             value = value.rpartition("$")[2]
-        name = f"{name}${value}" if kind.endswith("nested-class") and name else value
+        name = f"{name}${value}" if "nested-class" in kind and name else value
     return name
 
 
@@ -3985,8 +4000,8 @@ def result_class(test_id):
     """The class the results XML names a recorded id by: `record_class`'s, but for a nested class
     declared in a supertype, which the XML names by its declaring class. JUnit 5.14.5 and 6.2 write
     that name in the id (`fq-nested-class`); an earlier id does not say where it is declared."""
-    _, inherited, rest = test_id.rpartition("[fq-nested-class:")
-    return record_class(f"[class:{rest}") if inherited else record_class(test_id)
+    inherited = list(RECORD_INHERITED_SEGMENT.finditer(test_id))
+    return record_class(f"[class:{test_id[inherited[-1].end():]}" if inherited else test_id)
 
 
 def record_plain_name(test_id):
@@ -4019,25 +4034,50 @@ def record_leaves(decisions):
 
 class RecordIndex:
     """What the shared-key rule asks of one trusted decision record, per class of its leaves (as
-    `record_leaves` defines them)."""
+    `record_leaves` defines them), named as the results XML names it.
 
-    def __init__(self, decisions):
+    `reported` holds the classes the row's builds reported. An id written before JUnit 5.14.5 and
+    6.2 does not say that a nested class is inherited, but the reports then never name it: its tests
+    are counted under every reported nested class of its simple name, one of which declares it.
+    `unreported` holds those classes; a paired row, whose own reports are partial, is given them.
+    """
+
+    def __init__(self, decisions, reported=frozenset(), unreported=None):
         self.forced = decisions["notes"].get("outcome") == "full-run"
         leaves = record_leaves(decisions)
         self.included, self.excluded, self.plain = Counter(), Counter(), {}
+        # Per class of the report, then per plain method: the classes that run it.
+        self.runners = {}
+        self.unreported = set()
+        nested = {}
+        for cls in reported:
+            if cls and "$" in cls:
+                nested.setdefault(cls.rpartition("$")[2], set()).add(cls)
         for test, verdict in decisions["decided"]:
             if test not in leaves:
                 continue
             cls = result_class(test)
             if cls is None:
                 continue
-            if verdict.partition("/")[0] == "included":
-                self.included[cls] += 1
-            else:
-                self.excluded[cls] += 1
+            names = {cls}
+            if reported and RECORD_NESTED_SEGMENT.search(test) \
+                    and (cls not in reported if unreported is None else cls in unreported):
+                self.unreported.add(cls)
+                names |= nested.get(cls.rpartition("$")[2], set())
             plain = record_plain_name(test)
-            if plain is not None:
-                self.plain.setdefault(cls, Counter())[plain] += 1
+            for name in names:
+                side = self.included if verdict.partition("/")[0] == "included" else self.excluded
+                side[name] += 1
+                if plain is not None:
+                    self.plain.setdefault(name, Counter())[plain] += 1
+                self.runners.setdefault(name, {}).setdefault(plain, set()).add(record_class(test))
+
+    def several_runners(self, test):
+        """Whether more than one class ran the test this XML key names: a nested class's, declared
+        in one class and inherited by others. A name that is no plain method's asks the class."""
+        methods = self.runners.get(test[0], {})
+        ran = methods.get(test[1]) or set().union(*methods.values())
+        return len(ran) > 1
 
 
 def shares_a_key(test, scheme, index, collapsed):
@@ -4082,18 +4122,23 @@ class RowKeys:
     """One row's key scheme: what its failures are named and matched by, the weakest comparison it
     made (`stamp`, written as `result_keys`) and the first that fell back to XML keys, with why."""
 
-    def __init__(self, scheme, decisions, collapsed=frozenset(), fallback=None):
+    def __init__(self, scheme, decisions, collapsed=frozenset(), fallback=None,
+                 reported=frozenset(), unsettled=frozenset(), unreported=None):
         self.scheme = self.stamp = scheme
         self.fallback = fallback
         self.decisions = decisions
         self._index = None
         self.collapsed = set(collapsed)
+        self.reported, self.unreported = reported, unreported
+        # Failures whose XML key fails on the unmutated tree too, where another class runs a test of
+        # the same key (`settled_before`). Shared whatever the selection kept.
+        self.unsettled = set(unsettled)
 
     @property
     def index(self):
         """The record's `RecordIndex`, built on the first question: most rows never ask one."""
         if self._index is None and self.decisions is not None:
-            self._index = RecordIndex(self.decisions)
+            self._index = RecordIndex(self.decisions, self.reported, self.unreported)
         return self._index
 
     def fall_back(self, where, cause):
@@ -4102,8 +4147,50 @@ class RowKeys:
             self.fallback = f"{where}: {cause}"
         self.stamp = XML
 
+    def settled_before(self, test, key):
+        """Whether `key`, an XML key the unmutated tree already fails, says that `test` failed
+        there. Not when it may stand for a sibling; and when it may stand for the same nested test
+        run by another class, nothing says which of them is new, so the test is unsettled."""
+        if self.index is not None and self.index.several_runners(key):
+            self.unsettled.add(test)
+        return test not in self.unsettled and not self.shared(key, XML)
+
     def shared(self, test, scheme=None):
-        return shares_a_key(test, scheme or self.scheme, self.index, self.collapsed)
+        return test in self.unsettled or shares_a_key(test, scheme or self.scheme, self.index,
+                                                      self.collapsed)
+
+    def shared_alone(self, test):
+        """Whether an isolated re-run cannot answer about `test`: its key may stand for a sibling.
+        A per-method key names one class's run, so there an unsettled failure is one to ask about."""
+        return (self.scheme != PER_METHOD and test in self.unsettled
+                or shares_a_key(test, self.scheme, self.index, self.collapsed))
+
+    def failure_fields(self, induced):
+        """What a row says of its failures' names, which `paired_outcomes` reads back."""
+        return {
+            sweep_data.FAILURE_NAMES: self.scheme,
+            # Those whose keys two tests produced in these builds, which a paired arm cannot see
+            # from its own selected run.
+            "collapsed_induced": sorted(f"{c}::{n}" for c, n in induced & self.collapsed),
+            # Those that may be old: the unmutated tree fails their XML key, which a nested test
+            # inherited by several classes shares. In `shared_key` too, or `missed`.
+            "unsettled_induced": sorted(f"{c}::{n}" for c, n in induced & self.unsettled),
+            # The recorded nested classes neither arm's report names, inherited from a class it
+            # names instead; None without a trusted record. A paired arm's reports are partial.
+            "unreported_nested": sorted(self.index.unreported) if self.index else None,
+        }
+
+    def alone_filters(self, test):
+        """Gradle arguments that run `test`'s class alone, asked of the keys because only they say
+        which class that is. An inherited nested test runs under the
+        class its key names, and a filter finds it by the classes around it there: its own name is
+        its declaring class's, which would run it as that class does."""
+        runner = sweep_data.runner_and_name(*test)[0]
+        if runner is None:
+            return ["--tests", test[0]]
+        outer = runner.split("$")[:-1]
+        return [arg for end in range(1, len(outer) + 1)
+                for arg in ("--tests", "$".join(outer[:end]))]
 
     def alone(self, outcomes, test, where):
         """`(key, ran, failed)` to answer an isolated re-run about `test` with, or None when this
@@ -4127,11 +4214,19 @@ class RowKeys:
 
 def row_keys(selected, full, decisions, full_name):
     """The row's `RowKeys`: per method when both arms' outcomes are complete, else XML keys."""
+    # A paired row's full arm keeps only its count, and its failures.
+    reported = {test[0] for arm in (selected, full) for side in arm for test in side or ()
+                if test is not None}
     if selected.methods is not None and full.methods is not None:
-        return RowKeys(PER_METHOD, decisions, selected.methods.collapsed | full.methods.collapsed)
+        keys = RowKeys(PER_METHOD, decisions, selected.methods.collapsed | full.methods.collapsed,
+                       reported=reported, unsettled=full.unsettled, unreported=full.unreported)
+        if full.cause:
+            keys.fall_back(full_name, full.cause)
+        return keys
     which, cause = (("selected arm", selected.cause) if selected.methods is None
                     else (full_name, full.cause))
-    return RowKeys(XML, decisions, fallback=f"{which}: {cause}")
+    return RowKeys(XML, decisions, fallback=f"{which}: {cause}", reported=reported,
+                   unsettled=full.unsettled, unreported=full.unreported)
 
 
 def keyed(outcomes, scheme):
@@ -4149,17 +4244,37 @@ def paired_outcomes(row):
     kept only one of two methods sharing a display name, so its own outcomes show no collapse, and
     without the paired row's the selected sibling would clear the excluded method's failure. A
     per-method row written before the field is read on XML keys rather than as collapsing nothing.
+    So is one holding a nested class's failure from before a per-method name held an inherited nested
+    test's runner (`failure_names`): it names the declaring class alone, whose own run would clear it.
+
+    And with the failures that row could not tell from old ones (`unsettled_induced`), on both
+    schemes: this arm subtracts nothing of its own.
     """
     tests = {tuple(test.split("::", 1)) for test in row["induced"]}
+    unsettled = {tuple(test.split("::", 1)) for test in row.get("unsettled_induced") or []}
+    unreported = row.get("unreported_nested")
+    unreported = None if unreported is None else set(unreported)
     ran = [None] * row["full_distinct"]
-    if row.get("result_keys") == PER_METHOD and row.get("collapsed_induced") is not None:
-        collapsed = {tuple(test.split("::", 1)) for test in row["collapsed_induced"]}
-        return Outcomes(ran, {xml_key(test) for test in tests}, Methods(None, tests, collapsed))
-    cause = ("the paired row predates collapsed keys" if row.get("result_keys") == PER_METHOD
-             else "the paired row is on XML keys" if row.get("result_keys")
-             else "the paired row predates result_keys")
-    return Outcomes(ran, {xml_key(test) for test in tests}
-                    if row.get("result_keys") == PER_METHOD else tests, cause=cause)
+    scheme = row.get(sweep_data.FAILURE_NAMES) or row.get("result_keys")
+    xml = tests
+    if scheme == PER_METHOD:
+        xml = {xml_key(test) for test in tests}
+        unsettled |= {xml_key(test) for test in unsettled}
+        nameless = not sweep_data.names_runners(row) and any("$" in cls for cls, _ in tests)
+        cause = ("the paired row predates collapsed keys" if row.get("collapsed_induced") is None
+                 else "the paired row does not say which class ran a nested test" if nameless
+                 else None)
+        if cause is None:
+            collapsed = {tuple(test.split("::", 1)) for test in row["collapsed_induced"]}
+            methods = Methods(None, tests, collapsed)
+            if row.get("result_keys") != PER_METHOD:
+                cause = row.get("result_keys_fallback") or "the paired row fell back"
+            return Outcomes(ran, xml, methods, cause=cause, unsettled=unsettled,
+                            unreported=unreported)
+    else:
+        cause = ("the paired row is on XML keys" if scheme
+                 else "the paired row predates result_keys")
+    return Outcomes(ran, xml, cause=cause, unsettled=unsettled, unreported=unreported)
 
 
 # A paired arm's already-failing set: its rows' failures come from the paired file, which already
@@ -4188,6 +4303,10 @@ def subtract_baseline(full_failed, already_failing, keys):
     holds XML keys only -- a cache written before per-method keys -- the subtraction is made on XML
     keys, and it weakens the row only where a failure's XML key is in that set: elsewhere it cannot
     change an answer.
+
+    Nor is one whose XML key names a nested test several classes run: the report names them all by
+    the class that declares it, so an old failure of one would hide a new one of another. It is
+    `shared_key` (`RowKeys.settled_before`), never failing before.
     """
     already = already_failing[1]
     methods = getattr(already_failing, "methods", None)
@@ -4198,8 +4317,9 @@ def subtract_baseline(full_failed, already_failing, keys):
             keys.fall_back("baseline", getattr(already_failing, "cause", None)
                            or "no per-method outcomes")
         return {test for test in full_failed
-                if xml_key(test) not in already or keys.shared(xml_key(test), XML)}
-    return {test for test in full_failed if test not in already or keys.shared(test)}
+                if xml_key(test) not in already or not keys.settled_before(test, xml_key(test))}
+    return {test for test in full_failed
+            if test not in already or not keys.settled_before(test, test)}
 
 
 def unmatched(induced, ran, shared):
@@ -4398,9 +4518,13 @@ def paired_forced_row(paired_row, label, kind, index, forced, limit, gate_second
         "full_run_kind": full_run_kind, "refusal_kind": refusal_kind,
         **cause_fields(forced_cause(full_run_kind, refusal_kind)),
         "missed": [], "order_dependent": [], "undetermined": [], "nondeterministic": [],
-        "container_failed": [], "fails_unmutated": [], "shared_key": [], "ran_but_passed": [],
+        "container_failed": [], "fails_unmutated": [], "ran_but_passed": [],
+        # Everything ran, so only a failure that may be old is neither caught nor missed.
+        "shared_key": list(paired_row.get("unsettled_induced") or []),
         "result_keys": paired_row.get("result_keys"),
         "collapsed_induced": list(paired_row.get("collapsed_induced") or []),
+        **{field: paired_row.get(field) for field in
+           (sweep_data.FAILURE_NAMES, "unsettled_induced", "unreported_nested")},
         "ci": ci_stamp(),
         "selected_seconds": paired_selected_seconds(paired_row),
         "full_seconds": paired_row.get("full_seconds"),
@@ -6841,10 +6965,7 @@ def main():
                 # fell back and why. Absent on a row written before per-method keys.
                 "result_keys": keys.stamp,
                 "result_keys_fallback": keys.fallback,
-                # The induced failures whose keys two tests produced in these builds, which a paired arm
-                # cannot see from its own selected run (see `paired_outcomes`).
-                "collapsed_induced": sorted(f"{c}::{n}" for c, n in induced
-                                            if (c, n) in keys.collapsed),
+                **keys.failure_fields(induced),
                 "ci": ci_stamp(),
                 "selected_seconds": selected_seconds,
                 "full_seconds": full_seconds,

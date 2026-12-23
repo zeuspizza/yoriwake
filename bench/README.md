@@ -121,7 +121,8 @@ reading a stack trace needs the logs of the machine that ran the sweep.
   recorded at its parent, and a recording full run at the commit is its ground truth and its
   child's map. Counts test executions from the JUnit XML, and missed failures (failing at the
   commit, passing or absent at the parent, not run by the selecting run; re-run alone three times,
-  flaky ones apart). Optimistic mode is asked of the explain task on the same tree; `--isolated`
+  flaky ones apart; a failure of a nested test several classes inherit is `undetermined` when the
+  runs do not settle which of them failed). Optimistic mode is asked of the explain task on the same tree; `--isolated`
   walks a second, isolated map beside the shared one. `scope = "reactor"` in a Maven project file
   runs `mvn test` over the whole reactor. `plan`, `merge` and `page` drive `history.yml`, which
   shards each window into jobs. Fields:

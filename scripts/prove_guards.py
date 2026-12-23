@@ -1423,12 +1423,12 @@ MUTATIONS = [
      '    if False:',
      replay_suite, "a record the selector cannot reproduce was answered"),
     ("the replay stops reporting a skipped failing test as missed", REPLAY_SRC,
-     '        elif key not in selected:',
+     '        elif not ran:',
      '        elif False:',
      replay_suite, "a skipped failing test was not reported missed"),
     ("the replay reads a test the recorded arm never saw as decided", REPLAY_SRC,
-     '        if key not in discovered:\n            undetermined.append(failing)',
-     '        if False:\n            undetermined.append(failing)',
+     '        if not found or ran != found and (',
+     '        if ran != found and (',
      replay_suite, "an undiscovered failing test was not undetermined"),
     # A ROW'S KEPT PARTS ARE ONE RUN'S. The stem is the row's label, so a later run of the same row
     # writes to the same directory, and a leftover part merges two runs into one replayed answer.
@@ -2155,7 +2155,8 @@ MUTATIONS = [
     # recall figure this corpus publishes and nothing would look wrong.
     # The inversion that matters: route every miss into the category, not only containers.
     ("the container rule swallows every miss, not only containers", PY_SRC,
-     "    containers = [test for test in missed if is_container_failure(test[1])]",
+     "    containers = [test for test in missed\n"
+     "                  if is_container_failure(sweep_data.runner_and_name(*test)[1])]",
      "    containers = list(missed)",
      python_suite, "a real miss beside a container"),
     # And the scope removed, so a forced row is re-decided by a second rule after the first
@@ -5124,9 +5125,22 @@ MUTATIONS = [
      "        if test in exact:\n            continue",
      python_suite, "cleared by a selected sibling's key"),
     ("the baseline subtracts a shared key", PY_SRC,
-     "    return {test for test in full_failed if test not in already or keys.shared(test)}",
-     "    return {test for test in full_failed if test not in already}",
+     "        return test not in self.unsettled and not self.shared(key, XML)",
+     "        return test not in self.unsettled",
      python_suite, "subtracted as already failing because a sibling flaked"),
+    # A report names an inherited nested test by the class that declares it, whichever class ran it.
+    ("a new failure of an inherited nested test is subtracted as an old one", PY_SRC,
+     "            self.unsettled.add(test)\n        return test not in",
+     "            pass\n        return test not in",
+     python_suite, "a failure that may be new was read as"),
+    ("a nested class the reports never name is not looked for under its declaring class", PY_SRC,
+     '                names |= nested.get(cls.rpartition("$")[2], set())',
+     "                pass",
+     python_suite, "the new failure was read as"),
+    ("a paired row that names no runner clears an inherited nested test's miss", PY_SRC,
+     '        nameless = not sweep_data.names_runners(row) and any("$" in cls for cls, _ in tests)',
+     "        nameless = False",
+     python_suite, "was caught by another class's run"),
     # A class the record excluded whole is read from another build by the baseline, the re-runs and
     # the control arm, where any of its tests may have produced the key.
     ("the shared-key rule exempts a class excluded whole", PY_SRC,
@@ -5134,19 +5148,19 @@ MUTATIONS = [
      "    return bool(index.included[cls] and index.excluded[cls])",
      python_suite, "excluded whole was subtracted because a sibling flaked"),
     ("a re-run clears a shared-key miss", PY_ISOLATION,
-     "            if keys.shared((cls, name)):\n                continue\n            alone = [",
+     "            if keys.shared_alone((cls, name)):\n                continue\n            alone = [",
      "            alone = [",
      python_suite, "reclassified by its siblings' re-runs"),
     ("the control arm sets aside a shared-key miss", PY_ISOLATION,
-     "            if keys.shared((cls, name)):\n                continue\n"
+     "            if keys.shared_alone((cls, name)):\n                continue\n"
      "            for attempt in range(ISOLATED_REPEATS):",
      "            for attempt in range(ISOLATED_REPEATS):",
      python_suite, "set aside by a sibling failing unmutated"),
     # The isolated arm's selected run may keep one of two methods sharing a display name, so only
     # the paired row knows the key collapsed.
     ("paired ground truth drops its collapsed keys", PY_SRC,
-     "        return Outcomes(ran, {xml_key(test) for test in tests}, Methods(None, tests, collapsed))",
-     "        return Outcomes(ran, {xml_key(test) for test in tests}, Methods(None, tests))",
+     "            methods = Methods(None, tests, collapsed)",
+     "            methods = Methods(None, tests)",
      python_suite, "a paired collapsed key was cleared by the selected sibling"),
     ("skipped-nothing ignores the record", PY_SRC,
      '    if decisions is None or not all(verdict.partition("/")[0] == "included"\n'

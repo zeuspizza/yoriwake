@@ -43,6 +43,12 @@ class XmlKeys:
     def shared(self, test):
         return False
 
+    def shared_alone(self, test):
+        return False
+
+    def alone_filters(self, test):
+        return ["--tests", test[0]]
+
     def alone(self, outcomes, test, where):
         return test, outcomes[0], outcomes[1]
 
@@ -104,7 +110,8 @@ def outcome_alone(checkout, project, module, cls, name, scratch, stem, *,
     started = time.time()
     code, _ = gradle(
         checkout, project,
-        [f":{module}:{task}" if module else task, "--tests", cls, "--rerun-tasks"] + list(flags),
+        [f":{module}:{task}" if module else task, *keys.alone_filters((cls, name)),
+         "--rerun-tasks"] + list(flags),
         log)
     if code == STALLED:
         return UNKNOWN
@@ -186,7 +193,7 @@ def order_dependent(checkout, project, module, missed, scratch, stem, map_dir=No
     selected against a map one filtered run had rewritten. The ground-truth run has been bracketed
     since that was found there; this one was missed.
 
-    A miss whose key may stand for a sibling (`keys.shared`) is not re-run at all: the class re-run
+    A miss whose key may stand for a sibling (`keys.shared_alone`) is not re-run at all: the class re-run
     answers for whichever of them ran, so a flaky sibling would read as this test contradicting
     itself and clear a real miss. It stays missed, unlabelled.
     """
@@ -194,7 +201,7 @@ def order_dependent(checkout, project, module, missed, scratch, stem, map_dir=No
     backup = backup_map(map_dir, scratch, f"map-before-isolation-{stem}") if map_dir else None
     try:
         for cls, name in missed:
-            if keys.shared((cls, name)):
+            if keys.shared_alone((cls, name)):
                 continue
             alone = [
                 outcome_alone(checkout, project, module, cls, name, scratch, f"{stem}-{attempt}",
@@ -266,14 +273,14 @@ def fails_without_the_change(checkout, project, module, missed, scratch, stem, m
     at one call site and not the other is how this repository has found the same defect twice, so
     it is written down here rather than left to be rediscovered.
 
-    A miss whose key may stand for a sibling (`keys.shared`) is not asked: a sibling failing with
+    A miss whose key may stand for a sibling (`keys.shared_alone`) is not asked: a sibling failing with
     the change reverted under the same key says nothing about the test that failed.
     """
     unattributable = set()
     backup = backup_map(map_dir, scratch, f"map-before-control-{stem}") if map_dir else None
     try:
         for cls, name in missed:
-            if keys.shared((cls, name)):
+            if keys.shared_alone((cls, name)):
                 continue
             for attempt in range(ISOLATED_REPEATS):
                 if outcome_alone(checkout, project, module, cls, name, scratch,

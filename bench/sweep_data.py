@@ -496,11 +496,35 @@ def _decided_name(test_id):
 KEY_SEPARATOR = " > "
 
 
+# The first segment of an inherited nested test's key, which its class's name does not say:
+# `(p.BaseTest$Inner, "class p.SubTest$Inner > i")` is the run of `i` under `p.SubTest`.
+RUNNER_PREFIX = "class "
+# How a row's failures are named, its own comparison's scheme: `result_keys` also says whether a
+# later comparison fell back. Written since a per-method name holds an inherited nested test's runner.
+FAILURE_NAMES = "failure_names"
+
+
+def runner_and_name(klass, name):
+    """`(the class an inherited nested test runs under or None, the rest of its key's name)`. The
+    segment ends in the nested class's own name, which tells it from a feature called `class ...`;
+    that name may hold spaces (Kotlin's backticks)."""
+    first, separator, rest = name.partition(KEY_SEPARATOR)
+    if separator and "$" in klass and first.startswith(RUNNER_PREFIX) \
+            and first.endswith("$" + klass.rpartition("$")[2]):
+        return first[len(RUNNER_PREFIX):], rest
+    return None, name
+
+
+def names_runners(row):
+    """Whether a row's failures name the class an inherited nested test ran under."""
+    return row.get(FAILURE_NAMES) == "per-method"
+
+
 def _result_name(klass, name):
     """A result key's `(class, method)` as a decided id names it. A per-method key's first segment
     is the template, factory or feature the record decided, so it is the method; a key without one
     names the method itself."""
-    method = name.split(KEY_SEPARATOR, 1)[0]
+    method = runner_and_name(klass, name)[1].split(KEY_SEPARATOR, 1)[0]
     return klass, method.removesuffix("()").split("(", 1)[0].split("[", 1)[0]
 
 

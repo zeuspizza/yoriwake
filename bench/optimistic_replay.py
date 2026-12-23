@@ -119,19 +119,29 @@ def kept(rules, loosened, rounding=True):
 class Joiner:
     """Joins an induced failure (`class::name` from JUnit XML) to the decided tests it ran as."""
 
-    def __init__(self, rules):
+    def __init__(self, rules, names_runners=True):
+        """`names_runners`: whether a failure's key names the class an inherited nested test ran
+        under (`sweep_data.names_runners`). Where it does not, a nested class's failure also joins
+        the tests of that name in every nested class of its simple name: an id from before JUnit
+        5.14.5 and 6.2 does not say which class declares it."""
+        self.names_runners = names_runners
+        self.nested = collections.defaultdict(list)
         self.by_name = collections.defaultdict(list)
         self.by_class = collections.defaultdict(list)
         for test in rules:
             klass, method = test_identity(test)
             if klass is None:
                 continue
-            self.by_class[klass].append(test)
-            if method is not None:
-                self.by_name[(klass, method)].append(test)
-                bare = method.split("(", 1)[0]
-                if bare != method:
-                    self.by_name[(klass, bare)].append(test)
+            if run.RECORD_NESTED_SEGMENT.search(test) and method is not None:
+                self.nested[(klass.rpartition("$")[2], method.split("(", 1)[0])].append(test)
+            # Also under the class it runs as, which a per-method key names (`runner_and_name`).
+            for name in {klass, run.record_class(test) or klass}:
+                self.by_class[name].append(test)
+                if method is not None:
+                    self.by_name[(name, method)].append(test)
+                    bare = method.split("(", 1)[0]
+                    if bare != method:
+                        self.by_name[(name, bare)].append(test)
 
     def join(self, failure):
         """`(how, tests)`: `exact` on the full display name, `method` on the method a per-method
@@ -139,15 +149,21 @@ class Joiner:
         every decided test of its class (display names that name no method: `@Nested` and Spock
         features); `(None, [])` when none."""
         klass, _, name = failure.partition("::")
-        name = name.strip('"')
+        runner, name = run.sweep_data.runner_and_name(klass, name.strip('"'))
+        if runner in self.by_class:
+            klass = runner
         method = name.split(run.KEY_SEPARATOR, 1)[0].removesuffix("()")
         # A JUnit 4 parameterised class names its tests `[params] > method[params]`: the last
         # segment is the method the record decided.
         last = name.rsplit(run.KEY_SEPARATOR, 1)[-1]
         for how, key in (("exact", name), ("method", method.split("(", 1)[0]),
                          ("method", method.split("(", 1)[0].split("[", 1)[0]), ("method", last)):
-            if (klass, key) in self.by_name:
-                return how, self.by_name[(klass, key)]
+            found = self.by_name.get((klass, key), [])
+            if "$" in klass and not self.names_runners:
+                same = self.nested.get((klass.rpartition("$")[2], key.split("(", 1)[0]), [])
+                found = found + [test for test in same if test not in found]
+            if found:
+                return how, found
         outer = klass
         while outer not in self.by_class and "$" in outer:
             outer = outer.rsplit("$", 1)[0]
@@ -160,7 +176,7 @@ class Joiner:
 def evaluate_row(row, rules, loosened):
     """One row's at-risk and missed failures, its optimistic count and its gain under `loosened`."""
     stays = kept(rules, loosened)
-    joiner = Joiner(rules)
+    joiner = Joiner(rules, run.sweep_data.names_runners(row))
     at_risk = missed = 0
     joins = collections.Counter()
     missed_tests = []
