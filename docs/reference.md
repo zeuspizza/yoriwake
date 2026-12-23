@@ -19,6 +19,11 @@ guess.
   one JVM, Develocity), the build cache answers as without yoriwake. A map deleted since the last
   run is recorded again. A recording that ended without a map, because HEAD moved while it ran or
   the map could not be written, stays up to date until an input changes; `--rerun` records it.
+  Beside it yoriwake keeps its agent (`.gradle/yoriwake-agent/`) and what the working tree held when
+  a recording started (`.gradle/yoriwake-capture-snapshot.pending`,
+  `.gradle/yoriwake-capture-stats.pending`). With the configuration cache on, Gradle also writes its
+  own report under the root's `build/reports/configuration-cache/`, with `-Pyoriwake.disabled` too,
+  because yoriwake reads its settings while the build is configured.
 - **Change detection.** With `-Pyoriwake.select`, the plugin diffs the working tree against a base
   commit (the merge base with your branch's upstream by default, then with `origin/HEAD`;
   `origin/main`, `origin/master`, `main`, `master` as fallbacks) and widens that base back to the
@@ -127,6 +132,8 @@ guess.
 ## What it prints
 
 Every line carries the `[yoriwake]` prefix.
+On Maven the test JVM prints some of them itself, so Surefire and Failsafe write them into the
+`<system-out>` of the result file of the test class that ran first.
 
 | Line | Meaning |
 |---|---|
@@ -1105,9 +1112,10 @@ same.
     with, those a `doFirst` of the build sets among them. Where the build adds an action that runs
     after yoriwake last looks at the task, the map records none, and a change to a class no test ran
     runs every test.
-- **On Gradle, a run yoriwake does not instrument** leaves no execution file: Gradle removes the
-  previous run's, so `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of
-  data. A skipped verification has checked nothing. These runs are:
+- **On Gradle, a run yoriwake does not instrument** writes no execution file, so without an earlier
+  run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data. A skipped
+  verification has checked nothing. With an earlier run's still there, they [read
+  that](#known-in-0110-not-fixed-yet). These runs are:
   - selecting runs that narrow;
   - selecting runs that run everything while the map already covers the commit;
   - selecting runs that run everything over a map recorded with a test JVM per class;
@@ -1427,6 +1435,27 @@ in 0.10.0 too.
   missed none of the failures the replayed commits caused ("0 of m"). A possible miss, a test the
   setting left out that failed only inside the suite and passes alone (an order-dependent failure),
   does not keep it out. Read the possible misses in the replay's `settings.md` first.
+
+**Can fail a build, leaves out nothing:**
+
+- **Gradle 8, a selecting run that leaves out every test of a test task:** Gradle prints that no test
+  was executed, which is deprecated, and writes its problems report under the root's
+  `build/reports/problems/`. A build that turns warnings into failures (`--warning-mode=fail`) then
+  fails. Run the selecting build without that setting.
+
+**Reads old coverage, leaves out nothing:**
+
+- **Gradle, a selecting run after another run in the same checkout, without `clean`:** a run yoriwake
+  does not instrument leaves the JaCoCo execution file an earlier run wrote, and the project's JaCoCo
+  report and verification run on it, or are up to date with it. Delete `build/jacoco` first, or read
+  them only from a run that records. A fresh checkout, as in CI, has no such file.
+
+**Costs time, leaves out nothing:**
+
+- **Gradle, with the configuration cache on:** a change to a main source makes Gradle store a new entry
+  where it alone reuses the one it has, a recording run included: yoriwake reads the packages the
+  sources declare while the build is configured. What configuring the build does comes back with it: the
+  tasks of an included build that holds build logic, and a notice of deprecated Gradle features.
 
 ### Other limits
 
@@ -3192,6 +3221,9 @@ What it does not show:
 - No would-be miss on a run where no test failed, or where the outcome was `full-run`, says nothing
   about how often selection misses a failure. The report counts; it never gives a rate.
 - The skipped time is not a wall-clock saving: instrumented durations, summed over forks.
+- An observing or a selecting run executes the test task where Gradle alone finds it up to date, or
+  takes its result from the build cache, once what the run is judged against has changed: the change set
+  and the map are inputs of the task. Each observing run refreshes the map.
 - A task off the JUnit Platform never asks the filter, except plain JUnit 4 with
   `narrowPlainRunners`: its outcome is `not-decided`, and its tests are counted in
   `testsWithoutVerdict`.

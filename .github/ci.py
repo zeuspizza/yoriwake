@@ -229,6 +229,11 @@ VERIFY_READS = {".github/workflows/verify.yml", ".github/ci.py", ".github/assert
 PLUGIN_SHARED_WITH_MAVEN = ("plugin/src/functionalTest/kotlin/io/github/zeuspizza/yoriwake/gradle/breaking/verdict/",)
 
 
+# The check that a build with yoriwake does what it does without it: its own job and the unit build
+# read these, no functional suite.
+SAME_BUILD_PREFIXES = ("fixtures/same-build/", "scripts/same_build.py", "scripts/test_same_build.py")
+
+
 def no_suite_reads(path):
     return (path.startswith(NO_SUITE_READS_PREFIXES) or path in NO_SUITE_READS_FILES
             or (path.startswith(".github/") and path not in VERIFY_READS))
@@ -242,9 +247,9 @@ def scope(paths, table_modules=None):
     """Which of verify.yml's job groups a change to `paths` needs: `unit` (the Gradle build),
     `maven` (the Maven suite's shards) and `gradle` (the Gradle functional suites, the map jobs and
     the coverage gate). Docs only needs none; a change only to paths no suite reads needs none; a
-    checked doc needs `unit`; one to `maven/` or `plugin/` besides those needs its own, and one to
-    the shard table that of `table_modules`, the modules whose entries it changes; anything else, a
-    table change with no such module, or no paths, needs all."""
+    checked doc or a file of the same-build check needs `unit`; one to `maven/` or `plugin/` besides
+    those needs its own, and one to the shard table that of `table_modules`, the modules whose
+    entries it changes; anything else, a table change with no such module, or no paths, needs all."""
     paths = [path for path in paths if path.strip()]
     if not paths:
         return {"unit": True, "maven": True, "gradle": True}
@@ -252,7 +257,7 @@ def scope(paths, table_modules=None):
         return {"unit": False, "maven": False, "gradle": False}
     answer = {"unit": False, "maven": False, "gradle": False}
     for path in paths:
-        if path in CHECKED_DOCS:
+        if path in CHECKED_DOCS or path.startswith(SAME_BUILD_PREFIXES):
             answer.update(unit=True)
         elif path.endswith(".md") or path.startswith("docs/") or no_suite_reads(path):
             continue
@@ -516,6 +521,7 @@ VERIFY_JOBS = {
     "select-on-windows-from-windows": ("select on windows, against a map captured on windows", "gradle"),
     "select-on-linux": ("select on linux, against a map captured on windows", "gradle"),
     "build-windows": ("unit and agent suites on windows", "unit"),
+    "same-build": ("the same build with and without yoriwake", "unit"),
     "run-summary": ("run summary", "code"),
 }
 REUSABLE = ("unit", "maven", "gradle")

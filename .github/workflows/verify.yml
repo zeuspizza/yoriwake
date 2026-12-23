@@ -197,6 +197,9 @@ jobs:
           "$RUNNER_TEMP/actionlint" -shellcheck "$RUNNER_TEMP/shellcheck" -pyflakes=
       - run: python3 scripts/test_central_bundle.py
         if: needs.changes.outputs.unit != 'false'
+      # Its list quotes docs/reference.md: a sentence reworded there shows here.
+      - run: python3 scripts/test_same_build.py
+        if: needs.changes.outputs.unit != 'false'
       # The bundle the release would upload: a POM or jar Central refuses shows here, not first at a
       # tag. At a release-shaped version, since a snapshot's files are named by their timestamp.
       - name: the Maven Central bundle is complete
@@ -1150,6 +1153,65 @@ jobs:
         shell: bash
         run: ./gradlew --stop
 
+  # yoriwake must change nothing in a build but what the reference says it changes: three small
+  # projects, each built without the plugin line and with it, recording and selecting, and compared
+  # (scripts/same_build.py). Every project, mode and version runs in same-build.yml.
+  same-build:
+    name: the same build with and without yoriwake
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.unit != 'false' }}
+    runs-on: ubuntu-24.04
+    # Until a run is measured: about 4 minutes of builds on a laptop, 2.5 times that on a runner, and
+    # both plugins and the downloads before them.
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          # Some of its builds fail by design; the script tells what differed.
+          add-job-summary: never
+      # Optional by design: without it, builds resolve from Central as before.
+      - name: Central's mirror first
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: python3 .github/ci.py central-mirror
+      # The fixture builds' dependencies, as the functional shards read them: what is missing is
+      # downloaded once, before the first build that is compared, and saved nowhere.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle-seed/caches/modules-2
+          key: gradle-seed-v1-${{ github.run_id }}
+          restore-keys: gradle-seed-v1-
+      - name: publish both plugins as a release would
+        # A dependency download that fails in transit costs a rerun, not the job.
+        run: python3 .github/ci.py rerun-on-download-failure -- ./gradlew :plugin:publishAllPublicationsToBuildLocalRepository :maven:publishMavenPluginPublicationToBuildLocalRepository -PreleaseVersion=0.0.0-check --build-cache --console=plain
+      - name: build each project without yoriwake and with it
+        run: |
+          mkdir -p "$HOME/.gradle-seed" "$RUNNER_TEMP/dependencies"
+          ln -s "$HOME/.gradle-seed" "$RUNNER_TEMP/dependencies/gradle"
+          python3 scripts/same_build.py --tier pull-request --version 0.0.0-check \
+            --repo plugin/build/local-repository --repo maven/build/local-repository \
+            --work "$RUNNER_TEMP/same-build" --dependencies "$RUNNER_TEMP/dependencies"
+      # A person reads both builds' logs when they differ, and how far it came when the time limit cut it.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() || cancelled()
+        with:
+          name: same-build-logs
+          path: |
+            ${{ runner.temp }}/same-build/logs
+            ${{ runner.temp }}/same-build/result.json
+          if-no-files-found: ignore
+          retention-days: 7
+      # Last: with build capture off, setup-gradle no longer stops the daemons before saving the
+      # cache, and a live daemon's files can lock a Windows save.
+      - name: stop the Gradle daemons before the cache is saved
+        if: always()
+        run: ./gradlew --stop
+
   # The run's one summary: each job's result, each functional suite's tests and what failed
   # (.github/run_summary.py). No required check is on it: it fails only on a warning nobody
   # recorded, which turns the run red without blocking the merge or the push's reuse of its suites.
@@ -1157,7 +1219,7 @@ jobs:
     name: run summary
     needs: [changes, build, maven-shard, maven, functional-shard, functional, functional-gradle9-shard, functional-gradle9,
             gradle-seed, coverage, capture, select, select-on-windows, capture-on-windows,
-            select-on-windows-from-windows, select-on-linux, build-windows]
+            select-on-windows-from-windows, select-on-linux, build-windows, same-build]
     if: always() && needs.changes.outputs.code != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 5

@@ -41,6 +41,10 @@ import matrix_check  # noqa: E402
 import run_summary  # noqa: E402
 import run_warnings  # noqa: E402
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+
+import same_build  # noqa: E402
+
 
 def fail(message):
     print(f"  FAIL: {message}")
@@ -2272,6 +2276,10 @@ def case_a_change_runs_the_verify_jobs_its_paths_can_affect():
         # Only the unit build reads the checked docs: its tests and this script.
         ("docs/reference.md",): (True, False, False),
         ("docs/contract.md", "README.md"): (True, False, False),
+        # Its own job runs with the unit build.
+        ("fixtures/same-build/jar-rewriting/app/build.gradle.kts",): (True, False, False),
+        ("scripts/same_build.py", "scripts/test_same_build.py"): (True, False, False),
+        ("fixtures/sample-project/build.gradle.kts",): every,
         ("SECURITY.md", "bench/run.py"): (True, False, False),
         ("docs/reference.md", "plugin/src/main/kotlin/A.kt"): (True, False, True),
         ("plugin/src/main/kotlin/A.kt", "docs/reference.md"): (True, False, True),
@@ -2609,7 +2617,7 @@ def case_only_the_jobs_that_read_an_answer_prove_it():
     """`unit and agent suites (build)` succeeds with its Gradle steps skipped, and shares a prefix
     with the jobs that do prove `unit`: a name matches whole or not at all."""
     problems = 0
-    if ci.verify_job_names("unit") != {"unit and agent suites on windows"}:
+    if ci.verify_job_names("unit") != {"unit and agent suites on windows", "the same build with and without yoriwake"}:
         problems += fail(f"unit is proved by {sorted(ci.verify_job_names('unit'))}")
     if ci.verify_job_names("maven") != {f"functional on Maven (shard {i}/6)" for i in (1, 2, 3, 4, 5, 6)}:
         problems += fail(f"maven is proved by {sorted(ci.verify_job_names('maven'))}")
@@ -8479,7 +8487,50 @@ def case_every_recorded_warning_has_a_reason():
     return fail("a recorded warning without a reason was accepted")
 
 
+def same_build_problems(workflow, verify, projects):
+    """Why the same-build check would leave a project out, or a pull request its three."""
+    problems = []
+    listed = re.findall(r"- \{ project: ([\w-]+), version: '([^']+)' \}", _job_block(workflow, "project") or "")
+    wanted = [(name, version) for name, project in projects.items() for version in project["versions"]]
+    if sorted(listed) != sorted(wanted):
+        problems.append(f"same-build.yml runs {sorted(set(listed) ^ set(wanted))} or not, unlike the projects on disk")
+    summary = _job_block(workflow, "summary") or ""
+    if "needs: [plugins, project, known]" not in summary or "    if: always()\n" not in summary \
+            or "same_build.py --judge results" not in summary or "contains(needs.*.result, 'failure')" not in summary:
+        problems.append("same-build.yml's last job does not judge every other one")
+    if "--expect fixtures/same-build/known-0.11.0.txt" not in (_job_block(workflow, "known") or ""):
+        problems.append("same-build.yml no longer proves that the check can fail")
+    if "same_build.py --tier pull-request" not in (_job_block(verify, "same-build") or ""):
+        problems.append("verify.yml does not run the pull request's projects")
+    short = sorted(name for name, project in projects.items() if project.get("pull-request"))
+    if short != ["android-on-jvm", "jar-rewriting", "maven-reactor"]:
+        problems.append(f"a pull request builds {short}")
+    return problems
+
+
+def case_the_same_build_check_runs_every_project():
+    projects = same_build.load_projects()
+    texts = {}
+    for name in ("same-build.yml", "verify.yml"):
+        with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as handle:
+            texts[name] = handle.read()
+    workflow, verify = texts["same-build.yml"], texts["verify.yml"]
+    problems = sum(fail(problem) for problem in same_build_problems(workflow, verify, projects))
+    for edited, other, on_disk, expected in (
+        (workflow.replace("          - { project: jar-rewriting, version: '9.8.0' }\n", ""), verify, projects, "unlike the projects"),
+        (workflow, verify, {**projects, "new": {"versions": {"8.14": {}}}}, "unlike the projects"),
+        (workflow.replace("needs: [plugins, project, known]", "needs: [plugins, project]"), verify, projects, "does not judge"),
+        (workflow.replace("            --expect fixtures/same-build/known-0.11.0.txt", "           "), verify, projects, "can fail"),
+        (workflow, verify.replace("--tier pull-request", "--tier full"), projects, "verify.yml does not run"),
+        (workflow, verify, {name: {**project, "pull-request": None} for name, project in projects.items()}, "a pull request builds []"),
+    ):
+        if not any(expected in problem for problem in same_build_problems(edited, other, on_disk)):
+            problems += fail(f"an edited same-build check was not reported for {expected!r}")
+    return problems
+
+
 CASES = (
+    case_the_same_build_check_runs_every_project,
     case_a_captured_jdk_is_named_as_temurin_publishes_the_same_build,
     case_every_functional_shard_keeps_its_evidence_when_it_fails,
     case_a_shard_that_drops_its_evidence_is_reported,

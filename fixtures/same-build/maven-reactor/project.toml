@@ -1,0 +1,18 @@
+reason = "A reactor with Surefire and Failsafe, JaCoCo's reports, its rule and its aggregate, and a package that only generated sources declare: its reports and its rule must read what they read without yoriwake."
+tool = "maven"
+command = ["verify"]
+pull-request = "3.9.16"
+
+[versions."3.9.16"]
+
+[breaks.module]
+file = "app/src/main/java/app/App.java"
+old = "return 1;"
+new = "return 2;"
+test = "app.AppTest.value"
+
+[breaks.sibling]
+file = "core/src/main/java/core/Core.java"
+old = "return 1;"
+new = "return 2;"
+test = "app.CoreTest.value"
