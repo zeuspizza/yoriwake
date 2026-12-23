@@ -1442,9 +1442,10 @@ private const val UNNAMED_DO_FIRST = "Execute doFirst {} action"
 /**
  * The first action of [test] whose code no record shows, or null when there is none: anything but
  * Gradle's own test execution, yoriwake's actions, the two actions of the `org.gradle.test-retry`
- * plugin, the actions the Develocity plugin adds to every test task, and the one unnamed action
- * JaCoCo adds when it is on for the task ([jacocoOn]). A build's or a plugin's action can change what
- * the tests run with in ways no input names; most are told apart only by names and counts.
+ * plugin, the actions the Develocity plugin adds to every test task, the one GraalVM's native plugin
+ * adds to clean its test-id directory, and the one unnamed action JaCoCo adds when it is on for the
+ * task ([jacocoOn]). A build's or a plugin's action can change what the tests run with in ways no
+ * input names; most are told apart only by names and counts.
  */
 internal fun untrustedAction(test: Test, jacocoOn: Boolean): String? {
     var jacoco = if (jacocoOn) 1 else 0
@@ -1471,9 +1472,16 @@ private val TEST_RETRY_ACTIONS = setOf("InitTaskAction", "FinalizeTaskAction")
 private const val TEST_RETRY_CONFIGURER = "org.gradle.testretry.internal.config.TestTaskConfigurer\$"
 
 /**
- * Whether [action] is one of [TEST_RETRY_ACTIONS] or a [isDevelocityAction], read through Gradle's
- * internal action wrapper and test-retry's own conditional one; false, so the action is untrusted,
- * when either cannot be read.
+ * The action `org.graalvm.buildtools.native` adds to a test task it builds a native test image from:
+ * it only deletes the directory JUnit then lists the run's test ids in. The tests get that directory
+ * as a system property, so a build edit that moves it still differs from the record.
+ */
+private const val GRAALVM_CLEANUP_ACTION = "org.graalvm.buildtools.gradle.NativeImagePlugin\$CleanupTestIdsDirectory"
+
+/**
+ * Whether [action] is one of [TEST_RETRY_ACTIONS], a [isDevelocityAction] or [GRAALVM_CLEANUP_ACTION],
+ * read through Gradle's internal action wrapper and test-retry's own conditional one; false, so the
+ * action is untrusted, when either cannot be read.
  */
 private fun isTrustedPluginAction(action: Any): Boolean = runCatching {
     fun Any.field(name: String): Any =
@@ -1482,7 +1490,8 @@ private fun isTrustedPluginAction(action: Any): Boolean = runCatching {
     if (inner.javaClass.name == TEST_RETRY_CONFIGURER + "ConditionalTaskAction") {
         inner = inner.field("delegate")
     }
-    inner.javaClass.name in TEST_RETRY_ACTIONS || isDevelocityAction(inner.javaClass)
+    inner.javaClass.name in TEST_RETRY_ACTIONS || isDevelocityAction(inner.javaClass) ||
+        inner.javaClass.name == GRAALVM_CLEANUP_ACTION
 }.getOrDefault(false)
 
 private const val DEVELOCITY_TEST = "com.gradle.enterprise.gradleplugin.testacceleration.internal."
