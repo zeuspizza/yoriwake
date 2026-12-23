@@ -283,7 +283,8 @@ construction. Several class-scoped records can share an id, and each one counts.
 | `OUTCOME_SKIPPED` | `SKIPPED` | The platform skipped the test |
 | `OUTCOME_FLAKY` | `FLAKY` | The test both passed and failed in one capture, as a retried test can. Written on each of its passing and failing lines, whatever the order; a round that covered no in-scope class stays `UNKNOWN` |
 
-A test can also carry `FAILED` or `ABORTED`, the JUnit Platform's own names.
+A test can also carry `FAILED` or `ABORTED` (an assumption skipped it), the JUnit Platform's own names,
+which plain JUnit 4 is recorded with too.
 
 ## Decision record notes
 

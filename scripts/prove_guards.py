@@ -5309,10 +5309,16 @@ MUTATIONS = [
     # them leaves them passed; either way the class still fails.
     ("a failed container leaves its tests without a failed record", PLATFORM_EVENTS,
      "        if (result == null || result.getStatus() != TestExecutionResult.Status.SUCCESSFUL) {\n"
-     "            failedBeneath(capture, identifier);\n"
+     "            notPassedBeneath(capture, identifier,\n"
+     "                    result != null && result.getStatus() == TestExecutionResult.Status.ABORTED);\n"
      "        }\n",
      "",
      agent_suite, "a class container that fails records every test beneath it as failed"),
+    # A container's own assumption skips its tests: on a green build they are no failure.
+    ("a class-level assumption counts its tests as failed", PLATFORM_EVENTS,
+     "                    result != null && result.getStatus() == TestExecutionResult.Status.ABORTED);",
+     "                    false);",
+     agent_suite, "a class container an assumption aborts records every test beneath it as aborted, not failed"),
     # A test template whose argument source throws, or a test factory that throws, fails with no
     # invocation beneath it; its older SUCCESSFUL invocations then read as known to pass.
     ("a failed container with nothing beneath it records nothing failed", PLATFORM_EVENTS,
@@ -8317,6 +8323,22 @@ MUTATIONS = [
      "            } else if (classNameOf(description) != null) {",
      "            } else if (false) {",
      functional_suite, "a plain JUnit 4 class whose teardown fails after its tests passed still runs"),
+    # JUnit 4's assumption failure is neither a pass nor a failure: read as a failure it is a would-be
+    # miss on a green build, and read as a pass the test is skipped where the assumption holds.
+    ("a JUnit 4 test an assumption skipped counts as failed", JUNIT4_HOOK,
+     "                return \"aborted\";", "                return \"failed\";",
+     agent_suite, "an assumption failure is recorded as aborted, neither a pass nor a failure"),
+    ("a JUnit 4 test an assumption skipped reads as passed", CAPTURE_SESSION,
+     "didFail ? OUTCOME_FAILED : didAbort ? OUTCOME_ABORTED : OUTCOME_SUCCESSFUL;",
+     "didFail ? OUTCOME_FAILED : OUTCOME_SUCCESSFUL;",
+     agent_suite, "a test an assumption skipped is aborted, one that failed too is failed, and the next run of either starts clean"),
+    ("a JUnit 4 class-level assumption counts its tests as failed", JUNIT4_EVENTS,
+     "                    JvmSession.EVENTS.abortedByContainer(container, () -> testsBeneath(description));",
+     "                    JvmSession.EVENTS.failedByContainer(container, () -> testsBeneath(description));",
+     functional_suite, "on plain JUnit 4 a test's or a class's assumption is no failure, and the tests run on the next selecting run"),
+    ("a carried failure is hidden by an assumption that skipped the test first", COVERAGE_DECODER,
+     "if (next == OUTCOME_FAILED) next else first }", "first }",
+     decoder_suite, "a test its class's assumption skipped before an outer class failed is carried as failed"),
     # A runner test's fixture class failing inside JUnitCore is that nested run's, not a test of the run.
     ("a nested run's class-level failure is recorded", CAPTURE_SESSION,
      "        if (nestedRuns) {\n            // A nested run reports its own class-level failures",

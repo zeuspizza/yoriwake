@@ -41,11 +41,27 @@ public final class JvmSession implements TestEvents {
         }
     }
 
+    @Override
+    public void aborted(String id) {
+        CaptureSession capture = ready();
+        if (capture != null) {
+            capture.aborted(id);
+        }
+    }
+
     /** As {@link CaptureSession#failedByContainer}: each of {@code tests} failed with its container. */
     public void failedByContainer(String container, Supplier<? extends Iterable<String>> tests) {
         CaptureSession capture = ready();
         if (capture != null) {
             capture.failedByContainer(container, tests);
+        }
+    }
+
+    /** As {@link CaptureSession#abortedByContainer}: an assumption skipped each of {@code tests} with its container. */
+    public void abortedByContainer(String container, Supplier<? extends Iterable<String>> tests) {
+        CaptureSession capture = ready();
+        if (capture != null) {
+            capture.abortedByContainer(container, tests);
         }
     }
 

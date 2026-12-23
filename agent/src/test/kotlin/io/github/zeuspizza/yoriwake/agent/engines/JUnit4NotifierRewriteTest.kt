@@ -152,11 +152,11 @@ class JUnit4NotifierRewriteTest {
     }
 
     @Test
-    fun `an assumption failure is recorded as a failure`() {
+    fun `an assumption failure is recorded as aborted, neither a pass nor a failure`() {
         // JUnit 4 names it fireTestAssumptionFailed; a test skipped by an assumption must not reach the
         // map as a pass, or it can be deselected on a machine where the assumption holds.
         val hooks = hooksCalled(rewrite(bytesOf(RunNotifier::class.java)))
-        assertEquals(listOf("failed"), hooks["fireTestAssumptionFailed"], "hooks: $hooks")
+        assertEquals(listOf("aborted"), hooks["fireTestAssumptionFailed"], "hooks: $hooks")
     }
 
     @Test

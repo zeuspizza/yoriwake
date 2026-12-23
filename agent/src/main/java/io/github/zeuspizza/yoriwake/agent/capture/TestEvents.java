@@ -12,9 +12,12 @@ public interface TestEvents {
     /** The open test did not pass. Its window stays open until it finishes. */
     void failed(String id);
 
+    /** An assumption skipped the open test. Its window stays open until it finishes; a failure it also reports wins. */
+    void aborted(String id);
+
     /**
      * The test ended, and its window closes. A null outcome means it passed, unless
-     * {@link #failed} was reported for it.
+     * {@link #failed} or {@link #aborted} was reported for it.
      */
     void finished(String id, String outcome);
 

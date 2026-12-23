@@ -276,6 +276,81 @@ class ObservationFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a class-level assumption that skips its tests is no failure, and they run on the next selecting run`(@TempDir dir: File) {
+        val gated = "src/test/java/dev/early/GatedTest.java" to """
+            package dev.early;
+            import org.junit.jupiter.api.*;
+            class GatedTest {
+                @BeforeAll static void gate() { Assumptions.assumeTrue(System.getenv("GATE_CLOSED") == null); }
+                @Test void first() { new dev.sample.Alpha().twice(1); }
+                @Test void second() { new dev.sample.Alpha().twice(1); }
+            }
+        """.trimIndent()
+
+        assumptionIsNoFailure(dir, minimalBuild, setOf("dev.early.GatedTest"), oneTest, secondTest, classOrderByName, gated)
+    }
+
+    @Test
+    fun `on plain JUnit 4 a test's or a class's assumption is no failure, and the tests run on the next selecting run`(
+        @TempDir dir: File,
+    ) {
+        val imports = "package dev.sample;\nimport org.junit.*;\n"
+        val gate = "Assume.assumeTrue(System.getenv(\"GATE_CLOSED\") == null);"
+        val test = { name: String, body: String -> "src/test/java/dev/sample/$name.java" to "${imports}public class $name {\n$body\n}" }
+
+        assumptionIsNoFailure(
+            dir,
+            """
+            plugins { java; jacoco; id("io.github.zeuspizza.yoriwake") }
+            repositories { mavenCentral() }
+            dependencies { testImplementation("junit:junit:4.13.2") }
+            tasks.test { useJUnit() }
+            """.trimIndent(),
+            setOf("dev.sample.GatedTest", "dev.sample.GatedClassTest"),
+            test("AlphaTest", "@Test public void a() { Assert.assertEquals(2, new Alpha().twice(1)); }"),
+            test("BetaTest", "@Test public void b() { Assert.assertTrue(new Beta().thrice(1) > 0); }"),
+            test("GatedTest", "@Test public void gated() { new Alpha().twice(1); $gate }"),
+            test("GatedClassTest", "@BeforeClass public static void gate() { $gate }\n" +
+                "@Test public void first() { new Alpha().twice(1); }\n@Test public void second() { new Alpha().twice(1); }"),
+        )
+    }
+
+    /**
+     * Records with every gate open, observes a change to Beta with them closed (the test JVM's
+     * `GATE_CLOSED`, which no change set sees), then selects another change to Beta with them open.
+     * The [gated] classes reach Alpha only, so only what the observing run recorded can run them.
+     */
+    private fun assumptionIsNoFailure(dir: File, script: String, gated: Set<String>, vararg tests: Pair<String, String>) {
+        build(
+            dir,
+            "build.gradle.kts" to script +
+                "\ntasks.test { providers.gradleProperty(\"closed\").orNull?.let { environment(\"GATE_CLOSED\", it) } }\n",
+            oneClass, secondClass, *tests,
+        )
+        committed(dir)
+        val plain = "-Pyoriwake.narrowPlainRunners"
+        // A JVM per class, so no class shares one with Beta's first load, which would run it too.
+        val isolated = "-Pyoriwake.isolatedCapture"
+        runner(dir, "test", isolated).build()
+        changeBeta(dir)
+        commit(dir, "change beta")
+
+        val output = observe(dir, plain, isolated, "-Pclosed=true").output
+
+        assertContains(report(dir), "\"failures\": 0,")
+        assertContains(report(dir), "\"wouldBeMisses\": [],")
+        assertContains(report(dir), "\"observedOutcome\": \"narrowed\"")
+        assertContains(output, "no test failed")
+
+        val beta = File(dir, "src/main/java/dev/sample/Beta.java")
+        beta.writeText(beta.readText().replace("return n", "int m = n; return m"))
+        File(dir, "build/test-results").deleteRecursively()
+        val selected = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", plain).build().output
+
+        assertEquals(gated + "dev.sample.BetaTest", ranTests(dir), selected)
+    }
+
+    @Test
     fun `an observing run declined for in-JVM parallelism reports this run, never the previous one`(@TempDir dir: File) {
         captured(dir)
         changeBeta(dir)

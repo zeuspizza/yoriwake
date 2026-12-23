@@ -147,6 +147,20 @@ class ObservationTest {
     }
 
     @Test
+    fun `a test that both failed and was skipped by its class's assumption failed, whichever came first`(@TempDir mapDir: File) {
+        part(mapDir, "1-1", listOf("narrowed"), alpha to "SKIPPED", bar to "SKIPPED")
+        worker(
+            mapDir, "1",
+            Triple("FAILED", 1L, alpha), Triple("ABORTED", 0L, alpha), Triple("ABORTED", 0L, bar), Triple("FAILED", 0L, bar),
+        )
+
+        val report = Observation.write(mapDir, run)
+
+        assertEquals(setOf(alpha to "FAILED", bar to "FAILED"), report.misses.toSet())
+        assertEquals(2, report.failures)
+    }
+
+    @Test
     fun `two forks' parts and workers are all read, and the totals are their sums`(@TempDir mapDir: File) {
         part(mapDir, "11-1", listOf("narrowed"), alpha to "SKIPPED")
         part(mapDir, "12-1", listOf("narrowed"), bar to "SKIPPED", qux to "REACHES_CHANGE")

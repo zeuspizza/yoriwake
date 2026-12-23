@@ -2130,6 +2130,23 @@ class CoverageDecoderTest {
     }
 
     @Test
+    fun `a test its class's assumption skipped before an outer class failed is carried as failed`(@TempDir dir: File) {
+        mapOfTwo(dir)
+        records(
+            dir, "1",
+            Triple("[class:A]/[method:a()]", "ABORTED", execData()),
+            Triple("[class:A]/[method:a()]", "FAILED", execData()),
+            Triple("[class:B]/[method:b()]", "ABORTED", execData()),
+        )
+
+        assertEquals(2, CoverageDecoder.carryFailures(dir))
+
+        val rows = mapRows(dir)
+        assertEquals("FAILED", rows.getValue("[class:A]/[method:a()]")[0])
+        assertEquals("ABORTED", rows.getValue("[class:B]/[method:b()]")[0])
+    }
+
+    @Test
     fun `a carried failure finds its test by the id the map escaped`(@TempDir dir: File) {
         val id = "[class:A]/[method:a(\t)]"
         mapOfTwo(dir, idA = id)
