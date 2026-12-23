@@ -756,6 +756,15 @@ public abstract class YoriwakeExtension {
     public abstract val zoneAndLocaleStrict: org.gradle.api.provider.Property<Boolean>
 
     /**
+     * Compares every environment variable the recording's tests read by name, listed in
+     * [environmentInclude] or not: `environmentReadsStrict = true`, or
+     * `-Pyoriwake.environmentReadsStrict` for one invocation. A selecting run where one differs runs
+     * every test, so a variable the tests read must not differ between builds. Set it on the runs that
+     * record too. Off by default.
+     */
+    public abstract val environmentReadsStrict: org.gradle.api.provider.Property<Boolean>
+
+    /**
      * Turns on every setting that closes a known gap and needs no input: `strict = true`, or
      * `-Pyoriwake.strict` (in the root `gradle.properties`, for every project) for one invocation.
      * Each such setting the build sets itself keeps its value; later releases add theirs. Off by
@@ -809,6 +818,8 @@ public abstract class YoriwakeExtension {
         jvmArgumentsStrict.convention(false)
         @Suppress("LeakingThis")
         zoneAndLocaleStrict.convention(false)
+        @Suppress("LeakingThis")
+        environmentReadsStrict.convention(false)
         @Suppress("LeakingThis")
         strict.convention(false)
     }

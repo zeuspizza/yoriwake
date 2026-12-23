@@ -53,6 +53,28 @@ class PropertyReadsDecodeTest {
     }
 
     @Test
+    fun `the decode adds the variables the workers read, or no fingerprint when one's reads are not known`(@TempDir mapDir: File) {
+        val asked = mutableListOf<Set<String>?>()
+        fun decode() = CoverageDecoder.decode(mapDir, listOf("com.acme"), environment = mapOf("a" to "1"), withReads = { names ->
+            asked += names
+            names?.let { mapOf("a" to "1", "env:read" to "2") }
+        })
+        fun reads(worker: String, vararg names: String) =
+            File(CoverageDecoder.recordsDir(mapDir), "worker-$worker/${AgentContract.ENV_READS_FILE}").writeText(names.joinToString("") { Tsv.escape(it) + "\n" })
+        worker(mapDir, "1", listOf("A"), null)
+        worker(mapDir, "2", listOf("B"), null)
+        reads("1", "DB_MODE", "tab\there")
+        reads("2", "*")
+        decode()
+        assertEquals(setOf("env:read", "a"), EnvironmentFingerprint.recorded(mapDir).single().keys)
+
+        File(CoverageDecoder.recordsDir(mapDir), "worker-2/${AgentContract.ENV_READS_FILE}").delete()
+        decode()
+        assertEquals(listOf(setOf("DB_MODE", "tab\there", "*"), null), asked.toList())
+        assertEquals(emptyList(), EnvironmentFingerprint.recorded(mapDir).toList())
+    }
+
+    @Test
     fun `a partial recapture that does not rerun the reading test still shows its read`(@TempDir mapDir: File) {
         worker(mapDir, "1", listOf("A"), listOf("a.b"))
         worker(mapDir, "2", listOf("B"), emptyList())

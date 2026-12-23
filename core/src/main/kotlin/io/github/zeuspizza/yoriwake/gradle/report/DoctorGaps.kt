@@ -5,6 +5,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
+import io.github.zeuspizza.yoriwake.gradle.capture.ValueDigests
 import io.github.zeuspizza.yoriwake.gradle.change.NotRead
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor.Finding
@@ -65,6 +66,7 @@ internal object DoctorGaps {
         SettingsCatalog.aliasReadsStrict to Detector.Task(::innerAliases),
         SettingsCatalog.jvmArgumentsStrict to Detector.Task(::jvmOptions),
         SettingsCatalog.zoneAndLocaleStrict to Detector.Task(::machineZone),
+        SettingsCatalog.environmentReadsStrict to Detector.Task(::environmentReads),
     )
 
     /**
@@ -116,6 +118,8 @@ internal object DoctorGaps {
             "a file under a build directory is no commit's, so its paths do not show when one changed",
         SettingsCatalog.aliasReadsStrict.closes!!.token to
             "a commit's paths do not show the mounts and drives of the machine its tests run on",
+        SettingsCatalog.environmentReadsStrict.closes!!.token to
+            "a commit's paths do not show the environment a run is given",
         SettingsCatalog.zoneAndLocaleStrict.closes!!.token to
             "a commit's paths do not show the time zone or locale of the machine a run is on",
         SettingsCatalog.jvmArgumentsStrict.closes!!.token to
@@ -469,6 +473,25 @@ internal object DoctorGaps {
         val left = facts.hostEvidence[SettingsCatalog.zoneAndLocaleStrict.closes!!.token].orEmpty()
         return if (left.isEmpty()) null else Evidence(
             "the tests take ${left.joinToString(" and ")} of the machine they run on, which a selecting run does not compare",
+        )
+    }
+
+    /**
+     * Variables the map's tests read by name that no run compares. Not one whose name is a secret's: without
+     * a key the setting compares it only by whether it is set.
+     */
+    private fun environmentReads(facts: Doctor.TaskFacts): Outcome? {
+        val names = facts.variableReads()
+            ?: return Unread("Whether a test reads an environment variable the build does not list", "no map here records what every test JVM read")
+        val include = facts.settings[SettingsCatalog.environmentInclude]
+        val secret = ValueDigests.Protection(facts.settings[SettingsCatalog.secretNames], null)
+        val read = names.filter { name ->
+            name != AgentContract.ENV_READ_WHOLE && !EnvironmentFingerprint.listsVariable(name, include) &&
+                secret.secretName(listOf(name), comparedBefore = false) == null
+        }
+        return if (read.isEmpty()) null else Evidence(
+            "the tests read environment variables by name that environmentInclude does not list, so no selecting run compares them",
+            listOf(firstOf(read)),
         )
     }
 

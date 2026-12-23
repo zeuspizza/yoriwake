@@ -619,6 +619,93 @@ class EnvironmentFingerprintTest {
         assertEquals(Verdict.Matches, checkOn(american, handed))
     }
 
+    private fun strictReads(include: List<String> = emptyList(), listed: List<String> = emptyList()) = EnvironmentFingerprint.Rules(
+        emptyList(), include, "/work/checkout", "/home/ci/.gradle", "/home/ci", secretNames = listed, environmentReads = true,
+    )
+
+    /** A map of one JVM whose tests read [names] in [environment]; what of the record is about variables. */
+    private fun recordedReading(
+        names: Set<String>?, environment: Map<String, String>, rules: EnvironmentFingerprint.Rules = strictReads(), key: String? = null,
+        jvm: String = "w", retained: List<String> = emptyList(), protection: ValueDigests.Protection = rules.protection(key),
+    ): Map<String, String> {
+        val view = started(environment = environment)
+        File(mapDir, AgentContract.POSITIONS_FILE).writeText((retained + jvm).joinToString("") { Tsv.join(it, "1", "t$it") + "\n" })
+        EnvironmentFingerprint.writePending(mapDir, view, rules, protection)
+        val folded = EnvironmentFingerprint.withReads(
+            mapDir, EnvironmentFingerprint.readPending(mapDir), names, EnvironmentFingerprint.Handed(view, rules), protection,
+        )
+        EnvironmentFingerprint.write(mapDir, retained, listOf(jvm), folded)
+        return folded.orEmpty().filterKeys { "env:" in it }
+    }
+
+    @Test
+    fun `under environmentReadsStrict a variable a test reads is compared, set or not, and no other is recorded`() {
+        val rules = strictReads()
+        val ci = mapOf("DB_MODE" to "a", "GITHUB_RUN_ID" to "1", "SESSION" to "x")
+        val record = recordedReading(setOf("*", "DB_MODE", "DB_POOL"), ci)
+        assertEquals(setOf("env:DB_MODE", "env:DB_POOL", "env:LANG", "env:LC_ALL", "env:TZ"), record.keys)
+        assertFalse("GITHUB_RUN_ID" in mapFiles() || "SESSION" in mapFiles())
+
+        assertEquals(Verdict.Matches, check(started(environment = ci + ("GITHUB_RUN_ID" to "2")), rules))
+        val changed = assertIs<Verdict.Changed>(check(started(environment = ci + ("DB_MODE" to "b")), rules))
+        assertContains(changed.reason, "env:DB_MODE has another value than when the map was recorded (compared as the tests read it, under environmentReadsStrict")
+        assertContains(assertIs<Verdict.Changed>(check(started(), rules)).reason, "env:DB_MODE was set when the map was recorded and is not now")
+        assertEquals("env:DB_POOL", assertIs<Verdict.Changed>(check(started(environment = ci + ("DB_POOL" to "9")), rules)).component)
+        assertEquals(Verdict.Matches, check(started(environment = ci + ("DB_MODE" to "b")), rules()))
+
+        // Recorded without it, a map does not say which variables its tests' results depend on.
+        recordedUnder(started(environment = ci))
+        assertContains(assertIs<Verdict.Changed>(check(started(environment = ci), rules)).reason, "environmentReadsStrict is set now and was not when")
+    }
+
+    @Test
+    fun `two JVMs whose tests read other variables are each compared by their own`() {
+        val environment = mapOf("DB_MODE" to "a", "CACHE" to "on")
+        recordedReading(setOf("DB_MODE"), environment, jvm = "first")
+        recordedReading(setOf("CACHE"), environment, jvm = "second", retained = listOf("first"))
+        assertEquals(Verdict.Matches, check(started(environment = environment), strictReads()))
+        assertEquals("env:DB_MODE", assertIs<Verdict.Changed>(check(started(environment = environment + ("DB_MODE" to "b")), strictReads())).component)
+        assertEquals("env:CACHE", assertIs<Verdict.Changed>(check(started(environment = environment + ("CACHE" to "off")), strictReads())).component)
+    }
+
+    @Test
+    fun `a variable a pattern lists, unset when a test read it, is compared as unset`() {
+        val rules = strictReads(include = listOf("CACHE_*"))
+        recordedReading(setOf("CACHE_DIR"), emptyMap(), rules)
+        assertEquals(Verdict.Matches, check(started(), rules))
+        assertEquals(Verdict.Matches, check(started(), rules(include = listOf("CACHE_*"))))
+        assertEquals("env:CACHE_DIR", assertIs<Verdict.Changed>(check(started(environment = mapOf("CACHE_DIR" to "x")), rules)).component)
+    }
+
+    @Test
+    fun `a variable read in another case on Windows is kept secret by the name it has, and found`() {
+        val view = started(environment = mapOf("DB_PIN" to "4711", "API_TOKEN" to "4711")).copy(osName = "Windows 11")
+        val rules = strictReads(listed = listOf("DB_PIN"))
+        EnvironmentFingerprint.writePending(mapDir, view, rules, rules.protection(null))
+        val record = EnvironmentFingerprint.withReads(
+            mapDir, EnvironmentFingerprint.readPending(mapDir), setOf("db_pin", "apitoken", "api_token"),
+            EnvironmentFingerprint.Handed(view, rules), rules.protection(null),
+        )!!
+        assertEquals(listOf("set", "set"), listOf(record["env:db_pin"], record["env:api_token"]))
+        // Another variable than any there, so unset.
+        assertTrue(ValueDigests.isGuessable(record.getValue("env:apitoken")))
+    }
+
+    @Test
+    fun `a read variable made from a listed secret under another name is withheld`() {
+        val origins = object : NamedText.Origins {
+            override fun of(place: String, value: String) =
+                if (place == "SETUP") listOf(NamedText.Span(0, value.length, listOf("db.pin"))) else emptyList()
+        }
+        val view = started(environment = mapOf("SETUP" to "4711")).copy(origins = origins)
+        val rules = strictReads(listed = listOf("db.pin"))
+        EnvironmentFingerprint.writePending(mapDir, view, rules, rules.protection(null))
+        val record = EnvironmentFingerprint.withReads(
+            mapDir, EnvironmentFingerprint.readPending(mapDir), setOf("SETUP"), EnvironmentFingerprint.Handed(view, rules), rules.protection(null),
+        )!!
+        assertEquals("set", record["secret:env:SETUP/db.pin"])
+    }
+
     @Test
     fun `a secret file the arguments name is kept whole and apart, and a property systemPropertyIgnore lists is in none`() {
         val rules = EnvironmentFingerprint.Rules(
@@ -636,6 +723,48 @@ class EnvironmentFingerprintTest {
         recordedKeyed(view("a", "1"), rules)
         assertIs<Verdict.Changed>(check(view("b", "1"), rules, key))
         assertEquals(Verdict.Matches, check(view("a", "2"), rules, key))
+    }
+
+    @Test
+    fun `reads or an environment nobody knows leave the JVM without a fingerprint`() {
+        recordedReading(null, mapOf("DB_MODE" to "a"))
+        assertIs<Verdict.Unrecorded>(check(started(environment = mapOf("DB_MODE" to "a")), strictReads()))
+        EnvironmentFingerprint.writePending(mapDir, started(), strictReads())
+        assertEquals(null, EnvironmentFingerprint.withReads(mapDir, EnvironmentFingerprint.readPending(mapDir), emptySet(), null, strictReads().protection(null)))
+    }
+
+    @Test
+    fun `a secret a test reads is withheld without a key, listed or not, keyed under one, and yoriwake's own key left out`() {
+        val environment = mapOf(
+            "API_TOKEN" to "hunter2", "PIN" to "hunter2", "TOOL_OPTS" to "password=hunter2 mode=a", ValueDigests.KEY_VARIABLE to key, "TOKEN_MODE" to "x",
+        )
+        val names = environment.keys
+        val rules = strictReads(include = listOf("TOKEN_MODE"), listed = listOf("PIN"))
+        val protection = rules.protection(null)
+        val withheld = recordedReading(names, environment, rules, protection = protection)
+        assertEquals(listOf("set", "set", "set"), listOf("env:API_TOKEN", "env:PIN", "secret:env:TOOL_OPTS/password").map(withheld::get))
+        assertEquals(setOf("API_TOKEN", "password"), protection.withheld.toSet())
+        // Listing a variable asks for it to be compared, as it always was.
+        assertTrue(ValueDigests.isGuessable(withheld.getValue("env:TOKEN_MODE")))
+        assertFalse(ValueDigests.KEY_VARIABLE in mapFiles() || "hunter" in mapFiles() || key in mapFiles())
+        val other = environment + mapOf("API_TOKEN" to "hunter3", "PIN" to "hunter3")
+        assertEquals(Verdict.Matches, check(started(environment = other), rules))
+        assertEquals("env:TOOL_OPTS", assertIs<Verdict.Changed>(check(started(environment = environment + ("TOOL_OPTS" to "password=hunter2 mode=b")), rules)).component)
+
+        recordedReading(names, environment, rules, key)
+        assertEquals("env:API_TOKEN", assertIs<Verdict.Changed>(check(started(environment = other), rules, key)).component)
+        assertIs<Verdict.Unrecorded>(check(started(environment = environment), rules))
+        assertFalse(ValueDigests.KEY_VARIABLE in mapFiles() || "hunter" in mapFiles() || key in mapFiles())
+    }
+
+    @Test
+    fun `under environmentReadsStrict explain names only what it cannot compare`() {
+        recordedReading(setOf("DB_MODE", "API_TOKEN"), mapOf("API_TOKEN" to "x", "DB_MODE" to "a"))
+        File(mapDir, AgentContract.ENV_READS_FILE).writeText("*\nAPI_TOKEN\nDB_MODE\n")
+        val lines = EnvironmentFingerprint.uncomparedReads(mapDir, strictReads())
+        assertEquals(2, lines.size, "$lines")
+        assertContains(lines[0], "compared only by whether they are set, secret by their names: API_TOKEN; set YORIWAKE_FINGERPRINT_KEY")
+        assertContains(lines[1], "a test read the whole environment; only the variables read by name")
     }
 
     private fun recordedKeyed(view: EnvironmentFingerprint.View, rules: EnvironmentFingerprint.Rules) {

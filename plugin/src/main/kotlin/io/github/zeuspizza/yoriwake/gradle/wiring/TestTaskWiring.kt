@@ -161,6 +161,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             secretNames = values[SettingsCatalog.secretNames],
             jvmArguments = values[SettingsCatalog.jvmArgumentsStrict],
             zoneAndLocale = values[SettingsCatalog.zoneAndLocaleStrict],
+            environmentReads = values[SettingsCatalog.environmentReadsStrict],
         )
 
         // One instance for the whole build, so git questions are asked once rather than per `Test`
@@ -508,6 +509,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 ideStateStrict = values[SettingsCatalog.ideStateStrict],
                 secretNames = environment.secretNames,
                 secretFiles = secretFiles(project),
+                environmentReads = environment.environmentReads,
                 notWholeTask = notWholeTask,
                 unionFilter = unionFilter,
             ),
@@ -693,7 +695,9 @@ internal class TestTaskWiring(internal val settings: Settings) {
         val fullRunMarker = fullRunMarker(CoverageDecoder.recordsDir(mapDir))
         val rootDir = test.project.rootDir
         val secretFiles = secretFiles(test.project)
+        val handOver = if (rules.environmentReads) TestEnvironment.of(test.project).also(test::usesService) else null
         test.doFirst(YORIWAKE_ACTION) {
+            handOver?.get()?.take(mapDir)
             pending.delete()
             inputsPending.delete()
             ValueDigests.writeNoted(mapDir, ValueDigests.Protection.NONE)
@@ -701,7 +705,11 @@ internal class TestTaskWiring(internal val settings: Settings) {
             if (selecting && !fullRunMarker.isFile) return@doFirst
             val protection = rules.protection(files = secretFiles.get())
             // None recorded: the next selecting run runs everything and records one.
-            runCatching { EnvironmentFingerprint.writePending(mapDir, environmentView(test, strict = strictStart), rules, protection) }
+            runCatching {
+                val view = environmentView(test, strict = strictStart)
+                EnvironmentFingerprint.writePending(mapDir, view, rules, protection)
+                handOver?.get()?.handOver(mapDir, EnvironmentFingerprint.Handed(view, rules))
+            }
                 .onFailure { test.logger.info("[yoriwake] ${test.path}: no environment fingerprint recorded ($it)") }
             // None recorded: until the next capture records one, a build file's edit forces, or with
             // narrowDependencies is judged by its text.
@@ -1850,7 +1858,9 @@ private const val GRADLE_VERSION = "gradle.version"
 private val LEFT_OUT_PROPERTIES = setOf("systemProperties", "jvmArgs", "failOnNoDiscoveredTests", "filter.failOnNoMatchingTests")
 
 /** The settings that add to what a recording stores of the test JVM's environment. */
-private val ENVIRONMENT_SETTINGS = listOf(SettingsCatalog.jvmArgumentsStrict, SettingsCatalog.zoneAndLocaleStrict)
+private val ENVIRONMENT_SETTINGS = listOf(
+    SettingsCatalog.jvmArgumentsStrict, SettingsCatalog.zoneAndLocaleStrict, SettingsCatalog.environmentReadsStrict,
+)
 
 /** `Type@1a2b3c`: a value printed by identity, which differs between two builds with nothing changed. */
 private val IDENTITY = Regex("""@[0-9a-f]{5,8}\b""")

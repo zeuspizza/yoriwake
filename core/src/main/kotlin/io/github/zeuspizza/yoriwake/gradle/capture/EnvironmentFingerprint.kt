@@ -71,6 +71,10 @@ internal object EnvironmentFingerprint {
     /** Every argument of the test JVM that sets no system property, in order, under `jvmArgumentsStrict`. */
     const val JVM_ARGUMENTS = JVM + "arguments"
 
+    /** Held by a record whose variables include those its tests read, under `environmentReadsStrict`. */
+    private const val READS = "environment-reads"
+    private const val COMPARED = "compared"
+
     /** The variables the JVM and its launcher take arguments from, compared under `jvmArgumentsStrict`. */
     val OPTION_VARIABLES = listOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
 
@@ -78,7 +82,7 @@ internal object EnvironmentFingerprint {
     private val PLAIN = setOf(JDK_VERSION, JDK_VENDOR, JDK_EXECUTABLE, JDK_UNAVAILABLE, OS_NAME, OS_ARCH, ZONE, LOCALE)
 
     /** The components a setting adds to every recording made with it, so a map without one was made without it. */
-    private val ADDED_BY = mapOf(JVM_ARGUMENTS to "jvmArgumentsStrict")
+    private val ADDED_BY = mapOf(JVM_ARGUMENTS to "jvmArgumentsStrict", READS to "environmentReadsStrict")
 
     /**
      * What the daemon sees of the test JVM before it starts: the launcher's runtime version and
@@ -129,6 +133,8 @@ internal object EnvironmentFingerprint {
         val jvmArguments: Boolean = false,
         /** `zoneAndLocaleStrict`. */
         val zoneAndLocale: Boolean = false,
+        /** `environmentReadsStrict`. */
+        val environmentReads: Boolean = false,
     ) : Serializable {
         // Longest first, so a checkout under the home directory is named as the checkout.
         private val placeholders: List<Pair<String, String>> = listOf(
@@ -163,8 +169,7 @@ internal object EnvironmentFingerprint {
         fun comparesVariable(name: String) = listsVariable(name) || jvmArguments && name in OPTION_VARIABLES
 
         /** Whether [name] is compared with no setting of its own on: every run compares it, or the build lists it. */
-        fun listsVariable(name: String) = !ValueDigests.isKeyVariable(name) &&
-            (name in FIXED_VARIABLES || environmentInclude.any { Glob.matches(it.trim(), name) })
+        fun listsVariable(name: String) = listsVariable(name, environmentInclude)
 
         /** The variables compared whether or not they are set: the fixed ones and those listed by name. */
         fun namedVariables(): Set<String> = (
@@ -176,6 +181,10 @@ internal object EnvironmentFingerprint {
             private const val serialVersionUID = 1L
         }
     }
+
+    /** Whether every run compares the variable [name] or [environmentInclude] lists it. */
+    fun listsVariable(name: String, environmentInclude: List<String>) = !ValueDigests.isKeyVariable(name) &&
+        (name in FIXED_VARIABLES || environmentInclude.any { Glob.matches(it.trim(), name) })
 
     /**
      * Why [names], listed under [property] by [owner], cannot be used, or null when each names
@@ -265,6 +274,36 @@ internal object EnvironmentFingerprint {
         return Seen(components, values, ignored.toList())
     }
 
+    /** The name [view]'s environment has the variable a test reads as [name] under: Windows finds one in any case. */
+    private fun nameIn(view: View, name: String): String =
+        if (name in view.environment || !view.osName.orEmpty().startsWith("Windows")) name
+        else view.environment.keys.firstOrNull { it.equals(name, ignoreCase = true) } ?: name
+
+    /** The value a test that reads [name] gets, null when it is unset. */
+    private fun readBy(view: View, name: String): NamedText? =
+        nameIn(view, name).let { own -> view.environment[own]?.let { NamedText.read(it, view.origins, own) } }
+
+    /** What [Rules] added to a view for a recording under `environmentReadsStrict`: held in memory until the reads are known. */
+    class Handed(val view: View, val rules: Rules)
+
+    /**
+     * [pending] with every variable of [names], those the recording's tests read, set or not, as
+     * [handed] says they were. A variable whose name only looks secret is withheld without a key, as no
+     * run compared it before. Null when any part is unknown, so the next selecting run runs everything.
+     */
+    fun withReads(
+        mapDir: File, pending: Map<String, String>?, names: Set<String>?, handed: Handed?, protection: ValueDigests.Protection,
+    ): Map<String, String>? {
+        if (pending == null || names == null || handed == null) return null
+        val salt = saltOf(mapDir)
+        val read = names.filter { it != ENV_READ_WHOLE && !ValueDigests.isKeyVariable(it) && VARIABLE + it !in pending }
+        return sortedMapOf<String, String>(ORDER).apply {
+            putAll(pending)
+            put(READS, COMPARED)
+            read.forEach { name -> putAll(forms(VARIABLE + name, readBy(handed.view, name), salt, handed.rules, protection, own = nameIn(handed.view, name))) }
+        }
+    }
+
     /**
      * [view]'s fingerprint, each value normalized and, for properties and variables, digested with
      * [salt], or kept as [protection] says when its name is secret.
@@ -282,13 +321,14 @@ internal object EnvironmentFingerprint {
     /**
      * What is stored of [component]'s [value], null for a variable that is unset, and of the secrets in
      * it. One no run compared before a setting was turned on is not [known]: a value whose name only
-     * looks secret is then withheld without a key, where a known one stays comparable.
+     * looks secret is then withheld without a key, where a known one stays comparable. [own] is the name
+     * the environment has a variable under, where a test read it by another.
      */
     private fun forms(
-        component: String, value: NamedText?, salt: ByteArray, rules: Rules, protection: ValueDigests.Protection,
+        component: String, value: NamedText?, salt: ByteArray, rules: Rules, protection: ValueDigests.Protection, own: String? = null,
         known: Boolean = component.startsWith(PROPERTY) || component.startsWith(VARIABLE) && rules.listsVariable(component.removePrefix(VARIABLE)),
     ): Map<String, String> {
-        val name = listOf(component.removePrefix(PROPERTY).removePrefix(VARIABLE))
+        val name = listOfNotNull(own, component.removePrefix(PROPERTY).removePrefix(VARIABLE)).distinct()
         return when {
             protection.hide(name, comparedBefore = known) != null ->
                 mapOf(component to protection.form(salt, component, value?.let { rules.normalize(it.text) }))
@@ -316,25 +356,32 @@ internal object EnvironmentFingerprint {
         val recorded = readRecorded(mapDir, jvms)
             ?: return Check(Verdict.Unrecorded(UNRECORDED), current.ignored)
         var uncomparable: String? = null
+        val plain = if (rules.environmentReads) current.plain + (READS to COMPARED) else current.plain
         for (fingerprint in recorded) {
+            // Of each record, the variables it holds that are not set now, or that only its own tests read.
+            val values = current.values + fingerprint.keys.map(::ownerOf).filter { it.startsWith(VARIABLE) && it !in current.values }
+                .map { it.removePrefix(VARIABLE) }
+                .filter { rules.comparesVariable(it) || rules.environmentReads && !ValueDigests.isKeyVariable(it) }
+                .associate { VARIABLE + it to readBy(view, it) }
             val compared = fingerprint.filterKeys { each ->
                 val component = ownerOf(each)
                 when {
                     component.startsWith(PROPERTY) -> !rules.ignoresProperty(component.removePrefix(PROPERTY))
-                    component.startsWith(VARIABLE) -> rules.comparesVariable(component.removePrefix(VARIABLE))
+                    component.startsWith(VARIABLE) -> component in values
                     component.startsWith(STRICT) -> component in current.plain
+                    component == READS -> rules.environmentReads
                     component == JVM_ARGUMENTS -> rules.jvmArguments
                     component == ZONE || component == LOCALE -> rules.zoneAndLocale
                     else -> component != ValueDigests.PROTECTION
                 }
             }
-            val matches = (compared.keys + current.plain.keys).associateWithTo(mutableMapOf()) { component ->
+            val matches = (compared.keys + plain.keys).associateWithTo(mutableMapOf()) { component ->
                 val was = compared[component]
-                val now = current.plain[component]
+                val now = plain[component]
                 if (was != null && (was == now || component == JDK_VERSION && sameRelease(was, now))) ValueDigests.Match.SAME
                 else ValueDigests.Match.DIFFERENT
             }
-            current.values.forEach { (component, value) ->
+            values.forEach { (component, value) ->
                 val was = compared[component]
                 matches += if (value != null) SecretParts.compare(component, value, compared, salt, key, rules::normalize)
                 else mapOf(component to (was?.let { ValueDigests.compare(it, salt, key, component, null) } ?: ValueDigests.Match.DIFFERENT))
@@ -348,8 +395,9 @@ internal object EnvironmentFingerprint {
             }
             val first = differing.first()
             val others = if (ignorable(first)) differing.drop(1).filter(::ignorable) else emptyList()
-            val now = current.plain[first] ?: first.takeIf { it in current.values || it.startsWith(SecretParts.PREFIX) }
-            return Check(Verdict.Changed(first, describe(first, compared[first], now, others)), current.ignored)
+            val now = plain[first] ?: first.takeIf { it in current.values || values[it] != null || it.startsWith(SecretParts.PREFIX) }
+            val onlyRead = first.startsWith(VARIABLE) && !rules.comparesVariable(first.removePrefix(VARIABLE))
+            return Check(Verdict.Changed(first, describe(first, compared[first], now, others) + if (onlyRead) READ_REMEDY else ""), current.ignored)
         }
         return Check(uncomparable?.let(Verdict::Unrecorded) ?: Verdict.Matches, current.ignored)
     }
@@ -362,19 +410,31 @@ internal object EnvironmentFingerprint {
         else -> SecretParts.ownerOf(component)
     }
 
+    /** The variables the last capture's tests read, by name, `*` for the whole environment; null when they were not observed. */
+    fun variableReads(mapDir: File): List<String>? =
+        runCatching { File(mapDir, ENV_READS_FILE).takeIf(File::isFile)?.readLines() }.getOrNull()?.filter(String::isNotEmpty)?.map(Tsv::unescape)
+
     /**
      * What the explain output says of the variables the last capture's tests read and [rules] does
      * not compare: the names, a read of the whole environment, or that reads were not observed.
      */
     fun uncomparedReads(mapDir: File, rules: Rules): List<String> {
-        val file = File(mapDir, ENV_READS_FILE)
-        val read = runCatching { file.takeIf(File::isFile)?.readLines() }.getOrNull()?.filter(String::isNotEmpty)
+        val names = variableReads(mapDir)?.filterNot(ValueDigests::isKeyVariable)
             ?: return listOf("which environment variables the tests read was not observed")
-        val names = read.map(Tsv::unescape).filterNot(ValueDigests::isKeyVariable)
+        if (rules.environmentReads) {
+            val withheld = names.filter { name -> recorded(mapDir).any { it[VARIABLE + name]?.let(ValueDigests::isWithheld) == true } }
+            return listOfNotNull(
+                withheld.takeIf { it.isNotEmpty() }?.let {
+                    "read by the tests and compared only by whether they are set, secret by their names: ${it.joinToString(", ")}; " +
+                        "set ${ValueDigests.KEY_VARIABLE} to compare them"
+                },
+                "a test read the whole environment; only the variables read by name are compared".takeIf { ENV_READ_WHOLE in names },
+            )
+        }
         val (secret, open) = names.filter { it != ENV_READ_WHOLE && !rules.comparesVariable(it) }.partition(rules::isSecret)
         return listOfNotNull(
             open.takeIf { it.isNotEmpty() }?.let {
-                "read by the tests and not compared: ${it.joinToString(", ")}; list them in environmentInclude to compare them"
+                "read by the tests and not compared: ${it.joinToString(", ")}; list them in environmentInclude, or set environmentReadsStrict, to compare them"
             },
             secret.takeIf { it.isNotEmpty() }?.let {
                 "read by the tests and not compared, secret by their names: ${it.joinToString(", ")}; to compare them under " +
@@ -526,6 +586,8 @@ internal object EnvironmentFingerprint {
     }
 
     private const val OTHERS_NAMED = 5
+    private const val READ_REMEDY = " (compared as the tests read it, under environmentReadsStrict; where it differs between builds, turn " +
+        "that off and list the variables that matter in environmentInclude)"
     private const val REMEDY = "systemPropertyIgnore leaves out a property that differs between builds or checkouts"
 
     internal fun digest(salt: ByteArray, component: String, value: String?): String {

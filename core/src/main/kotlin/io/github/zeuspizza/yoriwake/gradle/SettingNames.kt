@@ -36,6 +36,7 @@ internal object SettingNames {
     const val ALIAS_READS_STRICT = "yoriwake.aliasReadsStrict"
     const val JVM_ARGUMENTS_STRICT = "yoriwake.jvmArgumentsStrict"
     const val ZONE_AND_LOCALE_STRICT = "yoriwake.zoneAndLocaleStrict"
+    const val ENVIRONMENT_READS_STRICT = "yoriwake.environmentReadsStrict"
     const val STRICT = "yoriwake.strict"
     const val TEST_WRITTEN_PATHS_UNREAD = "yoriwake.testWrittenPathsUnread"
 }

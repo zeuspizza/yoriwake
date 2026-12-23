@@ -166,6 +166,9 @@ internal object ProjectSettings {
         SettingsCatalog.zoneAndLocaleStrict to { s: Source ->
             s.settings.zoneAndLocaleStrict ?: s.extension { it.zoneAndLocaleStrict.getOrElse(false) } ?: false
         },
+        SettingsCatalog.environmentReadsStrict to { s: Source ->
+            s.settings.environmentReadsStrict ?: s.extension { it.environmentReadsStrict.getOrElse(false) } ?: false
+        },
         SettingsCatalog.strict to { s: Source -> s.settings.strict ?: s.extension { it.strict.getOrElse(false) } ?: false },
     )
 

@@ -41,6 +41,7 @@ internal class Settings(
         val systemPropertyIgnore: List<String>, val environmentInclude: List<String>, val secretNames: List<String> = emptyList(),
         val jvmArguments: Boolean = false,
         val zoneAndLocale: Boolean = false,
+        val environmentReads: Boolean = false,
         /** The secret names of every module, for files: each map holds what the whole build reads of them. */
         val secretFiles: List<String> = secretNames,
     ) {
@@ -53,6 +54,7 @@ internal class Settings(
                 settings[SettingsCatalog.systemPropertyIgnore], settings[SettingsCatalog.environmentInclude], settings[SettingsCatalog.secretNames],
                 jvmArguments = settings[SettingsCatalog.jvmArgumentsStrict],
                 zoneAndLocale = settings[SettingsCatalog.zoneAndLocaleStrict],
+                environmentReads = settings[SettingsCatalog.environmentReadsStrict],
                 secretFiles = secretFilesOf(session),
             )
 
@@ -281,6 +283,11 @@ internal class Settings(
         /** `-Dyoriwake.zoneAndLocaleStrict` over the module's `<zoneAndLocaleStrict>`; null when neither is given. */
         fun zoneAndLocaleStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
             project, session, SettingNames.ZONE_AND_LOCALE_STRICT, moduleConfiguration(project, session)?.getChild("zoneAndLocaleStrict"),
+        )
+
+        /** `-Dyoriwake.environmentReadsStrict` over the module's `<environmentReadsStrict>`; null when neither is given. */
+        fun environmentReadsStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
+            project, session, SettingNames.ENVIRONMENT_READS_STRICT, moduleConfiguration(project, session)?.getChild("environmentReadsStrict"),
         )
 
         /** `-Dyoriwake.loadedClassesStrict` over the module's `<loadedClassesStrict>`; null when neither is given. */

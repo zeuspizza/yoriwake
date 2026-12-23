@@ -82,6 +82,11 @@ public final class GradleHost implements HostBuild {
         return null;
     }
 
+    /** Whether a class of this name is Gradle's own, its test worker's or Develocity's. */
+    public static boolean isGradles(String name) {
+        return name.startsWith("org.gradle.") || name.startsWith("worker.org.gradle.") || name.startsWith("com.gradle.");
+    }
+
     /** Whether a class, by internal name, is one of Gradle's JUnit 4 processors. */
     public static boolean isJUnit4Processor(String internalName) {
         for (String processor : JUNIT4_PROCESSORS) {

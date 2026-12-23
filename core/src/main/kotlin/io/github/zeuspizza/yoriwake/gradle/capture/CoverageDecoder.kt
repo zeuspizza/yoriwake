@@ -305,6 +305,8 @@ internal object CoverageDecoder {
         isolated: Boolean = false,
         /** This capture's environment; see [EnvironmentFingerprint]. Null leaves its JVMs without one. */
         environment: Map<String, String>? = null,
+        /** Under `environmentReadsStrict`, [environment] with the variables this capture's tests read, given their names, null when not observed. */
+        withReads: ((Set<String>?) -> Map<String, String>?)? = null,
         /** What this capture's test task ran its tests with; see [TestInputs]. Null leaves its JVMs without a record. */
         testInputs: Map<String, String>? = null,
         /**
@@ -412,14 +414,17 @@ internal object CoverageDecoder {
         writeAtomically(File(mapDir, MISS_TOUCH_FILE), missTouches.joinToString("") { "$it\n" })
         val decodedJvms = jvms.map { it.first }
         val retainedJvms = positions.map { Tsv.split(it).first() }.filterNot { it in decodedJvms }.distinct()
-        val environmentDropped = EnvironmentFingerprint.write(mapDir, retainedJvms, decodedJvms, environment)
+        val variableReads = variableReads(workers)
+        val environmentDropped = EnvironmentFingerprint.write(
+            mapDir, retainedJvms, decodedJvms, if (withReads == null) environment else withReads(variableReads?.mapTo(HashSet(), Tsv::unescape)),
+        )
         val inputsDropped = TestInputs.write(
             mapDir, retainedJvms, decodedJvms,
             testInputs?.let {
                 TestInputs.withBuiltReads(mapDir, it, resourceTouches, rootDir, classpathRecord?.entries?.mapNotNull { entry -> entry.file }, protection)
             },
         )
-        writeEnvironmentReads(mapDir, workers)
+        writeEnvironmentReads(mapDir, variableReads)
         writePropertyReads(mapDir, jvms, retainedJvms.toSet())
         writeJvmSeconds(mapDir, jvms, retainedJvms.toSet())
         writeScope(mapDir, includePackages)
@@ -575,18 +580,19 @@ internal object CoverageDecoder {
      * The union of the variables this capture's workers read, beside the map for the explain task;
      * removed when any worker's reads were not observed, which the explain task then says.
      */
-    private fun writeEnvironmentReads(mapDir: File, workers: List<File>) {
+    private fun writeEnvironmentReads(mapDir: File, names: Set<String>?) {
         val target = File(mapDir, AgentContract.ENV_READS_FILE)
+        if (names == null) target.delete() else writeAtomically(target, names.joinToString("") { "$it\n" })
+    }
+
+    /** The names of the variables [workers] read, each escaped as a line holds it; null when any worker's were not observed. */
+    private fun variableReads(workers: List<File>): Set<String>? {
         val names = sortedSetOf<String>()
         for (worker in workers) {
-            val read = runCatching { File(worker, AgentContract.ENV_READS_FILE).takeIf(File::isFile)?.readLines() }.getOrNull()
-            if (read == null) {
-                target.delete()
-                return
-            }
-            names += read.filter(String::isNotEmpty)
+            names += runCatching { File(worker, AgentContract.ENV_READS_FILE).takeIf(File::isFile)?.readLines() }.getOrNull()
+                ?.filter(String::isNotEmpty) ?: return null
         }
-        writeAtomically(target, names.joinToString("") { "$it\n" })
+        return names
     }
 
     /**

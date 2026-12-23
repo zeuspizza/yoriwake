@@ -463,7 +463,8 @@ internal object Doctor {
      */
     val SETTINGS: List<SettingsCatalog.Entry<*>> = listOf(
         SettingsCatalog.recordSequentially, SettingsCatalog.narrowPlainRunners, SettingsCatalog.narrowDependencies,
-        SettingsCatalog.narrowLineOnlyChanges, SettingsCatalog.testWrittenPathsUnread, SettingsCatalog.secretNames,
+        SettingsCatalog.narrowLineOnlyChanges, SettingsCatalog.testWrittenPathsUnread,
+        SettingsCatalog.secretNames, SettingsCatalog.environmentInclude,
     ) + SettingsCatalog.ENTRIES.filter { it.closes?.level == SettingsCatalog.Level.TASK }
 
     /** What the task's configuration settled, read once configuration is finished. */
@@ -528,6 +529,8 @@ internal object Doctor {
         val buildOutputReads: () -> List<String>? = { emptyList() },
         /** The other names this machine gives a directory of the task's built classpath ([InnerDirectories.aliases]). */
         val innerAliases: () -> List<String> = { emptyList() },
+        /** The variables the task's map records its tests read ([EnvironmentFingerprint.variableReads]); null when it does not say. */
+        val variableReads: () -> List<String>? = { emptyList() },
         /** The names of the system properties the task passes its test JVM. */
         val systemProperties: Collection<String> = emptyList(),
     ) {
