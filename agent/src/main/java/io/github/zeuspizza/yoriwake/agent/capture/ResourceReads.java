@@ -39,6 +39,8 @@ final class ResourceReads {
     private final Map<String, List<String>> rootChecked = new java.util.concurrent.ConcurrentHashMap<>();
     /** Whether each directory checked so far is the root under another name. */
     private final Map<String, Boolean> rootAliases = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Under {@code aliasReadsStrict}, the project's directories a read may reach by another name; else null. */
+    volatile InnerAliases inner;
     /** Whether two paths name the same file: a bind mount or a drive alias of the root is one. */
     private final TouchRecorder.SameFile sameFile;
 
@@ -205,7 +207,9 @@ final class ResourceReads {
      * <li>for a path beneath the root under another name (a bind mount, a drive alias), the root
      * as given with the rest of the path;</li>
      * <li>the path as given when whether it is beneath the root cannot be told, which the decoder
-     * counts as a read of every file.</li>
+     * counts as a read of every file;</li>
+     * <li>besides, under {@code aliasReadsStrict}, the project's own path of a file reached through
+     * another name of a directory inside the root, whether that name lies beneath the root or not.</li>
      * </ul>
      */
     private List<String> recordedAs(String absolute) {
@@ -216,7 +220,7 @@ final class ResourceReads {
         // Resolved outside the map's lock: the answer is the same whichever thread computes it.
         List<String> known = rootChecked.get(absolute);
         if (known == null) {
-            known = forms(absolute, prefixes);
+            known = placed(absolute, forms(absolute, prefixes), prefixes);
             // A file not there yet, or one reached through a link inside the root, is asked about
             // again: the file may appear, or the link be created or pointed elsewhere.
             if (known == null) {
@@ -268,6 +272,42 @@ final class ResourceReads {
         } catch (IOException | RuntimeException e) {
             return java.util.Collections.singletonList(absolute);
         }
+    }
+
+    /** A path the decoder keys to no file beneath the root, and so counts as a read of every file. */
+    private static final String UNPLACED = File.separator;
+
+    /** {@code forms} with the path {@link #inner} gives the file, unless one of them names it already. */
+    private List<String> placed(String absolute, List<String> forms, List<String> prefixes) {
+        InnerAliases aliases = inner;
+        if (aliases == null || forms == null) {
+            return forms;
+        }
+        Path real;
+        try {
+            real = new File(absolute).toPath().toRealPath();
+        } catch (IOException | RuntimeException unresolved) {
+            // Nothing was read.
+            return forms;
+        }
+        String own;
+        try {
+            own = aliases.place(real);
+        } catch (IOException | RuntimeException unknown) {
+            own = UNPLACED;
+        }
+        if (own == null) {
+            return forms;
+        }
+        String place = below(own, prefixes);
+        for (String form : forms) {
+            if (place != null && place.equals(below(form, prefixes))) {
+                return forms;
+            }
+        }
+        List<String> all = new ArrayList<>(forms);
+        all.add(own);
+        return all;
     }
 
     /** What follows the first of {@code prefixes} that {@code path} starts with; null for none. */

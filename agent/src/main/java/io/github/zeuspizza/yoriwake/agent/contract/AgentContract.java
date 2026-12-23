@@ -189,6 +189,13 @@ public final class AgentContract {
     public static final String LINES_ONLY_PROPERTY = "yoriwake.change.linesOnly";
 
     /**
+     * Set under {@code aliasReadsStrict}: a file of the project's directories a read through another
+     * name of theirs is placed under, one absolute path a line. One that cannot be read leaves the
+     * JVM's reads unknown.
+     */
+    public static final String INNER_DIRECTORIES_PROPERTY = "yoriwake.internal.capture.innerDirectories";
+
+    /**
      * A file of the library module jars on the test JVM's classpath, one {@code path \t identity} row
      * each, whose touches and absent-name lookups the agent records.
      */

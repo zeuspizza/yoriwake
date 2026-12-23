@@ -94,6 +94,12 @@ public final class TouchRecorder implements CaptureSession.Touches {
         reads.roots = ResourceReads.rootsOf(root);
     }
 
+    /** As above, placing reads through another name of one of {@code inner} as under {@code aliasReadsStrict}. */
+    TouchRecorder(String root, SameFile sameFile, InnerAliases.FileKey fileKey, List<Path> inner) {
+        this(root, sameFile);
+        reads.inner = new InnerAliases(inner, sameFile, fileKey);
+    }
+
     /** Starts observing. Called once from premain, and only when this JVM captures. */
     public static void install(Instrumentation instrumentation) {
         JVM.start(instrumentation);
@@ -109,6 +115,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
         List<String> roots = ResourceReads.rootsOf(HostBuild.current().property(AgentContract.CAPTURE_ROOT_PROPERTY));
         reads.roots = roots;
         reviewedStrict = "true".equals(HostBuild.current().property(AgentContract.NATIVE_REVIEWED_STRICT_PROPERTY));
+        String innerUnread = placeInnerAliases(HostBuild.current().property(AgentContract.INNER_DIRECTORIES_PROPERTY));
         if (!roots.isEmpty()) {
             touch(AgentContract.TOUCH_RESOURCES_RECORDED, roots.get(0));
         }
@@ -152,6 +159,9 @@ public final class TouchRecorder implements CaptureSession.Touches {
             resolving = hooks.resolving;
             guards = GuardHooks.install(instrumentation, this::guard, this::guardLost);
             incomplete = hooks.reads != null ? hooks.reads : JdkCode.imageAltered();
+            if (innerUnread != null && incomplete == null) {
+                incomplete = innerUnread;
+            }
             lookupsIncomplete = hooks.lookups != null ? hooks.lookups : nativeAgent();
             environmentIncomplete = hooks.environment;
             propertiesIncomplete = hooks.properties;
@@ -160,6 +170,19 @@ public final class TouchRecorder implements CaptureSession.Touches {
             lookupsIncomplete = incomplete;
             environmentIncomplete = incomplete;
             propertiesIncomplete = incomplete;
+        }
+    }
+
+    /** Places reads by the directories the host lists in the file at {@code path}, if any; why it cannot, or null. */
+    String placeInnerAliases(String path) {
+        if (path == null || path.isEmpty()) {
+            return null;
+        }
+        try {
+            reads.inner = new InnerAliases(InnerAliases.listed(path), java.nio.file.Files::isSameFile, InnerAliases.FILE_KEY);
+            return null;
+        } catch (IOException | RuntimeException e) {
+            return "the project's directories could not be read for aliasReadsStrict: " + e;
         }
     }
 

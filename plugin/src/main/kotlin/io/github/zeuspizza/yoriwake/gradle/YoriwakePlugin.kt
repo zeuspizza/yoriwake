@@ -720,6 +720,14 @@ public abstract class YoriwakeExtension {
     public abstract val buildOutputStrict: org.gradle.api.provider.Property<Boolean>
 
     /**
+     * Records a read through a bind mount or drive alias of a directory inside the project under the
+     * file's own path: `aliasReadsStrict = true`, or `-Pyoriwake.aliasReadsStrict` for one invocation.
+     * For tests that reach generated classpath files that way. Set it on the runs that record too. Off
+     * by default.
+     */
+    public abstract val aliasReadsStrict: org.gradle.api.provider.Property<Boolean>
+
+    /**
      * Turns on every setting that closes a known gap and needs no input: `strict = true`, or
      * `-Pyoriwake.strict` (in the root `gradle.properties`, for every project) for one invocation.
      * Each such setting the build sets itself keeps its value; later releases add theirs. Off by
@@ -767,6 +775,8 @@ public abstract class YoriwakeExtension {
         wrappedActionsStrict.convention(false)
         @Suppress("LeakingThis")
         buildOutputStrict.convention(false)
+        @Suppress("LeakingThis")
+        aliasReadsStrict.convention(false)
         @Suppress("LeakingThis")
         strict.convention(false)
     }

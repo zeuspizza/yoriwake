@@ -61,6 +61,7 @@ internal object DoctorGaps {
         SettingsCatalog.nestedLauncherStrict to Detector.Task(::deactivatedListener),
         SettingsCatalog.wrappedActionsStrict to Detector.Task(::wrappedActions),
         SettingsCatalog.buildOutputStrict to Detector.Task(::buildOutputReads),
+        SettingsCatalog.aliasReadsStrict to Detector.Task(::innerAliases),
     )
 
     /**
@@ -110,6 +111,8 @@ internal object DoctorGaps {
             "a commit's paths do not show what a wrapper around the test task's actions does",
         SettingsCatalog.buildOutputStrict.closes!!.token to
             "a file under a build directory is no commit's, so its paths do not show when one changed",
+        SettingsCatalog.aliasReadsStrict.closes!!.token to
+            "a commit's paths do not show the mounts and drives of the machine its tests run on",
     )
 
     /**
@@ -422,6 +425,16 @@ internal object DoctorGaps {
         return if (files.isEmpty()) null else Evidence(
             "a test JVM of this task read a file under a build directory that is not on its classpath, whose change a selecting run does not see",
             listOf(firstOf(files)),
+        )
+    }
+
+    /** Mounts or drives of this machine that show a directory of the task's built classpath, or one around it. */
+    private fun innerAliases(facts: Doctor.TaskFacts): Outcome? {
+        val aliases = facts.innerAliases()
+        return if (aliases.isEmpty()) null else Evidence(
+            "this machine gives a directory of this task's classpath a second name, and a file a test reads through it is not " +
+                "recorded as the project's; the machine that records the map may differ",
+            listOf(firstOf(aliases)),
         )
     }
 

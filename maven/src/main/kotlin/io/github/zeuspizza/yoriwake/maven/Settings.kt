@@ -244,6 +244,11 @@ internal class Settings(
             project, session, SettingNames.BUILD_OUTPUT_STRICT, moduleConfiguration(project, session)?.getChild("buildOutputStrict"),
         )
 
+        /** `-Dyoriwake.aliasReadsStrict` over the module's `<aliasReadsStrict>`; null when neither is given. */
+        fun aliasReadsStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
+            project, session, SettingNames.ALIAS_READS_STRICT, moduleConfiguration(project, session)?.getChild("aliasReadsStrict"),
+        )
+
         /** `-Dyoriwake.loadedClassesStrict` over the module's `<loadedClassesStrict>`; null when neither is given. */
         fun loadedClassesStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
             project, session, SettingNames.LOADED_CLASSES_STRICT, moduleConfiguration(project, session)?.getChild("loadedClassesStrict"),

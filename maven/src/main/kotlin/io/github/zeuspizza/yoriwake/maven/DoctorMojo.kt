@@ -7,6 +7,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
+import io.github.zeuspizza.yoriwake.gradle.change.InnerDirectories
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.facts.modulesOnClasspath
@@ -194,6 +195,11 @@ class DoctorMojo : AbstractMojo() {
                     testSourceDirs = ForcingPaths.sourceDirs(root, project.testCompileSourceRoots.map(::File)),
                     change = base?.let { ref -> changed?.let { ref to it } },
                     mapReads = { PathIgnore.recordedReads(mapDir) },
+                    innerAliases = {
+                        InnerDirectories.aliases(
+                            InnerDirectories.ofClasspath(view.classpathFiles(), view.buildDirs.values, root, view.dependencyHomes), root,
+                        )
+                    },
                     buildOutputReads = { ReadByPath.readsNow(mapDir, view.buildDirs.values, view.classpathFiles(), root) },
                     convertedText = {
                         if (gitFacts is Doctor.Git.Checkout) DoctorGaps.convertedText(git, resourceDirs(root, present, view.classpathFiles())) else emptyList()
