@@ -421,7 +421,8 @@ internal object CoverageDecoder {
         val inputsDropped = TestInputs.write(
             mapDir, retainedJvms, decodedJvms,
             testInputs?.let {
-                TestInputs.withBuiltReads(mapDir, it, resourceTouches, rootDir, classpathRecord?.entries?.mapNotNull { entry -> entry.file }, protection)
+                TestInputs.withBuiltReads(mapDir, it, resourceTouches, rootDir, classpathRecord?.entries?.mapNotNull { entry -> entry.file }, protection,
+                    jvms = positions.map { row -> Tsv.split(row).first() })
             },
         )
         writeEnvironmentReads(mapDir, variableReads)

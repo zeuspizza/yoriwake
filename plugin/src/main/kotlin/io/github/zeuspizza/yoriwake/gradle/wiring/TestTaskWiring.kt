@@ -21,6 +21,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.REFUSED_PROPERT
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.RUN_TOKEN_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.SELECT_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TALLY_BY_DECODE_PROPERTY
+import io.github.zeuspizza.yoriwake.agent.select.MapReader
 import io.github.zeuspizza.yoriwake.agent.select.Strictness
 import io.github.zeuspizza.yoriwake.gradle.RunPlan
 import io.github.zeuspizza.yoriwake.gradle.SettingValues
@@ -360,6 +361,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // An input of every run, recording ones too: the digests a map keeps follow it. Only when on,
         // so a build without it keeps the key it had.
         if (lineEndingsStrict) test.inputs.property("yoriwake.lineEndingsStrict", true)
+        if (lineEndingsStrict && (selecting || runPlan.complementing)) runAgainOnOtherLineEndings(test, mapDir, project.rootDir)
         val buildOutputStrict = values[SettingsCatalog.buildOutputStrict]
         if (buildOutputStrict) {
             test.inputs.property("yoriwake.buildOutputStrict", true)
@@ -436,7 +438,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         )
         // After it, so its action runs before the parallelism action turns the engines' switches
         // off: a selecting run compares the host's own values, which it keeps.
-        recordEnvironment(test, mapDir, selecting, environment, dependencyOutputs(project, test), strictStart)
+        recordEnvironment(test, mapDir, selecting, environment, dependencyOutputs(project, test), strictStart, lineEndingsStrict)
         recordTaskFacts(test, mapDir)
         if (runPlan.declines.isEmpty()) {
             // Registered before the marker's deletion, so it runs after it and may write one.
@@ -691,6 +693,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         rules: EnvironmentFingerprint.Rules,
         outputs: Provider<Set<File>>,
         strictStart: StrictStart,
+        lineEndingsStrict: Boolean,
     ) {
         val pending = File(mapDir, EnvironmentFingerprint.PENDING_FILE)
         val inputsPending = File(mapDir, TestInputs.PENDING_FILE)
@@ -716,7 +719,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 .onFailure { test.logger.info("[yoriwake] ${test.path}: no environment fingerprint recorded ($it)") }
             // None recorded: until the next capture records one, a build file's edit forces, or with
             // narrowDependencies is judged by its text.
-            runCatching { TestInputs.writePending(mapDir, testInputsView(test, rootDir, outputs.orNull), rules, protection) }
+            runCatching { TestInputs.writePending(mapDir, testInputsView(test, rootDir, outputs.orNull), rules, protection, lineEndingsStrict) }
                 .onFailure { test.logger.info("[yoriwake] ${test.path}: no test inputs recorded ($it)") }
             runCatching { ValueDigests.writeNoted(mapDir, protection) }
         }
@@ -1241,6 +1244,18 @@ internal class TestTaskWiring(internal val settings: Settings) {
         }
         test.outputs.upToDateWhen { !stale(it as Test) }
         test.outputs.doNotCacheIf("how its test JVM starts hides what a strict setting looks for") { stale(it as Test) }
+    }
+
+    /**
+     * Under `lineEndingsStrict`, keeps a narrowed result found with other bytes of a tracked file the
+     * tests read by path from standing in for this run: git reports no change, so no input holds it.
+     */
+    private fun runAgainOnOtherLineEndings(test: Test, mapDir: File, rootDir: File) {
+        val differs = {
+            !MapReader.noMap(mapDir) && TestInputs.trackedReads(mapDir, rootDir).let { it == null || it.read.isNotEmpty() || it.converted.isNotEmpty() }
+        }
+        test.outputs.upToDateWhen { !differs() }
+        test.outputs.doNotCacheIf("a tracked file its tests read by path has other line endings than the map's, or it cannot be told") { differs() }
     }
 
     /**

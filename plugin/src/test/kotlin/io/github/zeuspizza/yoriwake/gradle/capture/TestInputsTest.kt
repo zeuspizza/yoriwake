@@ -173,6 +173,100 @@ class TestInputsTest {
         assertEquals(mapOf(".env" to true), TestInputs.builtReads(mapDir, root, key))
     }
 
+    private fun git(root: File, vararg arguments: String) = assertEquals(
+        0, ProcessBuilder(listOf("git", "-c", "user.email=t@example.com", "-c", "user.name=t") + arguments).directory(root)
+            .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor(), arguments.joinToString(" "),
+    )
+
+    /** `docs/expected.txt` and `docs/größe.txt`, tracked, checked out with `\r\n` when [crlf]; `built.txt` is not tracked. */
+    private fun checkout(name: String, crlf: Boolean): File = File(dir, name).apply {
+        val ending = if (crlf) "\r\n" else "\n"
+        File(this, "docs").mkdirs()
+        git(this, "init", "-q")
+        git(this, "config", "core.autocrlf", "$crlf")
+        listOf("docs/expected.txt", "docs/größe.txt").forEach { File(this, it).writeText("one$ending") }
+        git(this, "add", ".")
+        File(this, "built.txt").writeText("built\n")
+    }
+
+    private fun touch(path: String, jvm: String = "w", kind: String = AgentContract.RESOURCE_READ) = Tsv.join(jvm, "1", kind, path)
+
+    private val recordedReads = touch(AgentContract.RESOURCE_RECORDED_SOURCES, kind = AgentContract.RESOURCE_RECORDED)
+
+    /** A map of JVM `w`, recorded in [root] with these [touches], under `lineEndingsStrict` unless [strict] is false. */
+    private fun recordedIn(root: File?, vararg touches: String, strict: Boolean = true) {
+        File(mapDir, AgentContract.POSITIONS_FILE).writeText(Tsv.join("w", "1", "A") + "\n")
+        TestInputs.writePending(mapDir, view(), rules(), trackedReads = strict)
+        val pending = checkNotNull(TestInputs.readPending(mapDir))
+        TestInputs.write(
+            mapDir, emptyList(), listOf("w"),
+            TestInputs.withBuiltReads(mapDir, pending, touches.toList(), root, emptyList(), jvms = listOf("w")),
+        )
+    }
+
+    @Test
+    fun `a tracked file a test read differs in a checkout with other line endings, whatever its name`() {
+        recordedIn(checkout("here", crlf = true), recordedReads, touch("docs/expected.txt"), touch("docs/größe.txt"), touch("built.txt"))
+
+        val there = checkNotNull(TestInputs.trackedReads(mapDir, checkout("there", crlf = false)))
+        assertEquals(setOf("docs/expected.txt", "docs/größe.txt"), there.read)
+        assertEquals(emptySet(), there.converted)
+        assertEquals(emptySet(), checkNotNull(TestInputs.trackedReads(mapDir, File(dir, "here"))).read)
+        assertEquals(Verdict.Matches, TestInputs.check(mapDir, view(), rules()))
+        assertEquals(setOf("built.txt"), TestInputs.builtReads(mapDir, File(dir, "here"))?.keys)
+    }
+
+    @Test
+    fun `a tracked file whose name is secret is kept by its line endings alone, and still differs by them`() {
+        fun environmentFile(name: String, crlf: Boolean) = checkout(name, crlf).also { root ->
+            File(root, ".env.test").writeText("PASSWORD=hunter2" + if (crlf) "\r\n" else "\n")
+            git(root, "add", ".env.test")
+        }
+        val here = environmentFile("here", crlf = true)
+        recordedIn(here, recordedReads, touch(".env.test"))
+
+        assertContains(mapFiles(), "tracked:.env.test\tendings:1/1")
+        assertEquals(emptySet(), checkNotNull(TestInputs.trackedReads(mapDir, here)).read)
+        assertEquals(setOf(".env.test"), checkNotNull(TestInputs.trackedReads(mapDir, environmentFile("there", crlf = false))).read)
+    }
+
+    @Test
+    fun `a test JVM that may have read every file differs where the checkouts convert other files`() {
+        // One read of every file, and one JVM whose reads were not recorded.
+        for (touches in listOf(arrayOf(recordedReads, touch(AgentContract.FIRST_TOUCH_ANY)), emptyArray())) {
+            recordedIn(checkout("here", crlf = true), *touches)
+
+            val there = checkNotNull(TestInputs.trackedReads(mapDir, checkout("there", crlf = false)))
+            assertEquals(setOf("docs/expected.txt", "docs/größe.txt"), there.converted)
+            assertEquals(emptySet(), checkNotNull(TestInputs.trackedReads(mapDir, File(dir, "here"))).converted)
+            listOf("here", "there").forEach { File(dir, it).deleteRecursively() }
+        }
+    }
+
+    @Test
+    fun `no part of a listing is longer than a command line may be, and none is left out`() {
+        val paths = (1..2000).map { "services/billing/src/test/resources/golden/case-$it/expected.json" }
+        val parts = TestInputs.commandLines(paths)
+        assertEquals(paths, parts.flatten())
+        assertEquals(emptyList(), parts.filter { part -> part.sumOf { it.length + 5 } > 32_000 })
+        assertEquals(emptyList(), TestInputs.commandLines(emptyList()))
+    }
+
+    @Test
+    fun `a map recorded without the setting, or where git or the root was unknown, holds no tracked read to compare`() {
+        val root = checkout("here", crlf = false)
+        recordedIn(root, recordedReads, touch("docs/expected.txt"), strict = false)
+        assertEquals(null, TestInputs.trackedReads(mapDir, root))
+        assertFalse(TestInputs.TRACKED_READ in mapFiles())
+
+        recordedIn(null, recordedReads, touch("docs/expected.txt"))
+        assertEquals(null, TestInputs.trackedReads(mapDir, root))
+        recordedIn(File(dir, "no-checkout").apply { mkdirs() }, recordedReads, touch("docs/expected.txt"))
+        assertEquals(null, TestInputs.trackedReads(mapDir, root))
+        recordedIn(root, recordedReads)
+        assertEquals(emptySet(), checkNotNull(TestInputs.trackedReads(mapDir, root)).read)
+    }
+
     @Test
     fun `the files Surefire hands its test JVM, all system properties in one, are no file a test read`() {
         val root = File(dir, "root").apply { mkdirs() }

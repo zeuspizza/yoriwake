@@ -98,6 +98,31 @@ class ComplementFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `under lineEndingsStrict a record from a checkout that converts a file off the classpath leaves nothing out`(@TempDir root: File) {
+        val dir = File(root, "select")
+        val other = File(root, "complement")
+        val strict = "-Pyoriwake.lineEndingsStrict"
+        writeSample(dir)
+        // Every file but one is written alike by both checkouts, the test resources included.
+        File(dir, ".gitattributes").writeText("* eol=lf\ndocs/expected.txt !eol\n")
+        File(dir, "docs").mkdirs()
+        File(dir, "docs/expected.txt").writeText("one\ntwo\n")
+        committed(dir)
+        runner(dir, "test", strict).build()
+        changeAlpha(dir)
+        commit(dir, "change alpha")
+        runner(dir, "test", SELECT, BASE, strict).build()
+        assertEquals(setOf("XrayTest", "ZuluTest"), selectionRecord(dir)?.let(::ranIn))
+        git(root, "clone", "-q", "-c", "core.autocrlf=true", dir.absolutePath, other.absolutePath)
+        val saved = File(root, "saved").apply { File(dir, ".gradle/yoriwake").copyRecursively(this) }
+
+        val output = runner(other, "test", "-Pyoriwake.complement=${saved.absolutePath}", strict).build().output
+
+        assertEquals(everyTest, ranTests(other), output)
+        assertContains(output, "the test runtime classpath")
+    }
+
+    @Test
     fun `a fail-fast selecting run leaves no record, so a test whose result it dropped runs in the complement`(@TempDir dir: File) {
         captured(dir)
         File(dir, "src/main/java/dev/sample/Alpha.java").writeText(

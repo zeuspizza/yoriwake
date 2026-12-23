@@ -10,6 +10,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
 import io.github.zeuspizza.yoriwake.gradle.change.TransformedEntries
+import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.wiring.AgentJar
 import java.io.File
 import java.security.MessageDigest
@@ -364,7 +365,12 @@ internal object SelectionRecord {
         }
         (followed.entries + content.entries).firstOrNull { it.value == ClasspathFiles.UNREADABLE }
             ?.let { return unmatched("${it.key} could not be read") }
-        return sha256(named + beside + followed.map { (key, digest) -> "$key $digest" } + content.map { (path, digest) -> "built $path $digest" })
+        // Under lineEndingsStrict, what a test may read by its path too: the commit and a clean tree fix
+        // a tracked file but for how this checkout writes its line endings.
+        val converted = if (!text.byBytes) emptyList() else DoctorGaps.convertedText(ChangeDetection.directRunner(rootDir), listOf(""))
+            ?.map { "converted $it" }
+            ?: return unmatched("git could not say which files this checkout converts")
+        return sha256(converted + named + beside + followed.map { (key, digest) -> "$key $digest" } + content.map { (path, digest) -> "built $path $digest" })
     }
 
     // The reason rides in the digest so that a complement refusing over it can say why.

@@ -258,6 +258,12 @@ internal object ValueDigests {
         /** Whether the file at [path] is stored keyed or withheld. */
         fun hidesFile(path: String) = secretName(listOf(path), file = true) != null
 
+        /** [hidesFile] of what a test read at [path] below [root], by every name it goes by ([TestInputs.namesOf]); notes one left guessable. */
+        fun hidesRead(root: File, path: String): Boolean {
+            val names = TestInputs.namesOf(root, path)
+            return (secretName(names, file = true) != null).also { hidden -> if (!hidden) left(names, file = true) }
+        }
+
         /** What is stored of a [value] [secretName] named; [openEnded] when where it ends in its text was a guess. */
         fun form(salt: ByteArray, component: String, value: String?, openEnded: Boolean = false): String = when {
             // The key's own value is not even digested under itself.

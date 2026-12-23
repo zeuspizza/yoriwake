@@ -339,7 +339,7 @@ internal class Recording(
                 )
             }
                 .onFailure { log.debug("[yoriwake] ${project.artifactId}: no test inputs recorded ($it)") }.getOrNull()
-                ?.also { view -> environment?.let { (_, rules) -> runCatching { TestInputs.writePending(mapDir, view, rules, protection) } } }
+                ?.also { view -> environment?.let { (_, rules) -> runCatching { TestInputs.writePending(mapDir, view, rules, protection, text.byBytes) } } }
         }
         runCatching { ValueDigests.writeNoted(mapDir, protection) }
         val identities = moduleIdentities(project)

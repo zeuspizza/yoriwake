@@ -1332,7 +1332,8 @@ Three things differ:
   endings runs every test, as `classpath-files-changed`. A test that asserts a text resource's exact
   bytes can pass in one checkout and fail in the other, and selection does not see that; pin such a
   file with `eol=` in `.gitattributes` so every checkout writes it alike, or set
-  [`lineEndingsStrict`](#closing-the-known-gaps), which compares every classpath file by its bytes.
+  [`lineEndingsStrict`](#closing-the-known-gaps), which compares every classpath file, and every
+  tracked file a test opens by its path, by its bytes.
 - **Native libraries.** No Windows build is on the [reviewed list](#native-libraries), so on
   Windows every native library applies the wide rule.
 
@@ -2834,9 +2835,12 @@ element.
   not used. Within one checkout, only a file rewritten with other line endings counts as changed
   that did not before. Set it on the runs that record too: a map recorded without it leaves line
   endings out, so it runs every test (`classpath-files-unrecorded`) until one is recorded with it,
-  and a selection record made without it is not used. It covers what is on the test classpath: a
-  test that opens a tracked file by its path in the source tree still sees no change when only the
-  checkout's line endings differ, so pin that file. The doctor offers it when this checkout holds a
+  and a selection record made without it is not used. A tracked file a test opens by its path in the
+  source tree is compared the same way, by its content as the recording's checkout held it. A test
+  JVM that counts as reading every file (after it starts a child process, for one) runs its tests
+  from there on when the two checkouts convert different files; one a submodule holds counts then
+  only where a test opened it by its path. A selection record is used only where both checkouts
+  convert the same files, read by a test or not. The doctor offers it when this checkout holds a
   tracked file of the task's resource directories with `\r\n` that git keeps with `\n` and
   `.gitattributes` does not pin (`eol=`, `-text`); pinning the files a test reads byte for byte
   closes the gap without the setting.
@@ -2894,8 +2898,8 @@ element.
   leaves a test out only while each file the selecting run's map names holds what that run saw; one
   written while the map's tests ran, one named as secret, or one read only by a test the map does
   not hold, is not compared. On Gradle a test task whose files changed is not
-  up to date, and the results of a task whose tests read such files, or whose map does not say,
-  are kept out of the build cache. Set it on the runs that record too: a map recorded without it
+  up to date (one named as secret counts only for a run that selects), and the results of a task
+  whose tests read such files, or whose map does not say, are kept out of the build cache. Set it on the runs that record too: a map recorded without it
   runs every test (`classpath-files-unrecorded`) until one is recorded with it. What stays
   unseen: a class file, which counts as its class; a directory or an archive a test only lists,
   or looks a name up in; a file whose existence or size it only checks; a read by another process

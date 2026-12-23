@@ -37,7 +37,7 @@ internal object GuessableDigests {
         TestInputs.recorded(mapDir).forEach { record ->
             add(record, "env:", ::isSecret)
             add(record, "property:", ::isSecret)
-            listOf("file:", TestInputs.DEPENDENCY_OUTPUT, TestInputs.BUILT_READ).forEach { add(record, it, ::isSecretFile) }
+            listOf("file:", TestInputs.DEPENDENCY_OUTPUT, TestInputs.BUILT_READ, TestInputs.TRACKED_READ).forEach { add(record, it, ::isSecretFile) }
             if (JOINED.any(record::containsKey)) properties.filterTo(found) { name ->
                 isSecret(name) && "sys:$name" !in hidden && JOINED.none { SecretParts.nameOf(it, name) in record }
             }
