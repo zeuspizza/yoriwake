@@ -21,6 +21,7 @@ class MachineDefaultsTest {
 
     @Test
     fun `the zone is the one the system's file links to, else its content's`() {
+        assumeTrue(File.separatorChar == '/', "Windows has no such file, and turns the link's slashes round")
         val link = File(dir, "localtime")
         assumeTrue(runCatching { Files.createSymbolicLink(link.toPath(), File("/usr/share/zoneinfo/Europe/Vienna").toPath()) }.isSuccess)
         val none = File(dir, "absent")

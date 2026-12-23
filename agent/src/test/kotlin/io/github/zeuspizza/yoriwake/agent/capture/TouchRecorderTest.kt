@@ -525,7 +525,8 @@ class TouchRecorderTest {
                 out.putNextEntry(java.util.zip.ZipEntry(name.replace('.', '/') + ".class"))
                 out.write(bytes)
             }
-            return java.net.URLClassLoader(arrayOf(jar.toURI().toURL()), null).loadClass(name)
+            // Closed at once: Windows deletes no jar a loader still holds open.
+            return java.net.URLClassLoader(arrayOf(jar.toURI().toURL()), null).use { it.loadClass(name) }
         }
         val given = java.util.function.Supplier { listOf("-Xmx1g", "-javaagent:${File(dir, "agent.jar").path}=mode=x") }
         assertTrue(TouchRecorder.ofAnAgent(loadedFrom("agent.jar", "a.Premain"), given))
