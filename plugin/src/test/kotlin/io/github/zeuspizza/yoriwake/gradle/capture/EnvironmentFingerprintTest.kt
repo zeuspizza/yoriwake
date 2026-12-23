@@ -715,6 +715,33 @@ class EnvironmentFingerprintTest {
     }
 
     @Test
+    fun `the state of the files read changes with what they hold, whatever the map holds`() {
+        File(mapDir, AgentContract.COVERAGE_FILE).writeText("")
+        File(mapDir, AgentContract.MAP_SCHEMA_VERSION_FILE).writeText("another")
+        val read = File(dir, "build/state.txt").apply { parentFile.mkdirs(); writeText("a") }
+        CoverageDecoder.writeClasspathFilesTo(File(mapDir, CoverageDecoder.RESOURCE_DIGESTS_FILE), mapOf("read-by-path:build/state.txt" to "written", "read-by-path:#recorded" to "true"))
+        fun state(buildOutput: Boolean = true) = readsState(mapDir, dir, buildOutput, lineEndings = false)
+        val first = state()
+        assertEquals(first, state())
+        read.writeText("b")
+        assertTrue(state() != first)
+        assertEquals("", state(buildOutput = false))
+        assertEquals("", readsState(File(dir, "none"), dir, buildOutput = true, lineEndings = true))
+    }
+
+    @Test
+    fun `a map without the zone names the setting that compares it, before any other of strict's`() {
+        recordedUnder(started())
+        val strict = EnvironmentFingerprint.Rules(
+            emptyList(), emptyList(), "/work/checkout", "/home/ci/.gradle", "/home/ci",
+            jvmArguments = true, zoneAndLocale = true, environmentReads = true, doFirstEnvironment = true,
+        )
+        val reason = assertIs<Verdict.Changed>(check(started().copy(localeFrom = MachineDefaults.LocaleFrom.ARGUMENTS), strict)).reason
+        assertContains(reason, "zoneAndLocaleStrict compares tz.zone, and the map holds none")
+        assertContains(assertIs<Verdict.Changed>(check(started(), strict)).reason, "zoneAndLocaleStrict compares locale, and the map holds none")
+    }
+
+    @Test
     fun `two JVMs whose tests read other variables are each compared by their own`() {
         val environment = mapOf("DB_MODE" to "a", "CACHE" to "on")
         recordedReading(setOf("DB_MODE"), environment, jvm = "first")
