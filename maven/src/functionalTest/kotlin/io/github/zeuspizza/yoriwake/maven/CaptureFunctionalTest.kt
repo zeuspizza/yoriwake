@@ -130,6 +130,47 @@ class CaptureFunctionalTest {
         assertContains(offered, "<buildOutputStrict>true</buildOutputStrict>")
     }
 
+    @Test
+    fun `under lineEndingsStrict a file read by its source path runs its reader in a checkout with other line endings`(@TempDir root: File) {
+        val origin = FunctionalMaven.copy(FunctionalMaven.demo, File(root, "origin"))
+        File(origin, ".gitignore").writeText("target/\n.yoriwake/\n")
+        File(origin, "docs/data.txt").apply { parentFile.mkdirs() }.writeText("one\ntwo\n")
+        File(origin, "lib/src/test/java/dev/demo/lib/DataTest.java").writeText(
+            """
+            package dev.demo.lib;
+            import org.junit.jupiter.api.Test;
+            class DataTest {
+                @Test void reads() throws Exception {
+                    try (var in = new java.io.FileInputStream("../docs/data.txt")) { in.readAllBytes(); }
+                }
+            }
+            """.trimIndent()
+        )
+        git(origin, "init", "-q")
+        git(origin, "add", ".")
+        git(origin, "commit", "-q", "-m", "demo")
+        fun clone(name: String, converts: Boolean) = File(root, name).also {
+            git(root, "clone", "-q", "-c", "core.autocrlf=$converts", origin.absolutePath, it.absolutePath)
+        }
+        val captures = clone("captures", converts = true)
+        FunctionalMaven.run(maven, captures, "verify", "-pl", "lib", "-Dyoriwake.lineEndingsStrict").succeeded()
+        fun selected(name: String, converts: Boolean): String {
+            val selects = clone(name, converts)
+            File(captures, ".yoriwake/yoriwake").copyRecursively(File(selects, ".yoriwake/yoriwake"))
+            // Not an empty change set, which runs everything.
+            File(selects, "lib/src/main/java/dev/demo/lib/Greeter.java").appendText("// again\n")
+            return FunctionalMaven.run(
+                maven, selects, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD", "-Dyoriwake.lineEndingsStrict",
+            ).succeeded().output
+        }
+
+        val other = selected("other", converts = false)
+        assertContains(other, "so the tests that read them by path run: docs/data.txt")
+        assertTrue("Running dev.demo.lib.DataTest" in other, other)
+        val same = selected("same", converts = true)
+        assertFalse("so the tests that read them by path run" in same, same)
+    }
+
     @ParameterizedTest(name = "Maven {0}")
     @ValueSource(strings = ["3.9.16", "4.0.0-rc-7"])
     fun `a full run captures each module and dates its map`(version: String, @TempDir dir: File) {

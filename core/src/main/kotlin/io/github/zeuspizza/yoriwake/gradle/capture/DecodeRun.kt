@@ -537,7 +537,7 @@ internal class DecodeRun(
                 withReadsByPath = { table, reads ->
                     ReadByPath.recorded(
                         table, reads, facts.buildDirs.values, runCatching { facts.classpathFiles() }.getOrDefault(emptyList()), rootDir,
-                        hides = { path -> protection.hidesFile(path).also { hidden -> if (!hidden) protection.left(listOf(path), file = true) } },
+                        hides = { path -> protection.hidesRead(rootDir, path) },
                     )
                 },
                 // Asked only once records were merged, which only a dating capture does. Every path

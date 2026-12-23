@@ -1067,14 +1067,24 @@ class GeneratedClasspathFilesFunctionalTest : FunctionalTestSupport() {
         assertTrue(output.contains("app/build/resources/test/info.properties (changed)"), output)
     }
 
-    /** A test that reads a tracked text resource, one that does not, and a commit holding both. */
-    private fun textResourceProject(dir: File) {
+    /**
+     * A test that reads a tracked text resource, or with [byPath] a file by its source path, one that
+     * does not, and a commit holding both.
+     */
+    private fun textResourceProject(dir: File, byPath: Boolean = false, child: Boolean = false) {
+        val start = if (child) "new ProcessBuilder(\"git\", \"--version\").start().waitFor();" else ""
+        val read = when {
+            // What it reads itself would run it too.
+            child -> "new java.io.ByteArrayInputStream(new byte[1])"
+            byPath -> "new java.io.FileInputStream(\"docs/data.txt\")"
+            else -> "getClass().getResourceAsStream(\"/data.txt\")"
+        }
         build(
             dir,
             "build.gradle.kts" to minimalBuild,
             oneClass,
             betaClass,
-            "src/test/resources/data.txt" to "one\ntwo\n",
+            (if (byPath) "docs/data.txt" else "src/test/resources/data.txt") to "one\ntwo\n",
             "src/test/java/dev/sample/AlphaTest.java" to """
                 package dev.sample;
                 import org.junit.jupiter.api.Test;
@@ -1082,7 +1092,8 @@ class GeneratedClasspathFilesFunctionalTest : FunctionalTestSupport() {
                 class AlphaTest {
                     @Test void reads() throws Exception {
                         assertEquals(2, new Alpha().twice(1));
-                        try (var in = getClass().getResourceAsStream("/data.txt")) { assertEquals(true, in.readAllBytes().length > 0); }
+                        $start
+                        try (var in = $read) { assertEquals(true, in.readAllBytes().length > 0); }
                     }
                 }
             """.trimIndent(),
@@ -1104,10 +1115,12 @@ class GeneratedClasspathFilesFunctionalTest : FunctionalTestSupport() {
      */
     private fun acrossCheckouts(
         root: File, capturing: Boolean, selecting: Boolean, vararg flags: String, readers: Set<String> = emptySet(),
-        captureFlags: List<String> = flags.toList(),
+        captureFlags: List<String> = flags.toList(), byPath: Boolean = false,
+        /** What happens to the copied map before the selecting run. */
+        change: (File) -> Unit = {}, child: Boolean = false,
     ): String {
         val origin = File(root, "origin").apply { mkdirs() }
-        textResourceProject(origin)
+        textResourceProject(origin, byPath, child)
         val captures = File(root, "captures")
         val selects = File(root, "selects")
         git(root, "clone", "-q", "-c", "core.autocrlf=$capturing", origin.absolutePath, captures.absolutePath)
@@ -1115,14 +1128,79 @@ class GeneratedClasspathFilesFunctionalTest : FunctionalTestSupport() {
         runner(captures, "test", *captureFlags.toTypedArray()).build()
         File(captures, ".gradle/yoriwake").copyRecursively(File(selects, ".gradle/yoriwake"))
         changeBeta(selects)
+        change(selects)
 
         // Explained before the run below, whose capture may date the map.
         val explained = runner(selects, "yoriwakeExplainTest", *flags).build().output
         val output = runner(selects, "test", "-Pyoriwake.select", *flags).build().output
 
         assertEquals(setOf("dev.sample.BetaTest") + readers, ranTests(selects), output)
-        assertEquals("data.txt (changed)" in output, "data.txt (changed)" in explained, explained)
+        for (named in listOf("data.txt (changed)", TRACKED_READ)) assertEquals(named in output, named in explained, explained)
         return output
+    }
+
+    @Test
+    fun `under lineEndingsStrict a file read by its source path runs its reader in a checkout with other line endings`(@TempDir root: File) {
+        for (capturing in listOf(true, false)) {
+            val output = acrossCheckouts(
+                File(root, "$capturing").apply { mkdirs() }, capturing, !capturing, "-Pyoriwake.lineEndingsStrict",
+                readers = setOf("dev.sample.AlphaTest"), byPath = true,
+            )
+
+            assertContains(output, TRACKED_READ)
+        }
+        val same = acrossCheckouts(File(root, "same").apply { mkdirs() }, true, true, "-Pyoriwake.lineEndingsStrict", byPath = true)
+        assertFalse(TRACKED_READ in same, same)
+        val unset = acrossCheckouts(File(root, "unset").apply { mkdirs() }, true, false, byPath = true)
+        assertFalse(TRACKED_READ in unset, unset)
+    }
+
+    @Test
+    fun `under lineEndingsStrict a file rewritten with other line endings leaves no selecting run up to date`(@TempDir dir: File) {
+        textResourceProject(dir, byPath = true)
+        git(dir, "config", "core.autocrlf", "input")
+        val strict = "-Pyoriwake.lineEndingsStrict"
+        runner(dir, "test", strict).build()
+        changeBeta(dir)
+        val select = arrayOf("test", "-Pyoriwake.select", strict)
+        runner(dir, *select).build()
+        assertEquals(setOf("dev.sample.BetaTest"), ranTests(dir))
+        assertEquals(TaskOutcome.UP_TO_DATE, runner(dir, *select).build().task(":test")?.outcome)
+
+        File(dir, "docs/data.txt").writeText("one\r\ntwo\r\n")
+        val output = runner(dir, *select).build().output
+
+        assertEquals(setOf("dev.sample.AlphaTest", "dev.sample.BetaTest"), ranTests(dir), output)
+        assertContains(output, TRACKED_READ)
+    }
+
+    @Test
+    fun `under lineEndingsStrict a map without the bytes of what tests read by path runs every test`(@TempDir root: File) {
+        // As one recorded before they were: the classpath digests alone say the setting was on.
+        val output = acrossCheckouts(
+            root, capturing = true, selecting = true, "-Pyoriwake.lineEndingsStrict", readers = setOf("dev.sample.AlphaTest"), byPath = true,
+            change = { dir -> File(dir, ".gradle/yoriwake").walk().single { it.name == "test-inputs-blocks.tsv" }.writeText("") },
+        )
+
+        assertContains(output, "the map does not hold the bytes of the tracked files its tests read by path")
+    }
+
+    @Test
+    fun `under lineEndingsStrict a test that started a process runs where the checkouts convert other files, and a full run records`(@TempDir root: File) {
+        val output = acrossCheckouts(
+            root, capturing = true, selecting = false, "-Pyoriwake.lineEndingsStrict", readers = setOf("dev.sample.AlphaTest"), byPath = true, child = true,
+        )
+        assertContains(output, "the tests that may have read every file run")
+        val selects = File(root, "selects")
+        val rows = File(selects, ".gradle/yoriwake").walk().filter { it.name == "decisions.tsv" }.flatMap { it.readLines() }.filter { "AlphaTest" in it }.toList()
+        assertTrue(rows.any { "shares-jvm-moved-classpath-file" in it }, rows.toString())
+
+        // A path coverage cannot see alone: nothing to learn, but the map's bytes are another checkout's.
+        File(root, "captures/.gradle/yoriwake").copyRecursively(File(selects, ".gradle/yoriwake"), overwrite = true)
+        git(selects, "checkout", "--", ".")
+        File(selects, "notes.txt").writeText("x")
+        val full = runner(selects, "test", "-Pyoriwake.select", "-Pyoriwake.lineEndingsStrict").build().output
+        assertFalse("the map already covers this commit" in full, full)
     }
 
     @Test
@@ -1213,5 +1291,9 @@ class GeneratedClasspathFilesFunctionalTest : FunctionalTestSupport() {
         assertContains(output, "generated.txt (changed)")
         // No test read it, so only the change's own test runs.
         assertEquals(setOf("dev.sample.BetaTest"), ranTests(dir), output)
+    }
+
+    private companion object {
+        const val TRACKED_READ = "though git reports no change (line endings), so the tests that read them by path run: docs/data.txt"
     }
 }

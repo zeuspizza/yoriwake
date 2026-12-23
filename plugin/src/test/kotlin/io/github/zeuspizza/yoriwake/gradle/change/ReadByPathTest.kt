@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
+import io.github.zeuspizza.yoriwake.gradle.capture.ValueDigests
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -190,6 +191,19 @@ class ReadByPathTest {
 
         hidden.delete()
         assertEquals(emptyList(), recorded(record("build/env/.env", hides = { true })).written, "one that is not there holds nothing")
+    }
+
+    @Test
+    fun `a file read through a link is hidden when the file it leads to is named as secret`() {
+        val secret = aged(file("secrets/db.properties", "PIN=1234"))
+        val link = File(root, "build/cfg/db.properties").apply { parentFile.mkdirs() }
+        org.junit.jupiter.api.Assumptions.assumeTrue(runCatching { Files.createSymbolicLink(link.toPath(), secret.toPath()) }.isSuccess)
+        val protection = ValueDigests.Protection(listOf("secrets/db.properties"), null)
+
+        val kept = record("build/cfg/db.properties", hides = { protection.hidesRead(root, it) })
+
+        assertTrue(recorded(kept).digests.isEmpty(), "$kept")
+        assertEquals(listOf("build/cfg/db.properties"), recorded(kept).written)
     }
 
     @Test

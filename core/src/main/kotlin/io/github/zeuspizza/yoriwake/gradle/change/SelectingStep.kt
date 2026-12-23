@@ -22,6 +22,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.capture.CaptureDecision
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
+import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
 import io.github.zeuspizza.yoriwake.gradle.capture.decideCapture
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
@@ -214,6 +215,27 @@ internal object SelectingStep {
         // host's last look, after the build's own last actions.
         var handedOver = true
         var writtenByTests = emptyList<String>()
+        // Under lineEndingsStrict, the tracked files tests read by path: git reports no change of one
+        // that differs only as the two checkouts convert it. Null when the map or git cannot tell.
+        val tracked = if (inputs.text.byBytes && !noMap) TestInputs.trackedReads(mapDir, rootDir)
+        else TestInputs.TrackedReads(emptySet(), emptySet())
+        // Any file of those only one checkout converts opens the window of a JVM that read every file.
+        val readHere = (tracked?.read.orEmpty() - paths.toSet()).sorted()
+        val convertedHere = (tracked?.converted.orEmpty() - paths.toSet()).minOrNull()
+        val movedReads = readHere + listOfNotNull(convertedHere)
+        if (readHere.isNotEmpty()) {
+            host.lifecycle(
+                "[yoriwake] ${host.name}: ${readHere.size} tracked file(s) hold other bytes here than where the map was " +
+                    "recorded, though git reports no change (line endings), so the tests that read them by path run: " +
+                    readHere.take(REPORTED).joinToString() + if (readHere.size > REPORTED) ", ..." else ""
+            )
+        }
+        if (convertedHere != null) {
+            host.lifecycle(
+                "[yoriwake] ${host.name}: this checkout and the map's write other line endings ($convertedHere, for one), so the " +
+                    "tests that may have read every file run"
+            )
+        }
         val classpathFiles = classpathFilesRule(
             mapDir, classpathFacts, inputs.text, bump?.discount ?: { false }, inputs.stampedFiles,
             leftOut = { host.lifecycle("[yoriwake] ${host.name}: ${stampedFilesLine(it, mapDir)}") },
@@ -224,6 +246,13 @@ internal object SelectingStep {
             writtenByTests = { writtenByTests = it },
         ) { compared ->
             handedOver = host.handOver(compared)
+        }.let { verdict ->
+            // As for a map whose digests leave line endings out: this run records what is missing.
+            if (tracked != null || verdict != ClasspathFilesVerdict.Unchanged && verdict !is ClasspathFilesVerdict.Handed) verdict
+            else ClasspathFilesVerdict.Unrecorded(
+                "the map does not hold the bytes of the tracked files its tests read by path, or git could not say which " +
+                    "files this checkout converts, and lineEndingsStrict compares them"
+            )
         }.let { verdict ->
             // Nothing for the last look to compare against, so nothing vouches for what the build's
             // own last actions write.
@@ -254,6 +283,7 @@ internal object SelectingStep {
             .let { if (bump == null) it else it.withMovedFiles((it.movedFiles + bump.paths + bump.builtReads).distinct().sorted()) }
             // What the tests read in them when the map was recorded is unknown, so nothing says it is the same now.
             .let { if (writtenByTests.isEmpty()) it else it.withMovedFiles((it.movedFiles + writtenByTests).distinct().sorted()) }
+            .let { if (movedReads.isEmpty() || it.forces) it else it.withMovedFiles((it.movedFiles + movedReads).distinct().sorted()) }
         if (writtenByTests.isNotEmpty() && !widening.forces) host.lifecycle("[yoriwake] ${host.name}: ${ReadByPath.writtenLine(writtenByTests)}")
         // Only now are the classes that inlined a changed source known, and the scan's answer with them.
         val established = establishAfterWidening(
@@ -412,7 +442,7 @@ internal object SelectingStep {
             learnable = scoped.change.classPrefixes,
             // A map whose classpath files moved, or that records none, is not current: the run
             // forces, and its capture records them as they are now.
-            ageKnown = classpathFiles == ClasspathFilesVerdict.Unchanged,
+            ageKnown = classpathFiles == ClasspathFilesVerdict.Unchanged && movedReads.isEmpty(),
             flag = host::flag,
         )
         applyCapture(host, mapDir, inputs.observing, capture)
