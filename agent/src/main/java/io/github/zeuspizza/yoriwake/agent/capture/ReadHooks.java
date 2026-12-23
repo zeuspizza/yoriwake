@@ -380,6 +380,12 @@ final class ReadHooks {
         {"jdk/internal/module/ModuleReferences$ExplodedModuleReader", "read", "(Ljava/lang/String;)Ljava/util/Optional;", "1"},
     };
 
+    /** A file opened by its name in a directory held open, past the provider, hooked where this platform has it. */
+    static final String[][] HANDLE_READS = {
+        {"sun/nio/fs/UnixSecureDirectoryStream", "newByteChannel",
+            "(Ljava/nio/file/Path;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/SeekableByteChannel;", "-1"},
+    };
+
     /** A directory listed relative to an open handle, hooked where this platform has it. */
     static final String[][] HANDLE_LISTINGS = {
         {"sun/nio/fs/UnixSecureDirectoryStream", "newDirectoryStream",
@@ -520,6 +526,7 @@ final class ReadHooks {
             holder.getField("LIST").set(null, listings);
             holder.getField("GRANT").set(null, grants);
             addAll(readHooks, READS, "SINK", false);
+            addAll(readHooks, HANDLE_READS, "SINK", true);
             providerWhy = addProviderHooks(readHooks);
             if (attributes != null) {
                 // The file system's root: a directory, which records nothing.

@@ -158,6 +158,15 @@ public final class PremainScript {
                 }
             }
         });
+        listing("open-through-handle", () -> {
+            Files.write(Paths.get(root, "held.txt"), new byte[] {1});
+            try (DirectoryStream<Path> directory = Files.newDirectoryStream(Paths.get(root))) {
+                if (directory instanceof SecureDirectoryStream) {
+                    ((SecureDirectoryStream<Path>) directory)
+                            .newByteChannel(Paths.get("held.txt"), java.util.Collections.singleton(java.nio.file.StandardOpenOption.READ)).close();
+                }
+            }
+        });
         System.setProperty(RUN_FINISHED_PROPERTY, "true");
     }
 

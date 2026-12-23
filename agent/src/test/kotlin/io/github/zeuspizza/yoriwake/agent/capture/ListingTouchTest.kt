@@ -46,6 +46,19 @@ class ListingTouchTest {
     }
 
     @Test
+    fun `a file opened by its name in a directory held open may be any, one opened by its whole path is that one`(@TempDir root: File) {
+        val recorder = recorder(root)
+        val whole = File(root, "docs/guide.md").apply { parentFile.mkdirs(); writeText("one") }
+
+        recorder.reads.read(arrayOf(handle, whole.toPath()))
+        assertEquals(listOf(AgentContract.TOUCH_RESOURCE to setOf("docs/guide.md")), drained(recorder).groupBy({ it.first }, { it }).map { (kind, rows) -> kind to below(root, rows) })
+        recorder.reads.read(arrayOf(handle, java.nio.file.Paths.get("guide.md")))
+        recorder.reads.read(arrayOf(handle, null))
+
+        assertEquals(listOf(AgentContract.TOUCH_ALL to "a file was opened by its name in a directory held open"), drained(recorder))
+    }
+
+    @Test
     fun `a directory beneath the root is kept once, as a file or a path, and one elsewhere is not`(
         @TempDir root: File, @TempDir elsewhere: File,
     ) {
