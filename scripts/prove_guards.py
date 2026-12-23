@@ -282,6 +282,7 @@ MAVEN_DECLINES = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Decli
 MAVEN_LISTENER = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ChainedListener.kt"
 MAVEN_DOCTOR = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/DoctorMojo.kt"
 MAVEN_RECORDING = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Recording.kt"
+MAVEN_COMPILED_SCOPE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/CompiledScope.kt"
 MAVEN_HOST_COVERAGE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/HostCoverage.kt"
 MAVEN_AGENT_JAR = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/AgentJarLocation.kt"
 MAVEN_RUN_DECLINES = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/RunDeclines.kt"
@@ -838,9 +839,9 @@ def maven_unit_suite():
     """The Maven plugin's unit tests of the classpath digest a Maven build stamps its record with,
     of the entry jar it nests, of the test results a replayed build reports, of what the trial
     refuses before any build, of where the agent jar is extracted, of the framework an execution is
-    reported on, and of the build's own JaCoCo file."""
+    reported on, of the build's own JaCoCo file, and of the packages its classes add to the scope."""
     done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--tests", "*McpJarBundleTest*", "--tests", "*ReplayTrialTest*", "--tests", "*TrialChecksTest*", "--tests", "*AgentJarLocationTest*",
-                   "--tests", "*RunDeclinesTest*", "--tests", "*HostCoverageTest*", "--rerun"])
+                   "--tests", "*RunDeclinesTest*", "--tests", "*HostCoverageTest*", "--tests", "*CompiledScopeTest*", "--rerun"])
     if done.returncode == 0:
         return []
     lines = (done.stdout + done.stderr).splitlines()
@@ -8817,6 +8818,56 @@ MUTATIONS = [
      ".filter { it.parentFile.name !in stale }",
      "",
      maven_unit_suite, "a run's records are added, and an earlier run's that could not be cleared are not"),
+    # The scope is derived before the build generates a source, so a build that meets its coverage check failed it.
+    ("Maven's JaCoCo agent leaves out the packages only generated sources declare", MAVEN_COMPILED_SCOPE,
+     "        rewritten.forEach { (name, value) -> project.properties.setProperty(name, value) }\n",
+     "",
+     maven_suite, "a package only generated sources declare counts as it does without the plugin"),
+    ("a declined Maven execution keeps the scope the sources alone gave", MAVEN_RECORDING,
+     "val patterns = compiledScope.of(project, outcome, listOf(host, toolOptionsOf(configuration), launcherOptionsOf(configuration)), log::warn)",
+     "val patterns by lazy { compiledScope.of(project, outcome, listOf(host, toolOptionsOf(configuration), launcherOptionsOf(configuration)), log::warn) }",
+     maven_suite, "an execution declined as it starts reports a generated package too"),
+    ("packages compiled in another module of the reactor are left out of Maven's scope", MAVEN_COMPILED_SCOPE,
+     ' || "${it.groupId}:${it.artifactId}:${it.version}" in used }',
+     " || used.isEmpty() }",
+     maven_suite, "a package only generated sources declare counts as it does without the plugin"),
+    ("compiled packages are added past what a command line holds", MAVEN_COMPILED_SCOPE,
+     "<= MAX_INCLUDES",
+     "<= Int.MAX_VALUE",
+     maven_suite, "more packages than a command line may hold leave the scope as the sources declare it, with a warning"),
+    ("the map drops the records of a package only generated sources declare", MAVEN_RECORDING,
+     "        val patterns = run.patterns.map",
+     "        val patterns = (wired[key] as? ScopeOutcome.Applied)?.patterns.orEmpty().map",
+     maven_suite, "a change behind a generated class runs the tests that ran it, integration tests on the same agent too"),
+    ("a second execution on one agent records under the scope before it was widened", MAVEN_COMPILED_SCOPE,
+     "setOfNotNull(derived, given[project.id], wider)",
+     "setOfNotNull(derived, wider.takeIf { given[project.id] == null })",
+     maven_suite, "a change behind a generated class runs the tests that ran it, integration tests on the same agent too"),
+    ("includes the build set itself are widened when they equal the derived ones", MAVEN_COMPILED_SCOPE,
+     "        is ScopeOutcome.AdoptedFromHost -> outcome.patterns\n",
+     "        is ScopeOutcome.AdoptedFromHost -> widen(project, outcome.patterns, options, warn)\n",
+     maven_suite, "includes the build sets are not widened, though they are the packages its sources declare"),
+    ("an agent's own includes are taken for the ones yoriwake gave it", MAVEN_COMPILED_SCOPE,
+     """(?=[,"'\\s]|$)""",
+     "",
+     maven_unit_suite, "other includes, the excludes and an agent without any are left alone"),
+    ("the scope is widened by a directory that holds no class", SCOPE,
+     '.filter { it.extension == "class" && it.name !in DECLARES_NO_CLASS && it.isFile }',
+     ".filter { it.name !in DECLARES_NO_CLASS && it.isFile }",
+     unit_suite, "classes the declared packages cover leave the scope as it was"),
+    ("a compiled package that only starts like a declared one counts as covered", SCOPE,
+     'else if (roots.none { name == it || name.startsWith("$it.") }) packages += name',
+     "else if (roots.none { name.startsWith(it) }) packages += name",
+     unit_suite, "a compiled package above a declared one stands for both, and one that only starts alike does not"),
+    ("a class compiled for a newer Java lies in no package", SCOPE,
+     "if (versioned) path.drop(3) else path",
+     "path",
+     unit_suite, "class files that lie in no package are resources, and a versioned one has its own package"),
+    # `*` would instrument every library class on the classpath for one generated class.
+    ("a class compiled into the default package widens the scope to everything", SCOPE,
+     "                if (name.isEmpty()) classes += simpleNames.map { it.substringBefore('$') }.filter(::namesPackage)\n",
+     "                if (name.isEmpty()) packages += DEFAULT_PACKAGE\n",
+     unit_suite, "a compiled class in the default package joins by its own name, its nested ones with it"),
 ]
 # THE TESTS EACH SUITE RUNS, so a change to a test selects the guards that test is what proves.
 SUITE_TESTS = {

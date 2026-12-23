@@ -246,4 +246,113 @@ class HostCoverageFunctionalTest {
         // The agent opens its file as its JVM starts, and leaves it empty.
         assertEquals(0L, File(project, "lib/target/jacoco.exec").length())
     }
+
+    /**
+     * [reactor], with `lib` compiling `org.gen.Made` from a source the build generates out of a
+     * template and the property `factor`, and `app` using it from a test and an integration test.
+     */
+    private fun generating(dir: File, agent: String = ""): File {
+        val project = reactor(dir, agent)
+        fun edit(path: String, from: String, to: String) =
+            File(project, path).run { check(from in readText()) { path }; writeText(readText().replace(from, to)) }
+        fun write(path: String, text: String) = File(project, path).run { parentFile.mkdirs(); writeText(text) }
+        edit("pom.xml", "<properties>", "<properties><factor>2</factor>")
+        edit(
+            "lib/pom.xml", "<build><plugins>",
+            "<build><plugins><plugin><artifactId>maven-resources-plugin</artifactId><executions><execution><id>generate</id>" +
+                "<phase>generate-sources</phase><goals><goal>copy-resources</goal></goals><configuration>" +
+                "<outputDirectory>\${project.build.directory}/generated</outputDirectory><resources><resource>" +
+                "<directory>templates</directory><filtering>true</filtering></resource></resources></configuration></execution>" +
+                "</executions></plugin><plugin><groupId>org.codehaus.mojo</groupId><artifactId>build-helper-maven-plugin</artifactId>" +
+                "<version>3.6.1</version><executions><execution><id>add</id><phase>generate-sources</phase><goals>" +
+                "<goal>add-source</goal></goals><configuration><sources><source>\${project.build.directory}/generated</source>" +
+                "</sources></configuration></execution></executions></plugin>",
+        )
+        write("lib/templates/org/gen/Made.java", mainClass("org.gen", "Made", "return n * \${factor};"))
+        write("lib/src/test/java/dev/sample/lib/MadeTest.java", testClass("dev.sample.lib", "MadeTest", "org.gen.Made"))
+        write("app/src/test/java/dev/sample/app/MadeAppTest.java", testClass("dev.sample.app", "MadeAppTest", "org.gen.Made"))
+        write("app/src/test/java/dev/sample/app/MadeIT.java", testClass("dev.sample.app", "MadeIT", "org.gen.Made"))
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "generated")
+        return project
+    }
+
+    private fun effectiveScopes(project: File) = File(project, ".yoriwake/yoriwake").listFiles()!!
+        .map { File(it, "effective-scope") }.filter(File::isFile).map { it.readLines().drop(1) }
+
+    @Test
+    fun `a package only generated sources declare counts as it does without the plugin`(@TempDir dir: File) {
+        val project = generating(dir)
+        FunctionalMaven.run(maven, project, "verify", off).succeeded()
+        val without = covered(project)
+        FunctionalMaven.run(maven, project, "clean", off).succeeded()
+
+        val output = FunctionalMaven.run(maven, project, "verify").succeeded().output
+
+        assertEquals(mapOf("Alpha" to 2, "Beta" to 2, "Made" to 2), without["lib/jacoco"])
+        assertEquals(without, covered(project), output)
+        val scopes = effectiveScopes(project)
+        assertEquals(3, scopes.size)
+        scopes.forEach { assertEquals(listOf("include\tdev.sample.app.*", "include\tdev.sample.lib.*", "include\torg.gen.*"), it) }
+    }
+
+    @Test
+    fun `a change behind a generated class runs the tests that ran it, integration tests on the same agent too`(@TempDir dir: File) {
+        val project = generating(dir)
+        // Failsafe then takes the agent Surefire's execution was given, its scope already widened.
+        File(project, "app/pom.xml").run { writeText(readText().replace("<goal>prepare-agent-integration</goal>", "<goal>help</goal>")) }
+        git(project, "commit", "-q", "-am", "one agent")
+        // On both runs: a property set on one only would run every test for that.
+        val lenient = arrayOf("-Dmaven.test.failure.ignore=true", "-Djacoco.haltOnFailure=false")
+        FunctionalMaven.run(maven, project, "verify", *lenient).succeeded()
+        File(project, "pom.xml").run { writeText(readText().replace("<factor>2<", "<factor>3<")) }
+        git(project, "commit", "-q", "-am", "two")
+
+        val result = FunctionalMaven.run(
+            maven, project, "clean", "verify", *lenient, "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1",
+        )
+
+        for (test in listOf("lib.MadeTest", "app.MadeAppTest", "app.MadeIT")) {
+            assertContains(result.output, Regex("FAILURE!.* dev\\.sample\\.$test"))
+        }
+        // It ends before its test JVM loads the generated class. In `app` every test reaches the changed `lib`.
+        assertFalse("Running dev.sample.lib.AlphaTest" in result.output, result.output)
+        assertFalse("running everything" in result.output, result.output)
+    }
+
+    @Test
+    fun `an execution declined as it starts reports a generated package too`(@TempDir dir: File) {
+        val project = generating(dir)
+        File(project, "lib/src/test/resources/junit-platform.properties").run {
+            parentFile.mkdirs()
+            writeText("junit.jupiter.execution.parallel.enabled=true\n")
+        }
+
+        val output = FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded().output
+
+        assertContains(output, "[yoriwake] lib surefire:test (default-test) declined, ")
+        assertEquals(mapOf("Alpha" to 2, "Beta" to 2, "Made" to 2), covered(project)["lib/jacoco"])
+    }
+
+    @Test
+    fun `more packages than a command line may hold leave the scope as the sources declare it, with a warning`(@TempDir dir: File) {
+        val project = generating(dir)
+        // Classes unpacked into the output directory, as a shaded library's are.
+        for (i in 1..120) File(project, "lib/src/main/resources/lib$i/${"long".repeat(10)}/Unpacked.class").run { parentFile.mkdirs(); writeBytes(byteArrayOf()) }
+
+        val output = FunctionalMaven.run(maven, project, "test", "-pl", "lib").succeeded().output
+
+        assertContains(output, "[yoriwake] lib: its compiled classes are in more packages than a command line may hold")
+        assertEquals(listOf(listOf("include\tdev.sample.app.*", "include\tdev.sample.lib.*")), effectiveScopes(project))
+    }
+
+    @Test
+    fun `includes the build sets are not widened, though they are the packages its sources declare`(@TempDir dir: File) {
+        val project = generating(dir, agent = "<includes><include>dev.sample.app.*</include><include>dev.sample.lib.*</include></includes>")
+
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Djacoco.haltOnFailure=false").succeeded()
+
+        assertEquals(listOf(listOf("include\tdev.sample.app.*", "include\tdev.sample.lib.*")), effectiveScopes(project))
+        assertEquals(mapOf("Alpha" to 2, "Beta" to 2), covered(project)["lib/jacoco"])
+    }
 }

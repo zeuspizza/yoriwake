@@ -274,4 +274,56 @@ class InstrumentationScopeTest {
         // A module with tests but no main sources is legitimate; the plugin must not fail its build.
         assertNull(InstrumentationScope.toIncludePatterns(emptySet()))
     }
+
+    private fun classes(root: File, vararg paths: String) =
+        root.also { paths.forEach { path -> File(root, path).run { parentFile.mkdirs(); writeBytes(byteArrayOf()) } } }
+
+    @Test
+    fun `a package only compiled classes are in joins the declared ones`(@TempDir dir: File) {
+        val output = classes(dir, "com/acme/Thing.class", "com/acme/inner/Part.class", "org/gen/Made.class", "org/gen/deep/More.class")
+
+        assertEquals(listOf("com.acme.*", "org.gen.*"), InstrumentationScope.widened(listOf("com.acme.*"), listOf(output)))
+    }
+
+    @Test
+    fun `a compiled package above a declared one stands for both, and one that only starts alike does not`(@TempDir dir: File) {
+        val output = classes(dir, "com/acme/Made.class", "com/acmeter/Read.class")
+
+        assertEquals(
+            listOf("com.acme.*", "com.acmeter.*"), InstrumentationScope.widened(listOf("com.acme.api.*"), listOf(output)),
+        )
+        assertEquals(listOf("com.acme.*", "com.acmeter.*"), InstrumentationScope.widened(listOf("com.acme.*"), listOf(output)))
+    }
+
+    @Test
+    fun `classes the declared packages cover leave the scope as it was`(@TempDir dir: File) {
+        val output = classes(
+            dir, "com/acme/Thing.class", "com/acme/inner/Part.class", "module-info.class",
+            "META-INF/versions/17/com/acme/Thing.class", "db/migration/V1.sql",
+        )
+
+        assertNull(InstrumentationScope.widened(listOf("com.acme.*"), listOf(output, File(dir, "missing"))))
+        assertNull(InstrumentationScope.widened(listOf("*"), listOf(classes(File(dir, "other"), "org/gen/Made.class"))))
+    }
+
+    @Test
+    fun `a compiled class in the default package joins by its own name, its nested ones with it`(@TempDir dir: File) {
+        val output = classes(dir, "Made.class", "Made\$Part.class", "com/acme/Thing.class")
+
+        val patterns = InstrumentationScope.widened(listOf("com.acme.*"), listOf(output))
+
+        assertEquals(listOf("com.acme.*", "Made", "Made?*"), patterns)
+        val matcher = org.jacoco.core.runtime.WildcardMatcher(patterns!!.joinToString(":"))
+        assertTrue(matcher.matches("Made") && matcher.matches("Made\$Part") && !matcher.matches("org.other.Made"))
+    }
+
+    @Test
+    fun `class files that lie in no package are resources, and a versioned one has its own package`(@TempDir dir: File) {
+        val output = classes(
+            dir, "some-fixture/Broken.class", "META-INF/Stray.class", "a\$b/Odd.class", "org/described/package-info.class",
+            "META-INF/versions/17/org/gen/\$Made.class",
+        )
+
+        assertEquals(listOf("com.acme.*", "org.gen.*"), InstrumentationScope.widened(listOf("com.acme.*"), listOf(output)))
+    }
 }

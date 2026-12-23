@@ -945,9 +945,14 @@ same.
     coverage. The added session holds every JVM's.
   - An agent that writes no file as its JVM exits (`output` other than `file`, `dumpOnExit=false`)
     gets none. A recording run then warns, since what is dumped from it lacks the tests' coverage.
-  - Without `<includes>` on `prepare-agent`, yoriwake scopes that agent to the packages found in the
-    reactor's sources before anything is generated. A package only generated sources declare is not
-    among them, so its classes count as uncovered: name all your packages in `<includes>` there.
+  - Without `<includes>` on `prepare-agent`, yoriwake scopes that agent to the reactor's own packages:
+    those its sources declare, and, once a test execution starts, those of the classes compiled into
+    the output directories of its module and of the reactor modules it depends on. Generated sources
+    therefore count, and a change to such a class runs the tests that ran it; over a map
+    recorded before 0.12.0 it runs every test, as it did, until the next complete recording. Where
+    the added packages would make the test JVM's command line too long for Windows, none is added
+    and the run warns: name them in `<includes>`. A reactor whose sources declare no package at all
+    is [declined](#maven) (`no-packages-derived`).
 - **On Maven, a run that leaves tests out** adds only the coverage of the tests it ran, and says so
   when a module declares a JaCoCo goal that reads it. JaCoCo appends, so without `clean` the file
   also holds earlier builds'. `jacoco:check` still runs and can fail a rule the whole suite meets:
