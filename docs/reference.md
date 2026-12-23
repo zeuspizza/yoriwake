@@ -1282,8 +1282,6 @@ in 0.10.0 too.
   yoriwake writes in `.yoriwake/`, so a recording build fails. Add
   `<excludes><exclude>.yoriwake/**</exclude></excludes>` to its `<configuration>`. RAT 0.16.1, 0.17
   and 0.18 pass without it.
-- **Maven, trying yoriwake with the `trial` goal:** a licence check of the project fails it. Turn
-  that check off for the trial ([The Maven trial](#the-maven-trial)).
 
 **Answers wrongly; no test is lost:**
 
@@ -2305,6 +2303,9 @@ and fails the trial through the executions it leaves `not-run`.
 - **What is tried.** `HEAD`, not your working tree: uncommitted changes and git-ignored files are
   not in the worktree, and the trial says how many paths it leaves out. A build that reads a file
   git ignores (a local properties file, a secret) fails there.
+- **A licence check** that lists untracked files refuses the two the trial adds,
+  `.mvn/extensions.xml` and `.yoriwake/`: skip it for the trial, with `-Drat.skip=true` for Apache
+  RAT up to 0.16 or `-Dlicense.skip=true` for `com.mycila:license-maven-plugin`.
 - **Refusals**, before any build: outside a git work tree; when the output directory,
   `-Dyoriwake.trial.output` (default `target/yoriwake-trial`), is inside the work tree and not
   ignored by git, holds the repository, or already holds files no trial wrote; on a Maven below
@@ -2316,9 +2317,6 @@ and fails the trial through the executions it leaves `not-run`.
   writes into your checkout by absolute path shows up here.
 - **A POM that declares yoriwake.** The trial's version runs in its place, under the POM's
   `<configuration>`, and the output says so.
-- **Known in 0.11.0, not fixed yet: a licence check of the project's own can fail the trial.** One
-  such as Apache RAT refuses the `.mvn/extensions.xml` the trial adds, before any test runs. Turn it
-  off for the trial with its own property (`rat.skip`).
 - **Options.** `-Dyoriwake.trial.keep` keeps the worktree and prints its path.
 - **The plugin's integrity.** Maven resolves the plugin from your plugin repositories, so a mirror
   must carry it; `--strict-checksums` (`-C`) makes Maven fail rather than warn on a checksum
@@ -2462,6 +2460,8 @@ holds; only how each commit is built differs:
   (merged with the commit's own), and JaCoCo's `prepare-agent` is added to each module whose POM
   has none. A commit from before the POM declared yoriwake or JaCoCo is therefore recorded and judged
   too; a copy of the plugin a commit's POM declares is switched off for the replay.
+- A licence check that refuses `.mvn/extensions.xml` or `.yoriwake/` fails every commit's build:
+  skip it with `-Drat.skip=true` or `-Dlicense.skip=true`, as for [the trial](#the-maven-trial).
 - Every commit is judged under HEAD's yoriwake `<configuration>`, not the one it declared; the
   report's conditions say so, and a resume with another configuration is refused.
 - A reactor where any module fails to build is listed as not built, with Maven's first `[ERROR]`

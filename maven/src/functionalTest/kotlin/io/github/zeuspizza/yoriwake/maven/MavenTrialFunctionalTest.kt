@@ -115,6 +115,39 @@ class MavenTrialFunctionalTest {
     }
 
     @Test
+    fun `a licence check that refuses the trial's own files is named with the switch that skips it`(@TempDir dir: File) {
+        // Lists only what the trial adds, so its outcome is those files' alone.
+        val project = reactor(
+            dir,
+            """
+            |    <plugins>
+            |      <plugin>
+            |        <groupId>org.apache.rat</groupId>
+            |        <artifactId>apache-rat-plugin</artifactId>
+            |        <version>0.15</version>
+            |        <inherited>false</inherited>
+            |        <configuration><includes><include>.mvn/**</include><include>.yoriwake/**</include></includes></configuration>
+            |        <executions><execution><phase>validate</phase><goals><goal>check</goal></goals></execution></executions>
+            |      </plugin>
+            |    </plugins>
+            |""".trimMargin(),
+        )
+
+        val result = FunctionalMaven.run(maven, project, trial)
+
+        assertEquals(1, result.exitCode, result.output)
+        val line = result.output.lines().single { "trial: the build failed: " in it }
+        assertContains(line, "org.apache.rat:apache-rat-plugin:0.15:check")
+        assertContains(line, "refuses those the trial adds to its worktree")
+        assertContains(line, "run it again with -Drat.skip=true")
+        assertFalse("git ignores" in line, line)
+
+        val skipping = FunctionalMaven.run(maven, project, trial, "-Drat.skip=true").succeeded()
+
+        assertContains(skipping.output, "TRIAL: PASS")
+    }
+
+    @Test
     fun `JaCoCo skipped for the only execution is never recorded, and fails the trial`(@TempDir dir: File) {
         val jacoco = """
             |    <plugins>

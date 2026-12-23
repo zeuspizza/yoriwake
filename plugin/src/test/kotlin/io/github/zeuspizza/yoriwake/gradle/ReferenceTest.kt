@@ -122,8 +122,9 @@ class ReferenceTest {
 
     @Test
     fun `every -D flag the reference names is in the code`() {
-        // The Maven plugin's flags are user properties, so its sources count too.
-        val pluginText = pluginSources.values.joinToString("\n") + "\n" + mavenText
+        // The Maven plugin's flags are user properties, so its sources count too, and so do the entry
+        // jar's, whose replay names the switches of a licence check.
+        val pluginText = mainText
         // Named whole, in a string or as `-D<name>` in a message: Develocity's `pts.enabled` is read
         // through Develocity's own extension, and the decline names it.
         val unknown = Regex("(?<![A-Za-z0-9])-D([A-Za-z][A-Za-z0-9._]*)").findAll(reference)
