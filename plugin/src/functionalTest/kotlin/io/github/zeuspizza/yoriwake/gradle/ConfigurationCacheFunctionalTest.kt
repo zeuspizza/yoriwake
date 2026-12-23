@@ -103,6 +103,26 @@ class ConfigurationCacheFunctionalTest : FunctionalTestSupport() {
         assertContains(second, "Configuration cache entry reused")
     }
 
+    @Test
+    fun `a selecting run stores no value of the environment in its entry, and reuses it when one changes`(@TempDir dir: File) {
+        // Gradle keeps a property the build script sets on the task.
+        val control = "\ntasks.test { systemProperty(\"control\", \"planted-control\") }\n"
+        capturedWithAlphaChanged(dir, minimalBuild + control, oneTest, secondTest)
+        // Entries are encrypted by default, so nothing in one could be found. Gradle 9 renamed the switch.
+        fun select(value: String) = runner(
+            dir, "test", "-Pyoriwake.select", "-Dorg.gradle.configuration-cache.internal.encryption=false",
+            "-Dorg.gradle.internal.configuration-cache.encryption=false",
+        ).withEnvironment(System.getenv() + ("PLANTED_VALUE" to value)).build().output
+
+        assertContains(select("planted-secret"), "Configuration cache entry stored")
+        // Without the last letter, on which the cache marks where a string ends.
+        val stored = File(dir, ".gradle/configuration-cache").walk().filter(File::isFile)
+            .flatMap { Regex("planted-(contro|secre)").findAll(it.readText(Charsets.ISO_8859_1)) }.map { it.value }.toSet()
+        // The control is the proof that the search sees what the cache holds.
+        assertEquals(setOf("planted-contro"), stored)
+        assertContains(select("planted-other"), "Configuration cache entry reused")
+    }
+
     private val alphaLeftOut = minimalBuild.replace(
         "tasks.test { useJUnitPlatform() }",
         "tasks.test { useJUnitPlatform(); filter { excludeTestsMatching(\"*AlphaTest\") } }",

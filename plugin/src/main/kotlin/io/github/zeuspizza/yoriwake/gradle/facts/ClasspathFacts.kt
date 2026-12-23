@@ -52,6 +52,8 @@ internal data class ClasspathFacts(
     override val buildFiles: Map<String, String> = emptyMap(),
     /** See [ClasspathView.handedPaths]; absent, or null here, when it cannot be told. */
     val handed: org.gradle.api.provider.Provider<Set<File>>? = null,
+    /** Set by [readingAtExecution] in place of [handed]; never stored. */
+    private val handedNow: (() -> Set<File>?)? = null,
     /** See [ClasspathView.closureModules]; absent, or null here, when it cannot be told. */
     val closure: org.gradle.api.provider.Provider<Set<String>>? = null,
     /** The build's digests of transformed jars; null for a task that declares no use of the service. */
@@ -100,7 +102,17 @@ internal data class ClasspathFacts(
 
     override fun agentCeiling(): String? = agentCeiling.readOrNull()
 
-    override fun handedPaths(): Set<File>? = handed.readOrNull()
+    override fun handedPaths(): Set<File>? = if (handedNow != null) handedNow.invoke() else handed.readOrNull()
+
+    /**
+     * These facts for the action of [test] itself, which reads what the task hands its JVM as it runs,
+     * where [classpathFacts] left that out.
+     */
+    fun readingAtExecution(test: Test): ClasspathFacts {
+        if (handed != null) return this
+        val paths by lazy { runCatching { handedPaths(test, rootDir, moduleDirs, buildPath) }.getOrNull() }
+        return copy(handedNow = { paths })
+    }
 
     override fun closureModules(): Set<String>? = closure.readOrNull()
 }
@@ -137,11 +149,15 @@ internal fun String.normalizeSeparators(): String = replace('\\', '/')
  *   Null means unknown and resolves the complete answer. Empty lets `declared` come back empty,
  *   which is safe only for callers whose facts never reach [modulesOnClasspath]. No default: the
  *   choice belongs at the call site.
+ * @param storesHanded false leaves out what the task hands its test JVM, for an action of the task
+ *   that reads it by [ClasspathFacts.readingAtExecution]: read here, the configuration cache would
+ *   store the value of every environment variable of the build, secrets included.
  */
 internal fun classpathFacts(
     project: Project,
     test: Test,
     changedPaths: Collection<String>?,
+    storesHanded: Boolean = true,
 ): ClasspathFacts {
     val memo = BuildMemo.of(project)
     // Counted, not timed: the walk inside `projectFacts` is timed, and nested timers would
@@ -200,7 +216,11 @@ internal fun classpathFacts(
     buildFiles = facts.buildFiles,
     // Read when the change set reaches outside this module, as `declared` is.
     // Absent, never thrown, when an input cannot be resolved: the configuration cache stores it.
-    handed = project.provider { if (reaches) runCatching { handedPaths(test, project.rootDir, facts.moduleDirs, project.rootProject.buildTreePath) }.getOrNull() else emptySet() },
+    handed = when {
+        !reaches -> project.provider { emptySet<File>() }
+        storesHanded -> project.provider { runCatching { handedPaths(test, project.rootDir, facts.moduleDirs, project.rootProject.buildTreePath) }.getOrNull() }
+        else -> null
+    },
     closure = if (reaches) dependencyClosure(project, test, facts.moduleDirs) else project.provider { emptySet<String>() },
     buildPath = project.rootProject.buildTreePath,
     // Read when the change set reaches outside this module, as `declared` is: resolving every

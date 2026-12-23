@@ -789,7 +789,8 @@ Not protected, listed or not, and with a key or without:
 
 Cache `.gradle/yoriwake`, never all of `.gradle`: Gradle itself keeps the test tasks' system
 properties as plain text in `.gradle/<version>/executionHistory`, and its configuration cache holds the
-environment of a build that ran `yoriwakeExplain<Task>`, without yoriwake's key.
+environment of a build that ran `yoriwakeExplain<Task>`, `yoriwakeQuery` or `yoriwakeDoctor`, without
+yoriwake's key; a build that only runs tests, selecting or not, adds no variable to it.
 
 The test JVM inherits `YORIWAKE_FINGERPRINT_KEY`, as it does any variable of the job. The most
 private choice stays to let tests read a secret from a variable of the CI job that no build script
@@ -1377,15 +1378,6 @@ in 0.10.0 too.
   missed none of the failures the replayed commits caused ("0 of m"). A possible miss, a test the
   setting left out that failed only inside the suite and passes alone (an order-dependent failure),
   does not keep it out. Read the possible misses in the replay's `settings.md` first.
-
-**Can leave a secret on disk:**
-
-- **Gradle, with the configuration cache on:** a run with `-Pyoriwake.select` stores the values of the
-  build's environment variables, secrets included, in its entry under `.gradle/configuration-cache`.
-  Plain Gradle and a recording run do not. Gradle encrypts entries by default, so it matters only
-  where that encryption is off, or where the directory is shared together with the Gradle user home,
-  which holds the key. Keep `.gradle/configuration-cache` out of such a cache or artifact, and delete
-  it where it was shared.
 
 ### Other limits
 
