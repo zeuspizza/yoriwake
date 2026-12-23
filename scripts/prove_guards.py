@@ -261,6 +261,7 @@ UNTRACKED_UNREAD = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/cha
 PROJECT_FACTS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/ProjectFacts.kt"
 EARLY_FILES = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/EarlyFiles.kt"
 MODULE_IDENTITIES = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/ModuleIdentities.kt"
+PACKAGE_ROOTS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/PackageRootsSource.kt"
 CLASSPATH_FACTS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts/ClasspathFacts.kt"
 COVERAGE_DECODER = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/CoverageDecoder.kt"
 LINE_ONLY = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/LineOnly.kt"
@@ -694,7 +695,7 @@ def unit_suite():
         [":plugin:test",
          "--tests", "*ChangeSelectionTest*", "--tests", "*AuditTest*", "--tests", "*BuildMemoTest*",
          "--tests", "*InstrumentationScopeTest*", "--tests", "*PathTreeTest*", "--tests", "*ModulesHoldingTest*", "--tests", "*EarlyFilesTest*", "--tests", "*EffectiveScopeTest*",
-         "--tests", "*StartScopeTest*", "--tests", "*AbsenceEvidenceTest*", "--tests", "*.CompiledScopeTest*", "--tests", "*JacocoScopingTest*",
+         "--tests", "*StartScopeTest*", "--tests", "*AbsenceEvidenceTest*", "--tests", "*.CompiledScopeTest*", "--tests", "*JacocoScopingTest*", "--tests", "*ConfigurationSourcesTest*",
          # The query's answer file, its inputs and its scans: an answer narrower than the run.
          "--tests", "*QueryReportTest*",
          # A class missing from this filter proves nothing: its guards report "nothing caught it",
@@ -3907,6 +3908,25 @@ MUTATIONS = [
      "    val isolatedCapture: Boolean = parseFlag(ISOLATED_CAPTURE, lookup(ISOLATED_CAPTURE))",
      "    val isolatedCapture: Boolean = lookup(ISOLATED_CAPTURE) != null",
      functional_suite, "an isolatedCapture value that is not a boolean fails the build and names the flag"),
+    # What the configuration cache keys on after an edit: a source read directly, or git's answer as an
+    # input of a recording run, costs the entry on every edit and changes no result.
+    ("each main source is an input of the configuration cache again", JACOCO_SCOPING,
+     "            PackageRootsSource.decode(roots)",
+     "            deriveRoots(facts.sourceDirs, facts.compiledSourceDirs, facts.buildDirs.values.map(::File))",
+     functional_suite, "a build without a test task keeps its entry over an edit"),
+    ("git's listing is an input of a recording run's entry again", TEST_TASK_WIRING,
+     "            recording = runPlan.asked == RunPlan.Kind.RECORD,\n        )\n        discard",
+     "            recording = false,\n        )\n        discard",
+     functional_suite, "a recording that reuses its entry after an edit"),
+    ("a recording that git could not date says nothing", WORKING_TREE_GRADLE,
+     "        failure = failure ?: failed\n", "",
+     functional_suite, "a recording without a repository says what git could not answer"),
+    ("no package and the default package read back alike", PACKAGE_ROOTS,
+     "value.split('\\n').dropLast(1)", "value.split('\\n')",
+     unit_suite, "package roots read back as they were"),
+    ("an included build's tests get the scope of the build that includes it", JACOCO_SCOPING,
+     "SCOPE_KEY + project.rootDir.path", "SCOPE_KEY",
+     functional_suite, "an included build's tests are scoped to its own packages"),
     # The start parameter is no input of the configuration cache: without the two reads an entry made
     # with the mode on the command line serves a run that takes the same value from elsewhere.
     ("where a mode comes from is no input of the configuration cache", SETTINGS,

@@ -330,7 +330,7 @@ Written by `run.gradle` for every build, keyed by its log path.
 | `peak_test_jvm_rss_mb`, `peak_total_test_jvm_rss_mb` | max RSS of one test JVM, and of all at one sample | RSS, sampled at 2 Hz, a lower bound. **Peak memory with the agent**: selected and full arms, capture; **without**: baseline (no init script, no agent) |
 | `test_java_version` | `release` file of the JDK the worker ran | |
 | `tasks.test_task_seconds`, `tasks.decode_seconds`, `tasks.before_first_task_seconds`, `tasks.after_last_task_seconds`, `tasks.tasks_executed` | `task-times.init.gradle` build-event listener | **fixed overhead**: before-first-task is handshake plus configuration |
-| `plugin.configure_millis`, `plugin.git_millis`, `plugin.git_calls` | `-Pyoriwake.internal.counters` on init-script arms | the plugin's own configuration and git cost; git None on a run that asked git nothing |
+| `plugin.configure_millis`, `plugin.git_millis`, `plugin.git_calls` | `-Pyoriwake.internal.counters` on init-script arms | the plugin's own configuration and git cost; git None on a run that asked git nothing, and on a recording run, whose git calls are inside the reading of the working tree and not counted |
 | `decision_write_failures` | log line count | |
 | `network_retries` | 1 when the build failed on a dependency download alone and ran once more after a pause, else 0; the first attempt's log is kept as `<name>.network-1.log` | the record and its timings describe the rerun; a rerun usually falls in a module's first build, before the timed arms |
 
