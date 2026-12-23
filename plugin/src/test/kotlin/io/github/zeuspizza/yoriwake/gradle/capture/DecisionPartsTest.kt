@@ -241,6 +241,16 @@ class DecisionPartsTest {
     }
 
     @Test
+    fun `a test JVM that ran several test plans is one, and its record is whole`(@TempDir dir: File) {
+        part(dir, "1-1", listOf(row("a")), "tally\treaches-change=1")
+        for (plan in listOf("worker-1", "worker-1-p2", "worker-1-p3")) File(dir, "raw/$plan").mkdirs()
+
+        assertNotNull(merge(dir))
+
+        assertEquals(emptyList(), noted(dir, AgentContract.PARTIAL_NOTE))
+    }
+
+    @Test
     fun `test JVMs that only pinned tests have no summary line`(@TempDir dir: File) {
         part(dir, "1-1", listOf(row("a", "ALWAYS_RUN")), "pins\t1\t1\t0", "always-run\tA\t1")
 
