@@ -142,12 +142,11 @@ internal class Explaining(private val session: MavenSession, private val project
         val configuration = each.execution.configuration as? Xpp3Dom ?: Xpp3Dom("configuration")
         // The JaCoCo agent's argLine exists only once a lifecycle phase ran its prepare-agent goal; a
         // goal invoked alone cannot tell a missing agent from one not yet prepared.
-        val phased = hasPhase(session.goals)
         val facts = runDeclines.facts(
             project, each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version, configuration, classpath,
             each.plugin.dependencies.map { "${it.groupId}:${it.artifactId}" },
         )
-            .let { if (phased) it else it.copy(agentMissing = false) }
+            .let { if (agentPrepared(session.goals, agentGoal)) it else it.copy(agentMissing = false) }
         runDeclines.decline(project, facts, module[SettingsCatalog.recordSequentially])?.let { (token, sentence) ->
             val reason = "declined, $sentence"
             consoleLog.info("[yoriwake] $name would run everything: $reason")
@@ -242,6 +241,9 @@ internal class Explaining(private val session: MavenSession, private val project
             }
             val refused = properties.getProperty(AgentContract.REFUSED_PROPERTY)
             val done = worked
+            if (done?.first?.scoped?.change?.unmappablePaths.orEmpty().any { it.substringAfterLast('/') == "pom.xml" }) {
+                consoleLog.info("[yoriwake] $name: a POM edit is judged here by its path alone; the selecting run may accept it by what it changes, and narrow")
+            }
             if (refused != null || done == null) {
                 val reason = refused ?: "selection decided nothing for it"
                 consoleLog.info("[yoriwake] $name would run everything: $reason")

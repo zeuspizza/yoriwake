@@ -123,6 +123,20 @@ class FailsafeFunctionalTest {
     }
 
     @Test
+    fun `after package, explain answers for integration tests whose agent only prepare-agent-integration sets`(@TempDir dir: File) {
+        val project = withIntegrationTests(dir)
+        File(project, "pom.xml").edit { it.replace("<goals><goal>prepare-agent</goal></goals>", "<phase>none</phase><goals><goal>prepare-agent</goal></goals>") }
+        git(project, "commit", "-q", "-am", "integration tests alone are recorded")
+        FunctionalMaven.run(maven, project, "verify").succeeded()
+        File(project, "lib/src/main/java/dev/demo/lib/Counter.java").edit { it.replace("n * 2", "n + n") }
+
+        val output = FunctionalMaven.run(maven, project, "package", "-DskipTests", "yoriwake:explain", "yoriwake:doctor").succeeded().output
+
+        assertContains(output, "[yoriwake] $name would run 1 of 2 known tests")
+        assertFalse(output.lines().any { name in it && "no-jacoco-plugin" in it }, output)
+    }
+
+    @Test
     fun `a capture of only the last failed integration tests leaves their map as it was`(@TempDir dir: File) {
         val project = withIntegrationTests(dir)
         File(project, "pom.xml").edit { it.replace("maven-failsafe-plugin</artifactId><version>3.5.6<", "maven-failsafe-plugin</artifactId><version>3.7.0<") }

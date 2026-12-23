@@ -47,6 +47,17 @@ class PackagedGoalsTest {
     }
 
     @Test
+    fun `the integration tests' agent can be missing only once the phase that prepares it has run`() {
+        for ((phase, unit, integration) in listOf(
+            Triple("test-compile", true, false), Triple("package", true, false), Triple("pre-integration-test", true, true),
+            Triple("verify", true, true), Triple("clean", false, false),
+        )) {
+            assertEquals(unit, agentPrepared(listOf(phase, "yoriwake:explain"), "prepare-agent"), phase)
+            assertEquals(integration, agentPrepared(listOf(phase, "yoriwake:explain"), "prepare-agent-integration"), phase)
+        }
+    }
+
+    @Test
     fun `an answering goal asked to run no test runs none, by either switch`() {
         fun asked(goals: List<String>, vararg properties: Pair<String, String>) = answersWithoutTests(goals, mapOf(*properties)::get)
         val query = listOf("package", "yoriwake:query")

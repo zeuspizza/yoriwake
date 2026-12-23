@@ -118,8 +118,7 @@ class DoctorMojo : AbstractMojo() {
         val pathIgnore = memo.tracked?.let { declaration(it.dirs) }
         // The JaCoCo agent's argLine exists only once a lifecycle phase ran its prepare-agent goal,
         // and the test resources a parallelism setting may sit in only once they are compiled.
-        val phased = hasPhase(session.goals)
-        val uncompiled = !phased && !File(project.build.testOutputDirectory).isDirectory
+        val uncompiled = !hasPhase(session.goals) && !File(project.build.testOutputDirectory).isDirectory
         val module = ModuleSettings.of(project, session)
         for (each in TestExecutions.of(session, listOf(project)).filter { execution == null || it.id == execution }) {
             val mapDir = MapLocation.forTask(home, each.key)
@@ -136,7 +135,7 @@ class DoctorMojo : AbstractMojo() {
                     project, each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version, configuration,
                     classpath.getOrDefault(emptyList()), each.plugin.dependencies.map { "${it.groupId}:${it.artifactId}" },
                 )
-                    .let { if (phased) it else it.copy(agentMissing = false) }
+                    .let { if (agentPrepared(session.goals, agentGoal)) it else it.copy(agentMissing = false) }
             }
             val facts = read?.getOrNull()
             // The run's own declines; in-JVM parallelism is left to the blocker, whose opt-in the doctor offers.

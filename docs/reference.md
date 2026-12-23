@@ -4103,7 +4103,9 @@ the Gradle plugin.
   `-Dmaven.test.skip.exec=true`: the answer is for the build as the switch left it.
   `-Dyoriwake.execution=<id>` picks one execution. `explain` compares the
   environment as the selecting run would, so pass it the same `-D` values, and names the variables
-  the tests read that are not compared.
+  the tests read that are not compared. These goals judge a POM edit by its path alone, so they answer that
+  every test runs, and `explain` says so, where the selecting run may accept the edit by
+  [what it changes](#build-file-edits) and narrow.
 - **Declined**: such an execution runs every test, captures nothing, and names its token on the
   console:
   - the whole build, on Maven below 3.9.0 or a pre-release (`maven-version`);
