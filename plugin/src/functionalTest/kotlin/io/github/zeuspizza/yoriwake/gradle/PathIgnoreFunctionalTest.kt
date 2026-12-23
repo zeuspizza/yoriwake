@@ -89,6 +89,36 @@ class PathIgnoreFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "links need a privilege there")
+    fun `documentation read through a link made where the test found nothing before runs that test`(@TempDir dir: File) {
+        val reader = "src/test/java/dev/sample/LatestTest.java" to """
+            package dev.sample;
+            import java.nio.file.Files;
+            import java.nio.file.Path;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertThrows;
+            import static org.junit.jupiter.api.Assertions.assertTrue;
+            class LatestTest {
+                @Test void reads() throws Exception {
+                    Path latest = Path.of("docs", "latest");
+                    assertThrows(java.io.IOException.class, () -> Files.readString(latest));
+                    Path found;
+                    try (var files = Files.list(latest.getParent())) { found = files.findFirst().get().getFileName(); }
+                    Files.createSymbolicLink(latest, found);
+                    try { assertTrue(Files.readString(latest).startsWith("#")); } finally { Files.delete(latest); }
+                }
+            }
+        """.trimIndent()
+        captured(dir, minimalBuild, guide, reader)
+        File(dir, "docs/guide.md").writeText("# Guide, again\n")
+
+        val output = selecting(dir)
+
+        assertTrue("LatestTest" in ranTests(dir).joinToString(), output)
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+    }
+
+    @Test
     fun `a build that still sets notReadByTests is told it is deprecated`(@TempDir dir: File) {
         build(dir, "build.gradle.kts" to minimalBuild + "\nyoriwake { notReadByTests.add(\"docs/*\") }\n", oneClass, oneTest)
 

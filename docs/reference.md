@@ -841,6 +841,7 @@ What the rule cannot see, each closed by [`loadedClassesStrict`](#closing-the-kn
 - a test that checks whether a directory exists, or a directory's or jar's time or size;
 - a list of classes in an encoded form, in a cache outside the root project, or written by the build just before the tests start to a place that is no module's build directory;
 - a copy of the classes outside the root project;
+- a directory listed through a mount or drive that shows it, but not the whole root project, from outside;
 - a file only probed for on disk under a name put together at run time, or by a class loader that is not
   the JDK's and probes for files on its own.
 
@@ -1404,11 +1405,6 @@ in 0.10.0 too.
   that names the file is a resource of the tested module that is compressed, or in an encoding that
   does not keep ASCII bytes as they are and is not UTF-16, the name is not found, and an edit to the
   file is dropped when nothing else keeps it. Pin the tests concerned with `alwaysRun`.
-- **A test makes a link where it found nothing before** (in 0.10.0 too). When a test opens a path
-  that does not exist yet, creates a link there to a file of the project and reads through it, the
-  file really read is not recorded. A later change to that file then leaves the test out, when the
-  file is one `pathIgnore` leaves out by default, such as documentation ([The
-  defaults](#the-defaults)). Name the file with `dependsOn` for that test.
 
 **Can leave out a test, only with a setting you turned on:**
 
