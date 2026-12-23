@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.capture
 
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
+import io.github.zeuspizza.yoriwake.gradle.change.RealPlace
 import java.io.File
 import java.io.Serializable
 
@@ -336,7 +337,7 @@ internal object TestInputs {
     /** The names the file at [path] below [root] goes by: each link on the way to it too, as any of them may be the secret one. */
     fun namesOf(root: File, path: String): List<String> {
         fun nameIn(top: File, file: File) = (file.relativeToOrNull(top)?.takeUnless { it.path.startsWith("..") } ?: file).invariantSeparatorsPath
-        return (listOf(path) + linked(root, path).map { nameIn(root, it) } + nameIn(root.canonicalFile, targetOf(root, path))).distinct()
+        return (listOf(path) + linked(root, path).map { nameIn(root, it) } + nameIn(RealPlace.of(root), targetOf(root, path))).distinct()
     }
 
     /** Each file the links at [path] below [root] lead to, one after another. */
@@ -346,14 +347,8 @@ internal object TestInputs {
         }.drop(1).take(MAX_LINKS).map { it.toFile() }.toList()
     }.getOrDefault(emptyList())
 
-    /**
-     * The file [path] below [root] is, whatever links lead to it. The links are followed here first: a
-     * canonical path keeps the name of a link whose target is not there.
-     */
-    fun targetOf(root: File, path: String): File {
-        val last = linked(root, path).lastOrNull() ?: File(root, path)
-        return runCatching { last.canonicalFile }.getOrDefault(last)
-    }
+    /** The file [path] below [root] is, whatever links lead to it. */
+    fun targetOf(root: File, path: String): File = RealPlace.of(File(root, path))
 
     private const val MAX_LINKS = 40
 
