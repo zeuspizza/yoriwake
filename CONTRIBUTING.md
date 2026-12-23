@@ -41,6 +41,7 @@ from the setup-java that `oracle-actions/setup-java` v1.5.0 runs inside it.
 ./gradlew :maven:functionalTest   # real Maven builds over fixtures, which build leaves out
 python3 .github/test_ci.py   # the CI helper scripts' own tests
 python3 scripts/test_central_bundle.py   # the Maven Central bundle script's own tests
+python3 scripts/test_same_build.py   # the same-build check's own tests; scripts/same_build.py runs the builds
 python3 bench/scan_private.py --push   # before every push
 python3 scripts/prove_guards.py --changed origin/main   # the guards your change can affect
 ```

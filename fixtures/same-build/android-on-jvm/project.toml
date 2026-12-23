@@ -1,0 +1,22 @@
+reason = "An Android application on an Android library and a plain JVM module, versions from a catalog: the Android plugin puts the JVM module's jar on the test classpath through an artifact transform, which must not run before the jar is built."
+tool = "gradle"
+command = [":app:testDebugUnitTest", ":app:coverageReport", ":jvm:jar"]
+pull-request = "9.8.0"
+
+[versions."8.14"]
+android = "8.13.2"
+
+[versions."9.8.0"]
+android = "9.5.2"
+
+[breaks.module]
+file = "app/src/main/java/app/App.java"
+old = "return 1;"
+new = "return 2;"
+test = "app.AppTest.value()"
+
+[breaks.sibling]
+file = "jvm/src/main/java/jvm/Jvm.java"
+old = "return 1;"
+new = "return 2;"
+test = "app.JvmTest.value()"

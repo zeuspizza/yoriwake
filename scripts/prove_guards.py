@@ -523,6 +523,12 @@ def scan_suite():
     return _python_checks("bench/test_scan_private.py")
 
 
+def same_build_suite():
+    """The check that a build with yoriwake does what it does without it, over observed builds given
+    as data: what counts as a difference, and what its list may allow."""
+    return _python_checks("scripts/test_same_build.py")
+
+
 def ci_suite():
     """The CI scripts' checks: the workflows' shapes and the rules their steps run."""
     return _python_checks(".github/test_ci.py")
@@ -1029,6 +1035,8 @@ SUITES = [
     ("sharding", sharding_suite, 0.5),
     # Pure Python; a few `git init`s in temporary directories.
     ("scan", scan_suite, 1),
+    # Pure Python; a dozen `git init`s in temporary directories.
+    ("same build", same_build_suite, 1),
     # Pure Python over the workflow files and a dozen `git init`s; 3.7s for one unmutated run.
     ("ci", ci_suite, 3.7),
     # Pure Python; two `git init`s and a local clone in a temporary directory.
@@ -1147,7 +1155,7 @@ def warm_up_cost(mode):
 # `functional` and `agent` are what full mode is for: they are most of the harness's time, and a
 # change to the agent or plugin sources runs full mode anyway. Treat the summary line the script
 # PRINTS as the authority on what a mode covers.
-FAST_SUITES = {"sweep", "sharding", "scan", "ci", "controls", "maven harness", "preflight", "corpus",
+FAST_SUITES = {"sweep", "sharding", "scan", "same build", "ci", "controls", "maven harness", "preflight", "corpus",
                "mutations", "order",
                "revert",
                "decoder", "line only", "reference",
@@ -7863,6 +7871,15 @@ MUTATIONS = [
     ("a sweep's first build finds the jars of an earlier one", "bench/run.py",
      "            first_build.clean(checkout, names, remove_tree)\n", "            pass\n", sharding_suite,
      "a build found an earlier one's jars"),
+    ("the same-build check does not look at what a task did", "scripts/same_build.py",
+     'KINDS = ("exit", "failure", "task", "test",', 'KINDS = ("exit", "failure", "test",', same_build_suite,
+     "a changed task gave []"),
+    ("the same-build check accepts an entry no job used", "scripts/same_build.py",
+     "            if idle:\n", "            if False:\n", same_build_suite, "idle: judged []"),
+    ("the same-build check lets a selecting build leave out a failing test", "scripts/same_build.py",
+     """            if "failed: " in end and "failed: " not in having["test"].get(name, "")]""",
+     """            if "failed: " in end and "failed: " not in having["test"].get(name, "failed: ")]""", same_build_suite,
+     "with {}, lost []"),
     ("the dependency pack keeps the plugin under test", "bench/deps_pack.py",
      "        return tuple(parts[:3]) != PLUGIN_GROUP", "        return True", sharding_suite,
      "the pack holds"),
@@ -10612,6 +10629,7 @@ MUTATIONS = [
 SUITE_TESTS = {
     "sweep": ("bench/test_sweep_corpus.py",),
     "scan": ("bench/test_scan_private.py",),
+    "same build": ("scripts/test_same_build.py",),
     "ci": (".github/test_ci.py",),
     "sharding": ("bench/test_merge.py", "bench/test_shard.py", "bench/test_tier.py",
                  "bench/test_deps_pack.py", "bench/test_first_build.py"),

@@ -1,0 +1,20 @@
+reason = "A plugin that rewrites every jar on the classpaths through an artifact transform, a sibling library behind it, and two test suites: the tests must run on the jar this build makes."
+tool = "gradle"
+command = [":app:check", ":app:jacocoTestReport", ":app:jar"]
+pull-request = "8.14"
+
+[versions."8.14"]
+
+[versions."9.8.0"]
+
+[breaks.module]
+file = "app/src/main/java/app/App.java"
+old = "return 1;"
+new = "return 2;"
+test = "app.AppTest.value()"
+
+[breaks.sibling]
+file = "lib/src/main/java/lib/Lib.java"
+old = "return 1;"
+new = "return 2;"
+test = "app.LibTest.value()"

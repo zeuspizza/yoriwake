@@ -1,0 +1,364 @@
+# What a build with yoriwake does differently, each entry with the sentence of docs/reference.md (or of
+# docs/commands.md, which holds its tables) that says so. scripts/same_build.py reads it: `names` and
+# the two outcomes are exact, no patterns; an entry, or one of its values, that no job of a full run
+# used fails that run. A defect is listed only through its sentence under the reference's "Known in
+# ..., not fixed yet".
+
+[[differs]]
+kind = "task"
+names = [":app:yoriwakeDecodeTestDebugUnitTest"]
+without = "absent"
+with = "executed"
+projects = ["android-on-jvm"]
+modes = ["recording", "observing", "selecting"]
+builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "A finalizer of the test task; you do not call it."
+
+[[differs]]
+kind = "task"
+names = [":app:yoriwakeDecodeIntegrationTest", ":app:yoriwakeDecodeTest"]
+without = "absent"
+with = "executed"
+projects = ["jar-rewriting"]
+modes = ["recording", "observing", "selecting"]
+builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "A finalizer of the test task; you do not call it."
+
+[[differs]]
+kind = "left-behind"
+names = [
+    ".gradle/yoriwake",
+    ".gradle/yoriwake-agent",
+    ".gradle/yoriwake-capture-snapshot.pending",
+    ".gradle/yoriwake-capture-stats.pending",
+]
+without = "absent"
+with = "there"
+projects = ["android-on-jvm", "jar-rewriting"]
+modes = ["recording", "observing", "selecting"]
+builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "Beside it yoriwake keeps its agent (`.gradle/yoriwake-agent/`) and what the working tree held when a recording started"
+
+[[differs]]
+kind = "left-behind"
+names = [
+    ".yoriwake",
+    ".yoriwake/.gitignore",
+    ".yoriwake/agent",
+    ".yoriwake/yoriwake",
+    ".yoriwake/yoriwake-capture-snapshot.pending",
+    ".yoriwake/yoriwake-capture-stats.pending",
+]
+without = "absent"
+with = "there"
+projects = ["maven-reactor"]
+modes = ["recording", "observing", "selecting"]
+builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "yoriwake writes a `.gitignore` into `.yoriwake/`"
+
+[[differs]]
+kind = "left-behind"
+names = ["build"]
+without = "absent"
+with = "there"
+projects = ["jar-rewriting"]
+versions = ["8.14"]
+caches = ["on"]
+modes = ["disabled", "recording", "observing", "selecting"]
+builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "With the configuration cache on, Gradle also writes its own report under the root's `build/reports/configuration-cache/`"
+
+[[differs]]
+kind = "output"
+names = [
+    "app/build/reports/jacoco/coverageReport/html/app/index.html",
+    "app/build/reports/jacoco/coverageReport/html/index.html",
+]
+without = "a page"
+with = "absent"
+projects = ["android-on-jvm"]
+modes = ["selecting"]
+builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "output"
+names = ["app/build/reports/jacoco/test/html/app/index.html", "app/build/reports/jacoco/test/html/index.html"]
+without = "a page"
+with = "absent"
+projects = ["jar-rewriting"]
+modes = ["selecting"]
+builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "output"
+names = ["app/build/reports/jacoco/coverageReport/coverageReport.xml"]
+without = "a report"
+with = "absent"
+projects = ["android-on-jvm"]
+modes = ["selecting"]
+builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "output"
+names = ["app/build/reports/jacoco/test/jacocoTestReport.xml"]
+without = "a report"
+with = "absent"
+projects = ["jar-rewriting"]
+modes = ["selecting"]
+builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "output"
+names = ["app/build/jacoco/testDebugUnitTest.exec"]
+without = "coverage data"
+with = "absent"
+projects = ["android-on-jvm"]
+modes = ["selecting"]
+builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "output"
+names = ["app/build/jacoco/integrationTest.exec", "app/build/jacoco/test.exec"]
+without = "coverage data"
+with = "absent"
+projects = ["jar-rewriting"]
+modes = ["selecting"]
+builds = ["S1", "S2", "S3 broken", "S3 restored"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "task"
+names = [":app:coverageReport"]
+without = "UP-TO-DATE"
+with = "SKIPPED"
+projects = ["android-on-jvm"]
+modes = ["selecting"]
+builds = ["S2"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "task"
+names = [":app:jacocoTestCoverageVerification", ":app:jacocoTestReport"]
+without = "UP-TO-DATE"
+with = "SKIPPED"
+projects = ["jar-rewriting"]
+modes = ["selecting"]
+builds = ["S2"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "task"
+names = [":app:coverageReport"]
+without = "executed"
+with = "SKIPPED"
+projects = ["android-on-jvm"]
+modes = ["selecting"]
+builds = ["S1", "S3 restored", "S4 restored"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "task"
+names = [":app:jacocoTestCoverageVerification", ":app:jacocoTestReport"]
+without = "executed"
+with = "SKIPPED"
+projects = ["jar-rewriting"]
+modes = ["selecting"]
+builds = ["S1", "S3 restored"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "output"
+names = ["app/build/reports/tests/testDebugUnitTest/app.AloneTest/index.html"]
+without = "a page"
+with = "absent"
+projects = ["android-on-jvm"]
+versions = ["9.8.0"]
+modes = ["selecting"]
+builds = ["S3 broken", "S4 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "output"
+names = ["app/build/reports/tests/testDebugUnitTest/app.AppTest/index.html"]
+without = "a page"
+with = "absent"
+projects = ["android-on-jvm"]
+versions = ["9.8.0"]
+modes = ["selecting"]
+builds = ["S4 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "output"
+names = [
+    "app/build/reports/tests/integrationTest/it.LibIntegrationTest/index.html",
+    "app/build/reports/tests/test/app.AloneTest/index.html",
+]
+without = "a page"
+with = "absent"
+projects = ["jar-rewriting"]
+versions = ["9.8.0"]
+modes = ["selecting"]
+builds = ["S3 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "test"
+names = ["app/build/test-results/testDebugUnitTest app.AloneTest.value()"]
+without = "passed"
+with = "absent"
+projects = ["android-on-jvm"]
+modes = ["selecting"]
+builds = ["S3 broken", "S4 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "test"
+names = ["app/build/test-results/testDebugUnitTest app.AppTest.value()"]
+without = "passed"
+with = "absent"
+projects = ["android-on-jvm"]
+modes = ["selecting"]
+builds = ["S4 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "test"
+names = [
+    "app/build/test-results/integrationTest it.LibIntegrationTest.value()",
+    "app/build/test-results/test app.AloneTest.value()",
+]
+without = "passed"
+with = "absent"
+projects = ["jar-rewriting"]
+modes = ["selecting"]
+builds = ["S3 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "test"
+names = ["app/target/surefire-reports app.AloneTest.value", "core/target/surefire-reports core.OtherTest.value"]
+without = "passed"
+with = "absent"
+projects = ["maven-reactor"]
+modes = ["selecting"]
+builds = ["S3 broken", "S4 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "test"
+names = ["app/target/surefire-reports app.AppTest.value"]
+without = "passed"
+with = "absent"
+projects = ["maven-reactor"]
+modes = ["selecting"]
+builds = ["S4 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "configuration-cache"
+names = ["entry"]
+without = "reused"
+with = "stored"
+projects = ["android-on-jvm", "jar-rewriting"]
+caches = ["on"]
+modes = ["recording", "observing", "selecting"]
+builds = ["S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "a change to a main source makes Gradle store a new entry where it alone reuses the one it has"
+
+[[differs]]
+kind = "console"
+names = ["Deprecated Gradle features were used in this build"]
+without = "absent"
+with = "printed"
+projects = ["android-on-jvm", "jar-rewriting"]
+versions = ["9.8.0"]
+caches = ["on"]
+modes = ["recording", "observing", "selecting"]
+builds = ["S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "What configuring the build does comes back with it: the tasks of an included build that holds build logic, and a notice of deprecated Gradle features."
+
+[[differs]]
+kind = "console"
+names = ["Deprecated Gradle features were used in this build"]
+without = "absent"
+with = "printed"
+projects = ["jar-rewriting"]
+versions = ["8.14"]
+modes = ["selecting"]
+builds = ["S3 broken"]
+reference = "Gradle prints that no test was executed, which is deprecated, and writes its problems report under the root's `build/reports/problems/`."
+
+[[differs]]
+kind = "left-behind"
+names = ["build"]
+without = "absent"
+with = "there"
+projects = ["jar-rewriting"]
+versions = ["8.14"]
+caches = ["off"]
+modes = ["selecting"]
+builds = ["S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "Gradle prints that no test was executed, which is deprecated, and writes its problems report under the root's `build/reports/problems/`."
+
+[[differs]]
+kind = "test"
+names = ["app/target/failsafe-reports app.CoreIT system-out"]
+without = "absent"
+with = "something"
+projects = ["maven-reactor"]
+modes = ["recording", "observing", "selecting"]
+builds = ["S1", "S2", "S3 restored", "S4 restored"]
+reference = "so Surefire and Failsafe write them into the `<system-out>` of the result file of the test class that ran first"
+
+[[differs]]
+kind = "test"
+names = [
+    "app/target/surefire-reports app.AloneTest system-out",
+    "core/target/surefire-reports core.OtherTest system-out",
+]
+without = "absent"
+with = "something"
+projects = ["maven-reactor"]
+modes = ["selecting"]
+builds = ["S1", "S2", "S3 restored", "S4 restored"]
+reference = "so Surefire and Failsafe write them into the `<system-out>` of the result file of the test class that ran first"
+
+[[differs]]
+kind = "test"
+names = [
+    "app/target/surefire-reports app.AloneTest system-out",
+    "core/target/surefire-reports core.OtherTest system-out",
+]
+without = "absent"
+with = "something"
+projects = ["maven-reactor"]
+modes = ["recording", "observing"]
+builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "so Surefire and Failsafe write them into the `<system-out>` of the result file of the test class that ran first"
+
+[[differs]]
+kind = "test"
+names = ["app/target/surefire-reports app.AppTest system-out"]
+without = "absent"
+with = "something"
+projects = ["maven-reactor"]
+modes = ["selecting"]
+builds = ["S3 broken"]
+reference = "so Surefire and Failsafe write them into the `<system-out>` of the result file of the test class that ran first"
+
+[[differs]]
+kind = "test"
+names = ["app/target/surefire-reports app.CoreTest system-out"]
+without = "absent"
+with = "something"
+projects = ["maven-reactor"]
+modes = ["selecting"]
+builds = ["S4 broken"]
+reference = "so Surefire and Failsafe write them into the `<system-out>` of the result file of the test class that ran first"
+

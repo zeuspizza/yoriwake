@@ -55,8 +55,9 @@ published version cannot be taken back, so no `v*` tag exists until every gate b
 Search first, then freeze, then measure once:
 
 1. **Search.** The review (step 3) and the break suites (step 3b) run on the release line, their
-   fixes merged as they come, until a round finds nothing serious. The documentation and versions of
-   steps 5 and 5b and a minor's Gradle bump are merged by then too.
+   fixes merged as they come, until a round finds nothing serious. The same-build check (step 3c) is
+   green, and the documentation and versions of steps 5 and 5b and a minor's Gradle bump are merged
+   by then too.
 2. **Freeze.** The release line's head (`main` for a minor, `release/<major>.<minor>` for a patch)
    becomes the **gate commit**, and its full SHA is written down.
 3. **Measure.** The rehearsal (step 1a), the guards (2), the sweep (4), the matrix (7b) and the
@@ -80,15 +81,15 @@ git diff --no-renames --name-only <gate commit> <candidate> -- \
   core/src/main/resources                                     # build files, versions, ceilings
 ```
 
-- **Product code changed:** step 1a, step 2 (every guard) and step 3b over the families the diff
-  touched, each at the candidate; a sweep with `tier=auto` and `base=<gate commit>` in step 4.
+- **Product code changed:** step 1a, step 2 (every guard), step 3c and step 3b over the families the
+  diff touched, each at the candidate; a sweep with `tier=auto` and `base=<gate commit>` in step 4.
   The source paths are those `.github/ci.py` treats as product code, plus the build files: a
   dependency, shading or bundling change alters what ships. The wrapper's Gradle compiles and
   packages the jars, and `LICENSE` and `NOTICE` are copied into them.
 - **Build files, dependency versions or JDK ceilings changed** (the third command: Gradle files,
   the wrapper, a version catalog, `core/src/main/resources`, where ASM's and JaCoCo's ceilings
-  live): also step 7b's `matrix.yml` and step 7c's `jdk-ea.yml` at the candidate, since a Gradle,
-  JDK or ASM/JaCoCo change is what they exist to prove.
+  live): also step 3c's `same-build.yml`, step 7b's `matrix.yml` and step 7c's `jdk-ea.yml` at the
+  candidate, since a Gradle, JDK or ASM/JaCoCo change is what they exist to prove.
 - **Any other change** (tests, CI, scripts): step 1a alone, and the break suites
   when the diff touches one.
 - **No change, or only top-level Markdown, `docs/` and `changelog.d/`:** nothing; the gate commit's
@@ -119,8 +120,8 @@ until the build is reproducible again.
 
 ## Checklist
 
-In the table's order, a step's number being its name: steps 3, 3b, 5 and 5b before the freeze, the others at
-the gate commit, and again at the candidate where the diff above says so. Each step names who runs it
+In the table's order, a step's number being its name: steps 3, 3b, 3c, 5 and 5b before the freeze, the
+others at the gate commit, and again at the candidate where the diff above says so. Each step names who runs it
 and what it costs in GitHub Actions minutes; a step that has neither is removed. CI on this repository
 is public, so its standard runners cost no minutes against a budget.
 
@@ -128,6 +129,7 @@ is public, so its standard runners cost no minutes against a budget.
 |---|---|---|---|
 | 3 | One code review of the whole release diff, `v<previous>..<release line's head>`, so interactions between changes are seen. It also asks whether upgrading needs anything beyond the CHANGELOG's map lines (a map format change, a renamed or removed property or flag, a changed CI recipe or cache path); if so, the release notes and the reference's "Upgrading and your map" get a short "what you do" paragraph. Each confirmed finding is fixed in its own pull request, which runs `verify` and the guards it touches (every guard when it changes product code) and is reviewed before it merges, and the next round reads what was merged since. | maintainer | none |
 | 3b | An adversarial campaign at the release line's head, following the private campaign playbook: agents try to make a selecting run skip a test that should run, in every area of the code the release changed and one other in rotation, reading each rule's code for its boundary as well as writing attempts from known shapes. Its record passes the campaign check. Each attempt that held stays in a break suite (`./gradlew :plugin:breakAttempts`, which then passes on Gradle 8.14 and 9, or the Maven plugin's `./gradlew :maven:breakAttempts`, which then passes); each skipped test it finds is fixed in its own pull request, test first, with a fix that forces or widens and a mutation check that removes the fix; or the maintainer accepts it as a limit documented in [docs/reference.md](docs/reference.md). A candidate with product code changed runs it again over the families that diff touched. The break suites run locally, since no workflow runs them. | maintainer; agents run the attempts | none, run locally; one Gradle or Maven build at a time |
+| 3c | `.github/workflows/same-build.yml`, dispatched from the release line, is green: each project under `fixtures/same-build` built with yoriwake does what it does without it, but for the differences `fixtures/same-build/differs.toml` lists. The run's link is recorded with the release, with how many it lists. A difference it finds is fixed before the freeze, or worded in the reference under "Known in <release>, not fixed yet". Dispatched again on a candidate whose product code or build files changed. | maintainer dispatches | none on this public repository |
 | 1a | `.github/workflows/release.yml`, dispatched from the release line with the gate commit's full SHA, is green in `build and test`, its fifteen suite jobs (`unit and agent suites`, five shards each of `functional on Gradle 8.14` and `functional on Gradle 9`, four of `functional on Maven`) and `attest the rehearsal`, with `attest`, `publish to the Gradle Plugin Portal`, `publish to Maven Central` and `github release` skipped: every step before publishing ran on that commit, as version `0.0.0-rehearsal`. `build and test` only builds here; each suite job builds the same files again, fails unless they are the same bytes, and tests them. The run's link is recorded with the release. A candidate whose `release.yml` has no dispatch (a patch on a line released before 0.4) records it as not available. | maintainer dispatches | none on this public repository; about 40 minutes of wall time when no other run holds the runners, an estimate until a run measures it |
 | 1 | No local build: `verify.yml` on the push to `main` is green (its `unit and agent suites`, `functional on Gradle 8.14` and `functional on Gradle 9` jobs and `coverage gate` run everything `./gradlew build` runs, and `unit and agent suites` also runs `:maven:functionalTest`), and step 1a's suite jobs ran the same suites on the files of `-PreleaseVersion=0.0.0-rehearsal`, without functional coverage, so on the classes that ship: the coverage gate is `verify.yml`'s alone. A patch's branch has no push run, so `verify.yml` is dispatched from it at the gate commit, and again at a candidate that changed more than documentation. The release's own version is built by the tag run's `build and test`, which re-runs the checks that read the shipped files before anything publishes. A push that changes only documentation no check reads skips `verify` (`docs/reference.md`, `docs/commands.md`, `docs/contract.md`, `docs/getting-started.md`, `llms.txt` and `SECURITY.md` still run it); the rehearsal tests it in full. | maintainer reads | none |
 | 1b | `python3 scripts/check_reproducible.py <final candidate> <version>` passes: two fresh clones build the same Gradle plugin jar, its nested agent jar, and the Maven plugin's jar, sources jar and javadoc jar. No workflow runs it. | maintainer, locally | none |
