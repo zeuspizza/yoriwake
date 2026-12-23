@@ -324,10 +324,10 @@ internal object ClasspathScope {
      * never vouches for an absent nested one, or the reverse.
      */
     internal fun ownerOf(path: String, moduleDirs: Map<String, String>): Pair<String, String>? =
-        moduleDirs.entries
-            .filter { (dir, _) -> dir.isNotEmpty() && (path == dir || path.startsWith("$dir/")) }
-            .maxByOrNull { (dir, _) -> dir.length }
-            ?.let { (dir, gradlePath) -> dir to gradlePath }
+        // Looked up from the path upwards: asked for each changed path by every test task, so it may
+        // not cost the number of modules.
+        generateSequence(path) { it.substringBeforeLast('/', "") }.takeWhile(String::isNotEmpty)
+            .firstNotNullOfOrNull { dir -> moduleDirs[dir]?.let { dir to it } }
 
     /**
      * Whether the path is a Java or Kotlin source of that module, which compiles to classes. A

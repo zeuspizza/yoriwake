@@ -19,22 +19,24 @@ internal abstract class ChangedFileSource : ValueSource<String, ChangedFileSourc
         val file: Property<String>
     }
 
-    override fun obtain(): String {
-        val file = File(parameters.file.get())
-        val stat = "${file.length()} ${file.lastModified()}"
-        if (file.length() > MAX_READ_BYTES) return stat
-        return runCatching {
-            val digest = MessageDigest.getInstance("SHA-256")
-            DigestInputStream(file.inputStream(), digest).use { input ->
-                val buffer = ByteArray(BUFFER_BYTES)
-                while (input.read(buffer) >= 0) Unit
-            }
-            digest.digest().joinToString("") { "%02x".format(it) }
-        }.getOrDefault(stat)
-    }
+    override fun obtain(): String = stateOf(File(parameters.file.get()))
 
-    private companion object {
-        const val MAX_READ_BYTES = 64L * 1024 * 1024
-        const val BUFFER_BYTES = 64 * 1024
+    companion object {
+        private const val MAX_READ_BYTES = 64L * 1024 * 1024
+        private const val BUFFER_BYTES = 64 * 1024
+
+        /** The state of [file], as the class says. */
+        fun stateOf(file: File): String {
+            val stat = "${file.length()} ${file.lastModified()}"
+            if (file.length() > MAX_READ_BYTES) return stat
+            return runCatching {
+                val digest = MessageDigest.getInstance("SHA-256")
+                DigestInputStream(file.inputStream(), digest).use { input ->
+                    val buffer = ByteArray(BUFFER_BYTES)
+                    while (input.read(buffer) >= 0) Unit
+                }
+                digest.digest().joinToString("") { "%02x".format(it) }
+            }.getOrDefault(stat)
+        }
     }
 }

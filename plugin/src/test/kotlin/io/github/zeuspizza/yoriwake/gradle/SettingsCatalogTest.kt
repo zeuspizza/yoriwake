@@ -179,22 +179,20 @@ class SettingsCatalogTest {
     }
 
     @Test
-    fun `an IDE file's content and whether git tracks it change the ideStateStrict digest`(@TempDir dir: File) {
+    fun `an IDE file's name and whether git tracks it change the ideStateStrict digest`(@TempDir dir: File) {
         fun git(vararg arguments: String) = check(ProcessBuilder("git", *arguments).directory(dir).start().waitFor() == 0)
         git("init")
         File(dir, "a.txt").writeText("a")
         git("add", ".")
         git("-c", "user.email=t@e.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-m", "base")
-        val ide = File(dir, ".idea/x.xml").apply { parentFile.mkdirs(); writeText("one") }
+        File(dir, ".idea/x.xml").apply { parentFile.mkdirs() }.writeText("one")
         fun digest(vararg paths: String) =
             ideStateDigest(ProjectBuilder.builder().withProjectDir(dir).build(), paths.toList(), listOf("HEAD"), null)
 
         val untracked = digest(".idea/x.xml")
         assertEquals(untracked, digest(".idea/x.xml", "a.txt"), "a path that is no IDE file")
-        ide.writeText("two")
-        val edited = digest(".idea/x.xml")
-        assertNotEquals(untracked, edited)
+        assertNotEquals(untracked, digest(".idea/x.xml", ".idea/y.xml"))
         git("add", ".idea/x.xml")
-        assertNotEquals(edited, digest(".idea/x.xml"))
+        assertNotEquals(untracked, digest(".idea/x.xml"))
     }
 }

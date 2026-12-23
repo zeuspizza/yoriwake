@@ -49,3 +49,6 @@ internal object AgentJar {
         return target
     }
 }
+
+/** The plugin's own agent jar, which holds the tags' strings as constants and so is no evidence of one. */
+internal fun isAgentJar(file: File): Boolean = file.name == AgentJar.RESOURCE && file.parentFile?.name == AgentJar.DIRECTORY

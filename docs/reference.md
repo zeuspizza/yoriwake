@@ -1157,11 +1157,6 @@ in 0.10.0 too.
   classpath](#generated-files-on-the-test-classpath) or to use a changed dependency jar, its class
   can be left out. A changed class of your build runs it, except in the last class of a test JVM. Pin
   such a class with `alwaysRun`.
-- **You edit a file twice that the test task has no input for, on Gradle:** a compose file, a script,
-  a root `config/`. The first edit runs every test. A second edit, after that run passed, leaves the
-  task up to date, as it does without yoriwake. So does a second edit of a path only a
-  `yoriwake-depends-on:` tag names, since the tag is read in the test JVM. Name the file in a
-  `dependsOn` entry: its content then counts on each edit.
 - **GraalVM native tests are built after a run that left tests out.** `nativeTest` (on Maven,
   `native-maven-plugin`'s `test` goal) builds its image from the ids of the tests that ran on the JVM,
   so the image holds only those. Run the build that makes the image without `-Pyoriwake.select`.
@@ -1344,6 +1339,21 @@ in 0.10.0 too.
   module's file. A `dependsOn` entry, or a test's
   `yoriwake-depends-on:` tag, naming the path keeps such a test running, and `otherModulesStrict`
   ([Closing the known gaps](#closing-the-known-gaps)) every such test.
+- **A second edit the Gradle test task does not count.** A changed file that forces a full run, or
+  that a `dependsOn` entry or a `yoriwake-depends-on:` tag names, is an input of the test task by its
+  content, so each edit runs the task again; for another module's resource or build file, every
+  module's test task, which then leaves out what it does not reach. Two cases leave it up to date, as
+  Gradle without yoriwake does: a run that declined or refused before it had a change set (a base git
+  cannot diff, a map of unknown age, more changed files than `largeChangeThreshold`), and another
+  module's class source no entry or tag names, which selection keeps for another reason, such as a
+  class that holds a path to it; `otherModulesStrict`, or `pathIgnoreDefaults = false`, counts that
+  one. A tag is read from the compiled classes on the test runtime classpath but not from the
+  libraries in Gradle's dependency cache: for a tag only such a library's annotation carries, or a
+  Cucumber feature file, name the path in a `dependsOn` entry. A file outside the build directories
+  that the build or its tests rewrite on every run, such as a log in the source tree, runs the task,
+  and every test, on every invocation; listed in `pathIgnore` it still runs the task, and selects no
+  test. Under [`testWrittenPathsUnread`](#files-the-tests-write-and-never-read) one the setting leaves
+  out does not run the task, unless a tag names it or the tags cannot be read.
 - **Build output a test reads by path.** A file under a build directory that is not on the test
   runtime classpath, such as a fixture under `build/` a test opens with `File`, is build state and
   never a change, so one generated from git state, the clock or the environment can change while

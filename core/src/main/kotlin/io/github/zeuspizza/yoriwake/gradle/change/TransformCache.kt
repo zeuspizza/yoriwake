@@ -110,6 +110,10 @@ internal class TransformedEntries(private val memo: DigestMemo = DigestMemo()) {
         /** The cache, the workspace's hash, what the transform wrote there (`transformed`), and the path in it. */
         private val ENTRY = Regex("(caches/[^/]+/transforms/)([^/]+)/([^/]+)(.*)")
 
+        /** Whether [file] lies in the cache under [gradleUserHome]. */
+        fun holds(file: File, gradleUserHome: File): Boolean =
+            file.absoluteFile.relativeToOrNull(gradleUserHome.absoluteFile)?.let { ENTRY.matches(it.invariantSeparatorsPath) } == true
+
         private val IN_CACHE = Regex("/caches/[^/]+/transforms/[^/]+/")
 
         private const val NOTHING = "nothing"
@@ -119,3 +123,6 @@ internal class TransformedEntries(private val memo: DigestMemo = DigestMemo()) {
         private const val BESIDE_BYTES = 64L * 1024 * 1024
     }
 }
+
+/** Whether [file] lies in Gradle's transform cache under [gradleUserHome], where a project's own artifact can too. */
+internal fun isTransformed(file: File, gradleUserHome: File): Boolean = TransformedEntries.holds(file, gradleUserHome)

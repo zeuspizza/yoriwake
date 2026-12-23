@@ -105,6 +105,21 @@ class UntrackedUnreadTest {
     }
 
     @Test
+    fun `a log's content counts for the test task unless the run would leave the log out`(@TempDir root: File) {
+        repository(root)
+        fun unread(reads: List<String>?, named: Set<String> = emptySet(), inputs: List<String> = emptyList()) =
+            WrittenContentSource.unread(root, map(root, moved, reads), listOf("HEAD"), listOf(log), listOf(log), { inputs }) { named }
+
+        assertEquals(setOf(log), unread(emptyList()))
+        assertEquals(emptySet(), unread(listOf(log)), "a test read it")
+        assertEquals(emptySet(), unread(emptyList(), named = setOf(log)), "a class names it")
+        assertEquals(emptySet(), unread(null), "a JVM's reads went unrecorded")
+        assertEquals(emptySet(), unread(emptyList(), inputs = listOf("app/config.yml")), "the task has an input beyond its classpath")
+        git(root, "add", "-f", log)
+        assertEquals(emptySet(), unread(emptyList()), "git tracks it")
+    }
+
+    @Test
     fun `a file git tracks in the index or at any base stays`(@TempDir root: File) {
         repository(root)
         val untracked = git(root, "rev-parse", "HEAD")
