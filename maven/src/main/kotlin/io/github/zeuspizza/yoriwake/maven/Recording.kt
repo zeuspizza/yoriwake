@@ -20,6 +20,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
 import io.github.zeuspizza.yoriwake.gradle.capture.JvmArgFiles
+import io.github.zeuspizza.yoriwake.gradle.capture.MachineDefaults
 import io.github.zeuspizza.yoriwake.gradle.capture.NamedText
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
 import io.github.zeuspizza.yoriwake.gradle.capture.StartOptions
@@ -996,6 +997,8 @@ internal class Recording(
             val own = configuration.getChild("environmentVariables")?.children.orEmpty()
                 .associate { it.name to resolved(project, it.value).orEmpty() }
             val environment = System.getenv() - excluded + own
+            val setsLocale = System.getProperty("os.name").orEmpty().startsWith("Linux") &&
+                MachineDefaults.LOCALE_VARIABLES.any { it in own || it in excluded }
             // Surefire promotes the invocation's user properties to the test JVM's system properties,
             // after the POM's; the core compares a name given twice by every value.
             val userProperties = if (promotesUserProperties(project, execution, configuration)) {
@@ -1020,6 +1023,7 @@ internal class Recording(
                 origins = origins,
                 arguments = forkArguments(project, configuration, hostArguments, lists, argumentFiles),
                 argumentFiles = argumentFiles,
+                localeFrom = if (setsLocale) MachineDefaults.LocaleFrom.VARIABLES else MachineDefaults.LocaleFrom.MACHINE,
             )
             val rules = EnvironmentFingerprint.Rules(
                 // A map recorded with them, before they were left out, compares without them too.
@@ -1028,6 +1032,7 @@ internal class Recording(
                 System.getProperty("user.home"),
                 secretNames = lists.secretNames,
                 jvmArguments = lists.jvmArguments,
+                zoneAndLocale = lists.zoneAndLocale,
             )
             return view to rules
         }

@@ -322,6 +322,7 @@ JACOCO_SWAP = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring
 COORDINATE_DIFF = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/CoordinateDiff.kt"
 DEPENDENCY_RULE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/DependencyRule.kt"
 SECRET_PARTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/SecretParts.kt"
+MACHINE_DEFAULTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/MachineDefaults.kt"
 NAMED_TEXT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/NamedText.kt"
 VALUE_DIGESTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/ValueDigests.kt"
 JVM_RECORDS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/JvmRecords.kt"
@@ -683,7 +684,7 @@ def unit_suite():
          # Kotlin session marker in it once forced every row of a project.
          "--tests", "*WorkingTreeTest*",
          # The JVM argument files a test JVM is started with, and the fingerprint they feed.
-         "--tests", "*JvmArgFilesTest*", "--tests", "*EnvironmentFingerprintTest*",
+         "--tests", "*JvmArgFilesTest*", "--tests", "*EnvironmentFingerprintTest*", "--tests", "*MachineDefaultsTest*",
          "--tests", "*JavaAgentsTest*",
          # What the decode adds to it of the variables the tests read.
          "--tests", "*PropertyReadsDecodeTest*",
@@ -6716,10 +6717,46 @@ MUTATIONS = [
      "            argument.substringBefore('=').let {",
      "            argument.let {",
      unit_suite, "a build that gives its test JVM options is offered jvmArgumentsStrict, by their names alone"),
+    ("zoneAndLocaleStrict compares nothing of the machine", ENVIRONMENT_FINGERPRINT,
+     "        if (rules.zoneAndLocale) {\n",
+     "        if (false) {\n",
+     unit_suite, "under zoneAndLocaleStrict another machine's time zone or locale is a change that names both, and without it none"),
+    ("a map recorded with zoneAndLocaleStrict refuses once it is off", ENVIRONMENT_FINGERPRINT,
+     "                    component == ZONE || component == LOCALE -> rules.zoneAndLocale\n",
+     "",
+     unit_suite, "under zoneAndLocaleStrict another machine's time zone or locale is a change that names both, and without it none"),
+    ("a language the build sets hides the machine's country", MACHINE_DEFAULTS,
+     "            LocaleFrom.MACHINE -> locale(secret)\n",
+     "            LocaleFrom.MACHINE -> if (view.arguments.any { setsAny(it, LANGUAGE) }) null else locale(secret)\n",
+     unit_suite, "the locale is compared whatever part of it the build sets, on machines that differ and on images that do not"),
+    ("what stands where a zone's name should is stored as it is", MACHINE_DEFAULTS,
+     "else if (NAME.matches(value)) value else \"(no name)\"",
+     "else value",
+     unit_suite, "a listed variable's zone, and what is no name of one, are not shown"),
     ("a file another module lists is read into the options", MAVEN_RECORDING,
      "ValueDigests.Protection(lists.secretNames, null, lists.secretFiles)",
      "ValueDigests.Protection(lists.secretNames, null)",
      maven_suite, "under jvmArgumentsStrict another option in a file the argLine names runs every test, and the same options narrow"),
+    ("a time zone in JAVA_TOOL_OPTIONS is not told", MACHINE_DEFAULTS,
+     "EnvironmentFingerprint.OPTION_VARIABLES.flatMap {",
+     "emptyList<String>().flatMap {",
+     unit_suite, "a zone or locale set where no comparison shows it is told itself"),
+    ("an empty TZ reads as a time zone the build sets", MACHINE_DEFAULTS,
+     "it.isNotEmpty() && it != \"localtime\" && !it.startsWith(\"/\")",
+     "tz != null",
+     unit_suite, "a time zone the build sets for the test JVM is compared by what sets it, wherever the machine is"),
+    ("the machine's time zone is the one the build's own JVM was given", MACHINE_DEFAULTS,
+     "zoneOf(File(\"/etc/localtime\"), File(\"/etc/timezone\")) ?: java.util.TimeZone.getDefault().id",
+     "java.util.TimeZone.getDefault().id",
+     unit_suite, "a time zone the build's own JVM was given is not the machine's"),
+    ("a recording passes no zoneAndLocaleStrict", TEST_TASK_WIRING,
+     "            zoneAndLocale = values[SettingsCatalog.zoneAndLocaleStrict],\n",
+     "",
+     functional_suite, "under zoneAndLocaleStrict a map from another time zone runs everything, one from this narrows"),
+    ("Maven passes no zoneAndLocaleStrict", MAVEN_RECORDING,
+     "                zoneAndLocale = lists.zoneAndLocale,\n",
+     "",
+     maven_suite, "under zoneAndLocaleStrict a map from another time zone or locale runs every test, one from this narrows"),
     ("strict turns on no setting it covers", YORIWAKE_PLUGIN,
      "        followStrict(project, extension, settings)\n",
      "",

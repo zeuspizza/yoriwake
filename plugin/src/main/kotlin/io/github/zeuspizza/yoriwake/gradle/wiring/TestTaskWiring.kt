@@ -36,6 +36,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.IsolatedPick
 import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
 import io.github.zeuspizza.yoriwake.gradle.capture.JvmArgFiles
+import io.github.zeuspizza.yoriwake.gradle.capture.MachineDefaults
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.capture.Schedule
 import io.github.zeuspizza.yoriwake.gradle.capture.ScheduleSource
@@ -159,6 +160,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             System.getProperty("user.home").orEmpty(),
             secretNames = values[SettingsCatalog.secretNames],
             jvmArguments = values[SettingsCatalog.jvmArgumentsStrict],
+            zoneAndLocale = values[SettingsCatalog.zoneAndLocaleStrict],
         )
 
         // One instance for the whole build, so git questions are asked once rather than per `Test`
@@ -1848,7 +1850,7 @@ private const val GRADLE_VERSION = "gradle.version"
 private val LEFT_OUT_PROPERTIES = setOf("systemProperties", "jvmArgs", "failOnNoDiscoveredTests", "filter.failOnNoMatchingTests")
 
 /** The settings that add to what a recording stores of the test JVM's environment. */
-private val ENVIRONMENT_SETTINGS = listOf(SettingsCatalog.jvmArgumentsStrict)
+private val ENVIRONMENT_SETTINGS = listOf(SettingsCatalog.jvmArgumentsStrict, SettingsCatalog.zoneAndLocaleStrict)
 
 /** `Type@1a2b3c`: a value printed by identity, which differs between two builds with nothing changed. */
 private val IDENTITY = Regex("""@[0-9a-f]{5,8}\b""")
@@ -1901,6 +1903,7 @@ internal fun environmentView(
         arguments, test.environment.filterKeys { !ValueDigests.isKeyVariable(it) }.mapValues { it.value?.toString().orEmpty() },
         plain = agents?.let { strict.components(it.foreign, LastLook.isWrapped(LastLook.actionNames(test)), it.reviewed) }.orEmpty(),
         arguments = arguments.filterNot(::ownAgent),
+        localeFrom = MachineDefaults.LocaleFrom.ARGUMENTS,
     )
 }
 

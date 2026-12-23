@@ -163,6 +163,9 @@ internal object ProjectSettings {
         SettingsCatalog.jvmArgumentsStrict to { s: Source ->
             s.settings.jvmArgumentsStrict ?: s.extension { it.jvmArgumentsStrict.getOrElse(false) } ?: false
         },
+        SettingsCatalog.zoneAndLocaleStrict to { s: Source ->
+            s.settings.zoneAndLocaleStrict ?: s.extension { it.zoneAndLocaleStrict.getOrElse(false) } ?: false
+        },
         SettingsCatalog.strict to { s: Source -> s.settings.strict ?: s.extension { it.strict.getOrElse(false) } ?: false },
     )
 

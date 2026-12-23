@@ -248,9 +248,12 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
         assertFalse("elsewhere.txt" in converted || "pinned.txt" in converted, converted)
     }
 
+    /** Its test JVM is told a time zone: taken from the machine, it is a gap of its own. */
+    private val zonedBuild = minimalBuild + "\ntasks.test { environment(\"TZ\", \"UTC\") }\n"
+
     @Test
     fun `a build that shows no gap gets no block`(@TempDir dir: File) {
-        committed(dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest, "web-ui/package.json" to "{}\n", "README.md" to "x\n")
+        committed(dir, "build.gradle.kts" to zonedBuild, oneClass, oneTest, "web-ui/package.json" to "{}\n", "README.md" to "x\n")
 
         val output = runner(dir, "yoriwakeDoctor").build().output
 
@@ -263,8 +266,8 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
         build(
             dir,
             "settings.gradle.kts" to "include(\"a\", \"b\")",
-            "a/build.gradle.kts" to minimalBuild,
-            "b/build.gradle.kts" to minimalBuild,
+            "a/build.gradle.kts" to zonedBuild,
+            "b/build.gradle.kts" to zonedBuild,
             "a/" + oneClass.first to oneClass.second, "a/" + nodeIdTest.first to nodeIdTest.second,
             "b/" + oneClass.first to oneClass.second, "b/" + oneTest.first to oneTest.second,
             "web-ui/package.json" to "{}\n", "web-ui/index.js" to "x\n",

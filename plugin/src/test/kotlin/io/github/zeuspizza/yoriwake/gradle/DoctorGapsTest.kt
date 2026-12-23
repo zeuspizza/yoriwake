@@ -14,6 +14,8 @@ import io.github.zeuspizza.yoriwake.gradle.report.TrialReport
 import io.github.zeuspizza.yoriwake.gradle.report.lines
 import io.github.zeuspizza.yoriwake.gradle.report.write
 import io.github.zeuspizza.yoriwake.gradle.tasks.DoctorTask
+import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
+import io.github.zeuspizza.yoriwake.gradle.capture.MachineDefaults
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -600,6 +602,25 @@ class DoctorGapsTest {
         assertTrue("-Xmx" in offered.details, "${offered.details}")
         val set = task.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.jvmArgumentsStrict.name to true)))
         assertTrue(DoctorGaps.task(set).closes.none { it.setting == "jvmArgumentsStrict" })
+    }
+
+    @Test
+    fun `a test JVM that takes the machine's time zone is offered zoneAndLocaleStrict, one the build sets is not`() {
+        val token = SettingsCatalog.zoneAndLocaleStrict.closes!!.token
+        val offered = DoctorGaps.task(facts(emptyList()).copy(hostEvidence = mapOf(token to listOf("the time zone")))).closes.single()
+        assertEquals("yoriwake { zoneAndLocaleStrict = true }", offered.line)
+        assertTrue(offered.details.single().startsWith("the tests take the time zone of the machine"), "${offered.details}")
+        assertTrue(DoctorGaps.task(facts(emptyList())).closes.isEmpty())
+
+        val machine = MachineDefaults({ "UTC" }, { "en" })
+        fun view(vararg arguments: String, environment: Map<String, String> = emptyMap()) =
+            EnvironmentFingerprint.View("21", "v", null, "Linux", "amd64", arguments.toList(), environment, arguments = arguments.toList())
+        assertEquals(listOf("the time zone", "the locale"), machine.taken(view()))
+        assertEquals(emptyList(), machine.taken(view("-Duser.timezone=UTC", "-Duser.language=en", "-Duser.country=US")))
+        assertEquals(listOf("the locale"), machine.taken(view("-Duser.timezone=UTC", "-Duser.language=en")))
+        val gradles = view().copy(localeFrom = MachineDefaults.LocaleFrom.ARGUMENTS)
+        assertEquals(listOf("the time zone"), machine.taken(gradles))
+        assertEquals(emptyList(), machine.taken(gradles.copy(environment = mapOf("TZ" to "UTC"))))
     }
 
     @Test

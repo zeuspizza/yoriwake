@@ -616,7 +616,8 @@ What it compares:
   differ;
 - `TZ`, `LANG` and `LC_ALL`, and the environment variables `environmentInclude` lists, as
   `env:<name>`. A listed name is compared whether or not it is set;
-- with [a setting of its own](#closing-the-known-gaps), the JVM's other options.
+- with [settings of their own](#closing-the-known-gaps), the JVM's other options, and the machine's
+  time zone and locale.
 
 On Maven the system properties are the `argLine`'s `-D` arguments, `<systemProperties>`, the
 properties in the file `systemPropertiesFile` names (a file that exists and cannot be read makes the
@@ -654,7 +655,8 @@ What it does not compare:
   set; and files on the classpath or in the JDK;
 - a variable read only by a child process the tests start;
 - the machine's own time zone and locale when `TZ`, `LANG` and `LC_ALL` are unset: two machines in
-  different zones compare equal. Set `TZ`, or `-Duser.timezone` on the task, to compare it.
+  different zones compare equal. Set `TZ`, or `-Duser.timezone` on the task, to pin and compare it,
+  or [`zoneAndLocaleStrict`](#closing-the-known-gaps) to compare the machines'.
 
 A property whose value changes on every build, such as a build number, makes every selecting run
 run everything. The run says so, naming up to five more properties that differ and the setting:
@@ -2608,7 +2610,8 @@ The settings it suggests come in three blocks, never mixed:
   `wrappedActionsStrict` for a build that wraps the test task's actions; `buildOutputStrict` for a
   file under a build directory the map records a test opening by path; `aliasReadsStrict` for a mount
   or drive of this machine that shows a directory of the task's built classpath; `jvmArgumentsStrict` for
-  an option of the test JVM that is no system property; and, for
+  an option of the test JVM that is no system property; `zoneAndLocaleStrict` for a test JVM that
+  takes the machine's time zone or locale; and, for
   the build, `trustedMaps` for a CI file that restores the map on pull requests
   without the action and without a trusted list ([how to write one](#who-can-write-the-map-you-restore)).
 - **Opt-ins that run fewer tests** are the settings that can skip a test the safe rule would run
@@ -2689,7 +2692,9 @@ offers gets a history, printed per task after the replay section and written to 
   - `aliasReadsStrict`: a commit's paths do not show the mounts and drives of the machine its tests
     run on;
   - `jvmArgumentsStrict`: a commit's paths do not show the options a run's machine or command line
-    gives the test JVM.
+    gives the test JVM;
+  - `zoneAndLocaleStrict`: a commit's paths do not show the time zone or locale of the machine a run
+    is on.
 - **Cost:** from the replay alone, which decides `pathIgnoreNodeStrict` and `pathIgnoreDefaults =
   false` at every commit as rows of their own (never in a combined row or a recommendation): the
   tests the setting runs beyond the default's over every judged commit (`pathIgnoreDefaults = false`
@@ -2932,6 +2937,27 @@ element.
   recorded without it runs every test once. An option that differs between builds, such as a path in
   a temporary directory, runs every test each time. The doctor offers it when the build gives the
   test JVM such an option, or one of the three variables is set.
+- `zoneAndLocaleStrict`: a test JVM that is told no time zone or locale takes the machine's, which is
+  not compared, so a test whose result depends on it is skipped on a machine in another one than the
+  map was recorded in ([The environment fingerprint](#the-environment-fingerprint)). Set, the
+  machine's time zone is compared as `tz.zone`, unless the test task sets `TZ` or
+  `-Duser.timezone`, which is then what is compared; and on Maven its locale as `locale`. Both are
+  stored and named as they are: `tz.zone was Europe/Vienna when the map was recorded and is Etc/UTC
+  now`. Gradle hands the test JVM the build's locale as system properties, which are compared
+  already. On Maven the locale is compared whatever the POM sets: `-Duser.language` leaves the
+  country to the machine, and a JVM on macOS or Windows ignores `LANG` and `LC_ALL`. On Linux, where
+  the execution sets or excludes one of `LC_ALL`, `LC_CTYPE`, `LC_MESSAGES` and `LANG`, these four are
+  compared instead (which locales the system has installed is not). A `-Duser.timezone` or
+  `-Duser.language` in `JAVA_TOOL_OPTIONS` or its like is compared too; of a variable `secretNames`
+  lists, only that it sets one: `jvmArgumentsStrict` and a key compare its value. The zone is the system's (`/etc/localtime`, and `/etc/timezone` where
+  it names another, which Java 11 and older use), whatever `-Duser.timezone` the build's own JVM was
+  started with; on Windows it is the build JVM's, which such an option hides. The locale is the one
+  Maven's JVM found at its start; one started with `-Duser.language` (`.mvn/jvm.config`) hides it,
+  and only those four variables are then compared.
+  Developers' machines and CI are often in different zones, so a map
+  shared between them runs every test on one side: pinning the zone for the tests is the better cure
+  where they can be pinned. Set it on the runs that record too: a map recorded without it runs every
+  test once. The doctor offers it when the test JVM takes either from the machine.
 
 `strict` turns on every such setting that needs no input from you: today `pathIgnoreNodeStrict`,
 `pathIgnoreDefaults = false` and each of the settings above, and each such setting a later release
@@ -3734,7 +3760,7 @@ the Gradle plugin.
   [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
   `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>`, `<lineEndingsStrict>`,
   `<javaAgentStrict>`, `<nestedLauncherStrict>`, `<buildOutputStrict>`, `<aliasReadsStrict>`,
-  `<jvmArgumentsStrict>` and `<strict>`, each overridden by its `-D`.
+  `<jvmArgumentsStrict>`, `<zoneAndLocaleStrict>` and `<strict>`, each overridden by its `-D`.
   `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
   `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
   (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for

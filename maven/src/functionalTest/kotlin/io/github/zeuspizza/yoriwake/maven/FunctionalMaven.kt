@@ -36,6 +36,7 @@ object FunctionalMaven {
         "-Dyoriwake.buildOutputStrict=false",
         "-Dyoriwake.aliasReadsStrict=false",
         "-Dyoriwake.jvmArgumentsStrict=false",
+        "-Dyoriwake.zoneAndLocaleStrict=false",
     )
 
     private val sha512 = mapOf(

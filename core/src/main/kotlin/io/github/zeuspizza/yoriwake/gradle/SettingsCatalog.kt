@@ -498,6 +498,19 @@ internal object SettingsCatalog {
             Level.TASK,
         ),
     )
+    val zoneAndLocaleStrict = Entry(
+        "zoneAndLocaleStrict", Type.Flag, false, SettingNames.ZONE_AND_LOCALE_STRICT, narrowing = false, Read.ALWAYS,
+        extension = "zoneAndLocaleStrict", mavenElement = "zoneAndLocaleStrict", mavenProperty = SettingNames.ZONE_AND_LOCALE_STRICT,
+        closes = Gap(
+            "machine-zone-and-locale",
+            "a test whose result depends on the time zone or locale is skipped on a machine in another one than " +
+                "the map was recorded in, where the build sets neither for the test JVM",
+            true, "true",
+            "a selecting run on a machine in another time zone or locale than the recording's runs every test, " +
+                "and so does the first run after it is turned on",
+            Level.TASK,
+        ),
+    )
     /** Turns on every setting in [COVERED_BY_STRICT] the build does not set itself. */
     val strict = Entry(
         "strict", Type.Flag, false, SettingNames.STRICT, narrowing = false, Read.ALWAYS,
@@ -517,7 +530,7 @@ internal object SettingsCatalog {
         systemPropertyIgnore, secretNames, loadedClassesStrict, normalizationStrict, nativeReviewedStrict,
         editedTestClassStrict, otherModulesStrict, ideStateStrict, lineEndingsStrict, javaAgentStrict,
         nestedLauncherStrict, wrappedActionsStrict, buildOutputStrict, aliasReadsStrict,
-        jvmArgumentsStrict, strict,
+        jvmArgumentsStrict, zoneAndLocaleStrict, strict,
     )
 
     /**
