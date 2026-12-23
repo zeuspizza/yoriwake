@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>dev.demo</groupId>
+  <artifactId>demo-maven-junit4</artifactId>
+  <version>1.0</version>
+  <packaging>pom</packaging>
+  <modules>
+    <module>lib</module>
+    <module>app</module>
+  </modules>
+  <properties>
+    <yoriwake.version>0.1.0-SNAPSHOT</yoriwake.version>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+  <dependencies>
+    <dependency>
+      <!-- And nothing of the JUnit Platform, so Surefire picks its surefire-junit4 provider. -->
+      <groupId>junit</groupId>
+      <artifactId>junit</artifactId>
+      <version>4.13.2</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+  <build>
+    <pluginManagement>
+      <plugins>
+        <plugin><artifactId>maven-clean-plugin</artifactId><version>3.4.0</version></plugin>
+        <plugin><artifactId>maven-resources-plugin</artifactId><version>3.3.1</version></plugin>
+        <plugin><artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version></plugin>
+        <plugin>
+          <artifactId>maven-surefire-plugin</artifactId>
+          <version>3.5.6</version>
+          <!-- One JVM, in this order: a change is kept away from the classes that ran before it. -->
+          <configuration><runOrder>alphabetical</runOrder></configuration>
+        </plugin>
+        <plugin><artifactId>maven-jar-plugin</artifactId><version>3.4.2</version></plugin>
+        <plugin><artifactId>maven-install-plugin</artifactId><version>3.1.3</version></plugin>
+        <plugin><artifactId>maven-help-plugin</artifactId><version>3.5.1</version></plugin>
+      </plugins>
+    </pluginManagement>
+    <plugins>
+      <!-- The one entry that turns yoriwake on, leaving out whole plain JUnit 4 classes. -->
+      <plugin>
+        <groupId>io.github.zeuspizza</groupId>
+        <artifactId>yoriwake-maven-plugin</artifactId>
+        <version>${yoriwake.version}</version>
+        <extensions>true</extensions>
+        <configuration><narrowPlainRunners>true</narrowPlainRunners></configuration>
+      </plugin>
+      <plugin>
+        <groupId>org.jacoco</groupId>
+        <artifactId>jacoco-maven-plugin</artifactId>
+        <version>0.8.12</version>
+        <executions>
+          <execution>
+            <id>prepare-agent</id>
+            <goals><goal>prepare-agent</goal></goals>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

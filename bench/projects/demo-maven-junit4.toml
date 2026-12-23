@@ -1,0 +1,27 @@
+# THE MAVEN COUNTERPART OF `mockito-junit4.toml`: `demo-maven`'s two modules on plain JUnit 4, which
+# Surefire runs on its `surefire-junit4` provider, with `<narrowPlainRunners>` in the sample's POM.
+# The only rows that exercise the flag on Maven; on any other Maven project here it is inert.
+#
+# READ THE CONDITION BACK FROM THE RUN. A selecting run that acts prints
+#   "[yoriwake] <execution> runs plain JUnit 4, so selection leaves out whole classes, and only
+#    those whose runner runs exactly the class's own methods."
+# If that line is absent the arm was inert and no conclusion may be drawn from it.
+#
+# `TaxTest` has a runner of its own, so it runs whole on every row: the rows also hold a class that
+# may not be left out.
+name = "demo-maven-junit4"
+build = "maven"
+
+# HOW DEEP A SWEEP OF THIS PROJECT GOES: every target the two modules offer is a handful of rows,
+# and each costs seconds.
+sweep_limit = 10
+
+# A LOCAL SAMPLE BUILD, NOT A PROJECT: evidence that the harness works on Maven, never evidence
+# about a build nobody here chose. See `demo.toml`.
+fixture = true
+copy_of = "samples/demo-maven-junit4"
+commit = "local"
+# The module directory Maven builds with `-pl`; its Surefire `default-test` is measured.
+module = "app"
+flags = []
+sources = ["lib/src/main/java", "app/src/main/java"]
