@@ -160,9 +160,10 @@ public final class SelectionRun {
 
     /**
      * Records why this run selected what it did, as a fact about the run: a refusal, an unrequested
-     * selection, a full run and its reason, or a narrowed run. Written only, never read back.
+     * selection, a full run and its reason, or a narrowed run. Written only, never read back. Called as
+     * the record is written; not private for its test alone.
      */
-    private void noteOutcome() {
+    void noteOutcome() {
         try {
             String ignored = orEmpty(inputs().apply(FINGERPRINT_IGNORED_PROPERTY));
             if (!ignored.isEmpty()) {
@@ -237,6 +238,7 @@ public final class SelectionRun {
                 decisions.note(OUTCOME_NOTE, RUN_FULL);
                 decisions.note(FULL_RUN_REASON_NOTE, "the run observes selection, so every test runs");
                 decisions.noteFields(OBSERVED_OUTCOME_NOTE, selectedOutcome());
+                noteUncovered();
                 return;
             }
             if (!selectionRequested()) {
@@ -259,9 +261,23 @@ public final class SelectionRun {
                 decisions.note(FULL_RUN_KIND_NOTE, kind.token());
             }
             decisions.note(FULL_RUN_REASON_NOTE, current.fullRunReason());
+            noteUncovered();
         } catch (Throwable ignored) {
             // A diagnostic that cannot be written must cost information, never the host's build.
         }
+    }
+
+    /** Notes each changed class that alone runs everything for want of coverage, with its check. */
+    private void noteUncovered() {
+        Selector.Decision current = decision;
+        if (current == null || current.uncovered().isEmpty()) {
+            return;
+        }
+        StringBuilder named = new StringBuilder();
+        for (Map.Entry<String, AbsenceCheck> entry : current.uncovered().entrySet()) {
+            named.append(named.length() == 0 ? "" : ",").append(entry.getKey()).append('=').append(entry.getValue().token());
+        }
+        decisions.note(AgentContract.UNCOVERED_NOTE, named.toString());
     }
 
     /**

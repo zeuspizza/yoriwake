@@ -76,7 +76,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedDependency
 import io.github.zeuspizza.yoriwake.gradle.wiring.requireUsableKey
 import io.github.zeuspizza.yoriwake.gradle.wiring.testInputsSettings
 import io.github.zeuspizza.yoriwake.gradle.wiring.testInputsView
-import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedAction
+import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedActionNamed
 import io.github.zeuspizza.yoriwake.gradle.capture.StartOptions
 import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
 import io.github.zeuspizza.yoriwake.gradle.capture.copyMap
@@ -1118,7 +1118,7 @@ internal abstract class ExplainTask : DefaultTask() {
                                 project.providers.of(JdkInstallSource::class.java) { it.parameters.home.set(home.path) }.orNull
                             },
                             written,
-                            (untrustedAction(test, jacoco?.isEnabled == true) ?: untrustedDependency(written)).orEmpty(),
+                            (untrustedActionNamed(test, jacoco?.isEnabled == true, rootDir) ?: untrustedDependency(written)).orEmpty(),
                         )
                     },
                 )

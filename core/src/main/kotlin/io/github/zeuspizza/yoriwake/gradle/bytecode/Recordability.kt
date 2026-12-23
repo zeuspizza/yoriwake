@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.bytecode
 
+import io.github.zeuspizza.yoriwake.agent.select.AbsenceCheck
 import java.security.MessageDigest
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
@@ -14,11 +15,11 @@ import org.objectweb.asm.Opcodes
  */
 internal object Recordability {
 
-    /** Why a class cannot support reasoning from absence, or null when it can. */
-    data class Verdict(val recordable: Boolean, val reason: String?) {
+    /** Why a class cannot support reasoning from absence, as prose and by the check that says so; null when it can. */
+    data class Verdict(val recordable: Boolean, val reason: String?, val check: AbsenceCheck? = null) {
         companion object {
             val YES = Verdict(true, null)
-            fun no(reason: String) = Verdict(false, reason)
+            fun no(check: AbsenceCheck, reason: String) = Verdict(false, reason, check)
         }
     }
 
@@ -38,12 +39,14 @@ internal object Recordability {
         val visitor = Inspector()
         ClassReader(classBytes).accept(visitor, ClassReader.SKIP_FRAMES)
         when {
-            visitor.kotlin && !inlinesAccountedFor -> Verdict.no("it is Kotlin, whose inline members are copied into their call sites")
-            visitor.constants && (visitor.kotlin || !constantsAccountedFor) -> Verdict.no("it declares a compile-time constant, whose value another class or object could hold")
-            !visitor.executable -> Verdict.no("it carries no executable bytecode, so it has no probe to fire")
+            visitor.kotlin && !inlinesAccountedFor -> Verdict.no(AbsenceCheck.KOTLIN, "it is Kotlin, whose inline members are copied into their call sites")
+            visitor.constants && (visitor.kotlin || !constantsAccountedFor) -> Verdict.no(
+                AbsenceCheck.CONSTANT, "it declares a compile-time constant, whose value another class or object could hold",
+            )
+            !visitor.executable -> Verdict.no(AbsenceCheck.NO_PROBE, "it carries no executable bytecode, so it has no probe to fire")
             else -> Verdict.YES
         }
-    }.getOrElse { Verdict.no("its bytecode could not be read: $it") }
+    }.getOrElse { Verdict.no(AbsenceCheck.UNREADABLE, "its bytecode could not be read: $it") }
 
     /**
      * Whether this class declares a `ConstantValue`. Separate from [of]: a holder with records

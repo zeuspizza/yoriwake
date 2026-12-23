@@ -105,6 +105,23 @@ class BuildEditByEffectFunctionalTest : FunctionalTestSupport() {
 
         assertContains(output, "FlagTest > one() FAILED")
         assertEquals("build-edit-task-actions", refusal(dir), output)
+        assertContains(output, "(Execute doFirst {} action, from class Build_gradle)")
+        assertContains(decisionNotes(dir)[AgentContract.FULL_RUN_REASON_NOTE].orEmpty(), "from class Build_gradle")
+    }
+
+    @Test
+    fun `an unnamed action a Groovy script adds to the test task is named by that script`(@TempDir dir: File) {
+        captured(
+            dir, minimalBuild, "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"beta\")\n",
+            "beta/build.gradle" to "rootProject.tasks.named('test') { doFirst { println 'from beta' } }\n",
+        )
+        File(dir, "beta/build.gradle").appendText("// a comment the build ignores\n")
+
+        val output = selecting(dir)
+
+        assertEquals(all, ranTests(dir), output)
+        assertEquals("build-edit-task-actions", refusal(dir), output)
+        assertContains(output, "(Execute doFirst {} action, from build file 'beta/build.gradle')")
     }
 
     /** [minimalBuild], its tests on the JDK `-Pjvm` names. */

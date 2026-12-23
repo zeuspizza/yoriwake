@@ -102,6 +102,12 @@ def case_the_tokens_the_gate_classifies_on_are_the_ones_the_agent_writes():
             failures += fail(f"the agent no longer writes a `{values[note]}` note")
         if f'notes.get("{values[note]}")' not in reader:
             failures += fail(f"run.py stopped reading the `{values[note]}` note")
+    if f'notes.get("{_java_constant(contract, "UNCOVERED_NOTE")}")' not in reader:
+        failures += fail("run.py stopped reading the note of changed classes with no coverage")
+    explanation = _read(os.path.join(CORE, "report", "Explanation.kt"))
+    for key in ('"uncovered"', '"check"'):
+        if key not in explanation:
+            failures += fail(f"explain.json no longer writes {key}, which a commit replay reads")
     if '"refusal_kind"' not in sweep:
         failures += fail("sweep_corpus.py stopped reading the refusal kind")
     # The harness counts these as asked for, not refused; the plugin must mark the same ones.

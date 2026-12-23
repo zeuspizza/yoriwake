@@ -3458,9 +3458,14 @@ OUTCOME_CAUSES = {"selection-not-requested": "not-requested", "not-decided": "no
                   "complemented": "complemented"}
 
 
-def forced_cause(full_run_kind, refusal_kind, reason=None):
-    """The cause of a run of everything: which refusal when one is named, else which forcing."""
+def forced_cause(full_run_kind, refusal_kind, reason=None, uncovered=None):
+    """The cause of a run of everything: which refusal when one is named, else which forcing. The
+    detail starts with the checks behind `uncovered`, the record's note of changed classes with no
+    coverage, so a long reason cut short keeps them."""
     token = f"refused:{refusal_kind}" if refusal_kind else f"forced:{full_run_kind or 'unknown'}"
+    checks = sorted({entry.rpartition("=")[2] for entry in (uncovered or "").split(",") if "=" in entry})
+    if checks:
+        reason = ": ".join(filter(None, (", ".join(checks), reason)))
     return {"cause": token, "detail": (reason or "")[:CAUSE_DETAIL_CHARS] or None}
 
 
@@ -3479,7 +3484,7 @@ def narrowing_cause(decisions, selected, full):
     if outcome != "narrowed":
         if notes.get("refusal-kind") or outcome == "full-run":
             return forced_cause(notes.get("full-run-kind"), notes.get("refusal-kind"),
-                                notes.get("full-run-reason"))
+                                notes.get("full-run-reason"), notes.get("uncovered"))
         if outcome is None and notes.get("writer-outcomes"):
             return {"cause": "writers-disagree", "detail": notes["writer-outcomes"]}
         return {"cause": OUTCOME_CAUSES.get(outcome, outcome or "unknown"), "detail": None}

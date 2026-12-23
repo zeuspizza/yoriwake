@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle.change
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.ABSENCE_PROVABLE_PROPERTY
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.ABSENCE_REFUSED_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.ACCOUNTED_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.BASE_FLAG_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.CHANGED_BYTES_PROPERTY
@@ -378,6 +379,7 @@ internal object SelectingStep {
         val forcing = ForcingPaths.classify(
             rootDir, mapDir, scoped.change.unmappablePaths, inputs.sourceDirs, against,
         )
+        val refusedChecks = refusedAsJudged(established, scoped.change)
         writeChangeSet(
             host, changeSetFile,
             mapOf(
@@ -415,6 +417,10 @@ internal object SelectingStep {
                     METADATA_UNCHANGED_PROPERTY to metadata.unchanged,
                     METADATA_ABSENCE_PROVABLE_PROPERTY to metadata.absenceProvable,
                 )
+            ) + (
+                // Only when there is one: it names the cause of a full run and decides nothing.
+                if (refusedChecks.isEmpty()) emptyMap()
+                else mapOf(ABSENCE_REFUSED_PROPERTY to refusedChecks.map { (name, check) -> "$name=$check" })
             ) + (
                 // Only when there is one, so a build without a declaration hands over what it did.
                 if (scoped.ignore.ignored.isEmpty()) emptyMap()

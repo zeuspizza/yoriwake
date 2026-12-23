@@ -143,6 +143,7 @@ yoriwake adds nothing to a result file.
 | `:test map=… scope=… includes=… agent=… forks=…` | the configuring line: what this run was set up with. Include it in bug reports. |
 | `:test selecting against <sha> (<origin>): N changed classes, M paths coverage cannot see` | selection is active, and against which base |
 | `:test of N tests discovered: reaches-change=… skipped=…` | how many tests each rule decided, over the whole task; several test JVMs are named (`in 4 test JVMs`). Ends with `Partial: <why>` when a test JVM's record is missing. On Maven one line per execution; see [What each count counts](#what-each-count-counts) |
+| `:test every test ran: the map has no coverage for <class> (<why>), …` | changed classes that ran everything, five by name, and what kept each from being left out. On Maven it follows the line each test JVM prints itself, which names every class; see [Why a class with no coverage runs everything](#why-a-class-with-no-coverage-runs-everything) |
 | `:test map updated: N records captured, M known` | a capture completed; `, K of them unattributable (they always run: …)` follows when no class could be matched to K records, whose tests then always run. See [What a recording counts](#what-a-recording-counts). The line ends with `S on disk`: the map's size without `raw/` and `selection.tsv`, what a CI cache keeps, before compression (absent when it could not be read) |
 | `:test keeps no loaded-class union: <why>. …` | a capture kept no list of the classes its test JVMs loaded: filtered for this run, a test JVM that listed nothing or did not finish, [`loadedClassesStrict`](#closing-the-known-gaps), or `-Pyoriwake.internal.loaded=false` (`-D` on Maven). Until a capture keeps one, a change to code no test executes runs everything. A filter the build script sets on every run keeps one, trusted only by runs under the same filter. On Maven, a Failsafe execution, which keeps none by design, prints no line for that reason alone |
 | `:test: <reason>, so this run's coverage was not kept and the map is as it was` | a run of the whole suite that could not date the map, such as a filtered one or one during which HEAD moved; the tests it saw fail or skip keep that outcome |
@@ -191,11 +192,13 @@ Files in the map directory that are meant to be read:
   `not-read` or `no-read-evidence`); `notIgnored` each one an entry matched that stayed, with its
   protection. An entry that is one of the [defaults](#the-defaults) carries `"default": true`.
   `parallelismUnconfirmed` says why the last run's test JVM recorded nothing, when it found its
-  tests may run concurrently. `reachedBy` lists each test selected by its coverage, with the
-  changed classes behind it (`classes`), the class reaching the most selected tests first; empty
-  for a full run. `unmatchedDeclarations` lists each `dependsOn` entry (`"kind": "dependsOn"`) and
-  each tag of the last test run (`"kind": "tag"`, with `testClass` and `testClasses`) whose `glob`
-  matches no file.
+  tests may run concurrently. `uncovered` lists the classes behind `no-coverage-for-changed`, each
+  with the check that refused it (`check`, see
+  [below](#why-a-class-with-no-coverage-runs-everything)). `reachedBy` lists each test selected by
+  its coverage, with the changed classes behind it (`classes`), the class reaching the most selected
+  tests first; empty for a full run. `unmatchedDeclarations` lists each `dependsOn` entry (`"kind":
+  "dependsOn"`) and each tag of the last test run (`"kind": "tag"`, with `testClass` and
+  `testClasses`) whose `glob` matches no file.
 - `audit.json`: written by `yoriwakeAudit<Task>`. The suite's shape and every blocker as tokens,
   and [what widens selection](#what-widens-selection) as `widening`.
 - `doctor.json`: written by `yoriwakeDoctor<Task>`:
@@ -411,6 +414,35 @@ left out drop out of the map, so the next selecting run runs them as not in it.
 
 Separately from those, a test the map does not record as passing always runs, and a test the map
 has never seen always runs.
+
+### Why a class with no coverage runs everything
+
+When a changed class the map has no coverage for runs every test (`no-coverage-for-changed`), the run
+names the first check that kept the class from being left out as one no test depends on. The console
+(`:test every test ran: the map has no coverage for …`, the first five classes) and `full-run-reason`
+in `decisions.tsv` say it in words after each class; `uncovered`, in
+`decisions.tsv` and `explain.json`, carries it as one of these. A later check may refuse the same class,
+so lifting the one named need not be enough.
+
+| Check | What it says |
+|---|---|
+| `kotlin` | It is Kotlin, whose inline code is copied into its callers |
+| `constant` | It declares a compile-time constant, which the compiler copies |
+| `annotated` | It carries a class-level annotation a framework can act on |
+| `named-in-resource` | A resource the task can read names it |
+| `no-probe` | It has no code that could be covered, as a plain interface |
+| `not-instrumented` | JaCoCo's includes or excludes left it out |
+| `new-class` | The map was recorded without it, and [a test could have found it](#a-new-class) since |
+| `no-compiled-class` | No compiled class was found for the changed file |
+| `unreadable` | Its compiled class could not be read |
+| `unobserved-jvms` | The task runs code in JVMs the agent cannot see |
+| `loaded` | A test JVM loaded it when the map was recorded |
+| `loaded-or-read` | A test JVM loaded it or read its file, or could have, and no test can stand for that |
+| `loaded-classes-unrecorded` | The map holds no list of loaded classes this run can trust |
+| `loaded-classes-silent` | That list does not cover the class's package |
+| `classes-unrecorded` | The map does not list the classes it was recorded with |
+| `scope-unrecorded` | The map does not say which classes were instrumented |
+| `not-judged` | The build could not judge the class |
 
 ### Files written into the source tree
 
@@ -3449,7 +3481,12 @@ Otherwise every test runs, naming why:
   checked with the Develocity plugin 4.0.2 to 4.6.1, and a later version that renames them runs
   every test), the one the `org.graalvm.buildtools.native` plugin adds to clean its test-id
   directory (checked with 0.9.2 to 1.1.21; its native-image agent adds others, which run every test:
-  releases 0.9.12 to 1.1.3 add them with the agent off too) and the one action JaCoCo adds. So does a
+  releases 0.9.12 to 1.1.3 add them with the agent off too) and the one action JaCoCo adds. An action
+  added without a name is called `Execute doFirst {} action` (or `doLast {}`) by Gradle, so the console
+  and the record add what it came from, as far as Gradle tells it: `from build file 'app/build.gradle'`,
+  `from script '<file>'` or `from plugin '<id>'` for a Groovy closure, a script outside the build by its
+  file's name alone, else `from class <name>`, the class that holds its code (`Build_gradle` is
+  a `build.gradle.kts`, of any module). So does a
   task the test task depends on that runs actions but declares no outputs: nothing shows what it
   writes.
 - What a task the test task depends on wrote off its classpath differs

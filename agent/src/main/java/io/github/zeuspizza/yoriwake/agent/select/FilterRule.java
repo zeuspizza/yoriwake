@@ -10,8 +10,10 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.function.UnaryOperator;
@@ -42,6 +44,7 @@ public final class FilterRule {
             AgentContract.PROJECT_DIR_PROPERTY,
             AgentContract.ACCOUNTED_PROPERTY,
             AgentContract.ABSENCE_PROVABLE_PROPERTY,
+            AgentContract.ABSENCE_REFUSED_PROPERTY,
             AgentContract.OWN_TEST_CLASSES_PROPERTY,
             AgentContract.EXEMPT_TEST_CLASSES_PROPERTY,
             AgentContract.CHANGED_BYTES_PROPERTY,
@@ -72,6 +75,7 @@ public final class FilterRule {
                     AgentContract.UNMAPPABLE_PATHS_PROPERTY,
                     AgentContract.CHANGED_PATHS_PROPERTY,
                     AgentContract.ABSENCE_PROVABLE_PROPERTY,
+                    AgentContract.ABSENCE_REFUSED_PROPERTY,
                     AgentContract.OWN_TEST_CLASSES_PROPERTY,
                     AgentContract.EXEMPT_TEST_CLASSES_PROPERTY,
                     AgentContract.CHANGED_BYTES_PROPERTY,
@@ -253,6 +257,18 @@ public final class FilterRule {
         }
     }
 
+    /** The {@code <class>=<check>} entries of {@link AgentContract#ABSENCE_REFUSED_PROPERTY}, by class. */
+    private static Map<String, String> absenceRefused(UnaryOperator<String> property) {
+        Map<String, String> refused = new HashMap<>();
+        for (String entry : splitProperty(property, AgentContract.ABSENCE_REFUSED_PROPERTY)) {
+            int at = entry.lastIndexOf('=');
+            if (at > 0) {
+                refused.put(entry.substring(0, at), entry.substring(at + 1));
+            }
+        }
+        return refused;
+    }
+
     /** The decision a test JVM makes from these properties and this map. */
     public static Selector.Decision decisionFrom(UnaryOperator<String> property, File mapDir) {
         return decisionFrom(property, mapDir, System.getProperty("java.specification.version"));
@@ -265,6 +281,7 @@ public final class FilterRule {
                         splitProperty(property, AgentContract.UNMAPPABLE_PATHS_PROPERTY))
                 .withAccountedFor(Boolean.parseBoolean(orEmpty(property, AgentContract.ACCOUNTED_PROPERTY)))
                 .withAbsenceProvable(splitProperty(property, AgentContract.ABSENCE_PROVABLE_PROPERTY))
+                .withAbsenceRefused(absenceRefused(property))
                 .withOwnTestClasses(splitProperty(property, AgentContract.OWN_TEST_CLASSES_PROPERTY))
                 .withExemptTestClasses(splitProperty(property, AgentContract.EXEMPT_TEST_CLASSES_PROPERTY))
                 .withChangedBytes(splitProperty(property, AgentContract.CHANGED_BYTES_PROPERTY))

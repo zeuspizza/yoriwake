@@ -169,7 +169,8 @@ class MultiplatformFunctionalTest : FunctionalTestSupport() {
         }, run = GradleRunner::buildAndFail)
 
         assertFullRun(dir, "no-coverage-for-changed", output)
-        assertFalse("declares a compile-time constant" in output, output)
+        // Its constant is why it has no proof; no refusal of the build's own, which names the class right before.
+        assertFalse(Regex("(?<! it|\\(it) declares a compile-time constant").containsMatchIn(output), output)
     }
 
     @Test

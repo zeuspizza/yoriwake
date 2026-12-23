@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.select.AbsenceCheck
 import io.github.zeuspizza.yoriwake.agent.select.ChangeSet
 import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
 import io.github.zeuspizza.yoriwake.gradle.bytecode.InstrumentationScope
@@ -32,6 +33,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.establishAfterWidening
 import io.github.zeuspizza.yoriwake.gradle.change.movedNamePairable
 import io.github.zeuspizza.yoriwake.gradle.change.ownTestClassesByBytes
 import io.github.zeuspizza.yoriwake.gradle.change.provableAsJudged
+import io.github.zeuspizza.yoriwake.gradle.change.refusedAsJudged
 import io.github.zeuspizza.yoriwake.gradle.change.widenForInlining
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
@@ -1747,6 +1749,34 @@ class ChangeSelectionTest {
         )
 
         assertEquals(emptySet(), ownTestClassesByBytes(withRunner, mapDir = File(dir, "map"), changedBytes = setOf("com.acme.LimitsTest")))
+
+        // Every changed class is refused for the task, and one the inline scan added after it, whose own check stands.
+        val change = ChangeDetection.Change(setOf("com.acme.LimitsTest"), emptyList())
+        val before = establish({}, File(dir, "map"), change, withRunner)
+        assertEquals(mapOf("com.acme.LimitsTest" to AbsenceCheck.UNOBSERVED_JVMS), before.refusedBy)
+        val after = establishAfterWidening(
+            before.copy(refusedBy = mapOf("com.acme.LimitsTest" to AbsenceCheck.KOTLIN)), File(dir, "map"), withRunner,
+            InlineWidening.widened(listOf("com.acme.LimitsTest", "com.acme.Caller"), setOf("com.acme.Caller")), inlineOnly = emptySet(),
+            change = change, unionFilter = null,
+        )
+        assertEquals(
+            mapOf("com.acme.LimitsTest" to AbsenceCheck.KOTLIN, "com.acme.Caller" to AbsenceCheck.UNOBSERVED_JVMS), after.refusedBy,
+        )
+    }
+
+    @Test
+    fun `without a table of the capture's classes, each class is refused for it`(@TempDir dir: File) {
+        val ordinary = "$fixtures.OrdinaryKotlin"
+        val map = heldMap(dir, ordinary)
+        File(map, CoverageDecoder.CLASS_DIGESTS_FILE).delete()
+
+        val after = establishAfterWidening(
+            Established(emptySet(), emptySet()), map, oneModule(dir, compiled(ordinary)),
+            InlineWidening.widened(listOf(ordinary), emptySet()), inlineOnly = emptySet(),
+            change = ChangeDetection.Change(emptySet(), emptyList()), unionFilter = null,
+        )
+
+        assertEquals(mapOf(ordinary to AbsenceCheck.CLASSES_UNRECORDED), after.refusedBy)
     }
 
     /** A class extending [base] and declaring nothing of its own. */
@@ -2070,7 +2100,9 @@ class ChangeSelectionTest {
         val ordinary = "$fixtures.OrdinaryKotlin"
         val inliner = "$fixtures.InlinesSomethingElse"
         val facts = oneModule(dir, compiled(ordinary), compiled(inliner))
-        val before = Established(emptySet(), emptySet(), refusals = mapOf(ordinary to kotlinRefusal))
+        val before = Established(
+            emptySet(), emptySet(), refusals = mapOf(ordinary to kotlinRefusal), refusedBy = mapOf(ordinary to AbsenceCheck.KOTLIN),
+        )
 
         val after = establishAfterWidening(
             before, heldMap(dir, ordinary, inliner), facts,
@@ -2080,6 +2112,7 @@ class ChangeSelectionTest {
 
         assertEquals(setOf(ordinary, inliner), after.provable)
         assertEquals(emptyMap(), after.refusals)
+        assertEquals(emptyMap(), after.refusedBy)
     }
 
     // An inline-only file is waived only by the inliners found for it; with none, a root whose SMAP
@@ -2115,6 +2148,7 @@ class ChangeSelectionTest {
         assertEquals(setOf(ordinary), after.provable)
         assertEquals(setOf(inliner), after.refusals.keys)
         assertTrue(after.refusals.getValue(inliner).contains("the capture did not hold"))
+        assertEquals(mapOf(inliner to AbsenceCheck.NEW_CLASS), after.refusedBy)
     }
 
     // A moved Kotlin file's lambda is a class the capture held under the old file class's name.
@@ -2283,6 +2317,22 @@ class ChangeSelectionTest {
                 Established(setOf("pkg.FooMoved", "pkg.Other"), emptySet(), refusals = mapOf("pkg.Foo" to "annotated")),
                 change,
             ),
+        )
+    }
+
+    @Test
+    fun `the check that refused a moved file's class goes by the old file's name`() {
+        val change = ChangeDetection.Change(emptySet(), emptyList(), movedNames = mapOf("pkg.FooMoved" to "pkg.Foo"))
+        val refused = mapOf("pkg.FooMoved" to AbsenceCheck.KOTLIN, "pkg.Limits" to AbsenceCheck.CONSTANT)
+
+        assertEquals(
+            mapOf("pkg.Foo" to "kotlin", "pkg.Limits" to "constant"),
+            refusedAsJudged(Established(emptySet(), emptySet(), refusedBy = refused), change),
+        )
+        val both = mapOf("pkg.FooMoved" to AbsenceCheck.KOTLIN, "pkg.Foo" to AbsenceCheck.ANNOTATED)
+        assertEquals(
+            mapOf("pkg.Foo" to "annotated"), refusedAsJudged(Established(emptySet(), emptySet(), refusedBy = both), change),
+            "of two names judged as one, the first stands",
         )
     }
 

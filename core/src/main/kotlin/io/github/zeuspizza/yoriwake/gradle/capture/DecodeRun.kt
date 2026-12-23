@@ -740,6 +740,7 @@ internal class DecodeRun(
             val token = if (selecting) SelectionRecord.runToken(mapDir) else null
             val merged = DecisionParts.merge(mapDir, token) { logger.warn("[yoriwake] $taskPath $it") } ?: return
             if (!observing) merged.plainLine(taskPath)?.let(logger::lifecycle)
+            if (!observing) merged.uncoveredLine(taskPath)?.let(logger::lifecycle)
             // A run that counted no test says nothing of its pins either.
             val line = merged.line(taskPath) ?: return
             // An observing run's own line joins these verdicts with outcomes.

@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.change
 
+import io.github.zeuspizza.yoriwake.agent.select.AbsenceCheck
 import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
 import io.github.zeuspizza.yoriwake.gradle.bytecode.Recordability
 import org.jacoco.core.runtime.WildcardMatcher
@@ -18,8 +19,12 @@ import org.jacoco.core.runtime.WildcardMatcher
  */
 internal object AbsenceEvidence {
 
-    /** What was established for one changed class prefix. */
-    data class Verdict(val provable: Boolean, val reason: String?)
+    /** What was established for one changed class prefix; a refusal carries its [check], [reason] as prose. */
+    data class Verdict(val provable: Boolean, val reason: String?, val check: AbsenceCheck? = null) {
+        companion object {
+            fun no(check: AbsenceCheck, reason: String) = Verdict(false, reason, check)
+        }
+    }
 
     /** Whether every class a prefix compiles to belongs to this task's own test output. */
     fun interface TestOutput {
@@ -63,7 +68,7 @@ internal object AbsenceEvidence {
     ): Map<String, Verdict> {
         if (scopes.isEmpty()) {
             return prefixes.associateWith {
-                Verdict(false, "the scope JaCoCo was instrumenting under could not be established")
+                Verdict.no(AbsenceCheck.SCOPE_UNRECORDED, "the scope JaCoCo was instrumenting under could not be established")
             }
         }
         // JaCoCo's own defaults: everything is included and nothing is excluded unless said.
@@ -87,28 +92,28 @@ internal object AbsenceEvidence {
         testOutput: TestOutput,
     ): Verdict {
         if (classes.isNullOrEmpty()) {
-            return Verdict(false, "no compiled class could be found for $prefix")
+            return Verdict.no(AbsenceCheck.NO_COMPILED_CLASS, "no compiled class could be found for $prefix")
         }
         classes.forEach { (name, bytes) ->
             // Every class the file declares (Kotlin puts top-level code in `FooKt`, constants in
             // `Foo$Companion`), against every scope the records were captured under.
             if (matchers.any { (includes, _) -> !includes.matches(name) }) {
-                return Verdict(false, "$name was outside the instrumentation scope, so no probe existed")
+                return Verdict.no(AbsenceCheck.NOT_INSTRUMENTED, "$name was outside the instrumentation scope, so no probe existed")
             }
             if (matchers.any { (_, excludes) -> excludes != null && excludes.matches(name) }) {
-                return Verdict(false, "$name was excluded from instrumentation, so no probe existed")
+                return Verdict.no(AbsenceCheck.NOT_INSTRUMENTED, "$name was excluded from instrumentation, so no probe existed")
             }
             val recordable = Recordability.of(
                 bytes, inlinesAccountedFor,
                 constantsAccountedFor = constantsStayInTestClass(prefix, name, bytes, testOutput),
             )
             if (!recordable.recordable) {
-                return Verdict(false, "$name cannot be recorded: ${recordable.reason}")
+                return Verdict(false, "$name cannot be recorded: ${recordable.reason}", recordable.check)
             }
             if (name in namedInResources) {
                 // A class named as a string in a resource (e.g. a plugin registry in YAML) can be
                 // loaded with no bytecode edge and no coverage record.
-                return Verdict(false, "$name is named as a string in a resource this task reads")
+                return Verdict.no(AbsenceCheck.NAMED_IN_RESOURCE, "$name is named as a string in a resource this task reads")
             }
         }
         return Verdict(true, null)
@@ -152,19 +157,19 @@ internal object AbsenceEvidence {
         if (!verdict.provable) return@mapValues verdict
         val classes = compiled.of(prefix)
         if (classes.isNullOrEmpty()) {
-            return@mapValues Verdict(false, "no compiled class could be found for $prefix")
+            return@mapValues Verdict.no(AbsenceCheck.NO_COMPILED_CLASS, "no compiled class could be found for $prefix")
         }
         val discovered = testOutput.containsAllOf(prefix)
         classes.forEach { (name, bytes) ->
             if (name in unfound) return@forEach
             val annotations = Recordability.classAnnotations(bytes)
-                ?: return@mapValues Verdict(false, "the annotations of $name could not be read")
+                ?: return@mapValues Verdict.no(AbsenceCheck.UNREADABLE, "the annotations of $name could not be read")
             if (annotations.isEmpty() || (discovered && Recordability.declaresTestMethod(bytes))) {
                 return@forEach
             }
             val first = annotations.first().removePrefix("L").removeSuffix(";").replace('/', '.')
-            return@mapValues Verdict(
-                false,
+            return@mapValues Verdict.no(
+                AbsenceCheck.ANNOTATED,
                 "$name carries the class-level annotation @$first, which a framework can act on " +
                     "without any test loading the class",
             )

@@ -94,6 +94,27 @@ class SelectionRunTest {
         }
 
     @Test
+    fun `a run forced for want of coverage notes each class's check, an observing one too`(@TempDir dir: File) {
+        val uncovered = java.util.TreeMap(mapOf("com.acme.Port" to AbsenceCheck.NO_PROBE, "com.acme.Limits" to AbsenceCheck.CONSTANT))
+        fun noted(name: String, decision: Selector.Decision): List<String> {
+            val run = SelectionRun({ }) { decision }
+            run.decide()
+            run.noteOutcome()
+            run.decisions().writeTo(File(dir, name), null)
+            return File(dir, "$name/${AgentContract.DECISIONS_FILE}").readLines().filter { it.startsWith("#!${AgentContract.UNCOVERED_NOTE}\t") }
+        }
+        val expected = listOf("#!uncovered\tcom.acme.Limits=constant,com.acme.Port=no-probe")
+
+        withProperty(AgentContract.SELECT_PROPERTY, "true") {
+            assertEquals(expected, noted("selecting", Selector.Decision.uncovered(uncovered, emptySet())))
+            assertEquals(emptyList(), noted("narrowed", Selector.Decision.selecting(emptySet(), emptySet(), emptySet(), emptySet())))
+            withProperty(AgentContract.OBSERVE_PROPERTY, "true") {
+                assertEquals(expected, noted("observing", Selector.Decision.uncovered(uncovered, emptySet())))
+            }
+        }
+    }
+
+    @Test
     fun `a run that judged no test notes no count`(@TempDir dir: File) =
         withProperty(AgentContract.ALWAYS_RUN_PROPERTY, "com.acme.Pinned") {
             assertEquals(emptyList(), notes(SelectionRun({ }) { throw IllegalStateException("unused") }, dir))

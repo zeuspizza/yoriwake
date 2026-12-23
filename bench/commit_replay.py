@@ -42,7 +42,8 @@ the checkout a record job archived, with `--publish` on a runner that has not pu
 under test. The second sums the files of a sweep's replay jobs, found as
 `DIR/replay-<project>/**/<project>/commit-replay.json`, into one figure, and keeps each project's
 rows: a commit that ran everything with the explanation's reason (`full_run_reason`, capped) and,
-for a build-edit or environment refusal, what that reason names (`detail`).
+for a build-edit or environment refusal, what that reason names (`detail`); for a changed class with
+no coverage, the checks that refused to leave one out.
 """
 
 import argparse
@@ -376,10 +377,19 @@ def _asked(explanation):
     reason = explanation.get("reason")
     if isinstance(reason, str) and reason:
         row["full_run_reason"] = _capped(reason)
-        named = named_detail(detail, reason)
+        named = uncovered_checks(detail, explanation) or named_detail(detail, reason)
         if named:
             row["detail"] = named
     return row
+
+
+def uncovered_checks(cause, explanation):
+    """The checks that kept the changed classes with no coverage from being left out, sorted and
+    comma-separated. None for any other cause, or an explanation that names none."""
+    if cause != "full-run:no-coverage-for-changed":
+        return None
+    checks = {entry.get("check") for entry in explanation.get("uncovered") or []}
+    return ", ".join(sorted(filter(None, checks))) or None
 
 
 def named_detail(cause, reason):

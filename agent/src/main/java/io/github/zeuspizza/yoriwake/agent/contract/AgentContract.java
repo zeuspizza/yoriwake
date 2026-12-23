@@ -136,6 +136,13 @@ public final class AgentContract {
     /** Changed classes whose absence from the map the daemon could prove means untested. */
     public static final String ABSENCE_PROVABLE_PROPERTY = "yoriwake.change.absenceProvable";
 
+    /**
+     * For each changed class the daemon could not prove that of, {@code <class>=<check>}: the check
+     * that refused it first. Comma-separated. It names a full run's cause and changes no decision;
+     * absent when none was refused.
+     */
+    public static final String ABSENCE_REFUSED_PROPERTY = "yoriwake.change.absenceRefused";
+
     /** Changed classes that are this task's own test classes, which discovery already runs. */
     public static final String OWN_TEST_CLASSES_PROPERTY = "yoriwake.change.ownTestClasses";
 
@@ -1085,6 +1092,13 @@ public final class AgentContract {
     public static final String FULL_RUN_KIND_NOTE = "full-run-kind";
 
     public static final String FULL_RUN_REASON_NOTE = "full-run-reason";
+
+    /**
+     * {@code <class>=<check>}, comma-separated: each changed class the map has no coverage for, when
+     * that alone runs everything, with the first check that kept it from being left out. On an
+     * observing run, what a selecting run would have noted.
+     */
+    public static final String UNCOVERED_NOTE = "uncovered";
 
     /**
      * {@code optimistic} on a selecting run in optimistic mode; absent on a safe one. A test that run

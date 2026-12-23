@@ -806,7 +806,8 @@ class MultiProjectFunctionalTest : FunctionalTestSupport() {
         val output = runner(dir, ":app:test", "-Pyoriwake.select").build().output
 
         assertFalse(before.contentEquals(gate.readBytes()), "Gate was not recompiled with the new value")
-        assertFalse("declares a compile-time constant" in output, output)
+        // Refused by the build's own check, which names the class right before; a class without coverage may name it as its reason.
+        assertFalse("Limits declares a compile-time constant" in output, output)
         return output
     }
 

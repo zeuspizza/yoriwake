@@ -300,7 +300,8 @@ The cause tokens (`narrowing_cause` on a sweep row, `cause` on a history row), o
 
 - `narrowed`: the selected arm skipped at least 5 % of the full arm's tests.
 - `refused:<refusal-kind>`, `forced:<full-run-kind>`: the record's refusal or forcing kind; the
-  detail is its reason, up to 300 characters.
+  detail is its reason, up to 300 characters. For `forced:no-coverage-for-changed` it starts with
+  the checks that refused to leave a changed class out (`constant, kotlin: the map has ...`).
 - `wide:<rule>`: the record narrowed and the arm still skipped under 5 % of the tests; the rule is
   the `#+` rule the most included tests carry, else the included reason with the most tests; the
   detail `<n> of <included>` tests.
@@ -499,7 +500,7 @@ A row:
 | `cause` | of a forced commit: `refusal:<kind>` from the explanation's `refusalKind`, else `full-run:<kind>` from its `fullRunKind` |
 | `reason` | of a commit not asked: `duplicate` (the patch of a newer drawn commit), `empty-diff`, `does-not-apply`, `does-not-compile`, `build-stalled` (the compile was stopped for writing nothing), `unanswered` (the explain task wrote no explanation) or `budget` |
 | `full_run_reason` | of a commit that ran everything: the explanation's reason, at most 500 characters |
-| `detail` | of a build-edit or environment refusal: what that reason names, at most 500 characters |
+| `detail` | of a build-edit or environment refusal: what that reason names, at most 500 characters; of a changed class with no coverage: the checks that refused to leave one out, sorted (`constant, kotlin`), absent in older files |
 | `selected`, `known` | the explanation's counts: tests it would run, tests the map knows |
 | `unmappable_paths`, `unmappable_sample` | how many changed paths no build input explains, and up to five of them |
 | `version_only` | on a commit that got an answer: whether the harness classifies it version-only (a version catalog, or build-script lines that only move a version, `forcing_mutations._version_only`); absent in files written before the paired ask |

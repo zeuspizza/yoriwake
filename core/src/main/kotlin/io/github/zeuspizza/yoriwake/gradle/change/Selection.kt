@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.change
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.select.AbsenceCheck
 import io.github.zeuspizza.yoriwake.agent.select.MapReader
 import io.github.zeuspizza.yoriwake.agent.select.Selector
 import io.github.zeuspizza.yoriwake.gradle.bytecode.DigestScan
@@ -45,7 +46,13 @@ internal data class Established(
     val inlinedAway: Set<String> = emptySet(),
     /** What [UnfoundClasses] made of the changed files with a class the capture did not hold. */
     val unfound: UnfoundClasses.Verdict = UnfoundClasses.Verdict.NONE,
+    /** The check behind each of [refusals], for the test JVM to name when the class runs everything. */
+    val refusedBy: Map<String, AbsenceCheck> = emptyMap(),
 )
+
+/** The check behind each refusal of these verdicts. */
+private fun Map<String, AbsenceEvidence.Verdict>.refusedBy(): Map<String, AbsenceCheck> =
+    filterValues { !it.provable }.mapValues { (_, verdict) -> verdict.check ?: AbsenceCheck.NOT_JUDGED }
 
 internal fun establish(
     report: (String) -> Unit,
@@ -74,7 +81,7 @@ internal fun establish(
                 "and every changed class the map does not mention still forces a full run"
         )
         change.classPrefixes.associateWith {
-            AbsenceEvidence.Verdict(false, "this task runs code in JVMs the agent cannot see")
+            AbsenceEvidence.Verdict.no(AbsenceCheck.UNOBSERVED_JVMS, "this task runs code in JVMs the agent cannot see")
         }
     } else {
         val absent = absenceVerdicts(report, mapDir, change.classPrefixes, artifacts)
@@ -128,6 +135,7 @@ internal fun establish(
             .filterValues { !it.provable }
             .mapValues { (_, verdict) -> verdict.reason.orEmpty() },
         unfound = unfound,
+        refusedBy = gated.refusedBy(),
     )
 }
 
@@ -180,7 +188,9 @@ internal fun establishAfterWidening(
     val artifacts = runCatching {
         TaskArtifacts(facts.classpathFiles(), facts.buildDirs.values, facts.testOutputFiles())
     }.getOrNull() ?: return established
-    if (artifacts.runsCodeInUnobservedJvms()) return established
+    if (artifacts.runsCodeInUnobservedJvms()) {
+        return established.copy(refusedBy = candidates.associateWith { AbsenceCheck.UNOBSERVED_JVMS } + established.refusedBy)
+    }
     val absent = absenceVerdicts({}, mapDir, candidates, artifacts, inlinesAccountedFor = true)
     val unfound = unfoundOf(absent, mapDir, artifacts, change, facts, unionFilter, established.unfound)
     val verdicts = AbsenceEvidence.unannotated(
@@ -192,6 +202,7 @@ internal fun establishAfterWidening(
         refusals = established.refusals - candidates + gated
             .filterValues { !it.provable }
             .mapValues { (_, verdict) -> verdict.reason.orEmpty() },
+        refusedBy = established.refusedBy - candidates + gated.refusedBy(),
     )
 }
 
@@ -1070,13 +1081,13 @@ internal fun absenceVerdicts(
                 "built before this version of the plugin does not have it."
         )
         return prefixes.associateWith {
-            AbsenceEvidence.Verdict(false, "the map's instrumentation scope is $provenance")
+            AbsenceEvidence.Verdict.no(AbsenceCheck.SCOPE_UNRECORDED, "the map's instrumentation scope is $provenance")
         }
     }
     // The scopes the map was captured under, not this build's current configuration.
     val recorded = io.github.zeuspizza.yoriwake.agent.select.MapReader.recordedScopeOf(mapDir)
         ?: return prefixes.associateWith {
-            AbsenceEvidence.Verdict(false, "the map records no instrumentation scope")
+            AbsenceEvidence.Verdict.no(AbsenceCheck.SCOPE_UNRECORDED, "the map records no instrumentation scope")
         }
     val scopes = EffectiveScope.parseAll(recorded)
     return AbsenceEvidence
@@ -1106,12 +1117,14 @@ private fun unheldAtCapture(
     }
     val held = CoverageDecoder.readClassDigests(mapDir)
         ?: return prefixes.associateWith {
-            AbsenceEvidence.Verdict(false, "the map records no class digests, so the capture's classes are unknown")
+            AbsenceEvidence.Verdict.no(
+                AbsenceCheck.CLASSES_UNRECORDED, "the map records no class digests, so the capture's classes are unknown",
+            )
         }
     return (prefixes - unfound.unfound).mapNotNull { prefix ->
         artifacts.classesFor(prefix)?.firstOrNull { (name, _) -> recordedAs(name) !in held }?.let { (name, _) ->
             val why = unfound.reasons[prefix]?.let { ", and $it" }.orEmpty()
-            prefix to AbsenceEvidence.Verdict(false, "the capture did not hold $name$why")
+            prefix to AbsenceEvidence.Verdict.no(AbsenceCheck.NEW_CLASS, "the capture did not hold $name$why")
         }
     }.toMap()
 }
@@ -1133,7 +1146,8 @@ internal fun accountedFor(
 
 /**
  * The change set the three daemon-side `Selector.decide` sites hand it, built one way so they cannot
- * disagree. [changed] is the caller's: widened by inlining at some sites and not at others.
+ * disagree. The checks behind the refusals ([refusedAsJudged]) are not in it: they name a full run's cause,
+ * and these sites ask only whether there is one. [changed] is the caller's: widened by inlining at some sites and not at others.
  */
 internal fun changeSet(
     changed: List<String>,
@@ -1241,6 +1255,10 @@ internal fun provableAsJudged(established: Established, change: ChangeDetection.
     val refused = established.refusals.keys.mapTo(HashSet(), change::movedFrom)
     return established.provable.map(change::movedFrom).filterNot { it in refused }.distinct()
 }
+
+/** [Established.refusedBy] under the names the selector judges, as tokens: the first of two names judged as one. */
+internal fun refusedAsJudged(established: Established, change: ChangeDetection.Change): Map<String, String> =
+    established.refusedBy.entries.sortedBy { it.key }.reversed().associate { (prefix, check) -> change.movedFrom(prefix) to check.token() }
 
 /**
  * Each module directory's build directory as a test would spell it: relative to the root when it

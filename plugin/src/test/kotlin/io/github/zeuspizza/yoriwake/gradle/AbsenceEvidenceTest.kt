@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle
 
+import io.github.zeuspizza.yoriwake.agent.select.AbsenceCheck
 import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
 import io.github.zeuspizza.yoriwake.gradle.change.AbsenceEvidence
 import org.junit.jupiter.api.Test
@@ -102,6 +103,35 @@ class AbsenceEvidenceTest {
         assertFalse(assess(logic, compiled = { null }).provable)
         assertFalse(assess(logic, compiled = { emptyList() }).provable)
     }
+
+    @Test
+    fun `each refusal carries the check that gave it`() {
+        val kotlin = "io.github.zeuspizza.yoriwake.gradle.fixtures.OrdinaryKotlin"
+        val elsewhere = listOf(EffectiveScope(listOf("com.elsewhere.*"), emptyList()))
+        val leftOut = listOf(EffectiveScope(emptyList(), listOf("$logic*")))
+        val unreadable = AbsenceEvidence.CompiledClasses { listOf(it to byteArrayOf(1, 2, 3)) }
+        fun annotated(prefix: String, compiled: AbsenceEvidence.CompiledClasses = this.compiled) =
+            AbsenceEvidence.unannotated(mapOf(prefix to AbsenceEvidence.Verdict(true, null)), compiled, nothingInTestOutput).getValue(prefix)
+
+        assertEquals(null, assess(logic).check)
+        assertEquals(AbsenceCheck.SCOPE_UNRECORDED, assess(logic, scopes = emptyList()).check)
+        assertEquals(AbsenceCheck.NO_COMPILED_CLASS, assess(logic, compiled = { null }).check)
+        assertEquals(AbsenceCheck.NOT_INSTRUMENTED, assess(logic, scopes = elsewhere).check)
+        assertEquals(AbsenceCheck.NOT_INSTRUMENTED, assess(logic, scopes = leftOut).check)
+        assertEquals(AbsenceCheck.KOTLIN, assess(kotlin).check)
+        assertEquals(AbsenceCheck.CONSTANT, assess(constant).check)
+        assertEquals(AbsenceCheck.UNREADABLE, assess(logic, compiled = unreadable).check)
+        assertEquals(AbsenceCheck.NAMED_IN_RESOURCE, assess(logic, named = { it.toSet() }).check)
+        assertEquals(AbsenceCheck.ANNOTATED, annotated(visible).check)
+        assertEquals(AbsenceCheck.UNREADABLE, annotated(logic, unreadable).check)
+        assertEquals(AbsenceCheck.NO_COMPILED_CLASS, annotated(logic) { emptyList() }.check)
+        assertEquals(AbsenceCheck.NO_PROBE, assess("java.lang.Runnable", listOf(EffectiveScope(emptyList(), emptyList())), { runnable() }).check)
+    }
+
+    /** An interface with no code. */
+    private fun runnable() = listOf(
+        "java.lang.Runnable" to checkNotNull(Runnable::class.java.getResourceAsStream("Runnable.class")).use { it.readBytes() },
+    )
 
     @Test
     fun `an empty include list means JaCoCo was watching everything, not nothing`() {

@@ -936,7 +936,8 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
             maven, project, "verify", "-pl", "lib,app", byName, "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1",
         ).succeeded().output
 
-        assertFalse("declares a compile-time constant" in output, output)
+        // `lib`, where no test runs the class, says so as its reason; the build itself refuses in neither module.
+        assertFalse("Limits declares a compile-time constant" in output, output)
         assertTrue(
             output.lines().any { "changed with no source change behind them" in it && "dev.demo.app.Gate" in it },
             "Gate was not recompiled with the new value, or the comparison did not name it:\n$output",
@@ -1606,6 +1607,8 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
         assertContains(listed, "Running dev.demo.lib.GreeterTest")
         assertContains(listed, "Running dev.demo.lib.CounterTest")
         assertContains(listed, "Running dev.demo.lib.ListingTest")
+        assertContains(listed, "every test ran: the map has no coverage for dev.demo.lib.Orphan (the map was recorded without it)")
+        assertContains(File(libMap(project), "decisions.tsv").readLines(), "#!uncovered\tdev.demo.lib.Orphan=new-class")
     }
 
     @Test
