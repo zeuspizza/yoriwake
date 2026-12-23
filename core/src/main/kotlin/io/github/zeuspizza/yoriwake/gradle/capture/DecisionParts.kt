@@ -118,8 +118,10 @@ internal object DecisionParts {
         }
         if (parts.distinctBy { it.note(AgentContract.RUN_TOKEN_NOTE) }.size > 1) problems += "its test JVMs name different runs"
         val jvms = parts.distinctBy { it.jvm }.size
-        val workers = File(mapDir, AgentContract.RAW_DIR)
-            .listFiles { file -> file.isDirectory && file.name.startsWith(AgentContract.WORKER_DIR_PREFIX) }.orEmpty().size
+        val workers = CoverageDecoder.jvmCount(
+            File(mapDir, AgentContract.RAW_DIR)
+                .listFiles { file -> file.isDirectory && file.name.startsWith(AgentContract.WORKER_DIR_PREFIX) }.orEmpty().asList(),
+        )
         // Known only where a run captured: a narrowing run leaves nothing of a test JVM but its part.
         if (problems.isEmpty() && workers > jvms) problems += "${workers - jvms} of $workers test JVMs left no decision record"
         return combine(parts, jvms, problems.joinToString("; ").ifEmpty { null })
