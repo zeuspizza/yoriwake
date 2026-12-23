@@ -9,6 +9,7 @@ import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
@@ -1172,6 +1173,13 @@ class GeneratedClasspathFilesFunctionalTest : FunctionalTestSupport() {
 
         assertEquals(setOf("dev.sample.AlphaTest", "dev.sample.BetaTest"), ranTests(dir), output)
         assertContains(output, TRACKED_READ)
+
+        // Other bytes again, still unlike the map's and still no change to git: the names that differ are the same ones.
+        File(dir, "docs/data.txt").writeText("one\ntwo\r\n")
+        val again = runner(dir, *select).build()
+
+        assertEquals(setOf("dev.sample.AlphaTest", "dev.sample.BetaTest"), ranTests(dir), again.output)
+        assertNotEquals(TaskOutcome.UP_TO_DATE, again.task(":test")?.outcome)
     }
 
     @Test
