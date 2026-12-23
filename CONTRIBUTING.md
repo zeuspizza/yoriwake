@@ -61,6 +61,32 @@ shard table entries, and one that no suite reads runs neither. A push to `main` 
 pull request's run did not prove, when that
 run tested the same tree (`.github/ci.py reuse-on-push`), and all of it otherwise.
 
+### Updating a dependency
+
+`gradle/verification-metadata.xml` holds the SHA-256 of every file this build resolves, plugins and
+POMs included, and Gradle refuses a file with other bytes, whichever repository or mirror serves it.
+After changing a dependency's or a plugin's version, by hand or on a bot's pull request, run
+
+```bash
+python3 .github/pin_dependencies.py
+```
+
+and commit the file with the change. It downloads the build's dependencies anew, a few minutes, and
+asks Maven Central, Google's mirror of Central and the Plugin Portal for each new file and pins it
+only when they agree; it says what it added and removed, and why it refused. A file only the Portal
+has, as some plugins are, is pinned from it alone, and the output says so. On a pull request that
+already edits the file, add `--all`: every file is compared again. Never use Gradle's own
+`--write-verification-metadata` alone: it pins whatever it was served. A build that forgot says
+`Dependency verification failed`. The same failure with no version changed means that a repository
+or a cache served other bytes: pin nothing, find out why.
+
+A new Gradle version for the wrapper needs its `distributionSha256Sum` too:
+`./gradlew wrapper --gradle-version <v> --gradle-distribution-sha256-sum <sum>`, the sum from
+https://gradle.org/release-checksums/.
+
+Not covered: sources and javadoc jars, which only an IDE asks for, and the fixture builds the
+functional tests run, which ship nothing.
+
 ### Coverage
 
 The plugin's gate counts the unit tests and both functional suites. The plugin's wiring and tasks

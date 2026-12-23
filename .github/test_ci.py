@@ -38,6 +38,7 @@ import ci  # noqa: E402
 import functional_shards  # noqa: E402
 import guard_shards  # noqa: E402
 import matrix_check  # noqa: E402
+import pin_dependencies  # noqa: E402
 import run_summary  # noqa: E402
 import run_warnings  # noqa: E402
 
@@ -3619,28 +3620,33 @@ def case_a_build_that_failed_on_a_download_runs_once_more():
     return problems
 
 
-def _downloaded(outputs, **options):
-    """(exit code, commands run, pauses, output) of download_dependencies over scripted builds."""
-    import contextlib
-    import io
-
+def _downloaded(outputs, mirrored=False, **options):
+    """(exit code, commands run, pauses, output) of download_dependencies over scripted builds, in a
+    Gradle home with Central's mirror installed or not. Each command ends with whether it still was."""
     commands, pauses, results = [], [], iter(outputs)
 
-    def run(command):
-        commands.append(command)
-        text, code = next(results)
-        return code, text
-
     out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        code = ci.download_dependencies(ci.DOWNLOAD_SETS["all"], run=run, sleep=pauses.append, **options)
+    with tempfile.TemporaryDirectory() as home, contextlib.redirect_stdout(out):
+        installed = os.path.join(home, "init.d", "yoriwake-central-mirror.gradle")
+        if mirrored:
+            with contextlib.redirect_stderr(io.StringIO()):
+                ci.install_central_mirror(home, os.path.join(home, "m2"), reachable=lambda: True)
+
+        def run(command):
+            commands.append([*command, os.path.exists(installed) and os.path.getsize(installed) > 0])
+            text, code = next(results)
+            return code, text
+
+        code = ci.download_dependencies(ci.DOWNLOAD_SETS["all"], run=run, sleep=pauses.append, gradle_home=home, **options)
+        if mirrored and not os.path.exists(installed):
+            raise AssertionError("the fixture builds are told the path of a script that is gone")
     return code, commands, pauses, out.getvalue()
 
 
-def _refused(status):
+def _refused(status, repository="https://repo.maven.apache.org/maven2/"):
     return _block("Execution failed for task ':core:downloadDependencies'.\n> Could not resolve all files for configuration "
                   "':core:compileClasspath'.\n   > Could not download asm-9.10.1.jar (org.ow2.asm:asm:9.10.1)\n      > Could not GET "
-                  "'https://repo.maven.apache.org/maven2/org/ow2/asm/asm/9.10.1/asm-9.10.1.jar'. "
+                  f"'{repository}org/ow2/asm/asm/9.10.1/asm-9.10.1.jar'. "
                   f"Received status code {status} from server: refused")
 
 
@@ -3653,11 +3659,60 @@ def case_the_release_s_download_waits_out_a_repository_that_refuses_for_now():
         code, commands, pauses, _ = _downloaded([[_refused(status), 1]] * 2 + [passed])
         if (code, len(commands), pauses) != (0, 3, [60, 120]):
             problems += fail(f"two {status}s then an answer: exit {code}, {len(commands)} tries, pauses {pauses}")
-    code, commands, pauses, out = _downloaded([[_refused(429), 1]] * 6)
-    if (code, len(commands), pauses) != (1, 6, [60, 120, 240, 480, 900]):
+    code, commands, pauses, out = _downloaded([[_refused(429), 1]] * 4)
+    if (code, len(commands), pauses) != (1, 4, [60, 120, 240]):
         problems += fail(f"a 429 every time: exit {code}, {len(commands)} tries, pauses {pauses}")
     if "gh run rerun" not in out.splitlines()[-1] or "--failed" not in out.splitlines()[-1]:
         problems += fail(f"a 429 that outlasts every wait does not end with what to do: {out.splitlines()[-1]}")
+    return problems
+
+
+# Gradle 8.14's own words for a jar whose bytes the file does not hold.
+WRONG_CHECKSUM = _block(
+    "Execution failed for task ':core:downloadDependencies'.\n> Dependency verification failed for configuration "
+    "':core:compileClasspath'\n  One artifact failed verification: asm-9.10.1.jar (org.ow2.asm:asm:9.10.1) from repository MavenRepo")
+
+
+def case_a_download_that_fails_with_the_mirror_asks_central_at_once():
+    problems = 0
+    passed, mirror = ["BUILD SUCCESSFUL\n", 0], ci.CENTRAL_MIRROR
+    missing = _block(f"Could not resolve all files for configuration ':a'.\n> Could not find org.a:a:1.\n  Searched in:\n    - {mirror}")
+    for what, text in (("a 429", _refused(429, mirror)), ("a 404", missing),
+                       ("a dropped connection", _block(f"> Could not GET '{mirror}a.pom'.\n   > Connect timed out"))):
+        code, commands, pauses, _ = _downloaded([[text, 1], passed], mirrored=True)
+        if (code, [command[-1] for command in commands], pauses) != (0, [True, False], []):
+            problems += fail(f"{what} of the mirror: exit {code}, asked the mirror {[c[-1] for c in commands]}, pauses {pauses}")
+    code, commands, pauses, _ = _downloaded([[_refused(429, mirror), 1], [_refused(429), 1], passed], mirrored=True)
+    if (code, [command[-1] for command in commands], pauses) != (0, [True, False, False], [60]):
+        problems += fail(f"the mirror, then Central refuse: exit {code}, pauses {pauses}")
+    # The Portal's refusal is not the mirror's: Central would refuse sooner, not later.
+    code, commands, pauses, _ = _downloaded([[_refused(429, "https://plugins.gradle.org/m2/"), 1], passed], mirrored=True)
+    if (code, [command[-1] for command in commands], pauses) != (0, [True, True], [60]):
+        problems += fail(f"the Portal refuses beside a working mirror: exit {code}, pauses {pauses}")
+    # The home a job names, not the one under the user's.
+    saved = os.environ.get("GRADLE_USER_HOME")
+    try:
+        os.environ["GRADLE_USER_HOME"] = "/a/home"
+        if ci.default_gradle_home() != "/a/home":
+            problems += fail("the mirror goes from another Gradle home than the build's")
+    finally:
+        os.environ.pop("GRADLE_USER_HOME")
+        if saved is not None:
+            os.environ["GRADLE_USER_HOME"] = saved
+    return problems
+
+
+def case_a_wrong_checksum_is_asked_for_nowhere_else_and_names_the_command():
+    problems = 0
+    for what, text in (("alone", WRONG_CHECKSUM), ("beside a refusal", WRONG_CHECKSUM + _refused(429, ci.CENTRAL_MIRROR))):
+        code, commands, pauses, out = _downloaded([[text, 1]], mirrored=True)
+        if (code, len(commands), pauses) != (1, 1, []):
+            problems += fail(f"a wrong checksum {what}: exit {code}, {len(commands)} tries, pauses {pauses}")
+        if "::error" not in out or "python3 .github/pin_dependencies.py" not in out:
+            problems += fail(f"a wrong checksum {what} does not name the command that repairs it: {out!r}")
+        code, runs, pauses, out = _retried([[text, 1]])
+        if (code, runs, pauses) != (1, 1, []) or "python3 .github/pin_dependencies.py" not in out:
+            problems += fail(f"a build with a wrong checksum {what}: exit {code}, {runs} runs, {out!r}")
     return problems
 
 
@@ -3702,9 +3757,11 @@ def case_the_release_s_download_covers_the_modules_a_job_names():
         if not needed <= set(ci.DOWNLOAD_SETS[name]):
             problems += fail(f"the set `{name}` lacks {sorted(needed - set(ci.DOWNLOAD_SETS[name]))}")
     _, commands, pauses, _ = _downloaded([["", 0]], spread=60, delay=lambda low, high: (low + high) / 2)
-    if pauses != [30] or [part for part in commands[0] if part.endswith(":downloadDependencies")] \
+    if pauses != [30] or [part for part in commands[0][:-1] if part.endswith(":downloadDependencies")] \
             != [f":{module}:downloadDependencies" for module in ci.DOWNLOAD_SETS["all"]]:
         problems += fail(f"a spread start paused {pauses} and ran {commands}")
+    if "--no-daemon" not in commands[0]:
+        problems += fail("the download leaves a Gradle daemon alive beside a publishing job's secrets")
     with open(ci.DOWNLOAD_INIT, encoding="utf-8") as handle:
         script = handle.read()
     if "'downloadDependencies'" not in script or re.search(r"\brepositories\s*[.{]|https?://", script):
@@ -3722,87 +3779,315 @@ def case_the_release_s_download_covers_the_modules_a_job_names():
     return problems
 
 
-MIRROR_HANDED_ON = ("          YORIWAKE_CENTRAL_MIRROR: ${{ steps.fixtures.outputs.url }}\n"
-                    "          YORIWAKE_CENTRAL_MIRROR_INIT: ${{ steps.fixtures.outputs.init }}\n")
+# What lets a build take bytes that are not pinned, on a command line or in a settings file.
+UNPINNED = re.compile(r"dependency[-.]verification[ =:]+(?:off|lenient)|write-verification-metadata|"
+                      r"(?:^|\s)-F[ =]?(?:off|lenient)\b", re.I | re.M)
+# Each release job outside the rehearsal's suites that runs Gradle, and the set it downloads first.
+RELEASE_DOWNLOADS = {"verify": "all", "publish": "plugin", "publish-maven": "plugin"}
 
 
-def release_download_problems(job, before=""):
-    """What lets the release's own build ask Central after its first step, or ask anything but Central;
-    `before` is the workflow's text ahead of its jobs."""
+def release_download_problems(job, modules, before=""):
+    """What lets a release job resolve a file that is not pinned, ask Central before its mirror, or
+    build, or read a secret, before everything is downloaded; `before` is the workflow's text ahead of its jobs."""
     steps = _steps(job)
     found = []
+    mirror = [i for i, step in enumerate(steps) if re.search(r"^        run: python3 \.github/ci\.py central-mirror$", step, re.M)]
     download = [i for i, step in enumerate(steps)
-                if re.search(r"^        run: python3 \.github/ci\.py download-dependencies all$", step, re.M)]
-    builds = [i for i, step in enumerate(steps) if "./gradlew" in step]
-    if len(download) != 1 or not builds or download[0] > builds[0]:
-        found.append("builds before it downloaded the dependencies")
+                if re.search(rf"^        run: python3 \.github/ci\.py download-dependencies {modules}$", step, re.M)]
+    later = [i for i, step in enumerate(steps) if "./gradlew" in step or "secrets." in step]
+    if len(download) != 1 or not later or download[0] > later[0]:
+        found.append("builds, or reads a secret, before it downloaded the dependencies")
     elif re.search(r"^        (?:if|continue-on-error):", steps[download[0]], re.M):
         found.append("may skip the download, or carry on without it")
-    fixtures = [i for i, step in enumerate(steps) if ".github/ci.py fixture-mirror" in step]
-    suites = [i for i, step in enumerate(steps) if ":maven:functionalTest" in step]
-    elsewhere = (before + job).replace(MIRROR_HANDED_ON, "")
-    if len(fixtures) != 1 or len(suites) != 1 or fixtures[0] > suites[0] or MIRROR_HANDED_ON not in steps[suites[0]] \
-            or "YORIWAKE_CENTRAL_MIRROR" in elsewhere or "steps.fixtures" in elsewhere \
-            or '.github/ci.py fixture-mirror >> "$GITHUB_OUTPUT"' not in steps[fixtures[0]]:
-        found.append("does not hand the mirror to the fixture builds' step, and to it alone")
-    if re.search(r"ci\.py central-mirror|central-mirror\.init|init\.d|MVNW_REPOURL|googleapis", before + "\n".join(steps)):
-        found.append("points its own build at the mirror")
+    if len(mirror) != 1 or not download or mirror[0] > download[0] or re.search(r"^        if:", steps[mirror[0]], re.M):
+        found.append("downloads before it asks the mirror")
+    if UNPINNED.search(before + job) or re.search(r"(?:\s-I|--init-script)(?![ =]*\.github/progress\.init\.gradle\b)", job):
+        found.append("may take a file that is not pinned")
+    if "cache-disabled: true" not in job or "cache-read-only" in job or re.search(r"uses: actions/cache\b|^ +cache: ", job, re.M):
+        found.append("restores a cache another job wrote")
     return found
 
 
-def case_the_release_downloads_first_and_only_its_fixture_builds_ask_the_mirror():
-    import contextlib
-    import io
-
-    job = _workflow_jobs("release.yml")["verify"]
+def case_the_release_asks_the_mirror_then_downloads_then_builds():
+    jobs = _workflow_jobs("release.yml")
     with open(RELEASE, encoding="utf-8") as handle:
         before = handle.read().split("\njobs:\n")[0]
-    problems = sum(fail(f"release.yml: `verify` {problem}") for problem in release_download_problems(job, before))
-    suite = "run: ./gradlew build :maven:functionalTest"
-    download = "run: python3 .github/ci.py download-dependencies all\n"
-    step = f"      - name: download the build's dependencies\n        {download}"
-    for what, edited in (
-        ("no download", job.replace(step, "")),
-        ("a download on a dispatch alone", job.replace(step, step + "        if: github.event_name == 'workflow_dispatch'\n")),
-        ("a download after the first build", job.replace(step, "") + step),
-        ("the mirror in the job's environment", job.replace("fixture-mirror >> \"$GITHUB_OUTPUT\"", "fixture-mirror >> \"$GITHUB_ENV\"")
-         .replace("          YORIWAKE_CENTRAL_MIRROR: ${{ steps.fixtures.outputs.url }}\n", "")),
-        ("the mirror installed", job.replace("ci.py fixture-mirror", "ci.py central-mirror")),
-        ("a download whose failure is dropped", job.replace(download, download.rstrip("\n") + " || true\n")),
-        ("the mirror's script on the shipping build", job.replace(suite, f"{suite} -I .github/central-mirror.init.gradle")),
-        ("the fixtures' script on the shipping build",
-         job.replace(suite, f"{suite} -I ${{{{ steps.fixtures.outputs.init }}}}")),
-        ("the mirror in the job's own environment",
-         job.replace("    steps:\n", "    env:\n      YORIWAKE_CENTRAL_MIRROR_INIT: x\n    steps:\n", 1)),
-    ):
-        if edited == job or not release_download_problems(edited):
-            problems += fail(f"{what} passed")
-    # The build files name Central by its own shorthand and nothing else, the plugins' settings included.
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    paths = ["settings.gradle.kts", "build.gradle.kts", "gradle.properties"] \
-        + [f"{module}/build.gradle.kts" for module in ci.DOWNLOAD_SETS["all"]]
-    for path in paths:
-        with open(os.path.join(root, path), encoding="utf-8") as handle:
+    problems = 0
+    gradle = {name for name, job in jobs.items() if "./gradlew" in job and not name.startswith("suite-")}
+    if gradle != set(RELEASE_DOWNLOADS):
+        problems += fail(f"release.yml: the jobs that run Gradle are {sorted(gradle)}, this case reads {sorted(RELEASE_DOWNLOADS)}")
+    mirror = ("      - name: Central's mirror first\n        continue-on-error: true\n"
+              "        run: python3 .github/ci.py central-mirror\n")
+    for name, modules in RELEASE_DOWNLOADS.items():
+        job = jobs[name]
+        problems += sum(fail(f"release.yml: `{name}` {problem}") for problem in release_download_problems(job, modules, before))
+        step = re.search(rf"      - name: [^\n]+\n        run: python3 \.github/ci\.py download-dependencies {modules}\n", job)[0]
+        build = re.search(r"\./gradlew [:\w]+", job)[0]
+        only = "        if: github.event_name == 'workflow_dispatch'\n"
+        for what, edited in (
+            ("no download", job.replace(step, "")),
+            ("a download on a dispatch alone", job.replace(step, step + only)),
+            ("a download after the first build", job.replace(step, "") + step),
+            ("a download whose failure is dropped", job.replace(step, step.rstrip("\n") + " || true\n")),
+            ("a download of less", job.replace(step, step.replace(f" {modules}\n", " maven\n"))),
+            ("no mirror", job.replace(mirror, "")),
+            ("the mirror after the download", job.replace(mirror, "").replace(step, step + mirror)),
+            ("the mirror on a dispatch alone", job.replace(mirror, mirror + only)),
+            ("a build without verification", job.replace(build, f"{build} --dependency-verification=off", 1)),
+            ("a lenient build", job.replace(build, f"{build} --dependency-verification lenient", 1)),
+            ("a build with a script of its own", job.replace(build, f"{build} -I other.gradle", 1)),
+            ("a lenient build, in short", job.replace(build, f"{build} -F lenient", 1)),
+            ("a build that pins what it is served", job.replace(build, f"{build} --write-verification-metadata sha256", 1)),
+            ("verification off in the environment",
+             job.replace("    steps:\n", "    env:\n      GRADLE_OPTS: -Dorg.gradle.dependency.verification=off\n    steps:\n", 1)),
+            ("a restored cache", job.replace("cache-disabled: true", "cache-read-only: true")),
+            ("setup-java's cache", job.replace("          java-version: '21'\n", "          java-version: '21'\n          cache: gradle\n")),
+            ("a cache of its own", job.replace(mirror, "      - uses: actions/cache/restore@x\n" + mirror)),
+        ):
+            if edited == job or not release_download_problems(edited, modules):
+                problems += fail(f"`{name}`: {what} passed")
+    return problems
+
+
+def case_every_build_of_this_repository_checks_what_it_resolves():
+    """The pinned file covers POMs and module files, only what an IDE asks for is trusted by name, nothing the
+    workflows or the build files say turns it off, and the wrapper's own download is pinned."""
+    problems = 0
+    with open(pin_dependencies.METADATA, encoding="utf-8") as handle:
+        text = handle.read()
+    pinned = pin_dependencies.read(text)
+    # The whole file as the script writes it: its settings, and nothing it does not write.
+    if pin_dependencies.write(pinned) != text:
+        problems += fail("gradle/verification-metadata.xml was edited by hand: run python3 .github/pin_dependencies.py")
+    weak = [key for key, (values, origin) in pinned.items()
+            if origin not in pin_dependencies.COMPARED or not all(re.fullmatch("[0-9a-f]{64}", v) for v in values)]
+    if not pinned or weak:
+        problems += fail(f"files pinned without a SHA-256 or its origin: {weak or 'none is pinned'}")
+    settings = ElementTree.fromstring(pin_dependencies.HEADER + "</verification-metadata>")
+    space = f"{{{pin_dependencies.NAMESPACE}}}"
+    if settings.findtext(f"{space}configuration/{space}verify-metadata") != "true":
+        problems += fail("POMs and module files are not checked")
+    if [rule.get("file") for rule in settings.iter(f"{space}trust")] != [".*-sources[.]jar", ".*-javadoc[.]jar", "gradle-.*-src[.]zip"]:
+        problems += fail("more than an IDE's files is trusted by name")
+    texts = {os.path.join(WORKFLOWS, name) for name in os.listdir(WORKFLOWS)}
+    texts |= {os.path.join(REPOSITORY, path) for path in ("gradle.properties", "settings.gradle.kts", "build.gradle.kts",
+                                                          *(f"{module}/build.gradle.kts" for module in ci.DOWNLOAD_SETS["all"]))}
+    for path in sorted(texts):
+        with open(path, encoding="utf-8") as handle:
+            build = handle.read()
+        if UNPINNED.search(build) or re.search("disableDependencyVerification|dependencyVerificationMode", build):
+            problems += fail(f"{os.path.relpath(path, REPOSITORY)} may take a file that is not pinned")
+        # Central by its own shorthand and nothing else, the plugins' settings included: the pinned files are
+        # compared there. The `publishing` block's repositories are written to, never resolved from.
+        if path.endswith(".kts"):
+            reads = re.sub(r"^publishing \{\n.*?^\}", "", build, flags=re.M | re.S)
+            reads = re.sub(r"^repositories \{\n    mavenCentral\(\)\n\}", "", reads, flags=re.M)
+            if re.search(r"\brepositories\s*[.{]|pluginManagement|dependencyResolutionManagement|googleapis", reads):
+                problems += fail(f"{os.path.relpath(path, REPOSITORY)} resolves from more than Maven Central")
+    with open(os.path.join(REPOSITORY, "gradle", "wrapper", "gradle-wrapper.properties"), encoding="utf-8") as handle:
+        if not re.search(r"^distributionSha256Sum=[0-9a-f]{64}$", handle.read(), re.M):
+            problems += fail("the wrapper downloads Gradle without a checksum")
+    return problems
+
+
+def case_a_version_without_a_checksum_is_named_with_the_command():
+    """Read from the build files, so a forgotten update fails here within seconds and without a download."""
+    problems = 0
+    with open(pin_dependencies.METADATA, encoding="utf-8") as handle:
+        modules = {key[:3] for key in pin_dependencies.read(handle.read())}
+    declared = set()
+    for path in ("build.gradle.kts", *(f"{module}/build.gradle.kts" for module in ci.DOWNLOAD_SETS["all"])):
+        with open(os.path.join(REPOSITORY, path), encoding="utf-8") as handle:
             text = handle.read()
-        # The `publishing` block's repositories are written to, never resolved from.
-        reads = re.sub(r"^publishing \{\n.*?^\}", "", text, flags=re.M | re.S)
-        reads = re.sub(r"^repositories \{\n    mavenCentral\(\)\n\}", "", reads, flags=re.M)
-        if re.search(r"\brepositories\s*[.{]", reads) \
-                or re.search(r"googleapis|YORIWAKE_CENTRAL_MIRROR|pluginManagement|dependencyResolutionManagement", text):
-            problems += fail(f"{path} resolves from more than Maven Central")
-    mirror = ci.fixture_mirror(reachable=lambda: True)
-    if mirror != [f"url={ci.CENTRAL_MIRROR}", f"init={ci.CENTRAL_MIRROR_INIT}"] \
-            or ci.fixture_mirror(reachable=lambda: False) != ["url=", "init="]:
-        problems += fail(f"the fixture builds' mirror is {mirror}, or is named when it does not answer")
-    original, printed = ci.fixture_mirror, io.StringIO()
-    ci.fixture_mirror = lambda: mirror
+        values = dict(re.findall(r'^val (\w+) = "([^"]+)"$', text, re.M))
+        text = re.sub(r"\$(\w+)", lambda name: values.get(name[1], name[0]), text)
+        declared |= set(re.findall(r'\("([\w.-]+):([\w.-]+):([\w.-]+)(?::[\w-]+)?"\)', text))
+        declared |= {(name, f"{name}.gradle.plugin", version) for name, version in
+                     re.findall(r'^    id\("([\w.-]+)"\) version "([^"]+)"', text, re.M)}
+        declared |= {(f"org.jetbrains.kotlin.{name}", f"org.jetbrains.kotlin.{name}.gradle.plugin", version) for name, version in
+                     re.findall(r'^    kotlin\("([\w.-]+)"\) version "([^"]+)"', text, re.M)}
+    if len(declared) < 20:
+        problems += fail(f"this case reads only {len(declared)} declared versions")
+    for module in sorted(declared - modules):
+        problems += fail(f"{':'.join(module)} has no checksum: run python3 .github/pin_dependencies.py and commit "
+                         "gradle/verification-metadata.xml")
+    return problems
+
+
+def case_a_file_is_pinned_only_when_the_repositories_agree():
+    problems = 0
+    a, b, c = "a" * 64, "b" * 64, "c" * 64
+    both, portal = pin_dependencies.FROM_BOTH, pin_dependencies.FROM_PORTAL
+    for what, args, expected in (
+        ("Central and its mirror", ([a], a, a, None), ([a], both)),
+        ("the same bytes on the Portal", ([a], a, a, a), ([a], both)),
+        ("the Portal's own copy", ([b], a, a, b), None),
+        ("the Portal's own copy, not the one Gradle was served", ([a], a, a, b), None),
+        ("the Portal's own copy, accepted", ([b], a, a, b, True), ([a, b], pin_dependencies.FROM_BOTH_AND_PORTAL)),
+        ("the Portal alone", ([a], None, None, a), ([a], portal)),
+        ("a mirror with other bytes", ([a], a, b, None, True), None),
+        ("a mirror with other bytes that Gradle was served", ([b], a, b, None, True), None),
+        ("a mirror that lacks it", ([a], a, None, None), None),
+        ("a mirror that alone has it", ([a], None, a, None), None),
+        ("a mirror that has what only the Portal should", ([a], None, a, a), None),
+        ("a file no repository has", ([a], None, None, None), None),
+        ("bytes no repository holds", ([c], a, a, b, True), None),
+        ("one of two served copies unknown", ([a, c], a, a, b, True), None),
+    ):
+        try:
+            got = pin_dependencies.judged(*args)
+        except ValueError:
+            got = None
+        if got != expected:
+            problems += fail(f"{what}: {got}, not {expected}")
+    return problems
+
+
+def case_pinning_keeps_what_was_pinned_and_refuses_other_bytes():
+    problems = 0
+    a, b = "a" * 64, "b" * 64
+    old, new, gone = [("g", "m", version, f"m-{version}.jar") for version in ("1", "2", "0")]
+    both = pin_dependencies.FROM_BOTH
+    before = {old: ([a, b], both), gone: ([a], both)}
+    asked = []
+
+    def ask(key):
+        asked.append(key)
+        return b, b, None
+
+    pinned, refused = pin_dependencies.pin({old: ([b], ""), new: ([b], "")}, before, ask=ask)
+    if refused or asked != [new] or pinned != {old: ([a, b], both), new: ([b], both)}:
+        problems += fail(f"a new version beside a pinned one: {pinned}, refused {refused}, asked for {asked}")
+    pinned, refused = pin_dependencies.pin({old: ([b], "")}, {old: ([a], "o")}, every=True, ask=ask)
+    if pinned or len(refused) != 1 or "does not change" not in refused[0]:
+        problems += fail(f"a pinned version served with other bytes: {pinned}, refused {refused}")
+    asked.clear()
+    pin_dependencies.pin({old: ([b], "")}, before, every=True, ask=ask)
+    if asked != [old]:
+        problems += fail(f"--all asked for {asked}")
+    c = "c" * 64
+    for what, portal, kept in (("the Portal's copy accepted before", b, True), ("another copy of the Portal's", c, False)):
+        pinned, refused = pin_dependencies.pin({old: ([a], "")}, before, every=True, ask=lambda _: (a, a, portal))
+        if (pinned == {old: ([a, b], pin_dependencies.FROM_BOTH_AND_PORTAL)}) != kept or bool(refused) == kept:
+            problems += fail(f"--all and {what}: {pinned}, refused {refused}")
+    asked.clear()
+    pin_dependencies.pin({old: ([b], "")}, {old: ([b], "Generated by Gradle")}, ask=ask)
+    if asked != [old]:
+        problems += fail("a file Gradle pinned by itself was kept without a comparison")
+
+    def unanswered(key):
+        raise OSError("timed out")
+
+    pinned, refused = pin_dependencies.pin({new: ([b], "")}, {}, ask=unanswered)
+    if pinned or len(refused) != 1:
+        problems += fail(f"a repository that did not answer: {pinned}, refused {refused}")
+    text = pin_dependencies.write({old: ([a, b], 'x "&" y'), new: ([b], "o")})
+    if pin_dependencies.read(text) != {old: ([a, b], 'x "&" y'), new: ([b], "o")}:
+        problems += fail(f"what is written is not what is read: {text}")
+    return problems
+
+
+def case_a_repository_s_answer_is_its_own_bytes_or_none():
+    import urllib.error
+
+    class Answer(io.BytesIO):
+        url = "https://plugins-artifacts.gradle.org/x"
+
+    def answers(*given):
+        left = list(given)
+
+        def opener(url, timeout):
+            answer = left.pop(0)
+            if isinstance(answer, int):
+                raise urllib.error.HTTPError(url, answer, "", {"Retry-After": "54"} if answer == 429 else {}, None)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        return opener
+
+    problems, waits = 0, []
+    digest = hashlib.sha256(b"x").hexdigest()
+    redirected = Answer(b"x")
+    redirected.url = "https://repo.maven.apache.org/maven2/x"
+    for what, given, expected in (("its bytes", [Answer(b"x")], digest), ("no such file", [404], None),
+                                  ("Central's file behind a redirect", [redirected], None),
+                                  ("an answer after a refusal", [429, OSError("reset"), Answer(b"x")], digest)):
+        got = pin_dependencies.served("https://r/", "g/x", pin_dependencies.CENTRAL_HOSTS, answers(*given), waits.append)
+        if got != expected:
+            problems += fail(f"{what}: {got}")
+    if waits != [55, 15]:
+        problems += fail(f"a refusal that names its 54 s, then a dropped connection, were waited out for {waits}")
+    for what, given, tries in (("forbidden", [403], 1), ("refused every time", [429] * 8, 8)):
+        waits.clear()
+        try:
+            got = pin_dependencies.served("https://r/", "g/x", (), answers(*given), waits.append)
+        except urllib.error.HTTPError:
+            if len(waits) != tries - 1:
+                problems += fail(f"{what}: gave up after {len(waits) + 1} tries, not {tries}")
+            continue
+        problems += fail(f"{what} was read as an answer: {got}")
+    asked, original = [], pin_dependencies.served
+    pin_dependencies.served = lambda base, path, elsewhere=(): asked.append((base, path, tuple(elsewhere)))
     try:
-        with contextlib.redirect_stdout(printed):
-            ci.main(["fixture-mirror"])
+        pin_dependencies.sources(("g.h", "m", "1", "m-1.jar"))
     finally:
-        ci.fixture_mirror = original
-    if printed.getvalue().splitlines() != mirror:
-        problems += fail(f"fixture-mirror prints {printed.getvalue()!r}, not a step's outputs")
+        pin_dependencies.served = original
+    path = "g/h/m/1/m-1.jar"
+    if asked != [("https://repo.maven.apache.org/maven2/", path, ()), (ci.CENTRAL_MIRROR, path, ()),
+                 ("https://plugins.gradle.org/m2/", path, ("repo.maven.apache.org", "repo1.maven.org"))]:
+        problems += fail(f"a file is compared across {asked}")
+    return problems
+
+
+def case_a_refused_pin_leaves_the_file_as_it_was():
+    problems = 0
+    key, a, b = ("g", "m", "1", "m-1.jar"), "a" * 64, "b" * 64
+    before = {("g", "m", "0", "m-0.jar"): ([a], "o")}
+    saved = pin_dependencies.METADATA, pin_dependencies.sources, subprocess.call, os.getcwd()
+    try:
+        with tempfile.TemporaryDirectory() as root:
+            pin_dependencies.METADATA = os.path.join(root, "verification-metadata.xml")
+            both, portal = pin_dependencies.FROM_BOTH, pin_dependencies.FROM_BOTH_AND_PORTAL
+            for what, had, built, served, flags, replaced in (
+                ("the mirror disagrees", {}, 0, (b, a, None), [], None), ("the build fails", {}, 1, (a, a, None), [], None),
+                ("the mirror disagrees", before, 0, (b, a, None), [], None), ("the build fails", before, 1, (a, a, None), [], None),
+                ("all agree", before, 0, (a, a, None), [], ([a], both)),
+                ("the Portal has another copy", before, 0, (a, a, b), [], None),
+                ("the Portal's other copy is accepted", before, 0, (a, a, b), ["--portal-copies"], ([a, b], portal)),
+                ("a pinned file is not asked for again", {key: ([a], both)}, 0, (b, b, None), [], ([a], both)),
+                ("--all asks again", {key: ([a], both)}, 0, (b, b, None), ["--all"], None),
+            ):
+                old = pin_dependencies.write(had) if had else None
+                if old:
+                    with open(pin_dependencies.METADATA, "w", encoding="utf-8") as handle:
+                        handle.write(old)
+
+                def gradle(command, cwd, env):
+                    # A home in use does not open again the POMs it read before, and Gradle leaves them out.
+                    if set(os.listdir(env["GRADLE_USER_HOME"])) - {"gradle.properties"}:
+                        raise AssertionError("Gradle resolves in a home that is not empty")
+                    with open(pin_dependencies.METADATA, encoding="utf-8") as handle:
+                        # Gradle adds to the file it finds: an old version's entry would stay for ever.
+                        if pin_dependencies.read(handle.read()):
+                            raise AssertionError("Gradle adds to the old entries")
+                    with open(pin_dependencies.METADATA, "w", encoding="utf-8") as handle:
+                        handle.write(pin_dependencies.write({key: ([a], "Generated by Gradle")}))
+                    return built
+
+                subprocess.call = gradle
+                pin_dependencies.sources = lambda _: served
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    code = pin_dependencies.main(flags)
+                left = None
+                if os.path.exists(pin_dependencies.METADATA):
+                    with open(pin_dependencies.METADATA, encoding="utf-8") as handle:
+                        left = handle.read()
+                wanted = pin_dependencies.write({key: replaced}) if replaced else old
+                if left != wanted or (code == 0) != bool(replaced):
+                    problems += fail(f"{what}, {len(had)} pinned before: exit {code}, left {left!r}")
+    finally:
+        pin_dependencies.METADATA, pin_dependencies.sources, subprocess.call = saved[:3]
+        os.chdir(saved[3])
     return problems
 
 
@@ -3838,6 +4123,12 @@ def case_on_windows_the_wrapper_script_runs_as_its_batch_file():
         return fail(f"./gradlew on Windows ran as {command}")
     if ci.runnable(["./gradlew", "build"], windows=False) != ["./gradlew", "build"]:
         return fail("./gradlew elsewhere was rewritten")
+    return 0
+
+
+def case_the_unit_job_names_the_command_for_a_missing_checksum():
+    if "ci.py rerun-on-download-failure -- ./gradlew build :agent:jacocoTestReport" not in _workflow_jobs("verify.yml")["build"]:
+        return fail("verify.yml: the unit job's build does not run through ci.py, which names the command")
     return 0
 
 
@@ -4054,9 +4345,6 @@ def case_a_failed_history_preflight_takes_no_shard_out():
 # A step that sets a job up for builds, and one that builds: Gradle, Maven, or a script that runs them.
 SETUP_STEP = re.compile(r"- uses: (?:gradle/actions/setup-gradle|(?:actions|oracle-actions)/setup-java)@")
 BUILD_STEP = re.compile(r"\./gradlew|gradlew\.bat|\bmvn\b|bench/|scripts/|ci\.py (?:gradle-seed|rerun-on-download-failure)")
-# The release builds the shipped jar, which shades third-party code, from Central alone; its later
-# jobs only sign and upload that build's files.
-CENTRAL_ONLY_JOBS = (("release.yml", "verify"),)
 
 
 def central_mirror_problems(workflows):
@@ -4065,8 +4353,6 @@ def central_mirror_problems(workflows):
     problems = []
     for name, jobs in workflows.items():
         for job_name, job in jobs.items():
-            if (name, job_name) in CENTRAL_ONLY_JOBS:
-                continue
             steps = _steps(job)
             setups = [i for i, step in enumerate(steps) if SETUP_STEP.search(step)]
             if not setups:
@@ -4092,12 +4378,6 @@ def case_every_job_with_a_jdk_asks_central_s_mirror():
                       ("a step that can fail the job", required)):
         if not central_mirror_problems({"x.yml": {"j": "  j:\n    steps:\n" + job}}):
             problems += fail(f"{what} passed")
-    if central_mirror_problems({"release.yml": {"verify": "  verify:\n    steps:\n" + unmirrored}}):
-        problems += fail("the release's build is held to the mirror")
-    if not central_mirror_problems({"release.yml": {"publish": "  publish:\n    steps:\n" + unmirrored}}):
-        problems += fail("a release job that only signs and uploads passed without the mirror")
-    if any(".github/ci.py central-mirror" in step for step in _steps(workflows["release.yml"]["verify"])):
-        problems += fail("the release's build asks the mirror")
     return problems
 
 
@@ -4217,6 +4497,9 @@ def case_the_init_script_and_the_harnesses_agree_with_the_mirror_step():
         problems += fail("the init script mirrors an included build of a build with dependency verification")
     if "dependencyVerificationMode.toString() != 'OFF'" not in skip:
         problems += fail("the init script leaves a build run with --dependency-verification=off unmirrored")
+    # This repository's own build has the file too, and its checksums were compared with the mirror's.
+    if "'.github/central-mirror.init.gradle').exists()" not in skip or "checks && !own && new File" not in skip:
+        problems += fail("the init script leaves this repository's own build unmirrored")
     return problems
 
 
@@ -5066,13 +5349,14 @@ def release_problems(text):
     for call in re.findall(r"\./gradlew\b[^\n]*", jobs["verify"]):
         if re.search(r"\s(?:-x|--exclude-task)\s|\|\|", call):
             found.append(f"`verify` runs `{call.strip()}`, which excludes a task or carries on past a failure")
-    if "continue-on-error" in jobs["verify"]:
+    if any("continue-on-error" in step and step.get("run") != "python3 .github/ci.py central-mirror"
+           for step in step_keys(jobs["verify"])):
         found.append("`verify` carries on past a failed step")
     if len(re.findall(r"\bgradlew?\b(?= )", re.sub(r"^\s*#.*$", "", jobs["verify"], flags=re.M))) \
             != len(gradle_tasks(jobs["verify"])):
         found.append("`verify` calls Gradle in a way whose tasks are not checked here")
-    if "cache-read-only: true add-job-summary: on-failure" not in [step.get("with") for step in step_keys(jobs["verify"])]:
-        found.append("`verify` may save a Gradle cache")
+    if "cache-disabled: true add-job-summary: on-failure" not in [step.get("with") for step in step_keys(jobs["verify"])]:
+        found.append("`verify` may restore or save a Gradle cache")
     for name, needs in (("attest", "verify"), ("publish", "attest"), ("publish-maven", "attest"),
                         ("github-release", "publish"), ("github-release", "publish-maven")):
         line = re.search(r"^    needs: (.*)$", jobs[name], re.MULTILINE)
@@ -5362,7 +5646,7 @@ def case_a_rehearsal_that_attests_files_a_suite_did_not_pass_on_is_reported():
             "  GRADLE_ACTIONS_SKIP_BUILD_RESULT_CAPTURE: 'true'\n  K: ${{ toJSON(secrets) }}\n", 1),
         "`verify` tests beside the files": text.replace(
             "      - name: collect the release files\n", "      - run: sh gradlew :plugin:test\n      - name: collect the release files\n", 1),
-        "`verify` saves its cache": text.replace("cache-read-only: true", "cache-read-only: false", 1),
+        "`verify` restores a cache": text.replace("cache-disabled: true", "cache-read-only: true", 1),
         "a rehearsal's attest step alone differs": _in_job(
             text, "attest-rehearsal", "subject-checksums: release/SHA256SUMS", "subject-path: release/repository/**"),
         "a replaced artifact is attested": text.replace(
@@ -5393,7 +5677,7 @@ def case_a_rehearsal_that_attests_files_a_suite_did_not_pass_on_is_reported():
         "a tag's attestation needs only a comment": "`attest` waits for",
         "a tag's attestation waits for a suite job": "`attest` waits for",
         "`verify` tests beside the files": "in a way whose tasks are not checked",
-        "`verify` saves its cache": "may save a Gradle cache",
+        "`verify` restores a cache": "may restore or save a Gradle cache",
         **{f"the attestation does not wait for {name}": "`attest-rehearsal` waits for" for name in needs},
         **{what: "`attest-rehearsal` runs `if:" for what in mutants if what.startswith("the attestation runs ") and "runner" not in what},
         **{what: "`attest`'s step " for what in mutants if what.startswith("both attest jobs ")},
@@ -8552,9 +8836,18 @@ CASES = (
     case_the_release_s_download_waits_out_a_repository_that_refuses_for_now,
     case_the_release_s_download_fails_at_once_on_any_other_error,
     case_the_release_s_download_covers_the_modules_a_job_names,
-    case_the_release_downloads_first_and_only_its_fixture_builds_ask_the_mirror,
+    case_a_download_that_fails_with_the_mirror_asks_central_at_once,
+    case_a_wrong_checksum_is_asked_for_nowhere_else_and_names_the_command,
+    case_the_release_asks_the_mirror_then_downloads_then_builds,
+    case_every_build_of_this_repository_checks_what_it_resolves,
+    case_a_version_without_a_checksum_is_named_with_the_command,
+    case_a_file_is_pinned_only_when_the_repositories_agree,
+    case_pinning_keeps_what_was_pinned_and_refuses_other_bytes,
+    case_a_repository_s_answer_is_its_own_bytes_or_none,
+    case_a_refused_pin_leaves_the_file_as_it_was,
     case_on_windows_the_wrapper_script_runs_as_its_batch_file,
     case_output_the_console_cannot_encode_passes_through_untouched,
+    case_the_unit_job_names_the_command_for_a_missing_checksum,
     case_the_matrix_cell_builds_through_the_download_rerun,
     case_the_matrix_tests_only_the_candidate_a_dispatch_names,
     case_only_every_guard_runs_on_a_schedule_once_a_day,

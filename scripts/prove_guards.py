@@ -103,7 +103,9 @@ def source(path):
 # file-system watcher, which on macOS missed a mutation's edit and left a compile task UP-TO-DATE,
 # so the guard ran unmutated code (see `bench/run.py`, NO_WATCH_FS).
 NO_WATCH_FS = "--no-watch-fs"
-GRADLE_ARGS = [NO_WATCH_FS, "-Pyoriwake.functional.coverage=false",
+# No checksums either: a guard may put a library back to a version `gradle/verification-metadata.xml`
+# does not hold, and nothing built here ships.
+GRADLE_ARGS = [NO_WATCH_FS, "--dependency-verification=off", "-Pyoriwake.functional.coverage=false",
                "-Pyoriwake.kotlinWarningsAsErrors=false",
                "-Pkotlin.daemon.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g"]
 
@@ -8089,6 +8091,21 @@ MUTATIONS = [
     ("a shard passes without one of its classes", ".github/functional_shards.py",
      'for name in sorted(expected - ran)] \\\n', 'for name in sorted(expected - ran) if False] \\\n', ci_suite,
      "a shard with another shard's class alone was reported as"),
+    # What ships is built from pinned bytes, whoever serves them: the repositories are compared before a
+    # file is pinned, and a wrong checksum ends the release's download.
+    ("a file is pinned though Central and its mirror disagree", ".github/pin_dependencies.py",
+     "    if central != mirror:", "    if False:", ci_suite, "a mirror with other bytes"),
+    ("bytes no repository holds are pinned", ".github/pin_dependencies.py",
+     "    if unknown:\n        raise ValueError", "    if False:\n        raise ValueError", ci_suite, "bytes no repository holds"),
+    ("a published version is pinned again with other bytes", ".github/pin_dependencies.py",
+     "        if key in before and not set(values) <= set(before[key][0]):", "        if False:", ci_suite,
+     "a pinned version served with other bytes"),
+    ("a wrong checksum is taken for a download to try again", ".github/ci.py",
+     "    if CHECKSUM_REFUSED not in output:\n        return False", "    if True:\n        return False", ci_suite,
+     "does not name the command that repairs it"),
+    ("a mirror that fails is asked for the rest of the job", ".github/ci.py",
+     "    if code != 0 and blamed and drop_central_mirror(gradle_home):", "    if False:", ci_suite,
+     "a 429 of the mirror"),
     ("the changelog workflow stops running the check", ".github/workflows/changelog.yml",
      '        run: python3 .github/ci.py changelog "$BASE" "$HEAD"', "        run: true", ci_suite,
      "no step runs the changelog check"),

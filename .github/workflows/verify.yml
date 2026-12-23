@@ -175,7 +175,9 @@ jobs:
         run: python3 .github/ci.py central-mirror
       # The plugin's coverage gate needs the functional suites, which run in the shards below; the
       # coverage job gates on this job's unit-test data and theirs.
-      - run: ./gradlew build :agent:jacocoTestReport -x :plugin:functionalTest -x :plugin:functionalTestGradle9 -Pyoriwake.functional.coverage=false --build-cache --console=plain
+      # Through ci.py, so that a pull request that moved a version without its checksum is told which
+      # command repairs it.
+      - run: python3 .github/ci.py rerun-on-download-failure -- ./gradlew build :agent:jacocoTestReport -x :plugin:functionalTest -x :plugin:functionalTestGradle9 -Pyoriwake.functional.coverage=false --build-cache --console=plain
         if: needs.changes.outputs.unit != 'false'
       - run: python3 .github/test_ci.py
       # Every workflow's lint, shellcheck over each run script included: a finding fails the build.

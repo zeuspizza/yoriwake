@@ -21,9 +21,11 @@ abstract class ReplayFunctionalTestSupport : FunctionalTestSupport() {
             File(root, it).copyTo(File(repo, it))
         }
         File(repo, "gradlew").setExecutable(true)
-        // The Gradle this suite tests, not the checkout's: an older one may not run on this JDK.
+        // The Gradle this suite tests, not the checkout's, whose checksum names one version: an older
+        // one may not run on this JDK.
         File(repo, "gradle/wrapper/gradle-wrapper.properties").apply {
             val pinned = readText().replace(Regex("gradle-[^/]+?-bin\\.zip"), "gradle-${FunctionalGradle.version}-bin.zip")
+                .replace(Regex("(?m)^distributionSha256Sum=.*\\R"), "")
             assertTrue("gradle-${FunctionalGradle.version}-bin.zip" in pinned, "the wrapper's distributionUrl moved")
             writeText(pinned)
         }

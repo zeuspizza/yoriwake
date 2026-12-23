@@ -106,11 +106,13 @@ and each run's head SHA is recorded with the release: a run on another SHA does 
 The rehearsal is dispatched first, and the other runs only once all fifteen of its suite jobs have
 started: they wait for `build and test`, so earlier the other runs would take their runners. Apart,
 the runs do not ask Maven Central in the same minute either: Central counts requests per address,
-which hosted runners share. `release.yml` builds what ships from Central itself, so on a rehearsal
-and on a tag it first downloads everything, and waits out a refusal (HTTP 429 or 5xx) for up to 30
-minutes; the suite jobs wait the same way, but ask Central's mirror while it answers. A run that
-still failed on one before any test ran is no result: wait a while, then `gh run rerun <run id>
---failed`, and note the attempt with the run's link.
+which hosted runners share. Each job of `release.yml` that builds or signs first downloads
+everything, from Central's mirror; when the mirror fails it asks Central, and waits out a refusal
+(HTTP 429 or 5xx) for up to 7 minutes. Whoever serves a file, only the bytes pinned in
+`gradle/verification-metadata.xml` are used. `Dependency verification failed` is no flake: do not
+re-run it, find out which repository served other bytes (CONTRIBUTING.md, "Updating a dependency").
+A run that still failed on one before any test ran is no result: wait a while, then `gh run rerun
+<run id> --failed`, and note the attempt with the run's link.
 
 `--failed` keeps the rehearsal's green jobs: they tested the same commit, against the same hashes, and
 `attest the rehearsal` runs once the last one is green. A test that failed and passes on such a re-run

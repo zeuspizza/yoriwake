@@ -46,6 +46,11 @@ rehearsal runs its suites in parallel jobs: each builds the same commit again, o
 neither attest nor sign, and passes only if the files its tests read are byte for byte the ones the
 rehearsal attests, which it does once every job passed. A job's result is as good as the code it
 runs, its tests and their dependencies included; none of that code can reach the attested files.
+From 0.12.0 the build also pins the SHA-256 of every library, plugin and POM it resolves
+(`gradle/verification-metadata.xml`) and refuses other bytes, whichever repository or mirror serves
+them, beside the signing key too. The small builds the functional tests run as fixtures are not
+pinned: a rehearsal runs them apart from the attested files, a tag that tests in full on the runner
+that built its files, before they are listed.
 You can check,
 for a version `<version>`:
 
