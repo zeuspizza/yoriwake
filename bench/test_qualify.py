@@ -790,7 +790,28 @@ def case_a_maven_fixture_copy_commits_no_target_and_target_survives_restore():
     return failures
 
 
-CASES = (case_a_maven_root_is_screened_only_when_the_project_file_says_maven,
+def case_the_filter_is_seen_in_either_spelling_of_its_line():
+    """The line names its task since the decode prints it; a test JVM of an older version prints it bare."""
+    failures = 0
+    scratch = tempfile.mkdtemp(prefix="yoriwake-qualify-line-")
+    try:
+        log = os.path.join(scratch, "run.log")
+        for line, expected in (("[yoriwake] of 12 tests discovered: skipped=12", 12),
+                               ("[yoriwake] :a:test of 13 tests discovered in 2 test JVMs: skipped=13", 13),
+                               ("[yoriwake] :a:test map updated: 3 records captured, 3 known", None)):
+            with open(log, "w", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+            found = qualify.observed_platform(log)
+            if found != expected:
+                print(f"  FAIL: {line!r} was read as {found!r}, not {expected!r}")
+                failures += 1
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    return failures
+
+
+CASES = (case_the_filter_is_seen_in_either_spelling_of_its_line,
+         case_a_maven_root_is_screened_only_when_the_project_file_says_maven,
          case_the_qualifying_build_turns_file_system_watching_off,
          case_a_declined_maven_execution_is_not_qualified_and_names_its_token,
          case_a_maven_build_that_fails_after_its_tests_is_not_qualified,

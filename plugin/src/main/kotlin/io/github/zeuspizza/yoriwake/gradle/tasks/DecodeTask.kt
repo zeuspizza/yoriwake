@@ -157,6 +157,7 @@ internal abstract class DecodeTask : DefaultTask() {
             ideStateStrict = ideStateStrict.getOrElse(false),
             notWholeTask = notWholeTask.getOrElse(""),
             unionFilter = unionFilter.getOrElse("").takeIf(String::isNotEmpty),
+            mergesDecisions = true,
         ).run()
     }
 

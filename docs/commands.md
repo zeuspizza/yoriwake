@@ -66,7 +66,7 @@ change in front of you, and which class forces a full run if one does.
 
 ```
 [yoriwake] :test selecting against 6aa07c0 (merge base with the branch upstream): 1 changed classes, 0 paths coverage cannot see
-[yoriwake] of 593 tests discovered: reaches-change=47 not-known-to-pass=5 skipped=541
+[yoriwake] :test of 593 tests discovered: reaches-change=47 not-known-to-pass=5 skipped=541
 ```
 
 [What it prints](reference.md#what-it-prints),

@@ -130,7 +130,7 @@ A selecting run prints what it decided:
 
 ```
 [yoriwake] :test selecting against 6aa07c0 (merge base with the branch upstream): 1 changed classes, 0 paths coverage cannot see
-[yoriwake] of 593 tests discovered: reaches-change=47 not-known-to-pass=5 skipped=541
+[yoriwake] :test of 593 tests discovered: reaches-change=47 not-known-to-pass=5 skipped=541
 ```
 
 Per test and rule: [what it prints](docs/reference.md#what-it-prints). The map is local state, not

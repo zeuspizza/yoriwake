@@ -67,6 +67,7 @@ refuses the run as `change-set-unreadable`.
 | `PARALLELISM_PROPERTY` | `yoriwake.parallelism` | plugin → agent | How the run treats in-JVM parallelism, one of the `PARALLELISM_` values; unset otherwise |
 | `FINGERPRINT_IGNORED_PROPERTY` | `yoriwake.fingerprint.ignored` | plugin → agent | The system properties `systemPropertyIgnore` left out of a selecting run's environment comparison, comma-separated. Set only when it left one out; the agent copies it into `decisions.tsv` as the `fingerprint-ignored` note |
 | `RUN_TOKEN_PROPERTY` | `yoriwake.run.token` | plugin → agent | A fresh value per selecting run of the task. Each decision record notes it, so the plugin merges only this run's |
+| `TALLY_BY_DECODE_PROPERTY` | `yoriwake.tally.decode` | plugin → agent | `true` when the build prints the task's `of N tests discovered` line and its always-run lines, from every test JVM's notes. The test JVM then prints none of its own. Set by Gradle |
 | `ALWAYS_RUN_PROPERTY` | `yoriwake.alwaysRun` | plugin → agent | Test-name globs, and `@` with an annotation's full name, whose tests are never skipped |
 | `CHANGE_SET_UNREADABLE_KIND` | `change-set-unreadable` | plugin, agent | The refusal token of a run whose change-set file could not be written or read |
 | `CHANGE_SET_STALE_KIND` | `change-set-stale` | plugin, agent | The refusal token of a run whose working tree or map changed after its change set was computed. The agent raises it when its test JVM reads another map |
@@ -114,8 +115,8 @@ UTF-8, one entry per line unless stated.
 | `JVM_MODE_FILE` | `jvm-mode.tsv` | plugin | plugin, people, tools | `jvm \t mode`: how that JVM was recorded, `isolated` or `shared` (see [Recording modes](#recording-modes)) |
 | `ENVIRONMENT_FILE` | `environment.tsv` | plugin | plugin, people, tools | `jvm \t fingerprint-id`: the environment that JVM was recorded in. A JVM that ran a test and has no row makes a selecting run run everything, as `environment-unrecorded` |
 | `ENVIRONMENT_FINGERPRINTS_FILE` | `environment-fingerprints.tsv` | plugin | plugin, people, tools | `fingerprint-id \t component \t value`, one block per environment: `jdk.version`, `jdk.vendor` (or `jdk.executable`, or `jdk.unavailable`), `os.name` and `os.arch` in plain text, and under Maven `maven.user-properties`, the plain marker `compared` (the user properties themselves are `sys:<name>` rows); `sys:<name>` and `env:<name>` as salted SHA-256 digests of their values, never the values. See [the environment fingerprint](reference.md#the-environment-fingerprint) |
-| `DECISIONS_FILE` | `decisions.tsv` | agent | people, tools | `test \t verdict \t reason` rows after `#!key \t value` notes, then `#+` rule lines and `#>` reached-by lines (see [Decision rules](#decision-rules)). Last writer wins |
-| `DECISIONS_PART_SUFFIX` | `.part` | agent | people, tools | Ends `decisions.tsv.<pid>-<writer>.part`, one per writer, same format |
+| `DECISIONS_FILE` | `decisions.tsv` | agent, then plugin | people, tools | `test \t verdict \t reason` rows after `#!key \t value` notes, then `#+` rule lines and `#>` reached-by lines (see [Decision rules](#decision-rules)). Each writer replaces it. On Gradle the decode then writes it from every part, once the test task has run; on Maven the last writer's stays. See [A merged decision record](#a-merged-decision-record) |
+| `DECISIONS_PART_SUFFIX` | `.part` | agent | people, tools | Ends `decisions.tsv.<pid>-<start>-<writer>.part`, one per writer, same format |
 | `OBSERVATION_FILE` | `observation.json` | plugin | people, tools | After an observing run: the failing tests selection would have left out, and the recorded time of the tests it would have skipped. See [Observing before you select](reference.md#observing-before-you-select) |
 | `SELECTION_FILE` | `selection.tsv` | plugin | plugin, agent | After a selecting run that narrowed, at a clean tree: the tests that ran to an outcome, stamped. Removed after any other selecting run. See [The selection record](#the-selection-record) |
 | `COMPLEMENT_RECORD_FILE` | `complement.record` | plugin | agent | A complement run's copy of the selection record it validated. Removed by its decode |
@@ -276,7 +277,13 @@ Lines in `decisions.tsv` that start with `#!`. Values are escaped: `\\`, `\t`, `
 | `NOTE_PREFIX` | `#!` | Starts every note |
 | `VERSION_NOTE` | `record-version` | The decision record version |
 | `ROWS_NOTE` | `rows` | Rows the writer meant to write. Fewer rows means the tail was lost |
-| `WRITER_NOTE` | `writer` | Which writer survived, `<n> of <m>` |
+| `WRITER_NOTE` | `writer` | Which writer survived, `<n> of <m>`. Absent from a merged record |
+| `JVMS_NOTE` | `jvms` | On a merged record: how many test JVMs wrote the parts it merges |
+| `WRITERS_NOTE` | `writers` | On a merged record: how many parts it merges |
+| `PARTIAL_NOTE` | `partial` | On a merged record that does not hold the whole task: why, as prose |
+| `TALLY_NOTE` | `tally` | `<key>=<count>`, comma-separated: the tests this writer counted, by the console-tally tokens. Absent when it counted none |
+| `PINS_NOTE` | `pins` | `pinned \t patterns \t unreadable [\t class]`: the tests an always-run entry or tag kept, the entries configured, and the test classes pinned because their annotations could not be read, with the first of them. Absent when none was kept |
+| `ALWAYS_RUN_NOTE` | `always-run` | `entry \t 1\|0`: an always-run entry, and whether it matched a test here. One per entry, from a writer that counted or pinned a test |
 | `OUTCOME_NOTE` | `outcome` | One of the five values below |
 | `FULL_RUN_KIND_NOTE` | `full-run-kind` | Which side forced, as a token |
 | `FULL_RUN_REASON_NOTE` | `full-run-reason` | Why, as prose |
@@ -306,6 +313,8 @@ Lines in `decisions.tsv` that start with `#!`. Values are escaped: `\\`, `\t`, `
 | `PLAIN_FILTER_UNHOOKED` | `unhooked` | Plain filter: the executor's shape is not one the hook knows, so every class ran |
 | `PLAIN_FILTER_UNSUPPORTED` | `unsupported` | Plain filter: a judgement threw, so at least the class it was judging ran; the other classes were still judged. A hook that could not load the judgement at all runs every class, and the note stays `hooked` |
 | `CLASS_RUNS_WHOLE_NOTE` | `class-runs-whole` | `<token>=<count>`, comma-separated: how many classes ran whole because of a runner or shape selection does not judge, by the tokens below |
+| `CLASS_RUNS_WHOLE_FIRST_NOTE` | `class-runs-whole-first` | `token \t class`: the first class `class-runs-whole` counts under that token |
+| `PLAIN_LEFT_OUT_NOTE` | `plain-left-out` | On a run that narrows a plain framework, how many classes this writer left out |
 | `DEPENDS_ON_TAG_NOTE` | `depends-on-tag` | `glob \t class [\t resolved]`: a `yoriwake-depends-on:` tag's glob as written, one test class carrying it, and the glob over root-relative paths when the run was handed its project's directory. One per distinct glob and class, on every run that discovers tests; the build reports a tag that matches no file |
 | `DEPENDS_ON_TESTS_NOTE` | `depends-on-tests` | `glob \t pattern \t 1\|0`: a scoped `dependsOn` entry's root-relative glob, one of its patterns, and whether it named a test this JVM discovered. One per pattern, from a JVM that judged tests against them; the build reports a pattern no JVM of the task matched |
 | `CLASS_RUNS_WHOLE_JUNIT4_RUNNER` | `junit4-runner` | Ran whole: a JUnit 4 class whose runner is not on the allow-list |
@@ -318,6 +327,25 @@ Lines in `decisions.tsv` that start with `#!`. Values are escaped: `\\`, `\t`, `
 | `RULES_NO_CHANGE_SET` | `no-change-set` | Rules: none, because the daemon refused before it had a change set |
 | `RULES_NO_MAP` | `no-map` | Rules: none, because there was no usable map |
 | `RULES_FAILED` | `failed` | Rules: none, because computing them threw. What ran is unaffected |
+
+## A merged decision record
+
+On Gradle the decode writes `decisions.tsv` from every `.part` of the run, in the order their test
+JVMs ended:
+
+- Rows, `#+`, `#>`, `#?` and `#=` lines are concatenated, an identical line written once. A part whose
+  every test an earlier one decided is a retry round: it adds its `#=` lines and nothing else. Any
+  other test two test JVMs decided differently keeps both rows. Each test has one `#>` line, ordered over the merged rows.
+- `rows`, `jvms` and `writers` describe the merged file.
+- `tally`, `complement`, `class-runs-whole` and `plain-left-out` are summed, as are the tests kept and the classes not
+  read in `pins`, whose entries configured are the same in each part. `depends-on-tests` and
+  `always-run` say `1` when any test JVM did. Every distinct `depends-on-tag` is kept.
+- Any other note is written once; where the parts differ, each distinct value is listed,
+  comma-separated. A test JVM that decided nothing (`not-decided`) does not count for `outcome` or
+  `observed-outcome`.
+- `partial` says why the record is not the whole task: a part that could not be read, was cut short
+  or was not written by this run (each left out), parts that name different runs, tests two
+  test JVMs decided outside a retry round, or, on a run that captured, a test JVM that left no part.
 
 ## Decision rules
 

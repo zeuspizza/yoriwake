@@ -62,7 +62,7 @@ def mutation_for(path):
 
 MAP_FILE = "coverage.tsv"
 
-# The decision record and its per-writer parts, `decisions.tsv.<pid>-<writer>.part`.
+# The decision record and its per-writer parts, `decisions.tsv.<pid>-<start>-<writer>.part`.
 DECISIONS_FILE = "decisions.tsv"
 
 

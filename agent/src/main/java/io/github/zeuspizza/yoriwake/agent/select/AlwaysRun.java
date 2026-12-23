@@ -192,6 +192,16 @@ public final class AlwaysRun {
         return left;
     }
 
+    /** Each entry with {@code 1} when it has matched something, {@code 0} when it has not. */
+    List<String[]> outcomes() {
+        List<String[]> out = new ArrayList<>();
+        Set<String> unmatched = unmatched();
+        for (String source : new LinkedHashSet<>(sources)) {
+            out.add(new String[] {source, unmatched.contains(source) ? "0" : "1"});
+        }
+        return out;
+    }
+
     /** How many entries were configured, patterns and annotations, matched or not. */
     public int size() {
         return sources.size();

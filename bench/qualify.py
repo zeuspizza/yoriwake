@@ -111,15 +111,16 @@ def platform_hints(checkout, module_dir):
 def observed_platform(log_path):
     """Whether the run's own output shows the Platform filter seeing tests.
 
-    `[yoriwake] of N tests discovered:` is printed by SelectionFilter's shutdown hook, which only exists
-    on the JUnit Platform. Its presence is proof; its absence is not, because a run that never
+    `[yoriwake] :task of N tests discovered:` is printed by the decode from what SelectionFilter noted,
+    and without the task by the filter's own test JVM in older versions; the filter only exists on the
+    JUnit Platform. Its presence is proof; its absence is not, because a run that never
     reached the tests prints nothing either -- so the caller must distinguish those two.
     """
     try:
         text = open(log_path, encoding="utf-8", errors="replace").read()
     except OSError:
         return None
-    match = re.search(r"\[yoriwake\] of (\d+) tests discovered", text)
+    match = re.search(r"\[yoriwake\] (?:\S+ )?of (\d+) tests discovered", text)
     return int(match.group(1)) if match else None
 
 

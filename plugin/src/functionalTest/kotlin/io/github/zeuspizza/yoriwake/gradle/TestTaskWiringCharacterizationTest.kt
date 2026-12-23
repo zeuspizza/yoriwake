@@ -178,7 +178,7 @@ class TestTaskWiringCharacterizationTest {
         result = result.replace(Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"), "<token>")
         result = result.replace(Regex("""worker-\d+"""), "worker-<n>")
         result = result.replace(Regex("zip_[0-9a-f]+"), "zip_<hash>")
-        result = result.replace(Regex("""\.\d+-\d+\.part"""), ".<pid>-<n>.part")
+        result = result.replace(Regex("""\.\d+-\d+-\d+\.part"""), ".<pid>-<n>.part")
         return result.replace(Regex("""@\d+:\d+"""), "@<id>")
     }
 
@@ -230,6 +230,7 @@ class TestTaskWiringCharacterizationTest {
               prop yoriwake.jars.modules=<project>/.gradle/yoriwake/test-7f007aca/jar-modules.tsv
               prop yoriwake.loaded.out=<project>/.gradle/yoriwake/test-7f007aca/loaded
               prop yoriwake.map.dir=<project>/.gradle/yoriwake/test-7f007aca
+              prop yoriwake.tally.decode=true
               jvmArgs []
             #0 Execute yoriwake
             #1 Execute yoriwake
@@ -281,6 +282,7 @@ class TestTaskWiringCharacterizationTest {
               prop yoriwake.project.dir=
               prop yoriwake.select=true
               prop yoriwake.select.classGranularity=false
+              prop yoriwake.tally.decode=true
               jvmArgs []
             #0 Execute yoriwake
             #1 Execute yoriwake
@@ -352,11 +354,13 @@ class TestTaskWiringCharacterizationTest {
             prop yoriwake.jars.modules=<project>/.gradle/yoriwake/test-7f007aca/jar-modules.tsv
             prop yoriwake.loaded.out=<project>/.gradle/yoriwake/test-7f007aca/loaded
             prop yoriwake.map.dir=<project>/.gradle/yoriwake/test-7f007aca
+            prop yoriwake.tally.decode=true
             arg -Dyoriwake.internal.capture.outputDir=<project>/.gradle/yoriwake/test-7f007aca/raw
             arg -Dyoriwake.internal.capture.root=<project>
             arg -Dyoriwake.jars.modules=<project>/.gradle/yoriwake/test-7f007aca/jar-modules.tsv
             arg -Dyoriwake.loaded.out=<project>/.gradle/yoriwake/test-7f007aca/loaded
             arg -Dyoriwake.map.dir=<project>/.gradle/yoriwake/test-7f007aca
+            arg -Dyoriwake.tally.decode=true
             arg -javaagent:<project>/.gradle/yoriwake-agent/yoriwake-agent.jar
             arg -javaagent:<project>/build/tmp/.cache/expanded/zip_<hash>/jacocoagent.jar=destfile=build/jacoco/test.exec,append=true,includes=dev.sample.*,exclclassloader=sun.reflect.DelegatingClassLoader:jdk.internal.reflect.DelegatingClassLoader,inclnolocationclasses=true,dumponexit=true,output=file,jmx=false
             classpath <project>/.gradle/yoriwake-agent/yoriwake-agent.jar
@@ -379,6 +383,7 @@ class TestTaskWiringCharacterizationTest {
             prop yoriwake.run.token=<token>
             prop yoriwake.select=true
             prop yoriwake.select.classGranularity=false
+            prop yoriwake.tally.decode=true
             arg -Dyoriwake.change.accountedFor=false
             arg -Dyoriwake.change.file=<project>/.gradle/yoriwake/test-7f007aca/change-set-<process>
             arg -Dyoriwake.change.map=<sha>,7,sha256:<sha256>
@@ -391,6 +396,7 @@ class TestTaskWiringCharacterizationTest {
             arg -Dyoriwake.run.token=<token>
             arg -Dyoriwake.select=true
             arg -Dyoriwake.select.classGranularity=false
+            arg -Dyoriwake.tally.decode=true
             arg -javaagent:<project>/.gradle/yoriwake-agent/yoriwake-agent.jar
             classpath <project>/.gradle/yoriwake-agent/yoriwake-agent.jar
         """.trimIndent()

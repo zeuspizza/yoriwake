@@ -98,6 +98,7 @@
   "functional/MapAfterConfigurationFunctionalTest": {"baseline": 24, "guard": 25},
   "functional/MapDatingFunctionalTest": {"baseline": 42, "guard": 40},
   "functional/MapProvenanceFunctionalTest": {"baseline": 21, "guard": 26},
+  "functional/MultiJvmDecisionsFunctionalTest": {"baseline": 29, "guard": 22},
   "functional/MultiProjectFunctionalTest": {"baseline": 29, "guard": 25},
   "functional/MultiplatformAndroidFunctionalTest": {"baseline": 71, "guard": 39},
   "functional/MultiplatformFunctionalTest": {"baseline": 36, "guard": 31},

@@ -19,6 +19,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.REFUSED_KIND_PR
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.REFUSED_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.RUN_TOKEN_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.SELECT_PROPERTY
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.TALLY_BY_DECODE_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.select.Strictness
 import io.github.zeuspizza.yoriwake.gradle.RunPlan
 import io.github.zeuspizza.yoriwake.gradle.SettingValues
@@ -462,6 +463,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
             fromBuildScript,
         )
         test.finalizedBy(DecodeTask.nameFor(test.name))
+        // The decode sums every test JVM's: Gradle may drop what a test JVM prints as it exits.
+        test.systemProperty(TALLY_BY_DECODE_PROPERTY, "true")
 
         // Once per build, not per project: one git failure makes every project force.
         buildMemo?.failureToReport()?.let { failure ->

@@ -464,7 +464,7 @@ class SelectionFunctionalTest : FunctionalTestSupport() {
 
         val narrowed = runner(dir, "test", "-Pyoriwake.select").build().output
 
-        assertContains(narrowed, "[yoriwake] of 1 tests discovered: skipped=1")
+        assertContains(narrowed, "of 1 tests discovered: skipped=1")
 
         // Now name it in a resource the task reads, and commit that so it is not itself the change.
         File(dir, "src/main/resources/flows/example.yaml").apply { parentFile.mkdirs() }
@@ -481,7 +481,7 @@ class SelectionFunctionalTest : FunctionalTestSupport() {
 
         val forced = runner(dir, "test", "-Pyoriwake.select").build().output
 
-        assertContains(forced, "[yoriwake] of 1 tests discovered: full-run=1")
+        assertContains(forced, "of 1 tests discovered: full-run=1")
     }
 
     private fun changeOrphan(dir: File, value: Int) = File(dir, "src/main/java/dev/sample/Orphan.java").writeText(
@@ -514,14 +514,14 @@ class SelectionFunctionalTest : FunctionalTestSupport() {
 
         val narrowed = runner(dir, "test", "-Pyoriwake.select").build().output
 
-        assertContains(narrowed, "[yoriwake] of 1 tests discovered: skipped=1")
+        assertContains(narrowed, "of 1 tests discovered: skipped=1")
         // The daemon reads the map as the test JVM did, under the same filter.
         val explained = runner(dir, "classes", "yoriwakeExplainTest", "-Pyoriwake.base=HEAD").build().output
         assertFalse(explained.contains("would run everything"), explained)
 
         val forced = runner(dir, "test", "-Pyoriwake.select", "-PskipTag=other").build().output
 
-        assertContains(forced, "[yoriwake] of 1 tests discovered: full-run=1")
+        assertContains(forced, "of 1 tests discovered: full-run=1")
         assertEquals("no-coverage-for-changed", decisionNotes(dir)["full-run-kind"], forced)
     }
 
@@ -544,7 +544,7 @@ class SelectionFunctionalTest : FunctionalTestSupport() {
 
         val narrowed = runner(dir, "test", "-Pyoriwake.select").build().output
 
-        assertContains(narrowed, "[yoriwake] of 1 tests discovered: skipped=1")
+        assertContains(narrowed, "of 1 tests discovered: skipped=1")
     }
 
     /**
@@ -560,10 +560,10 @@ class SelectionFunctionalTest : FunctionalTestSupport() {
         runner(dir, "test").build()
         changeOrphan(dir, 2)
 
-        assertContains(runner(dir, "test", "-Pyoriwake.select").build().output, "[yoriwake] of 1 tests discovered: skipped=1")
+        assertContains(runner(dir, "test", "-Pyoriwake.select").build().output, "of 1 tests discovered: skipped=1")
         // Set on a selecting run, the map's union recorded without it is not trusted either.
         val selecting = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.loadedClassesStrict").build().output
-        assertContains(selecting, "[yoriwake] of 1 tests discovered: full-run=1")
+        assertContains(selecting, "of 1 tests discovered: full-run=1")
 
         changeOrphan(dir, 1)
         File(dir, "build.gradle.kts").appendText("\nyoriwake { loadedClassesStrict = true }\n")
@@ -572,7 +572,7 @@ class SelectionFunctionalTest : FunctionalTestSupport() {
         assertContains(captured, "keeps no loaded-class union: it ran with loadedClassesStrict.")
         changeOrphan(dir, 2)
 
-        assertContains(runner(dir, "test", "-Pyoriwake.select").build().output, "[yoriwake] of 1 tests discovered: full-run=1")
+        assertContains(runner(dir, "test", "-Pyoriwake.select").build().output, "of 1 tests discovered: full-run=1")
     }
 
     /** The switch that turns the lists off: with no union, the same edit is back to forcing. */
@@ -596,7 +596,7 @@ class SelectionFunctionalTest : FunctionalTestSupport() {
 
         val forced = runner(dir, "test", "-Pyoriwake.select").build().output
 
-        assertContains(forced, "[yoriwake] of 1 tests discovered: full-run=1")
+        assertContains(forced, "of 1 tests discovered: full-run=1")
         assertEquals("no-coverage-for-changed", decisionNotes(dir)["full-run-kind"], forced)
     }
 
@@ -646,7 +646,7 @@ class SelectionFunctionalTest : FunctionalTestSupport() {
 
         assertContains(
             runner(dir, "test", "-Pyoriwake.select").build().output,
-            "[yoriwake] of 1 tests discovered: skipped=1",
+            "of 1 tests discovered: skipped=1",
         )
 
         orphan.writeText(captured)
@@ -654,7 +654,7 @@ class SelectionFunctionalTest : FunctionalTestSupport() {
 
         val forced = runner(dir, "test", "-Pyoriwake.select").build().output
 
-        assertContains(forced, "[yoriwake] of 1 tests discovered: full-run=1")
+        assertContains(forced, "of 1 tests discovered: full-run=1")
     }
 
     /**

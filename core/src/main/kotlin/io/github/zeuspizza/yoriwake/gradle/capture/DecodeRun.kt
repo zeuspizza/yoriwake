@@ -97,6 +97,11 @@ internal class DecodeRun(
     private val explain: String = ForcingPaths.explainTask(taskPath),
     /** Whether `ideStateStrict` is on: a tracked IDE file touched during the capture is unknown. */
     private val ideStateStrict: Boolean = false,
+    /**
+     * Whether the decode writes the task's decision record from every test JVM's and prints its
+     * summary, for a host that told the test JVMs to print none.
+     */
+    private val mergesDecisions: Boolean = false,
 ) {
 
     /** The host's console, at its three levels. */
@@ -205,6 +210,8 @@ internal class DecodeRun(
                 }
             }
         }
+        // Before every return below, and before the selection record consumes the run's token.
+        if (mergesDecisions && marker.isFile) mergeDecisions()
         // Before every return below, so each of them leaves a report of this run.
         if (observing) {
             // A parallel suite is never observed, so its line names what shows selection instead.
@@ -607,6 +614,21 @@ internal class DecodeRun(
             runCatching { File(mapDir, AgentContract.OBSERVATION_FILE).delete() }
             logger.warn("[yoriwake] $taskPath could not write ${AgentContract.OBSERVATION_FILE} ($it)")
         }
+    }
+
+    /** Only a report: one that cannot be merged costs the report, never the decode. */
+    private fun mergeDecisions() {
+        runCatching {
+            val token = if (selecting) SelectionRecord.runToken(mapDir) else null
+            val merged = DecisionParts.merge(mapDir, token) { logger.warn("[yoriwake] $taskPath $it") } ?: return
+            if (!observing) merged.plainLine(taskPath)?.let(logger::lifecycle)
+            // A run that counted no test says nothing of its pins either.
+            val line = merged.line(taskPath) ?: return
+            // An observing run's own line joins these verdicts with outcomes.
+            if (!observing) logger.lifecycle(line)
+            merged.pinnedLine(taskPath)?.let(logger::lifecycle)
+            merged.unmatchedPinsLine(taskPath)?.let(logger::warn)
+        }.onFailure { logger.warn("[yoriwake] $taskPath could not merge its test JVMs' decision records ($it)") }
     }
 
     /**

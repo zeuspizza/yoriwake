@@ -36,6 +36,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -139,6 +140,7 @@ public final class SelectionRun {
                 }
                 noteOutcome();
                 noteDeclared();
+                noteTally();
                 Selector.Decision current = decision;
                 decisions.writeTo(mapDir(), current == null ? null : current.rules());
             }));
@@ -422,65 +424,84 @@ public final class SelectionRun {
 
     // At JVM exit because there is no end-of-discovery callback and the count is only complete then.
     private void reportTallyOnExit() {
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            String line = tallyLine();
-            if (line == null) {
-                return;
-            }
-            // An observing run's own line comes from the decode, which joins verdicts with outcomes.
-            if (!observing()) {
-                System.out.println(line);
-            }
-            reportPins();
-        }));
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> consoleLines().forEach(System.out::println)));
+    }
+
+    /** What this test JVM prints at exit; none when it judged no test, or when the build prints it. */
+    List<String> consoleLines() {
+        List<String> lines = new ArrayList<>();
+        if (buildPrintsSummary()) {
+            return lines;
+        }
+        String line = tallyLine();
+        if (line == null) {
+            return lines;
+        }
+        // An observing run's own line comes from the decode, which joins verdicts with outcomes.
+        if (!observing()) {
+            lines.add(line);
+        }
+        int count = pinned.get();
+        if (count > 0) {
+            java.util.Set<String> unreadable = alwaysRun.unreadable();
+            lines.add(SelectionSummary.pinned("", count, alwaysRun.size(), unreadable.size(), first(unreadable)));
+        }
+        java.util.Set<String> missed = alwaysRun.unmatched();
+        if (!missed.isEmpty()) {
+            lines.add(SelectionSummary.unmatchedPins("", missed));
+        }
+        return lines;
+    }
+
+    /**
+     * Whether the build prints one summary for the whole task from every test JVM's notes: a host may
+     * lose what a test JVM prints as it exits.
+     */
+    public boolean buildPrintsSummary() {
+        return Boolean.parseBoolean(HostBuild.current().property(AgentContract.TALLY_BY_DECODE_PROPERTY));
+    }
+
+    private static String first(java.util.Set<String> values) {
+        return values.isEmpty() ? "" : values.iterator().next();
     }
 
     /** The {@code of N tests discovered} line, each test under one key; null when none was judged. */
     String tallyLine() {
-        int engineForced = engineRunsEverything.get();
-        int runsWhole = classRunsWhole.get();
-        int total = engineForced + runsWhole;
-        for (int count : tally.values()) {
-            total += count;
-        }
-        if (total == 0) {
-            return null;
-        }
-        StringBuilder line = new StringBuilder("[yoriwake] of " + total + " tests discovered:");
-        for (Selector.Decision.Reason reason : Selector.Decision.Reason.values()) {
-            Integer count = tally.get(reason);
-            if (count != null) {
-                line.append(' ').append(reason.token())
-                        .append('=').append(count);
-            }
-        }
-        if (engineForced > 0) {
-            line.append(' ').append(AgentContract.RULE_ENGINE_RUNS_EVERYTHING)
-                    .append('=').append(engineForced);
-        }
-        if (runsWhole > 0) {
-            line.append(' ').append(AgentContract.RULE_CLASS_RUNS_WHOLE)
-                    .append('=').append(runsWhole);
-        }
-        return line.toString();
+        return SelectionSummary.tally("", 1, tallyCounts());
     }
 
-    // A pattern with a typo matches nothing and stays green, so unmatched patterns are named.
-    private void reportPins() {
-        int count = pinned.get();
-        if (count > 0) {
-            int unreadable = alwaysRun.unreadable().size();
-            System.out.println("[yoriwake] " + count + " tests always-run by configuration, not by "
-                    + "selection (" + alwaysRun.size() + " patterns plus @Tag(\""
-                    + AlwaysRun.TAG + "\"))"
-                    + (unreadable == 0 ? "" : "; " + unreadable + " test classes pinned because their "
-                            + "annotations could not be read, first " + alwaysRun.unreadable().iterator().next()));
+    private Map<String, Integer> tallyCounts() {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (Selector.Decision.Reason reason : Selector.Decision.Reason.values()) {
+            counts.put(reason.token(), tally.getOrDefault(reason, 0));
         }
-        java.util.Set<String> missed = alwaysRun.unmatched();
-        if (!missed.isEmpty()) {
-            System.out.println("[yoriwake] WARNING: these always-run patterns matched NO test, so they "
-                    + "are protecting nothing: " + missed + ". A pattern that matches nothing looks "
-                    + "exactly like a suite where nothing needed pinning.");
+        counts.put(AgentContract.RULE_ENGINE_RUNS_EVERYTHING, engineRunsEverything.get());
+        counts.put(AgentContract.RULE_CLASS_RUNS_WHOLE, classRunsWhole.get());
+        counts.values().removeIf(count -> count == 0);
+        return counts;
+    }
+
+    /** Notes what {@link #consoleLines} counts, for the build to add up over the task's test JVMs. */
+    void noteTally() {
+        try {
+            Map<String, Integer> counts = tallyCounts();
+            // A test JVM whose every test is pinned counts none, yet its patterns matched.
+            if (counts.isEmpty() && pinned.get() == 0) {
+                return;
+            }
+            List<String> each = new ArrayList<>();
+            counts.forEach((key, count) -> each.add(key + "=" + count));
+            decisions.note(AgentContract.TALLY_NOTE, String.join(",", each));
+            if (pinned.get() > 0) {
+                java.util.Set<String> unreadable = alwaysRun.unreadable();
+                decisions.noteFields(AgentContract.PINS_NOTE, String.valueOf(pinned.get()),
+                        String.valueOf(alwaysRun.size()), String.valueOf(unreadable.size()), first(unreadable));
+            }
+            for (String[] outcome : alwaysRun.outcomes()) {
+                decisions.noteFields(AgentContract.ALWAYS_RUN_NOTE, outcome);
+            }
+        } catch (Throwable ignored) {
+            // A diagnostic that cannot be written must cost information, never the host's build.
         }
     }
 

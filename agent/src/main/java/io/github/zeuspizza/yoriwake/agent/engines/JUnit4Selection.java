@@ -6,6 +6,7 @@ import io.github.zeuspizza.yoriwake.agent.select.AlwaysRun;
 import io.github.zeuspizza.yoriwake.agent.select.ClassVerdicts;
 import io.github.zeuspizza.yoriwake.agent.select.FilterRule;
 import io.github.zeuspizza.yoriwake.agent.select.SelectionRun;
+import io.github.zeuspizza.yoriwake.agent.select.SelectionSummary;
 import io.github.zeuspizza.yoriwake.agent.select.Selector;
 import io.github.zeuspizza.yoriwake.agent.select.Verdict;
 import java.lang.reflect.Method;
@@ -239,16 +240,15 @@ public final class JUnit4Selection {
                 counts.add(count.getKey() + "=" + count.getValue());
             }
             run.decisions().note(AgentContract.CLASS_RUNS_WHOLE_NOTE, String.join(",", counts));
+            wholeFirst.forEach((token, first) ->
+                    run.decisions().noteFields(AgentContract.CLASS_RUNS_WHOLE_FIRST_NOTE, token, first));
         }
         if (run.observing()) {
             return;
         }
-        StringBuilder line = new StringBuilder("[yoriwake] plain JUnit 4 selects whole classes: " + leftOut
-                + " left out");
-        for (Map.Entry<String, String> first : wholeFirst.entrySet()) {
-            line.append("; ").append(wholeCounts.get(first.getKey())).append(" ran whole (")
-                    .append(first.getKey()).append(", first ").append(first.getValue()).append(')');
+        run.decisions().note(AgentContract.PLAIN_LEFT_OUT_NOTE, String.valueOf(leftOut));
+        if (!run.buildPrintsSummary()) {
+            System.out.println(SelectionSummary.plain("", leftOut, wholeCounts, wholeFirst));
         }
-        System.out.println(line);
     }
 }

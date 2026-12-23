@@ -1,6 +1,9 @@
 package io.github.zeuspizza.yoriwake.agent.select
 
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -29,4 +32,70 @@ class SelectionRunTest {
         assertSame(heap, later.cause)
         assertContains(later.message!!, "Java heap space")
     }
+
+    /** The notes [run] adds for the tests it counted. */
+    private fun notes(run: SelectionRun, dir: File): List<String> {
+        run.noteTally()
+        run.decisions().writeTo(dir, null)
+        return File(dir, AgentContract.DECISIONS_FILE).readLines()
+            .filter { line -> listOf("tally", "pins", "always-run").any { line.startsWith("#!$it\t") } }
+    }
+
+    private fun <T> withProperty(name: String, value: String, body: () -> T): T {
+        System.setProperty(name, value)
+        try {
+            return body()
+        } finally {
+            System.clearProperty(name)
+        }
+    }
+
+    @Test
+    fun `the record notes what the summary counts, pins and patterns included`(@TempDir dir: File) =
+        withProperty(AgentContract.ALWAYS_RUN_PROPERTY, "com.acme.Pinned,com.acme.Typo*") {
+            val run = SelectionRun({ }) { throw IllegalStateException("unused") }
+            run.count(Selector.Decision.Reason.SKIPPED)
+            run.count(Selector.Decision.Reason.SKIPPED)
+            run.count(Selector.Decision.Reason.REACHES_CHANGE)
+            run.countEngineRunsEverything()
+            run.alwaysRun().matches("com.acme.Pinned")
+            run.countPinned()
+
+            assertEquals("[yoriwake] of 4 tests discovered: reaches-change=1 skipped=2 engine-runs-everything=1", run.consoleLines().first())
+            assertEquals(3, run.consoleLines().size)
+            assertEquals(
+                listOf(
+                    "#!tally\treaches-change=1,skipped=2,engine-runs-everything=1", "#!pins\t1\t2\t0",
+                    "#!always-run\tcom.acme.Pinned\t1", "#!always-run\tcom.acme.Typo*\t0",
+                ),
+                notes(run, dir),
+            )
+        }
+
+    @Test
+    fun `a test JVM whose every test is pinned still notes the patterns it matched`(@TempDir dir: File) =
+        withProperty(AgentContract.ALWAYS_RUN_PROPERTY, "com.acme.Pinned") {
+            val run = SelectionRun({ }) { throw IllegalStateException("unused") }
+            run.alwaysRun().matches("com.acme.Pinned")
+            run.countPinned()
+
+            assertEquals(emptyList(), run.consoleLines())
+            assertEquals(listOf("#!pins\t1\t1\t0", "#!always-run\tcom.acme.Pinned\t1"), notes(run, dir))
+        }
+
+    @Test
+    fun `a test JVM whose build prints the summary prints none, and still notes it`(@TempDir dir: File) =
+        withProperty(AgentContract.TALLY_BY_DECODE_PROPERTY, "true") {
+            val run = SelectionRun({ }) { throw IllegalStateException("unused") }
+            run.count(Selector.Decision.Reason.SKIPPED)
+
+            assertEquals(emptyList(), run.consoleLines())
+            assertEquals(listOf("#!tally\tskipped=1"), notes(run, dir))
+        }
+
+    @Test
+    fun `a run that judged no test notes no count`(@TempDir dir: File) =
+        withProperty(AgentContract.ALWAYS_RUN_PROPERTY, "com.acme.Pinned") {
+            assertEquals(emptyList(), notes(SelectionRun({ }) { throw IllegalStateException("unused") }, dir))
+        }
 }

@@ -93,6 +93,12 @@ public final class AgentContract {
      */
     public static final String DEPENDS_ON_TESTS_PROPERTY = "yoriwake.dependsOn.tests";
 
+    /**
+     * {@code true} when the build prints the task's selection summary from every test JVM's notes, so
+     * none prints its own.
+     */
+    public static final String TALLY_BY_DECODE_PROPERTY = "yoriwake.tally.decode";
+
     /** The test task's project directory relative to the root project, {@code ""} for the root. */
     public static final String PROJECT_DIR_PROPERTY = "yoriwake.project.dir";
 
@@ -412,8 +418,9 @@ public final class AgentContract {
     public static final String STAMP_LATE_CONFIGURATION_NOTE = "configuration-late";
 
     /**
-     * Ends each writer's own copy of its decisions, {@code decisions.tsv.<pid>-<writer>.part}.
-     * {@link #DECISIONS_FILE} is last-writer-wins across test JVMs; the parts hold the whole task.
+     * Ends each writer's own copy of its decisions, {@code decisions.tsv.<pid>-<start>-<writer>.part}. The
+     * parts hold the whole task. {@link #DECISIONS_FILE} is last-writer-wins across test JVMs until
+     * a build merges the parts into it, as Gradle's does once the test task ends.
      */
     public static final String DECISIONS_PART_SUFFIX = ".part";
 
@@ -843,9 +850,38 @@ public final class AgentContract {
 
     /**
      * Which writer's answer survived, as {@code <n> of <m>}. The file stays last-writer-wins; this
-     * makes the survivor say it holds one discovery request's answer rather than the task's.
+     * makes the survivor say it holds one discovery request's answer rather than the task's. Absent
+     * from a merged file, which notes {@link #JVMS_NOTE} and {@link #WRITERS_NOTE} instead.
      */
     public static final String WRITER_NOTE = "writer";
+
+    /** On a merged file: how many test JVMs wrote the records it merges. */
+    public static final String JVMS_NOTE = "jvms";
+
+    /** On a merged file: how many records it merges. */
+    public static final String WRITERS_NOTE = "writers";
+
+    /** On a merged file that does not hold the whole task: why, as prose. */
+    public static final String PARTIAL_NOTE = "partial";
+
+    /**
+     * {@code <key>=<count>}, comma-separated: the tests this writer counted, by the console tally's
+     * keys. Absent when it counted none.
+     */
+    public static final String TALLY_NOTE = "tally";
+
+    /**
+     * {@code pinned \t patterns \t unreadable [\t class]}: the tests a pin kept, the always-run
+     * entries configured, and the test classes pinned because their annotations could not be read,
+     * with the first of them. Noted when a pin kept a test.
+     */
+    public static final String PINS_NOTE = "pins";
+
+    /**
+     * {@code entry \t 1|0}: an always-run entry, and whether it matched a test here. One per entry,
+     * from a writer that counted or pinned a test.
+     */
+    public static final String ALWAYS_RUN_NOTE = "always-run";
 
     /** One of the {@code RUN_*} values. */
     public static final String OUTCOME_NOTE = "outcome";
@@ -931,6 +967,12 @@ public final class AgentContract {
      * shape selection does not judge, by the closed tokens below.
      */
     public static final String CLASS_RUNS_WHOLE_NOTE = "class-runs-whole";
+
+    /** {@code token \t class}: the first class {@link #CLASS_RUNS_WHOLE_NOTE} counts under that token. */
+    public static final String CLASS_RUNS_WHOLE_FIRST_NOTE = "class-runs-whole-first";
+
+    /** On a run that narrows a plain framework: how many classes this writer left out. */
+    public static final String PLAIN_LEFT_OUT_NOTE = "plain-left-out";
 
     /**
      * {@code glob \t class [\t resolved]}: a {@code yoriwake-depends-on:} tag's glob as written, one

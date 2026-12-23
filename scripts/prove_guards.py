@@ -207,6 +207,7 @@ DECODE_TASK = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/tasks/
 EFFECTIVE_SCOPE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/EffectiveScope.kt"
 MAP_AGE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/MapAge.kt"
 DECODE_RUN = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/DecodeRun.kt"
+DECISION_PARTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/DecisionParts.kt"
 AGENT_CONTRACT = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/contract/AgentContract.java"
 TEST_CLASS_IDS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/contract/TestClassIds.java"
 # ChangeSelection.kt was split by responsibility; each anchor followed its function, unchanged.
@@ -1368,9 +1369,40 @@ MUTATIONS = [
     # EVERY TEST JVM'S ANSWER, not the last one's. duckduckgo-android's `forkEvery = 100` left 371
     # rows of a 5,041-test arm in the shared file, on the row that recorded a miss.
     ("each writer stops publishing its own decision part", DECISION_RECORD,
-     '        publish(dir, DECISIONS_FILE + "." + pid + "-" + writerId + DECISIONS_PART_SUFFIX, out.toString(), pid, write);',
+     '        publish(dir, DECISIONS_FILE + "." + JVM + "-" + writerId + DECISIONS_PART_SUFFIX, out.toString(), pid, write);',
      '',
      agent_suite, "every writer's whole answer survives in its own part"),
+    # ONE TASK, ONE RECORD AND ONE SUMMARY, whatever number of test JVMs ran it. Each JVM's file replaces
+    # the last one's, and Gradle loses some of what each prints as it exits.
+    ("the decode leaves the last test JVM's decisions as the task's", DECODE_TASK,
+     "            mergesDecisions = true,", "            mergesDecisions = false,",
+     functional_suite, "the record and the summary cover every test JVM of the task"),
+    ("a test JVM prints its own summary beside the task's", TEST_TASK_WIRING,
+     '        test.systemProperty(TALLY_BY_DECODE_PROPERTY, "true")\n', "",
+     # Not by the console: Gradle may drop the line this lets the test JVM print.
+     functional_suite, "each test JVM is told that the build prints the summary"),
+    ("a task that did no work rewrites its decision record", DECODE_RUN,
+     "        if (mergesDecisions && marker.isFile) mergeDecisions()",
+     "        if (mergesDecisions) mergeDecisions()",
+     functional_suite, "a selecting run that did no work leaves the record and prints no summary"),
+    ("a decision part cut short is merged as whole", DECISION_PARTS,
+     '                part.note(AgentContract.ROWS_NOTE)?.firstOrNull() != part.rows.size.toString() -> "was cut short"\n', "",
+     unit_suite, "a part cut short or of another run is left out, and the record and the line say so"),
+    ("another run's decision part is merged into this run's record", DECISION_PARTS,
+     '                token != null && part.note(AgentContract.RUN_TOKEN_NOTE)?.firstOrNull() != token -> "was not written by this run"\n', "",
+     unit_suite, "a part cut short or of another run is left out, and the record and the line say so"),
+    ("a test JVM that left no decision record goes unsaid", DECISION_PARTS,
+     "        if (problems.isEmpty() && workers > jvms)", "        if (false)",
+     unit_suite, "a test JVM that captured and left no record makes the record partial"),
+    ("a retry round is counted again", DECISION_PARTS,
+     "            if (ids.isNotEmpty() && seen.containsAll(ids)) return@filter false\n", "",
+     unit_suite, "a retry round that decides every test again adds no row and no count"),
+    ("an always-run pattern is unmatched when any test JVM says so", DECISION_PARTS,
+     'named + if ("1" in matched) "1" else "0"', 'named + if ("0" in matched) "0" else "1"',
+     unit_suite, "patterns matched by different test JVMs raise no warning"),
+    ("a test JVM whose every test is pinned leaves its patterns unmatched", SELECTION_RUN,
+     "            if (counts.isEmpty() && pinned.get() == 0) {", "            if (counts.isEmpty()) {",
+     agent_suite, "a test JVM whose every test is pinned still notes the patterns it matched"),
     # A REUSED MAP HAS TO BE RELATABLE TO THE NEXT RUN'S HEAD. A staging commit dated "now" gave
     # every run a new SHA, so every row of a reused map on a staging project forced a full run.
     ("the staging commit is dated now again, so every run stages a new SHA", PY_SRC,

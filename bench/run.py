@@ -2850,7 +2850,7 @@ DECISION_VERSION_NOTE = "record-version"
 # the last writer wins. A row whose `m` is above 1 describes ONE request rather than the whole task,
 # which is why `decision_included` can legitimately sit below the number of tests the arm ran.
 DECISION_WRITER_NOTE = "writer"
-# Each test JVM's own copy of its answer, `decisions.tsv.<pid>-<writer>.part`. Must match
+# Each test JVM's own copy of its answer, `decisions.tsv.<pid>-<start>-<writer>.part`. Must match
 # io.github.zeuspizza.yoriwake.agent.AgentContract.DECISIONS_PART_SUFFIX. `decisions.tsv` is
 # last-writer-wins across every JVM a task starts, and duckduckgo-android's `forkEvery = 100` left
 # 371 rows of a 5,041-test arm in it on the one row that recorded a miss; the parts are what make
