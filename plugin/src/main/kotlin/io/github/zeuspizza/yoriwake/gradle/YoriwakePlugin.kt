@@ -3,13 +3,16 @@ package io.github.zeuspizza.yoriwake.gradle
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
+import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.tasks.AuditTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.DoctorTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.McpSetupTask
 import io.github.zeuspizza.yoriwake.gradle.wiring.AgentJar
+import io.github.zeuspizza.yoriwake.gradle.wiring.IsolatedCompanion
 import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoSwap
 import io.github.zeuspizza.yoriwake.gradle.wiring.LastLook
+import io.github.zeuspizza.yoriwake.gradle.wiring.ProjectSettings
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import io.github.zeuspizza.yoriwake.gradle.wiring.TestTaskWiring
 import io.github.zeuspizza.yoriwake.gradle.wiring.TrialWiring
@@ -70,8 +73,11 @@ public abstract class YoriwakePlugin : Plugin<Project> {
             } else {
                 null
             }
+            // Asked when the configuration cache stores the action or the action runs: the build script sets them later.
+            val strict = project.provider { StrictStart.of(ProjectSettings.of(project, extension, settings, validate = false)) }
             project.tasks.withType(Test::class.java).configureEach { test ->
-                test.doFirst(LastLook.NAME, LastLook(MapLocation.forTask(cacheDir, test.path), agentArgument))
+                val records = MapLocation.forTask(cacheDir, IsolatedCompanion.sourceOf(test.path))
+                test.doFirst(LastLook.NAME, LastLook(MapLocation.forTask(cacheDir, test.path), agentArgument, strict, records))
             }
             project.plugins.withId("jacoco") { JacocoSwap.registerTask(project) }
         }
@@ -683,6 +689,29 @@ public abstract class YoriwakeExtension {
     public abstract val lineEndingsStrict: org.gradle.api.provider.Property<Boolean>
 
     /**
+     * Runs every test of a selecting run whose test JVM starts with a Java agent besides yoriwake's and
+     * JaCoCo's: `javaAgentStrict = true`, or `-Pyoriwake.javaAgentStrict` for one invocation. Such an
+     * agent can rewrite JDK methods unseen. Set it on the runs that record too. Off by default.
+     */
+    public abstract val javaAgentStrict: org.gradle.api.provider.Property<Boolean>
+
+    /**
+     * Tells apart a JUnit launcher another one's discovery starts, which then runs all its tests, and
+     * runs every test of a selecting run whose build switches JUnit Platform listeners off, yoriwake's
+     * included: `nestedLauncherStrict = true`, or `-Pyoriwake.nestedLauncherStrict` for one
+     * invocation. Set it on the runs that record too. Off by default.
+     */
+    public abstract val nestedLauncherStrict: org.gradle.api.provider.Property<Boolean>
+
+    /**
+     * Runs every test of a selecting run whose build wraps the test task's actions, which hides what
+     * runs after yoriwake's last one: `wrappedActionsStrict = true`, or
+     * `-Pyoriwake.wrappedActionsStrict` for one invocation. Set it on the runs that record too. Off by
+     * default.
+     */
+    public abstract val wrappedActionsStrict: org.gradle.api.provider.Property<Boolean>
+
+    /**
      * Turns on every setting that closes a known gap and needs no input: `strict = true`, or
      * `-Pyoriwake.strict` (in the root `gradle.properties`, for every project) for one invocation.
      * Each such setting the build sets itself keeps its value; later releases add theirs. Off by
@@ -722,6 +751,12 @@ public abstract class YoriwakeExtension {
         ideStateStrict.convention(false)
         @Suppress("LeakingThis")
         lineEndingsStrict.convention(false)
+        @Suppress("LeakingThis")
+        javaAgentStrict.convention(false)
+        @Suppress("LeakingThis")
+        nestedLauncherStrict.convention(false)
+        @Suppress("LeakingThis")
+        wrappedActionsStrict.convention(false)
         @Suppress("LeakingThis")
         strict.convention(false)
     }

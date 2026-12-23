@@ -24,6 +24,17 @@ object FunctionalMaven {
     /** The newest Maven below the floor, for the decline. */
     const val BELOW_FLOOR = "3.8.8"
 
+    /**
+     * `strict` over a map recorded without it: off are the settings under which such a map is not
+     * trusted, so that every test would run whatever the change.
+     */
+    val STRICT_AFTER_PLAIN_RECORDING = arrayOf(
+        "-Dyoriwake.strict",
+        "-Dyoriwake.lineEndingsStrict=false",
+        "-Dyoriwake.javaAgentStrict=false",
+        "-Dyoriwake.nestedLauncherStrict=false",
+    )
+
     private val sha512 = mapOf(
         "3.8.8" to "332088670d14fa9ff346e6858ca0acca304666596fec86eea89253bd496d3c90deae2be5091be199f48e09d46cec817c6419d5161fb4ee37871503f472765d00",
         "3.9.0" to "1ea149f4e48bc7b34d554aef86f948eca7df4e7874e30caf449f3708e4f8487c71a5e5c072a05f17c60406176ebeeaf56b5f895090c7346f8238e2da06cf6ecd",

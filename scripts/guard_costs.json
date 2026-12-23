@@ -122,6 +122,7 @@
   "functional/ShadowedJacocoRuntimeFunctionalTest": {"baseline": 33, "guard": 24},
   "functional/SpringScanFunctionalTest": {"baseline": 37, "guard": 31},
   "functional/StampedConstantsFunctionalTest": {"baseline": 43, "guard": 32},
+  "functional/StrictStartFunctionalTest": {"baseline": 55, "guard": 30},
   "functional/TestLauncherFunctionalTest": {"baseline": 31, "guard": 12},
   "functional/TestRetryFunctionalTest": {"baseline": 28, "guard": 15},
   "functional/TestTaskKeyFunctionalTest": {"baseline": 40, "guard": 35},

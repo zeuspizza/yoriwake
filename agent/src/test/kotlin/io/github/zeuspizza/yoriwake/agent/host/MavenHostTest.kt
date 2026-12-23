@@ -61,6 +61,8 @@ class MavenHostTest {
             "\"java.specification.version\"", "\"os.name\"", "\"java.home\"", "\"java.io.tmpdir\"", "property", "DRY_RUN_PROPERTY",
             // JUnit's, which GraalVM's plugin sets on the test JVM itself.
             "LISTENER_ENABLED", "LISTENER_DIR", "LISTENER_PREFIX",
+            // JUnit Platform's own parameter, read where the Platform reads it.
+            "PARAMETER",
         )
         val read = Regex("""(?:System\.getProperty|Boolean\.getBoolean)\(\s*([^,)]+)""")
         val offenders = File("src/main/java").walk()

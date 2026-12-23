@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.maven
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
+import io.github.zeuspizza.yoriwake.gradle.wiring.DeactivatedListener
 import io.github.zeuspizza.yoriwake.gradle.wiring.ParallelismDetector
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import java.io.File
@@ -176,16 +177,35 @@ internal class RunDeclines(private val session: MavenSession, private val fork: 
             val value = if (named != null) child.getChild("value")?.value else child.value
             if (name == "configurationParameters") launcher += value else if (name != null) parameters[name] = value
         }
-        // The fork's system properties in the order Surefire applies them, a later one winning: its
-        // configuration, then the command line's -D user properties when it promotes them.
-        forkSystemProperties(project, session, configuration, failsafe).forEach { parameters[it.name] = fork.valueOf(project, it) }
-        if (promotesUserProperties(project, version, configuration)) {
-            session.userProperties.forEach { (k, v) -> parameters[k.toString()] = v?.toString() }
-        }
+        parameters += systemProperties(project, failsafe, version, configuration)
         // The launcher's configuration parameters outrank the JVM's system properties.
         launcher.forEach(::read)
         return ParallelismDetector.detect(parameters, Recording.arguments(resolvedArgLine(project, configuration)), classpath)
     }
+
+    /**
+     * The fork's system properties in the order Surefire applies them, a later one winning: its
+     * configuration, then the command line's -D user properties when it promotes them.
+     */
+    private fun systemProperties(project: MavenProject, failsafe: Boolean, version: String?, configuration: Xpp3Dom): Map<String, String?> {
+        val parameters = mutableMapOf<String, String?>()
+        forkSystemProperties(project, session, configuration, failsafe).forEach { parameters[it.name] = fork.valueOf(project, it) }
+        if (promotesUserProperties(project, version, configuration)) {
+            session.userProperties.forEach { (k, v) -> parameters[k.toString()] = v?.toString() }
+        }
+        return parameters
+    }
+
+    /**
+     * Where the build switches yoriwake's JUnit Platform listener off ([DeactivatedListener]), or null.
+     * Surefire's `configurationParameters` are not read: the Platform takes them for the discovery
+     * request, never for its listeners.
+     */
+    fun deactivatedListener(project: MavenProject, failsafe: Boolean, version: String?, configuration: Xpp3Dom, classpath: List<File>): String? =
+        DeactivatedListener.source(
+            systemProperties(project, failsafe, version, configuration),
+            fork.startOptions(project, configuration, Recording.arguments(resolvedArgLine(project, configuration))), classpath,
+        )
 
     /**
      * Whether Surefire or Failsafe hands the fork the invocation's user properties: always before

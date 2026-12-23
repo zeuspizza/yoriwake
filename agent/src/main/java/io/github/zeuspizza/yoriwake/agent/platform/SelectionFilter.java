@@ -19,6 +19,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import org.junit.platform.engine.FilterResult;
 import org.junit.platform.engine.TestDescriptor;
 import org.junit.platform.engine.TestSource;
@@ -48,7 +49,8 @@ public class SelectionFilter implements PostDiscoveryFilter {
 
     private static final String UNREACHED = "not reachable from the change";
 
-    // Created while a test runs, so it serves a launcher that test started. What that launcher runs
+    // Created while a test runs, or under nestedLauncherStrict while another launcher discovers
+    // tests, so it serves a launcher that test or that discovery started. What that launcher runs
     // is part of the running test, which the map describes whole: it includes everything and
     // records nothing, like a copy.
     private final boolean nested;
@@ -58,6 +60,13 @@ public class SelectionFilter implements PostDiscoveryFilter {
 
     /** Where the tests left out are listed for GraalVM's native test image, or null when none is made. */
     private final NativeTestIds nativeTestIds;
+
+    // Under nestedLauncherStrict, where this launcher stands each time the filter applies; null without it.
+    private final Supplier<PlatformEvents.Place> place;
+
+    // Under nestedLauncherStrict, what switches yoriwake's listener off, or null. Read as the launcher
+    // is made, where the Platform reads it: a test's code may change it later.
+    private final String listenerOff;
 
     /** Each {@code glob \t class} already noted, so a class tag reaching every method notes once. */
     private final java.util.Set<String> notedTags = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -81,7 +90,7 @@ public class SelectionFilter implements PostDiscoveryFilter {
 
     /** Required by {@link java.util.ServiceLoader}: JUnit instantiates filters with no arguments. */
     public SelectionFilter() {
-        this(PlatformEvents.planExecuting());
+        this(PlatformEvents.planExecuting() || PlatformEvents.nestedInDiscovery(), PlatformEvents::place);
     }
 
     SelectionFilter(boolean nested) {
@@ -89,7 +98,18 @@ public class SelectionFilter implements PostDiscoveryFilter {
     }
 
     SelectionFilter(boolean nested, NativeTestIds nativeTestIds) {
+        this(nested, nativeTestIds, () -> PlatformEvents.Place.OUTER);
+    }
+
+    SelectionFilter(boolean nested, Supplier<PlatformEvents.Place> place) {
+        this(nested, nested ? null : NativeTestIds.ofThisJvm(), place);
+    }
+
+    private SelectionFilter(boolean nested, NativeTestIds nativeTestIds, Supplier<PlatformEvents.Place> place) {
         this.nested = nested;
+        boolean strict = !nested && PlatformEvents.nestedLauncherStrict();
+        this.place = strict ? place : null;
+        this.listenerOff = strict ? ListenerSwitch.here() : null;
         // Not counted as a writer: the writer note says how many records describe this task. Its
         // record hook is installed at construction: a run that discovers no tests never calls
         // apply(), and a refused run that discovered nothing must still record why.
@@ -127,7 +147,16 @@ public class SelectionFilter implements PostDiscoveryFilter {
                 return FilterResult.included("a copy of the agent in another class loader does not select");
             }
             if (nested) {
-                return FilterResult.included("a launcher started by a running test does not select");
+                return FilterResult.included("a launcher started by a running test or another's discovery does not select");
+            }
+            if (place != null) {
+                PlatformEvents.Place now = place.get();
+                if (now == PlatformEvents.Place.NESTED) {
+                    // Built before anything told it nested, so it holds a record it must not write.
+                    run.standDown();
+                    return FilterResult.included("a launcher started by a running test or another's discovery does not select");
+                }
+                refuseWithoutListeners(now);
             }
             // The constructor already installed it, but the Platform swallows exceptions there.
             run.installRecordHook();
@@ -174,6 +203,22 @@ public class SelectionFilter implements PostDiscoveryFilter {
      */
     private static boolean judgedThroughChildren(TestDescriptor descriptor) {
         return !descriptor.getChildren().isEmpty() && !descriptor.isTest();
+    }
+
+    /**
+     * Under nestedLauncherStrict, refuses a run that would leave tests out while a listener that tells
+     * a nested launcher apart is missing: such a launcher would build a filter like this one.
+     */
+    private void refuseWithoutListeners(PlatformEvents.Place now) {
+        String missing = listenerOff != null
+                ? "yoriwake's JUnit Platform listener is switched off (" + listenerOff + ")"
+                : now == PlatformEvents.Place.UNKNOWN
+                        ? "the JUnit Platform loaded no discovery listener of yoriwake's (it does from 1.8 on)"
+                        : null;
+        if (missing != null && (run.selectionRequested() || run.complementing()) && run.daemonRefusal() == null) {
+            run.refuse(AgentContract.LISTENERS_DEACTIVATED_KIND, missing
+                    + ", so a launcher a test starts cannot be told from the one that runs the task's tests");
+        }
     }
 
     /**

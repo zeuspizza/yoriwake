@@ -2,15 +2,18 @@ package io.github.zeuspizza.yoriwake.gradle.wiring
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
+import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
+import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
 import org.gradle.api.Action
 import org.gradle.api.Describable
 import org.gradle.api.Task
+import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.testing.Test
 import org.gradle.api.tasks.testing.TestDescriptor
 import org.gradle.api.tasks.testing.TestListener
@@ -30,32 +33,55 @@ import java.io.File
  * test JVM starts with, and leaves no record when fail-fast is on by now or once its tests start; a
  * complement whose configuration differs from that one runs every test. A run in which the build
  * placed an action of its own between this one and the task's own runs every test too: nothing the
- * plugin reads here is final then ([afterLastLook]). [agentArgument] is the plugin's own
- * `-javaagent` argument, which the configuration leaves out.
+ * plugin reads here is final then ([afterLastLook]). So does one under a setting of [strict] that
+ * finds its gap, and a recording's environment says what it found. [agentArgument] is the plugin's
+ * own `-javaagent` argument, which the configuration leaves out.
  */
-internal class LastLook(private val mapDir: File, private val agentArgument: String?) : Action<Task> {
+internal class LastLook(
+    private val mapDir: File,
+    private val agentArgument: String?,
+    private val strict: Provider<StrictStart>,
+    /** The map this task's records go to: another task's, for the companion of a budgeted recording. */
+    private val recordsInto: File = mapDir,
+) : Action<Task> {
 
     override fun execute(task: Task) {
         val test = task as Test
         if (declinedUnderDevelocity(test)) return
+        val strict = strict.get()
+        val unseen = if (strict.names.isEmpty()) null else {
+            val agents = foreignAgents(test)
+            val wrapped = isWrapped(actionNames(test))
+            runCatching { EnvironmentFingerprint.amendPending(recordsInto, strict.components(agents, wrapped)) }
+                // Nothing recorded: the next selecting run runs everything.
+                .onFailure { File(recordsInto, EnvironmentFingerprint.PENDING_FILE).delete() }
+            strict.refusal(agents, wrapped)
+        }
         val selecting = test.systemProperties[AgentContract.SELECT_PROPERTY]?.toString() == "true"
         val complementing = test.systemProperties[AgentContract.COMPLEMENT_RECORD_PROPERTY] != null
-        if (!selecting && !complementing) return
-        val late = runCatching { afterLastLook(test.actions.map { (it as? Describable)?.displayName }) }.getOrDefault(emptyList())
+        if (!selecting && !complementing) {
+            // A map recorded under another start refused first: what this start hides stands over it.
+            if (unseen != null && test.systemProperties[AgentContract.REFUSED_KIND_PROPERTY]?.toString() in ENVIRONMENT_REFUSALS) {
+                test.logger.lifecycle("[yoriwake] ${test.path}: ${unseen.second}. The whole suite runs.")
+                refuse(test, unseen.first, unseen.second)
+            }
+            return
+        }
+        val late = runCatching { afterLastLook(actionNames(test)) }.getOrDefault(emptyList())
         if (selecting) {
             // A run that runs everything leaves no record.
-            if (late.isEmpty()) finishStart(test) else runCatching { File(mapDir, SelectionRecord.START_FILE).delete() }
+            if (late.isEmpty() && unseen == null) finishStart(test, strict) else runCatching { File(mapDir, SelectionRecord.START_FILE).delete() }
         }
         val handed = handOver(mapDir)
-        val configured = if (complementing && late.isEmpty()) {
+        val configured = if (complementing && late.isEmpty() && unseen == null) {
             val copy = runCatching { File(test.systemProperties[AgentContract.COMPLEMENT_RECORD_PROPERTY].toString()).readText() }
                 .getOrNull()
-            configurationMoved(copy) { configurationOf(test, agentArgument) }
+            configurationMoved(copy) { configurationOf(test, agentArgument, strict) }
         } else {
             null
         }
-        if (configured != null || late.isNotEmpty()) runCatching { handed.delete() }
-        val moved = configured ?: run {
+        if (configured != null || late.isNotEmpty() || unseen != null) runCatching { handed.delete() }
+        val moved = configured ?: unseen?.second ?: run {
             if (late.isNotEmpty()) return@run lateActions(late)
             if (!handed.isFile) return
             val compared = runCatching { read(handed.readText()) }.getOrNull()
@@ -64,7 +90,7 @@ internal class LastLook(private val mapDir: File, private val agentArgument: Str
         } ?: return
         // Left out by its record no more: the run is a full run that captures nothing.
         if (complementing) test.setSystemProperties(test.systemProperties - AgentContract.COMPLEMENT_RECORD_PROPERTY)
-        val (kind, reason) = when {
+        val (kind, reason) = unseen ?: when {
             late.isNotEmpty() -> RefusalKind.LATE_TASK_ACTION to "$moved. Add such an action with doFirst instead, which runs before that look"
             complementing -> RefusalKind.COMPLEMENT_RECORD_MISMATCH to "$moved. The selecting run's record cannot vouch for it"
             else -> RefusalKind.CLASSPATH_FILES_CHANGED to "$moved. No map records what such an action writes; " +
@@ -81,14 +107,14 @@ internal class LastLook(private val mapDir: File, private val agentArgument: Str
      * task's own `doFirst` actions turned fail-fast on, as at the start, or an action after this one
      * did (see [FailFastOnceStarted]).
      */
-    private fun finishStart(test: Test) {
+    private fun finishStart(test: Test, strict: StrictStart) {
         if (!File(mapDir, SelectionRecord.START_FILE).isFile) return
         if (test.failFast) {
             runCatching { File(mapDir, SelectionRecord.START_FILE).delete() }
             test.logger.info("[yoriwake] ${test.path}: --fail-fast drops the results of tests that finish after the first failure, so this run leaves no selection record")
             return
         }
-        val failure = addLateConfiguration(mapDir) { configurationOf(test, agentArgument) }
+        val failure = addLateConfiguration(mapDir) { configurationOf(test, agentArgument, strict) }
         if (failure != null) {
             test.logger.info("[yoriwake] ${test.path}: the selection record's start could not be completed ($failure), so this run leaves no selection record")
             return
@@ -140,6 +166,10 @@ internal class LastLook(private val mapDir: File, private val agentArgument: Str
         /** The name it runs under, which [moveLast] finds it by. */
         const val NAME = "yoriwake last look"
 
+        /** The refusals a map recorded under another environment, or none, makes before this action. */
+        private val ENVIRONMENT_REFUSALS =
+            setOf(RefusalKind.ENVIRONMENT_CHANGED, RefusalKind.ENVIRONMENT_UNRECORDED).map { it.token }
+
         /** The name the task's own action runs under. */
         private const val OWN = "Execute executeTests"
 
@@ -156,6 +186,16 @@ internal class LastLook(private val mapDir: File, private val agentArgument: Str
             if (look < 0 || own in 0 until look) return emptyList()
             return names.subList(look + 1, if (own < 0) names.size else own).map { it ?: "an action without a name" }
         }
+
+        /** The display name of each of [test]'s actions in order, null for one that has none. */
+        fun actionNames(test: Test): List<String?> = test.actions.map { (it as? Describable)?.displayName }
+
+        /**
+         * Whether the build wrapped this action, given the task's [names]: it was added to every test
+         * task, and none has its name. A wrapper that takes the name of the action it wraps is not told
+         * from it.
+         */
+        fun isWrapped(names: List<String?>): Boolean = "Execute $NAME" !in names
 
         /** Why a run with [late] between this action and the task's own may not leave tests out. */
         private fun lateActions(late: List<String>) =

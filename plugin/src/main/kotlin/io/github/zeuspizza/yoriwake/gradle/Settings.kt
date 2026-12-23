@@ -102,6 +102,12 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
     val ideStateStrict: Boolean? = lookup(IDE_STATE_STRICT)?.let { parseFlag(IDE_STATE_STRICT, it) }
     /** Null when not passed, so the build's `lineEndingsStrict` answers. */
     val lineEndingsStrict: Boolean? = lookup(LINE_ENDINGS_STRICT)?.let { parseFlag(LINE_ENDINGS_STRICT, it) }
+    /** Null when not passed, so the build's `javaAgentStrict` answers. */
+    val javaAgentStrict: Boolean? = lookup(JAVA_AGENT_STRICT)?.let { parseFlag(JAVA_AGENT_STRICT, it) }
+    /** Null when not passed, so the build's `nestedLauncherStrict` answers. */
+    val nestedLauncherStrict: Boolean? = lookup(NESTED_LAUNCHER_STRICT)?.let { parseFlag(NESTED_LAUNCHER_STRICT, it) }
+    /** Null when not passed, so the build's `wrappedActionsStrict` answers. */
+    val wrappedActionsStrict: Boolean? = lookup(WRAPPED_ACTIONS_STRICT)?.let { parseFlag(WRAPPED_ACTIONS_STRICT, it) }
     /** Null when not passed, so the build's `strict` answers. */
     val strict: Boolean? = lookup(STRICT)?.let { parseFlag(STRICT, it) }
     val counters: String? = lookup(COUNTERS)
@@ -138,6 +144,9 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
         const val OTHER_MODULES_STRICT = SettingNames.OTHER_MODULES_STRICT
         const val IDE_STATE_STRICT = SettingNames.IDE_STATE_STRICT
         const val LINE_ENDINGS_STRICT = SettingNames.LINE_ENDINGS_STRICT
+        const val JAVA_AGENT_STRICT = SettingNames.JAVA_AGENT_STRICT
+        const val NESTED_LAUNCHER_STRICT = SettingNames.NESTED_LAUNCHER_STRICT
+        const val WRAPPED_ACTIONS_STRICT = SettingNames.WRAPPED_ACTIONS_STRICT
         const val STRICT = SettingNames.STRICT
 
         const val LOADED = "yoriwake.internal.loaded"

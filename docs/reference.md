@@ -336,7 +336,12 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   [Who can write the map you restore](#who-can-write-the-map-you-restore).
 - a class of the task's own output compiled for a newer Java than the plugin reads, or than the
   project's JaCoCo officially instruments (`class-file-unsupported`), or a test JVM newer than the
-  agent reads (`test-jvm-unsupported`); see [New JDKs](#new-jdks).
+  agent reads (`test-jvm-unsupported`); see [New JDKs](#new-jdks);
+- under `javaAgentStrict`, a test JVM that starts with a Java agent besides yoriwake's and JaCoCo's
+  (`java-agent`); see [Closing the known gaps](#closing-the-known-gaps);
+- under `nestedLauncherStrict`, a build that switches yoriwake's JUnit Platform listener off
+  (`listeners-deactivated`);
+- under `wrappedActionsStrict`, a test task whose actions the build wraps (`wrapped-task-actions`).
 
 Tests named on the command line with `--tests`, or added to the task's filter after the build
 script ran, all run: a selecting run declines selection for that task (`tests-named`), runs every
@@ -1435,8 +1440,10 @@ in 0.10.0 too.
   class path itself, not from a class loader of its own, is recognised as nested because the outer
   test plan is still executing, which the agent learns through its JUnit Platform listener. With
   listeners switched off (`junit.platform.execution.listeners.deactivate`), or for a launcher
-  created while the outer launcher is still discovering tests, it is filtered like the outer one:
-  it can deselect tests the map holds, and its decisions are written beside the outer launcher's.
+  created while the outer launcher is still discovering tests (by an engine whose `discover()` runs
+  one), it is filtered like the outer one: it can deselect tests the map holds, and its decisions
+  are written beside the outer launcher's. [`nestedLauncherStrict`](#closing-the-known-gaps) closes
+  both.
   A launcher running on agent classes another class loader defined is never filtered.
 - **Gradle older than 8.14.** API the plugin reads is missing there, and reading around the gap
   could skip a test that should run. On a JDK 21 daemon the plugin declines: every run is a full
@@ -1495,7 +1502,8 @@ in 0.10.0 too.
 - **Java agents that rewrite JDK methods.** An agent the build attaches to the test JVM can insert
   a call into a JDK class's bytecode, which then runs as the JDK's own code, and can remove the
   hooks yoriwake's agent relies on. Such calls are not recorded, and a test that depends on them can
-  be skipped. Such agents are trusted as the JDK is.
+  be skipped. Such agents are trusted as the JDK is, unless
+  [`javaAgentStrict`](#closing-the-known-gaps) is set.
 - **Runtime images holding more than the JDK, and exploded JDK builds.** A class the runtime image
   holds outside the `java.*` and `jdk.*` modules (JavaFX in some distributions) counts as yours, so
   a native library it loads makes every later test in that JVM run after any change. An exploded
@@ -2501,7 +2509,10 @@ The settings it suggests come in three blocks, never mixed:
   native library on the classpath; `editedTestClassStrict` for a jar's discovery listener, filter or
   class orderer; `otherModulesStrict` for another module's directory a compiled class names;
   `ideStateStrict` for a committed IDE file the map records a test reading; `lineEndingsStrict` for a
-  tracked text resource this checkout holds with other line endings than git keeps; and, for
+  tracked text resource this checkout holds with other line endings than git keeps;
+  `javaAgentStrict` for a Java agent besides JaCoCo's the test JVM starts with;
+  `nestedLauncherStrict` for a pattern that switches yoriwake's JUnit Platform listener off;
+  `wrappedActionsStrict` for a build that wraps the test task's actions; and, for
   the build, `trustedMaps` for a CI file that restores the map on pull requests
   without the action and without a trusted list ([how to write one](#who-can-write-the-map-you-restore)).
 - **Opt-ins that run fewer tests** are the settings that can skip a test the safe rule would run
@@ -2572,7 +2583,11 @@ offers gets a history, printed per task after the replay section and written to 
   - `nativeReviewedStrict`: a commit's paths do not show whether a reviewed native library reads a
     changed class;
   - `lineEndingsStrict`: a commit's paths do not show which checkout the map or selection record
-    comes from.
+    comes from;
+  - `javaAgentStrict`: a commit's paths do not show what a Java agent rewrites;
+  - `nestedLauncherStrict`: a commit's paths do not show whether a test starts a JUnit launcher;
+  - `wrappedActionsStrict`: a commit's paths do not show what a wrapper around the test task's
+    actions does.
 - **Cost:** from the replay alone, which decides `pathIgnoreNodeStrict` and `pathIgnoreDefaults =
   false` at every commit as rows of their own (never in a combined row or a recommendation): the
   tests the setting runs beyond the default's over every judged commit (`pathIgnoreDefaults = false`
@@ -2722,6 +2737,45 @@ element.
   tracked file of the task's resource directories with `\r\n` that git keeps with `\n` and
   `.gitattributes` does not pin (`eol=`, `-text`); pinning the files a test reads byte for byte
   closes the gap without the setting.
+- `javaAgentStrict`: a Java agent the build attaches to the test JVM can rewrite a JDK method
+  unseen, so a test that depends on it can be skipped ([What is not
+  supported](#what-is-not-supported)). Set, a selecting or complement run whose test JVM starts with
+  a `-javaagent` besides yoriwake's and JaCoCo's runs every test (`java-agent`), and leaves no
+  selection record. The run looks for it in the test task's JVM arguments as the test JVM starts and
+  their argument files, and in `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS` and
+  OpenJ9's `OPENJ9_JAVA_OPTIONS` and `IBM_JAVA_OPTIONS`. A mocking or coverage tool's agent counts too (`mockito-core.jar`, Kover's), so
+  under it a build that attaches one always runs in full. Native agents (`-agentpath`, `-agentlib`)
+  and an agent a test attaches to its own JVM do not count. Set it on the runs that record too: a
+  map recorded without it, or while such an agent was attached, runs every test
+  (`environment-changed`) until one is recorded with it and without the agent; a run without the
+  setting still selects from that map. The doctor offers it when the test task as configured starts
+  the test JVM with such an agent; one only a `doFirst` or another machine's environment attaches
+  is the run's to find.
+- `nestedLauncherStrict`: a JUnit launcher started in the test JVM besides the one that runs the
+  task's tests can be filtered as that one is, so tests it should run are skipped ([What is not
+  supported](#what-is-not-supported)). Set, a launcher started while another discovers tests, such
+  as by an engine whose `discover()` runs one, runs every test it discovers, writes no decisions, and
+  is recorded as part of the JVM's startup, not as tests of the task. A
+  JUnit Platform before 1.8 does not say when it discovers, so a selecting run there runs every test.
+  And a selecting or complement run whose build switches yoriwake's listener off runs every test
+  (`listeners-deactivated`): a `junit.platform.execution.listeners.deactivate` pattern that matches
+  it, as a system property of the test JVM or in the `junit-platform.properties` its class path
+  gives first. A pattern that spares `io.github.zeuspizza.yoriwake.*` selects as before; the
+  parameter in Surefire's `configurationParameters` never reaches the listeners. Set it on the runs
+  that record too: a map recorded without it runs every test once (`environment-changed`). The
+  doctor offers it for such a pattern; a launcher started during discovery shows in nothing it reads.
+- `wrappedActionsStrict` (Gradle only: Surefire and Failsafe have no list of actions a build can
+  wrap): a build that wraps every action of the test task hides which of them follow yoriwake's last
+  look at the task's configuration and classpath files, so what the wrapper sets or writes after it
+  is not seen, and a test that depends on it can be skipped ([Running what a selection
+  skipped](#running-what-a-selection-skipped)). Set, a selecting or complement run of such a task
+  runs every test (`wrapped-task-actions`), and leaves no selection record. A wrapper that takes the
+  display name of the action it wraps is not told from it, and a build that removes yoriwake's
+  action is not noticed. Set it on the runs that record too: a map recorded without it, or while the
+  actions were wrapped, runs every test (`environment-changed`) until one is recorded with it and
+  unwrapped. The doctor offers it, and explain says so, when the
+  actions are wrapped by the time the task graph is ready, whatever tasks it holds; a build that
+  wraps only the tasks that will run, or from a `doFirst`, is the run's to find.
 
 `strict` turns on every such setting that needs no input from you: today `pathIgnoreNodeStrict`,
 `pathIgnoreDefaults = false` and each of the settings above, and each such setting a later release
@@ -3278,7 +3332,8 @@ unseen, so a selecting run that would leave tests out, and a complement run, run
 as `late-task-action`, and the selecting run leaves no record. Add the action with `doFirst`, which
 runs before that look. The same holds for a build that wraps or replaces the task's own action. A
 build that wraps every action of the task hides the plugin's too, and the plugin cannot tell what
-follows its own there: what such a wrapper sets or writes after the plugin's last action is not seen.
+follows its own there: what such a wrapper sets or writes after the plugin's last action is not
+seen, unless [`wrappedActionsStrict`](#closing-the-known-gaps) is set.
 
 A selecting run leaves no record, and removes an older one, when it ran everything, declined, ran
 with fail-fast however it is set (`--fail-fast`, `failFast` in the task's configuration or in its
@@ -3486,8 +3541,8 @@ the Gradle plugin.
   plugin entry of its own taking the root's; the `-D` of the same name overrides each of the last
   five. So are the settings that
   [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
-  `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>`, `<lineEndingsStrict>` and `<strict>`, each overridden by
-  its `-D`.
+  `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>`, `<lineEndingsStrict>`,
+  `<javaAgentStrict>`, `<nestedLauncherStrict>` and `<strict>`, each overridden by its `-D`.
   `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
   `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
   (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for

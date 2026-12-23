@@ -202,7 +202,10 @@ internal object SelectionRecord {
 
     /** The refusals under which a complement run ran every test. */
     private val FORCED_COMPLEMENT =
-        setOf(AgentContract.COMPLEMENT_RECORD_MISMATCH_KIND, RefusalKind.LATE_TASK_ACTION.token)
+        setOf(
+            AgentContract.COMPLEMENT_RECORD_MISMATCH_KIND, RefusalKind.LATE_TASK_ACTION.token, RefusalKind.JAVA_AGENT.token,
+            RefusalKind.LISTENERS_DEACTIVATED.token, RefusalKind.WRAPPED_TASK_ACTIONS.token,
+        )
 
     fun complemented(mapDir: File): Complemented {
         var leftOut = 0

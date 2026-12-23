@@ -104,15 +104,18 @@ doctor-finding	tracked-edits
 doctor-finding	untrusted-test-action
 doctor-finding	widening
 doctor-gap	ide-state-reads
+doctor-gap	java-agent-unobserved
 doctor-gap	line-endings-converted
 doctor-gap	native-reviewed-reads
 doctor-gap	nested-build-run
+doctor-gap	nested-launcher-unseen
 doctor-gap	node-script-reads
 doctor-gap	normalization-ignored
 doctor-gap	other-module-reads
 doctor-gap	outside-process-loads
 doctor-gap	restored-map-unvetted
 doctor-gap	test-class-handed-out
+doctor-gap	wrapped-task-actions
 doctor-replay-state	cannot-tell
 doctor-replay-state	no-set
 doctor-replay-state	no-table
@@ -206,8 +209,10 @@ refusal-kind	full-run-commit
 refusal-kind	full-run-requested
 refusal-kind	full-run-scheduled
 refusal-kind	in-jvm-parallelism
+refusal-kind	java-agent
 refusal-kind	large-change
 refusal-kind	late-task-action
+refusal-kind	listeners-deactivated
 refusal-kind	map-records-incomplete
 refusal-kind	map-untrusted
 refusal-kind	map-unverified
@@ -223,6 +228,7 @@ refusal-kind	stamp-unrelatable
 refusal-kind	test-jvm-unsupported
 refusal-kind	tests-named
 refusal-kind	unnamed
+refusal-kind	wrapped-task-actions
 refusals-key	(inline widening)
 row-reason	ALREADY_RAN
 row-reason	ALWAYS_RUN

@@ -29,6 +29,9 @@ internal object SettingNames {
     const val OTHER_MODULES_STRICT = "yoriwake.otherModulesStrict"
     const val IDE_STATE_STRICT = "yoriwake.ideStateStrict"
     const val LINE_ENDINGS_STRICT = "yoriwake.lineEndingsStrict"
+    const val JAVA_AGENT_STRICT = "yoriwake.javaAgentStrict"
+    const val NESTED_LAUNCHER_STRICT = "yoriwake.nestedLauncherStrict"
+    const val WRAPPED_ACTIONS_STRICT = "yoriwake.wrappedActionsStrict"
     const val STRICT = "yoriwake.strict"
     const val TEST_WRITTEN_PATHS_UNREAD = "yoriwake.testWrittenPathsUnread"
 }

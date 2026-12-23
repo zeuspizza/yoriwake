@@ -3,6 +3,10 @@ package io.github.zeuspizza.yoriwake.maven
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.util.jar.Attributes
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+import java.util.jar.Manifest
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -175,6 +179,116 @@ class AbsenceAttemptsFunctionalTest {
         assertFalse("Running dev.demo.lib.AaUnrelatedTest" in narrowed, narrowed)
         assertContains(strict, "Running dev.demo.lib.GreeterTest")
         assertContains(strict, "Running dev.demo.lib.AaUnrelatedTest")
+    }
+
+    /** A jar whose Java agent does nothing, compiled here. */
+    private fun agentJar(dir: File): File {
+        val source = File(dir, "agent/probe/Premain.java").apply { parentFile.mkdirs() }
+        source.writeText("package probe;\npublic class Premain { public static void premain(String options) {} }\n")
+        check(javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null, source.path) == 0) { "the agent did not compile" }
+        val manifest = Manifest().apply {
+            mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
+            mainAttributes[Attributes.Name("Premain-Class")] = "probe.Premain"
+        }
+        return File(dir, "probe-agent.jar").also { jar ->
+            JarOutputStream(jar.outputStream(), manifest).use { out ->
+                out.putNextEntry(JarEntry("probe/Premain.class"))
+                File(source.parentFile, "Premain.class").inputStream().use { it.copyTo(out) }
+            }
+        }
+    }
+
+    @Test
+    fun `under javaAgentStrict a fork that starts with a Java agent runs every test, and still records`(@TempDir dir: File) {
+        val agent = agentJar(dir)
+        val project = committed(dir, "<runOrder>alphabetical</runOrder>", unrelatedFirst)
+        File(project, "lib/pom.xml").edit {
+            it.replace(
+                "</project>",
+                "  <profiles><profile><id>probe</id><build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId>" +
+                    "<configuration><argLine>@{argLine} -javaagent:${agent.path}</argLine></configuration>" +
+                    "</plugin></plugins></build></profile></profiles>\n</project>",
+            )
+        }
+        git(project, "commit", "-q", "-am", "a profile that attaches an agent")
+        val strict = "-Dyoriwake.javaAgentStrict"
+        fun select(vararg extra: String) = FunctionalMaven.run(
+            maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1", *extra,
+        ).succeeded().output
+        val unrelated = "Running dev.demo.lib.AaUnrelatedTest"
+        capture(project, "-Pprobe").succeeded()
+        editGreeter(project)
+
+        val trusted = select("-Pprobe")
+        assertContains(trusted, "Running dev.demo.lib.GreeterTest")
+        assertFalse(unrelated in trusted, trusted)
+        val explained = FunctionalMaven.run(
+            maven, project, "test-compile", "yoriwake:explain", "yoriwake:doctor", "-pl", "lib", "-Pprobe", "-Dyoriwake.base=HEAD~1", strict,
+        ).succeeded().output
+        assertContains(explained, "would run everything: the test JVM starts with the Java agent probe-agent.jar")
+        assertFalse("javaAgentStrict closes a gap" in explained, explained)
+        val offered = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib", "-Pprobe").succeeded().output
+        assertContains(offered, "javaAgentStrict closes a gap")
+
+        val declined = select("-Pprobe", strict)
+        assertContains(declined, unrelated)
+        assertContains(declined, "the test JVM starts with the Java agent probe-agent.jar")
+        editGreeter(project)
+
+        // That run recorded with the agent attached, so its map is not selected from without it.
+        val recordedWithIt = select(strict)
+        assertContains(recordedWithIt, unrelated)
+        assertContains(recordedWithIt, "javaAgentStrict found probe-agent.jar when the map was recorded and none now")
+        editGreeter(project)
+
+        val clean = select(strict)
+        assertContains(clean, "Running dev.demo.lib.GreeterTest")
+        assertFalse(unrelated in clean, clean)
+
+        // The record that run left lists GreeterTest, which a complement would leave out.
+        assertTrue(File(libMap(project), "selection.tsv").isFile, clean)
+        val complement = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.complement", "-Pprobe", strict).succeeded().output
+        assertContains(complement, "Running dev.demo.lib.GreeterTest")
+        assertContains(complement, unrelated)
+        assertContains(File(libMap(project), "decisions.tsv").readText(), "refusal-kind\tjava-agent")
+        val optimistic = select("-Pprobe", strict, "-Dyoriwake.mode=optimistic")
+        assertContains(optimistic, unrelated)
+        assertContains(optimistic, "mode=optimistic is ignored")
+    }
+
+    @Test
+    fun `under nestedLauncherStrict a fork whose listeners are switched off runs every test`(@TempDir dir: File) {
+        val project = committed(dir, "<runOrder>alphabetical</runOrder>", unrelatedFirst)
+        // In the fork's environment, which no map compares: a system property would run everything by itself.
+        File(project, "lib/pom.xml").edit {
+            it.replace(
+                "</project>",
+                "  <profiles><profile><id>off</id><build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId>" +
+                    "<configuration><environmentVariables><JAVA_TOOL_OPTIONS>-Djunit.platform.execution.listeners.deactivate=*" +
+                    "</JAVA_TOOL_OPTIONS></environmentVariables></configuration></plugin></plugins></build></profile></profiles>\n</project>",
+            )
+        }
+        git(project, "commit", "-q", "-am", "a profile that switches listeners off")
+        val strict = "-Dyoriwake.nestedLauncherStrict"
+        val unrelated = "Running dev.demo.lib.AaUnrelatedTest"
+        capture(project, strict).succeeded()
+        editGreeter(project)
+
+        val explained = FunctionalMaven.run(
+            maven, project, "test-compile", "yoriwake:explain", "yoriwake:doctor", "-pl", "lib", "-Poff", "-Dyoriwake.base=HEAD~1", strict,
+        ).succeeded().output
+        assertContains(explained, "would run everything: yoriwake's JUnit Platform listener is switched off")
+        val offered = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib", "-Poff").succeeded().output
+        assertContains(offered, "nestedLauncherStrict closes a gap")
+
+        val on = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1", strict).succeeded().output
+        assertContains(on, "Running dev.demo.lib.GreeterTest")
+        assertFalse(unrelated in on, on)
+        val off = FunctionalMaven.run(
+            maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1", "-Poff", strict,
+        ).succeeded().output
+        assertContains(off, unrelated)
+        assertContains(off, "running everything: yoriwake's JUnit Platform listener is switched off")
     }
 
     @Test

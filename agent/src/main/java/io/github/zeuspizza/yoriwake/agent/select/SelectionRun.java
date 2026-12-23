@@ -69,6 +69,8 @@ public final class SelectionRun {
 
     private volatile boolean recordHookInstalled;
 
+    private volatile boolean stoodDown;
+
     // A framework's own notes, added just before the record is written.
     private final Runnable beforeWrite;
 
@@ -133,6 +135,9 @@ public final class SelectionRun {
             }
             recordHookInstalled = true;
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                if (stoodDown) {
+                    return;
+                }
                 try {
                     beforeWrite.run();
                 } catch (Throwable ignored) {
@@ -566,6 +571,22 @@ public final class SelectionRun {
     /** The daemon's own reason for refusing this run, or null when it did not refuse. */
     public String daemonRefusal() {
         return FilterRule.refusalFrom(inputs());
+    }
+
+    /** Writes no record: the launcher this run was made for turned out to serve a test, not the task. */
+    public void standDown() {
+        stoodDown = true;
+    }
+
+    /**
+     * Refuses to leave any test out, for a reason only the test JVM can tell: every later test, the
+     * record's notes and the decision read it as they read the daemon's own refusal.
+     */
+    public synchronized void refuse(String kind, String reason) {
+        UnaryOperator<String> asked = inputs();
+        inputs = name -> AgentContract.REFUSED_PROPERTY.equals(name) ? reason
+                : REFUSED_KIND_PROPERTY.equals(name) ? kind : asked.apply(name);
+        reportOnce("running everything: " + reason);
     }
 
     /** The decision's inputs, read once: the change-set file is the same for the whole run, and large. */

@@ -416,6 +416,47 @@ internal object SettingsCatalog {
             Level.TASK,
         ),
     )
+    val javaAgentStrict = Entry(
+        "javaAgentStrict", Type.Flag, false, SettingNames.JAVA_AGENT_STRICT, narrowing = false, Read.ALWAYS,
+        extension = "javaAgentStrict", mavenElement = "javaAgentStrict", mavenProperty = SettingNames.JAVA_AGENT_STRICT,
+        closes = Gap(
+            "java-agent-unobserved",
+            "a Java agent besides JaCoCo's that rewrites a JDK method can make it call or read what the capture does " +
+                "not see, so a test that depends on it is skipped",
+            true, "true",
+            "every selecting run of this task runs the whole suite while such an agent is attached, one a mocking or " +
+                "coverage tool asks for (Mockito, Kover) too; a map recorded without the setting runs every test once",
+            Level.TASK,
+        ),
+    )
+    val nestedLauncherStrict = Entry(
+        "nestedLauncherStrict", Type.Flag, false, SettingNames.NESTED_LAUNCHER_STRICT, narrowing = false, Read.ALWAYS,
+        extension = "nestedLauncherStrict", mavenElement = "nestedLauncherStrict", mavenProperty = SettingNames.NESTED_LAUNCHER_STRICT,
+        agentProperty = AgentContract.NESTED_LAUNCHER_STRICT_PROPERTY,
+        closes = Gap(
+            "nested-launcher-unseen",
+            "with JUnit Platform listeners switched off, a launcher a test starts is filtered like the task's own, so " +
+                "tests it should run are skipped",
+            true, "true",
+            "with listeners switched off, every selecting run of this task runs the whole suite; a pattern that spares " +
+                "`io.github.zeuspizza.yoriwake.*` keeps them selecting; a map recorded without the setting runs every test once",
+            Level.TASK,
+        ),
+    )
+    val wrappedActionsStrict = Entry(
+        "wrappedActionsStrict", Type.Flag, false, SettingNames.WRAPPED_ACTIONS_STRICT, narrowing = false, Read.ALWAYS,
+        extension = "wrappedActionsStrict",
+        closes = Gap(
+            "wrapped-task-actions",
+            "what a build that wraps every action of the test task sets or writes after yoriwake's last action is not " +
+                "seen, so a test that depends on it is skipped",
+            true, "true",
+            "every selecting run of this task runs the whole suite while its actions are wrapped; a map recorded " +
+                "without the setting runs every test once",
+            Level.TASK,
+        ),
+        notOnMaven = "Surefire and Failsafe have no list of actions a build can wrap",
+    )
     /** Turns on every setting in [COVERED_BY_STRICT] the build does not set itself. */
     val strict = Entry(
         "strict", Type.Flag, false, SettingNames.STRICT, narrowing = false, Read.ALWAYS,
@@ -433,7 +474,8 @@ internal object SettingsCatalog {
         fullRunBranches, fullRunEveryBuilds, fullRunEveryDays, largeChangeThreshold, pathIgnore, pathIgnoreDefaults,
         pathIgnoreNodeStrict, stampedFiles, stampedConstants, notReadByTests, dependsOn, environmentInclude,
         systemPropertyIgnore, loadedClassesStrict, normalizationStrict, nativeReviewedStrict,
-        editedTestClassStrict, otherModulesStrict, ideStateStrict, lineEndingsStrict, strict,
+        editedTestClassStrict, otherModulesStrict, ideStateStrict, lineEndingsStrict, javaAgentStrict,
+        nestedLauncherStrict, wrappedActionsStrict, strict,
     )
 
     /**

@@ -22,6 +22,9 @@ import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.change.QueryInputs
+import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
+import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
+import io.github.zeuspizza.yoriwake.gradle.wiring.DeactivatedListener
 import io.github.zeuspizza.yoriwake.gradle.report.QueryReport
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import io.github.zeuspizza.yoriwake.gradle.bytecode.QueryScan
@@ -150,21 +153,28 @@ internal class Explaining(private val session: MavenSession, private val project
             return
         }
         // Read as the selecting run reads it, so that a map it would refuse is refused here.
+        val strictStart = StrictStart.of(module)
+        var unseenStart: Pair<RefusalKind, String>? = null
         val environment = runCatching {
             val configuration = (each.execution.configuration as? Xpp3Dom)?.let { Xpp3Dom(it) } ?: Xpp3Dom("configuration")
             // The run's configuration carries Surefire's default, which reads the `jvm` user property.
             if (configuration.getChild("jvm") == null) configuration.addChild(Xpp3Dom("jvm").apply { value = "\${jvm}" })
             val fork = Recording.ForkEnvironment(session, root)
+            val arguments = Recording.arguments(fork.resolved(project, fork.argLine(project, configuration)).orEmpty())
+            if (strictStart.names.isNotEmpty()) unseenStart = strictStart.refusal(fork.foreignAgents(project, configuration, arguments))
             fork.of(
                 project, Recording.ForkEnvironment.Execution(each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version),
-                configuration, Recording.arguments(fork.resolved(project, fork.argLine(project, configuration)).orEmpty()),
+                configuration, arguments,
                 Settings.Environment(module[SettingsCatalog.systemPropertyIgnore] + ANSWER_SKIPS, module[SettingsCatalog.environmentInclude]),
+                strictStart,
             )
         }.getOrNull()
         // The goal's own switch is no part of the comparison, so a map that was recorded under it is said to be.
         ANSWER_SKIPS.filter { EnvironmentFingerprint.recordsProperty(mapDir, it) }.forEach {
             consoleLog.info("[yoriwake] $name: the map was recorded with -D$it given, so a selecting run without the same -D$it runs everything")
         }
+        val listenerOff = if (!strictStart.nestedLauncher || facts.framework != Audit.TaskFacts.PLATFORM) null else
+            runDeclines.deactivatedListener(project, each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version, configuration, classpath)
         val fork = Recording.ForkEnvironment(session, root)
         // A Failsafe execution trusts no union: integration tests commonly drive an application
         // another JVM runs, which no union sees.
@@ -198,10 +208,16 @@ internal class Explaining(private val session: MavenSession, private val project
                 worked = { done, base, unedited -> worked = Triple(done, base, unedited) },
                 narrowLineOnlyChanges = narrowLineOnlyChanges,
                 unionFilter = unionFilter,
+                unseenStart = unseenStart,
                 module = settings,
                 dependsOn = dependsOn,
                 extraPaths = query?.asked?.paths.orEmpty(),
             )
+            // A run's test JVM refuses this itself, where the build has not refused already.
+            if (listenerOff != null && properties.getProperty(AgentContract.REFUSED_PROPERTY) == null) {
+                properties.setProperty(AgentContract.REFUSED_PROPERTY, DeactivatedListener.reason(listenerOff))
+                properties.setProperty(AgentContract.REFUSED_KIND_PROPERTY, RefusalKind.LISTENERS_DEACTIVATED.token)
+            }
             return properties to worked
         }
         val narrowLineOnly = module[SettingsCatalog.narrowLineOnlyChanges]

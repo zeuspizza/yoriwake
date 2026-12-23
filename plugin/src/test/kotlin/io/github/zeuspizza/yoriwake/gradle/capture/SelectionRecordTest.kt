@@ -768,4 +768,20 @@ class SelectionRecordTest {
         assertEquals(1, both.digests)
         assertContains(Counted(digest = "c").reading(configuration = "f").mismatchWith(recorded).orEmpty(), "configuration")
     }
+
+    @Test
+    fun `a complement run its start or its task made run every test says so`(@TempDir dir: File) {
+        fun complemented(kind: String): SelectionRecord.Complemented {
+            File(dir, "${AgentContract.DECISIONS_FILE}.1-1${AgentContract.DECISIONS_PART_SUFFIX}").writeText(
+                "${AgentContract.NOTE_PREFIX}${AgentContract.REFUSAL_KIND_NOTE}\t$kind\n" +
+                    "${AgentContract.NOTE_PREFIX}${AgentContract.FULL_RUN_REASON_NOTE}\tbecause of $kind\n",
+            )
+            return SelectionRecord.complemented(dir)
+        }
+
+        for (kind in listOf("late-task-action", "java-agent", "listeners-deactivated", "wrapped-task-actions")) {
+            assertEquals("because of $kind", complemented(kind).mismatch)
+        }
+        assertEquals(null, complemented("tests-named").mismatch)
+    }
 }
