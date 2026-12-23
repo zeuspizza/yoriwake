@@ -701,15 +701,15 @@ class OffClasspathFilesFunctionalTest : FunctionalTestSupport() {
         assertForcedAndFailed(output, dir, "EnvironmentTest > variable()")
     }
 
-    /** The sibling's script reads its file and sets the value on the root project, where the tested one's script takes it. */
+    /** The sibling's script reads its file, without naming it, and sets the value on the root project, where the tested one's script takes it. */
     @Test
     fun `a sibling's file its own script hands on as a value forces the run`(@TempDir dir: File) {
         val output = selectingFails(
             dir, rootBuild("environment(\"FROM_BETA\", project.extra[\"shared\"].toString())")
                 .replace("tasks.test {", "evaluationDependsOnChildren()\ntasks.test {"),
-            "beta/build.gradle.kts" to "rootProject.extra[\"shared\"] = file(\"version.txt\").readText().trim()\n",
-            "beta/version.txt" to "1\n", environmentTest("1"),
-        ) { write(it, "beta/version.txt" to "2\n") }
+            "beta/build.gradle.kts" to "rootProject.extra[\"shared\"] = file(\"data\").listFiles()!!.single().readText().trim()\n",
+            "beta/data/version.txt" to "1\n", environmentTest("1"),
+        ) { write(it, "beta/data/version.txt" to "2\n") }
 
         assertForcedAndFailed(output, dir, "EnvironmentTest > variable()")
     }

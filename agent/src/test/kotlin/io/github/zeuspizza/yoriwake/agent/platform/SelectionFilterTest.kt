@@ -1735,19 +1735,21 @@ class SelectionFilterTest {
         // The launcher ignores the exclusion of a descriptor with children, so the test runs.
         val feature = "$platformSuite/[engine:other]/[method:whole()]"
         val step = "$feature/[method:step()]"
+        val before = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.One]/[method:a()]"
+        val filter = selectingInSuites(dir, before, feature, step)
 
-        assertEquals(
-            setOf(platformSuite, feature),
-            selectingInSuites(dir, feature, step).discover(treeOf(feature, step)),
-        )
+        // Discovered again, the step is known to be left out before the walk reaches the test.
+        repeat(2) { assertEquals(setOf(platformSuite, feature), filter.discover(treeOf(before, feature, step))) }
     }
 
     @Test
     fun `a container that may register tests keeps its Platform Suite though its listed ones are left out`(@TempDir dir: File) {
         val template = "$platformSuite/[engine:other]/[test-template:grows()]"
         val listed = "$template/[method:a()]"
+        val before = "$platformSuite/[engine:junit-jupiter]/[class:com.acme.One]/[method:a()]"
+        val filter = selectingInSuites(dir, before, listed)
 
-        assertEquals(setOf(platformSuite, template), selectingInSuites(dir, listed).discover(treeOf(listed)))
+        repeat(2) { assertEquals(setOf(platformSuite, template), filter.discover(treeOf(before, listed))) }
     }
 
     @Test

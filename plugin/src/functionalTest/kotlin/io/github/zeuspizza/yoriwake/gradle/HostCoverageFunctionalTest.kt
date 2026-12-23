@@ -271,9 +271,12 @@ class HostCoverageFunctionalTest : FunctionalTestSupport() {
         uncached(dir, "test", flag, "--rerun").build()
         assertEquals(mainClasses, mainClassesIn(hostFile(dir)))
         changeGamma(dir)
+        // A path no rule places runs every test, so the run would record: only its parallel suite turns the agent off.
+        File(dir, "data").apply { mkdirs() }.resolve("rates.txt").writeText("1\n")
 
         val kept = uncached(dir, "test", "jacocoTestReport", flag, "-Pyoriwake.select").build()
 
+        assertEquals(setOf("dev.sample.AlphaTest", "dev.sample.BetaTest", "dev.sample.GammaTest"), ranTests(dir), kept.output)
         assertTrue("tests run in parallel as configured" in kept.output)
         assertFalse(hostFile(dir).exists())
         assertEquals(TaskOutcome.SKIPPED, kept.task(":jacocoTestReport")?.outcome)

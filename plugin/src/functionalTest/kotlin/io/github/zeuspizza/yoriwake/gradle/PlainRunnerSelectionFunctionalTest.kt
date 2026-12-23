@@ -155,6 +155,19 @@ class PlainRunnerSelectionFunctionalTest : FunctionalTestSupport() {
         assertContains(mistyped, "No tests found for given includes")
     }
 
+    /** Gradle fails a task with a filter of its own that ran no test, unless it is told why. */
+    @Test
+    fun `a run that leaves out every plain JUnit 4 class the build script's filter matches passes`(@TempDir dir: File) {
+        val only = "\nproviders.gradleProperty(\"only\").orNull?.let { only -> tasks.test { filter { includeTestsMatching(only) } } }\n"
+        // Recorded whole: BetaTest, the one test the change reaches, is what the filter then excludes.
+        captured(dir, build + only)
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.narrowPlainRunners", "-Ponly=*.AlphaTest").build().output
+
+        assertContains(output, "plain JUnit 4 selects whole classes: 1 left out")
+        assertEquals(emptySet(), ranTests(dir), output)
+    }
+
     @Test
     fun `an annotation entry pins a plain JUnit 4 class carrying it`(@TempDir dir: File) {
         captured(

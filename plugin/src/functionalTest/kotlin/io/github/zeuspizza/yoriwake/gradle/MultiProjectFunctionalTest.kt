@@ -210,6 +210,36 @@ class MultiProjectFunctionalTest : FunctionalTestSupport() {
         File(dir, "alpha/build/test-results").deleteRecursively()
     }
 
+    /** Everything the test JVM loads stays as recorded, and the content of a dependency's class source is no input. */
+    @Test
+    fun `a change set that grows by a dependency's class runs the task again`(@TempDir dir: File) {
+        val user = """
+            package dev.alpha;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class NAMETest { @Test void n() { assertEquals(2, new dev.beta.NAME().n()); } }
+        """.trimIndent()
+        fun beta(name: String, n: Int) = File(dir, "beta/src/main/java/dev/beta/$name.java")
+            .writeText("package dev.beta; public class $name { public int n() { return $n; } }")
+        twoJavaModules(dir, user.replace("NAME", "Thing"), "dependencies { implementation(project(\":beta\")) }")
+        File(dir, "alpha/src/test/java/dev/alpha/OtherTest.java").writeText(user.replace("NAME", "Other"))
+        beta("Other", 1)
+        commit(dir, "both")
+        beta("Other", 2)
+        commit(dir, "other")
+        beta("Thing", 2)
+        commit(dir, "thing")
+        runner(dir, ":alpha:test").build()
+        // The results stay: only the task's inputs may decide whether it runs.
+        fun since(base: String): String =
+            runner(dir, ":alpha:test", "-Pyoriwake.select", "-Pyoriwake.base=$base").build().output
+
+        val one = since("HEAD~1")
+        assertEquals(setOf("dev.alpha.ThingTest"), ranTests(File(dir, "alpha")), one)
+        val both = since("HEAD~2")
+        assertEquals(setOf("dev.alpha.OtherTest", "dev.alpha.ThingTest"), ranTests(File(dir, "alpha")), both)
+    }
+
     private fun selectingAlpha(dir: File) = runner(dir, ":alpha:test", "-Pyoriwake.select").build().output
 
     @Test

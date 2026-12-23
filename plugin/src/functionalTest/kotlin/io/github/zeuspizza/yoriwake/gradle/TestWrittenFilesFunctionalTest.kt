@@ -754,6 +754,22 @@ class TestWrittenFilesFunctionalTest : FunctionalTestSupport() {
         assertEquals(withLogWriter, ranTests(app(dir)), tracked)
     }
 
+    /** The entry makes the log's content an input whether git tracks it or not, so only the list of what git tracks tells the two runs apart. */
+    @Test
+    fun `with testWrittenPathsUnread a log a test declares runs every test once git tracks it`(@TempDir dir: File) {
+        fixture(dir, "yoriwake { dependsOn(\"test\", \"logs/**\", \"dev.sample.BetaTest\") }", logName, onLog("AaWritesLogTest", appends))
+        capture(dir)
+        capture(dir, "--rerun")
+        changeBeta(app(dir))
+        val output = select(dir, unread)
+        assertEquals(setOf("dev.sample.BetaTest"), ranTests(app(dir)), output)
+        assertContains(output, leftOut)
+
+        git(dir, "add", "-f", "app/logs/app.log")
+        val tracked = runner(dir, ":app:test", "-Pyoriwake.select", unread).build().output
+        assertEquals(withLogWriter, ranTests(app(dir)), tracked)
+    }
+
     @Test
     fun `testWrittenPathsUnread off after a narrowed run on the same tree runs every test`(@TempDir dir: File) {
         fixture(dir, extra = arrayOf(logName, onLog("AaWritesLogTest", appends)))
