@@ -207,7 +207,7 @@ class CaptureCharacterizationTest {
               NONE [yoriwake:class][engine:junit4]/[class:com.acme.ATest] <- A-after
               FAILED [engine:junit4]/[class:com.acme.ATest]/[method:a2] <- a2
               NONE [yoriwake:class][engine:junit4]/[class:com.acme.ATest]|[engine:junit4]/[class:com.acme.BTest] <- A-afterClass,B-beforeClass
-              FAILED [engine:junit4]/[class:com.acme.BTest]/[method:b1] <- b1
+              ABORTED [engine:junit4]/[class:com.acme.BTest]/[method:b1] <- b1
               NONE [yoriwake:class][engine:junit4]/[class:com.acme.BTest]|[engine:junit4]/[class:com.acme.Weird[Name]Test] <- B-afterClass,W-beforeClass
               SUCCESSFUL [engine:junit4]/[class:com.acme.Weird[Name]Test]/[method:w1] <- w1
               NONE [yoriwake:class][engine:junit4]/[class:com.acme.Weird[Name]Test] <- W-after

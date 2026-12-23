@@ -231,35 +231,42 @@ public class PlatformEvents implements TestExecutionListener {
         // Before the failures beneath it, so their rows land after the tests it closes.
         capture.containerFinished(identifier.getUniqueId());
         if (result == null || result.getStatus() != TestExecutionResult.Status.SUCCESSFUL) {
-            failedBeneath(capture, identifier);
+            notPassedBeneath(capture, identifier,
+                    result != null && result.getStatus() == TestExecutionResult.Status.ABORTED);
         }
     }
 
     /**
      * A container that fails (a throwing {@code @BeforeAll}, a class-level extension) reports none
      * of the tests it did not reach, and one that fails after them ({@code @AfterAll}) leaves them
-     * passed. Either way its tests are recorded failed, so none reads as known to pass.
+     * passed. Either way its tests are recorded failed, so none reads as known to pass; recorded
+     * {@code aborted} when an assumption of the container skipped them, which is no failure.
      *
      * <p>A container with nothing beneath it (a test template whose argument source throws, a test
      * factory that throws, or either under a class that failed first) registered no invocation to
      * carry the failure, so it is recorded failed itself; selection judges it by its own id.
      */
-    private void failedBeneath(CaptureSession capture, TestIdentifier container) {
+    private void notPassedBeneath(CaptureSession capture, TestIdentifier container, boolean aborted) {
         TestPlan current = plan;
         if (current == null) {
             return;
         }
-        capture.failedByContainer(container.getUniqueId(), () -> {
-            List<String> failed = new ArrayList<>();
+        Supplier<List<String>> tests = () -> {
+            List<String> ids = new ArrayList<>();
             List<TestIdentifier> beneath = new ArrayList<>(current.getDescendants(container));
             beneath.add(container);
             for (TestIdentifier identifier : beneath) {
                 if (identifier.isTest() || current.getChildren(identifier).isEmpty()) {
-                    failed.add(identifier.getUniqueId());
+                    ids.add(identifier.getUniqueId());
                 }
             }
-            return failed;
-        });
+            return ids;
+        };
+        if (aborted) {
+            capture.abortedByContainer(container.getUniqueId(), tests);
+        } else {
+            capture.failedByContainer(container.getUniqueId(), tests);
+        }
     }
 
     /** The test's result, recorded because a test that failed last time must always re-run. */

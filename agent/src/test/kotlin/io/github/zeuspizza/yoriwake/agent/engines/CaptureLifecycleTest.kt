@@ -180,6 +180,20 @@ class CaptureLifecycleTest {
     }
 
     @Test
+    fun `a class container an assumption aborts records every test beneath it as aborted, not failed`(@TempDir dir: File) {
+        val (plan, container, tests) = TestIdentifiers.plan("GatedSpec", "a", "b")
+        val l = listener(ScriptedAgent(), dir, Sink())
+        l.testPlanExecutionStarted(plan)
+
+        l.executionStarted(container)
+        l.executionFinished(container, TestExecutionResult.aborted(IllegalStateException("assumption")))
+        l.testPlanExecutionFinished(plan)
+
+        val rows = File(dir.listFiles()!!.single(), "index.tsv").readLines().map { it.split('\t') }
+        assertEquals(tests.map { it.uniqueId to "ABORTED" }.toSet(), rows.filter { it[3] != "NONE" }.map { it[4] to it[3] }.toSet())
+    }
+
+    @Test
     fun `a test template that fails before any invocation records itself as failed`(@TempDir dir: File) {
         // A parameterized test whose argument source throws, or a test factory that throws, fails
         // as a container with no test beneath it. Recorded as nothing, its invocations' older

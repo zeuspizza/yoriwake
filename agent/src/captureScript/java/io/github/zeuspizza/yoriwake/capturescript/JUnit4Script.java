@@ -57,7 +57,7 @@ public final class JUnit4Script {
         JUnit4Events.started(b1);
         ran("b1");
         // What fireTestAssumptionFailed calls.
-        JUnit4Events.failed(new Failure(b1, new IllegalStateException("assumption")));
+        JUnit4Events.aborted(new Failure(b1, new IllegalStateException("assumption")));
         JUnit4Events.finished(b1);
         ran("B-afterClass,W-beforeClass");
         run(test("com.acme.Weird[Name]Test", "w1"), "w1");

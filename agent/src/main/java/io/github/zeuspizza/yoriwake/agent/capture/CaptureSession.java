@@ -45,6 +45,8 @@ public final class CaptureSession implements TestEvents {
 
     /** The Platform's name for a failed test, which every engine records. */
     private static final String OUTCOME_FAILED = "FAILED";
+    /** The Platform's own name for a test an assumption skipped. It is not a pass, so the test always runs. */
+    private static final String OUTCOME_ABORTED = "ABORTED";
 
     /** What the JVM loaded or read for the first time, drained at every take. */
     public interface Touches {
@@ -88,6 +90,7 @@ public final class CaptureSession implements TestEvents {
     private final List<Open> open = new ArrayList<>();
     private final Set<String> unattributable = new HashSet<>();
     private final Set<String> failed = new HashSet<>();
+    private final Set<String> aborted = new HashSet<>();
     /** Tests closed before the engine finished them: a finish that still comes owns no window. */
     private final Set<String> closedEarly = new HashSet<>();
 
@@ -194,6 +197,16 @@ public final class CaptureSession implements TestEvents {
     }
 
     @Override
+    public synchronized void aborted(String id) {
+        try {
+            aborted.add(id);
+        } catch (Throwable t) {
+            // As a lost failure: the test would look passed.
+            recordFailure("outcome of " + id + ": " + t);
+        }
+    }
+
+    @Override
     public synchronized void finished(String id, String outcome) {
         try {
             if (!ended && !closedEarly.remove(id)) {
@@ -225,8 +238,10 @@ public final class CaptureSession implements TestEvents {
             }
             duration = System.nanoTime() - test.startedAt;
         }
-        String recorded = outcome != null ? outcome : failed.contains(id) ? OUTCOME_FAILED : OUTCOME_SUCCESSFUL;
-        failed.remove(id);
+        boolean didFail = failed.remove(id);
+        boolean didAbort = aborted.remove(id);
+        String recorded = outcome != null ? outcome
+                : didFail ? OUTCOME_FAILED : didAbort ? OUTCOME_ABORTED : OUTCOME_SUCCESSFUL;
         if (unattributable.remove(id)) {
             recorded = OUTCOME_UNKNOWN;
         }
@@ -254,6 +269,18 @@ public final class CaptureSession implements TestEvents {
      * not marked complete.
      */
     public synchronized void failedByContainer(String container, Supplier<? extends Iterable<String>> tests) {
+        endedByContainer(container, OUTCOME_FAILED, tests);
+    }
+
+    /**
+     * As {@link #failedByContainer}, with ABORTED: an assumption of {@code container} skipped them. A
+     * test that failed itself, or beneath a container that failed, keeps that record beside this one.
+     */
+    public synchronized void abortedByContainer(String container, Supplier<? extends Iterable<String>> tests) {
+        endedByContainer(container, OUTCOME_ABORTED, tests);
+    }
+
+    private void endedByContainer(String container, String outcome, Supplier<? extends Iterable<String>> tests) {
         if (nestedRuns) {
             // A nested run reports its own class-level failures through these same events, from
             // inside the test that runs it; its tests belong to that test's window, not to records.
@@ -267,7 +294,7 @@ public final class CaptureSession implements TestEvents {
         try {
             if (!ended) {
                 for (String id : tests.get()) {
-                    write(id, 0L, OUTCOME_FAILED, new byte[0]);
+                    write(id, 0L, outcome, new byte[0]);
                 }
             }
         } catch (Throwable t) {

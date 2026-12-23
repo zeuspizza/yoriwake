@@ -445,6 +445,41 @@ class CaptureSessionTest {
     }
 
     @Test
+    fun `a test an assumption skipped is aborted, one that failed too is failed, and the next run of either starts clean`() {
+        val session = session()
+        session.started(alpha)
+        session.aborted(alpha)
+        session.finished(alpha, null)
+        session.started(beta)
+        session.failed(beta)
+        session.aborted(beta)
+        session.finished(beta, null)
+        session.started(alpha)
+        session.finished(alpha, null)
+        session.started(beta)
+        session.finished(beta, null)
+
+        assertEquals(
+            listOf("ABORTED" to alpha, "FAILED" to beta, "SUCCESSFUL" to alpha, "SUCCESSFUL" to beta),
+            recorded().filter { it.first != "NONE" },
+        )
+    }
+
+    @Test
+    fun `a class-level assumption records every test beneath it aborted, and leaves a failed one its record`() {
+        val session = session()
+        session.started(alpha)
+        session.failed(alpha)
+        session.finished(alpha, null)
+        session.abortedByContainer("[engine:junit4]/[class:com.acme.AlphaTest]") { listOf(alpha, beta) }
+
+        assertEquals(
+            listOf("FAILED" to alpha, "ABORTED" to alpha, "ABORTED" to beta),
+            recorded().filter { it.first != "NONE" },
+        )
+    }
+
+    @Test
     fun `a class-level failure inside an open test is a nested run's, and records nothing`() {
         // A runner test that hands a fixture class with a failing teardown to JUnitCore.
         val session = session()

@@ -554,7 +554,8 @@ internal object CoverageDecoder {
                     val (outcome, testId) = parts[3] to parts[4]
                     val attributable = !testId.startsWith(CLASS_SCOPED_RECORD_PREFIX) && testId != UNATTRIBUTED_RECORD_ID
                     if (attributable && outcome != OUTCOME_SUCCESSFUL && outcome != OUTCOME_NOT_A_TEST) {
-                        failed.putIfAbsent(testId, outcome)
+                        // Skipped by an assumption of its class and failed by an outer one: it failed.
+                        failed.merge(testId, outcome) { first, next -> if (next == OUTCOME_FAILED) next else first }
                     }
                 }
             }

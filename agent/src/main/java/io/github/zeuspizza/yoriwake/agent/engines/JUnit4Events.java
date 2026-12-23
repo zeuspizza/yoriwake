@@ -62,17 +62,38 @@ public final class JUnit4Events {
      * Every test beneath it is recorded failed, so none reads as known to pass.
      */
     public static void failed(Object failure) {
+        ended(failure, false);
+    }
+
+    /**
+     * Called at the head of {@code RunNotifier.fireTestAssumptionFailed}, which takes a
+     * {@code Failure}. As {@link #failed}, a class's or a suite's own assumption covers every test
+     * beneath it; none passed, and none failed.
+     */
+    public static void aborted(Object failure) {
+        ended(failure, true);
+    }
+
+    private static void ended(Object failure, boolean aborted) {
         try {
             Method getDescription = failure.getClass().getMethod("getDescription");
             Object description = getDescription.invoke(failure);
             String id = idOf(description);
             if (id != null) {
-                JvmSession.EVENTS.failed(id);
+                if (aborted) {
+                    JvmSession.EVENTS.aborted(id);
+                } else {
+                    JvmSession.EVENTS.failed(id);
+                }
             } else if (classNameOf(description) != null) {
                 // Read inside the supplier: a description that cannot be listed counts as a capture
                 // failure, and a worker with one is never marked complete.
-                JvmSession.EVENTS.failedByContainer(
-                        "[engine:junit4]/[class:" + classNameOf(description) + "]", () -> testsBeneath(description));
+                String container = "[engine:junit4]/[class:" + classNameOf(description) + "]";
+                if (aborted) {
+                    JvmSession.EVENTS.abortedByContainer(container, () -> testsBeneath(description));
+                } else {
+                    JvmSession.EVENTS.failedByContainer(container, () -> testsBeneath(description));
+                }
             }
         } catch (Throwable ignored) {
             // Left as an unknown outcome, which the selector resolves toward running the test.

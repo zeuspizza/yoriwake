@@ -566,11 +566,11 @@ public final class JUnit4Hook {
             if ("fireTestFailure".equals(name) && "(Lorg/junit/runner/notification/Failure;)V".equals(descriptor)) {
                 return "failed";
             }
-            // An assumption failure means the test did not really run. Recorded as a failure so an
-            // env-gated test with near-empty coverage is never deselected as passed.
+            // An assumption failure means the test did not really run. Hooked, so an env-gated test
+            // with near-empty coverage is never deselected as passed.
             if ("fireTestAssumptionFailed".equals(name)
                     && "(Lorg/junit/runner/notification/Failure;)V".equals(descriptor)) {
-                return "failed";
+                return "aborted";
             }
             return null;
         }
