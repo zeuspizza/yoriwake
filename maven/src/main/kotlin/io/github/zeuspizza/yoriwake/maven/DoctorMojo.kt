@@ -97,7 +97,7 @@ class DoctorMojo : AbstractMojo() {
                 released = !YoriwakeLifecycle.PRE_RELEASE.matches(version) || YoriwakeLifecycle.allowsPreRelease(session),
                 notAttached = notAttached(),
                 // The first module's declaration, as on Gradle the first task's: entries a module adds are its own.
-                features = DoctorFeatures.build(window?.first, window?.second, tracked?.let { declaration(it.dirs).getOrNull() }),
+                features = DoctorFeatures.build(window?.first, window?.second, tracked?.let { declaration(it.dirs).getOrNull() }, Doctor.Host.MAVEN),
             )
             Doctor.buildLines(build).forEach { line -> log.info("[yoriwake] $line") }
             rootFile.add(null, build.closes)
