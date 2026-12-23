@@ -4636,7 +4636,7 @@ def case_a_gradle_suite_job_without_the_seed_is_reported():
     for edited, expected in (
         (text.replace(block, block.replace("github.event_name == 'push' && ", "")), "more than a push"),
         (text.replace(block, block.replace(check, "") + check), "before its size check"),
-        (text.replace(block, block.replace("-le 734003200", "-le 524288000")), "another size limit"),
+        (text.replace(block, block.replace("-le 943718400", "-le 524288000")), "another size limit"),
         (text.replace(block, block.replace("for version in 8.14 9.8.0", "for version in 8.14")),
          "not the suites' Gradle versions"),
     ):
