@@ -2,6 +2,8 @@ package io.github.zeuspizza.yoriwake.maven
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class LicenceWalkTest {
 
@@ -42,8 +44,36 @@ class LicenceWalkTest {
     }
 
     @Test
+    fun `RAT lists hidden directories up to 0_16 only`() {
+        for (version in listOf("0.12", "0.13", "0.15", "0.15-SNAPSHOT", "0.16")) assertTrue(ratListsHidden(version), version)
+        for (version in listOf("0.16.1", "0.17", "0.18", "1.0", null)) assertFalse(ratListsHidden(version), "$version")
+    }
+
+    @Test
+    fun `RAT refuses the state directory until a file it reads leaves it out`() {
+        assertTrue(ratRefusesState("0.15", null, emptyList()))
+        assertTrue(ratRefusesState("0.15", "target/\n", listOf("**/*.md\n")))
+        assertFalse(ratRefusesState("0.15", "target/\n.yoriwake/\n", emptyList()))
+        assertFalse(ratRefusesState("0.15", null, listOf("**/*.md\n.yoriwake/**\n")))
+        assertFalse(ratRefusesState("0.15", null, listOf("**/.*/**\n")))
+        assertFalse(ratRefusesState("0.16.1", null, emptyList()))
+    }
+
+    @Test
+    fun `excludes that leave out every hidden directory are not named`() {
+        for (exclude in listOf("**/.*/**", ".*/**", "**")) assertEquals(emptyList(), named(LicenceFileSet(emptyList(), listOf(exclude))), exclude)
+        assertEquals(listOf(mycila), named(LicenceFileSet(emptyList(), listOf(".*/*"))))
+    }
+
+    @Test
+    fun `an ignore file that holds the state directory is recognised`() {
+        for (line in listOf(".yoriwake/", "/.yoriwake/", "**/.yoriwake/", " .yoriwake/** ")) assertTrue(ignoresState("target/\n$line\n"), line)
+        for (text in listOf("target/\n", "# .yoriwake/\n", "!.yoriwake/\n", ".yoriwake/agent/\n", ".yoriwake\n", "/.yoriwake\n", ".yoriwake/*\n", "")) assertFalse(ignoresState(text), text)
+    }
+
+    @Test
     fun `a plugin not known to walk the tree is not named`() {
         val all = listOf(LicenceFileSet(emptyList(), emptyList()))
-        assertEquals(emptyList(), licencePluginsListingState(mapOf("org.apache.rat:apache-rat-plugin" to all, "org.apache.maven.plugins:maven-jar-plugin" to all)))
+        assertEquals(emptyList(), licencePluginsListingState(mapOf("com.acme:header-maven-plugin" to all, "org.apache.maven.plugins:maven-jar-plugin" to all)))
     }
 }

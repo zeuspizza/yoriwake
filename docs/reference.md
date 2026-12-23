@@ -1276,13 +1276,6 @@ in 0.10.0 too.
   setting left out that failed only inside the suite and passes alone (an order-dependent failure),
   does not keep it out. Read the possible misses in the replay's `settings.md` first.
 
-**Can fail a build; no test is lost:**
-
-- **Maven, with Apache RAT 0.13 to 0.16** (`org.apache.rat:apache-rat-plugin`): its `check` refuses the files
-  yoriwake writes in `.yoriwake/`, so a recording build fails. Add
-  `<excludes><exclude>.yoriwake/**</exclude></excludes>` to its `<configuration>`. RAT 0.16.1, 0.17
-  and 0.18 pass without it.
-
 **Answers wrongly; no test is lost:**
 
 - **Maven, `yoriwake:replay`:** it reports that every replayed commit runs the whole suite
@@ -3558,9 +3551,9 @@ the Gradle plugin.
   of a module keep separate maps.
 - **A licence check that walks the root module's tree** sees `.yoriwake/` too, which `.gitignore`
   does not hide from it: `com.mycila:license-maven-plugin` fails `check` on its files and adds
-  headers to some with `format`. Add `<exclude>.yoriwake/**</exclude>` to its `<excludes>`; until
-  then each build prints a warning naming the plugin. Apache RAT 0.13 to 0.16 fails its `check` the same way,
-  with the same exclude as the remedy and no warning.
+  headers to some with `format`, and Apache RAT up to 0.16 fails its `check` unless the root's own
+  `.gitignore` holds `.yoriwake/`, with the slash. Add `<exclude>.yoriwake/**</exclude>` to the
+  plugin's `<excludes>`; until then each build, `yoriwake:doctor` too, prints a warning naming it.
 - **Develocity's workspace id** (`.mvn/.develocity/develocity-workspace-id`), untracked, is build
   state, as `.yoriwake/` is: it neither forces a selecting run nor keeps a complement run from
   narrowing. An untracked file of that name in a nested module's `.mvn/.develocity/` directory is
