@@ -2530,7 +2530,7 @@ def case_a_push_to_main_skips_only_what_its_pull_request_run_proved():
         ("a bench-only change skipped all three", {"jobs": _pr_jobs(skipped=("unit", "maven", "gradle"))}, everything),
         ("the Windows unit build was skipped, the Linux one succeeded", {"jobs": _pr_jobs(skipped=("unit",))},
          {"unit": True, "maven": False, "gradle": False}),
-        ("one shard failed", {"jobs": _pr_jobs(failed=("functional on Gradle 9 (shard 2/5)",))},
+        ("one shard failed", {"jobs": _pr_jobs(failed=("functional on Gradle 9 (shard 2/6)",))},
          {"unit": True, "maven": False, "gradle": True}),
         ("a shard is missing", {"jobs": {"total_count": len(_pr_jobs()["jobs"]) - 1, "jobs": [
             job for job in _pr_jobs()["jobs"] if job["name"] != "functional on Maven (shard 6/6)"]}},
@@ -2563,7 +2563,7 @@ def case_a_push_to_main_skips_only_what_its_pull_request_run_proved():
             "jobs": _pr_jobs(summary="failure")}, {"unit": False, "maven": False, "gradle": False}),
         ("the run summary and a shard failed", {"runs": {"workflow_runs": [
             dict(run, id=7, status="completed", conclusion="failure", created_at="2026-11-20T09:00:00Z")]},
-            "jobs": _pr_jobs(failed=("functional on Gradle 9 (shard 2/5)",), summary="failure")}, everything),
+            "jobs": _pr_jobs(failed=("functional on Gradle 9 (shard 2/6)",), summary="failure")}, everything),
         ("a run of another event", {"runs": {"workflow_runs": [dict(older_green, event="push")]}}, everything),
         ("jobs of another run", {"jobs": _pr_jobs(run_id=8)}, everything),
         ("a jobs page short of the total", {"jobs": dict(_pr_jobs(), total_count=40)}, everything),
