@@ -544,6 +544,32 @@ public final class AgentContract {
      */
     public static final String MISS_TOUCH_FILE = "miss-touch.tsv";
 
+    /**
+     * {@code jvm \t sequence \t kind \t value}: the first record sequence at or before which each JVM
+     * could have come across a class file it held no reference to. Kind {@link #LISTING_DIRECTORY} is a
+     * directory it listed, relative to the root project ({@code .} is the root); {@link
+     * #LISTING_ARCHIVE} an archive whose entries it listed or counted, or that other zip code opened,
+     * relative to the root or absolute outside it, library jars from outside the build left out; {@link
+     * #LISTING_NAME} a class or source file asked for as a resource, by the name asked for, found or
+     * not. {@link #FIRST_TOUCH_ANY} as the value stands for every one of its kind. Every JVM whose
+     * listings were recorded has a {@link #LISTINGS_RECORDED} row with sequence 0 and no value; what one
+     * without it listed is unknown. The selector in the test JVM does not use it; the plugin does: a class the capture did not hold forces
+     * unless no JVM did anything here that could have found it.
+     */
+    public static final String LISTING_TOUCH_FILE = "listing-touch.tsv";
+
+    /** A {@link #LISTING_TOUCH_FILE} kind: a directory was listed. */
+    public static final String LISTING_DIRECTORY = "directory";
+
+    /** A {@link #LISTING_TOUCH_FILE} kind: an archive's entries were listed. */
+    public static final String LISTING_ARCHIVE = "archive";
+
+    /** A {@link #LISTING_TOUCH_FILE} kind: a class or source file was asked for as a resource. */
+    public static final String LISTING_NAME = "name";
+
+    /** A {@link #LISTING_TOUCH_FILE} kind: the JVM's listings were recorded. */
+    public static final String LISTINGS_RECORDED = "recorded";
+
     /** The {@link #JAR_TOUCH_FILE} and {@link #MISS_TOUCH_FILE} value of a JVM whose touches were recorded. */
     public static final String JARS_RECORDED = "#recorded";
 
@@ -717,6 +743,32 @@ public final class AgentContract {
 
     /** A touch kind: this JVM records {@link #TOUCH_JAR_REACHED} and {@link #TOUCH_MISSED}. */
     public static final String TOUCH_JARS_RECORDED = "jars-recorded";
+
+    /**
+     * A touch kind: a directory beneath the {@link #CAPTURE_ROOT_PROPERTY}, or the root itself, was
+     * listed, whether or not it exists; its absolute path, or {@link #FIRST_TOUCH_ANY} for one listed
+     * relative to an open handle.
+     */
+    public static final String TOUCH_LISTED = "listed";
+
+    /**
+     * A touch kind: an archive's entries were listed or counted by the JDK's own zip code; its absolute
+     * path. A library jar from outside the build is left out. One opened by other zip code is a {@link
+     * #TOUCH_JAR}.
+     */
+    public static final String TOUCH_LISTED_ARCHIVE = "listed-archive";
+
+    /**
+     * A touch kind: a class or source file was asked for as a resource, or looked for by name in an
+     * archive {@link #TOUCH_LISTED_ARCHIVE} would name; the name asked for, found or not.
+     */
+    public static final String TOUCH_RESOURCE_NAME = "resource-name";
+
+    /** A touch kind: this JVM records its listings: it was given the root, and every hook that feeds them is in place. */
+    public static final String TOUCH_LISTINGS_RECORDED = "listings-recorded";
+
+    /** A touch kind: a listing could not be recorded, so anything may have been listed by now; why. */
+    public static final String TOUCH_LISTINGS_LOST = "listings-lost";
 
     /**
      * A touch kind: a stack trace element naming a class was built or handed to Java code (a

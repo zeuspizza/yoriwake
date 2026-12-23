@@ -321,13 +321,12 @@ class CaptureFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
-    fun `capturing with the recorder writes a union, and a class newer than it forces until the next capture`(
+    fun `capturing with the recorder writes a union, and a class newer than it narrows when no test could have found it`(
         @TempDir dir: File,
     ) {
-        // A class added since the capture is absent from the union by construction, and so is it
-        // from every touch: a test that lists the classes' directory depends on it without having
-        // read a file that existed then. Once a capture holds it, the union speaks for it, and a
-        // change nothing executes, loads or names is skipped.
+        // A class added since the capture is absent from the union by construction. No test listed a
+        // directory or a jar, or asked for its file, so none depends on whether it exists. Once a capture
+        // holds it, a change nothing executes, loads or names is skipped.
         build(dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest, secondClass, secondTest)
         ignoreBuildOutputs(dir)
         git(dir, "init")
@@ -359,7 +358,8 @@ class CaptureFunctionalTest : FunctionalTestSupport() {
 
         val added = runner(dir, "test", "-Pyoriwake.select").build().output
 
-        assertEquals("no-coverage-for-changed", decisionNotes(dir)["full-run-kind"], added)
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], added)
+        assertContains(added, "skipped=2")
 
         // Held by the next capture, the same class narrows when its body changes.
         git(dir, "add", ".")

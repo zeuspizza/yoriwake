@@ -140,12 +140,14 @@ internal object AbsenceEvidence {
      * depend on it.
      *
      * A class in this task's test output that declares a test method is exempt: discovery runs it,
-     * so it never narrows on absence. A helper beside it, or nested in it, is not.
+     * so it never narrows on absence. A helper beside it, or nested in it, is not. So is a class of
+     * [unfound], new since the capture: no test could have found it to read an annotation of.
      */
     fun unannotated(
         verdicts: Map<String, Verdict>,
         compiled: CompiledClasses,
         testOutput: TestOutput,
+        unfound: Set<String> = emptySet(),
     ): Map<String, Verdict> = verdicts.mapValues { (prefix, verdict) ->
         if (!verdict.provable) return@mapValues verdict
         val classes = compiled.of(prefix)
@@ -154,6 +156,7 @@ internal object AbsenceEvidence {
         }
         val discovered = testOutput.containsAllOf(prefix)
         classes.forEach { (name, bytes) ->
+            if (name in unfound) return@forEach
             val annotations = Recordability.classAnnotations(bytes)
                 ?: return@mapValues Verdict(false, "the annotations of $name could not be read")
             if (annotations.isEmpty() || (discovered && Recordability.declaresTestMethod(bytes))) {

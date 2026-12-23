@@ -269,6 +269,7 @@ internal object SelectingStep {
             recordedAnnotations = CoverageDecoder.readAnnotationDigests(mapDir),
             ownTestClasses = beforeWidening.testClasses,
             testClassRefusals = beforeWidening.testClassRefusals,
+            unfound = beforeWidening.unfound,
             inlinedAway = beforeWidening.inlinedAway,
             lineOnly = if (!inputs.narrowLineOnlyChanges) null else LineOnlyRule.of(mapDir, rootDir, scoped.change, classpathFiles, inputs.asked),
             inlineSources = scoped.change.inlineSources,
@@ -288,6 +289,7 @@ internal object SelectingStep {
         // Only now are the classes that inlined a changed source known, and the scan's answer with them.
         val established = establishAfterWidening(
             beforeWidening, mapDir, classpathFacts, widening, scoped.change.inlineOnly, scoped.change::movedFrom,
+            scoped.change, inputs.unionFilter,
         )
         widening.digest?.stamped?.let { found ->
             StampedConstants.lines(found) { StampedConstants.testsExecuting(mapDir, it) }

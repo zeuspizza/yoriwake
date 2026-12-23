@@ -327,7 +327,7 @@ internal object SettingsCatalog {
         closes = Gap(
             "outside-process-loads",
             "a class of the build that only a process outside the test JVMs loads, such as a server the tests start " +
-                "and call, is in no test JVM's loaded classes, so a change to it runs no test",
+                "and call, is in no test JVM's loaded classes, so a change to it, or adding one it finds, runs no test",
             true, "true",
             "no run trusts the list of the classes the test JVMs loaded, so a change to a class no test executes " +
                 "runs every test instead of none",

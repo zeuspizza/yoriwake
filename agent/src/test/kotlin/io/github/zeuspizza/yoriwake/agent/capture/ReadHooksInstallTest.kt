@@ -32,7 +32,7 @@ class ReadHooksInstallTest {
     private fun install(instrumentation: Instrumentation) =
         ReadHooks.install(
             instrumentation, ignored, ignored, ignored, ignored, ignored, ignored, ignored, ignored, ignored, ignored, ignored,
-            ignored, ignored,
+            ignored, ignored, ignored,
         )
 
     @Test
@@ -44,6 +44,7 @@ class ReadHooksInstallTest {
         assertEquals(why, installed.entries, "without the entry hooks no library jar touch can be vouched for")
         assertEquals(why, installed.stacks, "without the stack hooks no class's lines can be vouched unseen")
         assertEquals(why, installed.properties, "without the property hooks no property read can be named")
+        assertEquals(why, installed.listings, "without the listing hooks nothing can be vouched unlisted")
         assertFalse(installed.resolving)
         assertFalse("addTransformer" in calls)
     }
@@ -60,6 +61,7 @@ class ReadHooksInstallTest {
         assertEquals(installed.reads, installed.environment)
         assertEquals(installed.reads, installed.stacks)
         assertEquals(installed.reads, installed.properties)
+        assertEquals(installed.reads, installed.listings)
         assertFalse(installed.resolving)
         assertTrue("redefineModule" in calls)
         assertFalse("addTransformer" in calls)

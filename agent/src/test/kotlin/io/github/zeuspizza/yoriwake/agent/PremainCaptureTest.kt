@@ -4,7 +4,11 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.agent.select.writeSoloOrder
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.Opcodes
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertContains
@@ -158,6 +162,78 @@ class PremainCaptureTest {
         )
         assertFalse(measured.any { it.startsWith("    ${AgentContract.TOUCH_ALL} ") }, measured.joinToString("\n"))
         assertFalse(measured.any { it.startsWith("    ${AgentContract.TOUCH_LOOKUP} ") }, measured.joinToString("\n"))
+    }
+
+    @Test
+    fun `each way of listing a directory or a jar, or asking for a class file, is recorded under its test`() {
+        val root = root()
+        val directories = listOf(
+            "file-list", "file-listFiles", "files-list", "files-walk", "directory-stream", "file-url",
+        )
+        directories.forEach { File(root, it).mkdirs() }
+        val jars = listOf("jar-entries", "jar-size")
+        for (way in jars) {
+            java.util.zip.ZipOutputStream(File(root, "$way.jar").outputStream()).use {
+                it.putNextEntry(java.util.zip.ZipEntry("a/A.class"))
+                it.closeEntry()
+            }
+        }
+        val names = mapOf(
+            "get-resource" to "a/GetResource.class", "get-resources" to "a/GetResources.class",
+            "find-in-module" to "a/FindInModule.class",
+            "child-first" to "a/ChildFirst.class", "child-first-all" to "a/ChildFirstAll.class",
+            "module-resource" to "a/ModuleResource.class", "module-stream" to "a/ModuleStream.class",
+            "reader-find" to "a/ReaderFind.class", "reader-open" to "a/ReaderOpen.class", "reader-read" to "a/ReaderRead.class",
+        )
+        File(root, "exploded").mkdirs()
+        File(root, "exploded/module-info.class").writeBytes(
+            ClassWriter(0).apply {
+                visit(Opcodes.V11, Opcodes.ACC_MODULE, "module-info", null, null, null)
+                visitModule("exploded", 0, null).run {
+                    visitRequire("java.base", Opcodes.ACC_MANDATED, null)
+                    visitEnd()
+                }
+                visitEnd()
+            }.toByteArray(),
+        )
+        val run = nextRun()
+        premain("list", root.path, run = run, properties = capturing(run, root), coverage = false)
+
+        val worker = File(run.records, "${AgentContract.WORKER_DIR_PREFIX}7")
+        val touches = File(worker, AgentContract.TOUCHES_FILE).readLines().map(Tsv::split).filter { it.size == 3 }
+        val sequences = File(worker, AgentContract.INDEX_FILE).readLines().filter { it.isNotEmpty() }.map(Tsv::split)
+            .associate { it[4].substringAfterLast("[method:").removeSuffix("]") to it[0] }
+        val under = { way: String, kind: String -> touches.filter { it[0] == sequences[way] && it[1] == kind }.map { it[2] } }
+
+        assertEquals(1, touches.count { it[1] == AgentContract.TOUCH_LISTINGS_RECORDED }, "every listing hook is in place")
+        for (way in directories) {
+            assertTrue(under(way, AgentContract.TOUCH_LISTED).any { File(it).name == way }, "$way: $touches")
+        }
+        for (way in jars) {
+            assertTrue(under(way, AgentContract.TOUCH_LISTED_ARCHIVE).any { File(it).name == "$way.jar" }, "$way: $touches")
+        }
+        for ((way, name) in names) assertContains(under(way, AgentContract.TOUCH_RESOURCE_NAME), name)
+        assertEquals(
+            if ("listed through a handle" in run.output) listOf(AgentContract.FIRST_TOUCH_ANY) else emptyList(),
+            under("through-handle", AgentContract.TOUCH_LISTED).filter { it == AgentContract.FIRST_TOUCH_ANY },
+            "the platforms whose directory streams are secure list relative to a handle",
+        )
+        assertFalse(touches.any { it[1] == AgentContract.TOUCH_LISTINGS_LOST }, touches.toString())
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `a directory listed again once a link into the root has its name is recorded, however the link got there`() {
+        val root = root()
+        for (way in listOf("linked", "copied", "moved", "renamed")) {
+            File(root, way).mkdirs()
+            val run = nextRun()
+            premain("relist", root.path, way, run = run, properties = capturing(run, root), coverage = false)
+
+            val touches = File(run.records, "${AgentContract.WORKER_DIR_PREFIX}7/${AgentContract.TOUCHES_FILE}").readLines()
+                .map(Tsv::split).filter { it.size == 3 && it[1] == AgentContract.TOUCH_LISTED }.map { it[2] }
+            assertEquals(listOf(File(root, way).absolutePath), touches, way)
+        }
     }
 
     @Test

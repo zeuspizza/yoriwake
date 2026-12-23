@@ -1,0 +1,196 @@
+package io.github.zeuspizza.yoriwake.gradle.change
+
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.contract.Tsv
+import io.github.zeuspizza.yoriwake.agent.select.MapReader
+import io.github.zeuspizza.yoriwake.gradle.bytecode.Recordability
+import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
+import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
+import java.io.File
+
+/**
+ * Which changed files whose classes the capture did not hold no test could have found. Nothing the map
+ * records names a class that did not exist: a test that lists the classes' directory, or asks for a file
+ * by name, answers otherwise once it does. So such a class may be judged by its absence, as an unloaded
+ * class the capture held is, only when no test JVM did anything that could have found it.
+ *
+ * It never says which tests a listing would date. Any one that could show the class keeps the full run.
+ */
+internal object UnfoundClasses {
+
+    /** The files of [unfound] no test could have found, with their [newClasses], and why each other file was not vouched for. */
+    class Verdict(
+        val unfound: Set<String>,
+        val newClasses: Set<String>,
+        val reasons: Map<String, String>,
+    ) {
+        companion object {
+            val NONE = Verdict(emptySet(), emptySet(), emptyMap())
+        }
+    }
+
+    /**
+     * Of [prefixes], those with a class the map's digest table does not hold; the others are not in the
+     * answer at all. None of them may be this task's own test output, which discovery runs.
+     */
+    fun judge(
+        prefixes: Collection<String>,
+        mapDir: File,
+        artifacts: TaskArtifacts,
+        change: ChangeDetection.Change,
+        facts: ClasspathView,
+        /** The digest of the build-script filter this run is under; see [MapReader.read]. */
+        unionFilter: String?,
+        /** The class digests the capture recorded. */
+        held: Map<String, String>,
+    ): Verdict {
+        val new = prefixes.associateWith { prefix ->
+            artifacts.classesFor(prefix).orEmpty().filter { (name, _) -> change.movedFrom(name) !in held }
+        }.filterValues { it.isNotEmpty() }
+        if (new.isEmpty()) return Verdict.NONE
+        if (new.size > MOST_JUDGED) return Verdict(emptySet(), emptySet(), new.mapValues { "the change adds more than $MOST_JUDGED such files" })
+        val map = runCatching { MapReader.read(mapDir, unionFilter) }.getOrNull()
+        val everywhere = whatCouldFindAnything(mapDir, map, artifacts, facts)
+        // The class's own reason first: what the map holds may be mended, and it would still force.
+        val annotated = new.mapNotNull { (prefix, classes) -> annotationReason(classes)?.let { prefix to it } }.toMap()
+        if (map == null || everywhere != null) return Verdict(emptySet(), emptySet(), new.mapValues { everywhere.orEmpty() } + annotated)
+        val reasons = new.mapNotNull { (prefix, classes) ->
+            (annotated[prefix] ?: whatCouldFind(prefix, classes, map, artifacts, change, facts.rootDir, held.keys))?.let { prefix to it }
+        }.toMap().toMutableMap()
+        // Last and at once, since each reads the whole output.
+        val left = (new - reasons.keys).mapValues { (_, classes) ->
+            TaskArtifacts.Mention(classes.mapTo(sortedSetOf()) { it.first }, filesOf(classes, artifacts).orEmpty())
+        }
+        reasons += artifacts.mentionsOutside(left) { isOf(it, change.classPrefixes) }
+        reasons += mentionsRead(left - reasons.keys, map, artifacts, change, facts.rootDir)
+        val unfound = new - reasons.keys
+        return Verdict(unfound.keys, unfound.values.flatten().mapTo(mutableSetOf()) { it.first }, reasons)
+    }
+
+    /** What could have found any class whatever its name, or null. */
+    private fun whatCouldFindAnything(mapDir: File, map: MapReader.Result?, artifacts: TaskArtifacts, facts: ClasspathView): String? {
+        if (map == null || !map.isUsable) return "the map could not be read"
+        val listings = map.listings() ?: return "the map does not record what the test JVMs listed"
+        val reads = map.resourceReads() ?: return "the map does not record what the test JVMs read"
+        val jvms = map.jvms() + (recordedJvms(mapDir) ?: return "the map does not say which test JVMs it holds")
+        if (jvms.any { !listings.recorded(it) || !reads.recorded(it) }) {
+            return "a test JVM's listings or reads were not recorded"
+        }
+        val touches = map.firstTouches().asSequence() + map.namedTouches().asSequence() + reads.reads().asSequence()
+        if (touches.any { it.className() == ANY } || KINDS.any { ANY in listings.values(it) }) {
+            return "a test JVM could have seen every class"
+        }
+        if (map.loadedClasses() == null) return "no loaded-class list this run can trust was recorded"
+        // A listing outside the root leaves no row, so none there says nothing.
+        facts.buildDirs.values.firstOrNull { !beneath(facts.rootDir, File(it)) }
+            ?.let { return "the build directory $it lies outside the root project" }
+        // Whatever the directory is, there now or not: a copy of the classes, or one generated file for
+        // each, is named in no way that can be told, and the build or a test can make it after this.
+        listings.values(AgentContract.LISTING_DIRECTORY).firstOrNull()?.let { return "a test JVM listed the directory $it" }
+        listings.values(AgentContract.LISTING_ARCHIVE).firstOrNull { !File(it).isAbsolute || File(it).exists() }
+            ?.let { return "a test JVM listed the entries of $it" }
+        // As a listed directory: the build can write a list of its classes after this, there now or not.
+        return reads.reads().map { it.className() }
+            .firstOrNull { readFrom(facts.rootDir, it).let { file -> isBuildState(file, facts) && !artifacts.onClasspath(file) } }
+            ?.let { "a test JVM read $it, which the build writes" }
+    }
+
+    /**
+     * Whether [file] lies in a module's build directory, but for what the build tool itself puts there
+     * and every test JVM reads: the files of Surefire's own directory, and the JaCoCo agent Gradle
+     * unpacks. A path this system cannot name does.
+     */
+    private fun isBuildState(file: File, facts: ClasspathView): Boolean = runCatching {
+        file.toPath()
+        file.name != JACOCO_AGENT && facts.buildDirs.values.any { beneath(File(it), file) && !beneath(File(it, "surefire"), file) }
+    }.getOrDefault(true)
+
+    /** The file a recorded read names: a path below the root, or `<archive>!/<entry>` for one in an archive. */
+    private fun readFrom(rootDir: File, read: String): File = File(rootDir, read.substringBefore("!/"))
+
+    /** What could have found one of [classes], the new classes of [prefix], or null. */
+    private fun whatCouldFind(
+        prefix: String,
+        classes: List<Pair<String, ByteArray>>,
+        map: MapReader.Result,
+        artifacts: TaskArtifacts,
+        change: ChangeDetection.Change,
+        rootDir: File,
+        held: Set<String>,
+    ): String? {
+        val names = classes.mapTo(sortedSetOf()) { it.first }
+        val files = filesOf(classes, artifacts) ?: return "one of its classes does not say which file it was compiled from"
+        for (name in names) {
+            if (change.movedFrom(name) != name) return "$name is judged under the name of the file it moved from"
+            val outputs = artifacts.outputsHolding(name)
+            if (outputs.isEmpty() || outputs.any { !beneath(rootDir, it) }) return "the output that holds $name lies outside the root project"
+            if (!artifacts.sitsBesideAnother(name) { it in held && !isOf(it, change.classPrefixes) }) {
+                return "no class of its package that the capture held sits beside $name"
+            }
+        }
+        val sources = change.prefixesByPath.filterValues { prefix in it }.keys
+        if (sources.any { !beneath(rootDir, File(rootDir, it)) }) return "its source file lies outside the root project"
+        if (!map.unionSpeaksFor(prefix)) return "the loaded-class list does not speak for it"
+        (map.firstTouches().asSequence() + map.namedTouches().asSequence()).firstOrNull { it.className() in names }
+            ?.let { return "a test JVM looked for ${it.className()}" }
+        map.listings().values(AgentContract.LISTING_NAME)
+            .firstOrNull { asked -> files.any { it.equals(asked.substringAfterLast('/'), ignoreCase = true) } }
+            ?.let { return "a test JVM asked for the file $it" }
+        return null
+    }
+
+    /** Why an annotation could have one of [classes] found, or null. */
+    private fun annotationReason(classes: List<Pair<String, ByteArray>>): String? = classes.firstNotNullOfOrNull { (name, bytes) ->
+        when (Recordability.carriesRuntimeAnnotation(bytes)) {
+            null -> "the annotations of $name could not be read"
+            // A test class of another module: its annotations are for an engine that runs it there.
+            true -> "$name carries an annotation that can be read at run time".takeUnless { Recordability.declaresTestMethod(bytes) }
+            false -> null
+        }
+    }
+
+    /** The class files and source files of [classes]; null when one does not name its source file. */
+    private fun filesOf(classes: List<Pair<String, ByteArray>>, artifacts: TaskArtifacts): Set<String>? =
+        classes.flatMapTo(sortedSetOf()) { (name, bytes) ->
+            val source = artifacts.sourceFileOf(bytes)?.ifEmpty { null } ?: return null
+            listOf(name.substringAfterLast('.') + ".class", source)
+        }
+
+    /** Of [mentions], each a file some test read holds or is named by, with the reason. */
+    private fun mentionsRead(
+        mentions: Map<String, TaskArtifacts.Mention>,
+        map: MapReader.Result,
+        artifacts: TaskArtifacts,
+        change: ChangeDetection.Change,
+        rootDir: File,
+    ): Map<String, String> {
+        // A changed source is no list of classes, and the caller of the new class names it.
+        val read = map.resourceReads().reads().mapTo(sortedSetOf()) { it.className() } - change.prefixesByPath.keys
+        val files = read.map { path -> readFrom(rootDir, path).path + path.removePrefix(path.substringBefore("!/")) }
+        fun held(forms: Collection<String>) = read.any { path -> forms.any(path::contains) } || artifacts.anyHolds(files, forms)
+        if (mentions.isEmpty() || !held(mentions.values.flatMap { it.forms })) return emptyMap()
+        return mentions.filterValues { held(it.forms) }.mapValues { "a file a test read names it, or could not be searched" }
+    }
+
+    /** Whether the class [name] is one a changed source file compiled to. */
+    private fun isOf(name: String, prefixes: Set<String>): Boolean =
+        name.substringBefore('$').let { outer -> outer in prefixes || outer.removeSuffix("Kt") in prefixes } || name in prefixes
+
+    /** Whether [file] lies beneath [root] once links are followed, whether or not it exists. */
+    private fun beneath(root: File, file: File): Boolean =
+        runCatching { RealPlace.of(file).toPath().startsWith(RealPlace.of(root).toPath()) }.getOrDefault(false)
+
+    /** The JVMs of [AgentContract.JVM_MODE_FILE], one that ran no test included; null when it cannot be read. */
+    private fun recordedJvms(mapDir: File): Set<String>? = runCatching {
+        File(mapDir, AgentContract.JVM_MODE_FILE).readLines().filter(String::isNotBlank).mapTo(mutableSetOf()) { Tsv.split(it).first() }
+    }.getOrNull()
+
+    private const val ANY = AgentContract.FIRST_TOUCH_ANY
+
+    /** Each is looked for in every class and resource of the build; more than this is no small change. */
+    private const val MOST_JUDGED = 50
+
+    private const val JACOCO_AGENT = "jacocoagent.jar"
+
+    private val KINDS = listOf(AgentContract.LISTING_DIRECTORY, AgentContract.LISTING_ARCHIVE, AgentContract.LISTING_NAME)
+}

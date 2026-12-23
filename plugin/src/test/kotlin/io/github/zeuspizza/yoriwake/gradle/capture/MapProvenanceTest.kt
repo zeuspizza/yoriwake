@@ -61,7 +61,8 @@ class MapProvenanceTest {
     private val digestOf060 = "d2b179ea4235ed4027ea6c7486f8dde4afc8803206d5d7eb2cebd6cb8db4973b"
     private val digestOf070 = "d810d9470c31ea0398435f7613e3faf07c1906388a9b59fdb17e928ec31ccf62"
     private val digestUpTo090 = "7f42f0c253fbf15c69fe5bbcf1fb8be41c023d2f1c6ec15d86e8f9650bcf13c7"
-    private val currentDigest = "d8b0a5cfd8dd99dfbd1b8a7280a8de03405131898a29033d96edf1c4c37d0cbd"
+    private val digestUpTo0110 = "d8b0a5cfd8dd99dfbd1b8a7280a8de03405131898a29033d96edf1c4c37d0cbd"
+    private val currentDigest = "1a67eec834d8a0fa2779707671d65e24b48c5c090c4dbfe81c9da06414db2c5a"
 
     @Test
     fun `each digest scheme gives the digest its release wrote`(@TempDir dir: File) {
@@ -72,6 +73,7 @@ class MapProvenanceTest {
         assertEquals(digestOf060, MapProvenance.digest(dir, MapProvenance.EARLIER.single { it.releases == "0.6.0" }.files))
         assertEquals(digestOf070, MapProvenance.digest(dir, MapProvenance.EARLIER.single { it.releases == "0.7.0" }.files))
         assertEquals(digestUpTo090, MapProvenance.digest(dir, MapProvenance.EARLIER.single { it.releases == "0.8.0 to 0.9.0" }.files))
+        assertEquals(digestUpTo0110, MapProvenance.digest(dir, MapProvenance.EARLIER.single { it.releases == "0.10.0 to 0.11.0" }.files))
         assertEquals(
             currentDigest, MapProvenance.digest(dir),
             "the digested files changed: freeze the last released list in MapProvenance.EARLIER, so a " +

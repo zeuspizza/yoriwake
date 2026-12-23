@@ -37,6 +37,15 @@ final class ResourceReads {
     volatile List<String> roots = new ArrayList<>();
     /** The paths each path read so far is recorded under, so each is resolved at most once. */
     private final Map<String, List<String>> rootChecked = new java.util.concurrent.ConcurrentHashMap<>();
+    /**
+     * What a directory listed again is recorded under, nothing for one outside the root: a suite can
+     * list one directory many thousand times. Read and filled only while {@link #settled}.
+     */
+    private final Map<String, List<String>> directories = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Until the JVM makes a link or moves a directory, after which a path may lead elsewhere than it did. */
+    private volatile boolean settled = true;
+    /** How many directories are remembered at a time: enough for a loop over a few, not one per test. */
+    private static final int DIRECTORIES_KEPT = 1000;
     /** Whether each directory checked so far is the root under another name. */
     private final Map<String, Boolean> rootAliases = new java.util.concurrent.ConcurrentHashMap<>();
     /** Under {@code aliasReadsStrict}, the project's directories a read may reach by another name; else null. */
@@ -212,7 +221,7 @@ final class ResourceReads {
      * another name of a directory inside the root, whether that name lies beneath the root or not.</li>
      * </ul>
      */
-    private List<String> recordedAs(String absolute) {
+    List<String> recordedAs(String absolute) {
         List<String> prefixes = roots;
         if (prefixes.isEmpty()) {
             return java.util.Collections.emptyList();
@@ -231,6 +240,154 @@ final class ResourceReads {
             }
         }
         return known;
+    }
+
+    /**
+     * The paths a listing of the directory at {@code path} is recorded under, each beneath the root as it
+     * was given; none when it is not the root or beneath it, and {@link AgentContract#FIRST_TOUCH_ANY} when that cannot be told. As {@link
+     * #recordedAs}, and besides for a directory that does not exist: listing it finds nothing now, and a
+     * later change can create it, so it is placed by the nearest directory above it that does.
+     */
+    List<String> directoryRecordedAs(String path) {
+        if (roots.isEmpty()) {
+            return java.util.Collections.emptyList();
+        }
+        String absolute = new File(path).getAbsolutePath();
+        List<String> known = settled ? directories.get(absolute) : null;
+        if (known != null) {
+            return known;
+        }
+        Path given;
+        try {
+            given = Paths.get(absolute);
+        } catch (java.nio.file.InvalidPathException unlistable) {
+            // The JDK lists nothing by such a path either.
+            return java.util.Collections.emptyList();
+        }
+        Path followed = throughDanglingLinks(given);
+        Path existing = followed;
+        Path real = null;
+        while (real == null && existing != null) {
+            try {
+                real = realPath(existing);
+            } catch (IOException missing) {
+                existing = existing.getParent();
+            }
+        }
+        if (real == null) {
+            return java.util.Collections.emptyList();
+        }
+        Path located = existing.getNameCount() == followed.getNameCount() ? real
+                : real.resolve(followed.subpath(existing.getNameCount(), followed.getNameCount())).normalize();
+        String byName = position(given.normalize().toString());
+        String byPlace = position(located.toString());
+        if (byPlace != null && byPlace.equals(byName) && real == located) {
+            return keep(absolute, java.util.Collections.singletonList(inRoot(byPlace)));
+        }
+        java.util.Set<String> forms = new java.util.LinkedHashSet<>();
+        if (byName != null) {
+            forms.add(inRoot(byName));
+        }
+        if (byPlace != null && !byPlace.equals(byName)) {
+            forms.add(inRoot(byPlace));
+        }
+        if (forms.isEmpty()) {
+            try {
+                String aliased = directoryThroughAlias(real, located);
+                if (aliased != null) {
+                    forms.add(aliased);
+                }
+            } catch (IOException unknown) {
+                forms.add(AgentContract.FIRST_TOUCH_ANY);
+            }
+        }
+        // One beneath the root that is missing, or behind a link, is asked about each time, and so is one
+        // behind a link that leads nowhere yet.
+        return forms.isEmpty() && followed == given ? keep(absolute, java.util.Collections.<String>emptyList())
+                : new ArrayList<>(forms);
+    }
+
+    private List<String> keep(String absolute, List<String> forms) {
+        if (settled && directories.size() < DIRECTORIES_KEPT) {
+            directories.put(absolute, forms);
+        }
+        return forms;
+    }
+
+    /** The JVM is about to make a link, or to move a directory or a link: no directory is remembered from here on. */
+    void relocated() {
+        settled = false;
+    }
+
+    /**
+     * {@code path} with each link in it that leads to nothing replaced by what it names, since creating
+     * that is enough for the path to lead there; {@code path} itself when it has none.
+     */
+    private static Path throughDanglingLinks(Path path) {
+        Path followed = path;
+        for (int links = 0; links < 40; links++) {
+            Path dangling = followed;
+            while (dangling != null && !java.nio.file.Files.exists(dangling) && !java.nio.file.Files.isSymbolicLink(dangling)) {
+                dangling = dangling.getParent();
+            }
+            if (dangling == null || java.nio.file.Files.exists(dangling)) {
+                return followed;
+            }
+            Path target;
+            try {
+                target = dangling.resolveSibling(java.nio.file.Files.readSymbolicLink(dangling));
+            } catch (IOException gone) {
+                return followed;
+            }
+            followed = dangling.getNameCount() == followed.getNameCount() ? target
+                    : target.resolve(followed.subpath(dangling.getNameCount(), followed.getNameCount()));
+        }
+        return followed;
+    }
+
+    /** Where {@code path} is below the root, empty for the root itself; null when it is neither. */
+    private String position(String path) {
+        return roots.contains(path + File.separator) ? "" : below(path, roots);
+    }
+
+    /** The path at {@code position} below the root as it was given. */
+    private String inRoot(String position) {
+        String root = roots.get(0);
+        return position.isEmpty() ? root.substring(0, root.length() - 1) : root + position;
+    }
+
+    /** The real path of what exists at {@code path}, a Windows short (8.3) name spelled out. */
+    private static Path realPath(Path path) throws IOException {
+        Path real = path.toRealPath();
+        return File.separatorChar == '\\' && real.toString().indexOf('~') >= 0
+                ? real.toFile().getCanonicalFile().toPath() : real;
+    }
+
+    /**
+     * {@code located} rewritten onto the root when {@code real}, which it is or is below, is the root or
+     * beneath it under another name; null when it is not.
+     */
+    private String directoryThroughAlias(Path real, Path located) throws IOException {
+        Path root = Paths.get(roots.get(0));
+        for (Path dir = real; dir != null; dir = dir.getParent()) {
+            Boolean same = rootAliases.get(dir.toString());
+            if (same == null) {
+                try {
+                    same = sameFile.test(dir, root);
+                } catch (java.nio.file.NoSuchFileException gone) {
+                    // Deleted since it was resolved, as a temporary directory is, so not the root.
+                    same = false;
+                }
+                // The listed directory itself is not kept: a suite can list one temporary directory per test.
+                if (dir != real) {
+                    rootAliases.putIfAbsent(dir.toString(), same);
+                }
+            }
+            if (same) {
+                return root.resolve(dir.relativize(located)).toString();
+            }
+        }
+        return null;
     }
 
     /** {@link #recordedAs}'s answer, or null when the file is not there to read. */
@@ -341,7 +498,7 @@ final class ResourceReads {
         return null;
     }
 
-    private static boolean isClassOrSource(String path) {
+    static boolean isClassOrSource(String path) {
         return path.endsWith(".class") || path.endsWith(".java") || path.endsWith(".kt")
                 || path.endsWith(".groovy") || path.endsWith(".scala");
     }

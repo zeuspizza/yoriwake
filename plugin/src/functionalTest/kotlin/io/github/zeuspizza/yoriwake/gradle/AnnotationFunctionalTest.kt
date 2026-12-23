@@ -223,8 +223,8 @@ class AnnotationFunctionalTest : FunctionalTestSupport() {
 
     @Test
     fun `a new annotated class runs every test`(@TempDir dir: File) {
-        // A scan finds a new class by listing its package's directory, and the map holds no record
-        // of a listing: nothing says which test would have picked the class up.
+        // A program can read the annotation of a class it came across, and nothing says which test
+        // would have picked the class up.
         val output = selectAfter(dir) {
             it.replace("public class Service {", "public class Service { @Profile(\"a\") public static class Added { }")
         }

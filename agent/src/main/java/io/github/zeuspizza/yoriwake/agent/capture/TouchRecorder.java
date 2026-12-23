@@ -66,6 +66,8 @@ public final class TouchRecorder implements CaptureSession.Touches {
     private final JarReaches jars = new JarReaches(this);
     /** The class, source and other files this JVM reads. */
     private final ResourceReads reads;
+    /** The directories and archives this JVM lists, and the class files it asks for as resources. */
+    final Listings listings;
     /** Classes a stack trace element named so far, so a trace logged again costs no lock. */
     private final Set<String> stackSeen = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** Set when a stack trace's failure could not even be recorded; the next drain records it. */
@@ -82,6 +84,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
 
     TouchRecorder() {
         reads = new ResourceReads(this, jars, java.nio.file.Files::isSameFile);
+        listings = new Listings(this, jars, reads);
     }
 
     /** A recorder that records the non-class files read beneath {@code root}, as an attached one does. */
@@ -91,6 +94,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
 
     TouchRecorder(String root, SameFile sameFile) {
         reads = new ResourceReads(this, jars, sameFile);
+        listings = new Listings(this, jars, reads);
         reads.roots = ResourceReads.rootsOf(root);
     }
 
@@ -130,6 +134,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
             ReviewedChildren.reviewed(ReviewedChildren.caller(), null);
             ReviewedReaders.metadataRead();
             guard(new Object[] {"", Boolean.FALSE});
+            listings.warmUp();
             // JDK classes the agent's ASM cannot read take no hooks; said here, under its own name.
             unsupported = ClassFileSupport.testJvmUnsupported(
                     System.getProperty("java.specification.version"),
@@ -145,10 +150,12 @@ public final class TouchRecorder implements CaptureSession.Touches {
             // make count frames from the hook, so a frame between them would push the JDK's own out.
             ReadHooks.Installed hooks = ReadHooks.install(instrumentation, reads::read, this::lookup, this::defined,
                     this::childProcess, this::nativeCode, this::library, this::resolved, this::environmentRead,
-                    jars::entry, jars::enumerated, this::stack, this::propertyRead, this::parsedPropertyRead);
+                    jars::entry, jars::enumerated, this::stack, this::propertyRead, this::parsedPropertyRead,
+                    listings::listed);
             if (modules != null && hooks.entries == null) {
                 recordJars(modules);
             }
+            recordListings(hooks);
             // A native agent reads frames through JVMTI, which no hook sees.
             String stacksUnseen = hooks.stacks != null ? hooks.stacks : nativeAgent();
             if (stacksUnseen == null) {
@@ -205,6 +212,9 @@ public final class TouchRecorder implements CaptureSession.Touches {
     public List<String[]> drain() {
         synchronized (lock) {
             jars.drainMisses(pending);
+            if (listings.lost()) {
+                pending.add(new String[] {AgentContract.TOUCH_LISTINGS_LOST, "a listing could not be recorded"});
+            }
             if (stacksLost) {
                 pending.add(new String[] {AgentContract.TOUCH_STACK_ALL, "a stack trace could not be recorded"});
             }
@@ -248,6 +258,16 @@ public final class TouchRecorder implements CaptureSession.Touches {
     /** {@link JarReaches#record}. */
     void recordJars(Map<String, String> modules) {
         jars.record(modules);
+    }
+
+    /**
+     * {@link Listings#record}, when every hook that feeds it is in place, the jar entry hooks included,
+     * and there is a root: without one, no directory listed is beneath it, and that would read as none.
+     */
+    void recordListings(ReadHooks.Installed hooks) {
+        if (hooks.listings == null && hooks.entries == null && !reads.roots.isEmpty()) {
+            listings.record();
+        }
     }
 
     /** The entry hooks' sink: {@link JarReaches#entry}. */
@@ -454,6 +474,7 @@ public final class TouchRecorder implements CaptureSession.Touches {
         try {
             if (named instanceof String) {
                 touchNamed(AgentContract.TOUCH_LOOKUP, (String) named);
+                listings.lookedUp((String) named);
             } else {
                 touchNamed(AgentContract.TOUCH_LOOKUP, AgentContract.FIRST_TOUCH_ANY);
             }

@@ -42,6 +42,7 @@ class TouchRecorderTest {
             "lookup" to { it.lookup("java.util.ArrayList") },
             "read" to { it.read(File(root, "absent.txt")) },
             "stack" to { it.stack(StackTraceElement("dev.sample.A", "a", "A.java", 1)) },
+            "listing" to { recorder -> recorder.listings.record(); recorder.listings.listed(root) },
         )
         // A thread for each, its stack small so that it overflows soon.
         for ((name, sink) in sinks) for (round in 1..20) {
