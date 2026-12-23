@@ -56,6 +56,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.LargeChange
 import io.github.zeuspizza.yoriwake.gradle.change.NotRead
 import io.github.zeuspizza.yoriwake.gradle.change.IgnoredDirectorySource
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
+import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.SelectingStep
 import io.github.zeuspizza.yoriwake.gradle.change.SelectionSetup
@@ -170,6 +171,7 @@ internal fun TestTaskWiring.configureSelection(
     val loadedClassesStrict = values[SettingsCatalog.loadedClassesStrict]
     val ideStateStrict = values[SettingsCatalog.ideStateStrict]
     val lineEndingsStrict = values[SettingsCatalog.lineEndingsStrict]
+    val buildOutputStrict = values[SettingsCatalog.buildOutputStrict]
     if (!runPlan.selecting && !runPlan.observing) {
         return
     }
@@ -374,6 +376,7 @@ internal fun TestTaskWiring.configureSelection(
                 otherModulesStrict = otherModulesStrict,
                 loadedClassesStrict = loadedClassesStrict,
                 ideStateStrict = ideStateStrict,
+                buildOutputStrict = buildOutputStrict,
                 unionFilter = unionFilterOf(test),
                 stampedFiles = stampedFiles,
                 normalization = filters,
@@ -514,6 +517,7 @@ internal fun TestTaskWiring.configureComplement(
     agent: File?,
     buildMemo: BuildMemo?,
     lineEndingsStrict: Boolean,
+    buildOutputStrict: Boolean,
     strictStart: StrictStart,
 ) {
     val from = runPlan.complementFrom ?: return
@@ -564,7 +568,7 @@ internal fun TestTaskWiring.configureComplement(
     // Everything the selecting run ran may be left out.
     allowAnEmptyRun(test)
     val recorded = SelectionRecord.stampOf(read)
-    val identity = StampIdentity.of(project, test, agent, lineEndingsStrict, strictStart)
+    val identity = StampIdentity.of(project, test, agent, lineEndingsStrict, strictStart, mapDir.takeIf { buildOutputStrict })
     val listed = read.ran().size
     // Held from configuration time: a task action may not reach Task.extensions under the
     // configuration cache.
@@ -586,10 +590,10 @@ internal fun TestTaskWiring.configureComplement(
             // The build's own doFirst actions run after this: the last look compares the build's
             // output on the classpath again, as the classpath stamp read it.
             ?: when (val walk = runCatching {
+                val text = TrackedText(rootDir, byBytes = lineEndingsStrict)
                 ClasspathFiles.walk(
-                    test.classpath.files, buildDirs, rootDir, classes = true,
-                    text = TrackedText(rootDir, byBytes = lineEndingsStrict), gradleUserHome = gradleUserHome,
-                )
+                    test.classpath.files, buildDirs, rootDir, classes = true, text = text, gradleUserHome = gradleUserHome,
+                ).plus(if (buildOutputStrict) ReadByPath.rows(ReadByPath.stamped(recorded.readByPath)) else emptyMap())
             }
                 .getOrElse { ClasspathFiles.Walk.Refused(it.toString()) }) {
                 is ClasspathFiles.Walk.Refused -> "the build output on its classpath, which could not be digested (${walk.reason})"

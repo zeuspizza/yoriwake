@@ -59,6 +59,9 @@ internal object ClasspathFiles {
         /** Path to digest for every non-class file of every build-produced entry. */
         data class Found(val digests: Map<String, String>) : Walk
 
+        /** This walk with [rows] beside its own; a refused one stays refused. */
+        fun plus(rows: Map<String, String>): Walk = if (this is Found) Found(digests + rows) else this
+
         /** The walk could not finish, so no table can vouch for anything. */
         data class Refused(val reason: String) : Walk
     }
@@ -585,8 +588,15 @@ internal object ClasspathFiles {
     }
 
     /** What moved since the capture, each file with how; empty when nothing did. */
-    data class Moved(val files: Map<String, String>) {
+    data class Moved(
+        val files: Map<String, String>,
+        /** The paths the map records a test reading by path, off the classpath ([ReadByPath]). */
+        val byPath: Set<String> = emptySet(),
+    ) {
         val isEmpty: Boolean get() = files.isEmpty()
+
+        /** What moved, as a report's sentence starts with it. */
+        val subject: String get() = if (files.keys.any(byPath::contains)) "build output this task's tests read" else "build output on this task's classpath"
 
         /**
          * The moved files whose readers a capture records, when every move is one: a non-class file
@@ -598,12 +608,19 @@ internal object ClasspathFiles {
          * - an archive inside a directory, compared whole but read by its entries;
          * - one outside the root, whose reads are not recorded;
          * - a manifest whose loaded attributes moved or cannot be told.
+         *
+         * A changed file [byPath] is one whatever it holds: the map names the open itself.
          */
         fun traceable(rootDir: File): List<String>? {
             val handed = mutableListOf<String>()
             for ((path, how) in files) {
                 if (path.startsWith(DEPENDENCY_PREFIX)) return null
                 if (how != "changed" || path.endsWith(EXPOSED_SUFFIX) || path.endsWith(".class")) return null
+                // Recorded as the very file that was opened, whatever it is.
+                if (path in byPath) {
+                    handed += path
+                    continue
+                }
                 if (SOURCE_SUFFIXES.any(path::endsWith)) return null
                 if ("!/" !in path && isArchive(File(rootDir, path))) return null
                 if (path.startsWith("../") || File(path).isAbsolute) return null
@@ -634,7 +651,7 @@ internal object ClasspathFiles {
     fun stamped(moved: Moved, stamped: List<String>, rootDir: File): Set<String> {
         if (stamped.isEmpty()) return emptySet()
         return moved.files.filter { (path, how) ->
-            stamped.any { PathIgnore.matches(it, path) } && Moved(mapOf(path to how)).traceable(rootDir) != null
+            stamped.any { PathIgnore.matches(it, path) } && Moved(mapOf(path to how), moved.byPath).traceable(rootDir) != null
         }.keys
     }
 
@@ -883,6 +900,11 @@ internal object ClasspathFiles {
      */
     internal fun contentDigest(entry: File, transformed: Boolean = false): String {
         if (!entry.isFile || !(transformed || entry.name.endsWith(".jar") || entry.name.endsWith(".zip"))) return wholeDigest(entry)
+        return entriesDigest(entry, transformed)
+    }
+
+    /** An archive by each entry's name and bytes; by its own bytes when no zip reader opens it. */
+    private fun entriesDigest(entry: File, transformed: Boolean = false): String {
         return runCatching {
             JarFile(entry, false).use { zip ->
                 val lines = zip.entries().asSequence().filter { transformed || !it.isDirectory }.sortedBy { it.name }
@@ -954,6 +976,32 @@ internal object ClasspathFiles {
      */
     fun readOnlyModuleCache(root: String? = System.getenv("GRADLE_RO_DEP_CACHE")): File? =
         root?.takeIf(String::isNotEmpty)?.let { File(File(it).absoluteFile.normalize(), "modules-2") }
+
+    /**
+     * The digest of the one file [key] names, as [walk] digests it: a path relative to [rootDir], or
+     * `<jar>!/<entry>`, [EXPOSED_SUFFIX] kept; an archive whole by its entries. Null when there is
+     * no such file or entry, [UNREADABLE] for a directory and for one that cannot be read.
+     */
+    fun digestAt(rootDir: File, key: String, text: TrackedText): String? {
+        val path = key.removeSuffix(EXPOSED_SUFFIX)
+        val file = File(rootDir, path.substringBefore("!/"))
+        if (!file.exists()) return null
+        if (!file.isFile) return UNREADABLE
+        val name = path.substringAfter("!/", "")
+        if (name.isEmpty()) return runCatching {
+            if (ARCHIVE_SUFFIXES.any(file.name::endsWith)) entriesDigest(file) else digestOf(file::inputStream, path, text)
+        }.getOrDefault(UNREADABLE)
+        return runCatching {
+            JarFile(file, false).use { zip ->
+                val entry = zip.getEntry(name) ?: return null
+                when {
+                    key.endsWith(EXPOSED_SUFFIX) -> exposed(zip.getInputStream(entry).use { it.readBytes() })
+                    name == JarFile.MANIFEST_NAME -> zip.getInputStream(entry).use(::sha256)
+                    else -> digestOf({ zip.getInputStream(entry) }, name, text)
+                }
+            }
+        }.getOrDefault(UNREADABLE)
+    }
 
     private fun budgetSpent(maxFiles: Int) =
         Walk.Refused("the build-produced files on the classpath exceed the $maxFiles-file budget")

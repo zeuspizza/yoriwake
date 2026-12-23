@@ -712,6 +712,14 @@ public abstract class YoriwakeExtension {
     public abstract val wrappedActionsStrict: org.gradle.api.provider.Property<Boolean>
 
     /**
+     * Counts by content each file under a build directory that the recording saw a test open by its
+     * path, off the test classpath: `buildOutputStrict = true`, or `-Pyoriwake.buildOutputStrict` for
+     * one invocation. For a test that reads a generated fixture there. Set it on the runs that record
+     * too. Off by default.
+     */
+    public abstract val buildOutputStrict: org.gradle.api.provider.Property<Boolean>
+
+    /**
      * Turns on every setting that closes a known gap and needs no input: `strict = true`, or
      * `-Pyoriwake.strict` (in the root `gradle.properties`, for every project) for one invocation.
      * Each such setting the build sets itself keeps its value; later releases add theirs. Off by
@@ -757,6 +765,8 @@ public abstract class YoriwakeExtension {
         nestedLauncherStrict.convention(false)
         @Suppress("LeakingThis")
         wrappedActionsStrict.convention(false)
+        @Suppress("LeakingThis")
+        buildOutputStrict.convention(false)
         @Suppress("LeakingThis")
         strict.convention(false)
     }

@@ -239,6 +239,11 @@ internal class Settings(
             project, session, SettingNames.NESTED_LAUNCHER_STRICT, moduleConfiguration(project, session)?.getChild("nestedLauncherStrict"),
         )
 
+        /** `-Dyoriwake.buildOutputStrict` over the module's `<buildOutputStrict>`; null when neither is given. */
+        fun buildOutputStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
+            project, session, SettingNames.BUILD_OUTPUT_STRICT, moduleConfiguration(project, session)?.getChild("buildOutputStrict"),
+        )
+
         /** `-Dyoriwake.loadedClassesStrict` over the module's `<loadedClassesStrict>`; null when neither is given. */
         fun loadedClassesStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
             project, session, SettingNames.LOADED_CLASSES_STRICT, moduleConfiguration(project, session)?.getChild("loadedClassesStrict"),

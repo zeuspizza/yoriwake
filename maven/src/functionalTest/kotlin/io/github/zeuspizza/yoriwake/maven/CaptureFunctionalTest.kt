@@ -88,6 +88,48 @@ class CaptureFunctionalTest {
         assertFalse(same.first, same.second)
     }
 
+    @Test
+    fun `under buildOutputStrict a changed file a test reads by path under target runs that test, and without it does not`(@TempDir dir: File) {
+        val project = FunctionalMaven.copy(FunctionalMaven.demo, dir)
+        File(project, ".gitignore").writeText("target/\n.yoriwake/\n")
+        File(project, "lib/src/test/java/dev/demo/lib/FixtureTest.java").writeText(
+            """
+            package dev.demo.lib;
+            import org.junit.jupiter.api.Test;
+            class FixtureTest {
+                @Test void reads() throws Exception {
+                    java.nio.file.Files.readString(java.nio.file.Path.of("target/fixture/stamp.txt"));
+                }
+            }
+            """.trimIndent()
+        )
+        git(project, "init", "-q")
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "demo")
+        fun stamp(value: String) = File(project, "lib/target/fixture/stamp.txt").apply { parentFile.mkdirs() }.writeText(value).also { Thread.sleep(50) }
+        fun select(vararg flags: String) =
+            FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD", *flags).succeeded().output
+        val strict = "-Dyoriwake.buildOutputStrict"
+        stamp("a")
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", strict).succeeded()
+        // Its test runs after the reader, so the window it opens in their JVM holds no other.
+        File(project, "lib/src/main/java/dev/demo/lib/Greeter.java").appendText("\n// edited\n")
+
+        // The files Surefire writes for its fork are there or gone after a run, and no test's read.
+        val same = select(strict)
+        assertFalse("Running dev.demo.lib.FixtureTest" in same, same)
+
+        stamp("b")
+        val off = select()
+        assertFalse("Running dev.demo.lib.FixtureTest" in off, off)
+        val changed = select(strict)
+        assertTrue("Running dev.demo.lib.FixtureTest" in changed, changed)
+        assertContains(changed, "lib/target/fixture/stamp.txt (changed)")
+        val offered = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib").succeeded().output
+        assertContains(offered, "buildOutputStrict closes a gap")
+        assertContains(offered, "<buildOutputStrict>true</buildOutputStrict>")
+    }
+
     @ParameterizedTest(name = "Maven {0}")
     @ValueSource(strings = ["3.9.16", "4.0.0-rc-7"])
     fun `a full run captures each module and dates its map`(version: String, @TempDir dir: File) {

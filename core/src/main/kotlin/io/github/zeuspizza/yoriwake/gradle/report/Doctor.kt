@@ -523,6 +523,8 @@ internal object Doctor {
         val mapReads: () -> List<String>? = { null },
         /** The tracked resources of the task git wrote with `\r\n` here ([DoctorGaps.convertedText]); null when git could not say. */
         val convertedText: () -> List<String>? = { emptyList() },
+        /** The build output the task's map records its tests reading by path ([ReadByPath.readsNow]); null when it does not say. */
+        val buildOutputReads: () -> List<String>? = { emptyList() },
     ) {
         /** Whether a run declines this task, so that nothing is recorded or selected for it. */
         val declined: Boolean get() = scopeRefusal != null || runDecline != null

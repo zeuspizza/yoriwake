@@ -31,7 +31,8 @@ guess.
   generated from git state, the clock or the environment (a `git.properties`, a build date or
   revision in a manifest) runs everything when it changed; see [Generated files on the test
   classpath](#generated-files-on-the-test-classpath). A build-directory file off the classpath,
-  put there by hand or by a build step, is never seen as a change.
+  put there by hand or by a build step, is never seen as a change, unless
+  [`buildOutputStrict`](#closing-the-known-gaps) is set.
 - **Changed classes.** A changed Java, Kotlin, Groovy or Scala source stands for the classes the
   build compiled from it: those of its package in its own module's output whose `SourceFile` is that
   file. A nested or local type is named as compiled (`Outer$Inner`, `Outer$1Local`), a typealias or
@@ -1429,8 +1430,8 @@ in 0.10.0 too.
   runtime classpath, such as a fixture under `build/` a test opens with `File`, is build state and
   never a change, so one generated from git state, the clock or the environment can change while
   every tracked source stays the same. A test that asserts on its content is skipped when nothing
-  else selects it. Pin such tests, or put the file on the test classpath, where it [counts by
-  content](#generated-files-on-the-test-classpath).
+  else selects it. Set [`buildOutputStrict`](#closing-the-known-gaps), pin such tests, or put the
+  file on the test classpath, where it [counts by content](#generated-files-on-the-test-classpath).
 - **Build steps that write into the working tree.** A file outside the build directories that a
   build step writes during a capture, such as a generator writing into `src/`, was touched while the
   tests ran, so it counts as changed on every selecting run until a capture in which nothing writes
@@ -2513,7 +2514,8 @@ The settings it suggests come in three blocks, never mixed:
   tracked text resource this checkout holds with other line endings than git keeps;
   `javaAgentStrict` for a Java agent the test JVM starts with that is neither JaCoCo's nor reviewed;
   `nestedLauncherStrict` for a pattern that switches yoriwake's JUnit Platform listener off;
-  `wrappedActionsStrict` for a build that wraps the test task's actions; and, for
+  `wrappedActionsStrict` for a build that wraps the test task's actions; `buildOutputStrict` for a
+  file under a build directory the map records a test opening by path; and, for
   the build, `trustedMaps` for a CI file that restores the map on pull requests
   without the action and without a trusted list ([how to write one](#who-can-write-the-map-you-restore)).
 - **Opt-ins that run fewer tests** are the settings that can skip a test the safe rule would run
@@ -2588,7 +2590,9 @@ offers gets a history, printed per task after the replay section and written to 
   - `javaAgentStrict`: a commit's paths do not show what a Java agent rewrites;
   - `nestedLauncherStrict`: a commit's paths do not show whether a test starts a JUnit launcher;
   - `wrappedActionsStrict`: a commit's paths do not show what a wrapper around the test task's
-    actions does.
+    actions does;
+  - `buildOutputStrict`: a file under a build directory is no commit's, so its paths do not show
+    when one changed.
 - **Cost:** from the replay alone, which decides `pathIgnoreNodeStrict` and `pathIgnoreDefaults =
   false` at every commit as rows of their own (never in a combined row or a recommendation): the
   tests the setting runs beyond the default's over every judged commit (`pathIgnoreDefaults = false`
@@ -2776,6 +2780,28 @@ element.
   unwrapped. The doctor offers it, and explain says so, when the
   actions are wrapped by the time the task graph is ready, whatever tasks it holds; a build that
   wraps only the tasks that will run, or from a `doFirst`, is the run's to find.
+- `buildOutputStrict`: a file under a build directory that is not on the test classpath is build
+  state, so a test that opens one by path, such as a fixture a task generates under `build/`, is
+  skipped when only that file changed ([What is not supported](#what-is-not-supported)). Set,
+  each such file the recording saw a test JVM open counts by its content: a changed one runs the
+  tests that read it, from each test JVM's first read on (`shares-jvm-with-change`), and one that
+  is gone runs every test (`classpath-files-changed`). An archive read whole counts by its
+  entries. A file written after the test task started, by a test or by a task running beside it,
+  has no known content: the tests that read it run on every selecting run, which names it.
+  Opening a file through `java.nio.file` counts as a read even to write it. So have the tests
+  write outside the build directory, or list a file no test outcome depends on in `stampedFiles`.
+  One a test deletes again counts for nothing while it stays gone; one the build then writes
+  again runs its readers. A complement run leaves a test out only while each file the selecting
+  run's map names holds what that run saw; one written while the map's tests ran, or read only by
+  a test the map does not hold, is not compared. On Gradle a test task whose files changed is not
+  up to date, and the results of a task whose tests read such files, or whose map does not say,
+  are kept out of the build cache. Set it on the runs that record too: a map recorded without it
+  runs every test (`classpath-files-unrecorded`) until one is recorded with it. What stays
+  unseen: a class file, which counts as its class; a directory or an archive a test only lists,
+  or looks a name up in; a file whose existence or size it only checks; a read by another process
+  or by code the recording could not observe; and a build directory outside the root project or
+  of a build this one includes. The doctor offers it when the map records a test JVM reading such
+  a file and it is still there.
 
 `strict` turns on every such setting that needs no input from you: today `pathIgnoreNodeStrict`,
 `pathIgnoreDefaults = false` and each of the settings above, and each such setting a later release
@@ -3451,7 +3477,8 @@ What it cannot see:
 
 - a file the test runtime classpath does not hold, such as a fixture git ignores that a test reads
   by its path. Changed between the two runs, it is in neither stamp: the classpath digest reads the
-  content only of what the classpath holds;
+  content only of what the classpath holds. Under [`buildOutputStrict`](#closing-the-known-gaps)
+  the record names those under a build directory, with their content;
 - environment variables, which are in no stamp: a test that reads one runs with whatever the
   complement run has.
 
@@ -3571,7 +3598,8 @@ the Gradle plugin.
   five. So are the settings that
   [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
   `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>`, `<lineEndingsStrict>`,
-  `<javaAgentStrict>`, `<nestedLauncherStrict>` and `<strict>`, each overridden by its `-D`.
+  `<javaAgentStrict>`, `<nestedLauncherStrict>`, `<buildOutputStrict>` and `<strict>`, each
+  overridden by its `-D`.
   `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
   `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
   (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for

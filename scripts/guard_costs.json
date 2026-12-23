@@ -70,6 +70,7 @@
   "functional/BootClassPathFunctionalTest": {"baseline": 32, "guard": 25},
   "functional/BranchPolicyFunctionalTest": {"baseline": 30, "guard": 25},
   "functional/BuildEditByEffectFunctionalTest": {"baseline": 37, "guard": 32},
+  "functional/BuildOutputReadByPathFunctionalTest": {"baseline": 40, "guard": 25},
   "functional/CaptureFunctionalTest": {"baseline": 28, "guard": 27},
   "functional/ChangeShapesFunctionalTest": {"baseline": 42, "guard": 41},
   "functional/ChangedBytesFunctionalTest": {"baseline": 27, "guard": 20},

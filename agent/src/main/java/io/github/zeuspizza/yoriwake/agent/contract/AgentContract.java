@@ -438,6 +438,12 @@ public final class AgentContract {
     public static final String STAMP_LATE_CONFIGURATION_NOTE = "configuration-late";
 
     /**
+     * A selection record note, only under {@code buildOutputStrict}: a digest of each file under a build
+     * directory the map's tests read by path, as the tests started.
+     */
+    public static final String STAMP_READ_BY_PATH_NOTE = "read-by-path";
+
+    /**
      * Ends each writer's own copy of its decisions, {@code decisions.tsv.<pid>-<start>-<writer>.part}. The
      * parts hold the whole task. {@link #DECISIONS_FILE} is last-writer-wins across test JVMs until
      * a build merges the parts into it, as Gradle's does once the test task ends.

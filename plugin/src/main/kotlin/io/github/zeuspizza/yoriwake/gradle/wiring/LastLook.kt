@@ -7,6 +7,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
+import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
@@ -208,14 +209,18 @@ internal class LastLook(
         /**
          * [classpath] digested as the comparing action did: a selecting run's table, with its
          * dependencies, when the hand-over carries homes; else a complement's walk of build output.
+         * With either, the files under `buildOutputStrict` it carries.
          */
-        internal fun again(classpath: Collection<File>, compared: Compared): ClasspathFiles.Walk =
-            if (compared.homes.isEmpty()) ClasspathFiles.walk(
+        internal fun again(classpath: Collection<File>, compared: Compared): ClasspathFiles.Walk {
+            val text = compared.text()
+            val walk = if (compared.homes.isEmpty()) ClasspathFiles.walk(
                 classpath, compared.buildDirs, compared.rootDir, classes = compared.classes,
-                text = compared.text(), gradleUserHome = compared.gradleUserHome,
+                text = text, gradleUserHome = compared.gradleUserHome,
             )
             // Every file read again, never through the build's digests: this look exists to see what changed since.
-            else ClasspathFiles.table(classpath, compared.buildDirs, compared.rootDir, compared.homes, text = compared.text())
+            else ClasspathFiles.table(classpath, compared.buildDirs, compared.rootDir, compared.homes, text = text)
+            return walk.plus(ReadByPath.again(compared.digests, compared.rootDir, text))
+        }
 
         /**
          * Why the run may no longer leave tests out, given what a comparing action handed over
@@ -231,20 +236,22 @@ internal class LastLook(
             if (compared == null) {
                 return "the classpath files it compared could not be read back before the test JVM started"
             }
-            return when (val now = runCatching { walk(compared) }.getOrElse { ClasspathFiles.Walk.Refused(it.toString()) }) {
+            val then = ReadByPath.plain(compared.digests)
+            return when (val walked = runCatching { walk(compared) }.getOrElse { ClasspathFiles.Walk.Refused(it.toString()) }) {
                 is ClasspathFiles.Walk.Refused ->
-                    "this task's classpath files could not be digested again before the test JVM started (${now.reason})"
-                is ClasspathFiles.Walk.Found -> ClasspathFiles.compare(compared.digests, now.digests)
-                    .let { moved -> ClasspathFiles.Moved(moved.files - ClasspathFiles.stamped(moved, compared.stamped, compared.rootDir)) }
-                    .let { moved ->
+                    "this task's classpath files could not be digested again before the test JVM started (${walked.reason})"
+                is ClasspathFiles.Walk.Found -> ReadByPath.plain(walked.digests).let { now -> ClasspathFiles.Moved(ClasspathFiles.compare(then, now).files, ReadByPath.paths(compared.digests)) to now }
+                    .let { (moved, now) ->
+                        ClasspathFiles.Moved(moved.files - ClasspathFiles.stamped(moved, compared.stamped, compared.rootDir), moved.byPath) to now
+                    }
+                    .let { (moved, now) ->
                         val filters = compared.normalization?.filters()
-                        ClasspathFiles.Moved(
-                            moved.files - ClasspathFiles.normalized(moved, compared.digests, now.digests, filters, classpath, compared.rootDir)
-                        )
+                        val files = moved.files - ClasspathFiles.normalized(moved, then, now, filters, classpath, compared.rootDir)
+                        ClasspathFiles.Moved(files, moved.byPath)
                     }
                     .takeUnless { it.isEmpty }
                     ?.let {
-                        "build output on this task's classpath changed after it was compared, while the task's " +
+                        "${it.subject} changed after it was compared, while the task's " +
                             "own doFirst actions ran: ${it.named()}"
                     }
             }

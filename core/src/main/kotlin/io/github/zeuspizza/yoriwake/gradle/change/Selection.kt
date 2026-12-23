@@ -429,10 +429,18 @@ internal fun classpathFilesRule(
     normalizedOut: (Map<String, Pair<String, String>>) -> Unit = {},
     /** Each built jar an edit judged by its effect renamed, by its path now to its recorded one: compared under the recorded one. */
     renamed: Map<String, String> = emptyMap(),
+    /** Whether `buildOutputStrict` is on: what the map's tests read by path under a build directory counts too ([ReadByPath]). */
+    buildOutputStrict: Boolean = false,
+    /** The files among those that were written while the map's tests ran, but for those [stamped] lists. */
+    writtenByTests: (List<String>) -> Unit = {},
     walked: (Map<String, String>) -> Unit = {},
 ): ClasspathFilesVerdict {
-    val recorded = CoverageDecoder.readClasspathFiles(mapDir)
+    val table = CoverageDecoder.readClasspathFiles(mapDir)
         ?: return ClasspathFilesVerdict.Unrecorded("the map records no digests of this task's classpath files")
+    val readByPath = ReadByPath.of(table)
+    // Without the setting a map made with it serves as one made without it.
+    val byPath = readByPath?.takeIf { buildOutputStrict }?.digests.orEmpty()
+    val recorded = ReadByPath.without(table) + byPath
     if (ClasspathFiles.DEPENDENCY_ORDER !in recorded) {
         return ClasspathFilesVerdict.Unrecorded(
             "the map records no dependencies of this task's classpath; a map recorded before they were looks like this"
@@ -444,6 +452,14 @@ internal fun classpathFilesRule(
             "the map was recorded without lineEndingsStrict, so its digests leave line endings out"
         )
     }
+    if (buildOutputStrict && readByPath == null) {
+        return ClasspathFilesVerdict.Unrecorded(
+            "the map was recorded without buildOutputStrict, so it holds no digest of the files its tests read by path under a build directory"
+        )
+    }
+    if (buildOutputStrict) {
+        writtenByTests(readByPath?.writtenBut(stamped).orEmpty())
+    }
     val walk = runCatching {
         ClasspathFiles.table(
             facts.classpathFiles(), facts.buildDirs.values, facts.rootDir, facts.dependencyHomes, text = text,
@@ -453,17 +469,20 @@ internal fun classpathFilesRule(
     return when (walk) {
         is ClasspathFiles.Walk.Refused ->
             ClasspathFilesVerdict.Unrecorded("this task's classpath files could not be digested (${walk.reason})")
-        is ClasspathFiles.Walk.Found -> ClasspathFiles.renamedRows(walk.digests.also(walked), renamed).let { current ->
+        is ClasspathFiles.Walk.Found -> ReadByPath.now(byPath.keys, facts.rootDir, text).let { now ->
+            walked(walk.digests + ReadByPath.rows(now))
+            ClasspathFiles.renamedRows(walk.digests, renamed) + ReadByPath.goneLeftOut(now, byPath)
+        }.let { current ->
             current to ClasspathFiles.compare(recorded - ClasspathFiles.BY_BYTES, current - ClasspathFiles.BY_BYTES)
         }.let { (current, all) ->
             val counted = all.files.filterKeys { !discount(it) }
-            val declared = ClasspathFiles.stamped(ClasspathFiles.Moved(counted), stamped, facts.rootDir)
+            val declared = ClasspathFiles.stamped(ClasspathFiles.Moved(counted, byPath.keys), stamped, facts.rootDir)
             if (declared.isNotEmpty()) leftOut(declared.associateWith { recorded.getValue(it) to current.getValue(it) })
             val normalized = ClasspathFiles.normalized(
                 ClasspathFiles.Moved(counted - declared), recorded, current, normalization, facts.classpathFiles(), facts.rootDir, renamed,
             )
             if (normalized.isNotEmpty()) normalizedOut(normalized.associateWith { recorded.getValue(it) to current.getValue(it) })
-            val moved = ClasspathFiles.Moved(counted - declared - normalized)
+            val moved = (counted - declared - normalized).let { ClasspathFiles.Moved(it, byPath.keys) }
             val handed = moved.traceable(facts.rootDir)
             val dependencies = moved.files.filterKeys { it.startsWith(ClasspathFiles.DEPENDENCY_PREFIX) }
             when {
@@ -541,20 +560,20 @@ internal fun InlineWidening.withClasspathFiles(
         }
         val moved = (verdict as? ClasspathFilesVerdict.Moved)?.moved ?: (verdict as? ClasspathFilesVerdict.Handed)?.moved
         if (moved != null) {
-            log("build output on this task's classpath also changed since the map was captured: ${moved.named()}")
+            log("${moved.subject} also changed since the map was captured: ${moved.named()}")
         }
         return this
     }
     if (verdict is ClasspathFilesVerdict.Handed) {
         log(
-            "build output on this task's classpath changed since the map was captured: " +
+            "${verdict.moved.subject} changed since the map was captured: " +
                 "${verdict.moved.named()}; the tests that read it run. $STAMPED_REMEDY"
         )
         return withMovedFiles(verdict.files)
     }
     val refusal = when (verdict) {
         is ClasspathFilesVerdict.Moved -> InlineWidening.refuse(
-            "build output on this task's classpath changed since the map was captured: " +
+            "${verdict.moved.subject} changed since the map was captured: " +
                 "${verdict.moved.named()}. A file generated from the commit, a property or the clock " +
                 "reaches a test through no tracked path. The whole suite runs. $STAMPED_REMEDY",
             scanExhausted = false,

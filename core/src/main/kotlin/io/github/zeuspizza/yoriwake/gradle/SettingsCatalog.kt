@@ -457,6 +457,20 @@ internal object SettingsCatalog {
         ),
         notOnMaven = "Surefire and Failsafe have no list of actions a build can wrap",
     )
+    val buildOutputStrict = Entry(
+        "buildOutputStrict", Type.Flag, false, SettingNames.BUILD_OUTPUT_STRICT, narrowing = false, Read.ALWAYS,
+        extension = "buildOutputStrict", mavenElement = "buildOutputStrict", mavenProperty = SettingNames.BUILD_OUTPUT_STRICT,
+        closes = Gap(
+            "build-output-read-by-path",
+            "a test that opens a generated file under a build directory by its path, off the test classpath, is skipped " +
+                "when only that file changed",
+            true, "true",
+            "each such file is read again before every selecting run's tests; the tests that read one written while the " +
+                "map's tests ran, such as a scratch file a test leaves under the build directory, run on every selecting run; on " +
+                "Gradle, results of a test task whose tests read such files leave the build cache; a map recorded without the setting runs every test once",
+            Level.TASK,
+        ),
+    )
     /** Turns on every setting in [COVERED_BY_STRICT] the build does not set itself. */
     val strict = Entry(
         "strict", Type.Flag, false, SettingNames.STRICT, narrowing = false, Read.ALWAYS,
@@ -475,7 +489,7 @@ internal object SettingsCatalog {
         pathIgnoreNodeStrict, stampedFiles, stampedConstants, notReadByTests, dependsOn, environmentInclude,
         systemPropertyIgnore, loadedClassesStrict, normalizationStrict, nativeReviewedStrict,
         editedTestClassStrict, otherModulesStrict, ideStateStrict, lineEndingsStrict, javaAgentStrict,
-        nestedLauncherStrict, wrappedActionsStrict, strict,
+        nestedLauncherStrict, wrappedActionsStrict, buildOutputStrict, strict,
     )
 
     /**
