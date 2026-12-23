@@ -712,6 +712,17 @@ class DoctorGapsTest {
     }
 
     @Test
+    fun `a test class that asks after a class file is offered attributeReadsStrict, and only until it is set`() {
+        val task = facts(emptyList()).copy(attributeQueries = { listOf("dev.acme.SizeTest") })
+        val offered = closes(task).single()
+        assertEquals("yoriwake { attributeReadsStrict = true }", offered.line)
+        assertTrue("dev.acme.SizeTest" in offered.details, offered.details.toString())
+        assertTrue(closes(facts(emptyList())).isEmpty())
+        assertTrue(closes(task.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.attributeReadsStrict.name to true)))).isEmpty())
+        assertTrue(Doctor.task(facts(emptyList()).copy(attributeQueries = { null }), File(root, "none")).findings.any { "size or existence" in it.sentence })
+    }
+
+    @Test
     fun `a map whose test JVMs were let into the JDK's internals is offered jdkInternalsStrict, and only until it is set`() {
         val map = File(root, "map").apply { mkdirs() }
         File(map, io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder.JDK_INTERNALS_FILE).writeText(

@@ -6,6 +6,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
 import io.github.zeuspizza.yoriwake.gradle.capture.StartOptions
 import io.github.zeuspizza.yoriwake.gradle.change.InnerDirectories
+import io.github.zeuspizza.yoriwake.gradle.bytecode.AttributeQueries
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
@@ -224,6 +225,7 @@ internal abstract class DoctorTask : DefaultTask() {
                 },
                 handed = handed.orNull?.toSet(),
                 namedInClasses = DoctorGaps.namedInClasses(classpath.getOrDefault(emptyList()), buildDirs, testClassesDirs.files),
+                attributeQueries = { AttributeQueries.inClasses(testClassesDirs.files) },
                 taskInputs = taskInputs.getOrElse(emptyList()),
                 trackedDirs = if (declined) null else service.tracked?.dirs,
                 hostEvidence = mapOf(

@@ -784,6 +784,14 @@ public abstract class YoriwakeExtension {
     public abstract val complementStampStrict: org.gradle.api.provider.Property<Boolean>
 
     /**
+     * Counts a test's query of a file's size, time, type, access or existence as a read of the file:
+     * `attributeReadsStrict = true`, or `-Pyoriwake.attributeReadsStrict` for one invocation. For tests
+     * that check a class or classpath file without opening it. Set it on the runs that record too. Off
+     * by default.
+     */
+    public abstract val attributeReadsStrict: org.gradle.api.provider.Property<Boolean>
+
+    /**
      * Counts code let into the JDK's class- or library-loading internals as having touched every class from
      * there: `jdkInternalsStrict = true`, or `-Pyoriwake.jdkInternalsStrict` for one invocation. For tests
      * that reach a class by reflection into them, or through a class defined into a JDK package. Set it on
@@ -850,6 +858,8 @@ public abstract class YoriwakeExtension {
         complementStampStrict.convention(false)
         @Suppress("LeakingThis")
         doFirstEnvironmentStrict.convention(false)
+        @Suppress("LeakingThis")
+        attributeReadsStrict.convention(false)
         @Suppress("LeakingThis")
         jdkInternalsStrict.convention(false)
         @Suppress("LeakingThis")

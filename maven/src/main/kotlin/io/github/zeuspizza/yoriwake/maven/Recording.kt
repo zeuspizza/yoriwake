@@ -297,6 +297,7 @@ internal class Recording(
             if (recordsLoaded(project)) setProperty(AgentContract.LOADED_DIR_PROPERTY, loadedDir.path)
             if (settingsOf(project)[SettingsCatalog.nativeReviewedStrict]) setProperty(AgentContract.NATIVE_REVIEWED_STRICT_PROPERTY, "true")
             if (settingsOf(project)[SettingsCatalog.nestedLauncherStrict]) setProperty(AgentContract.NESTED_LAUNCHER_STRICT_PROPERTY, "true")
+            if (settingsOf(project)[SettingsCatalog.attributeReadsStrict]) setProperty(AgentContract.ATTRIBUTE_READS_STRICT_PROPERTY, "true")
             if (settingsOf(project)[SettingsCatalog.jdkInternalsStrict]) setProperty(AgentContract.JDK_INTERNALS_STRICT_PROPERTY, "true")
             // Plain JUnit 4 is captured by rewriting its RunNotifier. Never beside the Platform: on a
             // Vintage JVM both paths would steal each other's coverage windows.

@@ -390,7 +390,7 @@ class EnvironmentFingerprintTest {
     @Test
     fun `a map recorded without a setting that records more is no match for a run with it, and a run without it compares nothing of it`() {
         val settings = mapOf(
-            "jdkInternalsStrict" to AgentContract.JDK_INTERNALS_STRICT_PROPERTY,
+            "attributeReadsStrict" to AgentContract.ATTRIBUTE_READS_STRICT_PROPERTY, "jdkInternalsStrict" to AgentContract.JDK_INTERNALS_STRICT_PROPERTY,
         )
         for ((name, property) in settings) {
             fun strict(on: Boolean) = view().copy(plain = StrictCapture.components(StrictCapture.names(mapOf(property to on.toString()))))

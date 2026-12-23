@@ -49,6 +49,10 @@ final class ResourceReads {
     private volatile boolean settled = true;
     /** How many directories are remembered at a time: enough for a loop over a few, not one per test. */
     private static final int DIRECTORIES_KEPT = 1000;
+    /** The paths whose attributes were asked for since the plan started. Read and filled only while {@link #settled}. */
+    private final java.util.Set<String> queriedPaths = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** How many of them are remembered: a suite can query a new temporary file in every test. */
+    private static final int QUERIED_KEPT = 10_000;
     /** Whether each directory checked so far is the root under another name. */
     private final Map<String, Boolean> rootAliases = new java.util.concurrent.ConcurrentHashMap<>();
     /** Under {@code aliasReadsStrict}, the project's directories a read may reach by another name; else null. */
@@ -133,17 +137,72 @@ final class ResourceReads {
                 recorder.touchNamed(AgentContract.TOUCH_JAR, absolute);
             }
             // An archive read whole is a read of every entry in it.
-            for (String form : recordedAs(absolute)) {
-                recorder.touchNamed(AgentContract.TOUCH_RESOURCE, form);
-                if (isClassOrSource(form)) {
-                    // Reached through a link whose own name does not say so.
-                    recorder.touchNamed(AgentContract.TOUCH_READ, form);
-                }
-            }
+            touchForms(recordedAs(absolute), false);
         } catch (Throwable t) {
             recorder.incomplete = "a read could not be recorded: " + t;
         } finally {
             mine[0] = false;
+        }
+    }
+
+    /**
+     * The attribute hooks' sink: the {@link File} or {@link Path} whose size, time, type, access or
+     * existence is asked for. Counts as a read of the file, there or not: what is missing now is what a
+     * change can add. A directory or an archive queried is none, since a host asks after every entry of
+     * its class path, and neither is what the JDK or the agent asks for itself.
+     */
+    void attribute(Object queried) {
+        if (queried == null || recorder.inside.get() != null) {
+            return;
+        }
+        boolean[] mine = recorder.inside.enter();
+        try {
+            String path = queried instanceof File ? ((File) queried).getPath() : queried.toString();
+            // Asked again and again in a loop: a path kept since the plan started costs no stack walk.
+            boolean keeps = settled && recorder.planStarted;
+            if (keeps && queriedPaths.contains(path)) {
+                return;
+            }
+            boolean[] throughAProxy = {false};
+            Class<?> caller = TouchRecorder.callerOfHooked(throughAProxy);
+            if (caller != null && !throughAProxy[0]
+                    && (caller.getName().startsWith(TouchRecorder.AGENT_OWN_PACKAGE) || JdkCode.isJdk(caller))) {
+                return;
+            }
+            File file = new File(path);
+            if (file.isDirectory()) {
+                return;
+            }
+            boolean named = isClassOrSource(path);
+            if (named) {
+                recorder.touchNamed(AgentContract.TOUCH_READ, path);
+                touchLinked(AgentContract.TOUCH_READ, path);
+            }
+            if (!path.endsWith(".class")) {
+                List<String> forms = recordedAs(file.getAbsolutePath());
+                if (!forms.isEmpty() && (path.endsWith(".jar") || ZipContent.holdsAZip(file))) {
+                    return;
+                }
+                touchForms(forms, named);
+            }
+            if (keeps && queriedPaths.size() < QUERIED_KEPT) {
+                queriedPaths.add(path);
+            }
+        } catch (Throwable t) {
+            recorder.incomplete = "a query of a file's attributes could not be recorded: " + t;
+        } finally {
+            mine[0] = false;
+        }
+    }
+
+    /** Touches a file's {@link #recordedAs} forms, and the class one of them names unless the path read was {@code named} for it. */
+    private void touchForms(List<String> forms, boolean named) {
+        for (String form : forms) {
+            recorder.touchNamed(AgentContract.TOUCH_RESOURCE, form);
+            if (!named && isClassOrSource(form)) {
+                // Reached through a link whose own name does not say so.
+                recorder.touchNamed(AgentContract.TOUCH_READ, form);
+            }
         }
     }
 

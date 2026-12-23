@@ -9,6 +9,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.JUNIT4_HOOK_PRO
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.NARROW_PLAIN_JUNIT4
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.NARROW_PLAIN_RUNNERS_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.LOADED_DIR_PROPERTY
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.ATTRIBUTE_READS_STRICT_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.NATIVE_REVIEWED_STRICT_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.NATIVE_TEST_IDS_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.MAP_DIR_PROPERTY
@@ -380,6 +381,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         if (strictStart.nestedLauncher) test.systemProperty(AgentContract.NESTED_LAUNCHER_STRICT_PROPERTY, "true")
         // What a map holds of the environment follows these, so a recording that has no other reason to runs again.
         ENVIRONMENT_SETTINGS.filter { values[it] }.forEach { test.inputs.property("yoriwake.${it.name}", true) }
+        if (values[SettingsCatalog.attributeReadsStrict]) test.systemProperty(ATTRIBUTE_READS_STRICT_PROPERTY, "true")
         if (values[SettingsCatalog.jdkInternalsStrict]) test.systemProperty(JDK_INTERNALS_STRICT_PROPERTY, "true")
         val recording = settings.loaded && !strictUnion
         // Why it refused, not just that it did. A build's own `test.includes`/`excludes` define

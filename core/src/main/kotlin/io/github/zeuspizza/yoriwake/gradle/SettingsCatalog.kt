@@ -553,6 +553,20 @@ internal object SettingsCatalog {
             Level.BUILD,
         ),
     )
+    val attributeReadsStrict = Entry(
+        "attributeReadsStrict", Type.Flag, false, SettingNames.ATTRIBUTE_READS_STRICT, narrowing = false, Read.ALWAYS,
+        extension = "attributeReadsStrict", mavenElement = "attributeReadsStrict", mavenProperty = SettingNames.ATTRIBUTE_READS_STRICT,
+        agentProperty = AgentContract.ATTRIBUTE_READS_STRICT_PROPERTY,
+        closes = Gap(
+            "file-attribute-reads",
+            "a test that only asks a class or classpath file's size, time or existence, such as a class-size budget, " +
+                "is skipped when that file changes",
+            true, "true",
+            "a test that asks after a project file runs when that file changes, each such query costs the recording a " +
+                "check of its caller, and a map recorded without the setting runs every test once",
+            Level.TASK,
+        ),
+    )
     val jdkInternalsStrict = Entry(
         "jdkInternalsStrict", Type.Flag, false, SettingNames.JDK_INTERNALS_STRICT, narrowing = false, Read.ALWAYS,
         extension = "jdkInternalsStrict", mavenElement = "jdkInternalsStrict", mavenProperty = SettingNames.JDK_INTERNALS_STRICT,
@@ -587,7 +601,7 @@ internal object SettingsCatalog {
         editedTestClassStrict, otherModulesStrict, ideStateStrict, lineEndingsStrict, javaAgentStrict,
         nestedLauncherStrict, wrappedActionsStrict, buildOutputStrict, aliasReadsStrict,
         jvmArgumentsStrict, zoneAndLocaleStrict, environmentReadsStrict, doFirstEnvironmentStrict,
-        complementStampStrict, jdkInternalsStrict, strict,
+        complementStampStrict, attributeReadsStrict, jdkInternalsStrict, strict,
     )
 
     /**

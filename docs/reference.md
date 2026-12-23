@@ -479,7 +479,8 @@ A jar renamed by a project version bump in a build file is compared by its entri
 recorded name ([Build file edits](#build-file-edits)).
 
 Three ways of depending on such a file are not seen, and each ran everything before 0.3.0: a test
-that only checks a changed file's size, a process the test hands the file's path to over a
+that only checks a changed file's size, unless [`attributeReadsStrict`](#closing-the-known-gaps) is
+set, a process the test hands the file's path to over a
 socket, such as a container or a server, that reads it there, and, unless
 [`aliasReadsStrict`](#closing-the-known-gaps) is set, a read through a mount or drive
 alias of a directory inside the project rather than of the project itself. A file a test writes
@@ -621,8 +622,8 @@ What it compares:
   `env:<name>`. A listed name is compared whether or not it is set;
 - with [settings of their own](#closing-the-known-gaps), the JVM's other options, the machine's time
   zone and locale, every variable the tests read, and what the test task's `doFirst` actions set;
-- whether the map was recorded under a strict setting that records more (`jdkInternalsStrict`), as
-  `strict.<setting>`, compared only by a run under that setting.
+- whether the map was recorded under a strict setting that records more (`attributeReadsStrict`,
+  `jdkInternalsStrict`), as `strict.<setting>`, compared only by a run under that setting.
 
 On Maven the system properties are the `argLine`'s `-D` arguments, `<systemProperties>`, the
 properties in the file `systemPropertiesFile` names (a file that exists and cannot be read makes the
@@ -841,7 +842,8 @@ says which of these it was.
 What the rule cannot see, each closed by [`loadedClassesStrict`](#closing-the-known-gaps):
 
 - a server, container or compiler daemon outside the test JVMs that scans the compiled classes;
-- a test that checks whether a directory exists, or a directory's or jar's time or size;
+- a test that checks whether a directory exists, or a directory's or jar's time or size, which
+  `attributeReadsStrict` does not see either;
 - a list of classes in an encoded form, in a cache outside the root project, or written by the build just before the tests start to a place that is no module's build directory;
 - a copy of the classes outside the root project;
 - a directory listed through a mount or drive that shows it, but not the whole root project, from outside;
@@ -1503,7 +1505,8 @@ in 0.10.0 too.
   - a class or source file's size, time or existence, asked without opening the file
     (`Files.size`, `File.length`, `Files.exists`), such as a test that keeps a class file under a
     byte budget. The agent sees a file opened, not its attributes read; a test that also opens or
-    loads the class is seen.
+    loads the class is seen. `attributeReadsStrict` ([Closing the known
+    gaps](#closing-the-known-gaps)) closes this case but for what it lists there.
 - **Another module's source a test finds without holding its path.** A Java, Kotlin, Groovy or
   Scala source of a module the test task does not reach counts only when one of the task's classes
   holds a path to it of two or more segments. A module the test task hands a path into, or depends
@@ -2636,8 +2639,9 @@ The settings it suggests come in three blocks, never mixed:
   or drive of this machine that shows a directory of the task's built classpath; `jvmArgumentsStrict` for
   an option of the test JVM that is no system property; `zoneAndLocaleStrict` for a test JVM that
   takes the machine's time zone or locale; `environmentReadsStrict` for a variable the map records a
-  test reading; `doFirstEnvironmentStrict` for an action the build adds to the test task; `jdkInternalsStrict`
-  where the last recording saw a test JVM let into the JDK's loading internals; and, for
+  test reading; `doFirstEnvironmentStrict` for an action the build adds to the test task; `attributeReadsStrict` for
+  a test class that asks after a file's size, time or existence and names class or source files; `jdkInternalsStrict` where the
+  last recording saw a test JVM let into the JDK's loading internals; and, for
   the build, `trustedMaps` for a CI file that restores the map on pull requests
   without the action and without a trusted list ([how to write one](#who-can-write-the-map-you-restore)),
   and `complementStampStrict` for one that runs a complement.
@@ -2727,6 +2731,7 @@ offers gets a history, printed per task after the replay section and written to 
     run;
   - `complementStampStrict`: a commit's paths do not show what differs between the job that selects
     and the one that complements it;
+  - `attributeReadsStrict`: a commit's paths do not show whether a test only asks after a changed file;
   - `jdkInternalsStrict`: a commit's paths do not show whether a test reaches a changed class
     through the JDK's internals.
 - **Cost:** from the replay alone, which decides `pathIgnoreNodeStrict` and `pathIgnoreDefaults =
@@ -3046,6 +3051,21 @@ element.
   `secretNames` lists, is keyed, or without a key only set, empty or unset, so that
   another value of it is not seen. Map: left alone. The doctor offers it when a CI file runs a
   complement without it.
+- `attributeReadsStrict`: a test that asks a class, source or classpath file's size, time or
+  existence without opening it (`Files.size`, `File.length`, `Files.exists`) is skipped when only that
+  file changed ([What is not supported](#what-is-not-supported)). Set, a query of a file's size, time,
+  type, access or existence through `java.io.File`, `java.nio.file.Files` or the default file system
+  counts as a read of the file, also one that finds no file there. A change is still told by content:
+  a new timestamp alone is none. Still not seen: a directory's or an archive's own size or time, or
+  that of an entry in an archive; what `Files.walk`, `Files.find` and `Files.walkFileTree` hand
+  on of the files they visit; an attribute view the test held before, or one it takes from an open directory;
+  whether a link leads to a directory, and to which; and a file asked after by the
+  JDK for the test (`Path.toRealPath`, `Files.isSameFile`) or by failing to create it (`File.createNewFile`). It costs the
+  recording a check of each query's caller, about 3% of the test JVMs' time on Apache Commons IO, whose
+  tests are about files, and 2% on two modules of Apache HttpClient. Set it on the runs that record: a map
+  recorded without it runs every test (`environment-changed`) until one is recorded with it. The doctor
+  offers it when a test class of the task
+  makes such a query and holds a string that names a class file, a classes directory or `src/main`.
 - `jdkInternalsStrict`: a test that reaches a class through the JDK's class- or library-loading
   internals (`Class.forName0`, a loader's protected `loadClass(String, boolean)`), or through a class
   it defined into a JDK package, is skipped when that class changes ([What is not
@@ -3888,7 +3908,8 @@ the Gradle plugin.
   `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>`, `<lineEndingsStrict>`,
   `<javaAgentStrict>`, `<nestedLauncherStrict>`, `<buildOutputStrict>`, `<aliasReadsStrict>`,
   `<jvmArgumentsStrict>`, `<zoneAndLocaleStrict>`, `<environmentReadsStrict>`,
-  `<complementStampStrict>`, `<jdkInternalsStrict>` and `<strict>`, each overridden by its `-D`.
+  `<complementStampStrict>`, `<attributeReadsStrict>`,
+  `<jdkInternalsStrict>` and `<strict>`, each overridden by its `-D`.
   `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
   `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
   (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for

@@ -295,6 +295,11 @@ internal class Settings(
             project, session, SettingNames.COMPLEMENT_STAMP_STRICT, moduleConfiguration(project, session)?.getChild("complementStampStrict"),
         )
 
+        /** `-Dyoriwake.attributeReadsStrict` over the module's `<attributeReadsStrict>`; null when neither is given. */
+        fun attributeReadsStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
+            project, session, SettingNames.ATTRIBUTE_READS_STRICT, moduleConfiguration(project, session)?.getChild("attributeReadsStrict"),
+        )
+
         /** `-Dyoriwake.jdkInternalsStrict` over the module's `<jdkInternalsStrict>`; null when neither is given. */
         fun jdkInternalsStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
             project, session, SettingNames.JDK_INTERNALS_STRICT, moduleConfiguration(project, session)?.getChild("jdkInternalsStrict"),

@@ -18,16 +18,18 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 
 /**
- * On this JDK, every hook on a grant into the JDK is found, and the one hooked method decides every
- * {@code setAccessible}.
+ * On this JDK, every hook on a file's attributes and on a grant into the JDK is found, and the one hooked
+ * method decides every {@code setAccessible}.
  */
 class JdkGrantScanTest {
 
     @Test
-    @DisplayName("every hooked grant is declared here")
+    @DisplayName("every hooked attribute query and grant is declared here")
     void declared() throws Exception {
         List<String> missing = new ArrayList<>();
-        for (String[] hook : ReadHooks.GRANTS) {
+        List<String[]> hooks = new ArrayList<>(Arrays.asList(ReadHooks.ATTRIBUTES));
+        hooks.addAll(Arrays.asList(ReadHooks.GRANTS));
+        for (String[] hook : hooks) {
             Class<?> owner = Class.forName(hook[0].replace('/', '.'));
             if (Arrays.stream(owner.getDeclaredMethods())
                     .noneMatch(m -> m.getName().equals(hook[1]) && Type.getMethodDescriptor(m).equals(hook[2]))) {

@@ -226,6 +226,46 @@ class PremainCaptureTest {
         assertFalse(touches.any { it[1] == AgentContract.TOUCH_LISTINGS_LOST }, touches.toString())
     }
 
+    /** The ways the script asks after a file, written out so that a hook gone from the agent's table fails here. */
+    private val queryWays = listOf(
+        "File.exists", "File.length", "File.lastModified", "File.isFile", "File.isDirectory", "File.isHidden",
+        "File.canRead", "File.canWrite", "File.canExecute", "Files.size", "Files.exists", "Files.notExists",
+        "Files.isRegularFile", "Files.isDirectory", "Files.isSymbolicLink", "Files.isHidden",
+        "Files.isReadable", "Files.isWritable", "Files.isExecutable", "Files.getLastModifiedTime",
+        "Files.getOwner", "Files.getPosixFilePermissions", "Files.getAttribute", "Files.readAttributes",
+        "Files.getFileAttributeView", "Files.readAttributes-class", "provider", "reflected",
+    )
+
+    /** What each way of [PremainScript]'s queries touched, by the way's name, with the strict property set or not. */
+    private fun queried(root: File, strict: Boolean): Map<String, List<String>> {
+        val run = nextRun()
+        val asked = capturing(run, root) + listOf("${AgentContract.ATTRIBUTE_READS_STRICT_PROPERTY}=true").filter { strict }
+        premain("query", root.path, run = run, properties = asked, coverage = false)
+        val worker = File(run.records, "${AgentContract.WORKER_DIR_PREFIX}7")
+        val touches = File(worker, AgentContract.TOUCHES_FILE).readLines().map(Tsv::split).filter { it.size == 3 }
+        assertFalse(touches.any { it[1] == AgentContract.TOUCH_ALL }, touches.toString())
+        return File(worker, AgentContract.INDEX_FILE).readLines().filter { it.isNotEmpty() }.map(Tsv::split)
+            .filter { "[method:" in it[4] }.associate { row ->
+                row[4].substringAfterLast("[method:").removeSuffix("]") to
+                    touches.filter { it[0] == row[0] && it[1] == AgentContract.TOUCH_RESOURCE }.map { File(it[2]).name }
+            }
+    }
+
+    @Test
+    fun `each query of a file's attributes is a read under its test when asked for, and none the JDK makes itself`() {
+        val root = root()
+        val ways = queryWays
+        ways.forEach { File(root, it).writeText("x") }
+        File(root, "classes/a").mkdirs()
+        File(root, "classes/a/there.txt").writeText("x")
+
+        val strict = queried(root, strict = true)
+        for (way in ways) assertContains(strict.getValue(way), way)
+        assertFalse("there.txt" in strict.getValue("jdk"), strict.toString())
+
+        assertEquals(emptyList(), queried(root, strict = false).values.flatten())
+    }
+
     /** What each way of the internals script was recorded as, by the way's name: {kind, value} pairs. */
     private fun intoTheJdk(strict: Boolean): Map<String, List<Pair<String, String>>> {
         val run = nextRun()
