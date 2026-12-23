@@ -41,6 +41,9 @@ import java.io.File
  * own `-javaagent` argument, which the configuration leaves out, and [secretNames] the build's, whose
  * values it holds as [SelectionRecord.configurationDigest] says.
  *
+ * On every run it also leaves the decode the scope JaCoCo's agent starts with ([StartScope]), or none
+ * when an action of the build's follows.
+ *
  * With [environment] set, under `doFirstEnvironmentStrict`, it looks at the test JVM's environment
  * again too: a recording notes what those `doFirst` changed of it, and a selecting run compares it
  * with what the map's recording noted.
@@ -60,6 +63,8 @@ internal class LastLook(
     override fun execute(task: Task) {
         val test = task as Test
         if (declinedUnderDevelocity(test)) return
+        val late = runCatching { afterLastLook(actionNames(test)) }.getOrDefault(emptyList())
+        StartScope.complete(mapDir, if (late.isEmpty()) JacocoSwap.agentScope(test) else null)
         val strict = strict.get()
         val unseen = if (strict.names.isEmpty()) null else {
             val agents = foreignAgents(test)
@@ -80,7 +85,6 @@ internal class LastLook(
             }
             return
         }
-        val late = runCatching { afterLastLook(actionNames(test)) }.getOrDefault(emptyList())
         if (selecting) {
             // A run that runs everything leaves no record.
             if (late.isEmpty() && unseen == null) finishStart(test, strict) else runCatching { File(mapDir, SelectionRecord.START_FILE).delete() }

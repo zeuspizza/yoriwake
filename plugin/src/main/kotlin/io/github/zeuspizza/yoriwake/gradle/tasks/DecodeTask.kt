@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.tasks
 
 import io.github.zeuspizza.yoriwake.gradle.YoriwakeExtension
+import io.github.zeuspizza.yoriwake.gradle.bytecode.InstrumentationScope
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.DecodeRun
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
@@ -8,6 +9,7 @@ import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
 import io.github.zeuspizza.yoriwake.gradle.wiring.TestEnvironment
 import io.github.zeuspizza.yoriwake.gradle.wiring.AfterTest
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
+import io.github.zeuspizza.yoriwake.gradle.wiring.StartScope
 import java.io.File
 import org.gradle.api.DefaultTask
 import org.gradle.api.Project
@@ -73,10 +75,6 @@ internal abstract class DecodeTask : DefaultTask() {
     abstract val undatedReason: Property<String>
 
     @get:Input
-    @get:Optional
-    abstract val effectiveScope: Property<String>
-
-    @get:Input
     abstract val isolated: Property<Boolean>
 
     /** Whether `fullRunEveryBuilds` or `fullRunEveryDays` is set, so the decode keeps their count. */
@@ -140,18 +138,21 @@ internal abstract class DecodeTask : DefaultTask() {
         // First, so a report that runs after this task reads the restored file.
         afterTest.runIfPending(taskPath, logger)
         val facts = facts
+        val scope = StartScope.take(mapDir)
         DecodeRun(
             taskPath = taskPath,
-            patterns = patterns.get(),
+            patterns = StartScope.patterns(patterns.get(), scope),
             selecting = selecting.get(),
             observing = observing.getOrElse(false),
             asksSelection = asksSelection.getOrElse(false),
             complementing = complementing.getOrElse(false),
-            wholeTask = wholeTask.getOrElse(false),
-            loadedScope = loadedScope.getOrElse(emptyList()),
+            // A union is scoped to packages only the test task's start knows.
+            wholeTask = wholeTask.getOrElse(false) && scope != null,
+            loadedScope = scope?.let { InstrumentationScope.ownedPackages(loadedScope.getOrElse(emptyList()), it.packages) }.orEmpty(),
             datesTheMap = datesTheMap.getOrElse(false),
             undatedReason = undatedReason.getOrElse(""),
-            effectiveScope = effectiveScope.orNull,
+            // What JaCoCo instrumented, read off the agent as the test JVMs started; null leaves the map without one.
+            effectiveScope = scope?.effective?.serialize(),
             isolated = isolated.getOrElse(false),
             scheduleSet = scheduleSet.getOrElse(false),
             rootDir = rootDir,
@@ -173,7 +174,8 @@ internal abstract class DecodeTask : DefaultTask() {
             secretNames = secretNames.getOrElse(emptyList()),
             secretFiles = secretFiles.getOrElse(emptyList()),
             environmentReads = testEnvironment.orNull?.let { { it.take(mapDir) } },
-            notWholeTask = notWholeTask.getOrElse(""),
+            notWholeTask = if (scope == null && wholeTask.getOrElse(false)) "the scope its test JVMs started with was not recorded"
+            else notWholeTask.getOrElse(""),
             unionFilter = unionFilter.getOrElse("").takeIf(String::isNotEmpty),
             mergesDecisions = true,
         ).run()
@@ -195,7 +197,6 @@ internal abstract class DecodeTask : DefaultTask() {
         val datesTheMap: Provider<Boolean>,
         /** Why a run that cannot date the map does not; empty when it can. */
         val undatedReason: Provider<String>,
-        val effectiveScope: Provider<String>,
         /** Whether this run forked a JVM per test class while it captured. */
         val isolated: Boolean,
         val afterTest: AfterTest,
@@ -260,7 +261,6 @@ internal abstract class DecodeTask : DefaultTask() {
                 wired.unionFilter?.let(task.unionFilter::set) ?: task.unionFilter.set("")
                 task.datesTheMap.set(wired.datesTheMap)
                 task.undatedReason.set(wired.undatedReason)
-                task.effectiveScope.set(wired.effectiveScope)
                 task.isolated.set(wired.isolated || wired.isolatedWithinBudget)
                 task.scheduleSet.set(wired.scheduleSet)
                 task.optimistic.set(wired.optimistic)

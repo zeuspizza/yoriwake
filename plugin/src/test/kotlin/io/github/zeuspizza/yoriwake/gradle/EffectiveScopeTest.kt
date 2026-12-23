@@ -55,25 +55,6 @@ class EffectiveScopeTest {
         assertEquals(EffectiveScope.HEADER + "\n", serialized)
     }
 
-    @Test
-    fun `a scope that cannot be read off the task is null, never an empty one`() {
-        assertNull(EffectiveScope.readFrom(null))
-        assertNull(EffectiveScope.readFrom(Any()))
-    }
-
-    @Test
-    fun `reads includes and excludes off whatever object the jacoco extension is`() {
-        val extension = object {
-            fun getIncludes(): List<String> = listOf("com.acme.*")
-            fun getExcludes(): List<String> = listOf("com.acme.generated.*")
-        }
-
-        assertEquals(
-            EffectiveScope(listOf("com.acme.*"), listOf("com.acme.generated.*")),
-            EffectiveScope.readFrom(extension),
-        )
-    }
-
     private val agent = "-javaagent:/x/org.jacoco.agent-0.8.12-runtime.jar"
 
     @Test

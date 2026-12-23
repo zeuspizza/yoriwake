@@ -326,4 +326,15 @@ class InstrumentationScopeTest {
 
         assertEquals(listOf("com.acme.*", "org.gen.*"), InstrumentationScope.widened(listOf("com.acme.*"), listOf(output)))
     }
+
+    @Test
+    fun `the union speaks for the compiled packages the declared ones do not cover`(@TempDir dir: File) {
+        val compiled = InstrumentationScope.compiled(
+            listOf(classes(dir, "Made.class", "com/acme/inner/Part.class", "org/gen/Made.class", "org/gen/deep/More.class")),
+        )
+
+        assertEquals(setOf("com.acme.inner", "org.gen", "org.gen.deep"), compiled.packages)
+        assertEquals(listOf("com.acme", "org.gen"), InstrumentationScope.ownedPackages(listOf("com.acme"), compiled.packages))
+        assertEquals(listOf("com.acme", "com.zeta"), InstrumentationScope.ownedPackages(listOf("com.acme", "com.zeta"), setOf("com.acme")))
+    }
 }

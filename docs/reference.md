@@ -1039,6 +1039,18 @@ same.
   tasks run. JaCoCo's Sessions page then lists one session per test, and the file is about as large
   as the run's own records under `.gradle/yoriwake`: it grows with tests times instrumented classes,
   and it is part of the test task's build cache entry.
+  - Without `includes` on the task's `jacoco` extension, yoriwake scopes JaCoCo to the build's own
+    packages: those its sources declare, and, as the test task starts, those of the main classes
+    compiled in its module and in the modules on its test classpath. Generated sources therefore
+    count from a clean checkout on. Where the `includes` would then take more than 16,000 characters,
+    about 500 separate packages, none is added and the run warns: name them in `includes`. A module
+    is not told where its classes reach the tests only inside another module's jar, or where its own
+    jar lies outside its build directory and the task does not run on its suite's classpath: name its
+    generated packages there too.
+  - `includes` the build sets are never changed. The map records the scope JaCoCo's agent starts
+    with, those a `doFirst` of the build sets among them. Where the build adds an action that runs
+    after yoriwake last looks at the task, the map records none, and a change to a class no test ran
+    runs every test.
 - **On Gradle, a run yoriwake does not instrument** leaves no execution file: Gradle removes the
   previous run's, so `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of
   data. A skipped verification has checked nothing. These runs are:

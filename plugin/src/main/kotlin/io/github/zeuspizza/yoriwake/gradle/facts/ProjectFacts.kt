@@ -30,6 +30,11 @@ internal class ProjectFacts(
      * full: one with a source set container and no Android or Kotlin Multiplatform plugin.
      */
     val sourceSets: Map<String, List<SourceSetFacts>> = emptyMap(),
+    /**
+     * Those of [sourceDirs] whose packages the compiled classes also tell: the main ones of the
+     * modules of [sourceSets].
+     */
+    val compiledSourceDirs: Set<File> = emptySet(),
 ) {
     /** Module directory to its source sets' names, for the projects of [sourceSets]. */
     val sourceSetNames: Map<String, Set<String>> get() = sourceSets.mapValues { (_, sets) -> sets.mapTo(mutableSetOf()) { it.name } }
@@ -44,6 +49,8 @@ internal class SourceSetFacts(
     val sourceDirs: List<String>,
     val output: FileCollection,
     val resourceDirs: List<String> = emptyList(),
+    /** The part of [output] that holds compiled classes. */
+    val classes: FileCollection,
 )
 
 /** [ProjectFacts] for this build, computed once and keyed by the root it was read from. */
@@ -55,6 +62,7 @@ internal fun projectFacts(project: Project, memo: BuildMemo?): ProjectFacts {
         val allSourceDirs = mutableListOf<File>()
         val buildFiles = mutableMapOf<String, String>()
         val sourceSetFacts = mutableMapOf<String, List<SourceSetFacts>>()
+        val compiledSourceDirs = mutableSetOf<File>()
         project.rootProject.allprojects.forEach { candidate ->
             buildFiles[candidate.path] = candidate.buildFile.relativeTo(project.rootDir).invariantSeparatorsPath
             moduleDirs[
@@ -84,6 +92,7 @@ internal fun projectFacts(project: Project, memo: BuildMemo?): ProjectFacts {
                 !candidate.pluginManager.hasPlugin("org.jetbrains.kotlin.multiplatform")
             ) {
                 val moduleDir = candidate.projectDir.relativeTo(project.rootDir).invariantSeparatorsPath.trim('/')
+                compiledSourceDirs += declared
                 sourceSetFacts[moduleDir] = sourceSets.map { set ->
                     SourceSetFacts(
                         set.name,
@@ -91,11 +100,12 @@ internal fun projectFacts(project: Project, memo: BuildMemo?): ProjectFacts {
                         set.allSource.srcDirs.mapNotNull { it.relativeToOrNull(project.rootDir)?.invariantSeparatorsPath?.trimEnd('/') },
                         set.output,
                         set.resources.srcDirs.mapNotNull { it.relativeToOrNull(project.rootDir)?.invariantSeparatorsPath?.trimEnd('/') },
+                        set.output.classesDirs,
                     )
                 }
             }
         }
-        ProjectFacts(moduleDirs, buildDirs, sourceDirs, allSourceDirs, buildFiles, sourceSetFacts)
+        ProjectFacts(moduleDirs, buildDirs, sourceDirs, allSourceDirs, buildFiles, sourceSetFacts, compiledSourceDirs)
     }
     val compute = { memo?.time(YoriwakePlugin.WALK_COUNTER, walk) ?: walk() }
     return if (memo == null) compute() else memo.value(YoriwakePlugin.FACTS_KEY + project.rootDir.path, compute)

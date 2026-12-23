@@ -233,39 +233,41 @@ class TestTaskWiringCharacterizationTest {
               prop yoriwake.tally.decode=true
               jvmArgs []
             #0 Execute yoriwake
+              +file .gradle/yoriwake/test-7f007aca/start-scope.pending
             #1 Execute yoriwake
             #2 Execute yoriwake
             #3 Execute yoriwake
-              log [yoriwake] :test map=<project>/.gradle/yoriwake/test-7f007aca scope=derived(dev.sample.*) includes=[dev.sample.*] nolocation=true exclloaders=[sun.reflect.DelegatingClassLoader, jdk.internal.reflect.DelegatingClassLoader] agent=true forks=1 unfiltered=yes (task includes=[] excludes=[])
             #4 Execute yoriwake
+              log [yoriwake] :test map=<project>/.gradle/yoriwake/test-7f007aca scope=derived(dev.sample.*) includes=[dev.sample.*] nolocation=true exclloaders=[sun.reflect.DelegatingClassLoader, jdk.internal.reflect.DelegatingClassLoader] agent=true forks=1 unfiltered=yes (task includes=[] excludes=[])
             #5 Execute yoriwake
-              +file .gradle/yoriwake/test-7f007aca/task-facts
             #6 Execute yoriwake
+              +file .gradle/yoriwake/test-7f007aca/task-facts
+            #7 Execute yoriwake
               +file .gradle/yoriwake/test-7f007aca/environment.pending
               +file .gradle/yoriwake/test-7f007aca/fingerprint-salt
               +file .gradle/yoriwake/test-7f007aca/test-inputs.pending
-            #7 Execute yoriwake
             #8 Execute yoriwake
-              jvmArgs [-javaagent:<project>/.gradle/yoriwake-agent/yoriwake-agent.jar]
             #9 Execute yoriwake
+              jvmArgs [-javaagent:<project>/.gradle/yoriwake-agent/yoriwake-agent.jar]
             #10 Execute yoriwake
-              +file .gradle/yoriwake/test-7f007aca/after-test.pending
             #11 Execute yoriwake
+              +file .gradle/yoriwake/test-7f007aca/after-test.pending
             #12 Execute yoriwake
-              +file .gradle/yoriwake/test-7f007aca/ran.marker
             #13 Execute yoriwake
-              +file .gradle/yoriwake/test-7f007aca/capture-head.pending
+              +file .gradle/yoriwake/test-7f007aca/ran.marker
             #14 Execute yoriwake
+              +file .gradle/yoriwake/test-7f007aca/capture-head.pending
+            #15 Execute yoriwake
               +file .gradle/yoriwake/test-7f007aca/classpath-dirs.tsv.pending
               +file .gradle/yoriwake/test-7f007aca/classpath.tsv.pending
               +file .gradle/yoriwake/test-7f007aca/jar-modules.tsv
               +file .gradle/yoriwake/test-7f007aca/resource-digests.pending
-            #15 Execute yoriwake
+            #16 Execute yoriwake
               +file .gradle/yoriwake-agent/yoriwake-agent.jar
-            #16 Execute doFirst {} action
-            #17 Execute yoriwake last look
-            #18 Execute executeTests
-            #19 Execute yoriwake
+            #17 Execute doFirst {} action
+            #18 Execute yoriwake last look
+            #19 Execute executeTests
+            #20 Execute yoriwake
               -file .gradle/yoriwake/test-7f007aca/after-test.pending
         """.trimIndent()
         assertEquals(expected, captureActions.trimEnd())
@@ -286,18 +288,20 @@ class TestTaskWiringCharacterizationTest {
               prop yoriwake.tally.decode=true
               jvmArgs []
             #0 Execute yoriwake
+              +file .gradle/yoriwake/test-7f007aca/start-scope.pending
             #1 Execute yoriwake
             #2 Execute yoriwake
             #3 Execute yoriwake
+            #4 Execute yoriwake
               prop yoriwake.run.token=<token>
               +file .gradle/yoriwake/test-7f007aca/selection-start.pending
-            #4 Execute yoriwake
-              log [yoriwake] :test map=<project>/.gradle/yoriwake/test-7f007aca scope=derived(dev.sample.*) includes=[dev.sample.*] nolocation=true exclloaders=[sun.reflect.DelegatingClassLoader, jdk.internal.reflect.DelegatingClassLoader] agent=true forks=1 unfiltered=yes (task includes=[] excludes=[])
             #5 Execute yoriwake
+              log [yoriwake] :test map=<project>/.gradle/yoriwake/test-7f007aca scope=derived(dev.sample.*) includes=[dev.sample.*] nolocation=true exclloaders=[sun.reflect.DelegatingClassLoader, jdk.internal.reflect.DelegatingClassLoader] agent=true forks=1 unfiltered=yes (task includes=[] excludes=[])
             #6 Execute yoriwake
-              prop yoriwake.change.map=<sha>,7,sha256:<sha256>
             #7 Execute yoriwake
+              prop yoriwake.change.map=<sha>,7,sha256:<sha256>
             #8 Execute yoriwake
+            #9 Execute yoriwake
               prop yoriwake.change.accountedFor=false
               prop yoriwake.change.file=<project>/.gradle/yoriwake/test-7f007aca/change-set-<process>
               prop yoriwake.internal.capture.outputDir=
@@ -306,17 +310,17 @@ class TestTaskWiringCharacterizationTest {
               log [yoriwake] :test: compared 4 compiled classes against 4 the map recorded: 0 changed with no source change behind them
               log [yoriwake] :test selecting against <sha> (merge base with main): 1 changed classes, 0 paths coverage cannot see
               log [yoriwake] :test: narrowing, so nothing is instrumented and the map is left alone. A partial run cannot produce a map worth keeping.
-            #9 Execute yoriwake
             #10 Execute yoriwake
             #11 Execute yoriwake
             #12 Execute yoriwake
             #13 Execute yoriwake
-              jvmArgs [-javaagent:<project>/.gradle/yoriwake-agent/yoriwake-agent.jar]
             #14 Execute yoriwake
+              jvmArgs [-javaagent:<project>/.gradle/yoriwake-agent/yoriwake-agent.jar]
             #15 Execute yoriwake
-              +file .gradle/yoriwake/test-7f007aca/after-test.pending
             #16 Execute yoriwake
+              +file .gradle/yoriwake/test-7f007aca/after-test.pending
             #17 Execute yoriwake
+            #18 Execute yoriwake
               +file .gradle/yoriwake/test-7f007aca/ran.marker
               -file .gradle/yoriwake/test-7f007aca/decisions.tsv
               -file .gradle/yoriwake/test-7f007aca/decisions.tsv.<pid>-<n>.part
@@ -333,16 +337,16 @@ class TestTaskWiringCharacterizationTest {
               -file .gradle/yoriwake/test-7f007aca/raw/worker-<n>/property-reads.tsv
               -file .gradle/yoriwake/test-7f007aca/raw/worker-<n>/raw-schema-version
               -file .gradle/yoriwake/test-7f007aca/raw/worker-<n>/touches.tsv
-            #18 Execute yoriwake
             #19 Execute yoriwake
             #20 Execute yoriwake
             #21 Execute yoriwake
-            #22 Execute doFirst {} action
+            #22 Execute yoriwake
+            #23 Execute doFirst {} action
               -file build/jacoco/test.exec
-            #23 Execute yoriwake last look
+            #24 Execute yoriwake last look
               -file .gradle/yoriwake/test-7f007aca/classpath-files.compared
-            #24 Execute executeTests
-            #25 Execute yoriwake
+            #25 Execute executeTests
+            #26 Execute yoriwake
               -file .gradle/yoriwake/test-7f007aca/after-test.pending
         """.trimIndent()
         assertEquals(expected, selectActions.trimEnd())
