@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.change
 
 import io.github.zeuspizza.yoriwake.gradle.change.DependencyRule.Verdict
+import io.github.zeuspizza.yoriwake.gradle.change.ModulePath.Libraries
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -94,6 +95,8 @@ class DependencyRuleTest {
         paths: List<String>,
         current: ClasspathRecord.Record?,
         jvmArguments: List<String>? = emptyList(),
+        /** Null when the host cannot tell. */
+        modulePath: Libraries? = Libraries.NONE,
         configurations: Set<String>? = setOf("implementation", "runtimeClasspath", "testRuntimeClasspath"),
         ownBuildFile: (String) -> Boolean = { it == "app/build.gradle.kts" },
         git: ChangeDetection.Runner = ChangeDetection.directRunner(root),
@@ -112,6 +115,7 @@ class DependencyRuleTest {
                 raw = { ChangeDetection.rawGit(root, it) },
                 current = { current },
                 jvmArguments = { jvmArguments ?: error("unreadable") },
+                modulePath = { modulePath ?: error("unreadable") },
                 configurations = { configurations },
                 ownBuildFile = ownBuildFile,
                 moduleProperties = moduleProperties,
@@ -407,14 +411,262 @@ class DependencyRuleTest {
     }
 
     @Test
-    fun `a transformed jar whose module descriptor declares something else forces, and one with another version alone does not`() {
+    fun `on the module path a transformed jar whose module descriptor declares something else forces, and one with another version alone does not`() {
         recordInMap(recordTransformed(modular("a1", "module lib.json { requires java.sql; }", "1.0") to "lib-json"))
         bumpJson()
-        fun decideWith(jar: File) = decide(listOf("gradle/libs.versions.toml"), recordTransformed(jar to "lib-json"))
+        fun decideWith(jar: File, modulePath: Libraries = Libraries.NAMED) =
+            decide(listOf("gradle/libs.versions.toml"), recordTransformed(jar to "lib-json"), modulePath = modulePath)
 
         assertEquals(listOf("dev.lib:lib-json"), assertIs<Verdict.Accepted>(decideWith(modular("a2", "module lib.json { requires java.sql; }", "1.1"))).modules)
         val verdict = assertIs<Verdict.Forced>(decideWith(modular("a3", "module lib.json { }", "1.1")))
         assertContains(verdict.reason, "module descriptor")
+        assertIs<Verdict.Accepted>(decideWith(modular("a3", "module lib.json { }", "1.1"), modulePath = Libraries.NONE))
+    }
+
+    /** The verdict on a bump of `lib-json` from a jar of [old] to one of [new], each entry's name with its text. */
+    private fun bumped(
+        old: List<Pair<String, String>>,
+        new: List<Pair<String, String>>,
+        modulePath: Libraries? = Libraries.ANY,
+        newName: String = "lib-json-1.1.jar",
+        recorded: (ClasspathRecord.Record) -> ClasspathRecord.Record = { it },
+    ): Verdict {
+        fun jar(name: String, entries: List<Pair<String, String>>) = File(root, "repo/$name").also { file ->
+            ZipOutputStream(file.outputStream()).use { zip ->
+                entries.forEach { (entry, text) -> zip.putNextEntry(ZipEntry(entry)); zip.write(text.toByteArray()); zip.closeEntry() }
+            }
+        }
+        val before = jar("lib-json-1.0.jar", old)
+        recordInMap(recorded(record(own, before, math)))
+        val after = jar(newName, new)
+        bumpJson()
+        return decide(
+            listOf("gradle/libs.versions.toml"),
+            record(own, after, math, identities = mapOf(after to "dev.lib:lib-json", math to "dev.lib:lib-math")), modulePath = modulePath,
+        )
+    }
+
+    private val jsonClass = "lib/json/Json.class" to "json"
+
+    /** An entry that reads as a module descriptor, whose bytes are compared where they do not parse. */
+    private val descriptor = "module-info.class" to "a descriptor"
+
+    private fun manifest(vararg lines: String) = "META-INF/MANIFEST.MF" to (listOf("Manifest-Version: 1.0") + lines).joinToString("\n", postfix = "\n\n")
+
+    /** [names] as entries that mark a jar multi-release, with [jsonClass]. */
+    private fun multiRelease(vararg names: String) =
+        listOf("META-INF/MANIFEST.MF" to "Manifest-Version: 1.0\nMulti-Release: true\n\n", jsonClass) + names.map { it to it }
+
+    @Test
+    fun `on the module path a bumped automatic module forces on another name or service, and on the class path never does`() {
+        val service = "META-INF/services/java.util.spi.ToolProvider"
+        fun named(name: String) = "META-INF/MANIFEST.MF" to "Manifest-Version: 1.0\nAutomatic-Module-Name: $name\n\n"
+        val changes = mapOf(
+            "a service file's provider" to (listOf(jsonClass, service to "lib.json.A") to listOf(jsonClass, service to "lib.json.B")),
+            "a new service file" to (listOf(jsonClass) to listOf(jsonClass, service to "lib.json.A")),
+            "the name its manifest gives it" to (listOf(named("lib.json"), jsonClass) to listOf(named("lib.json2"), jsonClass)),
+        )
+        for ((what, change) in changes) {
+            val (old, new) = change
+            val verdict = assertIs<Verdict.Forced>(bumped(old, new), what)
+            assertEquals(RefusalKind.DEPENDENCY_ADDED, verdict.kind, what)
+            assertContains(verdict.reason, "dev.lib:lib-json changed its module descriptor", message = what)
+            assertIs<Verdict.Forced>(bumped(old, new, modulePath = null), "$what, a module path that cannot be told")
+            assertIs<Verdict.Accepted>(bumped(old, new, modulePath = Libraries.NONE), what)
+        }
+        assertIs<Verdict.Forced>(bumped(listOf(jsonClass), listOf(jsonClass), newName = "lib-json2-1.1.jar"), "the name its file name gives it")
+        assertIs<Verdict.Accepted>(bumped(listOf(jsonClass), listOf(jsonClass), newName = "lib-json-1.1-jre.jar"), "a version alone")
+        assertIs<Verdict.Accepted>(
+            bumped(listOf(jsonClass, service to "# one\nlib.json.A\n"), listOf(jsonClass, service to "lib.json.A # two")), "a comment alone",
+        )
+    }
+
+    @Test
+    fun `on the module path a library that gains a package forces, and one that gains a directory without classes or loses a package does not`() {
+        val gained = "lib/fast/Fast.class" to "fast"
+        val verdict = assertIs<Verdict.Forced>(bumped(listOf(jsonClass), listOf(jsonClass, gained)))
+        assertEquals(RefusalKind.DEPENDENCY_ADDED, verdict.kind)
+        assertContains(verdict.reason, "adds the package lib.fast")
+        assertIs<Verdict.Accepted>(bumped(listOf(jsonClass), listOf(jsonClass, gained), modulePath = Libraries.NONE))
+
+        // A directory the old jar held, with other directories or a resource in it and no class.
+        assertContains(assertIs<Verdict.Forced>(bumped(listOf(jsonClass), listOf(jsonClass, "lib/Top.class" to "top"))).reason, "adds the package lib,")
+        val resource = "lib/fast/data.txt" to "data"
+        assertIs<Verdict.Forced>(bumped(listOf(jsonClass, resource), listOf(jsonClass, resource, gained)))
+        assertContains(
+            assertIs<Verdict.Forced>(bumped(multiRelease(), multiRelease("META-INF/versions/11/lib/fast/Fast.class"))).reason, "adds the package lib.fast",
+        )
+
+        assertIs<Verdict.Accepted>(bumped(listOf(jsonClass), listOf(jsonClass, resource)))
+        assertIs<Verdict.Accepted>(bumped(listOf(jsonClass, gained), listOf(jsonClass)))
+        assertIs<Verdict.Accepted>(bumped(listOf(jsonClass), listOf(jsonClass, "META-INF/tools/T.class" to "t")))
+    }
+
+    @Test
+    fun `on the module path a library that declares its module gains a package with any file, and one with another module's name does not`() {
+        val resource = "lib/fast/data.txt" to "data"
+        // The JDK then looks for the package's classes in this module alone, where a later jar held them.
+        assertContains(
+            assertIs<Verdict.Forced>(bumped(listOf(descriptor, jsonClass), listOf(descriptor, jsonClass, resource))).reason, "adds the package lib.fast",
+        )
+        assertContains(
+            assertIs<Verdict.Forced>(bumped(listOf(descriptor, jsonClass), listOf(descriptor, jsonClass, "lib/data.txt" to "data"))).reason,
+            "adds the package lib,",
+        )
+        val versioned = multiRelease("META-INF/versions/9/module-info.class")
+        assertIs<Verdict.Forced>(bumped(versioned, versioned + resource))
+        assertIs<Verdict.Accepted>(bumped(versioned, versioned + ("META-INF/services/lib.Service" to "lib.json.A")), "its descriptor names its services")
+    }
+
+    @Test
+    fun `where the module path holds only libraries that name their module, any other narrows, and one that starts to name it forces`() {
+        val named = manifest("Automatic-Module-Name: lib.json")
+        val gained = "lib/fast/Fast.class" to "fast"
+        val inferred = Libraries.NAMED
+
+        assertIs<Verdict.Accepted>(bumped(listOf(manifest(), jsonClass), listOf(manifest(), jsonClass, gained), modulePath = inferred))
+        assertIs<Verdict.Forced>(bumped(listOf(named, jsonClass), listOf(named, jsonClass, gained), modulePath = inferred))
+        assertIs<Verdict.Forced>(bumped(listOf(descriptor, jsonClass), listOf(descriptor, jsonClass, gained), modulePath = inferred))
+        // The name its file name gave it already, which put it nowhere.
+        assertIs<Verdict.Forced>(bumped(listOf(manifest(), jsonClass), listOf(named, jsonClass), modulePath = inferred))
+        assertIs<Verdict.Forced>(bumped(listOf(named, jsonClass), listOf(manifest(), jsonClass), modulePath = inferred))
+    }
+
+    @Test
+    fun `a module gone from the module path forces, and one gone from the class path does not`() {
+        val named = jar("repo/lib-math-1.0.jar", "lib/math/Add.class", "module-info.class")
+        recordInMap(record(own, jsonOld, named))
+        bumpJson()
+        fun without(modulePath: Libraries) = decide(listOf("gradle/libs.versions.toml"), record(own, jsonOld), modulePath = modulePath)
+
+        for (modulePath in listOf(Libraries.NAMED, Libraries.ANY)) {
+            assertContains(assertIs<Verdict.Forced>(without(modulePath)).reason, "takes dev.lib:lib-math off this task's module path")
+        }
+        assertEquals(listOf("dev.lib:lib-math"), assertIs<Verdict.Accepted>(without(Libraries.NONE)).modules)
+
+        jar("repo/lib-math-1.0.jar", "lib/math/Add.class")
+        recordInMap(record(own, jsonOld, named))
+        assertIs<Verdict.Accepted>(without(Libraries.NAMED))
+    }
+
+    @Test
+    fun `a class that moves between a multi-release jar's versions and its base names its directory`() {
+        fun directories(old: String, new: String) =
+            assertIs<Verdict.Accepted>(bumped(multiRelease(old), multiRelease(new), modulePath = Libraries.NONE)).directories
+        val plain = "lib/json/Extra.class"
+
+        // Java 17 finds the class in the one jar and not in the other.
+        assertTrue("lib/json/" in directories("META-INF/versions/21/$plain", plain))
+        assertTrue("lib/json/" in directories(plain, "META-INF/versions/21/$plain"))
+        assertTrue("lib/json/" in directories("META-INF/versions/21/$plain", "META-INF/versions/17/$plain"))
+        assertTrue("/" in directories("META-INF/versions/21/extra.txt", "META-INF/versions/17/extra.txt"))
+        assertTrue("lib/json/" in directories("META-INF/versions/21/lib/json/", "lib/json/"), "its entry alone")
+        assertTrue("lib/json/" in directories("META-INF/versions/21/lib/json/", "META-INF/versions/17/lib/json/"), "its entry alone")
+        assertEquals(false, "lib/json/" in directories("META-INF/versions/21/$plain", "META-INF/versions/21/$plain"))
+        assertEquals(false, "lib/json/" in directories("META-INF/versions/8/$plain", "META-INF/versions/7/$plain"), "no JDK reads these")
+    }
+
+    @Test
+    fun `a versioned copy of what a multi-release jar's base holds names no plain directory`() {
+        val json = jsonClass.first
+        val base = multiRelease("lib/", "lib/json/")
+        val copies = multiRelease("lib/", "lib/json/", "META-INF/versions/9/lib/json/", "META-INF/versions/9/$json", "META-INF/versions/21/$json")
+
+        for ((old, new) in listOf(base to copies, copies to base)) {
+            assertEquals(
+                emptyList(),
+                assertIs<Verdict.Accepted>(bumped(old, new, modulePath = Libraries.ANY)).directories.filter { it.startsWith("lib/") || it == "/" },
+            )
+        }
+    }
+
+    @Test
+    fun `on the module path a package an older JDK finds now is added, and one only a newer JDK finds now is not`() {
+        fun fast(version: Int) = (if (version == 0) "" else "META-INF/versions/$version/") + "lib/fast/Fast.class"
+
+        for ((old, new) in listOf(21 to 0, 21 to 17)) {
+            val verdict = assertIs<Verdict.Forced>(bumped(multiRelease(fast(old)), multiRelease(fast(new))), "$old to $new")
+            assertContains(verdict.reason, "adds the package lib.fast")
+        }
+        assertIs<Verdict.Accepted>(bumped(multiRelease(fast(17)), multiRelease(fast(21))))
+    }
+
+    @Test
+    fun `on the module path a library whose descriptor only a newer JDK finds gains a package with a class or any file`() {
+        val versioned = multiRelease("META-INF/versions/11/module-info.class")
+        for (gained in listOf("lib/fast/data.txt", "lib/fast/Fast.class")) {
+            assertContains(assertIs<Verdict.Forced>(bumped(versioned, versioned + (gained to "x")), gained).reason, "adds the package lib.fast")
+        }
+        // A file its package held for a newer JDK already; an older one takes the class alone for a package.
+        val data = versioned + ("lib/fast/data.txt" to "data")
+        assertIs<Verdict.Forced>(bumped(data, data + ("lib/fast/Fast.class" to "x")))
+        assertIs<Verdict.Accepted>(bumped(data, data + ("lib/fast/more.txt" to "x")))
+    }
+
+    @Test
+    fun `where Gradle infers the module path, a library that names its module forces when its manifest moves to or from the start of the jar`() {
+        val named = manifest("Automatic-Module-Name: lib.json")
+
+        assertIs<Verdict.Forced>(bumped(listOf(jsonClass, named), listOf(named, jsonClass), modulePath = Libraries.NAMED))
+        assertIs<Verdict.Forced>(bumped(listOf(named, jsonClass), listOf(jsonClass, named), modulePath = Libraries.NAMED))
+        assertIs<Verdict.Accepted>(bumped(listOf(jsonClass, named), listOf(named, jsonClass), modulePath = Libraries.NONE))
+        assertIs<Verdict.Accepted>(bumped(listOf(jsonClass, manifest()), listOf(manifest(), jsonClass), modulePath = Libraries.ANY), "it names no module")
+        assertIs<Verdict.Accepted>(bumped(listOf(jsonClass, named, descriptor), listOf(named, jsonClass, descriptor), modulePath = Libraries.NAMED), "its descriptor needs no manifest")
+    }
+
+    /** As a record yoriwake 0.11.0 wrote: the names' digests and what the manifest gives the class loader. */
+    private fun before012(record: ClasspathRecord.Record) = ClasspathRecord.Record(
+        record.entries, record.dirs.mapValues { (_, rows) -> rows.filterKeys { it.endsWith("/") || it == ClasspathRecord.MANIFEST } },
+    )
+
+    @Test
+    fun `a record without a module descriptor forces a bump on the module path alone`() {
+        assertContains(
+            assertIs<Verdict.Forced>(bumped(listOf(jsonClass), listOf(jsonClass, "lib/json/B.class" to "b"), recorded = ::before012)).reason, "the map does not record",
+        )
+        val verdict = assertIs<Verdict.Accepted>(
+            bumped(listOf(jsonClass), listOf(jsonClass, "lib/json/B.class" to "b"), modulePath = Libraries.NONE, recorded = ::before012),
+        )
+        assertEquals(listOf("lib/json/"), verdict.directories)
+    }
+
+    @Test
+    fun `a directory's entry that comes or goes names the directory and the one above it`() {
+        fun directories(old: List<Pair<String, String>>, new: List<Pair<String, String>>, recorded: (ClasspathRecord.Record) -> ClasspathRecord.Record = { it }) =
+            assertIs<Verdict.Accepted>(bumped(old, new, modulePath = Libraries.NONE, recorded = recorded)).directories
+        val entry = "lib/json/" to ""
+
+        assertEquals(listOf("lib/", "lib/json/"), directories(listOf(jsonClass), listOf(entry, jsonClass)))
+        assertEquals(listOf("lib/", "lib/json/"), directories(listOf(entry, jsonClass), listOf(jsonClass)))
+        assertEquals(emptyList(), directories(listOf(entry, jsonClass), listOf(entry, jsonClass)))
+        assertEquals(listOf("lib/", "lib/empty/"), directories(listOf(jsonClass), listOf(jsonClass, "lib/empty/" to "")))
+        // An older record does not say which entries the jar had.
+        assertEquals(listOf("lib/", "lib/json/"), directories(listOf(jsonClass), listOf(entry, jsonClass), ::before012))
+        assertEquals(
+            listOf("META-INF/versions/11/lib/", "META-INF/versions/11/lib/json/", "lib/", "lib/json/"),
+            directories(multiRelease(), multiRelease("META-INF/versions/11/lib/json/")).filter { "lib/" in it },
+        )
+    }
+
+    @Test
+    fun `a versioned class of a multi-release jar counts under its plain name`() {
+        val versioned = "META-INF/versions/11/lib/json/Extra.class"
+
+        assertTrue("lib/json/" in assertIs<Verdict.Accepted>(bumped(multiRelease(), multiRelease(versioned))).directories)
+        assertEquals(false, "lib/json/" in assertIs<Verdict.Accepted>(bumped(listOf(jsonClass), listOf(jsonClass, versioned to "x"))).directories)
+        // `lib-math`, later on the classpath, holds this class.
+        assertEquals(
+            RefusalKind.DEPENDENCY_SHADOWS,
+            assertIs<Verdict.Forced>(bumped(multiRelease(), multiRelease("META-INF/versions/11/lib/math/Add.class"), modulePath = Libraries.NONE)).kind,
+        )
+        // Later on the classpath too, and only under its versioned name.
+        ZipOutputStream(math.outputStream()).use { zip ->
+            multiRelease("META-INF/versions/11/lib/math/Sub.class").forEach { (name, text) -> zip.putNextEntry(ZipEntry(name)); zip.write(text.toByteArray()); zip.closeEntry() }
+        }
+        assertEquals(
+            RefusalKind.DEPENDENCY_SHADOWS,
+            assertIs<Verdict.Forced>(bumped(listOf(jsonClass), listOf(jsonClass, "lib/math/Sub.class" to "x"), modulePath = Libraries.NONE)).kind,
+        )
     }
 
     @Test
@@ -528,6 +780,7 @@ class DependencyRuleTest {
                 raw = { ChangeDetection.rawGit(root, it) },
                 current = { current },
                 jvmArguments = { emptyList() },
+                modulePath = { Libraries.NONE },
                 configurations = { null },
                 ownBuildFile = { it == "pom.xml" },
                 maven = DependencyRule.Maven(poms = { listOf("pom.xml") }, outsideParent = { outsideParent }),

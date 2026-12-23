@@ -233,6 +233,8 @@ internal object ClasspathFiles {
         maxFiles: Int = MAX_FILES,
         text: TrackedText = TrackedText(rootDir),
         digests: DigestMemo? = null,
+        /** Whether the build's own class files are walked too, as [walk]'s `classes`. */
+        classes: Boolean = false,
     ): Walk {
         val root = rootDir.absoluteFile
         val roots = buildDirs.map { File(it).absoluteFile } + root
@@ -311,7 +313,7 @@ internal object ClasspathFiles {
         transforms.beside(transformedEntries).forEach { (key, digest) -> rows["$DEPENDENCY_PREFIX$GRADLE_USER_HOME/$key"] = digest }
         rows[DEPENDENCY_ORDER] = sha256(ByteArrayInputStream(order.joinToString("\n").toByteArray()))
         return when (val walk = walk(
-            classpath, buildDirs, rootDir, maxFiles, text = text, dependency = { homeOf(it) != null },
+            classpath, buildDirs, rootDir, maxFiles, classes, text = text, dependency = { homeOf(it) != null },
             gradleUserHome = gradleUserHome, spent = named.files,
         )) {
             is Walk.Refused -> walk
@@ -596,7 +598,16 @@ internal object ClasspathFiles {
         val isEmpty: Boolean get() = files.isEmpty()
 
         /** What moved, as a report's sentence starts with it. */
-        val subject: String get() = if (files.keys.any(byPath::contains)) "build output this task's tests read" else "build output on this task's classpath"
+        val subject: String get() {
+            val dependency = files.keys.any { it.startsWith(DEPENDENCY_PREFIX) }
+            val read = files.keys.any(byPath::contains)
+            return when {
+                dependency && read -> "what this task's tests read"
+                dependency -> "a dependency on this task's classpath"
+                read -> "build output this task's tests read"
+                else -> "build output on this task's classpath"
+            }
+        }
 
         /**
          * The moved files whose readers a capture records, when every move is one: a non-class file
@@ -894,9 +905,10 @@ internal object ClasspathFiles {
     internal fun digestOf(lines: List<String>): String = sha256(ByteArrayInputStream(lines.joinToString("\n").toByteArray()))
 
     /**
-     * As [wholeDigest], but a jar by each entry's name and bytes, never its entry timestamps. One a
-     * transform wrote ([transformed]) by its directory entries' names too, and whatever the file is
-     * called: Gradle may write it again with other timestamps, and the JVM opens it as a jar.
+     * As [wholeDigest], but a jar by each entry's name and bytes, never its entry timestamps: a jar
+     * made again has others. The entries of directories count, since a package scan or
+     * `getResource("a/b/")` finds a directory only by its entry. One a transform wrote
+     * ([transformed]) is read as a jar whatever it is called, as the JVM opens it.
      */
     internal fun contentDigest(entry: File, transformed: Boolean = false): String {
         if (!entry.isFile || !(transformed || entry.name.endsWith(".jar") || entry.name.endsWith(".zip"))) return wholeDigest(entry)
@@ -907,7 +919,7 @@ internal object ClasspathFiles {
     private fun entriesDigest(entry: File, transformed: Boolean = false): String {
         return runCatching {
             JarFile(entry, false).use { zip ->
-                val lines = zip.entries().asSequence().filter { transformed || !it.isDirectory }.sortedBy { it.name }
+                val lines = zip.entries().asSequence().sortedBy { it.name }
                     .map { "${it.name}\u0000${zip.getInputStream(it).use(::sha256)}" }.toList()
                 sha256(ByteArrayInputStream(lines.joinToString("\n").toByteArray()))
             }

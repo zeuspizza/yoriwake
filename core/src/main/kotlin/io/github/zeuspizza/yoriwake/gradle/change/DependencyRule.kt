@@ -1,7 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.change
 
 import java.io.File
-import java.util.zip.ZipFile
+import java.util.jar.JarFile
 
 /**
  * What `narrowDependencies` makes of a change set holding build files: a file that changes
@@ -30,6 +30,11 @@ internal object DependencyRule {
         val current: () -> ClasspathRecord.Record?,
         /** The test JVM's arguments and system property values. */
         val jvmArguments: () -> List<String>,
+        /**
+         * Which libraries the test JVM may take from the module path ([ModulePath]); a host that
+         * cannot tell throws, which counts as any. On the class path the JDK reads no descriptor.
+         */
+        val modulePath: () -> ModulePath.Libraries,
         /**
          * The configurations this task's classpaths are resolved from, with every one they extend;
          * null when they cannot be told, which forces a bump in a build script.
@@ -788,6 +793,18 @@ internal object DependencyRule {
                 }
             }
         }
+        val modulePath by lazy { runCatching { inputs.context.modulePath() }.getOrDefault(ModulePath.Libraries.ANY) }
+        fun onModulePath(vararg versions: Map<String, String>) = when (modulePath) {
+            ModulePath.Libraries.NONE -> false
+            ModulePath.Libraries.NAMED -> versions.any(ClasspathRecord::namesItsModule)
+            ModulePath.Libraries.ANY -> true
+        }
+        gone.sorted().firstOrNull { onModulePath(recorded.dirs[it].orEmpty()) }?.let {
+            return Verdict.Forced(
+                RefusalKind.DEPENDENCY_ADDED,
+                "the change in ${candidates.joinToString()} takes $it off this task's module path, and a test that asks for its modules reads no jar",
+            )
+        }
         val directories = sortedSetOf<String>()
         for (entry in moved) {
             val old = recorded.dirs[entry.identity].orEmpty()
@@ -799,18 +816,16 @@ internal object DependencyRule {
                         "`Multi-Release`), or the map does not record it, so other files may be on the class path",
                 )
             }
-            if (old[ClasspathRecord.DESCRIPTOR] != new[ClasspathRecord.DESCRIPTOR]) {
-                return Verdict.Forced(
-                    RefusalKind.DEPENDENCY_ADDED,
-                    "the bumped ${entry.identity}, which an artifact transform wrote, changed its module descriptor, or the map does " +
-                        "not record it, so the test JVM may load other modules before anything is recorded",
-                )
+            asModule(entry.identity, old, new)?.let { why ->
+                if (onModulePath(old, new)) {
+                    return Verdict.Forced(RefusalKind.DEPENDENCY_ADDED, "$why, which the tests see on the module path before anything is recorded")
+                }
             }
-            val changed = (old.keys + new.keys).filter { dir ->
-                dir != ClasspathRecord.MANIFEST && dir != ClasspathRecord.DESCRIPTOR &&
-                    (old[dir] == null || old[dir] != new[dir] || old[dir] == ClasspathFiles.UNREADABLE)
+            val changed = (ClasspathRecord.names(old) + ClasspathRecord.names(new)).filter { dir ->
+                old[dir] == null || old[dir] != new[dir] || old[dir] == ClasspathFiles.UNREADABLE
             }
             directories += changed
+            directories += movedEntries(old, new)
             shadowed(entry, changed, current)?.let { return it }
         }
         // A key two files share (`classes.jar`, `classes.jar#2`) may pass from a moved module to another
@@ -831,6 +846,31 @@ internal object DependencyRule {
     }
 
     /**
+     * What the JDK's module system sees changed between the [old] and [new] rows of the library
+     * [identity], or null: its descriptor, or a package new to it. A class of a package no module has
+     * is looked for in no jar, so a test that found none left no lookup to select it by.
+     */
+    private fun asModule(identity: String, old: Map<String, String>, new: Map<String, String>): String? {
+        val recorded = old[ClasspathRecord.DESCRIPTOR]
+            ?: return "the bumped $identity may declare another module than before (the map does not record its module descriptor)"
+        if (recorded != new[ClasspathRecord.DESCRIPTOR]) return "the bumped $identity changed its module descriptor (its name, services or what it requires and exports)"
+        return ClasspathRecord.addedPackage(old, new)
+            ?.let { "the bumped $identity adds the package ${it.removeSuffix("/").replace('/', '.')}" }
+    }
+
+    /**
+     * The directories a lookup of one whose own entry came or went was recorded in: `a/b/` for
+     * `getResource("a/b/")`, `a/` for `getResource("a/b")`, and the same under the plain name of one a
+     * multi-release jar holds for some version. An older yoriwake's record does not say which entries
+     * the jar had, so each it has now counts.
+     */
+    private fun movedEntries(old: Map<String, String>, new: Map<String, String>): List<String> {
+        val before = ClasspathRecord.directoryEntries(old)
+        val now = ClasspathRecord.directoryEntries(new)
+        return (before.keys + now.keys).filter { before[it] != now[it] }.flatMap { listOf(it, ClasspathRecord.parentOf(it.removeSuffix("/"))) }
+    }
+
+    /**
      * [DEPENDENCY_SHADOWS][RefusalKind.DEPENDENCY_SHADOWS] when a class of [entry]'s new jar, in one of
      * the [changed] directories, is also held by an entry after it: a test that found the class there
      * reached the later entry, and the lookup that missed in this jar was answered, so nothing records it.
@@ -839,8 +879,8 @@ internal object DependencyRule {
         if (changed.isEmpty()) return null
         val file = entry.file ?: return null
         val classes = runCatching {
-            ZipFile(file).use { zip ->
-                zip.entries().asSequence().map { it.name }
+            JarFile(file, false).use { jar ->
+                namesOf(jar)
                     .filter { it.endsWith(".class") && (it.substringBeforeLast('/', "").let { d -> if (d.isEmpty()) "/" else "$d/" }) in changed }
                     .toList()
             }
@@ -851,13 +891,20 @@ internal object DependencyRule {
             val otherFile = other.file ?: continue
             val held = when {
                 otherFile.isDirectory -> classes.firstOrNull { File(otherFile, it).isFile }
-                otherFile.isFile -> runCatching { ZipFile(otherFile).use { zip -> classes.firstOrNull { zip.getEntry(it) != null } } }
+                otherFile.isFile -> runCatching { JarFile(otherFile, false).use { jar -> namesOf(jar).let { names -> classes.firstOrNull(names::contains) } } }
                     .getOrElse { return shadows(entry, "${otherFile.name} could not be listed") }
                 else -> null
             }
             if (held != null) return shadows(entry, "${other.identity} also holds $held")
         }
         return null
+    }
+
+    /** The names a class loader finds [jar]'s entries by, a multi-release jar's versioned ones included. */
+    private fun namesOf(jar: JarFile): Set<String> {
+        val multiRelease = ClasspathRecord.isMultiRelease(jar.manifest?.mainAttributes)
+        return jar.entries().asSequence().map { it.name }
+            .flatMapTo(linkedSetOf()) { name -> listOfNotNull(name, if (multiRelease) ClasspathRecord.plainName(name) else null) }
     }
 
     private fun shadows(entry: ClasspathRecord.Entry, why: String) = Verdict.Forced(

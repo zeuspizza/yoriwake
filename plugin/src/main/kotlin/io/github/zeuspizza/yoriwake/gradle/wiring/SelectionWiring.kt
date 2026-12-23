@@ -88,6 +88,7 @@ import io.github.zeuspizza.yoriwake.gradle.facts.TransformDigests
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathConfigurations
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
+import io.github.zeuspizza.yoriwake.gradle.facts.dependencyHomes
 import io.github.zeuspizza.yoriwake.gradle.facts.moduleIdentities
 import io.github.zeuspizza.yoriwake.gradle.facts.moduleProperties
 import io.github.zeuspizza.yoriwake.gradle.facts.ownBuildFile
@@ -329,6 +330,12 @@ internal fun TestTaskWiring.configureSelection(
             raw = { ChangeDetection.rawGit(rootDir, it) },
             current = { ClasspathRecord.of(classpath.files, identities.get(), buildDirs, rootDir, homes, classpathFacts.digestMemo()) },
             jvmArguments = { test.allJvmArgs + test.systemProperties.values.map { it.toString() } },
+            modulePath = {
+                modulePathOf(
+                    asksModulePath(test, test.allJvmArgs, jacoco?.isEnabled == true),
+                    test.modularity.inferModulePath.getOrElse(true), test.testClassesDirs.files,
+                )
+            },
             configurations = { configurations.get() },
             ownBuildFile = ownBuildFile(classpathFacts),
             moduleProperties = moduleProperties(classpathFacts.moduleDirs.keys),
@@ -583,7 +590,7 @@ internal fun TestTaskWiring.configureComplement(
     // A build directory outside the root holds build output the classpath stamp reads too, so the
     // last look compares it as well.
     val buildDirs = projectFacts(project, buildMemo).buildDirs.values.toList()
-    val gradleUserHome = project.gradle.gradleUserHomeDir
+    val homes = dependencyHomes(project)
     val lastLook = LastLook.handOver(mapDir)
     test.doFirst(YORIWAKE_ACTION) {
         copy.delete()
@@ -592,24 +599,23 @@ internal fun TestTaskWiring.configureComplement(
         val mismatch = identity.observe(test, again = true).mismatchWith(recorded)
             ?: runCatching { copy.parentFile.mkdirs(); writeAtomically(copy, validated) }
                 .exceptionOrNull()?.let { "its copy could not be written ($it)" }
-            // The build's own doFirst actions run after this: the last look compares the build's
-            // output on the classpath again, as the classpath stamp read it.
+            // The build's own doFirst actions run after this: the last look compares every file on
+            // the classpath the stamp read again, its class files and a jar from elsewhere included.
             ?: when (val walk = runCatching {
                 val text = TrackedText(rootDir, byBytes = lineEndingsStrict)
-                ClasspathFiles.walk(
-                    test.classpath.files, buildDirs, rootDir, classes = true, text = text, gradleUserHome = gradleUserHome,
-                ).plus(if (buildOutputStrict) ReadByPath.rows(ReadByPath.stamped(recorded.readByPath)) else emptyMap())
+                ClasspathFiles.table(test.classpath.files, buildDirs, rootDir, homes, classes = true, text = text)
+                    .plus(if (buildOutputStrict) ReadByPath.rows(ReadByPath.stamped(recorded.readByPath)) else emptyMap())
             }
                 .getOrElse { ClasspathFiles.Walk.Refused(it.toString()) }) {
-                is ClasspathFiles.Walk.Refused -> "the build output on its classpath, which could not be digested (${walk.reason})"
+                is ClasspathFiles.Walk.Refused -> "the files on its classpath, which could not be digested (${walk.reason})"
                 is ClasspathFiles.Walk.Found ->
                     runCatching {
                         LastLook.write(
-                            mapDir, rootDir, buildDirs, classes = true, walk.digests, gradleUserHome = gradleUserHome,
+                            mapDir, rootDir, buildDirs, classes = true, walk.digests, homes,
                             lineEndingsStrict = lineEndingsStrict,
                         )
                     }
-                        .exceptionOrNull()?.let { "the build output on its classpath, which could not be written to ${lastLook.name} ($it)" }
+                        .exceptionOrNull()?.let { "the files on its classpath, which could not be written to ${lastLook.name} ($it)" }
             }
         if (mismatch != null) {
             val reason = "the ${AgentContract.SELECTION_FILE} for ${test.path} in $where differs from this run in $mismatch"

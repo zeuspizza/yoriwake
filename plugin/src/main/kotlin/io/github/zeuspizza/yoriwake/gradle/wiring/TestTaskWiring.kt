@@ -49,6 +49,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.StrictCapture
 import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
 import io.github.zeuspizza.yoriwake.gradle.capture.ValueDigests
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
+import io.github.zeuspizza.yoriwake.gradle.change.ModulePath
 import io.github.zeuspizza.yoriwake.gradle.change.CaptureStart
 import io.github.zeuspizza.yoriwake.gradle.change.CaptureStartSource
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
@@ -1657,6 +1658,24 @@ internal fun untrustedAction(test: Test, jacocoOn: Boolean): String? {
         }
     }
     return null
+}
+
+/**
+ * Whether [test]'s own options, with [jvmArguments], hand its JVM a module path, or an action no
+ * record shows ([untrustedAction]) may still add one: it runs after the comparison.
+ */
+internal fun asksModulePath(test: Test, jvmArguments: List<String>, jacocoOn: Boolean): Boolean =
+    ModulePath.asked(jvmArguments) { test.environment[it]?.toString() } || untrustedAction(test, jacocoOn) != null
+
+/**
+ * Which libraries a test task's JVM may take from the module path: any when its options may hand it
+ * one ([asks], from [asksModulePath]); when Gradle [infers] one, as it does where the compiled
+ * [testClasses] declare a module, only those that name theirs, since it leaves the rest on the class path.
+ */
+internal fun modulePathOf(asks: Boolean, infers: Boolean, testClasses: Collection<File>): ModulePath.Libraries = when {
+    asks -> ModulePath.Libraries.ANY
+    infers && ModulePath.declares(testClasses, automatic = true) -> ModulePath.Libraries.NAMED
+    else -> ModulePath.Libraries.NONE
 }
 
 /**
