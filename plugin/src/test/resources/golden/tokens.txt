@@ -22,6 +22,7 @@ audit-blocker	test-jvm-unsupported
 audit-state	DO NOT ENABLE
 audit-state	NARROWING ONLY
 audit-state	NO CONCLUSION
+audit-state	NO TESTS
 audit-state	WORTH IT
 capture-mode	isolated
 capture-mode	mixed
@@ -82,6 +83,7 @@ doctor-finding	native-scan-limits
 doctor-finding	native-unreviewed
 doctor-finding	no-base
 doctor-finding	no-map
+doctor-finding	no-tests
 doctor-finding	not-attached
 doctor-finding	not-checked
 doctor-finding	one-class-width

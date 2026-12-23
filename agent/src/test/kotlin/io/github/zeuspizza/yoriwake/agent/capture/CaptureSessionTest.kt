@@ -458,6 +458,7 @@ class CaptureSessionTest {
         session.finished(alpha, null)
         session.started(beta)
         session.finished(beta, null)
+        shutDown(session)
 
         assertEquals(
             listOf("ABORTED" to alpha, "FAILED" to beta, "SUCCESSFUL" to alpha, "SUCCESSFUL" to beta),

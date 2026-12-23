@@ -39,11 +39,66 @@ class AuditAndExplainFunctionalTest {
         assertContains(output, "[yoriwake] app surefire:test (default-test): ")
         val map = File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }
         assertTrue(File(map, "audit.json").isFile, "no audit.json in $map")
-        // The run recorded its framework, and the script that measures the toll times Maven's run.
+        // The run recorded its framework, and measuring the toll times Maven's run.
         val lib = output.substringAfter("[yoriwake] lib surefire:test (default-test): ").substringBefore("[yoriwake] app surefire:test")
         assertContains(lib, "UNMEASURED")
         assertFalse("framework-unknown" in lib, lib)
-        assertContains(lib, "run scripts/measure-toll.sh, which times `mvn verify` twice")
+        assertContains(lib, "time two full runs of `mvn verify`, one as usual and one with -Dyoriwake.enabled=false")
+    }
+
+    @Test
+    fun `a module and an execution with no tests say so, and are no alarm`(@TempDir dir: File) {
+        val project = committed(dir)
+        File(project, "pom.xml").edit {
+            it.replace("<module>kotlin</module>\n    <module>modp</module>", "<module>tools</module>")
+        }
+        File(project, "tools").mkdirs()
+        File(project, "tools/pom.xml").writeText(File(project, "app/pom.xml").readText()
+            .replace("<artifactId>app</artifactId>", "<artifactId>tools</artifactId>").replace(Regex("(?s)<dependencies>.*</dependencies>"), ""))
+        File(project, "tools/src/main/java/dev/demo/tools").mkdirs()
+        File(project, "tools/src/main/java/dev/demo/tools/Tool.java").writeText("package dev.demo.tools;\npublic class Tool { public int one() { return 1; } }\n")
+        // Integration tests bound where there are none: the module's test classes are unit tests alone.
+        File(project, "app/pom.xml").edit {
+            it.replace(
+                "<artifactId>app</artifactId>",
+                "<artifactId>app</artifactId>\n  <build><plugins><plugin><artifactId>maven-failsafe-plugin</artifactId><version>3.5.6</version>" +
+                    "<executions><execution><goals><goal>integration-test</goal><goal>verify</goal></goals></execution></executions></plugin></plugins></build>",
+            )
+        }
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "a module with no tests")
+        val tools = "tools surefire:test (default-test)"
+        val integration = "app failsafe:integration-test (default)"
+
+        val run = FunctionalMaven.run(maven, project, "verify").succeeded().output
+
+        assertContains(run, "[yoriwake] $tools: no test classes here, so there is nothing to record")
+        assertContains(run, "[yoriwake] $integration: no tests ran here, so there is nothing to record")
+        assertFalse("recorded no coverage" in run, run)
+
+        val audit = FunctionalMaven.run(maven, project, "yoriwake:audit").succeeded().output
+        for (name in listOf(tools, integration)) assertContains(audit, "[yoriwake] $name: NO TESTS -- $name: no tests here")
+        assertFalse("NO CONCLUSION" in audit, audit)
+        assertEquals(1, Regex("The plugin version that wrote this map").findAll(audit).count(), audit)
+
+        // Before anything is compiled too: there is no test source.
+        val doctor = FunctionalMaven.run(maven, project, "clean", "yoriwake:doctor", "-pl", "lib,tools").succeeded().output
+        assertContains(doctor.substringAfter("[yoriwake] $tools").lineSequence().drop(1).first(), "no test classes, so there is nothing to record or select")
+        assertFalse("BLOCKS" in doctor, doctor)
+        val ok = doctor.lines().filter { "[yoriwake]   ok " in it && "the same as for another task" !in it && "no test" !in it }
+        assertEquals(ok.distinct(), ok, "a check was printed for two modules")
+    }
+
+    @Test
+    fun `a doctor before the first run leaves nothing git reports, and flags no file of yoriwake's own`(@TempDir dir: File) {
+        val project = committed(dir)
+
+        val output = FunctionalMaven.run(maven, project, "yoriwake:doctor", "-pl", "lib").succeeded().output
+
+        assertContains(output, "no map in .yoriwake yet")
+        assertFalse("git could not tell tracked from untracked" in output, output)
+        assertEquals("", git(project, "status", "--porcelain"), output)
+        assertFalse(output.lines().any { "widens" in it && ".yoriwake/" in it }, output)
     }
 
     @Test
@@ -193,7 +248,8 @@ class AuditAndExplainFunctionalTest {
             )
         }
         git(project, "commit", "-q", "-am", "an argLine without the agent")
-        FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
+        val declined = FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded().output
+        assertContains(declined, "Start this module's <argLine> with @{argLine}")
 
         val output = FunctionalMaven.run(maven, project, "yoriwake:audit", "-pl", "lib").succeeded().output
 
@@ -345,7 +401,9 @@ class AuditAndExplainFunctionalTest {
         val output = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:explain", "-pl", "lib", "-Dyoriwake.base=HEAD")
             .succeeded().output
 
-        assertContains(output, "[yoriwake] lib surefire:test (default-test) would run everything")
+        // The module's own map directory, not the copy the goal reads.
+        assertContains(output, Regex("""\[yoriwake] lib surefire:test \(default-test\) would run everything: no map at [^\n]*[/\\]\.yoriwake[/\\]yoriwake[/\\]dev\.demo-lib-"""))
+        assertFalse("yoriwake-explain" in output, output)
         assertFalse("was not observed" in output, output)
     }
 

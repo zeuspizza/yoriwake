@@ -182,6 +182,8 @@ internal class Selection(
         explaining: Boolean = false,
         /** The map's name in a trusted-map list; differs from [mapDir]'s when explaining on a copy. */
         listedName: String = mapDir.name,
+        /** The map directory to name in what is printed; differs from [mapDir] when explaining on a copy. */
+        shownMapDir: File = mapDir,
         /** With the step's result, its base and the extra paths git does not report changed. */
         worked: (SelectingStep.Worked, String, Set<String>) -> Unit = { _, _, _ -> },
         /** What a dependency bump is judged against, with `narrowDependencies`; null leaves POMs forcing. */
@@ -207,7 +209,7 @@ internal class Selection(
             module[SettingsCatalog.testWrittenPathsUnread],
         )
         val stampedConstants = module[SettingsCatalog.stampedConstants]
-        val host = Host(name, properties)
+        val host = Host(name, properties) { line -> if (shownMapDir == mapDir) line else line.replace(mapDir.path, shownMapDir.path) }
         // Before anything here reads the map: another build can replace it until the fork has read it.
         val map = FilterRule.mapIdentity(mapDir)
         // Whatever the run kind, as on Gradle: an observing or complement run reports the pin too.
@@ -569,13 +571,17 @@ internal class Selection(
         session.userProperties.getProperty(name)?.let { Settings.parseFlag(name, it) } ?: false
 
     /** The test JVM's answers go into its run file; Maven runs no action of the build's after this. */
-    private inner class Host(override val name: String, private val properties: Properties) : SelectingStep.Host {
+    private inner class Host(
+        override val name: String,
+        private val properties: Properties,
+        private val shown: (String) -> String,
+    ) : SelectingStep.Host {
         var refused = false
             private set
 
-        override fun lifecycle(line: String) = log.info(line)
+        override fun lifecycle(line: String) = log.info(shown(line))
 
-        override fun warn(line: String) = log.warn(line)
+        override fun warn(line: String) = log.warn(shown(line))
 
         override fun refuse(kind: RefusalKind, reason: String) {
             refused = true

@@ -312,7 +312,45 @@ class AuditAndExplainFunctionalTest : FunctionalTestSupport() {
 
         assertContains(output, "NO CONCLUSION")
         assertContains(output, "instrumented")
-        assertContains(output, "measure-toll.sh")
+        assertContains(output, "https://github.com/zeuspizza/yoriwake/blob/main/scripts/measure-toll.sh")
+    }
+
+    @Test
+    fun `a build's payback is answered once, and a project with no tests is said to have none`(@TempDir dir: File) {
+        build(
+            dir,
+            "settings.gradle.kts" to "include(\"a\", \"b\", \"empty\")",
+            *listOf("a", "b", "empty").map { "$it/build.gradle.kts" to minimalBuild }.toTypedArray(),
+            *listOf("a", "b", "empty").map { "$it/${oneClass.first}" to oneClass.second }.toTypedArray(),
+            *listOf("a", "b").map { "$it/${oneTest.first}" to oneTest.second }.toTypedArray(),
+        )
+        committed(dir)
+
+        runner(dir, "test").build()
+        val first = runner(dir, "yoriwakeAuditTest").build().output
+        // From the configuration cache, which replays how many audits the build runs.
+        val again = runner(dir, "yoriwakeAuditTest").build().output
+
+        for (output in listOf(first, again)) {
+            assertEquals(1, Regex("BUILD PAYBACK").findAll(output).count(), output)
+            assertContains(output, "[yoriwake] NO TESTS -- :empty:test: no tests here, so there is nothing to record or select.")
+            assertFalse("no map at" in output, output)
+            assertFalse(":empty:test could not" in output, output)
+            assertEquals(1, Regex("The plugin version that wrote this map").findAll(output).count(), output)
+        }
+        assertContains(again, "Reusing configuration cache")
+
+        // An audit a failure kept from running does not take the answer with it.
+        File(dir, "b/build.gradle.kts").appendText("\ntasks.register(\"boom\") { doLast { error(\"boom\") } }\n" +
+            "tasks.matching { it.name == \"yoriwakeAuditTest\" }.configureEach { dependsOn(\"boom\") }\n")
+        val failed = runner(dir, "yoriwakeAuditTest", "--continue").buildAndFail().output
+        assertEquals(1, Regex("BUILD PAYBACK").findAll(failed).count(), failed)
+
+        // A first test is no longer none, before the next run records it.
+        File(dir, "empty/${oneTest.first}").apply { parentFile.mkdirs() }.writeText(oneTest.second)
+        runner(dir, ":empty:testClasses").build()
+        val written = runner(dir, ":empty:yoriwakeAuditTest").build().output
+        assertFalse("NO TESTS" in written, written)
     }
 
     /**

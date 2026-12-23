@@ -32,6 +32,8 @@ internal class RunDeclines(private val session: MavenSession, private val fork: 
         val fromRepository: List<MavenProject>,
         val junit4Provider: String? = null,
         val namedJUnit4Provider: String? = null,
+        /** Whether the POM's own `<argLine>` leaves out the property JaCoCo's `prepare-agent` sets. */
+        val ownArgLine: Boolean = false,
     ) {
         /**
          * Whether the JUnit Platform runs the tests: from Surefire 3.6.0, or with an engine added to
@@ -88,6 +90,7 @@ internal class RunDeclines(private val session: MavenSession, private val fork: 
                 named ?: junit4ProviderOf(project, configuration)
             } else null,
             namedJUnit4Provider = named,
+            ownArgLine = configuration.getChild("argLine")?.value?.takeIf(String::isNotBlank)?.let { "{argLine}" !in it } == true,
         )
     }
 
@@ -154,7 +157,8 @@ internal class RunDeclines(private val session: MavenSession, private val fork: 
         // records no coverage, whatever the agent's configuration says.
         if (facts.agentMissing) {
             val token = ScopeOutcome.NotApplied.Kind.NO_JACOCO_PLUGIN.token
-            return token to "$token: the JaCoCo agent does not reach the test JVM's argLine; every test runs and nothing is captured"
+            return token to "$token: the JaCoCo agent does not reach the test JVM's argLine; every test runs and nothing is captured" +
+                if (facts.ownArgLine) ". Start this module's <argLine> with @{argLine}, which keeps the agent jacoco-maven-plugin puts there" else ""
         }
         return null
     }

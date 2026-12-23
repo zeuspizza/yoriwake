@@ -21,7 +21,7 @@ One block per test task, each finding `ok`, `widens`, `narrows` or `BLOCKS`, wit
 ```
 [yoriwake] :test
 [yoriwake]   BLOCKS  in-JVM parallel execution is enabled via src/test/resources/junit-platform.properties, and the plugin refuses to capture under it
-[yoriwake]           -> Parallel FORKS (maxParallelForks) are unaffected and remain safe. Or an opt-in lifts this at a cost; see "Opt-ins that run fewer tests" below
+[yoriwake]           -> Parallel FORKS (maxParallelForks) are unaffected and remain safe. Or an opt-in lifts this at a cost; see "Opt-ins that run fewer tests"
 ```
 
 It runs no test and writes `doctor.json` beside the map.
@@ -327,7 +327,7 @@ Tasks, registered per `Test` task (`<Task>` is its capitalised name, e.g. `yoriw
 | Task | Meaning |
 |---|---|
 | `yoriwakeDoctor<Task>` | What yoriwake will make of this task, and what to change, [before its first run](reference.md#checking-a-build-before-its-first-run) and after. Runs no tests. Registered even on a task the plugin declined; `yoriwakeDoctor` runs it for every test task of the project. |
-| `yoriwakeAudit<Task>` | The suite's shape from its map, and every blocker with its remedy. Runs no tests. Registered even on a task the plugin declined. |
+| `yoriwakeAudit<Task>` | The suite's shape from its map, and every blocker with its remedy. Runs no tests. Registered even on a task the plugin declined. With several in one build, the last adds what the whole build's audits say of the payback. |
 | `yoriwakeExplain<Task>` | What selection would do about the current change, and which class forces a full run if one does. Compiles what the test task compiles, and runs no tests. |
 | `yoriwakeDecode<Task>` | Decodes a run's records into the map. A finalizer of the test task; you do not call it. |
 | `<task>YoriwakeIsolated` | With `-Pyoriwake.isolatedCaptureBudget`: runs the test classes the budget picked, each in its own JVM. A finalizer of the test task; you do not call it. |

@@ -39,6 +39,9 @@ internal object Audit {
 
     enum class State(val token: String) {
         NO_CONCLUSION("NO CONCLUSION"),
+
+        /** The task has no test classes, so there is nothing to record, select or judge. */
+        NO_TESTS("NO TESTS"),
         NARROWING_ONLY("NARROWING ONLY"),
         WORTH_IT("WORTH IT"),
         DO_NOT_ENABLE("DO NOT ENABLE"),
@@ -169,8 +172,17 @@ internal object Audit {
         val parallelismUnconfirmed: String? = null,
         /** Whether the last Maven run declined because the JaCoCo agent missed the test JVM's argLine, or null. */
         val agentNotOnArgLine: Boolean? = null,
+        /** Whether the last build found no compiled test class for the task, or null when it found some or did not look. */
+        val noTests: Boolean? = null,
     ) {
         companion object {
+            /**
+             * Whether [testClasses], a task's test class directories, hold no class file. False for none
+             * given: where the tests come from is then not known.
+             */
+            fun noTestClasses(testClasses: Collection<File>): Boolean =
+                testClasses.isNotEmpty() && testClasses.none { dir -> dir.walkTopDown().any { it.isFile && it.extension == "class" } }
+
             const val FILE = "task-facts"
 
             /** Names the JUnit Platform, which is the only framework this tool can deselect within. */
@@ -202,6 +214,7 @@ internal object Audit {
                     parallelismOverride = fields["parallelismOverride"]?.takeIf { it.isNotEmpty() },
                     parallelismUnconfirmed = fields["parallelismUnconfirmed"]?.takeIf { it.isNotEmpty() },
                     agentNotOnArgLine = fields["agentNotOnArgLine"]?.toBooleanStrictOrNull(),
+                    noTests = fields["noTests"]?.toBooleanStrictOrNull(),
                 )
             }
 
@@ -218,7 +231,7 @@ internal object Audit {
                         framework = framework, parallelism = parallelism, develocity = develocity,
                         agentNotOnArgLine = agentNotOnArgLine,
                         // This run's own, set by the parallelism action and the decode after this.
-                        parallelismOverride = null, parallelismUnconfirmed = null,
+                        parallelismOverride = null, parallelismUnconfirmed = null, noTests = null,
                     )
                 }
             }
@@ -254,6 +267,12 @@ internal object Audit {
                 update(mapDir) { it.copy(recordedCoverage = recorded) }
             }
 
+            /** Recorded by a build in which the task had no compiled test class; cleared by one in which it had. */
+            fun recordNoTests(mapDir: File, none: Boolean) {
+                val known = read(mapDir).noTests
+                if (none && known != true || !none && known != null) update(mapDir) { it.copy(noTests = if (none) true else null) }
+            }
+
             /** Recorded by the decode finalizer, which is the only place that counts the workers. */
             fun recordWorkers(mapDir: File, workers: Int) {
                 update(mapDir) { it.copy(workers = workers) }
@@ -287,7 +306,8 @@ internal object Audit {
                             "parallelismOverride=${next.parallelismOverride.orEmpty()}\n" +
                             "parallelismUnconfirmed=${next.parallelismUnconfirmed.orEmpty().replace('\n', ' ')}\n" +
                             // Only Maven writes it, so a Gradle task's file stays as it was.
-                            next.agentNotOnArgLine?.let { "agentNotOnArgLine=$it\n" }.orEmpty(),
+                            next.agentNotOnArgLine?.let { "agentNotOnArgLine=$it\n" }.orEmpty() +
+                            next.noTests?.let { "noTests=$it\n" }.orEmpty(),
                     )
                 }
             }
@@ -353,19 +373,16 @@ internal object Audit {
 
             /**
              * The two timings the payback verdict needs, as a host's properties hand them over, or
-             * null when [measure] is not set. The audit cannot run them itself, so they arrive from
-             * `scripts/measure-toll.sh`; [flag] is how the host spells a property on its command
-             * line (`-P`, `-D`), so the failure names what to pass.
+             * null when [measure] is not set. The audit cannot run them itself; [flag] is how the host
+             * spells a property on its command line (`-P`, `-D`), so the failure names what to pass.
              */
             fun from(measure: Boolean, instrumented: String?, uninstrumented: String?, floor: Double, flag: String): Toll? {
                 if (!measure) return null
                 if (instrumented == null || uninstrumented == null) {
                     return failed(
                         if (instrumented == null) "instrumented" else "uninstrumented",
-                        "no timing was supplied for it. Run scripts/measure-toll.sh, which times both " +
-                            "runs and calls this audit back with them, or pass " +
-                            "$flag${SettingNames.INSTRUMENTED_SECONDS} and $flag${SettingNames.UNINSTRUMENTED_SECONDS} " +
-                            "yourself. The audit cannot run them itself: " +
+                        "no timing was supplied for it. ${tollSteps(null, maven = flag == "-D")} " +
+                            "The audit cannot run them itself: " +
                             if (flag == "-P") {
                                 "a nested build on this project would wait for file locks this build is holding."
                             } else {

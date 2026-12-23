@@ -27,6 +27,7 @@ class UnionTrustTest {
         assertEquals(longRunning, filterOf(properties = mapOf("excludedGroups" to "long-running")))
         assertNotEquals(longRunning, filterOf(values = mapOf("excludedGroups" to "slow")))
         assertNotEquals(longRunning, filterOf(values = mapOf("groups" to "long-running")))
+        assertNotNull(filterOf(values = mapOf("test" to "AppTest")), "the tests the POM names are a filter too")
         assertNotEquals(
             longRunning,
             filterOf(values = mapOf("excludedGroups" to "long-running"), lists = mapOf("excludeJUnit5Engines" to listOf("junit-vintage"))),

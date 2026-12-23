@@ -114,6 +114,10 @@ internal class DecodeRun(
      * and answered null when the host cannot say.
      */
     private val environmentReads: (() -> EnvironmentFingerprint.Handed?)? = null,
+    /** Whether the host's own reports show that this run ran no test; false where they cannot say. */
+    private val noTestRan: () -> Boolean = { false },
+    /** Whether an `alwaysRun` entry that matched no test here is a warning, or only said. */
+    private val warnsOfUnmatchedPins: Boolean = true,
 ) {
 
     /** The host's console, at its three levels. */
@@ -324,7 +328,11 @@ internal class DecodeRun(
         }
         // The marker exists only when the test task actually executed; see ranMarker.
         if (!marker.delete()) {
-            logger.info("[yoriwake] $taskPath did no work; the map is left as it is")
+            // A build tool runs no task that has no test class, and the audit would then ask for a run that cannot help.
+            val none = runCatching { Audit.TaskFacts.noTestClasses(facts.testOutputFiles()) }.getOrDefault(false)
+            runCatching { Audit.TaskFacts.recordNoTests(mapDir, none) }
+            val why = if (none) "has no test classes, so there is nothing to record" else "did no work; the map is left as it is"
+            logger.info("[yoriwake] $taskPath $why")
             return
         }
         // A declined run that left a map recorded in isolation alone captured nothing on purpose.
@@ -588,6 +596,10 @@ internal class DecodeRun(
                 logger.info(
                     "[yoriwake] $taskPath selected no tests, so there was nothing to record"
                 )
+            } else if (datesTheMap && runCatching(noTestRan).getOrDefault(false)) {
+                // A filter may have left out every test this time: the map, or the next run, speaks for them.
+                if (unionFilter == null && !File(mapDir, AgentContract.COVERAGE_FILE).isFile) Audit.TaskFacts.recordNoTests(mapDir, true)
+                logger.lifecycle("[yoriwake] $taskPath: no tests ran here, so there is nothing to record")
             } else {
                 // Recorded for `yoriwakeAudit`, which would otherwise advise capturing a
                 // map that can never gain coverage.
@@ -624,7 +636,7 @@ internal class DecodeRun(
                     "[yoriwake] $taskPath map updated: ${decoded.captured} records captured, " +
                         "${decoded.total} known" +
                         (if (decoded.unattributable > 0) {
-                            ", ${decoded.unattributable} of them unattributable"
+                            ", ${decoded.unattributable} of them unattributable (they always run: $RECORDS_EXPLAINED)"
                         } else {
                             ""
                         }) +
@@ -690,7 +702,7 @@ internal class DecodeRun(
             // An observing run's own line joins these verdicts with outcomes.
             if (!observing) logger.lifecycle(line)
             merged.pinnedLine(taskPath)?.let(logger::lifecycle)
-            merged.unmatchedPinsLine(taskPath)?.let(logger::warn)
+            merged.unmatchedPinsLine(taskPath)?.let(if (warnsOfUnmatchedPins) logger::warn else logger::lifecycle)
         }.onFailure { logger.warn("[yoriwake] $taskPath could not merge its test JVMs' decision records ($it)") }
     }
 
@@ -732,6 +744,9 @@ internal class DecodeRun(
     }
 
     companion object {
+        /** Where the reference says what a record is, and what becomes of one no class could be matched to. */
+        const val RECORDS_EXPLAINED = "https://github.com/zeuspizza/yoriwake/blob/main/docs/reference.md#what-a-recording-counts"
+
         /** The same on Gradle and Maven, which both capture plain JUnit 4 as well. */
         const val NO_COVERAGE_CAUSE =
             "The JUnit Platform, plain JUnit 4 and TestNG are all captured, so a run that records " +

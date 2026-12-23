@@ -126,11 +126,12 @@ Every line carries the `[yoriwake]` prefix.
 |---|---|
 | `:test map=… scope=… includes=… agent=… forks=…` | the configuring line: what this run was set up with. Include it in bug reports. |
 | `:test selecting against <sha> (<origin>): N changed classes, M paths coverage cannot see` | selection is active, and against which base |
-| `:test of N tests discovered: reaches-change=… skipped=…` | how many tests each rule decided, over the whole task; several test JVMs are named (`in 4 test JVMs`). Ends with `Partial: <why>` when a test JVM's record is missing. Gradle only; see [What each count counts](#what-each-count-counts) |
-| `:test map updated: N records captured, M known` | a capture completed. The line ends with `S on disk`: the map's size without `raw/` and `selection.tsv`, what a CI cache keeps, before compression (absent when it could not be read) |
+| `:test of N tests discovered: reaches-change=… skipped=…` | how many tests each rule decided, over the whole task; several test JVMs are named (`in 4 test JVMs`). Ends with `Partial: <why>` when a test JVM's record is missing. On Maven one line per execution; see [What each count counts](#what-each-count-counts) |
+| `:test map updated: N records captured, M known` | a capture completed; `, K of them unattributable (they always run: …)` follows when no class could be matched to K records, whose tests then always run. See [What a recording counts](#what-a-recording-counts). The line ends with `S on disk`: the map's size without `raw/` and `selection.tsv`, what a CI cache keeps, before compression (absent when it could not be read) |
 | `:test keeps no loaded-class union: <why>. …` | a capture kept no list of the classes its test JVMs loaded: filtered for this run, a test JVM that listed nothing or did not finish, [`loadedClassesStrict`](#closing-the-known-gaps), or `-Pyoriwake.internal.loaded=false` (`-D` on Maven). Until a capture keeps one, a change to code no test executes runs everything. A filter the build script sets on every run keeps one, trusted only by runs under the same filter. On Maven, a Failsafe execution, which keeps none by design, prints no line for that reason alone |
 | `:test: <reason>, so this run's coverage was not kept and the map is as it was` | a run of the whole suite that could not date the map, such as a filtered one or one during which HEAD moved; the tests it saw fail or skip keep that outcome |
 | `:test ran but recorded no coverage, …` | something is wrong: no map was built. Alert on this one. |
+| `:test: no test classes here, …`, `:test: no tests ran here, …` | Maven: the execution has no test, so there is nothing to record. Nothing to fix; the doctor and the audit (`NO TESTS`) say the same, on Gradle too |
 | `:test would run everything: <reason>` | from `yoriwakeExplain<Task>`: what forced it |
 | `:test: <paths> changed during :test's last capture build …` | on a forced run: untracked files that force it, by where they came from, and how to list them in `pathIgnore`; see [Files written into the source tree](#files-written-into-the-source-tree) |
 | `:test: N changed tracked paths coverage cannot see force this run: <paths>. …` | on a forced run: the files git tracks that force it, five at most, and which of those `pathIgnore` could leave out; see [Paths no test reads](#paths-no-test-reads) |
@@ -158,11 +159,10 @@ Reasons, one per test:
 Files in the map directory that are meant to be read:
 
 - `decisions.tsv`: one row per test, `id <tab> included|excluded <tab> reason`. The test result
-  XML shows what ran; this shows why anything did not. On Gradle it covers every test JVM of the task
-  (`forkEvery`, `maxParallelForks`), and a `#!partial` line says when one is missing; a test JVM that
+  XML shows what ran; this shows why anything did not. It covers every test JVM of the task
+  (`forkEvery`, `maxParallelForks`, Maven's `forkCount`), and a `#!partial` line says when one is missing; a test JVM that
   was killed during a run that captured nothing leaves no trace, and its tests are absent unsaid. So
-  are those of a test JVM whose tests cleared its system properties; it prints its own summary. On
-  Maven, with `forkCount`, it holds one test JVM's tests. After the rows, `#+` lines name every rule
+  are those of a test JVM whose tests cleared its system properties; it prints its own summary. After the rows, `#+` lines name every rule
   that would run each test, not only the one that decided it, and `#>` lines the changed classes
   behind each test its coverage selected, the widest first; see
   [the contract](contract.md#decision-rules).
@@ -204,6 +204,18 @@ The counts of one task differ, because each has its own unit:
 - **`would run X of Y known tests`** (`yoriwakeExplain<Task>`): tests the map holds, not the ones the
   next run discovers.
 - **Gradle's test report:** executions, so each case of a parameterised test counts.
+
+### What a recording counts
+
+`map updated: N records captured, M known, K of them unattributable` counts records, not tests:
+
+- **captured:** what this run recorded. A record is the coverage of one test, or of the setup and
+  teardown around the tests of a class.
+- **known:** the records the map holds after the run, older ones included.
+- **unattributable:** the captured records in which no class of your build ran, or that could not be
+  told apart from another test's running at the same time in the same JVM. Such a test runs on every
+  selecting run, whatever changed: it costs time, and skips nothing. When they are most of the map, a
+  warning names the usual cause, a framework that runs tests in its own class loader.
 
 ## When it refuses to select
 
@@ -2610,11 +2622,13 @@ It also names what the map holds a guessable digest of although its name is a se
 
 Each finding is one line: its severity (`BLOCKS`, `widens`, `narrows`, `ok`), what was found, and on
 the next line what to do about it. The tokens are in the [contract](contract.md#published-tokens).
+In a build of several test tasks, what reads the same for more than one is printed once and counted or
+named for the others; each task's `doctor.json` holds all of it. A task with no tests gets one line.
 
 ```
 [yoriwake] :test
 [yoriwake]   BLOCKS  in-JVM parallel execution is enabled via src/test/resources/junit-platform.properties, and the plugin refuses to capture under it
-[yoriwake]           -> Parallel FORKS (maxParallelForks) are unaffected and remain safe. Or an opt-in lifts this at a cost; see "Opt-ins that run fewer tests" below
+[yoriwake]           -> Parallel FORKS (maxParallelForks) are unaffected and remain safe. Or an opt-in lifts this at a cost; see "Opt-ins that run fewer tests"
 ```
 
 The settings it suggests come in three blocks, never mixed:
@@ -3928,7 +3942,12 @@ the Gradle plugin.
   ```
 
 - **`-Dtest`** (or `-Dit.test` for Failsafe) makes a selecting run run every test it names
-  (`tests-named`), as `--tests` does on Gradle.
+  (`tests-named`), as `--tests` does on Gradle. A `<test>` the POM spells out is the execution's
+  own scope, as `<includes>` is: its runs record and select among those tests. One that a profile or
+  another property gives names tests for that build alone, as `-Dtest` does.
+- **`<argLine>`**: `prepare-agent` puts JaCoCo's agent in the `argLine` property, which a module's own
+  `<argLine>` replaces. Start it with that property, or nothing is recorded there
+  (`no-jacoco-plugin`): `<argLine>@{argLine} -Xmx1g</argLine>`.
 - **`runLastFailed`** (Surefire and Failsafe 3.7.0) holds only the tests that failed last time, so
   a recording run under it leaves the map as it was, like one with `-Dtest` or
   `skipAfterFailureCount`. Where no earlier run left a report or was interrupted, such as after

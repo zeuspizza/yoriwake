@@ -135,7 +135,8 @@ On Maven the line names the module and execution:
 
 `records captured` counts what this run recorded, `known` what the map holds after it. A run with
 records no class could be matched to adds `, N of them unattributable`: those tests run on every
-build, which costs speed, not safety, and a warning follows when they are most of the map.
+build, which costs speed, not safety, and a warning follows when they are most of the map
+([What a recording counts](reference.md#what-a-recording-counts)).
 
 The map is local state, not source: keep `.gradle/yoriwake/` out of git (most projects already
 ignore `.gradle/`); Maven's `.yoriwake/` carries its own `.gitignore`. Run the doctor again now: it
@@ -194,7 +195,7 @@ mvn verify -Dyoriwake.select
 ```
 
 With the select flag a run skips each test whose recorded coverage cannot reach the change, and
-runs everything when it cannot prove that safe. On Gradle it prints what each rule decided:
+runs everything when it cannot prove that safe. It prints what each rule decided:
 
 ```
 [yoriwake] :test selecting against 4009feba7f93d17f7e6e001acedef92fca21e7fa (merge base with main): 1 changed classes, 0 paths coverage cannot see
@@ -219,10 +220,8 @@ awk -F'\t' '$1 !~ /^#/ && $2 == "excluded"' .gradle/yoriwake/*/decisions.tsv
 awk -F'\t' '$1 !~ /^#/ && $2 == "excluded"' .yoriwake/yoriwake/*/decisions.tsv
 ```
 
-On Gradle the file and the `of N tests discovered` line cover every test JVM of the task. On Maven,
-which prints no such line, this file is the record of what each execution ran; with more than one
-test JVM (`forkCount`) it keeps one test JVM's rows. Each rule is explained in
-[What it prints](reference.md#what-it-prints).
+The file and the `of N tests discovered` line cover every test JVM of the task, on Maven of the
+execution. Each rule is explained in [What it prints](reference.md#what-it-prints).
 
 To ask before running anything what a selecting run would do with the change in front of you:
 

@@ -9,7 +9,9 @@ import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
 import io.github.zeuspizza.yoriwake.gradle.capture.ValueDigests
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
+import io.github.zeuspizza.yoriwake.gradle.report.CLOSES_HEADING
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
+import io.github.zeuspizza.yoriwake.gradle.report.DoctorConsole
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorScan
 import io.github.zeuspizza.yoriwake.gradle.report.GuessableDigests
 import io.github.zeuspizza.yoriwake.gradle.report.OPT_INS_HEADING
@@ -84,6 +86,44 @@ class DoctorTest {
         // Its cost is printed before its line, under the opt-ins heading.
         assertTrue(text.indexOf(OPT_INS_HEADING) < text.indexOf("recordSequentially narrows"))
         assertTrue(text.indexOf("recordSequentially narrows") < text.indexOf("if you accept that: yoriwake { recordSequentially"))
+    }
+
+    @Test
+    fun `a task with no tests gets one line, and no blocker`(@TempDir dir: File) {
+        val static = report(facts(framework = "JUnit 3 or plain test classes", host = Doctor.Host.MAVEN).copy(noTests = true), dir)
+        assertEquals(listOf(":app:test", "  ok      no test classes, so there is nothing to record or select"), Doctor.lines(static))
+
+        // What the last build found takes the place of the missing map, and hides nothing else.
+        Audit.TaskFacts.recordNoTests(dir, true)
+        val recorded = report(facts(parallelism = "a system property", host = Doctor.Host.MAVEN), dir).findings.map { it.token }
+        assertTrue("no-tests" in recorded && "no-map" !in recorded && Audit.BlockerKind.IN_JVM_PARALLELISM.token in recorded, "$recorded")
+        assertTrue(report(facts(), dir).findings.any { it.token == "no-map" }, "on Gradle the classes there now decide")
+    }
+
+    @Test
+    fun `a test task that is not test says which command records it`(@TempDir dir: File) {
+        fun supported(facts: Doctor.TaskFacts) = report(facts, dir).findings.single { it.token == Doctor.Token.SUPPORTED.token }.sentence
+
+        assertTrue("whenever it runs (`./gradlew :app:slowTest`" in supported(facts().copy(ownCommand = "./gradlew :app:slowTest")))
+        assertFalse("whenever" in supported(facts()))
+    }
+
+    @Test
+    fun `what reads the same for a second task is named, its blockers and its own findings are printed`(@TempDir dir: File) {
+        val console = DoctorConsole()
+        val parallel = "a system property"
+        val first = report(facts(parallelism = parallel), File(dir, "a"))
+        val second = report(facts(parallelism = parallel, trackedEdits = 3).copy(taskPath = ":lib:test"), File(dir, "b"))
+
+        assertEquals(Doctor.lines(first), console.lines(first))
+        val printed = console.lines(second)
+
+        assertTrue(printed.first() == ":lib:test" && printed.any { it.startsWith("  BLOCKS ") }, "$printed")
+        assertTrue(printed.any { "yoriwake configures :lib:test" in it }, "$printed")
+        assertTrue(printed.none { "framework: junit-platform" in it || it.trim() in setOf(OPT_INS_HEADING, CLOSES_HEADING) }, "$printed")
+        assertTrue(printed.any { it.startsWith("  ok      ") && it.endsWith("more checks, the same as for another task") }, "$printed")
+        assertTrue(printed.any { it.startsWith("  Settings offered here too, as for another task: ") && "`recordSequentially`" in it }, "$printed")
+        assertTrue(printed.last().startsWith("  All of it: doctor.json"), "$printed")
     }
 
     @Test

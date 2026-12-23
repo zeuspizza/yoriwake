@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.report
 
+import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.report.Audit.AUDIT_FILE
 import io.github.zeuspizza.yoriwake.gradle.report.Audit.Blocker
@@ -47,16 +48,30 @@ internal fun narrowingLines(
         add("Most-reached classes:")
         d.hubs.forEach { add("    ${percent(it.share).padStart(6)}  ${it.tests}  ${it.className}") }
     }
-    add(
-        "A class with no entry here has no executed-probe record: JaCoCo reports what ran, so " +
-            "a class that was loaded and initialised but whose methods never ran looks " +
-            "identical to one nothing ever touched."
-    )
-    add(
-        "Reachability, not savings: this counts tests, not seconds. A suite whose slowest tests " +
-            "are the ones every change reaches will read as narrow here and save nothing."
-    )
+    add(NO_ENTRY_NOTE)
+    add(REACHABILITY_NOTE)
 }
+
+private const val NO_ENTRY_NOTE =
+    "A class with no entry here has no executed-probe record: JaCoCo reports what ran, so " +
+        "a class that was loaded and initialised but whose methods never ran looks " +
+        "identical to one nothing ever touched."
+
+private const val REACHABILITY_NOTE =
+    "Reachability, not savings: this counts tests, not seconds. A suite whose slowest tests " +
+        "are the ones every change reaches will read as narrow here and save nothing."
+
+private const val DISCOVERY_NOTE =
+    "A class touched during discovery is loaded before the first test runs, usually by a " +
+        "static field, an annotation or a signature of a test class: moving that dependency " +
+        "into the tests that use it, or out of a static initialiser, narrows every change to it."
+
+// Said explicitly, so no reader assumes the map records its writer's version.
+private const val PLUGIN_VERSION_NOTE =
+    "The plugin version that wrote this map is not recorded in it and cannot be " +
+        "established: capture-commit is the host project's commit, and the schema version " +
+        "deliberately does not change for every capture-affecting fix. A map written " +
+        "before such a fix repairs itself, but only once the task has run again."
 
 /** What widens selection, as prose: which classes, and how to read them. */
 internal fun wideningLines(w: Widening): List<String> = buildList {
@@ -92,11 +107,7 @@ internal fun wideningLines(w: Widening): List<String> = buildList {
         if (w.tiedBeyond > 0) {
             add("    ${w.tiedBeyond} more classes also open windows of ${w.classes.last().tests} tests.")
         }
-        add(
-            "A class touched during discovery is loaded before the first test runs, usually by a " +
-                "static field, an annotation or a signature of a test class: moving that dependency " +
-                "into the tests that use it, or out of a static initialiser, narrows every change to it."
-        )
+        add(DISCOVERY_NOTE)
     }
     w.unobserved.forEach {
         add(
@@ -107,14 +118,56 @@ internal fun wideningLines(w: Widening): List<String> = buildList {
     }
 }
 
+private const val TOLL_LEAD = "Whether narrowing repays what instrumenting costs is UNMEASURED "
+
 /** The narrowing half only, worded so it cannot imply anything about the toll. */
-internal fun unmeasuredToll(captureTask: String) = listOf(
-    "Whether narrowing repays what instrumenting costs is UNMEASURED here, and is not " +
+internal fun unmeasuredToll(captureTask: String, maven: Boolean = false) = listOf(
+    TOLL_LEAD + "here, and is not " +
         "derivable from a map: an instrumented full run arrives before any uninstrumented one. " +
         "One project's overhead does not predict another's: it varies widely between suites. " +
-        "To measure it on this suite, run scripts/measure-toll.sh, which times `$captureTask` " +
-        "twice and calls this audit back with both timings."
+        tollSteps(captureTask, maven)
 )
+
+/** How to time the two runs in the reader's own build, and the script that does it for them. */
+internal fun tollSteps(captureTask: String?, maven: Boolean): String {
+    val flag = if (maven) "-D" else "-P"
+    val off = if (maven) "-Dyoriwake.enabled=false" else "-Pyoriwake.disabled"
+    return "To measure it on this suite, time two full runs of ${captureTask?.let { "`$it`" } ?: "its tests"}, one as usual and " +
+        "one with $off, then run this audit again with $flag${SettingNames.MEASURE_TOLL} " +
+        "$flag${SettingNames.INSTRUMENTED_SECONDS}=<seconds> $flag${SettingNames.UNINSTRUMENTED_SECONDS}=<seconds>. " +
+        "This script does all of it: $SCRIPTS/measure-toll.sh"
+}
+
+/** Where yoriwake's own scripts are: they are not in the reader's project. */
+internal const val SCRIPTS = "https://github.com/zeuspizza/yoriwake/blob/main/scripts"
+
+/**
+ * The audits one build prints. Explanations that read the same for every task (what a figure does
+ * not say, how to measure the toll, a blocker's remedy) are printed for the first task that has them;
+ * `audit.json` holds every task's whole report.
+ */
+internal class AuditConsole {
+    private val said = HashSet<String>()
+
+    /** [result]'s lines as this build prints them. */
+    @Synchronized
+    fun lines(result: Result): List<String> {
+        val remedies = result.blockers.mapNotNullTo(HashSet()) { blocker -> blocker.remedy?.let(::remedyLine) }
+        var left = 0
+        val shown = result.lines.filter { line ->
+            val repeats = (line in EXPLANATIONS || line in remedies || line.startsWith(TOLL_LEAD)) && !said.add(line)
+            if (repeats) left++
+            !repeats
+        }
+        return if (left == 0) shown else shown + "Left out here: ${if (left == 1) "an explanation" else "$left explanations"} printed for another task; $AUDIT_FILE holds them all."
+    }
+
+    private companion object {
+        val EXPLANATIONS = setOf(NO_ENTRY_NOTE, REACHABILITY_NOTE, DISCOVERY_NOTE, PLUGIN_VERSION_NOTE)
+    }
+}
+
+private fun remedyLine(remedy: String) = "      $remedy"
 
 /**
  * The blocker list as prose, never as a verdict: the terminal state says whether any of it is
@@ -133,7 +186,7 @@ internal fun blockerLines(blockers: List<Blocker>): List<String> = buildList {
     add("${blockers.size} thing(s) stop this task narrowing:")
     blockers.forEach { blocker ->
         add("  [${blocker.token}] ${blocker.detail}")
-        add("      ${blocker.remedy ?: "No remedy is known. Reported so the shape is visible."}")
+        add(remedyLine(blocker.remedy ?: "No remedy is known. Reported so the shape is visible."))
     }
 }
 
@@ -153,13 +206,7 @@ internal fun provenanceLines(provenance: Provenance): List<String> = buildList {
                 + "."
         )
     }
-    // Said explicitly, so no reader assumes the map records its writer's version.
-    add(
-        "The plugin version that wrote this map is not recorded in it and cannot be " +
-            "established: capture-commit is the host project's commit, and the schema version " +
-            "deliberately does not change for every capture-affecting fix. A map written " +
-            "before such a fix repairs itself, but only once the task has run again."
-    )
+    add(PLUGIN_VERSION_NOTE)
 }
 
 /**

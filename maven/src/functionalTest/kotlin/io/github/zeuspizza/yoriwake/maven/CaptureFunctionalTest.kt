@@ -207,7 +207,7 @@ class CaptureFunctionalTest {
 
         val output = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dtest=GreeterTest").succeeded().output
 
-        assertContains(output, "[yoriwake] lib surefire:test (default-test): the run was filtered to GreeterTest, so this run's coverage was not kept")
+        assertContains(output, "[yoriwake] lib surefire:test (default-test): the run was filtered with -Dtest=GreeterTest, so this run's coverage was not kept")
         assertEquals(dated, captureCommit(project))
     }
 
