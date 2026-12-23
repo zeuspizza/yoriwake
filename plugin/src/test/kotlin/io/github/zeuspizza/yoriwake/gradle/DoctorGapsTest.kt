@@ -219,6 +219,21 @@ class DoctorGapsTest {
         assertEquals(2, Regex("\"token\": \"closes-gap\"").findAll(text).count(), text)
     }
 
+    @Test
+    fun `the root file lists what several tasks showed in the tasks' order, whichever ran first`() {
+        val close = closes(facts(nodeProject(), named = setOf("node"))).first()
+        val given = listOf(":a:test" to "alpha", ":b:test" to "beta", ":c:test" to "gamma")
+        for (order in listOf(listOf(0, 1, 2), listOf(2, 0, 1), listOf(1, 2, 0))) {
+            val rootFile = DoctorReplay.RootFile(File(root, "doctor-${order.joinToString("")}.json"))
+            rootFile.write(DoctorReplay.Section(DoctorReplay.State.NO_TABLE, emptyList()))
+            order.map(given::get).forEach { (task, detail) -> rootFile.add(task, listOf(close.copy(details = listOf("said by all", detail)))) }
+            assertEquals(
+                listOf("said by all", "alpha", "beta", "gamma", "shown by :a:test, :b:test, :c:test"),
+                rootFile.closes.single().details, "tasks in the order $order",
+            )
+        }
+    }
+
     private val closeCount = Regex("\"token\": \"closes-gap\"")
 
     private fun keys(file: File) = listOf("", ".mark", ".holders").map { "yoriwake.doctor.rootFile$it:${file.canonicalPath}" }
@@ -299,7 +314,8 @@ class DoctorGapsTest {
             DoctorReplay.RootFile(file, build.mark).apply {
                 write(section)
                 val details = closes.single().details
-                assertEquals(listOf("shown by the CI file, twice", "shown by :b:test", "shown by :b:test"), details.takeLast(3), details.toString())
+                // What another copy wrote follows what this one's tasks showed; the last names the tasks.
+                assertEquals(listOf("shown by :b:test", "shown by the CI file, twice", "shown by :b:test"), details.takeLast(3), details.toString())
             }
             file.writeText(file.readText().replace(Regex(""", "shownBy": \[[^\]]*\]"""), ""))
             DoctorReplay.RootFile(file, build.mark).apply {
