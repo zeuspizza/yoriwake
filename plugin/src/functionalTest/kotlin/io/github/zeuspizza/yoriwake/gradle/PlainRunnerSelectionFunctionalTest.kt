@@ -138,6 +138,24 @@ class PlainRunnerSelectionFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a run that leaves out every plain JUnit 4 class passes where the build fails on a warning`(@TempDir dir: File) {
+        val (alpha, beta) = sources.filter { "/main/" in it.first }
+        val only = "\nproviders.gradleProperty(\"only\").orNull?.let { only -> tasks.test { filter { includeTestsMatching(only) } } }\n"
+        build(dir, "build.gradle.kts" to build + only, alpha, beta, sources.single { "/AlphaTest.java" in it.first })
+        committed(dir)
+        runner(dir, "test").build()
+        changeBeta(dir)
+
+        val narrowing = arrayOf("-Pyoriwake.select", "-Pyoriwake.narrowPlainRunners", "--warning-mode=fail")
+        val output = runner(dir, "test", *narrowing).build().output
+
+        assertContains(output, "plain JUnit 4 selects whole classes: 1 left out")
+
+        val mistyped = runner(dir, "test", *narrowing, "-Ponly=*AlphaTest.mistyped").buildAndFail().output
+        assertContains(mistyped, "No tests found for given includes")
+    }
+
+    @Test
     fun `an annotation entry pins a plain JUnit 4 class carrying it`(@TempDir dir: File) {
         captured(
             dir, build,

@@ -1096,6 +1096,70 @@ class SelectionFilterTest {
     private val case = VintageSuites.Case::class.java
     private val twoTests = arrayOf<Pair<Class<*>, String>>(case to "testOne", case to "testTwo")
 
+    /** Whether a run that leaves out [asked] notes that the build, with [own] as its filters, runs one of them. */
+    private fun notesABuiltTest(
+        dir: File, asked: TestDescriptor, tests: List<TestDescriptor>, vararg own: PostDiscoveryFilter, known: Boolean = true,
+    ): Boolean {
+        val filter = reachingOnly(dir, null, tests)
+        val request = LauncherDiscoveryRequestBuilder.request().filters(*own).build()
+        if (known) RequestFilters().launcherDiscoveryStarted(request)
+        try {
+            filter.visit(asked)
+        } finally {
+            if (known) RequestFilters().launcherDiscoveryFinished(request)
+        }
+        return "#!${AgentContract.LEFT_OUT_OF_THE_BUILD_NOTE}\t1" in recordOf(filter, dir).lines()
+    }
+
+    @Test
+    fun `a test left out counts for the build only when each of the build's own filters keeps it`(@TempDir dir: File) {
+        val test = Descriptor(testId("Beta"), test = true).also(Descriptor("[engine:junit-jupiter]", test = false)::addChild)
+        val keeps = PostDiscoveryFilter { FilterResult.included("") }
+        val excludes = PostDiscoveryFilter { FilterResult.excluded("") }
+        val fails = PostDiscoveryFilter { throw NoClassDefFoundError("cannot judge") }
+        fun noted(name: String, vararg own: PostDiscoveryFilter, known: Boolean = true) =
+            notesABuiltTest(File(dir, name), test, listOf(test), *own, known = known)
+
+        assertTrue(noted("none"))
+        assertTrue(noted("keeps", keeps))
+        assertFalse(noted("excludes", keeps, excludes))
+        assertFalse(noted("fails", fails))
+        assertFalse(noted("unknown", known = false))
+    }
+
+    @Test
+    fun `a test with children found is not left out of the build by its own answer`(@TempDir dir: File) {
+        val parent = Descriptor(testId("Beta"), test = true).also(Descriptor("[engine:junit-jupiter]", test = false)::addChild)
+        val child = Descriptor("${testId("Beta")}/[iteration:1]", test = true).also(parent::addChild)
+        val childless = PostDiscoveryFilter { FilterResult.includedIf(it.children.isNotEmpty()) }
+
+        assertFalse(notesABuiltTest(dir, parent, listOf(parent, child), childless))
+    }
+
+    @Test
+    fun `an engine that found no test is not a test left out of the build`(@TempDir dir: File) {
+        val engine = Descriptor("[engine:archunit]", test = false)
+
+        assertFalse(notesABuiltTest(dir, engine, listOf(engine)))
+        assertContains(recordOf(reachingOnly(dir, null, listOf(engine)).also { it.visit(engine) }, dir), "[engine:archunit]\texcluded")
+    }
+
+    @Test
+    fun `a JUnit 3 suite left out counts for the build unless the build excludes every test in it`(@TempDir dir: File) {
+        fun noted(name: String, vararg excluded: String): Boolean {
+            val runner = suiteTree(*twoTests)
+            // In no sub-suite: the runner drops such a test when the build excludes it.
+            val sub = runner.children.single()
+            runner.removeChild(sub)
+            sub.children.toList().forEach(runner::addChild)
+            val own = PostDiscoveryFilter { test -> FilterResult.includedIf(excluded.none { it in "${test.uniqueId}" }) }
+            return notesABuiltTest(File(dir, name), runner, leavesOf(runner), own)
+        }
+
+        assertTrue(noted("one", "testOne"))
+        assertFalse(noted("both", "testOne", "testTwo"))
+    }
+
     @Test
     fun `a JUnit 3 suite none of whose tests runs is left out whole, each test recorded once`(@TempDir dir: File) {
         val tests = leavesOf(suiteTree(*twoTests))

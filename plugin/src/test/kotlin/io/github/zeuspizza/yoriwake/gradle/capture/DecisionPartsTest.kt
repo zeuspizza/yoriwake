@@ -273,13 +273,14 @@ class DecisionPartsTest {
     }
 
     @Test
-    fun `a test left out by any test JVM is told apart from none left out`(@TempDir dir: File) {
-        assertFalse(DecisionParts.leftOutATest(dir))
+    fun `any test JVM's note that the build would have run a test counts, no row alone does`(@TempDir dir: File) {
+        assertFalse(DecisionParts.leftOutOfTheBuild(dir))
 
-        part(dir, "1-1", listOf(row("a")))
-        assertFalse(DecisionParts.leftOutATest(dir))
+        part(dir, "1-1", listOf(row("a", "SKIPPED")))
+        assertFalse(DecisionParts.leftOutOfTheBuild(dir))
 
-        part(dir, "2-1", listOf(row("b", "SKIPPED")))
-        assertTrue(DecisionParts.leftOutATest(dir))
+        part(dir, "2-1", listOf(row("b", "SKIPPED")), "${AgentContract.LEFT_OUT_OF_THE_BUILD_NOTE}\t1")
+        assertTrue(DecisionParts.leftOutOfTheBuild(dir))
+        assertEquals(listOf("1"), assertNotNull(merge(dir)).let { noted(dir, AgentContract.LEFT_OUT_OF_THE_BUILD_NOTE) })
     }
 }

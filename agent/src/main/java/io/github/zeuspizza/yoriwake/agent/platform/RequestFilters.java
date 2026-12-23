@@ -28,6 +28,28 @@ public final class RequestFilters implements LauncherDiscoveryListener {
         RUNNING.get().poll();
     }
 
+    /**
+     * Whether every filter the build gave this discovery keeps {@code test}; false when that cannot be
+     * told. A filter found by {@code ServiceLoader}, which is not among them, is not asked.
+     */
+    static boolean keep(TestDescriptor test) {
+        LauncherDiscoveryRequest request = RUNNING.get().peek();
+        if (request == null) {
+            return false;
+        }
+        try {
+            for (PostDiscoveryFilter filter : request.getPostDiscoveryFilters()) {
+                if (filter.apply(test).excluded()) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (Throwable unknown) {
+            // An Error too: thrown on, it would turn a test left out into one selection failed on.
+            return false;
+        }
+    }
+
     /** Whether the build leaves {@code test} out itself; false when that cannot be told. */
     static boolean exclude(TestDescriptor test) {
         LauncherDiscoveryRequest request = RUNNING.get().peek();

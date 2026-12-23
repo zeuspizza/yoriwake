@@ -105,8 +105,8 @@ import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 
 /**
  * Lets a selecting run discover no tests without failing the build (Gradle 9 fails an empty
- * test task). Reflective: the property does not exist before Gradle 9, whose notice about an empty
- * test task [LeftOutEverything] answers for the run that writes its decisions in [mapDir].
+ * test task). Reflective: the property does not exist before Gradle 9. What Gradle asks besides,
+ * [LeftOutEverything] answers for a run that writes its decisions in [mapDir].
  */
 internal fun allowAnEmptyRun(test: Test, mapDir: File? = null) {
     val setter = test.javaClass.methods.firstOrNull {
@@ -116,8 +116,9 @@ internal fun allowAnEmptyRun(test: Test, mapDir: File? = null) {
         it.name == "getFailOnNoDiscoveredTests" && it.parameterCount == 0
     }
     // Absent on Gradle 8 and earlier, where there is nothing to relax.
-    if (setter == null && getter == null) {
-        if (mapDir != null) test.addTestListener(LeftOutEverything(test, mapDir))
+    val absent = setter == null && getter == null
+    if (mapDir != null) test.addTestListener(LeftOutEverything(test, mapDir, answersNotice = absent))
+    if (absent) {
         return
     }
 

@@ -26,11 +26,12 @@ class LeftOutEverythingTest {
     )
 
     /** What the filter excludes once a suite ended in a task one of whose tests yoriwake left out. */
-    private fun excludedAfter(mapDir: File, test: TestTask, tests: Long = 0, whole: Boolean = true): Set<String> {
-        File(mapDir, "${AgentContract.DECISIONS_FILE}.1-1${AgentContract.DECISIONS_PART_SUFFIX}").writeText("a\texcluded\tSKIPPED\n")
+    private fun excludedAfter(mapDir: File, test: TestTask, tests: Long = 0, whole: Boolean = true, notice: Boolean = true): Set<String> {
+        File(mapDir, "${AgentContract.DECISIONS_FILE}.1-1${AgentContract.DECISIONS_PART_SUFFIX}")
+            .writeText("#!${AgentContract.LEFT_OUT_OF_THE_BUILD_NOTE}\t1\n")
         val root = answering<TestDescriptor>(mapOf("getParent" to null))
         val suite = if (whole) root else answering(mapOf("getParent" to root))
-        LeftOutEverything(test, mapDir).afterSuite(suite, answering<TestResult>(mapOf("getTestCount" to tests)))
+        LeftOutEverything(test, mapDir, answersNotice = notice).afterSuite(suite, answering<TestResult>(mapOf("getTestCount" to tests)))
         return test.filter.excludePatterns.toSet()
     }
 
@@ -57,11 +58,21 @@ class LeftOutEverythingTest {
     }
 
     @Test
-    fun `a task with name patterns of its own keeps Gradle's answer`(@TempDir dir: File) {
-        val test = task()
-        test.filter.includeTestsMatching("*AlphaTest")
+    fun `a task with name patterns of its own gets no pattern, and no failure for want of a match`(@TempDir dir: File) {
+        for (notice in listOf(true, false)) {
+            val test = task()
+            test.filter.includeTestsMatching("*AlphaTest")
 
-        assertEquals(emptySet(), excludedAfter(dir, test))
+            assertEquals(emptySet(), excludedAfter(dir, test, notice = notice))
+            assertFalse(test.filter.isFailOnNoMatchingTests)
+        }
+    }
+
+    @Test
+    fun `a task without patterns is left alone where Gradle gives no notice`(@TempDir dir: File) {
+        val test = task()
+
+        assertEquals(emptySet(), excludedAfter(dir, test, notice = false))
         assertTrue(test.filter.isFailOnNoMatchingTests)
     }
 }

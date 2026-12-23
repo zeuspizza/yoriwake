@@ -282,6 +282,21 @@ public final class SelectionRun {
         return new String[] {RUN_FULL, kind == null ? "" : kind.token()};
     }
 
+    private final java.util.concurrent.atomic.AtomicBoolean leftOutOfTheBuild =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** Whether {@link #noteLeftOutOfTheBuild} was called: one such test says it for the whole run. */
+    public boolean leftOutOfTheBuild() {
+        return leftOutOfTheBuild.get();
+    }
+
+    /** Notes that a test was left out which the build's own filters let through. */
+    public void noteLeftOutOfTheBuild() {
+        if (leftOutOfTheBuild.compareAndSet(false, true)) {
+            decisions.note(AgentContract.LEFT_OUT_OF_THE_BUILD_NOTE, "1");
+        }
+    }
+
     /**
      * Never throws: a row that cannot be recorded must not change what runs. On an observing run the
      * verdict is what a selecting run would have done, recorded beside the row of what ran.
