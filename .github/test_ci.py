@@ -2020,22 +2020,22 @@ def case_every_guard_job_runs_all_its_shards_under_its_required_name():
 
 def fast_shard_count_problems(jobs, job, check):
     """A pull request's shards come from the changes job: 1..12 with fast mode, or as many as its own
-    guards need when narrowed. Fast mode always splits by 12; the change's own guards, the check
+    guards need when narrowed. Fast mode always splits by 16; the change's own guards, the check
     and the artifact names by the same count."""
     problems = 0
     changes = next((j for j in jobs if j.startswith("changes:\n")), "")
     if "shard: ${{ fromJSON(needs.changes.outputs.fast_shards) }}" not in job:
         problems += fail("fast-shard: its shards are not the changes job's list")
-    if "fast_shards: ${{ steps.narrow.outputs.shards || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]' }}" not in changes \
-            or "fast_count: ${{ steps.narrow.outputs.count || '12' }}" not in changes:
-        problems += fail("guards.yml's changes job does not default to every one of 12 shards")
+    if "fast_shards: ${{ steps.narrow.outputs.shards || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]' }}" not in changes \
+            or "fast_count: ${{ steps.narrow.outputs.count || '16' }}" not in changes:
+        problems += fail("guards.yml's changes job does not default to every one of 16 shards")
     if "python3 scripts/guard_costs.py shards changed.json" not in changes:
         problems += fail("guards.yml's changes job does not size a narrowed run's shards from their cost")
-    if "--mode fast --shard ${{ matrix.shard }}/12 " not in job:
-        problems += fail("fast-shard: fast mode is not split by 12")
+    if "--mode fast --shard ${{ matrix.shard }}/16 " not in job:
+        problems += fail("fast-shard: fast mode is not split by 16")
     if "COUNT: ${{ needs.changes.outputs.fast_count }}" not in job or '--shard ${{ matrix.shard }}/"$COUNT"' not in job:
         problems += fail("fast-shard: the change's own guards are not split by the changes job's count")
-    if "check fast.json shards --count 12 --file fast.json" not in check \
+    if "check fast.json shards --count 16 --file fast.json" not in check \
             or 'check changed.json shards --count "$COUNT" --file changed.json' not in check \
             or "COUNT: ${{ needs.changes.outputs.fast_count }}" not in check:
         problems += fail("fast: its checks do not expect the shards each results file was split by")
@@ -2811,7 +2811,7 @@ def case_a_change_no_suite_reads_narrows_the_pull_requests_guards():
     changes, shard, check = (_job_block(text, job) or "" for job in ("changes", "fast-shard", "fast"))
     narrow = re.search(r"      - id: narrow\n((?:        .*\n|\n)*)", changes)
     if not narrow or "continue-on-error: true" not in narrow.group(1):
-        problems += fail("guards.yml: a failed narrowing step does not fall back to fast mode on 12 shards")
+        problems += fail("guards.yml: a failed narrowing step does not fall back to fast mode on 16 shards")
     elif 'base_ci.py" narrows-guards' not in narrow.group(1):
         problems += fail("guards.yml: the narrowing step does not ask ci.py narrows-guards")
     elif 'git show "$BASE:.github/ci.py"' not in narrow.group(1) or "python3 .github/ci.py narrows-guards" in narrow.group(1):

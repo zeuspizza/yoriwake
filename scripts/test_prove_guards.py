@@ -849,11 +849,11 @@ def _shard_of(label, mutations, count=8):
 def case_every_guard_lands_in_exactly_one_shard_and_always_the_same_one():
     """A guard in no shard is proved nowhere while every shard is green."""
     failures = 0
-    shards = [pg.in_shard(pg.MUTATIONS, (index, 12)) for index in range(1, 13)]
+    shards = [pg.in_shard(pg.MUTATIONS, (index, 16)) for index in range(1, 17)]
     labels = [m[0] for shard in shards for m in shard]
     if sorted(labels) != sorted(m[0] for m in pg.MUTATIONS):
-        failures += fail("the 12 shards are not a partition of the table")
-    if [pg.in_shard(pg.MUTATIONS, (index, 12)) for index in range(1, 13)] != shards:
+        failures += fail("the 16 shards are not a partition of the table")
+    if [pg.in_shard(pg.MUTATIONS, (index, 16)) for index in range(1, 17)] != shards:
         failures += fail("the same table split twice gave different shards")
     # Fewer guards than shards: the rest hold none, and none is lost.
     three = pg.MUTATIONS[:3]
@@ -898,14 +898,14 @@ def case_a_class_stays_whole_unless_it_outweighs_a_shard_share():
     """A class's guards stay on one shard unless the class outweighs a shard's share; then they are
     cut into runs of the table's order, not dealt out."""
     failures = 0
-    split, _loads = pg.partition(pg.MUTATIONS, 12)
+    split, _loads = pg.partition(pg.MUTATIONS, 16)
     classes = _heavy_classes(pg.MUTATIONS)
     totals = {}
     for (suite, name), guards in classes.items():
         totals[suite] = totals.get(suite, 0) + pg._class_weight(suite, name, len(guards))
     for (suite, name), guards in classes.items():
         weight = pg._class_weight(suite, name, len(guards))
-        share = totals[suite] / (12 * SLOTS[suite])
+        share = totals[suite] / (16 * SLOTS[suite])
         allowed = 1 if weight <= share else min(len(guards), math.ceil(weight / share))
         labels = [m[0] for m in guards]
         held = [[m[0] for m in shard if m[0] in labels] for shard in split]
@@ -1147,12 +1147,12 @@ def case_the_shards_projected_walls_are_within_one_heavy_unit_of_each_other():
     """Functional and Maven time add up in a shard, so they are balanced together, on its wall."""
     failures = 0
     for run in range(2):
-        split, loads = pg.partition(pg.MUTATIONS, 12)
+        split, loads = pg.partition(pg.MUTATIONS, 16)
         walls = [load["wall"] for load in loads]
         heaviest = max(pg._class_weight(suite, name, len(guards)) / SLOTS[suite]
                        for shard in split for (suite, name), guards in _heavy_classes(shard).items())
         if max(walls) - min(walls) > heaviest:
-            failures += fail(f"the 12 shards' projected walls {[round(w) for w in walls]} differ by "
+            failures += fail(f"the 16 shards' projected walls {[round(w) for w in walls]} differ by "
                              f"more than one heavy unit ({heaviest:.0f}s)")
         for shard, load in zip(split, loads):
             parts = load["functional"] / pg.ALONE_SLOTS + load["maven"]
@@ -1161,14 +1161,14 @@ def case_the_shards_projected_walls_are_within_one_heavy_unit_of_each_other():
     # Without Maven guards, the other guards still do not move a functional guard.
     no_maven = [m for m in pg.MUTATIONS if m[4] is not pg.maven_suite]
     functional = [m for m in no_maven if m[4] is pg.functional_suite]
-    alone, _loads = pg.partition(functional, 12)
-    beside, _loads = pg.partition(no_maven, 12)
+    alone, _loads = pg.partition(functional, 16)
+    beside, _loads = pg.partition(no_maven, 16)
     if [[m for m in shard if m[4] is pg.functional_suite] for shard in beside] != alone:
         failures += fail("the other guards moved a functional guard to another shard")
     return failures
 
 
-def _over_target(mutations, count=12):
+def _over_target(mutations, count=16):
     """Each job whose worst projected shard, with `OVER_PROJECTION` on top, passes `TARGET` or the
     job's limit: an every-guard shard, and a pull request's fast step followed by every guard."""
     problems = []
@@ -1268,8 +1268,8 @@ def case_a_step_is_projected_as_the_phases_it_runs():
 
 def case_every_shards_job_is_its_steps_plus_setup_and_the_limit_is_the_workflows():
     failures = 0
-    split, _loads = pg.partition(pg.MUTATIONS, 12)
-    lines = pg.shard_projections(pg.MUTATIONS, 12, job="full-shard")
+    split, _loads = pg.partition(pg.MUTATIONS, 16)
+    lines = pg.shard_projections(pg.MUTATIONS, 16, job="full-shard")
     limit = pg.job_limit("full-shard")
     if not limit or not pg.job_limit("fast-shard") or pg.job_limit("no-such-job") is not None:
         failures += fail(f"the shard jobs' limits: {limit}, {pg.job_limit('fast-shard')}")
@@ -1280,7 +1280,7 @@ def case_every_shards_job_is_its_steps_plus_setup_and_the_limit_is_the_workflows
         minutes = pg.job_projection([step]) / 60
         if f"; job ~{minutes:.0f} min, {limit - minutes:.0f} min under full-shard's {limit}" not in line:
             failures += fail(f"the job and its margin: {line}")
-    if any("; job ~" in line for line in pg.shard_projections(pg.MUTATIONS, 12, first=False)):
+    if any("; job ~" in line for line in pg.shard_projections(pg.MUTATIONS, 16, first=False)):
         failures += fail("a step that is not its job's only one was given a job's margin")
     return failures
 
@@ -1301,8 +1301,8 @@ def case_a_steps_place_in_its_ci_job_follows_its_flags():
 
 def case_a_job_without_a_limit_is_projected_without_a_margin():
     failures = 0
-    lines = pg.shard_projections(pg.MUTATIONS, 12, job="no-such-job")
-    if len(lines) != 12 or any("; job ~" not in line or " under " in line for line in lines):
+    lines = pg.shard_projections(pg.MUTATIONS, 16, job="no-such-job")
+    if len(lines) != 16 or any("; job ~" not in line or " under " in line for line in lines):
         failures += fail(f"a job with no limit: {lines[:1]}")
     return failures
 
