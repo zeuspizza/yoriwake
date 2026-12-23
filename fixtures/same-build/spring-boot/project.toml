@@ -1,0 +1,19 @@
+reason = "A Spring Boot application with its dependency management, its executable jar and the test retry plugin: a context test beside plain ones, and an executable jar that holds a sibling's jar."
+tool = "gradle"
+command = [":app:check", ":app:jacocoTestReport", ":app:bootJar"]
+
+[versions."8.14"]
+
+[versions."9.8.0"]
+
+[breaks.module]
+file = "app/src/main/java/app/App.java"
+old = "return 1;"
+new = "return 2;"
+test = "app.AppTest.value()"
+
+[breaks.sibling]
+file = "lib/src/main/java/lib/Lib.java"
+old = "return 1;"
+new = "return 2;"
+test = "app.LibTest.value()"
