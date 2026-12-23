@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle.wiring
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
+import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.Settings
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
@@ -110,8 +111,10 @@ internal class LastLook(
         if (complementing) test.setSystemProperties(test.systemProperties - AgentContract.COMPLEMENT_RECORD_PROPERTY)
         val (kind, reason) = unseen ?: when {
             late.isNotEmpty() -> RefusalKind.LATE_TASK_ACTION to "$moved. Add such an action with doFirst instead, which runs before that look"
-            differs != null -> differs.first to "$moved, once the build's own doFirst actions of the task have run. This run does not record " +
-                "the map again; one without -P${Settings.SELECT} does (with --rerun where Gradle finds the task up to date)"
+            differs != null -> differs.first to "$moved, once the build's own doFirst actions of the task have run. " +
+                // A run that runs everything for another reason, or observes, captures, and its record holds what they set.
+                if (fullRunMarker(CoverageDecoder.recordsDir(recordsInto)).isFile) "This run records the map again"
+                else "This run does not record the map again; one without -P${Settings.SELECT} does (with --rerun where Gradle finds the task up to date)"
             complementing -> RefusalKind.COMPLEMENT_RECORD_MISMATCH to "$moved. The selecting run's record cannot vouch for it"
             else -> RefusalKind.CLASSPATH_FILES_CHANGED to "$moved. No map records what such an action writes; " +
                 "generate the file in a task the test task depends on instead"

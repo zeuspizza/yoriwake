@@ -313,6 +313,20 @@ class EnvironmentFingerprintFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `under doFirstEnvironmentStrict a run that records says it does`(@TempDir dir: File) {
+        val strict = "-Pyoriwake.doFirstEnvironmentStrict"
+        recorded(dir, strict, "-Plate=a")
+
+        val observed = runner(dir, "test", "-Pyoriwake.observe", strict, "-Plate=b").build().output
+
+        assertContains(observed, "This run records the map again")
+        assertFalse("does not record the map again" in observed, observed)
+        changeBetaAgain(dir)
+        val next = runner(dir, "test", "-Pyoriwake.select", strict, "-Plate=b").build().output
+        assertEquals(narrowed, ranTests(dir), next)
+    }
+
+    @Test
     fun `a variable a doFirst action sets and a launcher listener reads runs everything once it differs`(@TempDir dir: File) {
         val strict = arrayOf("-Pyoriwake.doFirstEnvironmentStrict", "-Pyoriwake.environmentReadsStrict")
         val build = buildScript + "\ndependencies { testImplementation(\"org.junit.platform:junit-platform-launcher\") }\n"
