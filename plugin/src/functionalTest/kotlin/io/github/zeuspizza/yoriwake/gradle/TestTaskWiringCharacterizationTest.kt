@@ -334,12 +334,13 @@ class TestTaskWiringCharacterizationTest {
             #17 Execute yoriwake
             #18 Execute yoriwake
             #19 Execute yoriwake
-            #20 Execute doFirst {} action
+            #20 Execute yoriwake
+            #21 Execute doFirst {} action
               -file build/jacoco/test.exec
-            #21 Execute yoriwake last look
+            #22 Execute yoriwake last look
               -file .gradle/yoriwake/test-7f007aca/classpath-files.compared
-            #22 Execute executeTests
-            #23 Execute yoriwake
+            #23 Execute executeTests
+            #24 Execute yoriwake
               -file .gradle/yoriwake/test-7f007aca/after-test.pending
         """.trimIndent()
         assertEquals(expected, selectActions.trimEnd())

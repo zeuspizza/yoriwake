@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.agent.platform
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.agent.select.Verdict
 import io.github.zeuspizza.yoriwake.agent.select.writeSoloOrder
 import org.junit.jupiter.api.AfterEach
@@ -180,7 +181,8 @@ class NativeTestIdsTest {
 
         val record = File(dir, "map/${AgentContract.DECISIONS_FILE}").readLines()
         val note = record.single { it.startsWith("${AgentContract.NOTE_PREFIX}${AgentContract.NATIVE_TEST_IDS_NOTE}\t") }
-        assertContains(note, ids.path)
+        // As the record writes a field: a Windows path's backslashes are escaped.
+        assertContains(note, Tsv.escape(ids.path))
         assertTrue(record.any { it.startsWith("a\texcluded") }, "the record was lost with the list")
     }
 
