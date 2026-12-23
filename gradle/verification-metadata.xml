@@ -1,0 +1,2944 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Written by .github/pin_dependencies.py: run it after a dependency or a plugin changed version. -->
+<verification-metadata xmlns="https://schema.gradle.org/dependency-verification" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="https://schema.gradle.org/dependency-verification https://schema.gradle.org/dependency-verification/dependency-verification-1.3.xsd">
+   <configuration>
+      <verify-metadata>true</verify-metadata>
+      <verify-signatures>false</verify-signatures>
+      <trusted-artifacts>
+         <trust file=".*-sources[.]jar" regex="true"/>
+         <trust file=".*-javadoc[.]jar" regex="true"/>
+         <trust group="gradle" name="gradle" file="gradle-.*-src[.]zip" regex="true"/>
+      </trusted-artifacts>
+   </configuration>
+   <components>
+      <component group="aopalliance" name="aopalliance" version="1.0">
+         <artifact name="aopalliance-1.0.jar">
+            <sha256 value="0addec670fedcd3f113c5c8091d783280d23f75e3acb841b61a9cdb079376a08" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="aopalliance-1.0.pom">
+            <sha256 value="26e82330157d6b844b67a8064945e206581e772977183e3e31fec6058aa9a59b" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.beust" name="jcommander" version="1.82">
+         <artifact name="jcommander-1.82.jar">
+            <sha256 value="deeac157c8de6822878d85d0c7bc8467a19cc8484d37788f7804f039dde280b1" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="jcommander-1.82.module">
+            <sha256 value="936a2d8bce0f84da18500f4e119488b93106dbaa83b8462fe996bcd0e1c38b16" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.ethlo.time" name="itu" version="1.14.0">
+         <artifact name="itu-1.14.0.jar">
+            <sha256 value="5cf40ab0cc77828ab2b875b1f3ecd71c8295d7721933476abc2e08fddcea164a" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="itu-1.14.0.pom">
+            <sha256 value="0d5ae0bec09495529c63cc8a6c13253870686832a4e3b206c138165035ae4bc5" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml" name="oss-parent" version="50">
+         <artifact name="oss-parent-50.pom">
+            <sha256 value="f5da55dd7b88fb170c46801d17774a652fb2f4581fb5b1d0a5fc86aa182b8577" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml" name="oss-parent" version="55">
+         <artifact name="oss-parent-55.pom">
+            <sha256 value="0f5e18f2b35ebf6d839f7fd549972883f696c210f9ae3230afd2c20ba886c04d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml" name="oss-parent" version="58">
+         <artifact name="oss-parent-58.pom">
+            <sha256 value="5670e6ac1c4ddcc9d413cf87997a5da2efaa4d2abe439363af9ef102a0a09e40" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml" name="oss-parent" version="61">
+         <artifact name="oss-parent-61.pom">
+            <sha256 value="3649513cf597e9186da0855986a8c543e12bdbd805edeef9c124db56dd036544" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml" name="oss-parent" version="68">
+         <artifact name="oss-parent-68.pom">
+            <sha256 value="25eafd96dae242b6b5a7108f55b2c14015b828daa5abe234289fd6e774a1ce57" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml" name="oss-parent" version="79">
+         <artifact name="oss-parent-79.pom">
+            <sha256 value="9206b7dd67fb138036576c3dfca947a2a8f3e2c4d2d9c1f2d1dea519b3a4dae1" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson" name="jackson-base" version="2.18.2">
+         <artifact name="jackson-base-2.18.2.pom">
+            <sha256 value="ef574b72f5b48948044f68376b874c88ae09a029dc8e05f64a1c30bdfb6de14a" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson" name="jackson-base" version="2.18.4">
+         <artifact name="jackson-base-2.18.4.pom">
+            <sha256 value="7006e0a7b2a1335f77d7d2e64f76bea3e82b35367cffaf4a16883256ca9dd70d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson" name="jackson-base" version="2.22.2">
+         <artifact name="jackson-base-2.22.2.pom">
+            <sha256 value="a8c82982bdcd64e5b7cc8575a0459eab53d535a8309d6966274c93536e354234" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson" name="jackson-bom" version="2.17.2">
+         <artifact name="jackson-bom-2.17.2.pom">
+            <sha256 value="1f472b0bc2004d5cf421ac48871417f84189e78f35c049718387fd8b44fb9f32" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson" name="jackson-bom" version="2.18.2">
+         <artifact name="jackson-bom-2.18.2.pom">
+            <sha256 value="5247cdc301725d3f67f7ef049037289d5af709d6972bcf4b17096e4548d2956b" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson" name="jackson-bom" version="2.18.4">
+         <artifact name="jackson-bom-2.18.4.pom">
+            <sha256 value="5a030792673aea941645913e25e9cfb7dff9d169b85be7f26545ffa76e7b14be" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson" name="jackson-bom" version="2.19.1">
+         <artifact name="jackson-bom-2.19.1.pom">
+            <sha256 value="ba6d68eeab3a1cc13a77a8ade2197ff9a32aa1cffeac72847d49badd82e1b9ce" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson" name="jackson-bom" version="2.22.2">
+         <artifact name="jackson-bom-2.22.2.pom">
+            <sha256 value="a93ad5b8462f8d5920b128647a9b9f236342b4fd4e71287da9f7187fd8642f02" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson" name="jackson-parent" version="2.17">
+         <artifact name="jackson-parent-2.17.pom">
+            <sha256 value="aee6de4a97283b040e43f4dad575e7b74796cd984d89276f7ec7567380c8a29d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson" name="jackson-parent" version="2.18.1">
+         <artifact name="jackson-parent-2.18.1.pom">
+            <sha256 value="d0822fac1a0226844b8ad445c920c49a4f619169d09b1010a7dfeed19910998c" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson" name="jackson-parent" version="2.19.2">
+         <artifact name="jackson-parent-2.19.2.pom">
+            <sha256 value="639a2b63dd05da4e381081303985caadfbb7ad9f85b1d2320638f6b11f208365" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson" name="jackson-parent" version="2.22">
+         <artifact name="jackson-parent-2.22.pom">
+            <sha256 value="7d45a7efb69df207bed7cc54b87a0bb012f10952c095570a273b49485da0d129" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson.core" name="jackson-annotations" version="2.22">
+         <artifact name="jackson-annotations-2.22.jar">
+            <sha256 value="21ddb598807d3a51a876704eb979d9296e1c6a6f47ab1826ff88c6d6a127a2d0" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="jackson-annotations-2.22.module">
+            <sha256 value="3d22704448e98dfd578c5df5646dd0a98aec04080b08a3245cf8beb8a25dcb5d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson.core" name="jackson-core" version="2.18.2">
+         <artifact name="jackson-core-2.18.2.jar">
+            <sha256 value="d8054ae7c0d1c2d2f55d28e46026ebe5892881f3fab5f439233184381c3b4a1f" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="jackson-core-2.18.2.module">
+            <sha256 value="ca78c60436767fcc36ce146b774e4f50a9cb9f632d13172c44bae88e0c03cfa2" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson.core" name="jackson-core" version="2.22.2">
+         <artifact name="jackson-core-2.22.2.jar">
+            <sha256 value="ff167a6317be15895706c26668f45b898efe40ab8780970658210fe1393d52a6" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="jackson-core-2.22.2.module">
+            <sha256 value="887d785bff6f964c554b339bf0f0da008e0618cd20ade3c3e56c68ed2c674e9d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson.core" name="jackson-databind" version="2.22.2">
+         <artifact name="jackson-databind-2.22.2.jar">
+            <sha256 value="d0da14c12b16b5d54719aa172d83b542ff4abeb8b0fb7db476fde8ceece760ca" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="jackson-databind-2.22.2.module">
+            <sha256 value="a1ec25addcc3f5d5aaae8f702bd72926ab5753170e8a4b1d9c9024ce902400a2" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson.dataformat" name="jackson-dataformat-xml" version="2.22.2">
+         <artifact name="jackson-dataformat-xml-2.22.2.jar">
+            <sha256 value="3e1e0e4b68cf579a67c5e2915aacd1f05f33d0ba290f38ca76e1b0605e54aabd" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="jackson-dataformat-xml-2.22.2.module">
+            <sha256 value="e760d6f53c5c0c901dc2fc2299380b04fa480f6011eb88e7cd6c57c6353b5c2c" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson.dataformat" name="jackson-dataformat-yaml" version="2.18.4">
+         <artifact name="jackson-dataformat-yaml-2.18.4.module">
+            <sha256 value="d4dd9c8d437373b90dad0f89eb86214748c758433a2ec313740d540427a44a4f" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson.dataformat" name="jackson-dataformat-yaml" version="2.22.2">
+         <artifact name="jackson-dataformat-yaml-2.22.2.jar">
+            <sha256 value="f5e52c7d8914f23c5fcc00d0afbef77e20557228a6200e184bb61f69ab03fc44" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="jackson-dataformat-yaml-2.22.2.module">
+            <sha256 value="09414d7eb37811a86452f032079b60446b20a203730b9a92cc12652f586cae57" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson.dataformat" name="jackson-dataformats-text" version="2.18.4">
+         <artifact name="jackson-dataformats-text-2.18.4.pom">
+            <sha256 value="ce6ecb853758a944cba2c926a7eec83720fc058dba88f2503975ccc6fe00d78f" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson.dataformat" name="jackson-dataformats-text" version="2.22.2">
+         <artifact name="jackson-dataformats-text-2.22.2.pom">
+            <sha256 value="c2852080f6ff44734cb9ff9052c708fe257784e5f648533f939a8c6bbeb59c96" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.woodstox" name="woodstox-core" version="6.5.1">
+         <artifact name="woodstox-core-6.5.1.pom">
+            <sha256 value="4839654e16b1714e74f51abcb378d8356814ab8f4d5273d1dd2f1ce8a390addc" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.woodstox" name="woodstox-core" version="7.1.0">
+         <artifact name="woodstox-core-7.1.0.jar">
+            <sha256 value="81266920a1cdc47306a8a2b4726c99ec89b3fbf31c2470e4f5e477d9d857ca9f" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="woodstox-core-7.1.0.pom">
+            <sha256 value="f995c50b1d20975f0a8d6f0e5322bc8d13c78ae3dc182717768414972a66cc85" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.woodstox" name="woodstox-core" version="7.2.0">
+         <artifact name="woodstox-core-7.2.0.jar">
+            <sha256 value="689f5be95f9bb369d6c0e8db99a99f930b0c48d6a69b46151782b5816c7ea820" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="woodstox-core-7.2.0.pom">
+            <sha256 value="24a55f1439060131dfd62943245bfdf79c536ae4372fef5f9446b8a0121a3945" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.github.luben" name="zstd-jni" version="1.5.6-3">
+         <artifact name="zstd-jni-1.5.6-3.jar">
+            <sha256 value="f72ede1b39258faf81277dc58de30c71cbae4253732558d2ce10b53d8b5763d5" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="zstd-jni-1.5.6-3.pom">
+            <sha256 value="dfd2fa7b1d23939216902f844fa5e86a79cdfb9209760e4c04242b5a58d49490" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.github.package-url" name="packageurl-java" version="1.5.0">
+         <artifact name="packageurl-java-1.5.0.jar">
+            <sha256 value="e45551727707acc0c56ac62d56964332ea0f138d6cc3656d988b9369150f5247" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="packageurl-java-1.5.0.pom">
+            <sha256 value="42fdf46c5355bcb9aa0b240d52ac9d89ee728f8cb1386e43127588af916b3e06" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google" name="google" version="5">
+         <artifact name="google-5.pom">
+            <sha256 value="e09d345e73ca3fbca7f3e05f30deb74e9d39dd6b79a93fee8c511f23417b6828" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.code.findbugs" name="jsr305" version="3.0.2">
+         <artifact name="jsr305-3.0.2.jar">
+            <sha256 value="766ad2a0783f2687962c8ad74ceecc38a28b9f72a2d085ee438b7813e928d0c7" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="jsr305-3.0.2.pom">
+            <sha256 value="19889dbdf1b254b2601a5ee645b8147a974644882297684c798afe5d63d78dfe" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.code.gson" name="gson" version="2.11.0">
+         <artifact name="gson-2.11.0.jar">
+            <sha256 value="57928d6e5a6edeb2abd3770a8f95ba44dce45f3b23b7a9dc2b309c581552a78b" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="gson-2.11.0.pom">
+            <sha256 value="c0e547bea998888e6e25c5886a90e762272bc88b5275343dd2c05ded6ca2e360" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.code.gson" name="gson" version="2.14.0">
+         <artifact name="gson-2.14.0.jar">
+            <sha256 value="2cbd119bf1961c28788310963dc80ba65f58cdeec1dd139c8bdb1240faa2c36f" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="gson-2.14.0.pom">
+            <sha256 value="1fa0122c0e3733192642861c36be4c6f799a795327a23bdd2922691b6e9ba480" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.code.gson" name="gson-parent" version="2.11.0">
+         <artifact name="gson-parent-2.11.0.pom">
+            <sha256 value="8acb1f3b72a6f026916ac0735bad9aab0293d527edb7b365327def13a9367b7a" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.code.gson" name="gson-parent" version="2.14.0">
+         <artifact name="gson-parent-2.14.0.pom">
+            <sha256 value="82b0f6694c5758ab8bb07e05630208d50f589d4b5e04fd0a046d59cdf7ba3d1d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.errorprone" name="error_prone_annotations" version="2.26.1">
+         <artifact name="error_prone_annotations-2.26.1.jar">
+            <sha256 value="de25f2d9a2156529bd765f51d8efdfc0dfa7301e04efb9cc75b7f10cf5d0e0fb" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="error_prone_annotations-2.26.1.pom">
+            <sha256 value="aea7e991e2dfdcb47f5fbd508587535f7802bcb9e2fc2d4ebb50be41b684da9f" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.errorprone" name="error_prone_annotations" version="2.27.0">
+         <artifact name="error_prone_annotations-2.27.0.jar">
+            <sha256 value="24c923372c58e35d0b9f16a028929bb9aedc77521867c274f2bd0735df5ba1f5" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="error_prone_annotations-2.27.0.pom">
+            <sha256 value="4ca5a35d61235e16549ac346d1e34551cdf0fe27e84aa57e03cbeb255ea4e5da" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.errorprone" name="error_prone_annotations" version="2.48.0">
+         <artifact name="error_prone_annotations-2.48.0.jar">
+            <sha256 value="b49c5c958316ed67a09c699dda9aa749caf434d51d863dea599ef36a49b9c855" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="error_prone_annotations-2.48.0.pom">
+            <sha256 value="189e09ad0489c325e90daaa9d5c8f406330602fa366609bca07cbcdad03ab9da" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.errorprone" name="error_prone_parent" version="2.26.1">
+         <artifact name="error_prone_parent-2.26.1.pom">
+            <sha256 value="4a6ad00d31b0a5adcd9a4f605065d5b445fae4a04cbf827e5d1ac1077e2f814d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.errorprone" name="error_prone_parent" version="2.27.0">
+         <artifact name="error_prone_parent-2.27.0.pom">
+            <sha256 value="fa81829d049559df6927f9c9a6fd6bbd09f8b50e6d4736ae72c8300b6c3d7654" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.errorprone" name="error_prone_parent" version="2.48.0">
+         <artifact name="error_prone_parent-2.48.0.pom">
+            <sha256 value="b33fa8a45c9f1794a5008c0b2d83a84eb28b5d0117a6d156f003f9f09be7410f" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.guava" name="failureaccess" version="1.0.1">
+         <artifact name="failureaccess-1.0.1.jar">
+            <sha256 value="a171ee4c734dd2da837e4b16be9df4661afab72a41adaf31eb84dfdaf936ca26" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="failureaccess-1.0.1.pom">
+            <sha256 value="e96042ce78fecba0da2be964522947c87b40a291b5fd3cd672a434924103c4b9" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.guava" name="failureaccess" version="1.0.2">
+         <artifact name="failureaccess-1.0.2.jar">
+            <sha256 value="8a8f81cf9b359e3f6dfa691a1e776985c061ef2f223c9b2c80753e1b458e8064" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="failureaccess-1.0.2.pom">
+            <sha256 value="19ebc6f4bdb4edbb3d07b6ee994f846b54ef295582a9b5634719ffa9f31d03b2" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.guava" name="failureaccess" version="1.0.3">
+         <artifact name="failureaccess-1.0.3.jar">
+            <sha256 value="cbfc3906b19b8f55dd7cfd6dfe0aa4532e834250d7f080bd8d211a3e246b59cb" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="failureaccess-1.0.3.pom">
+            <sha256 value="c54beff37f6d42d43e14722d54a522c9ad51ef97fc5b79277e62a3ebf882f3bb" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.guava" name="guava" version="16.0.1">
+         <artifact name="guava-16.0.1.pom">
+            <sha256 value="c676575845fc8ad6dcfeca0827f405066a140f5fa5434715598179c8ba1c0817" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.guava" name="guava" version="30.1-jre">
+         <artifact name="guava-30.1-jre.jar">
+            <sha256 value="e6dd072f9d3fe02a4600688380bd422bdac184caf6fe2418cfdd0934f09432aa" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="guava-30.1-jre.pom">
+            <sha256 value="9646d4cd50094d4abe507e555d3f76d77e34a4c5566b22fb130ef55d4ebbe927" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.guava" name="guava" version="33.2.1-jre">
+         <artifact name="guava-33.2.1-jre.jar">
+            <sha256 value="452b2d9787b7d366fa8cf5ed9a1c40404542d05effa7a598da03bbbbb76d9f31" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="guava-33.2.1-jre.module">
+            <sha256 value="d23eda6a1c2c0bd25f8a3346cddeec43b51f75bf819b931eaa98326ea6447422" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.guava" name="guava" version="33.7.1-jre">
+         <artifact name="guava-33.7.1-jre.jar">
+            <sha256 value="796d8e28ac64e83a47c4c5935a8fecc4682650a04bbdead738ef0f5a3a0e6c46" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="guava-33.7.1-jre.module">
+            <sha256 value="c012eccbfb1e12a0c06ed23175cccd19c8a0dcb43f1a1694771583a906d95e56" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.guava" name="guava-parent" version="16.0.1">
+         <artifact name="guava-parent-16.0.1.pom">
+            <sha256 value="2c98892cbf7c606b91b4f0f0d1d91da26746bbf5f8595626f5b4d6a5a1914824" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.guava" name="guava-parent" version="26.0-android">
+         <artifact name="guava-parent-26.0-android.pom">
+            <sha256 value="f8698ab46ca996ce889c1afc8ca4f25eb8ac6b034dc898d4583742360016cc04" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.guava" name="guava-parent" version="30.1-jre">
+         <artifact name="guava-parent-30.1-jre.pom">
+            <sha256 value="e2afb747ebc4fe2328d6a90fa88c5d8a83bb1e32061bb9b10ff43e2c47ad6e73" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.guava" name="guava-parent" version="33.2.1-jre">
+         <artifact name="guava-parent-33.2.1-jre.pom">
+            <sha256 value="9095f6d8ee3765950207510785830cc2280e781067915fa99cfe1740d4865c14" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.guava" name="guava-parent" version="33.4.0-android">
+         <artifact name="guava-parent-33.4.0-android.pom">
+            <sha256 value="7220ede61026596fbc720ee4b93246fa2d14f328058532b59ef053de397c7d83" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.guava" name="guava-parent" version="33.7.1-jre">
+         <artifact name="guava-parent-33.7.1-jre.pom">
+            <sha256 value="4015e615a5674755c88d8112d8bbd763e8afde561be76c6790699edb5d5608f5" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.guava" name="listenablefuture" version="9999.0-empty-to-avoid-conflict-with-guava">
+         <artifact name="listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar">
+            <sha256 value="b372a037d4230aa57fbeffdef30fd6123f9c0c2db85d0aced00c91b974f33f99" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.pom">
+            <sha256 value="18d4b1db26153d4e55079ce1f76bb1fe05cdb862ef9954a88cbcc4ff38b8679b" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.inject" name="guice" version="5.1.0">
+         <artifact name="guice-5.1.0-classes.jar">
+            <sha256 value="142ad4475e19524d2fe3ac995b3f7cbc962fc726f2edb9dbdccc61feab9b2bf9" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="guice-5.1.0.jar">
+            <sha256 value="4130e50bfac48099c860f0d903b91860c81a249c90f38245f8fed58fc817bc26" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="guice-5.1.0.pom">
+            <sha256 value="b3b8dc65213d623fb70ed7958dbdd616324256ba836a31652560c388999fd9cd" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.google.inject" name="guice-parent" version="5.1.0">
+         <artifact name="guice-parent-5.1.0.pom">
+            <sha256 value="63d5c0c641797deba6c051c47d5f6923f3a103ef71e4ebc3a85d01c3e878596c" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.gradle.plugin-publish" name="com.gradle.plugin-publish.gradle.plugin" version="2.2.1">
+         <artifact name="com.gradle.plugin-publish.gradle.plugin-2.2.1.pom">
+            <sha256 value="a8293c6fc030ef72eef63b4faf6c45ec6947298b7c74f59a76d139b8360343ac" origin="the Gradle Plugin Portal, its only source"/>
+         </artifact>
+      </component>
+      <component group="com.gradle.publish" name="plugin-publish-plugin" version="2.2.1">
+         <artifact name="plugin-publish-plugin-2.2.1.jar">
+            <sha256 value="e230513bd745821e45345b25b8a8b3bc72afdac125fd92c9ad734204ffdb7a5f" origin="the Gradle Plugin Portal, its only source"/>
+         </artifact>
+         <artifact name="plugin-publish-plugin-2.2.1.module">
+            <sha256 value="83cd6e7eb873bc28ae5c7cf798158b31b8e3b78b5bc61d7820b7fb33510b20b1" origin="the Gradle Plugin Portal, its only source"/>
+         </artifact>
+      </component>
+      <component group="com.gradleup.shadow" name="com.gradleup.shadow.gradle.plugin" version="8.3.6">
+         <artifact name="com.gradleup.shadow.gradle.plugin-8.3.6.pom">
+            <sha256 value="36276d506ae247f9f01ac7f882d991fce9bb925aa54c60fc0b0b7940320d9c5c" origin="Maven Central and its mirror; also-trust: the Gradle Plugin Portal's own copy">
+               <also-trust value="bc8f8b8a2d48cdecbcbb0083dfdaa1236115bf30d8cc9ddfa04d56e93ec9ddee"/>
+            </sha256>
+         </artifact>
+      </component>
+      <component group="com.gradleup.shadow" name="com.gradleup.shadow.gradle.plugin" version="9.2.2">
+         <artifact name="com.gradleup.shadow.gradle.plugin-9.2.2.pom">
+            <sha256 value="da235b65615d909e3b382df3828cb3ce88a5aeddcab173ed4ff93f3cd0979b77" origin="Maven Central and its mirror; also-trust: the Gradle Plugin Portal's own copy">
+               <also-trust value="64b0aecb23c57ee91fccf257c7817cbb2c695d04f9eb99ccfbda6d87f4c594e9"/>
+            </sha256>
+         </artifact>
+      </component>
+      <component group="com.gradleup.shadow" name="shadow-gradle-plugin" version="8.3.6">
+         <artifact name="shadow-gradle-plugin-8.3.6.jar">
+            <sha256 value="7ce20ebf01ee29eec524563bd142bac291d75135ed79d0d951a98fd2c9265c3b" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="shadow-gradle-plugin-8.3.6.module">
+            <sha256 value="fbca66d41c2bcfd1e2504f6ecc821fe01a9b008c76eea9c940cf80cb569a23ff" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.gradleup.shadow" name="shadow-gradle-plugin" version="9.2.2">
+         <artifact name="shadow-gradle-plugin-9.2.2.jar">
+            <sha256 value="aea6039da6f629370c10a17170e8f3da8d673e14bef8580bd1a65cde449073d0" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="shadow-gradle-plugin-9.2.2.module">
+            <sha256 value="e2d5eab5150bc63048e96708eadebfd176e639f22c805168055b33710768dd82" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.networknt" name="json-schema-validator" version="2.0.4">
+         <artifact name="json-schema-validator-2.0.4.jar">
+            <sha256 value="4856729c8f38ffba02380b0895b7e98a511f6e68a1fb6424782f3e6549dbba07" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="json-schema-validator-2.0.4.pom">
+            <sha256 value="62d6e73f4fae551533b4c39ba60cbdbb2508f961f1f752f6431549b165b34604" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="com.thoughtworks.qdox" name="qdox" version="2.1.0">
+         <artifact name="qdox-2.1.0.jar">
+            <sha256 value="804d51f9bae9e0a84889f3d1b79f5b6586aa91baaa33a8f2175a7b327bd9910e" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="qdox-2.1.0.pom">
+            <sha256 value="5369969fd55b0155c5b847d2c325b1be2bdfa8d41010cc5a17e275e384e470b6" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="commons-codec" name="commons-codec" version="1.11">
+         <artifact name="commons-codec-1.11.pom">
+            <sha256 value="c1e7140d1dea8fdf3528bc1e3c5444ac0b541297311f45f9806c213ec3ee9a10" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="commons-codec" name="commons-codec" version="1.17.0">
+         <artifact name="commons-codec-1.17.0.jar">
+            <sha256 value="f700de80ac270d0344fdea7468201d8b9c805e5c648331c3619f2ee067ccfc59" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="commons-codec-1.17.0.pom">
+            <sha256 value="c01c4cda5e408f41ed1d83e4a0a170cf53801b6338aba49f0f904786bc1214fc" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="commons-codec" name="commons-codec" version="1.22.1">
+         <artifact name="commons-codec-1.22.1.jar">
+            <sha256 value="78a5d732fbd715e2d10bd7150d2f8030bae57267f8aacc5c88f642cb6c2e5d3f" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="commons-codec-1.22.1.pom">
+            <sha256 value="4cfc5aa20112d131c6949f80bb1e8adce39ffea9a5a935b4c9a37b7c9aab1c91" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="commons-io" name="commons-io" version="2.17.0">
+         <artifact name="commons-io-2.17.0.jar">
+            <sha256 value="4aa4ca48f3dfd30b78220b7881d8cb93eac4093ec94361b6befa9487998a550b" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="commons-io-2.17.0.pom">
+            <sha256 value="484a939fff5310b8cb5c6b9029c2dcf155d3f93b8b8d6285f3f56bb2ba09fc49" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="commons-io" name="commons-io" version="2.20.0">
+         <artifact name="commons-io-2.20.0.jar">
+            <sha256 value="df90bba0fe3cb586b7f164e78fe8f8f4da3f2dd5c27fa645f888100ccc25dd72" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="commons-io-2.20.0.pom">
+            <sha256 value="bdbdf81072c190ee9a8b181a5c58f5bd917a750fb13a256debbf53f5dbd33a2a" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="commons-logging" name="commons-logging" version="1.2">
+         <artifact name="commons-logging-1.2.jar">
+            <sha256 value="daddea1ea0be0f56978ab3006b8ac92834afeefbd9b7e4e6316fca57df0fa636" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="commons-logging-1.2.pom">
+            <sha256 value="c91ab5aa570d86f6fd07cc158ec6bc2c50080402972ee9179fe24100739fbb20" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="io.airlift" name="airbase" version="112">
+         <artifact name="airbase-112.pom">
+            <sha256 value="18ccd104cbd97eb44bd57b68c047ab7ff81fbc800987f82d815c68ac4c2304ce" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="io.airlift" name="aircompressor" version="0.27">
+         <artifact name="aircompressor-0.27.jar">
+            <sha256 value="fdbef3137a28f63bb0cb93487803080ede746a4ec3d421e36c6f0c305c35e5e4" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="aircompressor-0.27.pom">
+            <sha256 value="5aacda89be38563bdf3bfac79333616c0802ca617070dea66ba649507c994441" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="jakarta.platform" name="jakarta.jakartaee-bom" version="9.1.0">
+         <artifact name="jakarta.jakartaee-bom-9.1.0.pom">
+            <sha256 value="df98e0266219fdbb82562826d79a3a20776a8ba02aa787f0f0765a538654c8a4" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="jakarta.platform" name="jakartaee-api-parent" version="9.1.0">
+         <artifact name="jakartaee-api-parent-9.1.0.pom">
+            <sha256 value="a7702c487026802784b5797b62330a8b8d6592bf0f4737b25c67a5eac82659c0" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="javax.annotation" name="javax.annotation-api" version="1.2">
+         <artifact name="javax.annotation-api-1.2.jar">
+            <sha256 value="5909b396ca3a2be10d0eea32c74ef78d816e1b4ead21de1d78de1f890d033e04" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="javax.annotation-api-1.2.pom">
+            <sha256 value="52d73f35f7e638ce3cb56546f879c20e7f7019f72aa20cde1fa80e97865dfd40" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="javax.annotation" name="jsr250-api" version="1.0">
+         <artifact name="jsr250-api-1.0.jar">
+            <sha256 value="a1a922d0d9b6d183ed3800dfac01d1e1eb159f0e8c6f94736931c1def54a941f" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="jsr250-api-1.0.pom">
+            <sha256 value="548b0ef6f04356ef2283af5140d9404f38fd3891a509d468537abf2f9462944d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="javax.enterprise" name="cdi-api" version="1.0">
+         <artifact name="cdi-api-1.0.jar">
+            <sha256 value="1f10b2204cc77c919301f20ff90461c3df1b6e6cb148be1c2d22107f4851d423" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="cdi-api-1.0.pom">
+            <sha256 value="43125840dd928065fa83fb76c89873be4fc34e28c8b6fb62fd66be9be965100d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="javax.inject" name="javax.inject" version="1">
+         <artifact name="javax.inject-1.jar">
+            <sha256 value="91c77044a50c481636c32d916fd89c9118a72195390452c81065080f957de7ff" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="javax.inject-1.pom">
+            <sha256 value="943e12b100627804638fa285805a0ab788a680266531e650921ebfe4621a8bfa" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="junit" name="junit" version="4.13.2">
+         <artifact name="junit-4.13.2.jar">
+            <sha256 value="8e495b634469d64fb8acfa3495a065cbacc8a0fff55ce1e31007be4c16dc57d3" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-4.13.2.pom">
+            <sha256 value="569b6977ee4603c965c1c46c3058fa6e969291b0160eb6964dd092cd89eadd94" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="net.java" name="jvnet-parent" version="3">
+         <artifact name="jvnet-parent-3.pom">
+            <sha256 value="30f5789efa39ddbf96095aada3fc1260c4561faf2f714686717cb2dc5049475a" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="net.sf.jtidy" name="jtidy" version="r938">
+         <artifact name="jtidy-r938.jar">
+            <sha256 value="6fc03e51e73fa884f06e7eae0761e045e56fdeb4e146a4d952e3023cc9e3fb43" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="jtidy-r938.pom">
+            <sha256 value="842738466999d276fa47c2f519514f577b1e5db067ca856057dfd524b9ac6770" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache" name="apache" version="13">
+         <artifact name="apache-13.pom">
+            <sha256 value="ff513db0361fd41237bef4784968bc15aae478d4ec0a9496f811072ccaf3841d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache" name="apache" version="18">
+         <artifact name="apache-18.pom">
+            <sha256 value="7831307285fd475bbc36b20ae38e7882f11c3153b1d5930f852d44eda8f33c17" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache" name="apache" version="19">
+         <artifact name="apache-19.pom">
+            <sha256 value="91f7a33096ea69bac2cbaf6d01feb934cac002c48d8c8cfa9c240b40f1ec21df" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache" name="apache" version="21">
+         <artifact name="apache-21.pom">
+            <sha256 value="af10c108da014f17cafac7b52b2b4b5a3a1c18265fa2af97a325d9143537b380" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache" name="apache" version="23">
+         <artifact name="apache-23.pom">
+            <sha256 value="bc10624e0623f36577fac5639ca2936d3240ed152fb6d8d533ab4d270543491c" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache" name="apache" version="27">
+         <artifact name="apache-27.pom">
+            <sha256 value="b2b0fc69e22a650c3892f1c366d77076f29575c6738df4c7a70a44844484cdf9" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache" name="apache" version="29">
+         <artifact name="apache-29.pom">
+            <sha256 value="3e49037174820bbd0df63420a977255886398954c2a06291fa61f727ac35b377" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache" name="apache" version="31">
+         <artifact name="apache-31.pom">
+            <sha256 value="555d0c9eaa69c042aff924927b9381e8f8174136d355eead445224452e6291cc" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache" name="apache" version="32">
+         <artifact name="apache-32.pom">
+            <sha256 value="cfd872c0ec27f53ae68f43dbc0fecded8add773079a53afbd390e407b42ce72f" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache" name="apache" version="33">
+         <artifact name="apache-33.pom">
+            <sha256 value="d78bd8524c5f8380a190a6525686629a95dfe512df21111383a6d8c0923a4415" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache" name="apache" version="35">
+         <artifact name="apache-35.pom">
+            <sha256 value="ea297dcd114136e8b8e8b630230d52a76c2fc69f6c5db25d672b1857000728b8" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache" name="apache" version="37">
+         <artifact name="apache-37.pom">
+            <sha256 value="524ec4787aff73af6b3a9fafa154c7f1881b648299b663fdbfcadda1286f2353" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache" name="apache" version="39">
+         <artifact name="apache-39.pom">
+            <sha256 value="71752ed4c2435a1d8385fe0a4d330f39d04efec89f0d1ba5d1598d39f7397a44" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache" name="apache" version="40">
+         <artifact name="apache-40.pom">
+            <sha256 value="9c79f575a59ab5b622f591169411a4fdcfab71f8dc0440beaed87ac6b9b941f7" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.ant" name="ant" version="1.10.15">
+         <artifact name="ant-1.10.15.jar">
+            <sha256 value="763acda4a69588c9ea8817a952851ff0c2fc4bffa1d081c2565dc407f29d5794" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="ant-1.10.15.pom">
+            <sha256 value="4780e61e87816eee1f21d184ec997b65f93db5f4b9042c178adb29e23e7425d6" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.ant" name="ant-launcher" version="1.10.15">
+         <artifact name="ant-launcher-1.10.15.jar">
+            <sha256 value="5c8551990307a032336d98ddaed549a39a689f07d4d4c6b950601bf22b3d6a1b" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="ant-launcher-1.10.15.pom">
+            <sha256 value="79af842a2979dc5fe0022bc073c498810eead83bc6283eedf34dc4dfe30dac95" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.ant" name="ant-parent" version="1.10.15">
+         <artifact name="ant-parent-1.10.15.pom">
+            <sha256 value="49884f1873c5107cc237f4285c4477479bb0804bf0737394801b08d75e2bbeb0" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.commons" name="commons-compress" version="1.26.2">
+         <artifact name="commons-compress-1.26.2.jar">
+            <sha256 value="9168a03141d8fc7eda21a2360d83cc0412bcbb1d6204d992bd48c2573cb3c6b8" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="commons-compress-1.26.2.pom">
+            <sha256 value="1428719895cd0a913aee33e2424b9a804b10f1197e5d35a9ce99cf2a1174cb0e" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.commons" name="commons-lang3" version="3.12.0">
+         <artifact name="commons-lang3-3.12.0.jar">
+            <sha256 value="d919d904486c037f8d193412da0c92e22a9fa24230b9d67a57855c5c31c7e94e" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="commons-lang3-3.12.0.pom">
+            <sha256 value="82d31f1dcc4583effd744e979165b16da64bf86bca623fc5d1b03ed94f45c85a" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.commons" name="commons-lang3" version="3.17.0">
+         <artifact name="commons-lang3-3.17.0.jar">
+            <sha256 value="6ee731df5c8e5a2976a1ca023b6bb320ea8d3539fbe64c8a1d5cb765127c33b4" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="commons-lang3-3.17.0.pom">
+            <sha256 value="351c6e4940e939b1f330df47f60f13ba383db81ee008181af541f3a2a6d2a56c" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.commons" name="commons-lang3" version="3.8.1">
+         <artifact name="commons-lang3-3.8.1.pom">
+            <sha256 value="ec8e09f75411685205bd0d9d7872cc3622e67c76df44a0a227b278bea04458d5" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.commons" name="commons-parent" version="103">
+         <artifact name="commons-parent-103.pom">
+            <sha256 value="07407815f3c1441a078e16e5dde2deaf652a3dbdfbf2eba3b563d561210794bf" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.commons" name="commons-parent" version="34">
+         <artifact name="commons-parent-34.pom">
+            <sha256 value="3a2e69d06d641d1f3b293126dc9e2e4ea6563bf8c36c87e0ab6fa4292d04b79c" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.commons" name="commons-parent" version="42">
+         <artifact name="commons-parent-42.pom">
+            <sha256 value="cd313494c670b483ec256972af1698b330e598f807002354eb765479f604b09c" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.commons" name="commons-parent" version="47">
+         <artifact name="commons-parent-47.pom">
+            <sha256 value="8a8ecb570553bf9f1ffae211a8d4ca9ee630c17afe59293368fba7bd9b42fcb7" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.commons" name="commons-parent" version="52">
+         <artifact name="commons-parent-52.pom">
+            <sha256 value="75dbe8f34e98e4c3ff42daae4a2f9eb4cbcd3b5f1047d54460ace906dbb4502e" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.commons" name="commons-parent" version="69">
+         <artifact name="commons-parent-69.pom">
+            <sha256 value="d50da9c39bdca823d618d1b4a03b73f196497fcb8616fd0da727c8623592a9bb" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.commons" name="commons-parent" version="73">
+         <artifact name="commons-parent-73.pom">
+            <sha256 value="4ed44560b07f8448479dfd1e83a422ba4e83e60b36e51b2871ac502a6d5c1bea" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.commons" name="commons-parent" version="74">
+         <artifact name="commons-parent-74.pom">
+            <sha256 value="80eb61b0c87fdd826a069313b28b672da3f1885832da447b51e6e8a6197e7ecb" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.commons" name="commons-parent" version="85">
+         <artifact name="commons-parent-85.pom">
+            <sha256 value="d189ff2c0027e96bb65d31e6f227ed2af966169b36af1e973dd5ba08926dc7b5" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.groovy" name="groovy-bom" version="4.0.22">
+         <artifact name="groovy-bom-4.0.22.module">
+            <sha256 value="525d3f486bc0adf16f37e6002fd465ab2802a5bda5f4c6567fbefc728a68e666" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="groovy-bom-4.0.22.pom">
+            <sha256 value="1e1f6b4222ae7bfd6332003edf70201835990dbd46106b16cddba8a53e3cdf65" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.groovy" name="groovy-bom" version="4.0.27">
+         <artifact name="groovy-bom-4.0.27.module">
+            <sha256 value="d6c2254c8347b84cda84caf74914a187c2f377e4284e8d8bb3f901521810aa8b" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="groovy-bom-4.0.27.pom">
+            <sha256 value="aa44eb52bfdfe61d27b3e450d2b348d88deaa3437ab4d9d49a84095348f9f6fb" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.httpcomponents" name="httpclient" version="4.5.14">
+         <artifact name="httpclient-4.5.14.jar">
+            <sha256 value="c8bc7e1c51a6d4ce72f40d2ebbabf1c4b68bfe76e732104b04381b493478e9d6" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="httpclient-4.5.14.pom">
+            <sha256 value="f18355af4cf80a8a4ef04ebd742a47e90a7eaf080c725b2095dbc4fc5dbdefb7" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.httpcomponents" name="httpcomponents-client" version="4.5.14">
+         <artifact name="httpcomponents-client-4.5.14.pom">
+            <sha256 value="5bad1de4f101447659f89d089868ccbad64a68cc503d2d65410b51f6904aa061" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.httpcomponents" name="httpcomponents-core" version="4.4.16">
+         <artifact name="httpcomponents-core-4.4.16.pom">
+            <sha256 value="f2d75a2c2d423ad18539bf21656d56f88a4091944a662fcaf159d5ae283db7f7" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.httpcomponents" name="httpcomponents-parent" version="11">
+         <artifact name="httpcomponents-parent-11.pom">
+            <sha256 value="a901f87b115c55070c7ee43efff63e20e7b02d30af2443ae292bf1f4e532d3aa" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.httpcomponents" name="httpcore" version="4.4.16">
+         <artifact name="httpcore-4.4.16.jar">
+            <sha256 value="6c9b3dd142a09dc468e23ad39aad6f75a0f2b85125104469f026e52a474e464f" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="httpcore-4.4.16.pom">
+            <sha256 value="3cbad849b35dacfe6cec31adada2c623c026c3261141b0d26eec7e399c6cd7fa" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.logging" name="logging-parent" version="11.3.0">
+         <artifact name="logging-parent-11.3.0.pom">
+            <sha256 value="a5c985b56fe1c58433393b5091a6f39e5b9f78518dd8fc92134690599b64d7d0" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.logging.log4j" name="log4j" version="2.24.1">
+         <artifact name="log4j-2.24.1.pom">
+            <sha256 value="f8d7009b5465d8a853d10b841bc06f7b72675f0cdaef53a80e9acd1433247eda" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.logging.log4j" name="log4j" version="2.25.2">
+         <artifact name="log4j-2.25.2.pom">
+            <sha256 value="1d8057058d0b05c8f7725ca1adba68739cbeac75898eca06a48ca611546c03ec" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.logging.log4j" name="log4j-api" version="2.24.1">
+         <artifact name="log4j-api-2.24.1.jar">
+            <sha256 value="6e77bb229fc8dcaf09038beeb5e9030b22e9e01b51b458b0183ce669ebcc92ef" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="log4j-api-2.24.1.pom">
+            <sha256 value="23301a2129d410089925f4af41aecb52584a3dcc4526823e13234ecacb7e73e3" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.logging.log4j" name="log4j-api" version="2.25.2">
+         <artifact name="log4j-api-2.25.2.jar">
+            <sha256 value="9fd66c9fe0bea06fa9666c147989a46cafaa92b4a88753697d3945cc43338cbb" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="log4j-api-2.25.2.module">
+            <sha256 value="58f785ebabbacc303f3b0e5a485f755fdab3290f69e49b034f8963d27823655e" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.logging.log4j" name="log4j-bom" version="2.24.1">
+         <artifact name="log4j-bom-2.24.1.pom">
+            <sha256 value="bc63cfb2b4b96db4bd730c962e824fb6928cb84902c1416e477ab5cb72b0b0d3" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.logging.log4j" name="log4j-bom" version="2.25.2">
+         <artifact name="log4j-bom-2.25.2.pom">
+            <sha256 value="4f29b7d9c2d970fd2a6697176bf7dddc415089f60d696d28bfdf31b24e92f11c" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.logging.log4j" name="log4j-core" version="2.24.1">
+         <artifact name="log4j-core-2.24.1.jar">
+            <sha256 value="00bcf388472ca80a687014181763b66d777177f22cbbf179fd60e1b1ac9bc9b0" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="log4j-core-2.24.1.pom">
+            <sha256 value="27242cb417a4df1978eedfc6958b45c89820f96cc7f4d16d1f482bfc2376e0cd" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.logging.log4j" name="log4j-core" version="2.25.2">
+         <artifact name="log4j-core-2.25.2.jar">
+            <sha256 value="e50db7701430ff907981850ef527a41d51a53dd0017f53a0860afcbab8570277" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="log4j-core-2.25.2.module">
+            <sha256 value="2514127377850f047cde325b73b79fae21332922beb649a2533afd0842258a11" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven" version="3.10.0">
+         <artifact name="maven-3.10.0.pom">
+            <sha256 value="65781ed5f7088b969f7d3d78f788320fa5b6e0ad123d220bb9bd476fe399f978" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven" version="3.6.3">
+         <artifact name="maven-3.6.3.pom">
+            <sha256 value="d2d86245ea66149bc14d2dd72bbb961f964dd658b809a0573252c06531eeec16" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven" version="3.9.0">
+         <artifact name="maven-3.9.0.pom">
+            <sha256 value="ad86f7fd1cc6f263df00083273ca7f0c4207a0d0d7e9f8ee50c4b14e21f115c9" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven" version="3.9.9">
+         <artifact name="maven-3.9.9.pom">
+            <sha256 value="d24ed68923df210d085bb5d386d4336d12ede5473392e159d5e6e64497af6f39" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven" version="4.0.0-alpha-9">
+         <artifact name="maven-4.0.0-alpha-9.pom">
+            <sha256 value="e50cd9ff379f4371f7ff2c2cac517961f3d2f67edf80908753c7bd506b913d7e" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-api" version="4.0.0-alpha-9">
+         <artifact name="maven-api-4.0.0-alpha-9.pom">
+            <sha256 value="658be09577329b35f94de99675bf0efc7236e9961b5c785f332aa47f229471f0" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-api-annotations" version="4.0.0-rc-3">
+         <artifact name="maven-api-annotations-4.0.0-rc-3.jar">
+            <sha256 value="5d3490f72ad3a7e82be88b27629f37c59fd2531bae511c3b13866420d5d862bd" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-api-annotations-4.0.0-rc-3.pom">
+            <sha256 value="f371d4aa4460c4cc0fe31d16db4582dbe7861efcd2e67aaf1843e2991f17c742" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-api-meta" version="4.0.0-alpha-9">
+         <artifact name="maven-api-meta-4.0.0-alpha-9.jar">
+            <sha256 value="32c4f5cadbab680c34952f9cb570457a1383ccec4c9a57b0392607d7191c6949" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-api-meta-4.0.0-alpha-9.pom">
+            <sha256 value="d9e3c35d6fdacacb8d18b9f64286090c7ffae728d66cb26af5a26681950dbe79" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-api-xml" version="4.0.0-alpha-9">
+         <artifact name="maven-api-xml-4.0.0-alpha-9.jar">
+            <sha256 value="29b2628d0f028119715916849c19eed45b32cdc67eb13551798c73afa4aa23d6" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-api-xml-4.0.0-alpha-9.pom">
+            <sha256 value="3766e30333934c922f5258fa334b875f28bb00127ff03def00d97f2a53a7ae9b" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-api-xml" version="4.0.0-rc-3">
+         <artifact name="maven-api-xml-4.0.0-rc-3.jar">
+            <sha256 value="f3e3b3642373c69d4c7441d40eba0765e1d744e992b62194452f5ea5451dfdba" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-api-xml-4.0.0-rc-3.pom">
+            <sha256 value="5f148e39e968d3c2b76b8e36ea1377989f0a79eb43a6a59ae723d9125ccb5c61" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-artifact" version="3.10.0">
+         <artifact name="maven-artifact-3.10.0.jar">
+            <sha256 value="5f97d58b507cd49887ce5f50e41832573ea204e9cf6705c9187a51b8ade9b543" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-artifact-3.10.0.pom">
+            <sha256 value="81f1a61d1b5b23c4695243738e89298c29772613d23020b3481c1ddc2337c27a" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-artifact" version="3.9.0">
+         <artifact name="maven-artifact-3.9.0.jar">
+            <sha256 value="6b9ccefae6a2c56bc296ab22adde7f67c6ad84d664cd8dcd6ecb8d615111c5cc" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-artifact-3.9.0.pom">
+            <sha256 value="7b2ade6930518440ae9c722c7025d34f2ef41e79dba30070ab8548308363e266" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-artifact" version="3.9.9">
+         <artifact name="maven-artifact-3.9.9.jar">
+            <sha256 value="30f015d1c1a393e19c18cd4f43532089c36d4ca328608ce3dda78b74d3d31515" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-artifact-3.9.9.pom">
+            <sha256 value="65ddf76b92a707b9f1240eccbb4774b30d4c77778671291fd355e06d4d3a96df" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-bom" version="4.0.0-alpha-9">
+         <artifact name="maven-bom-4.0.0-alpha-9.pom">
+            <sha256 value="e047d29d3508ff277a5ac935bb927f3549102cc6d379ce5ae29e29633784d11c" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-builder-support" version="3.10.0">
+         <artifact name="maven-builder-support-3.10.0.jar">
+            <sha256 value="ff90d659e923d250464213b89fd452bd3591d5e40c86ad33c389f6894b3796a0" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-builder-support-3.10.0.pom">
+            <sha256 value="8df1c951aac333f8683870b75803942a4be9e060e90f13753fd1fc99458750fc" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-builder-support" version="3.9.0">
+         <artifact name="maven-builder-support-3.9.0.jar">
+            <sha256 value="3050190ebcfc7cd9c22230946c1be43bdef6629dc61a87351f937f443d2dccb6" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-builder-support-3.9.0.pom">
+            <sha256 value="60996ebc48696e7499c5f189580deef3f080fb86a85b93d89bfbc6de5b1fd75f" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-builder-support" version="3.9.9">
+         <artifact name="maven-builder-support-3.9.9.jar">
+            <sha256 value="2ca4a967bdd12a9e85d40e012374f86e63d4a1030c199da4832e3d0a1c6770d8" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-builder-support-3.9.9.pom">
+            <sha256 value="0ac318002f110571baa571ecf20697fec4767048d297e2688455b914d5030ffe" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-core" version="3.10.0">
+         <artifact name="maven-core-3.10.0.jar">
+            <sha256 value="7b6277e9d1e23a7ca225c777c8809abd8626eabace926658df0fba3b853868eb" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-core-3.10.0.pom">
+            <sha256 value="7449bd312e9258d6a9ad46d22ff8921bab8109494ad572dbfe027f2dfa025857" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-core" version="3.9.0">
+         <artifact name="maven-core-3.9.0.jar">
+            <sha256 value="bf5cb60213af5b9d9fda0121adff9275fd90b20bcd3fd34db2ac18b89f36887b" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-core-3.9.0.pom">
+            <sha256 value="c4f88d55da97cba197c8bdfb7b6774ca0942adde351bebd94835524e59e05330" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-core" version="3.9.9">
+         <artifact name="maven-core-3.9.9.jar">
+            <sha256 value="7fab37fc6044f20ae004376ab8414373636cf51e26ad0b1efa6b3f1cd2bec503" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-core-3.9.9.pom">
+            <sha256 value="4516294fcb821d5b9a4b995ad6e5f66540304c0defffb02cc7f37b7a06ccf217" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-model" version="3.10.0">
+         <artifact name="maven-model-3.10.0.jar">
+            <sha256 value="a958d15168ffba8fe3a2e936c1bc43604ccfbc46d117dfc0ead58e724badf08f" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-model-3.10.0.pom">
+            <sha256 value="0ac6b18486b7b61e2e135f021f1c52aeae9589e0cb475dbdabe16cc201d7521d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-model" version="3.6.3">
+         <artifact name="maven-model-3.6.3.pom">
+            <sha256 value="7c720e8cb03d285c71cd6e334d9c9e596062bdd310ee0ad15f5c479a993154f0" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-model" version="3.9.0">
+         <artifact name="maven-model-3.9.0.jar">
+            <sha256 value="8dd41e5f0a5c97194594d589a0005ae1c6cd827163da396c9fcd1cdcf189c6b1" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-model-3.9.0.pom">
+            <sha256 value="92207eccad9d64094d47bc8568903830d516058a486be78c154d2fb5aff908ce" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-model" version="3.9.9">
+         <artifact name="maven-model-3.9.9.jar">
+            <sha256 value="8f59b0a16fe9c933be749a60ae0705a0cb337bb5abaf38801b40b740ff775727" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-model-3.9.9.pom">
+            <sha256 value="1b48062b15387c1c4204157ae19a560919dfb5728b3e92a11e5503f222faab4a" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-model-builder" version="3.10.0">
+         <artifact name="maven-model-builder-3.10.0.jar">
+            <sha256 value="581a3b95631cfd547a0221ee17a94b3d9a478b24a82c042684a1897c1a7f416e" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-model-builder-3.10.0.pom">
+            <sha256 value="188cbf00d4578589f9c32678b14627de3e0e664f441372f0f558ba60327c18c6" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-model-builder" version="3.9.0">
+         <artifact name="maven-model-builder-3.9.0.jar">
+            <sha256 value="7e986e9bbdc356ae9156d79c2bf7b441a1e752ae54dccb46e0a5ec0656b8a70b" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-model-builder-3.9.0.pom">
+            <sha256 value="d48b43080489c3607feda3ae65d08694dc8785643604b8976a8586dc46a356c2" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-model-builder" version="3.9.9">
+         <artifact name="maven-model-builder-3.9.9.jar">
+            <sha256 value="a4377182ac2e5adfe16be3b3c81981a5ecddab014184de72ae1e522f04a77602" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-model-builder-3.9.9.pom">
+            <sha256 value="9d23af0e0f23224c203209d11b76ac6090a5a967d3d887a920a7a47b260c0bd8" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-parent" version="33">
+         <artifact name="maven-parent-33.pom">
+            <sha256 value="3856e3fcd169502d5f12fe2452604ebf6c7c025f15656bfa558ea99ed29d73ea" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-parent" version="34">
+         <artifact name="maven-parent-34.pom">
+            <sha256 value="1a8faf7a6a2b848acb26a959954ee115c0d79dbe75a6206fb3b8c7c2f45a237f" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-parent" version="37">
+         <artifact name="maven-parent-37.pom">
+            <sha256 value="bcf3700301e8221ef14da27a2f0cff71fcd03fc45276bfd84adace401e88bebc" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-parent" version="39">
+         <artifact name="maven-parent-39.pom">
+            <sha256 value="cfe4820aa1d96ae51d1dc5b0e2a9dc582c42478c24c95ca8238f547e60bef721" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-parent" version="41">
+         <artifact name="maven-parent-41.pom">
+            <sha256 value="762fcdd4ce8621c5fa0a2cf6495ad26972a8093eb432aa3e402bc2d4e2500c53" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-parent" version="42">
+         <artifact name="maven-parent-42.pom">
+            <sha256 value="04534dea350a2187970a5b74444338bcf78ba8e537d44f262acfba16ebb33056" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-parent" version="43">
+         <artifact name="maven-parent-43.pom">
+            <sha256 value="468a1262e9aaa5febf9d604e2836267f815351f2b4520f28fb17f53c71e33554" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-parent" version="47">
+         <artifact name="maven-parent-47.pom">
+            <sha256 value="82d0112ba1907ff5fd13a2485829c97df66c6a81e075359a561a422f7d1582d3" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-parent" version="50">
+         <artifact name="maven-parent-50.pom">
+            <sha256 value="cf9f5cddd094740deb8912cfe06ddeda81f8bd914779aa9037488c27d08fe7da" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-plugin-api" version="3.10.0">
+         <artifact name="maven-plugin-api-3.10.0.jar">
+            <sha256 value="2d99e70688295072ab35e719dce28b82b95b591c115ef6052b1aac08b4701dfa" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-plugin-api-3.10.0.pom">
+            <sha256 value="875755334c99d7533ea028df522a2e54e6e7ad9d96dc9ca77fd1f1ddb204eaa6" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-plugin-api" version="3.9.0">
+         <artifact name="maven-plugin-api-3.9.0.jar">
+            <sha256 value="9a67d314d17cb9b94e951f6a3514f21b4aa77f614f719fa8a7bd2708c079ba79" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-plugin-api-3.9.0.pom">
+            <sha256 value="b54188ab92c1b1333448e29d6645065be0c404e82e254d4d3b860054d017ff9a" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-plugin-api" version="3.9.9">
+         <artifact name="maven-plugin-api-3.9.9.jar">
+            <sha256 value="2b491d38db45b0e8eef522e8f7889a3366e546e58b376b07fcb56e34c424e932" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-plugin-api-3.9.9.pom">
+            <sha256 value="67f687c379200435b20a20af7c0f784635ba30bf578298072d5c77c8fd28cb37" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-repository-metadata" version="3.10.0">
+         <artifact name="maven-repository-metadata-3.10.0.jar">
+            <sha256 value="5220a29c803995f5a57d6238184111761ba30d4e5f395ab059c17c708627e4d8" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-repository-metadata-3.10.0.pom">
+            <sha256 value="fd5bb901b4d88a2425e90fb5973c6ecdc0902ed121d37a5ff74f51687599aa93" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-repository-metadata" version="3.9.0">
+         <artifact name="maven-repository-metadata-3.9.0.jar">
+            <sha256 value="c66eab1a2d9bc9548d0b0c84253af53d723e7d18e64fbe0d984b2aae2c6830ad" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-repository-metadata-3.9.0.pom">
+            <sha256 value="fc164aa2e8c9b3ea9cf5bf1e775aa0ab14beb0669adafe3d6276ce823ca3008b" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-repository-metadata" version="3.9.9">
+         <artifact name="maven-repository-metadata-3.9.9.jar">
+            <sha256 value="137c297e6a52d489b76663c82324d54e40f5d498a8fc015c0203fd91df8623b0" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-repository-metadata-3.9.9.pom">
+            <sha256 value="982a32cd758f422e6ef86b57a8119fb1ca3ce8fb629cae76c70761a3d4c63bfb" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-resolver-provider" version="3.10.0">
+         <artifact name="maven-resolver-provider-3.10.0.jar">
+            <sha256 value="93f8d834d24a8866054a9544f9b088b6300e3dd0ee1966dbd28dd122a3d9d4f9" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-resolver-provider-3.10.0.pom">
+            <sha256 value="418fa3d3f3d8438e8fda100dfc69010c0f41a1a03bdf963e2208683243c35a0f" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-resolver-provider" version="3.9.0">
+         <artifact name="maven-resolver-provider-3.9.0.jar">
+            <sha256 value="cc749f080cda08fbed715606c4f612223b461895fbbb5c61e178a58ba1d0120e" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-resolver-provider-3.9.0.pom">
+            <sha256 value="69b3224b477bb9560474376037f8387fc38c789ab9d8f4f5b250aa9aabf9dc14" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-resolver-provider" version="3.9.9">
+         <artifact name="maven-resolver-provider-3.9.9.jar">
+            <sha256 value="5dea05049c94f952f48ce2bfe0111afdf986acc591fcc11d23fe3b8dcb70291e" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-resolver-provider-3.9.9.pom">
+            <sha256 value="5b470be63ea8f13e79feff3febe9bf5af9cab5d470704937f8843b2f40629a6f" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-settings" version="3.10.0">
+         <artifact name="maven-settings-3.10.0.jar">
+            <sha256 value="3a8a1c8388d0008752220302e898db385eda7a7925ab7f84a173b7feebf758fd" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-settings-3.10.0.pom">
+            <sha256 value="264d535bad0a79b8aabd5d59b6ca4927cfbddb5bc65b96147c6a089e8f279f32" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-settings" version="3.9.0">
+         <artifact name="maven-settings-3.9.0.jar">
+            <sha256 value="3274a52234d864a9c70e71fb3043ecfc1b7f684e0c9b480a81de7de49861884f" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-settings-3.9.0.pom">
+            <sha256 value="5e02820ba31c561e287ba31ca9690bc2dea1fc13470c84b916301cbfa7680b7d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-settings" version="3.9.9">
+         <artifact name="maven-settings-3.9.9.jar">
+            <sha256 value="68edf1b510e0d759ec501271a5d05e3a6e425462fbb84126c16e8a6f89abdada" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-settings-3.9.9.pom">
+            <sha256 value="0746eae9f9fac11aefccd6b1b3e93238b2f28add79baa8e0656604949620fe11" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-settings-builder" version="3.10.0">
+         <artifact name="maven-settings-builder-3.10.0.jar">
+            <sha256 value="5d7cd94e41a716cd328f04648c57dfa69470572402deae1845247a542dc30c23" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-settings-builder-3.10.0.pom">
+            <sha256 value="d3cc88b77b482f67c175b91650d7c38e2358c12b5978ec7052357e3914bf973c" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-settings-builder" version="3.9.0">
+         <artifact name="maven-settings-builder-3.9.0.jar">
+            <sha256 value="07792ffb73c8736e679b74978088034af3eeab6ce0d220ee104bd10abc4b9952" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-settings-builder-3.9.0.pom">
+            <sha256 value="b982c3103157fa1501dc273b72334643b251dd99fefec82a8bebf17d10b0b9b7" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-settings-builder" version="3.9.9">
+         <artifact name="maven-settings-builder-3.9.9.jar">
+            <sha256 value="094640f3fdce47250cb06968a143f40c4e2f1c22be979c73caac2f49f3c38373" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-settings-builder-3.9.9.pom">
+            <sha256 value="e9a33374b906539a5d9fdb4b8700e25dee540f7b5bc1272074ff22bf55053c5c" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-xml" version="4.0.0-rc-3">
+         <artifact name="maven-xml-4.0.0-rc-3.jar">
+            <sha256 value="063c424cb47f75164125d5eea25167b931dd694e34268d50247374e74211dd19" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-xml-4.0.0-rc-3.pom">
+            <sha256 value="9d965e922caac0362497d27bbfa51a448f94c9d7136236679c68523706f72982" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven" name="maven-xml-impl" version="4.0.0-alpha-9">
+         <artifact name="maven-xml-impl-4.0.0-alpha-9.jar">
+            <sha256 value="26e702b881d57ae4ee88d02c00940ba64063705ee69205ae8958bf839a8b06b1" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-xml-impl-4.0.0-alpha-9.pom">
+            <sha256 value="bacd144985736d4326bae44284733bf1e313297dcda253464e4629b1d76818f7" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.doxia" name="doxia" version="2.0.0">
+         <artifact name="doxia-2.0.0.pom">
+            <sha256 value="59f40c92b9f525bb6ca6f8845ec63b13dab18c3c1da93d17620cb8d2ea4c61b8" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.doxia" name="doxia-sink-api" version="2.0.0">
+         <artifact name="doxia-sink-api-2.0.0.jar">
+            <sha256 value="fba33eaee3b01547bcd14b05ebc37f7dacef1819ad9ee7a5b27899afd3472cf4" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="doxia-sink-api-2.0.0.pom">
+            <sha256 value="4b05895d1cd65013d4b8e7eeb09cde6b567b4c31729fe5c77c0f0898b5e04b88" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.plugin-tools" name="maven-plugin-annotations" version="3.15.1">
+         <artifact name="maven-plugin-annotations-3.15.1.jar">
+            <sha256 value="b58bcb3a1f362f6e1efa2772064026bb3d4ad92e6f43a1812d8d2886489912f5" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-plugin-annotations-3.15.1.pom">
+            <sha256 value="672153410b4093dae58b4ce819d37e1e0163b686ce7ba871cf233a18622b261b" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.plugin-tools" name="maven-plugin-tools" version="3.15.1">
+         <artifact name="maven-plugin-tools-3.15.1.pom">
+            <sha256 value="051a6b8612b16f6593b8ac5635e0167dcff42972f02528b8d756ae900e2fcf26" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.plugin-tools" name="maven-plugin-tools-annotations" version="3.15.1">
+         <artifact name="maven-plugin-tools-annotations-3.15.1.jar">
+            <sha256 value="cb812be374f19da55406714c648534c91b234d73fdaa386afda9ad51a025f208" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-plugin-tools-annotations-3.15.1.pom">
+            <sha256 value="6b2e1fb697151cfdeadbb3207b5cc60ffe1875aadcb7ff8763f43df533d618cb" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.plugin-tools" name="maven-plugin-tools-api" version="3.15.1">
+         <artifact name="maven-plugin-tools-api-3.15.1.jar">
+            <sha256 value="38556a754b8c947c674d1678270aa36cb6a98d9443235229c6d09f8154837098" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-plugin-tools-api-3.15.1.pom">
+            <sha256 value="ef7a829f135bb937c8b5eb026e7ad195eb24bfa5361068dfb87f98b5707a9c5a" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.plugin-tools" name="maven-plugin-tools-generators" version="3.15.1">
+         <artifact name="maven-plugin-tools-generators-3.15.1.jar">
+            <sha256 value="c9e76fc2501852d55d258e1210ad5eb306686b2f31cfa55b185991a79b1cb392" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-plugin-tools-generators-3.15.1.pom">
+            <sha256 value="f035c2441812218e5af3d621e69c8afaedd9aacf29141b900baf2078b8658b46" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.plugin-tools" name="maven-plugin-tools-java" version="3.15.1">
+         <artifact name="maven-plugin-tools-java-3.15.1.jar">
+            <sha256 value="13b49cfceaff63b142ea98cb2fa785cc9e02cdb4b219aeec7fc3c3a8c8815654" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-plugin-tools-java-3.15.1.pom">
+            <sha256 value="6fa15a79690881e40c3b0846b20bb0263cc24cb0f90c017f4a11d79d90c1ec7d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.reporting" name="maven-reporting-api" version="4.0.0">
+         <artifact name="maven-reporting-api-4.0.0.jar">
+            <sha256 value="cb2cbde3c9c7288f7398a250dcf3c90cf92714cff301f22b298e1091b5def33c" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-reporting-api-4.0.0.pom">
+            <sha256 value="2032531f05994121c2fdb5df7235ed548f53d294d0b7ac45e797148d85a30ee2" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver" version="1.9.20">
+         <artifact name="maven-resolver-1.9.20.pom">
+            <sha256 value="4a737dcae48cc0970996f1afdf2d30f4b3954bf4510cee0bf4699f78ed58b97a" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver" version="1.9.22">
+         <artifact name="maven-resolver-1.9.22.pom">
+            <sha256 value="32c74899ae919b52bdc07cac28aba2c6651b73172ab9f4111f7c527b60760adb" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver" version="1.9.4">
+         <artifact name="maven-resolver-1.9.4.pom">
+            <sha256 value="4f7fbfbaee7b558732ef9ed515db27c71d73caf23cb6b97cab29aac0ba4caad0" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver" version="2.0.24">
+         <artifact name="maven-resolver-2.0.24.pom">
+            <sha256 value="84e91db544a36e0a9671626c4c89870f52ad54592e449def1b2b64c97696444b" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver-api" version="1.9.20">
+         <artifact name="maven-resolver-api-1.9.20.pom">
+            <sha256 value="09c1822d475a919937f22b7786f0e62d6b0fd3ead41cce07e53261391f623e6d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver-api" version="1.9.22">
+         <artifact name="maven-resolver-api-1.9.22.jar">
+            <sha256 value="63f5f665e44a09ef55463b3b91fda0b78ff07dd24b1060d56e79c10b6e32cbfb" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-resolver-api-1.9.22.pom">
+            <sha256 value="df75d06bfae02394214c2db08dae6615c53f84b456487a28ea722de3f708860c" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver-api" version="1.9.4">
+         <artifact name="maven-resolver-api-1.9.4.jar">
+            <sha256 value="7c51c97722da5abd1623d16f0224229c364a55ecac832833a54c23fe4b3569cd" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-resolver-api-1.9.4.pom">
+            <sha256 value="6c98de295f7d251ad79c6e0c1f3ffed18ee07b25c70642d305e8934014127eca" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver-api" version="2.0.24">
+         <artifact name="maven-resolver-api-2.0.24.jar">
+            <sha256 value="1ec0c3370158fd631dc3dcfc8b8f24041e6081f34f329dab1b8fe75c1007ca33" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-resolver-api-2.0.24.pom">
+            <sha256 value="bac2ec0e9dc83f177ec5c4e8d41780d2e1841601dca1fdd3e8164ce8fdcc3b53" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver-connector-basic" version="2.0.24">
+         <artifact name="maven-resolver-connector-basic-2.0.24.jar">
+            <sha256 value="90686efd19999cf9eb6c1dfe06be550d090702c2e47a3ec3a29a876b5b120509" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-resolver-connector-basic-2.0.24.pom">
+            <sha256 value="ac2af39fa78ee9817d3b69caaceecfa0d71b42034f3914a73c577b650d5653f5" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver-impl" version="1.9.22">
+         <artifact name="maven-resolver-impl-1.9.22.jar">
+            <sha256 value="e4dafb8acc13d736377c02d2170d869438dd74b98b860745909d238726babcbb" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-resolver-impl-1.9.22.pom">
+            <sha256 value="d0c50192ef6ac99fe44e02c59b700816c45017b37adb7c6e7cf42ddc61c28264" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver-impl" version="1.9.4">
+         <artifact name="maven-resolver-impl-1.9.4.jar">
+            <sha256 value="eae8ca453c0a9476e58b4622e0034388be80254a172997fe747d8baf285c0017" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-resolver-impl-1.9.4.pom">
+            <sha256 value="316ad28a33be5c2b0cc9234bf8831e2bb2a5784451ddaa1f0df662a3bde63256" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver-impl" version="2.0.24">
+         <artifact name="maven-resolver-impl-2.0.24.jar">
+            <sha256 value="1be79f951f68764ecdd46f651c008287e2e925763cd51fa97a33d7d8b9b97bd0" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-resolver-impl-2.0.24.pom">
+            <sha256 value="e40e379747f33b34a9a0968180a16851cc84f7cb27662db2f369403a815ced1c" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver-named-locks" version="1.9.22">
+         <artifact name="maven-resolver-named-locks-1.9.22.jar">
+            <sha256 value="0685f29ec3b548d9b6917c527f13c667685a3394b955aaa5b25d0559818b7fc5" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-resolver-named-locks-1.9.22.pom">
+            <sha256 value="00730f0fd33d55c28d00b417decee720b00cae4d27530819b0713a5c5d9d9f37" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver-named-locks" version="1.9.4">
+         <artifact name="maven-resolver-named-locks-1.9.4.jar">
+            <sha256 value="5573f97e84d57f6cd41eba4caccd1ff1b62b649f73a80910a3f992a00fb95b1f" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-resolver-named-locks-1.9.4.pom">
+            <sha256 value="2f9948e6bec32ccc4a06b085a39afa182a40f953a7b4de819ad5442a7bc63bda" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver-named-locks" version="2.0.24">
+         <artifact name="maven-resolver-named-locks-2.0.24.jar">
+            <sha256 value="227d2bb177b914c0cedca190ba021b48986dcd66634b3774dfd0656e45e9c4d5" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-resolver-named-locks-2.0.24.pom">
+            <sha256 value="95ebeab05e1036b24d58e16ba3ac20990bdff97d27264c2be2288b746e3dcb5b" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver-spi" version="1.9.22">
+         <artifact name="maven-resolver-spi-1.9.22.jar">
+            <sha256 value="99ad721e4631d9bd0c4f9e29c869672577c66f2a674a5723ce38eff13c75cbfd" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-resolver-spi-1.9.22.pom">
+            <sha256 value="84196413a153692543dc65bd19f0a75dc50a0dcb42a2d416f4d0a973fd6e0ed5" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver-spi" version="1.9.4">
+         <artifact name="maven-resolver-spi-1.9.4.jar">
+            <sha256 value="b8a6ec8ace311db57d098641cd56016d002bb8f8f44d1ff4cd2ca69d1d3497ac" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-resolver-spi-1.9.4.pom">
+            <sha256 value="fe0a8a2a6e7a5130f52d79dabb869aeefd8365db9693435f7ad24878bca85950" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver-spi" version="2.0.24">
+         <artifact name="maven-resolver-spi-2.0.24.jar">
+            <sha256 value="c2e3e1075b49cfa9fcb14f36398ff3d8808b5aba189f4a5bcda1b0fe1aceb11e" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-resolver-spi-2.0.24.pom">
+            <sha256 value="fae524dcf2d2e3cb26ef4b90465a5cef5238054a89909ee654a5bdbf56b0ad65" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver-transport-apache" version="2.0.24">
+         <artifact name="maven-resolver-transport-apache-2.0.24.jar">
+            <sha256 value="87d5e2321b424bb6b67afa04ffde5297fd3fffb03f23b636fddacad77a6f17b8" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-resolver-transport-apache-2.0.24.pom">
+            <sha256 value="9f0a6a2ed291f564bb90cd77b6b9eca002dae98335a37ef21759dc9fc8a8c165" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver-transport-file" version="2.0.24">
+         <artifact name="maven-resolver-transport-file-2.0.24.jar">
+            <sha256 value="91121fd03ae8cbd08599aedf6dc2c58119b2d7cc6f3b6f9cdc78562ab6536de3" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-resolver-transport-file-2.0.24.pom">
+            <sha256 value="dfab7c3d12de5ce5846fb70f9333dc106b913a8122fad3076242b5826a79f0d1" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver-util" version="1.9.22">
+         <artifact name="maven-resolver-util-1.9.22.jar">
+            <sha256 value="4aaea1584c39294ca926fc474723d9684473609ef4490c4eb169d6ea7daca6b5" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-resolver-util-1.9.22.pom">
+            <sha256 value="aa610507a50f3547b0810c18f3718ac41c636c6e0ba8445f1611a3c6e883fed3" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver-util" version="1.9.4">
+         <artifact name="maven-resolver-util-1.9.4.jar">
+            <sha256 value="aa2cf7d43e84e81a843f87b28541c93527f017ab8d424db86b68a5089cd2b8d8" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-resolver-util-1.9.4.pom">
+            <sha256 value="38925387d9f8df7d7294f3f3a0e1a5a058c05f9a48bf11bd7ea3eca96980428b" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.resolver" name="maven-resolver-util" version="2.0.24">
+         <artifact name="maven-resolver-util-2.0.24.jar">
+            <sha256 value="3fb490e1799f18aa22a05babdc57a74a3a1020c924890865a4cab7a7a34cd286" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-resolver-util-2.0.24.pom">
+            <sha256 value="e4c4f004f186d6d97a779bc4b6bde6914df9e2bd53d957d12cf782f09a2edcbc" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.shared" name="maven-shared-components" version="34">
+         <artifact name="maven-shared-components-34.pom">
+            <sha256 value="64d0edb5f21cfff600b1c3ab7d45f9754cd18ba5fbf83b3d1bb7c4849437d8e3" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.shared" name="maven-shared-components" version="39">
+         <artifact name="maven-shared-components-39.pom">
+            <sha256 value="17e81388d88ba61c4055450ec90a32ee30acd07f46dc6e31e096b8e53735f4b2" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.shared" name="maven-shared-components" version="43">
+         <artifact name="maven-shared-components-43.pom">
+            <sha256 value="6072dd103bdba3199584c5b73ed45b00567cd3ea918e2160b10bc7437c9e8181" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.shared" name="maven-shared-utils" version="3.3.4">
+         <artifact name="maven-shared-utils-3.3.4.jar">
+            <sha256 value="7925d9c5a0e2040d24b8fae3f612eb399cbffe5838b33ba368777dc7bddf6dda" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-shared-utils-3.3.4.pom">
+            <sha256 value="bf83482d96f76d63699d63e125e64f4ac73c8178985733662dbd69af9c60339e" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.shared" name="maven-shared-utils" version="3.4.2">
+         <artifact name="maven-shared-utils-3.4.2.jar">
+            <sha256 value="b613357e1bad4dfc1dead801691c9460f9585fe7c6b466bc25186212d7d18487" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="maven-shared-utils-3.4.2.pom">
+            <sha256 value="a941745d7faeb8dc9a75edc2c330c994b7440b9a44d21142716b6053967a41c1" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.surefire" name="common-java5" version="3.5.6">
+         <artifact name="common-java5-3.5.6.jar">
+            <sha256 value="250fc362ca832d09b266336c0aaf7f2e9c65edbf672cd1b962519bf113f4b802" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="common-java5-3.5.6.pom">
+            <sha256 value="4e38b61fdd279dbf09759012364049b7f45b0131fc305eac13ed2e061643c574" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.surefire" name="common-junit3" version="3.5.6">
+         <artifact name="common-junit3-3.5.6.jar">
+            <sha256 value="c4bcbcee062715ee4e5001678f7bdff89da7c0b41df60fa7638f611ad5bad513" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="common-junit3-3.5.6.pom">
+            <sha256 value="69e3a4ad7f61109d886224b23d6407a7baf1bc256ab9d5938c1bd43ffe9c40c6" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.surefire" name="common-junit4" version="3.5.6">
+         <artifact name="common-junit4-3.5.6.jar">
+            <sha256 value="1ac56f17b59878b0b0c99504b699a2db8e3284de8fc517e0336103bd1d1d7353" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="common-junit4-3.5.6.pom">
+            <sha256 value="ead1fe42316907100d24034d7b62f0bff6079f06b99666d1e2bcc697b51fadd2" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.surefire" name="surefire" version="3.5.6">
+         <artifact name="surefire-3.5.6.pom">
+            <sha256 value="419678335ab6c41d3eee332ade9bf1274c284b226c3b4d8ac1aa407961561ce7" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.surefire" name="surefire-api" version="3.5.6">
+         <artifact name="surefire-api-3.5.6.jar">
+            <sha256 value="331defab7586a785e541a476f08112881b07068981ece3239676e1b3aa58ca14" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="surefire-api-3.5.6.pom">
+            <sha256 value="bccac2ece4fe005abc8cb50f696187aa70be27536dc39cb72abea2009acbecfa" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.surefire" name="surefire-junit4" version="3.5.6">
+         <artifact name="surefire-junit4-3.5.6.jar">
+            <sha256 value="8666915fb3544067cc178ac92f1c7f350390ce7ea04a3efff436c2684a045297" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="surefire-junit4-3.5.6.pom">
+            <sha256 value="74344e39fb6bf85eadc2db1da3f819e805faeb31badadcb0bc7959d0ec456a43" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.surefire" name="surefire-logger-api" version="3.5.6">
+         <artifact name="surefire-logger-api-3.5.6.jar">
+            <sha256 value="ac67f08b58d5e490272f3f41ed511ea0ee8ef177d515b93d392e144251ad856c" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="surefire-logger-api-3.5.6.pom">
+            <sha256 value="a50b35f10aa31e69ba52755c31aaaef98be0b630ff6570d7cb081c34fadaefe8" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.surefire" name="surefire-providers" version="3.5.6">
+         <artifact name="surefire-providers-3.5.6.pom">
+            <sha256 value="ace931f0c935745cbf3f06c408c863ed931946cc401ecc4b95000d96762df4d1" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.surefire" name="surefire-shared-utils" version="3.5.6">
+         <artifact name="surefire-shared-utils-3.5.6.jar">
+            <sha256 value="b21563bce49411d872bd48a402af06dfc07670464bfdaa2ef7918f216c42758a" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="surefire-shared-utils-3.5.6.pom">
+            <sha256 value="0f5d83342185ba129aa9137bcd776fa9d859caa29ae199241effbbe515341335" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.wagon" name="wagon" version="3.5.3">
+         <artifact name="wagon-3.5.3.pom">
+            <sha256 value="7c10b8bac59268fe7957f2ab2b50965d90069ebf850c756bb55ea807ce440f0b" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.maven.wagon" name="wagon-provider-api" version="3.5.3">
+         <artifact name="wagon-provider-api-3.5.3.jar">
+            <sha256 value="5e72000338945ed3e96f8e4f578d1d0672e1af7e19c0e9014197ae5b31af3ef4" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="wagon-provider-api-3.5.3.pom">
+            <sha256 value="64d6a085e8a6bede9607cbd029ea58cd1c87304410862492174a6d59b9d17142" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.velocity" name="velocity-engine-core" version="2.4">
+         <artifact name="velocity-engine-core-2.4.jar">
+            <sha256 value="1bf78c2ade46f209bf93ebe72ed2af5b989ca7a1de0a015fc1b92a62f56b6549" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="velocity-engine-core-2.4.pom">
+            <sha256 value="a9eee9d59ac787f9c379ec4f37af7e04f8d62161a1e602a4274014d0dc41b0cb" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.velocity" name="velocity-engine-parent" version="2.4">
+         <artifact name="velocity-engine-parent-2.4.pom">
+            <sha256 value="d4b9e31a7e9ea490c562a2bdeced94eef3f08c8d0a5378add3d6bcf8828334bf" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apache.velocity" name="velocity-master" version="7">
+         <artifact name="velocity-master-7.pom">
+            <sha256 value="943a046c1fe36b28b3cea11fb0d34e8b836b245433087f8fa916c0a752393181" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.apiguardian" name="apiguardian-api" version="1.1.2">
+         <artifact name="apiguardian-api-1.1.2.jar">
+            <sha256 value="b509448ac506d607319f182537f0b35d71007582ec741832a1f111e5b5b70b38" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="apiguardian-api-1.1.2.module">
+            <sha256 value="e08028131375b357d1d28734e9a4fb4216da84b240641cb3ef7e7c7d628223fc" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.checkerframework" name="checker-qual" version="3.42.0">
+         <artifact name="checker-qual-3.42.0.jar">
+            <sha256 value="ccaedd33af0b7894d9f2f3b644f4d19e43928e32902e61ac4d10777830f5aac7" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="checker-qual-3.42.0.module">
+            <sha256 value="e0fa622b7de63eae11047ef6e91b4c2ad0f1f0e13cb903ff52080a47f57a5746" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus" version="16">
+         <artifact name="plexus-16.pom">
+            <sha256 value="68d4eed65a3dbbc342ed80dd138fbe9c67cb7fb4c2abc4f5201cdb5b9f645868" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus" version="18">
+         <artifact name="plexus-18.pom">
+            <sha256 value="b43ee89c8890b9e5bc48d079fcb4c44f082b5139253356dc455806a33c3dd8fd" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus" version="19">
+         <artifact name="plexus-19.pom">
+            <sha256 value="8d3e51c3902fd7596e548eab121ebf6b0d4aa73857077f26a24fc86f9b8455b4" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus" version="2.0.7">
+         <artifact name="plexus-2.0.7.pom">
+            <sha256 value="2b59062030ab0a15c5d0977ba22421706368926488739a65f25793e715cc8a74" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus" version="20">
+         <artifact name="plexus-20.pom">
+            <sha256 value="a7b594b002fc791733c8e94470d09045f4fd69a93ad5c375752f2057f84633b4" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus" version="27">
+         <artifact name="plexus-27.pom">
+            <sha256 value="dbc7d80d79d3760fed777bea9e41b1c0a370442ea8ecf930d04a6a5620d36b6e" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus" version="5.1">
+         <artifact name="plexus-5.1.pom">
+            <sha256 value="a343e44ff5796aed0ea60be11454c935ce20ab1c5f164acc8da574482dcbc7e9" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus" version="8">
+         <artifact name="plexus-8.pom">
+            <sha256 value="ffa349db04e7abf65885bdc5a2062f4197c0ff9d3f1f4e2aa5720b77233f742c" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus-archiver" version="4.10.0">
+         <artifact name="plexus-archiver-4.10.0.jar">
+            <sha256 value="4c07814ff4a39199999ae82bba1e38aa4f25637467fcac6a66ed63a76535799a" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="plexus-archiver-4.10.0.pom">
+            <sha256 value="93ca001fd33da53d38b74f6daf19e71bc9736ed6143091ff9003cd4c05ace6c9" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus-cipher" version="2.0">
+         <artifact name="plexus-cipher-2.0.jar">
+            <sha256 value="9a7f1b5c5a9effd61eadfd8731452a2f76a8e79111fac391ef75ea801bea203a" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="plexus-cipher-2.0.pom">
+            <sha256 value="04842f331b0225b85a5e20439710d228ea7a6302abe6d53c9c9846fbc5bf99ff" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus-classworlds" version="2.12.1">
+         <artifact name="plexus-classworlds-2.12.1.jar">
+            <sha256 value="7f88ef8b83d6f2be46b12f17b982439a5ec83c566f5e2a04dad2d684e73cda94" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="plexus-classworlds-2.12.1.pom">
+            <sha256 value="c109639d1132ffb035468de43d134b91956148431905a29dc5ccaa6b91f3631d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus-classworlds" version="2.6.0">
+         <artifact name="plexus-classworlds-2.6.0.jar">
+            <sha256 value="52f77c5ec49f787c9c417ebed5d6efd9922f44a202f217376e4f94c0d74f3549" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="plexus-classworlds-2.6.0.pom">
+            <sha256 value="469a6c59f92effa62c0797ce7d52d2c03cf8ee1034b923c360dd78a9f505a7ba" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus-classworlds" version="2.8.0">
+         <artifact name="plexus-classworlds-2.8.0.jar">
+            <sha256 value="081b40e0eab033cd5ac72d2501bfff4f5fd2a3eef827051111730ea152681c72" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="plexus-classworlds-2.8.0.pom">
+            <sha256 value="648841a60891a12123b4f39c1562a8622b7e28849af5f1b58448113dbde358f9" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus-component-annotations" version="1.5.5">
+         <artifact name="plexus-component-annotations-1.5.5.pom">
+            <sha256 value="815f3ec316b8c5fa701385fdf4009bfb51e07d780e8f6a6e2afe720c52d7e292" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus-component-annotations" version="2.1.0">
+         <artifact name="plexus-component-annotations-2.1.0.jar">
+            <sha256 value="bde3617ce9b5bcf9584126046080043af6a4b3baea40a3b153f02e7bbc32acac" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="plexus-component-annotations-2.1.0.pom">
+            <sha256 value="0670b605255f7dc9a454daaec7912918ccf1b5475cbfca374363b51fcfd4ea00" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus-component-annotations" version="2.2.0">
+         <artifact name="plexus-component-annotations-2.2.0.jar">
+            <sha256 value="50edb93c73786e62822b4fe1336e22880fdf147191373cf5c911370e16748fcf" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="plexus-component-annotations-2.2.0.pom">
+            <sha256 value="c5483fc9c8e1a7ef6b0f899e37aaa6ce2f8afae54955bfa559fd63a33dbb065b" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus-containers" version="1.5.5">
+         <artifact name="plexus-containers-1.5.5.pom">
+            <sha256 value="1bc264824ec876b0ca6f4f5838175c541c638cbc43326a268b9aee7d4778b5ef" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus-containers" version="2.1.0">
+         <artifact name="plexus-containers-2.1.0.pom">
+            <sha256 value="94d5aedb3c46023265396527cf8ce7fc944b7bd79e4ebab907386418eb5a08d7" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus-containers" version="2.2.0">
+         <artifact name="plexus-containers-2.2.0.pom">
+            <sha256 value="743f42d967d02826ee79f0601108e2deeb11dd3e6add24fc5f2758b1b68634ec" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus-interpolation" version="1.26">
+         <artifact name="plexus-interpolation-1.26.jar">
+            <sha256 value="b3b5412ce17889103ea564bcdfcf9fb3dfa540344ffeac6b538a73c9d7182662" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="plexus-interpolation-1.26.pom">
+            <sha256 value="e1c10b3a6335641eb74a668daa9ee86ae4ab06610174e59ba07c8c68042327f7" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus-interpolation" version="1.27">
+         <artifact name="plexus-interpolation-1.27.jar">
+            <sha256 value="3fb4fb6143fdf964024c3cb738551524b9ea84e5c211cd660c559ad0703e5230" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="plexus-interpolation-1.27.pom">
+            <sha256 value="d54fbcbc4399e352322874a4128b9d28fe9fe1583f89ec361de242ea38d33f9b" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus-interpolation" version="1.30.0">
+         <artifact name="plexus-interpolation-1.30.0.jar">
+            <sha256 value="457307267f6d2ea2582f5449df9350b86728f46c23ccd486341087ace473e9a1" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="plexus-interpolation-1.30.0.pom">
+            <sha256 value="c26e2570a02cd28fcf450aaa9b1a517add8362bb4c6c9936aa1e348ccfa0b35a" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus-io" version="3.5.0">
+         <artifact name="plexus-io-3.5.0.jar">
+            <sha256 value="965ed28912cf1ae4c628112c4009e0c19819bc44ed5db8af54ee5eda21036a3e" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="plexus-io-3.5.0.pom">
+            <sha256 value="f5b86cd223a0bf4ba649de19e7e8e4e1f14344ff636f8b0024c89c46d28cc9d8" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus-java" version="1.3.0">
+         <artifact name="plexus-java-1.3.0.jar">
+            <sha256 value="f455405f84e37e6b998970cab24e3963a4fdd802e9830fecac7549378b1048a9" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="plexus-java-1.3.0.pom">
+            <sha256 value="f18c521aa078ab7862f6c9913a3beb3f1237cf3a89fc4211e71221b2100a440b" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus-sec-dispatcher" version="2.0">
+         <artifact name="plexus-sec-dispatcher-2.0.jar">
+            <sha256 value="873139960c4c780176dda580b003a2c4bf82188bdce5bb99234e224ef7acfceb" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="plexus-sec-dispatcher-2.0.pom">
+            <sha256 value="9b28bb307017938a94d06c85b2b099bc46912b859d084fb293e569f432eadb7c" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus-utils" version="3.4.2">
+         <artifact name="plexus-utils-3.4.2.jar">
+            <sha256 value="f957f13604ea1686de805801862f339dbbb6eab9a66f9cc7e4a5c5b27e4fcecc" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="plexus-utils-3.4.2.pom">
+            <sha256 value="0515626f5abaa0bdb5ad87d291953eae358b97e2d10d6ecab84aca0d486063bf" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus-utils" version="4.0.2">
+         <artifact name="plexus-utils-4.0.2.jar">
+            <sha256 value="8957274e75fe2c278b1428dd16a0daeee1dd38152cb6eff816177ac28fccb697" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="plexus-utils-4.0.2.pom">
+            <sha256 value="5151c13bdd7cc3a5569583a7f4267392f013ffd3115eab8db5f86de420a366af" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus-velocity" version="2.2.0">
+         <artifact name="plexus-velocity-2.2.0.jar">
+            <sha256 value="3e7e902f492c973cf210ddb8267843a3b65e83f5067467e2f4d9af0051f6b8b9" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="plexus-velocity-2.2.0.pom">
+            <sha256 value="6f6a9b05f40e8e84af4aa9576f6b1e435ded6d5b56931b2a269b697bf72ce49d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus-xml" version="4.0.4">
+         <artifact name="plexus-xml-4.0.4.jar">
+            <sha256 value="069e78b537108dc6124a67073fc998264791f6b6499e955a38e72bb3e4fe1adf" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="plexus-xml-4.0.4.pom">
+            <sha256 value="3a16f7ca7ec2473145b461e0a72951108d47e124e18c844c085b1a6378c61151" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.plexus" name="plexus-xml" version="4.1.0">
+         <artifact name="plexus-xml-4.1.0.jar">
+            <sha256 value="86e6a7f07484e8b1f7af66d97d3ba3cb3d692a5461b4b1d0a2b7670cf5748e89" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="plexus-xml-4.1.0.pom">
+            <sha256 value="b8a3ba87b5ac3175495049e02178880ca25ccc9eab1a447d38a19b537c57824e" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.woodstox" name="stax2-api" version="4.2.2">
+         <artifact name="stax2-api-4.2.2.jar">
+            <sha256 value="a61c48d553efad78bc01fffc4ac528bebbae64cbaec170b2a5e39cf61eb51abe" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="stax2-api-4.2.2.pom">
+            <sha256 value="4e902ec556fc6598b41c2952ec1573edc815037e7330ec4922eab619422686e2" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.codehaus.woodstox" name="stax2-api" version="4.3.0">
+         <artifact name="stax2-api-4.3.0.jar">
+            <sha256 value="7c805f36129ea9fa42b696093b7ae1eb20bb6ccec65c8280d6f33db5609ca5e1" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="stax2-api-4.3.0.pom">
+            <sha256 value="8588b8871817e28e74f647e41511d00bdf3f93304463f746b25659f283daf229" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.cyclonedx" name="cyclonedx-core-java" version="13.2.0">
+         <artifact name="cyclonedx-core-java-13.2.0.jar">
+            <sha256 value="2ffa412d7adc10e810f620ce72d1fcaa11b30bfdce690cd803de998aee5f0bb9" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="cyclonedx-core-java-13.2.0.pom">
+            <sha256 value="e2b5090615320979cb1065960d51b5a881c641cd63f77a879009e1d1c530633d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.cyclonedx" name="cyclonedx-gradle-plugin" version="3.5.1">
+         <artifact name="cyclonedx-gradle-plugin-3.5.1.jar">
+            <sha256 value="c03e9c88be094d899072e5f9c5ae3f7ad8fb058a3c77eb695ff2509e6f49d623" origin="the Gradle Plugin Portal, its only source"/>
+         </artifact>
+         <artifact name="cyclonedx-gradle-plugin-3.5.1.module">
+            <sha256 value="7c958f7da3ec7a2401458ff50206e3c18846a938bbfa71046ec726d61c5b9f22" origin="the Gradle Plugin Portal, its only source"/>
+         </artifact>
+      </component>
+      <component group="org.cyclonedx.bom" name="org.cyclonedx.bom.gradle.plugin" version="3.5.1">
+         <artifact name="org.cyclonedx.bom.gradle.plugin-3.5.1.pom">
+            <sha256 value="eb4e43932992b58307925ca2433503b734e8c498a98f699c6ac51782f21a2935" origin="the Gradle Plugin Portal, its only source"/>
+         </artifact>
+      </component>
+      <component group="org.eclipse.ee4j" name="project" version="1.0.7">
+         <artifact name="project-1.0.7.pom">
+            <sha256 value="205c039a42cbae3556efbeb04a483eb3a3cf9550bd75bf84260dc8f28218f105" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.eclipse.jetty" name="jetty-bom" version="12.1.13">
+         <artifact name="jetty-bom-12.1.13.pom">
+            <sha256 value="7ace21d11ae572bf8053ba5b200c6b19d0db661db304cb006510f078e4102658" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.eclipse.sisu" name="org.eclipse.sisu.inject" version="0.3.5">
+         <artifact name="org.eclipse.sisu.inject-0.3.5.jar">
+            <sha256 value="c5994010bcdce1d2bd603a4d50c47191ddbd7875d1157b23aaa26d33c82fda13" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="org.eclipse.sisu.inject-0.3.5.pom">
+            <sha256 value="c2976972b4242ffd8604716d8475f56755da0fa28618344ec4e5327810696d71" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.eclipse.sisu" name="org.eclipse.sisu.inject" version="0.9.0.M3">
+         <artifact name="org.eclipse.sisu.inject-0.9.0.M3.jar">
+            <sha256 value="15335c4dcf082f599fb8eddcfb58d6a7e9a9c97de2883c257089a479b9b24522" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="org.eclipse.sisu.inject-0.9.0.M3.pom">
+            <sha256 value="57ed17e057ba716cc1f1e5b2d4e014a68c3d50bd33498227a90f712519334dd4" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.eclipse.sisu" name="org.eclipse.sisu.inject" version="1.1.0">
+         <artifact name="org.eclipse.sisu.inject-1.1.0.jar">
+            <sha256 value="f3edea5119c91be496e3ff55948fa16c89cdbacf9c2e74bdc9fafda1a3faba20" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="org.eclipse.sisu.inject-1.1.0.pom">
+            <sha256 value="5e0e18440327d84c1fd04cc7a1e16080c16758cb0b3a3bd25c139467689ab825" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.eclipse.sisu" name="org.eclipse.sisu.plexus" version="0.3.5">
+         <artifact name="org.eclipse.sisu.plexus-0.3.5.jar">
+            <sha256 value="7e4c61096d70826f20f7a7d55c59a5528e7aa5ad247ee2dfe544e4dd25f6a784" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="org.eclipse.sisu.plexus-0.3.5.pom">
+            <sha256 value="786523c9d78258a74aa13447a1676c2172acfdf432165d7adae2b7876d2d83d3" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.eclipse.sisu" name="org.eclipse.sisu.plexus" version="0.9.0.M3">
+         <artifact name="org.eclipse.sisu.plexus-0.9.0.M3.jar">
+            <sha256 value="c99674d3773e26154885661711f0b6d63aa5008f5cc99227a236756d4ad9de5e" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="org.eclipse.sisu.plexus-0.9.0.M3.pom">
+            <sha256 value="70596c950b0b5e99ef7942a5cfbd07dc3e76475b3332be3400a0741a7eb77458" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.eclipse.sisu" name="org.eclipse.sisu.plexus" version="1.1.0">
+         <artifact name="org.eclipse.sisu.plexus-1.1.0.jar">
+            <sha256 value="7ebc52738567e0450b6857a404a147639533d35c38a5ba42e4c5ab2910c6df94" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="org.eclipse.sisu.plexus-1.1.0.pom">
+            <sha256 value="aa1d7867a6612201a31e61bf96366739dc2408bf8a9e6f300530eb35960c2c2d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.eclipse.sisu" name="sisu-inject" version="0.3.5">
+         <artifact name="sisu-inject-0.3.5.pom">
+            <sha256 value="5f32ecab9c8f6dff1f9e41b853e40d8f23a2508219154ef67cc00d4556f5f5dd" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.eclipse.sisu" name="sisu-inject" version="0.9.0.M3">
+         <artifact name="sisu-inject-0.9.0.M3.pom">
+            <sha256 value="2e436563d5caea351bce5f0863ebc6376405cb65a6f664b255faad9e72e3b854" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.eclipse.sisu" name="sisu-inject" version="1.1.0">
+         <artifact name="sisu-inject-1.1.0.pom">
+            <sha256 value="137a304f2e7cddbd5c78726e2c4c37d2e2f8a6f633571ad7c0b39211eab6c3e5" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.eclipse.sisu" name="sisu-plexus" version="0.3.5">
+         <artifact name="sisu-plexus-0.3.5.pom">
+            <sha256 value="6eba0902efd899aec0d8d19ac3cbc53123cd41139fe0e1d29cc5c874a791b9de" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.gradle.plugin" name="compatibility-plugin" version="1.1.0">
+         <artifact name="compatibility-plugin-1.1.0.jar">
+            <sha256 value="265babc477a39dd4d7919467a301a0cd716e39dc86de3bf163efdf8afd42a6b1" origin="the Gradle Plugin Portal, its only source"/>
+         </artifact>
+         <artifact name="compatibility-plugin-1.1.0.module">
+            <sha256 value="bbd595a53d968caf54c637e47860cc8d1f9ccc85dd0041d59e76bfee74e344eb" origin="the Gradle Plugin Portal, its only source"/>
+         </artifact>
+      </component>
+      <component group="org.gradlex" name="maven-plugin-development" version="1.0.3">
+         <artifact name="maven-plugin-development-1.0.3.jar">
+            <sha256 value="32bd9a1dbda0dc5f2e876ade7e6194cb61b226547ecca9a75e57630135c97759" origin="the Gradle Plugin Portal, its only source"/>
+         </artifact>
+         <artifact name="maven-plugin-development-1.0.3.module">
+            <sha256 value="e0bb79ea46b3b26f2c8efa35656150ae74bf8288765851ec8391c6abcb6ac232" origin="the Gradle Plugin Portal, its only source"/>
+         </artifact>
+      </component>
+      <component group="org.gradlex.maven-plugin-development" name="org.gradlex.maven-plugin-development.gradle.plugin" version="1.0.3">
+         <artifact name="org.gradlex.maven-plugin-development.gradle.plugin-1.0.3.pom">
+            <sha256 value="a9d8b408bdf170c36875b615e178d04012a5693406d2fc5e4d96d04946ef7c09" origin="the Gradle Plugin Portal, its only source"/>
+         </artifact>
+      </component>
+      <component group="org.hamcrest" name="hamcrest-core" version="1.3">
+         <artifact name="hamcrest-core-1.3.jar">
+            <sha256 value="66fdef91e9739348df7a096aa384a5685f4e875584cce89386a7a47251c4d8e9" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="hamcrest-core-1.3.pom">
+            <sha256 value="fde386a7905173a1b103de6ab820727584b50d0e32282e2797787c20a64ffa93" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.hamcrest" name="hamcrest-parent" version="1.3">
+         <artifact name="hamcrest-parent-1.3.pom">
+            <sha256 value="6d535f94efb663bdb682c9f27a50335394688009642ba7a9677504bc1be4129b" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jacoco" name="org.jacoco.agent" version="0.8.12">
+         <artifact name="org.jacoco.agent-0.8.12-runtime.jar">
+            <sha256 value="115e8e6e6593ca3a9892dfef695df4d487c706e59e71e64dc0ab95716ee02622" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="org.jacoco.agent-0.8.12.pom">
+            <sha256 value="0f9da994abd9827f957fc1ba7c5bad3fe918f62601c1d743f216b0615efe480e" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jacoco" name="org.jacoco.agent" version="0.8.13">
+         <artifact name="org.jacoco.agent-0.8.13.jar">
+            <sha256 value="9db3c9d5d74fa870b261b64a3082412e1bd6e22e9fa98f4737b1bff8af9cc64d" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="org.jacoco.agent-0.8.13.pom">
+            <sha256 value="6aeb947fdf3ccf5425c9dab8d683d6bbe30f0928c45a702e62558c6e55e644b7" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jacoco" name="org.jacoco.agent" version="0.8.15">
+         <artifact name="org.jacoco.agent-0.8.15.jar">
+            <sha256 value="81607adaa5b03a687a04049dee6b07e9665708c3e6f7b0626892ca9659be587c" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="org.jacoco.agent-0.8.15.pom">
+            <sha256 value="47eb24b1577e473cbba634399bc56fe7b366b18401bf911d0d8771f56f228966" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jacoco" name="org.jacoco.ant" version="0.8.13">
+         <artifact name="org.jacoco.ant-0.8.13.jar">
+            <sha256 value="6434b8552ff3d0e4a2fbbd13a6efb124e0c9ca453817c62c03de8390d87ffd11" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="org.jacoco.ant-0.8.13.pom">
+            <sha256 value="238b423d5c6e650f4b40f1754f8da26100c7a73633e5dd51288c73807463ef8e" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jacoco" name="org.jacoco.build" version="0.8.12">
+         <artifact name="org.jacoco.build-0.8.12.pom">
+            <sha256 value="250dcc9a1003e82095933f64869237752f36e70cb8a63f2cdf99b0c9613c09b9" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jacoco" name="org.jacoco.build" version="0.8.13">
+         <artifact name="org.jacoco.build-0.8.13.pom">
+            <sha256 value="994c3ae1cfca6765968fe3ede4f379986aeb2e7eb51a2014caa4a09d71a8f4a3" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jacoco" name="org.jacoco.build" version="0.8.15">
+         <artifact name="org.jacoco.build-0.8.15.pom">
+            <sha256 value="3a2c89f80c2ab9caf1b403a62da4bcbd909ee52ea53747391267a5cdc968c123" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jacoco" name="org.jacoco.cli" version="0.8.12">
+         <artifact name="org.jacoco.cli-0.8.12-nodeps.jar">
+            <sha256 value="594c01125b84864a7fc5a9efab19b71b7de36b27346863f6d7cd0cd45400ceb0" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="org.jacoco.cli-0.8.12.pom">
+            <sha256 value="46cc865620ce00316c99699f399142772312f87c0bba9fd25ca4dc89c3d2393a" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jacoco" name="org.jacoco.core" version="0.8.12">
+         <artifact name="org.jacoco.core-0.8.12.jar">
+            <sha256 value="fca26db37c0c5fbd5dc4985237eb82866df9799d5082af899475a73f91f5b035" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="org.jacoco.core-0.8.12.pom">
+            <sha256 value="aa0b2773786886d51d188d7ed1a43f676efa21278520445bfef0ccb5d8cbe717" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jacoco" name="org.jacoco.core" version="0.8.13">
+         <artifact name="org.jacoco.core-0.8.13.jar">
+            <sha256 value="514c23df6cfd015d7d83c10a792e35ab68a7b7e82f3d6a3a4481762c132e33a9" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="org.jacoco.core-0.8.13.pom">
+            <sha256 value="ef7ff6177cd9701d505efe82f4dd4fea5e5f72cb047ac2b4f3caa2b416da0f4f" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jacoco" name="org.jacoco.report" version="0.8.13">
+         <artifact name="org.jacoco.report-0.8.13.jar">
+            <sha256 value="8133280a0aa44358be9d136b52370342f455ccb944aae07438220a77662578a2" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="org.jacoco.report-0.8.13.pom">
+            <sha256 value="1010653a9000c7eaa856a271f84d071ff46dea7a2375b84a8ad9a23b3e653ce8" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jboss.weld" name="weld-api-bom" version="1.0">
+         <artifact name="weld-api-bom-1.0.pom">
+            <sha256 value="8f74dc3a67c107376168b9f7b1b94e317e172768d398f826330931a02ff57b98" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jboss.weld" name="weld-api-parent" version="1.0">
+         <artifact name="weld-api-parent-1.0.pom">
+            <sha256 value="1fb0dbd26fba2b009a75355e87620256b0689cb46f124f4836bc66fc296942c1" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jboss.weld" name="weld-parent" version="6">
+         <artifact name="weld-parent-6.pom">
+            <sha256 value="74ab64d978a3415cab65c3639b7c5ba5a20599ca5578251b748dd81c882a6088" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jdom" name="jdom2" version="2.0.6.1">
+         <artifact name="jdom2-2.0.6.1.jar">
+            <sha256 value="0b20f45e3a0fd8f0d12cdc5316b06776e902b1365db00118876f9175c60f302c" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="jdom2-2.0.6.1.pom">
+            <sha256 value="55795e1018b8ae647b937967cf810a99b08582c2374e7873c128734c8c914bf3" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains" name="annotations" version="13.0">
+         <artifact name="annotations-13.0.jar">
+            <sha256 value="ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="annotations-13.0.pom">
+            <sha256 value="965aeb2bedff369819bdde1bf7a0b3b89b8247dd69c88b86375d76163bb8c397" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.intellij.deps" name="trove4j" version="1.0.20200330">
+         <artifact name="trove4j-1.0.20200330.jar">
+            <sha256 value="c5fd725bffab51846bf3c77db1383c60aaaebfe1b7fe2f00d23fe1b7df0a439d" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="trove4j-1.0.20200330.pom">
+            <sha256 value="87721cbaa65a3c97d8b1ba9d207840f164c9fe38759fc9ea10ffe26565f8d3e9" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="fus-statistics-gradle-plugin" version="2.1.20">
+         <artifact name="fus-statistics-gradle-plugin-2.1.20-gradle85.jar">
+            <sha256 value="6674f29755d326addc756a2fdcabf2bb602f00004a0ed2db669da3df4e848006" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="fus-statistics-gradle-plugin-2.1.20.module">
+            <sha256 value="e8d564a23bc2037b3efb1c5b00ffb74ae44f99724577e2fc8d87ffbbc9cb9fb5" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-build-statistics" version="2.1.20">
+         <artifact name="kotlin-build-statistics-2.1.20.jar">
+            <sha256 value="4d28f183a76c30a8cac20e7a3fa87054c2dd1db8864b3c9cd389e18dd997d31e" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-build-statistics-2.1.20.pom">
+            <sha256 value="391f6d734b834c91b7a801e223adfc736b580dbdce0f139a7e4bd47649c04ca3" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-build-tools-api" version="2.1.20">
+         <artifact name="kotlin-build-tools-api-2.1.20.jar">
+            <sha256 value="533c36cb362e6ed2d15f58732e7f4c6d2bed5c9d5179b897bc4b09d16d605377" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-build-tools-api-2.1.20.pom">
+            <sha256 value="927f61f797261c59e4b5310314d69fd4a3ab8ef4f7039f7a5326075c42a4173a" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-build-tools-impl" version="2.1.20">
+         <artifact name="kotlin-build-tools-impl-2.1.20.jar">
+            <sha256 value="6e94896e321603e3bfe89fef02478e44d1d64a3d25d49d0694892ffc01c60acf" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-build-tools-impl-2.1.20.pom">
+            <sha256 value="10fb1e35e0e8706747e8e83eae8f8b43406ba664e4201ec9dfcb9af7da6b42ba" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-compiler-embeddable" version="2.1.20">
+         <artifact name="kotlin-compiler-embeddable-2.1.20.jar">
+            <sha256 value="c54a00718c8c0e3ee858bf42771c7f401c5e3c1738861e18e9536371042fa1b3" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-compiler-embeddable-2.1.20.pom">
+            <sha256 value="227404eac6d809bc0d94def89336dfdf7d9a7d538792a234d52bdbafc2ae85af" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-compiler-runner" version="2.1.20">
+         <artifact name="kotlin-compiler-runner-2.1.20.jar">
+            <sha256 value="de3b5423d8fbf86ea2bd1334d401bc4aa84e28ec48945952d11c00b10b1402b6" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-compiler-runner-2.1.20.pom">
+            <sha256 value="c6035d2372804534802c37ce554e8c8cbaaae84514a7bad6cc096424d8f24945" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-daemon-client" version="2.1.20">
+         <artifact name="kotlin-daemon-client-2.1.20.jar">
+            <sha256 value="3630a30182c63570eb519ae65aaa9419217dbad0814fede42c8dde704465a4c6" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-daemon-client-2.1.20.pom">
+            <sha256 value="faaa60be4270e9149b59439266396192beb47ff5e3a40985deedc54e591722d2" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-daemon-embeddable" version="2.1.20">
+         <artifact name="kotlin-daemon-embeddable-2.1.20.jar">
+            <sha256 value="d9e83df1d847a201ba3c016a786ced091be9503997d09f6a9cf1796ee489f374" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-daemon-embeddable-2.1.20.pom">
+            <sha256 value="b1d38c0afd6e1d15c48c1c5d156ce60578f433136bec523f4eb199f7af3f8229" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-gradle-plugin" version="2.1.20">
+         <artifact name="kotlin-gradle-plugin-2.1.20-gradle85.jar">
+            <sha256 value="fb016e643b58e0aa2aec89110eaf14e78b3768c157f254345795fd6aa10493eb" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-gradle-plugin-2.1.20.module">
+            <sha256 value="e947b544f4cd09c150afd8791bbd32a3137ddae3045a7d5394bea509aab96c57" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-gradle-plugin-annotations" version="2.1.20">
+         <artifact name="kotlin-gradle-plugin-annotations-2.1.20.jar">
+            <sha256 value="b24f526d0dfefb0296ae0f4ab362f9d6ca0257725cc273083a9ae337ea28267d" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-gradle-plugin-annotations-2.1.20.pom">
+            <sha256 value="c0ab34e9f7d00afdcb22fd03e52e8f859a4647d958e0b87b7d0cd26344163a5a" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-gradle-plugin-api" version="2.1.20">
+         <artifact name="kotlin-gradle-plugin-api-2.1.20-gradle85.jar">
+            <sha256 value="7e3619966fe389df48579f43b18f2c0b073696559915377c9442eba8cfbbfbf6" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-gradle-plugin-api-2.1.20.jar">
+            <sha256 value="7e3619966fe389df48579f43b18f2c0b073696559915377c9442eba8cfbbfbf6" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-gradle-plugin-api-2.1.20.module">
+            <sha256 value="02c26c265012470d72adcddbb824d238e6b289e100cd4bbf9a82750a3d49bfc0" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-gradle-plugin-idea" version="2.1.20">
+         <artifact name="kotlin-gradle-plugin-idea-2.1.20.jar">
+            <sha256 value="00f6f843abc930d0c61abb4e3e302c8d17761291f9b2bc2586fe12b0cb975ead" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-gradle-plugin-idea-2.1.20.module">
+            <sha256 value="b5def005f229a21b2ad6926df708cf84ba9efbc4ec19c635ebfe5b693731db08" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-gradle-plugin-idea-proto" version="2.1.20">
+         <artifact name="kotlin-gradle-plugin-idea-proto-2.1.20.jar">
+            <sha256 value="eaf10b20bba3923a07f8fb182fb8cd565699e157ee73d12599af1f5caba25040" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-gradle-plugin-idea-proto-2.1.20.pom">
+            <sha256 value="3dd61e6936dc51006ce4c37effe43efe1400b841e09ec4b1ee4a94f6b919382a" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-gradle-plugin-model" version="2.1.20">
+         <artifact name="kotlin-gradle-plugin-model-2.1.20.jar">
+            <sha256 value="d637fba470b3bf713b0a65e6717ad5dd03a8725fcc94530289473ab26b42e82b" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-gradle-plugin-model-2.1.20.module">
+            <sha256 value="5899b97e7a9b171e6c05e549ce2a9ba3c75d2593159d4b2b01566414b568516a" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-gradle-plugins-bom" version="2.1.20">
+         <artifact name="kotlin-gradle-plugins-bom-2.1.20.module">
+            <sha256 value="205e1169c628bec05f1d59e44d32091528ae9fd53a7e33ec543bcefdb1288de6" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-gradle-plugins-bom-2.1.20.pom">
+            <sha256 value="639ca6c7653e1a9da95df2a3bae26ccb701c03afd58c797ab6bf6f255f64c301" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-klib-commonizer-api" version="2.1.20">
+         <artifact name="kotlin-klib-commonizer-api-2.1.20.jar">
+            <sha256 value="132198115986095904b0cb01efaae1d81249641ef9149e05b344f864aae975f4" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-klib-commonizer-api-2.1.20.pom">
+            <sha256 value="2d96b256f0fc91eb12bceb6e4761e13d701ff1353f0592fc572988dae6a2d19b" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-klib-commonizer-embeddable" version="2.1.20">
+         <artifact name="kotlin-klib-commonizer-embeddable-2.1.20.jar">
+            <sha256 value="4d13fee05bbb471942c3b5ede0f28aba2e011960e6412674b8287bad866e2dfa" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-klib-commonizer-embeddable-2.1.20.pom">
+            <sha256 value="c4056abd4f2f0e0ec9501759d87d5a44b950e7f22ab8073e746ece3eb7361c82" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-metadata-jvm" version="2.1.20">
+         <artifact name="kotlin-metadata-jvm-2.1.20.jar">
+            <sha256 value="bc1c21410ec79513915db05746dded6cb4d205920814f894ff5c46e36caac51b" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-metadata-jvm-2.1.20.pom">
+            <sha256 value="f980839ff8930090a5cf80cf038d384144d47fef208d5dd06db56501d43d6358" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-metadata-jvm" version="2.2.20">
+         <artifact name="kotlin-metadata-jvm-2.2.20.jar">
+            <sha256 value="8524eac90f7e8e0f1366883f2c6c820c93bfa61df3d76857c8d3e803cf67315d" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-metadata-jvm-2.2.20.pom">
+            <sha256 value="7b6a80b6a2d2676a0422f69683813231542551f61b320c68721cfb9e1f5909d0" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-native-utils" version="2.1.20">
+         <artifact name="kotlin-native-utils-2.1.20.jar">
+            <sha256 value="a7256273abb9df2235924d80fdd36d678b458467c3076c66851c42437bdd3c66" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-native-utils-2.1.20.pom">
+            <sha256 value="d4679ce80b04458e5fccbd69b5e314bf1c0c167987e0439546fdfecfb53e3346" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-reflect" version="1.6.10">
+         <artifact name="kotlin-reflect-1.6.10.jar">
+            <sha256 value="3277ac102ae17aad10a55abec75ff5696c8d109790396434b496e75087854203" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-reflect-1.6.10.pom">
+            <sha256 value="57905524274a00ae028aaccc27283f6bc5925a934a046c1cc5d06c8ee4d6d5a9" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-script-runtime" version="2.1.20">
+         <artifact name="kotlin-script-runtime-2.1.20.jar">
+            <sha256 value="ae4397fbb3aa2a1ada09290e753bba99a4114548977c3115526b9958f4cb1a04" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-script-runtime-2.1.20.pom">
+            <sha256 value="0f83b5a90156c61a6ff109557b2d988e2710ee3fbe9f4a4257a6ea0d8748c3d6" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-scripting-common" version="2.1.20">
+         <artifact name="kotlin-scripting-common-2.1.20.jar">
+            <sha256 value="5fdbf6ae72237ce335d603eb12c49b09bc9c1a33c0c01f1d62e77ff33663cefb" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-scripting-common-2.1.20.pom">
+            <sha256 value="1f77709045dd905eb7505a94280d37ec757f08709cfe9f3a74aba73bbf99f79b" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-scripting-compiler-embeddable" version="2.1.20">
+         <artifact name="kotlin-scripting-compiler-embeddable-2.1.20.jar">
+            <sha256 value="3d4f772b238414650017e97462256b7c4d5edfa1013cbf5477573eb1ac2e2884" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-scripting-compiler-embeddable-2.1.20.pom">
+            <sha256 value="0fff7ff1d3bfa9cce3efbb4db38989c268a51eb67f81efd0311b8a64618b85a9" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-scripting-compiler-impl-embeddable" version="2.1.20">
+         <artifact name="kotlin-scripting-compiler-impl-embeddable-2.1.20.jar">
+            <sha256 value="f665d70b1a0837ff3a0ef7bec4fc5d9fed67ea75e4697de158eb51f1ea501c3f" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-scripting-compiler-impl-embeddable-2.1.20.pom">
+            <sha256 value="b639ae20d87a815e304ddd20a0e4c4937e13b5fc7a4267b5e15c0e5902298665" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-scripting-jvm" version="2.1.20">
+         <artifact name="kotlin-scripting-jvm-2.1.20.jar">
+            <sha256 value="69f457acab98364c0eb578c497e0c3ca930b8cfb82be774049da04cde38087f7" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-scripting-jvm-2.1.20.pom">
+            <sha256 value="3c4453391137ec455c74be496f71d9a498696d2549be64f59a60647ceee2553d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-stdlib" version="2.0.21">
+         <artifact name="kotlin-stdlib-2.0.21.jar">
+            <sha256 value="f31cc53f105a7e48c093683bbd5437561d1233920513774b470805641bedbc09" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-stdlib-2.0.21.module">
+            <sha256 value="81fd6d181012487ee3246eff4e2bacb64b58c46e5b5aa72971a4ddf1bd1541ed" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-stdlib" version="2.1.20">
+         <artifact name="kotlin-stdlib-2.1.20-all.jar">
+            <sha256 value="81e07de34e84b29e14f3fdef902f4bc4cf1d5da959b867df683fbe1cc54ce1e1" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-stdlib-2.1.20.jar">
+            <sha256 value="1bcc74e8ce84e2c25eaafde10f1248349cce3062b6e36978cbeec610db1e930a" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-stdlib-2.1.20.module">
+            <sha256 value="55d296e45445f6c88699b0896706ea9550af87ad94873dc13b65bebbd5660a6f" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-stdlib-jdk7" version="1.8.0">
+         <artifact name="kotlin-stdlib-jdk7-1.8.0.jar">
+            <sha256 value="4c889d1d9803f5f2eb6c1592a6b7e62369ac7660c9eee15aba16fec059163666" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-stdlib-jdk7-1.8.0.pom">
+            <sha256 value="dfa9644a6ae5b898ee475bb1f57e830ba1f770aee6c9c15f8112aa381180184a" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-stdlib-jdk8" version="1.8.0">
+         <artifact name="kotlin-stdlib-jdk8-1.8.0.jar">
+            <sha256 value="05b62804441b0c9a1920b6b7d5cf7329a4e24b6258478e32b1f046ca01900946" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-stdlib-jdk8-1.8.0.pom">
+            <sha256 value="2bb6c7551b97c7ba029f9866582e7aa19d63abfd4cd53da3fc0c462f3ab5fc26" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-test" version="2.1.20">
+         <artifact name="kotlin-test-2.1.20-all.jar">
+            <sha256 value="d3b7cf9622b74e8ea4c0d36f4bd5ff9d1d31b32fe350e46e082047c5be3c6a57" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-test-2.1.20.jar">
+            <sha256 value="0028b5c74191184519f60e727c5aa4e5d7e3ac04fc0bed559f49d37165dec961" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-test-2.1.20.module">
+            <sha256 value="dcce410989d512bc43ba0ff8b206245340c9f3a027dfa165f72e81432decb156" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-test-junit5" version="2.1.20">
+         <artifact name="kotlin-test-junit5-2.1.20.jar">
+            <sha256 value="9da61772c8c2b52f022b9576a53a1b0f87aff1a6372039ce86c2e93b3eeb19cb" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-test-junit5-2.1.20.module">
+            <sha256 value="817b1cabc09f6dd8216048b706fcde6a20a39f2dc941c2a9eb8dbd6465f39d12" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-tooling-core" version="2.1.20">
+         <artifact name="kotlin-tooling-core-2.1.20.jar">
+            <sha256 value="b4fbb523e8662d4a8451b9a36a9e7fd43f637cb0cd6a9b9e3681719665dabd8d" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-tooling-core-2.1.20.pom">
+            <sha256 value="3cef1c4b7c82eca8cc01c30caedd1549059e65f2f9d4162c8c9d77fba2413176" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-util-io" version="2.1.20">
+         <artifact name="kotlin-util-io-2.1.20.jar">
+            <sha256 value="82a3b29a611d47ce634ae2e6c509cde2a86f94b23b86be30864eb3d4b8fe8e7e" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-util-io-2.1.20.pom">
+            <sha256 value="7924277ed2020b8510d45f0dd10811126568103007d83f9971fc184660bd84a3" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-util-klib" version="2.1.20">
+         <artifact name="kotlin-util-klib-2.1.20.jar">
+            <sha256 value="ff79c5b0e6e42d920ebb1c76ba10cc2ddbf224e805645a8eeacade4916e2aace" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-util-klib-2.1.20.pom">
+            <sha256 value="a6cdd38d775dfd07d07bd159d342cf7a0a96838a87e7482e220c63aed96e1280" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-util-klib-metadata" version="2.1.20">
+         <artifact name="kotlin-util-klib-metadata-2.1.20.jar">
+            <sha256 value="f2d5e684715b920b6084968e6c33c8bb05b0b6b97919800e2f221d9418240c7d" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlin-util-klib-metadata-2.1.20.pom">
+            <sha256 value="842755b95c31db4bdb92cf6d42c8541a1701fa2bdcf2521a8706bcb032a0a197" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin.jvm" name="org.jetbrains.kotlin.jvm.gradle.plugin" version="2.1.20">
+         <artifact name="org.jetbrains.kotlin.jvm.gradle.plugin-2.1.20.pom">
+            <sha256 value="5ccb905a796717218c1bb4eed8bb31fc674c5803cdd54c23753ead380f7a11b5" origin="Maven Central and its mirror; also-trust: the Gradle Plugin Portal's own copy">
+               <also-trust value="abc4c3875e3f97553a176a90f51788ec0f5eae8e1d26423ea8ebdbf8aa6a1786"/>
+            </sha256>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlinx" name="kotlinx-coroutines-bom" version="1.8.0">
+         <artifact name="kotlinx-coroutines-bom-1.8.0.pom">
+            <sha256 value="1239e9dbe1397cd5971342956b2511bc3ace7b641842e4372a088dcfa8b9ad55" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlinx" name="kotlinx-coroutines-core-jvm" version="1.8.0">
+         <artifact name="kotlinx-coroutines-core-jvm-1.8.0.jar">
+            <sha256 value="9860906a1937490bf5f3b06d2f0e10ef451e65b95b269f22daf68a3d1f5065c5" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="kotlinx-coroutines-core-jvm-1.8.0.module">
+            <sha256 value="ff6a22da40040938751db0ae21177e76517dbf126a76796f5426727bf76c1228" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jsoup" name="jsoup" version="1.18.1">
+         <artifact name="jsoup-1.18.1.jar">
+            <sha256 value="3bb5b0ec02998abe45a51f37d7ce67c3068b4ccd4ab63c965929ec5074d64e91" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="jsoup-1.18.1.pom">
+            <sha256 value="c4de3a84fbb5eef4bd2298d6de981c6cd9722879505c8373e1b67f11d1caf27d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.jspecify" name="jspecify" version="1.0.1">
+         <artifact name="jspecify-1.0.1.jar">
+            <sha256 value="070d75f261fe4c5b8202508366715f7f2d4660f88c8ef7e6d3575e48c9683b66" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="jspecify-1.0.1.module">
+            <sha256 value="6835d6ac762a99c85e6c3ba6c942be2c6997aaec98f07dedfe9917dae22bda96" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit" name="junit-bom" version="5.10.1">
+         <artifact name="junit-bom-5.10.1.module">
+            <sha256 value="21b0afcfffe2ecb3770f5eb00ae7a19feaee94e771fa3918173850dae78067b7" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-bom-5.10.1.pom">
+            <sha256 value="21c4b0286f4b20069577ff4b20978a85c100ac8a46b6f1c8672fbaab337bc3f2" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit" name="junit-bom" version="5.10.2">
+         <artifact name="junit-bom-5.10.2.module">
+            <sha256 value="de23b114b3e4119a8fe6eb17bed5a3852816698bace67071579d6d927ebb080a" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-bom-5.10.2.pom">
+            <sha256 value="169dd904a4b0f6520cffe658cc62292bfe9f3c14a989fa92120724cde43a9968" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit" name="junit-bom" version="5.10.3">
+         <artifact name="junit-bom-5.10.3.module">
+            <sha256 value="aa7940c9d68312e39d89a65285aa9af45f14d8f434d850ee8d93db6a56d167bb" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-bom-5.10.3.pom">
+            <sha256 value="10937d44c425984cb8739225d34712e1a3145641ca93ac3f7ef186fa25f6babc" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit" name="junit-bom" version="5.11.0">
+         <artifact name="junit-bom-5.11.0.module">
+            <sha256 value="f7edbe67f22042708c410abc547408e5c476f409f556236a1179221274a2ed2d" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-bom-5.11.0.pom">
+            <sha256 value="e67459d4882424ac6374f40db1c8f4a2e88946b340ba072c80be932a2be4644d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit" name="junit-bom" version="5.11.1">
+         <artifact name="junit-bom-5.11.1.module">
+            <sha256 value="e362fb8167202d6f0d4a5b16707c5324510fd2903d53649888c4496ac81c337e" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-bom-5.11.1.pom">
+            <sha256 value="c72124a9c9a79910c1858766b72c350e1a39244cbfb4b076348fbfe078281965" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit" name="junit-bom" version="5.11.3">
+         <artifact name="junit-bom-5.11.3.module">
+            <sha256 value="4bf0f53ceea7c790fdfbd24dba3c9e04cdc51864279eebfc57aaa473ebca0380" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-bom-5.11.3.pom">
+            <sha256 value="f13df2e4caf1febce567667e7c378101a0331d53d1324d6e2dfe3aecfb1f7774" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit" name="junit-bom" version="5.11.4">
+         <artifact name="junit-bom-5.11.4.module">
+            <sha256 value="a9a4f27be94e99b9d570162d246a80f686d277d5d31aeb5481047cf51daf46e4" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-bom-5.11.4.pom">
+            <sha256 value="19d4b747b204805325b6334553296f986562277a4ac1cb5e593a5e4c4f5e4115" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit" name="junit-bom" version="5.12.2">
+         <artifact name="junit-bom-5.12.2.module">
+            <sha256 value="de70ac5d91a52656d8890a6d23b9e04d99b99b1a0402530decad71bf31b2735e" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-bom-5.12.2.pom">
+            <sha256 value="cef80fec86454f6806bfb0df24669b5c6f32e2cb728539ea859f47dfdc9bbc17" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit" name="junit-bom" version="5.13.1">
+         <artifact name="junit-bom-5.13.1.module">
+            <sha256 value="33c07ab9724790a6e5859ba07d69117ac530439724545a81c4179e3272c75de8" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-bom-5.13.1.pom">
+            <sha256 value="fa68451ea830572ed43ffe51d75b6a05f7a5e665a602a51f49d6be02063a65f3" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit" name="junit-bom" version="5.13.2">
+         <artifact name="junit-bom-5.13.2.module">
+            <sha256 value="ed67e15221404ac42b5e598102edf762dd6a952dc95001e9c0c4ee74a04e8283" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-bom-5.13.2.pom">
+            <sha256 value="43b1104fb3fd4ef4b72a9751d41e09c29f001c8be00ff3972238dc169a734b49" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit" name="junit-bom" version="5.14.2">
+         <artifact name="junit-bom-5.14.2.module">
+            <sha256 value="5d26f4440392326dd2483cf490143eea1495d5095459a0b9651a7b1b38e24ebf" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-bom-5.14.2.pom">
+            <sha256 value="ed2dcc7855bd460bccc93a1bf0c962e63b566ff7d8f1ded0f1f2593ba8183aaf" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit" name="junit-bom" version="5.14.3">
+         <artifact name="junit-bom-5.14.3.module">
+            <sha256 value="f25c40bfa52c8b7b425d576a88f310f6432616d62ba5893203fa27dfbc9f025e" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-bom-5.14.3.pom">
+            <sha256 value="08a02856e487c9357f9b29e38745f8ae805848111e72d15aad0352338f1632e1" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit" name="junit-bom" version="5.14.4">
+         <artifact name="junit-bom-5.14.4.module">
+            <sha256 value="8a5e98d131de7d7aadb1ee88bfd86d66e62a7c2e2a4074a3b2498b03d236eb64" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-bom-5.14.4.pom">
+            <sha256 value="5706e8f29a0a07f56efbbea4a0670793414194bb8d24d8143ba1e787a2f32856" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit" name="junit-bom" version="5.7.1">
+         <artifact name="junit-bom-5.7.1.module">
+            <sha256 value="9854e3894d64b2485207e0046bca07b3d42d169e782f4fa8c9ce229a78faee04" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-bom-5.7.1.pom">
+            <sha256 value="0b9b14a3d62106fafe8c68a717b87b87ad18685899451b753c04fa41b6857784" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit" name="junit-bom" version="5.8.0-M1">
+         <artifact name="junit-bom-5.8.0-M1.module">
+            <sha256 value="be051471303a503f4c22467075b2749041377ddd6d5a8cb0739ded67d916d82d" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-bom-5.8.0-M1.pom">
+            <sha256 value="77144432ffc68bd98a790ab1069619d91032cfc0e4e13c08163aa03da36fd6e2" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit" name="junit-bom" version="6.1.3">
+         <artifact name="junit-bom-6.1.3.module">
+            <sha256 value="9f5d57dadcfa07f7b38efcfb22b052ece188922a1df76b5a98e44a1df7a7701b" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-bom-6.1.3.pom">
+            <sha256 value="a9000043610a3e90c852e779a6b1a8eb724a9f312cf5f7ddd57862b010c65dc8" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.jupiter" name="junit-jupiter" version="5.11.4">
+         <artifact name="junit-jupiter-5.11.4.jar">
+            <sha256 value="aa880e4afba87d447357e4c1fc098c5cb1d200cb9403496c00d3b35a5bd0e8db" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-jupiter-5.11.4.module">
+            <sha256 value="a3c353ed7516ae1835eab95a087f4f09a5b0cc7d0b8b039fe77a039b8ab52103" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.jupiter" name="junit-jupiter-api" version="5.11.4">
+         <artifact name="junit-jupiter-api-5.11.4.jar">
+            <sha256 value="ab83ef9e51ac4597d59d26b4b58812129550e2f579a404c8af7d09f5ce5b4293" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-jupiter-api-5.11.4.module">
+            <sha256 value="a6ea2fefb3aa5868fd7a780ae1da1162e76dda3760b48015c2a419d2372ff3cb" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.jupiter" name="junit-jupiter-engine" version="5.11.4">
+         <artifact name="junit-jupiter-engine-5.11.4.jar">
+            <sha256 value="cdf8ac59f3fad774ca738ad03890950eeb91833ef0e8908753177edd26f1581c" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-jupiter-engine-5.11.4.module">
+            <sha256 value="db91163a8af005a32798565dd67537725189590deab6da03b31dbdda45686a18" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.jupiter" name="junit-jupiter-params" version="5.11.4">
+         <artifact name="junit-jupiter-params-5.11.4.jar">
+            <sha256 value="02a6e015de7ce94ac7f256e7fa05b8091dea861fe79a555a7993313d0f6c7d96" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-jupiter-params-5.11.4.module">
+            <sha256 value="58865b8b4b998b9ab19c13f8e413b7e1d4819374dd5df69760c4c0b0bc4e9895" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.platform" name="junit-platform-commons" version="1.11.4">
+         <artifact name="junit-platform-commons-1.11.4.jar">
+            <sha256 value="9edd969b0d0670c54105bc91ae79bd1c6f503e12115faba82073b84c86bbc334" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-platform-commons-1.11.4.module">
+            <sha256 value="0b9e2625c8f468b3cd4132cc0a805f89fe41f852d1adfff75f3eb1465ca1cb6b" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.platform" name="junit-platform-engine" version="1.11.4">
+         <artifact name="junit-platform-engine-1.11.4.jar">
+            <sha256 value="b1dd998f64f9acadc15966d9cd3d08074662677b3e390f0a38fcbf0bb4c72330" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-platform-engine-1.11.4.module">
+            <sha256 value="bf6ce1fb5951dc6c7de36adeef6aeaf78ef82d63831c5ccebce388da9fc5fe25" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.junit.platform" name="junit-platform-launcher" version="1.11.4">
+         <artifact name="junit-platform-launcher-1.11.4.jar">
+            <sha256 value="d7430bd029e7fcced53ee445e4d2d1a8a1e043ea4c4df43b6335a857f79761ae" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-platform-launcher-1.11.4.module">
+            <sha256 value="60c4533209ba587b1cda7d72c087f351a3231f9b91c94f3f76394b0e22341cc4" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.mockito" name="mockito-bom" version="4.11.0">
+         <artifact name="mockito-bom-4.11.0.pom">
+            <sha256 value="d8531a746c988f7f68ed5f188cdea945006aea993ec5df9e524e0d27d61491da" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.mockito" name="mockito-bom" version="5.7.0">
+         <artifact name="mockito-bom-5.7.0.pom">
+            <sha256 value="7657005bcf49030d67cc5d52debc66df18f48d54dbb3ed4667fd725b0679fba0" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.opentest4j" name="opentest4j" version="1.3.0">
+         <artifact name="opentest4j-1.3.0.jar">
+            <sha256 value="48e2df636cab6563ced64dcdff8abb2355627cb236ef0bf37598682ddf742f1b" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="opentest4j-1.3.0.module">
+            <sha256 value="48bf1d6c8b5dc94f74652bd17900f654deb714350248cf5e8fca27b9090c8e0d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.ow2" name="ow2" version="1.5.1">
+         <artifact name="ow2-1.5.1.pom">
+            <sha256 value="321ddbb7ee6fe4f53dea6b4cd6db74154d6bfa42391c1f763b361b9f485acf05" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.ow2.asm" name="asm" version="9.10.1">
+         <artifact name="asm-9.10.1.jar">
+            <sha256 value="ed825d10ab1399c8c0cb669e688cf0c8c82629b4c8399b58352b68e92ca10fcb" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="asm-9.10.1.pom">
+            <sha256 value="e1b1c3832ca3ac0a9e563c405f4c760118b5556a4920daee14058886197e094d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.ow2.asm" name="asm" version="9.7.1">
+         <artifact name="asm-9.7.1.pom">
+            <sha256 value="7229b03b30a73ee91008072d9e4569a51d8547fae8c50f527841aef4c1b0baa8" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.ow2.asm" name="asm" version="9.8">
+         <artifact name="asm-9.8.jar">
+            <sha256 value="876eab6a83daecad5ca67eb9fcabb063c97b5aeb8cf1fca7a989ecde17522051" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="asm-9.8.pom">
+            <sha256 value="c1367c3bb383d7619e7f797e38df7513885f2eef04ae7b5908f68222657b5baa" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.ow2.asm" name="asm-analysis" version="9.10.1">
+         <artifact name="asm-analysis-9.10.1.jar">
+            <sha256 value="dede75a21306b65974ecd8f87114ff6970f09fb794157a4ca09ab25c888c2bfc" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="asm-analysis-9.10.1.pom">
+            <sha256 value="534fbb85f643c2330691e92652ec40dd497b4f279ef13d829d85858905d33ba3" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.ow2.asm" name="asm-analysis" version="9.7.1">
+         <artifact name="asm-analysis-9.7.1.jar">
+            <sha256 value="85b29371884ba31bb76edf22323c2c24e172c3267a67152eba3d1ccc2e041ef2" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="asm-analysis-9.7.1.pom">
+            <sha256 value="25c2379f2bfc2a1e64e62c39e2b93cfb0e489707852b08d6fc470b1c6a52b9ee" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.ow2.asm" name="asm-bom" version="9.10.1">
+         <artifact name="asm-bom-9.10.1.pom">
+            <sha256 value="709472d69cf785d4b679eee0e6e0575d4b104476ddf35265ef1117e73c129cd4" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.ow2.asm" name="asm-bom" version="9.7">
+         <artifact name="asm-bom-9.7.pom">
+            <sha256 value="8c8651f3be043b3578dd28a15c0161861b15eb039b7f5247679c0cc0dbf07787" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.ow2.asm" name="asm-bom" version="9.8">
+         <artifact name="asm-bom-9.8.pom">
+            <sha256 value="0da1dcb226e6cdfdadb4dac591916bb917b57374674d91bd2f13003137b41520" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.ow2.asm" name="asm-commons" version="9.10.1">
+         <artifact name="asm-commons-9.10.1.jar">
+            <sha256 value="6d0abefb7cbf972ea16edb37ec14835372505063a45f976ab7ea889ed9497895" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="asm-commons-9.10.1.pom">
+            <sha256 value="ceb2c43f3a273db88af8652d89ed6312f3e91a1a1e0ffc6f7823169278cf795c" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.ow2.asm" name="asm-commons" version="9.7">
+         <artifact name="asm-commons-9.7.jar">
+            <sha256 value="389bc247958e049fc9a0408d398c92c6d370c18035120395d4cba1d9d9304b7a" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="asm-commons-9.7.pom">
+            <sha256 value="5acee3ee7252ed90b8074c755d022787499a95fafff98ac4a685107c4da409b4" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.ow2.asm" name="asm-commons" version="9.7.1">
+         <artifact name="asm-commons-9.7.1.jar">
+            <sha256 value="9a579b54d292ad9be171d4313fd4739c635592c2b5ac3a459bbd1049cddec6a0" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="asm-commons-9.7.1.pom">
+            <sha256 value="0bf1d31da0c9f9d8edc2f27dbbfdbbf73f1a715b72cd2fa28f3f195994d74ad1" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.ow2.asm" name="asm-commons" version="9.8">
+         <artifact name="asm-commons-9.8.jar">
+            <sha256 value="3301a1c1cb4c59fcc5292648dac1d7c5aed4c0f067dfbe88873b8cdfe77404f4" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="asm-commons-9.8.pom">
+            <sha256 value="f793e78f01f703717d09472e56cdf212fe298970c882e2116e8e549fb6d140c2" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.ow2.asm" name="asm-tree" version="9.10.1">
+         <artifact name="asm-tree-9.10.1.jar">
+            <sha256 value="3dfb0d5b6a106cd40b5b250e39935fbf2f927f4477546a5369a3ac609cf0506b" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="asm-tree-9.10.1.pom">
+            <sha256 value="963eebdea6e2e1ff25c9068b64a238e1585c99f8acd455595ac159a7f52b6c41" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.ow2.asm" name="asm-tree" version="9.7">
+         <artifact name="asm-tree-9.7.jar">
+            <sha256 value="62f4b3bc436045c1acb5c3ba2d8ec556ec3369093d7f5d06c747eb04b56d52b1" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="asm-tree-9.7.pom">
+            <sha256 value="a34ea1e3e4128c01038db43c6976e88c779cf5af84b0505da266dfe6965668ec" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.ow2.asm" name="asm-tree" version="9.7.1">
+         <artifact name="asm-tree-9.7.1.jar">
+            <sha256 value="9929881f59eb6b840e86d54570c77b59ce721d104e6dfd7a40978991c2d3b41f" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="asm-tree-9.7.1.pom">
+            <sha256 value="13b905f65e7fd43ca7674f40cdaa37679ba4858c6c9d9fb8f17a7afd9baabc9e" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.ow2.asm" name="asm-tree" version="9.8">
+         <artifact name="asm-tree-9.8.jar">
+            <sha256 value="14b7880cb7c85eed101e2710432fc3ffb83275532a6a894dc4c4095d49ad59f1" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="asm-tree-9.8.pom">
+            <sha256 value="7149e7faa0e191296f879aeed9209c8942d398f0698d2cca1a9c628f2e2a8f77" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.ow2.asm" name="asm-util" version="9.10.1">
+         <artifact name="asm-util-9.10.1.jar">
+            <sha256 value="1bb99d091fba2597dc6d51193e9bbcf0d8447e7ed96bd8f0198b18152f09655c" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="asm-util-9.10.1.pom">
+            <sha256 value="fcea2bad7868ed18949a2e71c40cf26de1516d16440e63f585c3e05d285c0d2b" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.ow2.asm" name="asm-util" version="9.7.1">
+         <artifact name="asm-util-9.7.1.jar">
+            <sha256 value="f885be71b5c90556f5f1ad1c4f9276b29b96057c497d46666fe4ddbec3cb43c6" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="asm-util-9.7.1.pom">
+            <sha256 value="7fb5e63362b2d52d77dca3b754aebad635751d3fc520191e9500ece9e2345b71" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.slf4j" name="jcl-over-slf4j" version="2.0.19">
+         <artifact name="jcl-over-slf4j-2.0.19.jar">
+            <sha256 value="efc3848f79638d9fa74ccbae3fd18c8735dcc0127b393ae53dce638827f8a2f3" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="jcl-over-slf4j-2.0.19.pom">
+            <sha256 value="5e27dde680acf7f360edb0d0fae9a810bc79113224e0caf9f52b051b7f5d09ec" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.slf4j" name="slf4j-api" version="1.7.36">
+         <artifact name="slf4j-api-1.7.36.jar">
+            <sha256 value="d3ef575e3e4979678dc01bf1dcce51021493b4d11fb7f1be8ad982877c16a1c0" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="slf4j-api-1.7.36.pom">
+            <sha256 value="fb046a9c229437928bb11c2d27c8b5d773eb8a25e60cbd253d985210dedc2684" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.slf4j" name="slf4j-api" version="2.0.19">
+         <artifact name="slf4j-api-2.0.19.jar">
+            <sha256 value="e91ff6d720609e7a194ffe758c3ed5c84e798617ae07b0a0f6a4fe229741b4bb" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="slf4j-api-2.0.19.pom">
+            <sha256 value="b04a4843eaa29966807cc9508a9f2513fa563d0d0794cb0edd6a8d2c8f4620d0" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.slf4j" name="slf4j-bom" version="2.0.19">
+         <artifact name="slf4j-bom-2.0.19.pom">
+            <sha256 value="e14a9ab180f60247f347de369b7a44ccd591d0c47f4d96bc644056c4f83b51a0" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.slf4j" name="slf4j-parent" version="1.7.36">
+         <artifact name="slf4j-parent-1.7.36.pom">
+            <sha256 value="bb388d37fbcdd3cde64c3cede21838693218dc451f04040c5df360a78ed7e812" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.slf4j" name="slf4j-parent" version="2.0.19">
+         <artifact name="slf4j-parent-2.0.19.pom">
+            <sha256 value="452831ef96fbebe64d855dd5c98ec6086d7478a9e568422c8343c6da00b2750d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.sonatype.forge" name="forge-parent" version="38">
+         <artifact name="forge-parent-38.pom">
+            <sha256 value="a406af6d1f345158b4d37c0f80bc6ba7c2b1da7cd34d1be9ef118d5fe00f020f" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.sonatype.oss" name="oss-parent" version="7">
+         <artifact name="oss-parent-7.pom">
+            <sha256 value="b51f8867c92b6a722499557fc3a1fdea77bdf9ef574722fe90ce436a29559454" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.sonatype.oss" name="oss-parent" version="9">
+         <artifact name="oss-parent-9.pom">
+            <sha256 value="fb40265f982548212ff82e362e59732b2187ec6f0d80182885c14ef1f982827a" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.sonatype.sisu" name="sisu-guice" version="3.2.5">
+         <artifact name="sisu-guice-3.2.5-no_aop.jar">
+            <sha256 value="2254aa20804aaa804085830ae0b6e9105989c97849d2037e892872d13247c30a" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="sisu-guice-3.2.5.pom">
+            <sha256 value="88901bf988c406dfeb03ca4a5237fd14e985a7d9ba2929165fddfcddeacf7c00" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.sonatype.sisu" name="sisu-inject" version="2.6.0">
+         <artifact name="sisu-inject-2.6.0.pom">
+            <sha256 value="4c7bf9f694222d3694cae4e7c1a09c424aed4d9f32abd279e7271307ea12b22d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.sonatype.sisu" name="sisu-inject-bean" version="2.6.0">
+         <artifact name="sisu-inject-bean-2.6.0.jar">
+            <sha256 value="9fd9dc758f894993badcdb52d2dc33fd6e23292c4e97f5d0d1b3a63a62be6dc9" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="sisu-inject-bean-2.6.0.pom">
+            <sha256 value="acdd0f92025999f9b79a83e223a8251fca4e9a368f4dc3b48c68f80f50b135af" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.sonatype.sisu" name="sisu-inject-plexus" version="2.6.0">
+         <artifact name="sisu-inject-plexus-2.6.0.jar">
+            <sha256 value="95bf4dcc321e5963a124f62654b2311a1c42a083132dab684b8ae4acf7737119" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="sisu-inject-plexus-2.6.0.pom">
+            <sha256 value="dc727e63b435c75adb0c3aa4b28ef2d2bcf3f0cd9bcb3bedd7c3e51106c6f614" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.sonatype.sisu" name="sisu-parent" version="2.6.0">
+         <artifact name="sisu-parent-2.6.0.pom">
+            <sha256 value="02ccb3926baf65360cbe5f8f1170f0fcb9a20bf18d911eddb1d665a45f372b2b" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.sonatype.sisu.inject" name="guice-parent" version="3.2.5">
+         <artifact name="guice-parent-3.2.5.pom">
+            <sha256 value="667b5ad1e0f5fc81a7454c72cb478660d3ae81bb67f1efce55c7af4038123de3" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.sonatype.sisu.inject" name="wrappers" version="2.6.0">
+         <artifact name="wrappers-2.6.0.pom">
+            <sha256 value="1507096e334b17e0054b635b3134e70763ab8b0013e60456868b52ee55e18994" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.springframework" name="spring-core" version="5.3.39">
+         <artifact name="spring-core-5.3.39.jar">
+            <sha256 value="3a1ddcf05420a9181bd9cacb6062a3edc493e14d555961ad50e1a6360eb1e75f" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="spring-core-5.3.39.module">
+            <sha256 value="a9d2bbb33105f629d7f481ab6ae13eeb70be7b9fab78a648faacb5b965458ef1" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.springframework" name="spring-core" version="6.2.19">
+         <artifact name="spring-core-6.2.19.jar">
+            <sha256 value="52146689e71a911c92bac26677d73c692512a739893a57710cc233591756bff6" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="spring-core-6.2.19.module">
+            <sha256 value="dce567a20f93a2ae4dd1c310feabc0d04353e60c3323853418a971a22b767a16" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.springframework" name="spring-framework-bom" version="5.3.39">
+         <artifact name="spring-framework-bom-5.3.39.module">
+            <sha256 value="f88b40e2a50333b40b42f181eee272b75ec75dd8666cb145bd90b15b97e183e3" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="spring-framework-bom-5.3.39.pom">
+            <sha256 value="f6d481093e75767cba1ac7e1db38f8f692cbe3e38744693371a75aeb21c6148b" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.springframework" name="spring-jcl" version="5.3.39">
+         <artifact name="spring-jcl-5.3.39.jar">
+            <sha256 value="adbe656fc622e2457fefa09529d4b7c1126a3c4ff1c9306907764fcc93f1b725" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="spring-jcl-5.3.39.module">
+            <sha256 value="7466be8945bfb2bc17305b96c5991ec0f8fc72c3ccf6414b24321be45ec528c4" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.springframework" name="spring-jcl" version="6.2.19">
+         <artifact name="spring-jcl-6.2.19.jar">
+            <sha256 value="9994478bcea1423b8892d4eb0db942c94da0090167c3c684050c1eaef04491d0" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="spring-jcl-6.2.19.module">
+            <sha256 value="fedcf3f18e06b272e2d21c4ce64215d9f0abdbfe59528df1367de85a9b7e4031" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.testng" name="testng" version="7.10.2">
+         <artifact name="testng-7.10.2.jar">
+            <sha256 value="225fd56447f2e5e439db3b483a79cd9f294fad9f357f8352b12ee6a3411ebb15" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="testng-7.10.2.module">
+            <sha256 value="00eaf9dc89e40ee7a833d9c88038c5deff78ac7fc384d37202c4252700b8e819" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.tukaani" name="xz" version="1.9">
+         <artifact name="xz-1.9.jar">
+            <sha256 value="211b306cfc44f8f96df3a0a3ddaf75ba8c5289eed77d60d72f889bb855f535e5" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="xz-1.9.pom">
+            <sha256 value="093be1b03331bce2932d6825c37e98272d7621e6a9e9fb93289a002518b8dd5a" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.vafer" name="jdependency" version="2.12">
+         <artifact name="jdependency-2.12.jar">
+            <sha256 value="c6ec4d03f9f04fb6448d36af43a1cc069a21ecb5e870133dd18fed4f4db1de68" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="jdependency-2.12.pom">
+            <sha256 value="2d8e99abd452f5e642c6d2bbe31002b928799dac3a09e03e3e49f2137a33b7eb" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.vafer" name="jdependency" version="2.13">
+         <artifact name="jdependency-2.13.jar">
+            <sha256 value="145c60864b236a7b1296550d31a49aa75ad612958138ee0d471b9fcb0bbedd3e" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="jdependency-2.13.pom">
+            <sha256 value="dc8a751d1b9d5f3da29a28a10e6285eb6fb743f4d6e3a325791b195fd078797b" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.webjars" name="jquery" version="3.7.1">
+         <artifact name="jquery-3.7.1.jar">
+            <sha256 value="262016dd3a559df87aefbe392804e9bf620787c9204c0ab8522d4c231ea65097" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="jquery-3.7.1.pom">
+            <sha256 value="467c2d7330258c0c6de19aed2a7cbf060a36f4c4f52637fac0b364309a8aa520" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+      <component group="org.yaml" name="snakeyaml" version="2.5">
+         <artifact name="snakeyaml-2.5.jar">
+            <sha256 value="e6682acf1ace77508ef13649cbf4f8d09d2cf5457bdb61d25ffb6ac0233d78dd" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="snakeyaml-2.5.pom">
+            <sha256 value="ba01ae7a744cb52fe8ecf3b023cbc32e0ccc8c6beef9f26de77a47808239447d" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
+   </components>
+</verification-metadata>

@@ -30,6 +30,12 @@ name: release
 # breaks before the tag exists. Only a tag push publishes: on a dispatch `attest` and the three jobs
 # after it are skipped. The rehearsal's attestations name a branch, never a `v*` tag, so the
 # verification in SECURITY.md rejects them.
+#
+# Every build here asks Google's mirror of Maven Central first: Central refuses hosted runners' shared
+# addresses for minutes at a time. `gradle/verification-metadata.xml` holds the SHA-256 of every file the
+# build resolves, its own plugins included, and Gradle refuses any other bytes, whoever serves them. The
+# fixture builds the functional tests run are not pinned; only a tag that tests in full runs them beside
+# the files it ships.
 on:
   push:
     tags: ['v*']
@@ -101,12 +107,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      # Read-only: a tag that tests here saves no cache its test code reached. Restoring one is trusted
-      # as far as `main`, whose runs wrote it. On a rehearsal the suite jobs, which restore none, compare
-      # their own builds with these files.
+      # No cache at all: runs of `main` write one after test code ran, and Gradle checks a file's checksum
+      # when it resolves it, not what a cache holds already unpacked, transformed or compiled from it.
       - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
         with:
-          cache-read-only: true
+          cache-disabled: true
           add-job-summary: on-failure
       # Before anything is attested or published: the release notes are this section, and the last
       # job would otherwise find it missing only after the Portal has the version. A tag also finds
@@ -123,9 +128,12 @@ jobs:
               exit 1
             }
           fi
-      # What ships is built from Central itself, never its mirror, and Central refuses a runner pool's
-      # shared address (429) for longer than Gradle retries: everything is downloaded here first,
-      # with minutes between tries, so no later step asks for a dependency of this build.
+      # Optional by design: without it, builds resolve from Central. The files are the pinned ones either way.
+      - name: Central's mirror first
+        continue-on-error: true
+        run: python3 .github/ci.py central-mirror
+      # Everything is downloaded here, before anything is built, so no later step asks for a dependency
+      # of this build. When the mirror fails it asks Central, and waits out a refusal there.
       - name: download the build's dependencies
         run: python3 .github/ci.py download-dependencies all
       # A tag first rebuilds, at the rehearsal's version, every file a rehearsal lists. The build is
@@ -168,19 +176,11 @@ jobs:
         run: |
           python3 .github/test_ci.py case_security_names_the_release_key case_the_reference_table_and_the_matrix_cells_agree
           ./gradlew :plugin:test --tests '*ReferenceTest' --tests '*SettingsCatalogTest' --tests '*PublishedTokensTest' :agent:test --tests '*AgentContractTest' -PreleaseVersion="$VERSION" --console=plain
-      # The functional tests' fixture builds ship nothing, so they ask Central's mirror. Handed to that
-      # step alone and installed nowhere: this job's own build resolves nothing from it.
-      - name: Central's mirror for the fixture builds
-        id: fixtures
-        run: python3 .github/ci.py fixture-mirror >> "$GITHUB_OUTPUT"
       # A tag no rehearsal vouches for tests here, in one job. `build` leaves the Maven plugin's own suite
       # out; a tag publishes it only after that suite passed, here or in the rehearsal whose files the
       # decision matched. A rehearsal's suites run in the jobs below.
       - name: build and test
         if: github.event_name == 'push' && steps.decision.outputs.decision != 'rehearsed'
-        env:
-          YORIWAKE_CENTRAL_MIRROR: ${{ steps.fixtures.outputs.url }}
-          YORIWAKE_CENTRAL_MIRROR_INIT: ${{ steps.fixtures.outputs.init }}
         run: ./gradlew build :maven:functionalTest -PreleaseVersion="$VERSION" --console=plain -I .github/progress.init.gradle
       # On a tag, the suites ran on the rehearsal's files, which differ from these only by the version
       # string; the checks that read the shipped files run again on these. On a rehearsal, these are the
@@ -287,13 +287,10 @@ jobs:
         with:
           cache-disabled: true
           add-job-summary: on-failure
-      # These builds ship nothing, so they may ask the mirror. The comparison finds bytes that differ by
-      # accident; code a mirror slipped in could fake this job's result, never change what `verify`
-      # built from Central. Optional by design: without it, builds resolve from Central.
       - name: Central's mirror first
         continue-on-error: true
         run: python3 .github/ci.py central-mirror
-      # Waits out a repository that refuses for now, the jobs apart from each other. The SBOM's POMs too:
+      # The jobs apart from each other. The SBOM's POMs too:
       # one refused later would leave a licence out of the SBOM, and the comparison red.
       - name: download the build's dependencies
         run: python3 .github/ci.py download-dependencies all --spread 60
@@ -598,12 +595,13 @@ jobs:
         with:
           cache-disabled: true
           add-job-summary: on-failure
-      # This job builds nothing it ships: it signs and uploads the files `verify` built from Central,
-      # so the build's own plugins may come from the mirror. On the 0.8.0 tag, Central's 429 for one
-      # of them failed this signing. Optional by design: without it, Gradle asks Central as before.
+      # The build's own plugins run beside the keys here: only the pinned bytes load, whoever serves them.
+      # On the 0.8.0 tag, Central's 429 for one of them failed this signing.
       - name: Central's mirror first
         continue-on-error: true
         run: python3 .github/ci.py central-mirror
+      - name: download the build's own plugins
+        run: python3 .github/ci.py download-dependencies plugin
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-files
@@ -682,10 +680,11 @@ jobs:
         with:
           cache-disabled: true
           add-job-summary: on-failure
-      # As in `publish`: the files it signs were built from Central; its own plugins need not be.
       - name: Central's mirror first
         continue-on-error: true
         run: python3 .github/ci.py central-mirror
+      - name: download the build's own plugins
+        run: python3 .github/ci.py download-dependencies plugin
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-files

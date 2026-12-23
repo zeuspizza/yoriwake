@@ -25,7 +25,6 @@ report the test task up to date and leave the previous run's results for the ass
     python .github/ci.py gradle-seed ~/.gradle-seed listings/*/test-kit-homes.txt --gradle 8.14
     python .github/ci.py gradle-seed-size ~/.gradle-seed
     python .github/ci.py central-mirror
-    python .github/ci.py fixture-mirror
     python .github/ci.py download-dependencies all
     python .github/ci.py codeql-exclude sarif-results/actions.sarif
 """
@@ -42,6 +41,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 
 # The mutation the cross-OS check applies: Alpha.twice doubles, so tripling breaks exactly the two
@@ -223,7 +223,8 @@ NO_SUITE_READS_FILES = {"scripts/prove_guards.py", "scripts/test_prove_guards.py
 VERIFY_READS = {".github/workflows/verify.yml", ".github/ci.py", ".github/assert_selection.py",
                 ".github/functional_shards.py", ".github/functional-shards.json", ".github/run_summary.py",
                 ".github/run_warnings.py", ".github/recorded-warnings.txt",
-                ".github/check_release_signing.sh", ".github/progress.init.gradle"}
+                ".github/check_release_signing.sh", ".github/progress.init.gradle",
+                ".github/pin_dependencies.py"}
 # The Maven suite compiles the Gradle plugin's break-suite verdicts (maven/build.gradle.kts), so a
 # change to them is not the plugin's alone.
 PLUGIN_SHARED_WITH_MAVEN = ("plugin/src/functionalTest/kotlin/io/github/zeuspizza/yoriwake/gradle/breaking/verdict/",)
@@ -1020,11 +1021,27 @@ RATE_LIMIT_PAUSE = 300
 RATE_LIMITED = re.compile(r"status code:? 429\b")
 
 
+# Gradle's words for a file whose bytes `gradle/verification-metadata.xml` does not hold.
+CHECKSUM_REFUSED = "Dependency verification failed"
+
+
+def explain_checksum(output):
+    """Prints what to do when a build refused a file for its checksum; whether it did."""
+    if CHECKSUM_REFUSED not in output:
+        return False
+    print("::error title=a dependency has no matching checksum::Did this change move a dependency's or a plugin's "
+          "version? Run `python3 .github/pin_dependencies.py` and commit gradle/verification-metadata.xml. If it did "
+          "not, a repository served other bytes than the pinned ones: pin nothing, find out why.", flush=True)
+    return True
+
+
 def rerun_on_download_failure(command, pause=60, sleep=time.sleep):
     """Runs `command`, and once more after `pause` seconds (`RATE_LIMIT_PAUSE` after a 429) when it
     failed on a dependency download alone; the exit code of the last run. The second run reuses
     what the first built."""
     code, output = run_teed(command)
+    if code != 0 and explain_checksum(output):
+        return code
     why = download_failure(output) if code != 0 else None
     if why is None:
         return code
@@ -1038,8 +1055,9 @@ def rerun_on_download_failure(command, pause=60, sleep=time.sleep):
 # A download the server refused for now: a rate limit or an error of its own.
 REFUSED_FOR_NOW = re.compile(r"status code:? (?:429|5\d\d)\b")
 # Seconds before each further try. A rate limit counts an address's requests over minutes, which
-# Gradle's own retries, 30 seconds in all, do not outlast.
-REFUSED_WAITS = (60, 120, 240, 480, 900)
+# Gradle's own retries, 30 seconds in all, do not outlast. Reached only when Central's mirror failed
+# or did not answer, and Central or the Plugin Portal refuses too.
+REFUSED_WAITS = (60, 120, 240)
 
 
 # What Gradle prints in place of a cause it named already.
@@ -1073,26 +1091,49 @@ DOWNLOAD_SETS = {"all": SHARED_MODULES + ("maven", "plugin"), "maven": SHARED_MO
                  "plugin": SHARED_MODULES + ("plugin",)}
 
 
-def download_dependencies(modules, spread=0, run=run_teed, sleep=time.sleep, delay=random.uniform):
-    """Downloads what a build of `modules` needs into the Gradle home, from the repositories the build
-    declares, trying again after each of `REFUSED_WAITS` while one refuses for now; the exit code of
-    the last try. Each try keeps what the ones before it downloaded.
+def drop_central_mirror(gradle_home):
+    """Leaves the Gradle builds of this machine to ask Central again; whether they asked the mirror.
+    The script stays, empty: the functional tests' fixture builds are told its path."""
+    installed = os.path.join(gradle_home, "init.d", CENTRAL_MIRROR_INSTALLED)
+    if not os.path.isfile(installed) or os.path.getsize(installed) == 0:
+        return False
+    open(installed, "w", encoding="utf-8").close()
+    return True
+
+
+def download_dependencies(modules, spread=0, run=run_teed, sleep=time.sleep, delay=random.uniform, gradle_home=None):
+    """Downloads what a build of `modules` needs into the Gradle home, trying again after each of
+    `REFUSED_WAITS` while a repository refuses for now; the exit code of the last try. Each try keeps
+    what the ones before it downloaded.
+
+    Gradle asks the next repository only when one says it has no such file, never when one fails. So
+    when a failure names Central's mirror, the mirror goes, for this job's later builds too, and
+    Central is asked at once. A file with the wrong checksum is asked for nowhere else.
 
     Jobs that start together pass `spread`: each first waits a random part of those seconds."""
+    gradle_home = gradle_home or default_gradle_home()
     if spread:
         pause = delay(0, spread)
         print(f"starting in {pause:.0f}s, so that jobs started together do not ask together", flush=True)
         sleep(pause)
+    # No daemon: the job that publishes to Central keeps none alive beside its token.
     command = ["./gradlew", "-I", DOWNLOAD_INIT, *(f":{module}:downloadDependencies" for module in modules),
-               "--console=plain"]
-    for wait in (*REFUSED_WAITS, None):
+               "--no-daemon", "--console=plain"]
+    code, output = run(command)
+    blamed = CHECKSUM_REFUSED not in output and urllib.parse.urlsplit(CENTRAL_MIRROR).hostname in output
+    if code != 0 and blamed and drop_central_mirror(gradle_home):
+        print("the download failed with Central's mirror: asking Central, now and in this job's later builds", flush=True)
         code, output = run(command)
-        why = refused_for_now(output) if code != 0 else None
+    for wait in (*REFUSED_WAITS, None):
+        if code == 0 or explain_checksum(output):
+            return code
+        why = refused_for_now(output)
         if why is None:
             return code
         if wait is not None:
             print(f"trying again in {wait // 60} min, refused for now: {why}", flush=True)
             sleep(wait)
+            code, output = run(command)
     rerun = f"gh run rerun {os.environ.get('GITHUB_RUN_ID', '<run id>')} --failed"
     print(f"still refused after {len(REFUSED_WAITS) + 1} tries over {sum(REFUSED_WAITS) // 60} minutes. No test ran, so "
           f"this is no result: wait a while, then `{rerun}`", flush=True)
@@ -1309,6 +1350,7 @@ CENTRAL_MIRROR = "https://maven-central.storage-download.googleapis.com/maven2/"
 # What the probe asks for: a file Central will always hold.
 CENTRAL_MIRROR_PROBE = "org/apache/maven/apache-maven/3.9.0/apache-maven-3.9.0.pom"
 CENTRAL_MIRROR_INIT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "central-mirror.init.gradle")
+CENTRAL_MIRROR_INSTALLED = "yoriwake-central-mirror.gradle"
 # The functional harnesses read these: the URL for the Maven fixtures' settings,
 # the installed init script for each TestKit home and the Gradle seed.
 CENTRAL_MIRROR_ENV = "YORIWAKE_CENTRAL_MIRROR"
@@ -1351,6 +1393,10 @@ CENTRAL_MIRROR_SETTINGS = f"""  <mirrors>
 """
 
 
+def default_gradle_home():
+    return os.environ.get("GRADLE_USER_HOME") or os.path.join(os.path.expanduser("~"), ".gradle")
+
+
 def mirror_reachable(timeout=20):
     """Whether the mirror serves the probe's file now."""
     request = urllib.request.Request(CENTRAL_MIRROR + CENTRAL_MIRROR_PROBE, method="HEAD")
@@ -1372,7 +1418,7 @@ def install_central_mirror(gradle_home, maven_home, reachable=mirror_reachable):
         return []
     init_dir = os.path.join(gradle_home, "init.d")
     os.makedirs(init_dir, exist_ok=True)
-    installed = os.path.join(init_dir, "yoriwake-central-mirror.gradle")
+    installed = os.path.join(init_dir, CENTRAL_MIRROR_INSTALLED)
     shutil.copyfile(CENTRAL_MIRROR_INIT, installed)
     settings = os.path.join(maven_home, "settings.xml")
     try:
@@ -1394,15 +1440,6 @@ def install_central_mirror(gradle_home, maven_home, reachable=mirror_reachable):
     print(f"Gradle and Maven builds ask {CENTRAL_MIRROR} instead of Central", file=sys.stderr)
     return [f"{CENTRAL_MIRROR_ENV}={CENTRAL_MIRROR}", f"{CENTRAL_MIRROR_INIT_ENV}={installed}",
             f"{MVNW_REPOURL_ENV}={CENTRAL_MIRROR.rstrip('/')}"]
-
-
-def fixture_mirror(reachable=mirror_reachable):
-    """The step outputs that point only the functional tests' fixture builds at the mirror, for a job
-    whose own build resolves from Central: nothing is installed. Both empty when it did not answer."""
-    answered = reachable()
-    if not answered:
-        print(f"the Central mirror {CENTRAL_MIRROR} did not answer: fixture builds resolve from Central", file=sys.stderr)
-    return [f"url={CENTRAL_MIRROR if answered else ''}", f"init={CENTRAL_MIRROR_INIT if answered else ''}"]
 
 
 # The one code-scanning result left out of the upload: the release check's matrix runs the commit a
@@ -1524,9 +1561,6 @@ def main(argv=None):
     sub.add_parser("central-mirror",
                    help="make this machine's Gradle and Maven builds ask Central's mirror instead of Central")
 
-    sub.add_parser("fixture-mirror",
-                   help="print url= and init= of Central's mirror for the functional tests' fixture builds alone")
-
     downloading = sub.add_parser("download-dependencies",
                                  help="download what a build needs, waiting out a repository that refuses for now")
     downloading.add_argument("set", choices=sorted(DOWNLOAD_SETS))
@@ -1544,15 +1578,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     if args.command == "central-mirror":
-        lines = install_central_mirror(os.environ.get("GRADLE_USER_HOME") or os.path.join(os.path.expanduser("~"), ".gradle"),
-                                       os.path.join(os.path.expanduser("~"), ".m2"))
+        lines = install_central_mirror(default_gradle_home(), os.path.join(os.path.expanduser("~"), ".m2"))
         if lines and os.environ.get("GITHUB_ENV"):
             with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as handle:
                 handle.write("".join(line + "\n" for line in lines))
-        return 0
-
-    if args.command == "fixture-mirror":
-        print("\n".join(fixture_mirror()))
         return 0
 
     if args.command == "download-dependencies":
