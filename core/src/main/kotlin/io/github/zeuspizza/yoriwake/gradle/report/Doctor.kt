@@ -7,6 +7,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
+import io.github.zeuspizza.yoriwake.gradle.change.LooseSources
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.UntrackedUnread
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
@@ -473,6 +474,7 @@ internal object Doctor {
     val SETTINGS: List<SettingsCatalog.Entry<*>> = listOf(
         SettingsCatalog.recordSequentially, SettingsCatalog.narrowPlainRunners, SettingsCatalog.narrowDependencies,
         SettingsCatalog.narrowLineOnlyChanges, SettingsCatalog.testWrittenPathsUnread,
+        SettingsCatalog.looseSourcesUnread,
         SettingsCatalog.secretNames, SettingsCatalog.environmentInclude,
     ) + SettingsCatalog.ENTRIES.filter { it.closes?.level == SettingsCatalog.Level.TASK }
 
@@ -514,6 +516,12 @@ internal object Doctor {
         val namedInClasses: (Collection<String>) -> Set<String>? = { null },
         /** The test task's input files under the root beyond its classpath and test classes (Gradle only). */
         val taskInputs: List<String> = emptyList(),
+        /** What `looseSourcesUnread` is judged by; null when the host read none or could not tell. */
+        val looseSources: LooseSources? = null,
+        /** The tracked class sources under no `src` ([DoctorGaps.Tracked.sources]). */
+        val trackedSources: List<String> = emptyList(),
+        /** Whether the task runs code in JVMs the agent cannot see. */
+        val unobservedJvms: () -> Boolean = { false },
         /** One tracked path per directory of the checkout, root-relative; null when the host read none. */
         val trackedDirs: List<String>? = null,
         /** What the host's build model shows of a gap, by its token: each a line of evidence. */
@@ -571,7 +579,7 @@ internal object Doctor {
         val gaps = DoctorGaps.task(facts)
         findings += gaps.notChecked
         val strict = "${strictLine(facts.host)} in ${strictPlace(facts.host)}".takeIf { strictCovers(gaps.closes).isNotEmpty() }
-        return Report(facts.taskPath, findings, recommended(facts, findings), optIns(facts, findings, unreadWrites(facts, mapDir)), gaps.closes, strict, gaps.evidence)
+        return Report(facts.taskPath, findings, recommended(facts, findings), optIns(facts, findings, unreadWrites(facts, mapDir), looseSources(facts, mapDir)), gaps.closes, strict, gaps.evidence)
     }
 
     /** The task's declines, framework and parallelism, worded by the audit's own blockers. */
@@ -852,6 +860,31 @@ internal object Doctor {
         ).ignored.filter { it.default && it.entry == PathIgnore.UNTRACKED_UNREAD }.map { it.path }
     }.getOrDefault(emptyList())
 
+    /**
+     * The tracked files a selecting run of this task would leave out with `looseSourcesUnread` on, were
+     * each changed, by the run's own judgement: the change in hand rarely holds a script edited once a
+     * month. None where it is on already, or the map or git cannot say.
+     */
+    private fun looseSources(facts: TaskFacts, mapDir: File): List<String> = runCatching {
+        val declaration = facts.pathIgnore ?: return emptyList()
+        val sources = facts.looseSources ?: return emptyList()
+        if (facts.declined || facts.pathIgnoreUnread != null || facts.settings[SettingsCatalog.looseSourcesUnread]) return emptyList()
+        val candidates = facts.trackedSources.filter { sources.mayMatch(declaration.rootDir, it) }
+        // Asked first: without it nothing is left out, and searching the classes for the names is the costly part.
+        if (candidates.isEmpty() || !PathIgnore.recordsEveryJvm(mapDir)) return emptyList()
+        PathIgnore.gated(
+            PathIgnore.apply(
+                candidates, declaration.withLooseSources(sources), { facts.handed },
+                judged = { null },
+                loose = { sources.judge(declaration.rootDir, emptyList(), it, mapDir) },
+                namedInClasses = facts.namedInClasses,
+            ),
+            { true },
+            { facts.taskInputs },
+            facts.unobservedJvms,
+        ).ignored.filter { it.default && it.entry == PathIgnore.LOOSE_SOURCE }.map { it.path }
+    }.getOrDefault(emptyList())
+
     /** Settings that change which tests run on no build: never one the catalog marks narrowing. */
     private fun recommended(facts: TaskFacts, findings: List<Finding>): List<Finding> = buildList {
         if (findings.any { it.token == Token.SUPPORTED.token }) {
@@ -868,9 +901,10 @@ internal object Doctor {
 
     /**
      * The narrowing settings that apply to this task, from the catalog, each with what it can skip.
-     * Bypass modes are never offered. [unreadWrites] are the files `testWrittenPathsUnread` would leave out.
+     * Bypass modes are never offered. [unreadWrites] are the files `testWrittenPathsUnread` would leave
+     * out, [looseSources] those `looseSourcesUnread` would.
      */
-    private fun optIns(facts: TaskFacts, findings: List<Finding>, unreadWrites: List<String>): List<Finding> {
+    private fun optIns(facts: TaskFacts, findings: List<Finding>, unreadWrites: List<String>, looseSources: List<String>): List<Finding> {
         val blocked = findings.map { it.token }.toSet()
         val selects = !facts.declined
         val applies = mapOf(
@@ -881,6 +915,7 @@ internal object Doctor {
             SettingNames.NARROW_DEPENDENCIES to (selects && !facts.settings[SettingsCatalog.narrowDependencies]),
             SettingNames.NARROW_LINE_ONLY_CHANGES to (selects && !facts.settings[SettingsCatalog.narrowLineOnlyChanges]),
             SettingNames.TEST_WRITTEN_PATHS_UNREAD to unreadWrites.isNotEmpty(),
+            SettingNames.LOOSE_SOURCES_UNREAD to looseSources.isNotEmpty(),
         )
         return SettingsCatalog.ENTRIES
             .filter { it.narrowing && !it.bypass && it.property?.let { p -> applies[p] } == true }
@@ -888,7 +923,11 @@ internal object Doctor {
                 Finding(
                     Token.OPT_IN.token, Severity.NARROWS,
                     "${entry.extension ?: entry.property} narrows: ${entry.cost}",
-                    details = if (entry == SettingsCatalog.testWrittenPathsUnread) unreadWrites else emptyList(),
+                    details = when (entry) {
+                        SettingsCatalog.testWrittenPathsUnread -> unreadWrites
+                        SettingsCatalog.looseSourcesUnread -> looseSources
+                        else -> emptyList()
+                    },
                     line = if (entry.extension != null && facts.host.extensionDsl) {
                         "yoriwake { ${entry.extension} = true }  (or ${facts.host.flag}${entry.property})"
                     } else {

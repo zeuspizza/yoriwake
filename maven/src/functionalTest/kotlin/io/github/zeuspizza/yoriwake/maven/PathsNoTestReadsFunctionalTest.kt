@@ -212,6 +212,33 @@ class PathsNoTestReadsFunctionalTest {
     }
 
     @Test
+    fun `with looseSourcesUnread a changed script in no source root runs nothing, unless a POM names its directory`(@TempDir dir: File) {
+        val launcher = ".jbang/Launcher.java"
+        val project = captured(File(dir, "loose"), "<looseSourcesUnread>true</looseSourcesUnread>", launcher to "class Launcher {}\n")
+        write(project, launcher, "class Launcher { int two; }\n")
+
+        val doctor = FunctionalMaven.run(
+            maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib", "-Dyoriwake.base=HEAD", "-Dyoriwake.looseSourcesUnread=false",
+        ).succeeded().output
+        assertContains(doctor, "looseSourcesUnread narrows: ")
+        assertContains(doctor, launcher)
+        val output = selecting(project)
+        assertEquals(emptySet(), ran(output), output)
+        assertContains(output, "pathIgnore left out 1 changed paths (1 by 'default:loose-source'): $launcher")
+
+        val off = selecting(project, "-Dyoriwake.looseSourcesUnread=false")
+        assertEquals(setOf("dev.demo.lib.CounterTest", "dev.demo.lib.GreeterTest"), ran(off), off)
+
+        val named = captured(
+            File(dir, "named"), "<looseSourcesUnread>true</looseSourcesUnread><!-- formats .jbang -->", launcher to "class Launcher {}\n",
+        )
+        write(named, launcher, "class Launcher { int two; }\n")
+        val kept = selecting(named)
+        assertEquals(setOf("dev.demo.lib.CounterTest", "dev.demo.lib.GreeterTest"), ran(kept), kept)
+        assertContains(kept, "pathIgnore entry 'default:loose-source' matches $launcher, which stays in the change set (named-in-build)")
+    }
+
+    @Test
     fun `strict keeps a Node project's change, and a setting the module gives leaves it out`(@TempDir dir: File) {
         val runsNode = "lib/src/test/java/dev/demo/lib/UiScriptTest.java" to """
             package dev.demo.lib;

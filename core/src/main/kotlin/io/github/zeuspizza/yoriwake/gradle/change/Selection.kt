@@ -1366,6 +1366,8 @@ private fun unreadNamings(namings: Map<String, List<String>>, artifacts: TaskArt
     return unread.keys
 }
 
+private fun looseSource(kept: PathIgnore.Kept) = kept.default && kept.entry == PathIgnore.LOOSE_SOURCE
+
 internal val SOURCE_SUFFIXES = listOf(".java", ".kt", ".groovy", ".scala")
 
 /**
@@ -1405,9 +1407,11 @@ internal fun scopedChange(
         PathIgnore.apply(
             changed, ignore, facts::handedPaths,
             judged = { candidates -> mapDir?.let { UntrackedUnread.judge(facts.rootDir, it, bases, changed, candidates) } },
+            loose = { candidates -> ignore?.looseSources?.judge(facts.rootDir, bases, candidates, mapDir).orEmpty() },
         ) { candidates -> artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.FILE_NAME) },
         { mapDir?.let { PathIgnore.recordsEveryJvm(it) } ?: false },
         taskInputs,
+        unobservedJvms = { artifacts.runsCodeInUnobservedJvms() },
     )
     val paths = applied.kept
     val declared = NotRead.declared(notReadByTests)
@@ -1418,7 +1422,8 @@ internal fun scopedChange(
     val rootDir = facts.rootDir
     val sourcesOpened by lazy { PathIgnore.sourcesRead(mapDir, read.filter { path -> SOURCE_SUFFIXES.any(path::endsWith) }) }
     val looseFiles = LooseFiles(
-        facts, present, ignore, applied.notIgnored.mapTo(mutableSetOf()) { it.path },
+        // A loose source kept by its own rule may still be no change by this one, which asks stricter questions.
+        facts, present, ignore, applied.notIgnored.filterNot(::looseSource).mapTo(mutableSetOf()) { it.path },
         // A JVM the agent cannot see reads files no map holds.
         recordedReads = { mapDir?.takeUnless { artifacts.runsCodeInUnobservedJvms() }?.let(PathIgnore::recordedReads) },
         sourceRead = { path -> sourcesOpened?.contains(path) },
@@ -1575,7 +1580,9 @@ internal fun scopedChange(
         ideState = ideState,
         unloadable = unloadable.size,
         notReadByTests = paths.size - read.size - ideState,
-        ignore = applied,
+        ignore = restriction.dropped.toSet().let { dropped ->
+            PathIgnore.Applied(applied.kept, applied.ignored, applied.notIgnored.filterNot { looseSource(it) && it.path in dropped })
+        },
         droppedFiles = restriction.droppedFiles,
     )
 }

@@ -68,6 +68,22 @@ class MultiplatformFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a source file beside a multiplatform project's source sets runs every test under looseSourcesUnread`(@TempDir dir: File) {
+        multiplatform(dir)
+        val snippet = File(dir, "snippets/Snippet.kt").apply { parentFile.mkdirs() }
+        snippet.writeText("fun one() = 1\n")
+        commit(dir, "snippet")
+        runner(dir, "jvmTest").build()
+        snippet.writeText("fun one() = 2\n")
+        File(dir, "build/test-results").deleteRecursively()
+
+        val output = runner(dir, "jvmTest", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-Pyoriwake.looseSourcesUnread").build().output
+
+        assertFullRun(dir, "unmappable-paths", output)
+        assertFalse("loose-source" in output, output)
+    }
+
+    @Test
     fun `a capture scopes the module's commonMain and jvmMain packages`(@TempDir dir: File) {
         multiplatform(dir)
 

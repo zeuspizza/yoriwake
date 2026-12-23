@@ -27,6 +27,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.change.DependencyRule
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.change.LargeChange
+import io.github.zeuspizza.yoriwake.gradle.change.LooseSources
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.SelectingStep
@@ -206,7 +207,7 @@ internal class Selection(
         val ignore = Settings.Ignore(
             module[SettingsCatalog.pathIgnore], module[SettingsCatalog.pathIgnoreDefaults], module[SettingsCatalog.stampedFiles],
             module[SettingsCatalog.notReadByTests], module[SettingsCatalog.pathIgnoreNodeStrict],
-            module[SettingsCatalog.testWrittenPathsUnread],
+            module[SettingsCatalog.testWrittenPathsUnread], module[SettingsCatalog.looseSourcesUnread],
         )
         val stampedConstants = module[SettingsCatalog.stampedConstants]
         val host = Host(name, properties) { line -> if (shownMapDir == mapDir) line else line.replace(mapDir.path, shownMapDir.path) }
@@ -381,18 +382,36 @@ internal class Selection(
      * A resource directory that is a module's own directory is not one: [resourceFiles] judges its
      * files by the resource's includes. Read when asked: a plugin may add a source root as the build goes.
      */
-    internal fun sourceDirs(): List<String> {
+    internal fun sourceDirs(): List<String> = ForcingPaths.sourceDirs(root, sourceRoots())
+
+    private fun sourceRoots(): List<File> {
         val moduleDirs = session.allProjects.mapNotNull { it.basedir?.absoluteFile?.normalize() }.toSet()
-        return ForcingPaths.sourceDirs(
-            root,
-            session.allProjects.flatMap { module ->
-                (module.compileSourceRoots + module.testCompileSourceRoots).map(::File) +
-                    configuredCompileRoots(module, session).map { if (it.isAbsolute) it else File(module.basedir, it.path) } +
-                    (module.resources + module.testResources).mapNotNull { it.directory?.let(::File) }
-                        .filterNot { it.absoluteFile.normalize() in moduleDirs }
-            },
-        )
+        return session.allProjects.flatMap { module ->
+            (module.compileSourceRoots + module.testCompileSourceRoots).map(::File) +
+                configuredCompileRoots(module, session).map { if (it.isAbsolute) it else File(module.basedir, it.path) } +
+                (module.resources + module.testResources).mapNotNull { it.directory?.let(::File) }
+                    .filterNot { it.absoluteFile.normalize() in moduleDirs }
+        }
     }
+
+    /**
+     * What `looseSourcesUnread` is judged by in this reactor: every module's source roots, and the POM of
+     * each module and of its parents below the root, with the options `.mvn` keeps for each build.
+     */
+    internal fun looseSources(notReadByTests: List<String>): LooseSources {
+        val top = root.absoluteFile.normalize()
+        val poms = session.allProjects.flatMap { module ->
+            generateSequence(module) { it.parent }.mapNotNull { it.file }.toList() +
+                // The one git keeps, where a plugin such as flatten handed Maven another.
+                listOfNotNull(module.basedir?.let { File(it, "pom.xml") }?.takeIf(File::isFile))
+        }.map { it.absoluteFile.normalize() }.filter { it.startsWith(top) }
+        val options = listOf("maven.config", "jvm.config").map { File(top, ".mvn/$it") }.filter(File::isFile)
+        return LooseSources(sourceRoots(), poms = (poms + options).distinct(), notReadByTests = notReadByTests)
+    }
+
+    /** [looseSources] when [ignore] turns the setting on and one of [paths] may be loose; else null. */
+    private fun looseSources(ignore: Settings.Ignore, paths: List<String>): LooseSources? =
+        LooseSources.forChange(root, paths) { if (ignore.looseSourcesUnread) looseSources(ignore.notReadByTests) else null }
 
     /**
      * The files among [paths] a resource directory that is a module's own directory copies onto a
@@ -437,7 +456,7 @@ internal class Selection(
             ignore.entries, root, emptyList(), emptyList(), emptySet(), defaults, maven = true, moduleDirs = moduleDirs,
             includedBuildDirs = if (ignore.defaults) emptyList() else null,
         )
-        if (paths.none { ignore.untrackedUnread || probe.matches(it) }) return null
+        if (paths.none { ignore.untrackedUnread || probe.matches(it) } && looseSources(ignore, paths) == null) return null
         val outside = against.map { ChangeDetection.outsideRoot(git, root, it) }
         return declaration(ignore, if (null in outside) paths.toSet() else outside.flatMap { it.orEmpty() }.toSet(), paths)
     }
@@ -460,6 +479,7 @@ internal class Selection(
             includedBuildDirs = if (ignore.defaults) emptyList() else null,
             nodeStrict = ignore.nodeStrict,
             untrackedUnread = ignore.untrackedUnread,
+            looseSources = looseSources(ignore, paths),
         )
 
     /**

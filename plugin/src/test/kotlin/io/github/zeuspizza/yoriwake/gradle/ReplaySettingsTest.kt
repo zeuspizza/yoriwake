@@ -24,13 +24,13 @@ class ReplaySettingsTest {
 
         assertEquals(
             listOf("optimistic", "isolatedCapture", "isolatedCaptureBudget", "recordSequentially", "narrowPlainRunners",
-                "narrowDependencies", "narrowLineOnlyChanges", "testWrittenPathsUnread", "pathIgnoreDefaults", "pathIgnoreNodeStrict"),
+                "narrowDependencies", "narrowLineOnlyChanges", "testWrittenPathsUnread", "looseSourcesUnread", "pathIgnoreDefaults", "pathIgnoreNodeStrict"),
             named.keys.toList(),
         )
         assertEquals(SettingsCatalog.ENTRIES.count { it.replay != null }, named.size)
         assertEquals(
             listOf("optimistic", "isolatedCapture", "isolatedCaptureBudget", "narrowDependencies", "narrowLineOnlyChanges",
-                "testWrittenPathsUnread", "pathIgnoreDefaults", "pathIgnoreNodeStrict"),
+                "testWrittenPathsUnread", "looseSourcesUnread", "pathIgnoreDefaults", "pathIgnoreNodeStrict"),
             named.values.filter { it.judged }.map { it.name },
         )
         assertEquals(SettingsCatalog.Replay.CLOSING, named.getValue("pathIgnoreNodeStrict").replay)

@@ -78,6 +78,8 @@ internal class Settings(
         val nodeStrict: Boolean = false,
         /** `testWrittenPathsUnread`: untracked files the recording saw and no test read are left out. */
         val untrackedUnread: Boolean = false,
+        /** `looseSourcesUnread`: tracked source files in no source root that nothing names or reads are left out. */
+        val looseSourcesUnread: Boolean = false,
     ) {
         /** The default entries this module matches, none when `<pathIgnoreDefaults>` is false. */
         val defaultEntries: List<String> get() = if (defaults) PathIgnore.DEFAULTS else emptyList()
@@ -215,6 +217,11 @@ internal class Settings(
         /** `-Dyoriwake.testWrittenPathsUnread` over the module's `<testWrittenPathsUnread>`; off when neither is given. */
         fun testWrittenPathsUnreadOf(project: MavenProject, session: MavenSession): Boolean = switchOf(
             project, session, SettingNames.TEST_WRITTEN_PATHS_UNREAD, moduleConfiguration(project, session)?.getChild("testWrittenPathsUnread"),
+        ) ?: false
+
+        /** `-Dyoriwake.looseSourcesUnread` over the module's `<looseSourcesUnread>`; off when neither is given. */
+        fun looseSourcesUnreadOf(project: MavenProject, session: MavenSession): Boolean = switchOf(
+            project, session, SettingNames.LOOSE_SOURCES_UNREAD, moduleConfiguration(project, session)?.getChild("looseSourcesUnread"),
         ) ?: false
 
         /**

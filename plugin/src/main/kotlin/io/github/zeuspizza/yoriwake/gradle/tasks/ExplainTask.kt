@@ -29,6 +29,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.INLINE_REFUSAL_KEY
 import io.github.zeuspizza.yoriwake.gradle.change.LargeChange
 import io.github.zeuspizza.yoriwake.gradle.change.SelectionSetup
 import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
+import io.github.zeuspizza.yoriwake.gradle.change.LooseSources
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
@@ -47,6 +48,7 @@ import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
+import io.github.zeuspizza.yoriwake.gradle.facts.looseSources
 import io.github.zeuspizza.yoriwake.gradle.report.PathIgnoreReport
 import io.github.zeuspizza.yoriwake.gradle.report.loosenedTests
 import io.github.zeuspizza.yoriwake.gradle.report.reachedByTests
@@ -177,6 +179,10 @@ internal abstract class ExplainTask : DefaultTask() {
 
     @get:Internal("only names where source trees lie; the task is untracked")
     var sourceSetNames: Map<String, Set<String>> = emptyMap()
+
+    /** What `looseSourcesUnread` is judged by, for a run or a query's variant with it on. */
+    @get:Internal("only names where source trees and scripts lie; the task is untracked")
+    abstract val looseSources: Property<LooseSources>
 
     /** Whether `-Pyoriwake.trustedMaps` was passed, which makes the run check the map's provenance. */
     @get:Input
@@ -977,7 +983,7 @@ internal abstract class ExplainTask : DefaultTask() {
             sourceSetNames = sourceSetNames,
             nodeStrict = pathIgnoreNodeStrict,
             untrackedUnread = values[SettingsCatalog.testWrittenPathsUnread],
-        )
+        ).withLooseSources(LooseSources.forChange(rootDir, paths) { if (values[SettingsCatalog.looseSourcesUnread]) looseSources.orNull else null })
         if (paths.none { probe.untrackedUnread || probe.matches(it) || probe.mayBeLoose(it) }) return null
         return probe.withOutsideRoot(outsideRoot())
     }
@@ -1058,6 +1064,12 @@ internal abstract class ExplainTask : DefaultTask() {
                     task.moduleDirs = facts.moduleDirs.keys.toList()
                     task.sourceSetNames = facts.sourceSetNames
                 }
+                // Read when the entry is stored: a query's variants are options, known by then.
+                task.looseSources.set(project.provider {
+                    val on = values[SettingsCatalog.looseSourcesUnread] ||
+                        SettingsCatalog.looseSourcesUnread.replayName in task.query?.variants?.orNull.orEmpty()
+                    if (on) looseSources(project, values[SettingsCatalog.notReadByTests], BuildMemo.of(project)) else null
+                })
                 task.environment = environment
                 val strictStart = StrictStart.of(values)
                 task.environmentView.set(project.provider {

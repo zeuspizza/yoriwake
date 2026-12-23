@@ -55,18 +55,20 @@ internal object QueryReport {
         val narrowLineOnlyChanges: Boolean,
         val narrowPlainRunners: Boolean,
         val testWrittenPathsUnread: Boolean,
+        val looseSourcesUnread: Boolean,
         /** The closing settings ([SettingsCatalog.Replay.CLOSING]) this variant sets, by name. */
         val closing: Set<String> = emptySet(),
     ) {
         /** Whether the variant's `pathIgnore` is not the build's own. */
-        val setsPathIgnore: Boolean get() = closing.isNotEmpty() || testWrittenPathsUnread
+        val setsPathIgnore: Boolean get() = closing.isNotEmpty() || testWrittenPathsUnread || looseSourcesUnread
 
-        /** [base] with each setting of [closing] at its closing value, and `testWrittenPathsUnread` on when this variant sets it. */
+        /** [base] with each setting of [closing] at its closing value, and `testWrittenPathsUnread` and `looseSourcesUnread` on when this variant sets them. */
         fun values(base: SettingValues): SettingValues = if (!setsPathIgnore) base else object : SettingValues {
             @Suppress("UNCHECKED_CAST")
             override fun <T> get(entry: SettingsCatalog.Entry<T>): T =
                 if (entry.name in closing) entry.closes!!.value
                 else if (testWrittenPathsUnread && entry.name == SettingsCatalog.testWrittenPathsUnread.name) true as T
+                else if (looseSourcesUnread && entry.name == SettingsCatalog.looseSourcesUnread.name) true as T
                 else base[entry]
         }
 
@@ -100,6 +102,7 @@ internal object QueryReport {
                         narrowLineOnlyChanges = SettingsCatalog.narrowLineOnlyChanges.replayName in flags,
                         narrowPlainRunners = SettingsCatalog.narrowPlainRunners.replayName in flags,
                         testWrittenPathsUnread = SettingsCatalog.testWrittenPathsUnread.replayName in flags,
+                        looseSourcesUnread = SettingsCatalog.looseSourcesUnread.replayName in flags,
                         closing = flags.filterTo(mutableSetOf()) { it in CLOSING },
                     )
                 }.distinctBy { it.name }

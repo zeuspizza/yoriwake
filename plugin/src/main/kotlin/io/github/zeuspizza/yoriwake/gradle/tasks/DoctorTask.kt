@@ -8,11 +8,13 @@ import io.github.zeuspizza.yoriwake.gradle.capture.StartOptions
 import io.github.zeuspizza.yoriwake.gradle.change.InnerDirectories
 import io.github.zeuspizza.yoriwake.gradle.bytecode.AttributeQueries
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
+import io.github.zeuspizza.yoriwake.gradle.change.LooseSources
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.facts.dependencyHomes
 import io.github.zeuspizza.yoriwake.gradle.facts.earlyFiles
 import io.github.zeuspizza.yoriwake.gradle.facts.handedPaths
+import io.github.zeuspizza.yoriwake.gradle.facts.looseSources
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.MachineDefaults
@@ -107,6 +109,9 @@ internal abstract class DoctorTask : DefaultTask() {
 
     @get:Internal
     var pathIgnoreUnread: String? = null
+
+    @get:Internal("where source trees and scripts lie, plain values")
+    var looseSources: LooseSources? = null
 
     /** What the test task hands its test JVM by path; absent when it could not be read. */
     @get:Internal
@@ -230,6 +235,9 @@ internal abstract class DoctorTask : DefaultTask() {
                 },
                 handed = handed.orNull?.toSet(),
                 namedInClasses = DoctorGaps.namedInClasses(classpath.getOrDefault(emptyList()), buildDirs, testClassesDirs.files),
+                looseSources = looseSources,
+                trackedSources = if (declined) emptyList() else service.tracked?.sources.orEmpty(),
+                unobservedJvms = DoctorGaps.unobservedJvms(classpath.getOrDefault(emptyList()), buildDirs, testClassesDirs.files),
                 attributeQueries = { AttributeQueries.inClasses(testClassesDirs.files) },
                 taskInputs = taskInputs.getOrElse(emptyList()),
                 trackedDirs = if (declined) null else service.tracked?.dirs,
@@ -385,6 +393,7 @@ internal abstract class DoctorTask : DefaultTask() {
                             task.sourceDirs, memo,
                         )
                     }.onSuccess { task.pathIgnore = it }.onFailure { task.pathIgnoreUnread = it.message ?: it.toString() }
+                    task.looseSources = runCatching { looseSources(project, settings[SettingsCatalog.notReadByTests], memo) }.getOrNull()
                     task.handed.set(project.provider { runCatching { handedPaths(test, project.rootDir, projectFacts.moduleDirs, project.rootProject.buildTreePath).toList() }.getOrNull() })
                     val root = project.rootDir
                     task.taskInputs.set(project.provider {

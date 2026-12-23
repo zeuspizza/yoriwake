@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.gradle.change.LooseSources
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.wiring.ideStateDigest
 import io.github.zeuspizza.yoriwake.gradle.wiring.ignoredContentDigest
@@ -166,6 +167,7 @@ class SettingsCatalogTest {
             SettingsCatalog.pathIgnoreDefaults to declaration(dir, defaults = emptyList()),
             SettingsCatalog.pathIgnoreNodeStrict to declaration(dir, nodeStrict = true),
             SettingsCatalog.testWrittenPathsUnread to declaration(dir).withUntrackedUnread(),
+            SettingsCatalog.looseSourcesUnread to declaration(dir).withLooseSources(LooseSources(emptyList())),
         )
         val default = ignoredContentDigest(project, declaration(dir), emptyList())
         // A build that sets none of them keeps the key it had.

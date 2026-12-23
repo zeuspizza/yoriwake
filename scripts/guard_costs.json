@@ -7,7 +7,8 @@
   "functional/InJvmParallelismCharacterizationTest",
   "functional/AgentInPlaceFunctionalTest",
   "functional/ConfigurationCacheAfterEditFunctionalTest",
-  "functional/KoverFunctionalTest"
+  "functional/KoverFunctionalTest",
+  "functional/LooseSourcesFunctionalTest"
  ],
  "suites": {
   "fast/ci": {"baseline": 15, "guard": 8},
@@ -104,6 +105,7 @@
   "functional/LargeChangeFunctionalTest": {"baseline": 31, "guard": 27},
   "functional/LastRunFunctionalTest": {"baseline": 48, "guard": 40},
   "functional/LineOnlyChangeFunctionalTest": {"baseline": 30, "guard": 33},
+  "functional/LooseSourcesFunctionalTest": {"baseline": 45, "guard": 40},
   "functional/MapAfterConfigurationFunctionalTest": {"baseline": 29, "guard": 29},
   "functional/MapDatingFunctionalTest": {"baseline": 29, "guard": 30},
   "functional/MapProvenanceFunctionalTest": {"baseline": 34, "guard": 41},

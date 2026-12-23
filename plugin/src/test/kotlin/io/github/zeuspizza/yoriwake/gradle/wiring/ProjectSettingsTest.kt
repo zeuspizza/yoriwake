@@ -68,7 +68,7 @@ class ProjectSettingsTest {
         val entries = listOf(
             SettingsCatalog.narrowPlainRunners, SettingsCatalog.recordSequentially,
             SettingsCatalog.narrowDependencies, SettingsCatalog.narrowLineOnlyChanges,
-            SettingsCatalog.testWrittenPathsUnread,
+            SettingsCatalog.testWrittenPathsUnread, SettingsCatalog.looseSourcesUnread,
         )
         val (project, extension) = project {
             narrowPlainRunners.set(true)
@@ -76,6 +76,7 @@ class ProjectSettingsTest {
             narrowDependencies.set(true)
             narrowLineOnlyChanges.set(true)
             testWrittenPathsUnread.set(true)
+            looseSourcesUnread.set(true)
         }
         val overridden = ProjectSettings.of(project, extension, settings(*entries.map { it.property!! to "false" }.toTypedArray()))
         val absent = ProjectSettings.of(project, extension, settings())

@@ -37,6 +37,8 @@ internal class ProjectFacts(
      * modules of [sourceSets].
      */
     val compiledSourceDirs: Set<File> = emptySet(),
+    /** The directories of the projects with an Android or Kotlin Multiplatform plugin, whose source trees [allSourceDirs] may miss. */
+    val unreported: Set<String> = emptySet(),
     private val rootDir: File,
 ) {
     /** [allSourceDirs] and [buildDirs] by their paths from the root: told once per build, as every test task asks for them. */
@@ -70,6 +72,7 @@ internal fun projectFacts(project: Project, memo: BuildMemo?): ProjectFacts {
         val buildFiles = mutableMapOf<String, String>()
         val sourceSetFacts = mutableMapOf<String, List<SourceSetFacts>>()
         val compiledSourceDirs = mutableSetOf<File>()
+        val unreported = mutableSetOf<String>()
         project.rootProject.allprojects.forEach { candidate ->
             buildFiles[candidate.path] = candidate.buildFile.relativeTo(project.rootDir).invariantSeparatorsPath
             moduleDirs[
@@ -95,10 +98,10 @@ internal fun projectFacts(project: Project, memo: BuildMemo?): ProjectFacts {
                 File(candidate.projectDir, "src").listFiles()?.filter(File::isDirectory).orEmpty()
             }
             // Android and multiplatform modules keep source trees under `src` that no source set names.
-            if (sourceSets != null && candidate.extensions.findByName("android") == null &&
-                !candidate.pluginManager.hasPlugin("org.jetbrains.kotlin.multiplatform")
-            ) {
-                val moduleDir = candidate.projectDir.relativeTo(project.rootDir).invariantSeparatorsPath.trim('/')
+            val moduleDir = candidate.projectDir.relativeTo(project.rootDir).invariantSeparatorsPath.trim('/')
+            if (candidate.extensions.findByName("android") != null || candidate.pluginManager.hasPlugin("org.jetbrains.kotlin.multiplatform")) {
+                unreported += moduleDir
+            } else if (sourceSets != null) {
                 compiledSourceDirs += declared
                 sourceSetFacts[moduleDir] = sourceSets.map { set ->
                     SourceSetFacts(
@@ -112,7 +115,7 @@ internal fun projectFacts(project: Project, memo: BuildMemo?): ProjectFacts {
                 }
             }
         }
-        ProjectFacts(moduleDirs, buildDirs, sourceDirs, allSourceDirs, buildFiles, sourceSetFacts, compiledSourceDirs, project.rootDir)
+        ProjectFacts(moduleDirs, buildDirs, sourceDirs, allSourceDirs, buildFiles, sourceSetFacts, compiledSourceDirs, unreported, project.rootDir)
     }
     val compute = { memo?.time(YoriwakePlugin.WALK_COUNTER, walk) ?: walk() }
     return if (memo == null) compute() else memo.value(YoriwakePlugin.FACTS_KEY + project.rootDir.path, compute)

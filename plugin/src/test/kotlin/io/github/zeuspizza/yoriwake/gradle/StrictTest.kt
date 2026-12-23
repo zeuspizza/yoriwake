@@ -84,9 +84,10 @@ class StrictTest {
 
     @Test
     fun `strict leaves a narrowing setting as it is, on or off`() {
-        val entry = SettingsCatalog.testWrittenPathsUnread
-        assertEquals(false, read(entry) { strict.set(true) })
-        assertEquals(true, read(entry) { strict.set(true); testWrittenPathsUnread.set(true) })
+        listOf(SettingsCatalog.testWrittenPathsUnread, SettingsCatalog.looseSourcesUnread).forEach { entry ->
+            assertEquals(false, read(entry) { strict.set(true) }, entry.name)
+            assertEquals(true, read(entry) { strict.set(true); testWrittenPathsUnread.set(true); looseSourcesUnread.set(true) }, entry.name)
+        }
     }
 
     @Test

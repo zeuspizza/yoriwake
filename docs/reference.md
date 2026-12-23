@@ -339,7 +339,8 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   it hold every test, or when no JVM's first touches name it;
 - more changed paths than `largeChangeThreshold` (5,000 by default) against the base the run was
   asked about, with untracked files and the working tree's drift, less the paths `pathIgnore` takes
-  out ([`testWrittenPathsUnread`](#files-the-tests-write-and-never-read)'s aside) and those
+  out ([`testWrittenPathsUnread`](#files-the-tests-write-and-never-read)'s and
+  [`looseSourcesUnread`](#source-files-in-no-source-set)'s aside) and those
   `notReadByTests` lists (`large-change`). A change that
   size selects almost everything or forces anyway, so the run skips the analysis and records the
   map. The count does not grow with the map's age. The default is Datadog's published bound;
@@ -2682,7 +2683,7 @@ whole suite), the cost of its own recording against the default's, and the commi
 judge. `--settings a,b` measures only those; the rest are listed "not requested".
 
 - **Settings read when selecting** (optimistic mode, `narrowDependencies`, `narrowLineOnlyChanges`,
-  `narrowPlainRunners`, `testWrittenPathsUnread`) are decided from each commit's map, a decision only:
+  `narrowPlainRunners`, `testWrittenPathsUnread`, `looseSourcesUnread`) are decided from each commit's map, a decision only:
   they cost no test run.
 - **Settings that change what is recorded** (`isolatedCapture`, `isolatedCaptureBudget`, at 2x
   unless `--settings isolatedCaptureBudget=<n>x` names values) record once, at the first commit,
@@ -2742,7 +2743,7 @@ holds; only how each commit is built differs:
   report's conditions say so, and a resume with another configuration is refused.
 - A reactor where any module fails to build is listed as not built, with Maven's first `[ERROR]`
   line, and the maps are put back as they were before it.
-- Per setting: optimistic mode, `narrowLineOnlyChanges`, `testWrittenPathsUnread`,
+- Per setting: optimistic mode, `narrowLineOnlyChanges`, `testWrittenPathsUnread`, `looseSourcesUnread`,
   `pathIgnoreNodeStrict` and `pathIgnoreDefaults = false` are decided; `narrowPlainRunners` is
   listed "not judged on Maven", `isolatedCaptureBudget` "records shared on Maven", and
   `narrowDependencies` as not judged on Maven (the replay's query judges no dependency bump).
@@ -2813,7 +2814,7 @@ The settings it suggests come in three blocks, never mixed:
   and `complementStampStrict` for one that runs a complement.
 - **Opt-ins that run fewer tests** are the settings that can skip a test the safe rule would run
   (`recordSequentially`, `narrowPlainRunners`, `narrowDependencies`, `narrowLineOnlyChanges`,
-  `testWrittenPathsUnread`), each offered only where it applies and stated with what it can skip.
+  `testWrittenPathsUnread`, `looseSourcesUnread`), each offered only where it applies and stated with what it can skip.
   They are off by default, and the doctor never turns one on for you or offers turning yoriwake off.
 
 What it cannot see:
@@ -3728,7 +3729,12 @@ compiles or what the build reads. The run names each, with the protection that k
   it below the root (a JVM argument, a system property, an environment value), or when what it
   hands over cannot be read;
 - `read-at-capture`: a file [`testWrittenPathsUnread`](#files-the-tests-write-and-never-read) would
-  leave out, when a test JVM read it while the map was recorded;
+  leave out, when a test JVM read it while the map was recorded, or a new or
+  deleted file [`looseSourcesUnread`](#source-files-in-no-source-set) would, when one listed a directory
+  above it;
+- `named-in-build`: a file [`looseSourcesUnread`](#source-files-in-no-source-set) would leave out,
+  when a build script, `gradle.properties` or a POM names it or a directory above it, or when they
+  could not all be read;
 - `git-quoted`: a path git printed in quotes, as it does a name with bytes it escapes, which no
   rule above can be judged on.
 
@@ -3871,6 +3877,64 @@ every test when the map recorded its content.
 
 [`yoriwakeDoctor`](#checking-a-build-before-its-first-run) offers the setting where a run would leave
 a file out, and names each one: twenty on the console, all of them in `doctor.json`.
+
+### Source files in no source set
+
+A changed source file that lies in no source set, such as a script in `.jbang/`, runs every test:
+no compiled class says who uses it. `looseSourcesUnread = true` (or `-Pyoriwake.looseSourcesUnread`
+for one invocation; on Maven `-Dyoriwake.looseSourcesUnread` or `<looseSourcesUnread>`) leaves such a
+file out without naming it in `pathIgnore`:
+
+```kotlin
+yoriwake {
+    looseSourcesUnread = true
+}
+```
+
+A changed or deleted file is left out, as `default:loose-source`, when all of these hold:
+
+- it ends in `.java`, `.kt`, `.groovy` or `.scala`. A `.kts` file stays: another script may apply it;
+- git tracks it, in the index or at a commit the change is taken against. A new file runs every test
+  until it is added;
+- it lies under no source or resource directory of any project (on Maven, of any module of the
+  reactor), and under no directory named `src`;
+- on Gradle, the project that holds it has no Android or Kotlin Multiplatform plugin. When a
+  project's source directories cannot be told, no file is left out;
+- no build script names it, or it stays as `named-in-build`. Searched are the settings scripts, every
+  project's build script, the scripts one of these applies, those that build `buildSrc` and
+  the included builds, and the values in `gradle.properties`; on Maven, the POMs of the reactor and of
+  their parents below the root, `.mvn/maven.config` and `.mvn/jvm.config`. The file's name counts, and
+  the name of any directory above it below the root, in any letter case, in a comment too, as do a name
+  with a part left open that fits one of them (`.jb*`, `tools-$kind`) and a listing of the root. A
+  longer word (`dev.jbang` for `.jbang`) and a pattern over every file of a type (`**/*.java`) do not. So a file in a project's own directory usually stays, as the
+  settings script names that directory. When a script cannot be read, or applies one that cannot be
+  told, every such file stays;
+- a new file (one some commit the change is taken against does not hold) or a deleted one also stays,
+  as `read-at-capture`, when a test JVM listed a directory above it while the map was recorded, or
+  when the map does not say what every test JVM listed;
+- no [protection of a default entry](#the-defaults) keeps it: `source-set`, `build-file`,
+  `outside-root`, `git-quoted`, `named-in-classes`, `task-input` or `no-read-evidence`, which here also
+  keeps every file of a task that runs code in JVMs the agent cannot see, such as Gradle TestKit's. A
+  script with the file name of a class the task compiles stays too, as that class holds the name.
+
+A test JVM that read the file while the map was recorded runs its tests from that read on, as for
+every entry. The build's own entries and the defaults are matched first, a path `notReadByTests` lists
+is left to it, and the setting applies with `pathIgnoreDefaults = false` too. `strict` neither turns
+it on nor off. A path it leaves out still counts towards `largeChangeThreshold`.
+
+Off by default, because a test can depend on the file where neither the map nor a script shows it.
+With it on, a change to only that file can skip:
+
+- a test that only asks whether the file exists or how big it is, or reads it only once it is there:
+  that leaves no read;
+- a test the file reaches through a container or a server, or through a build step whose result the
+  test task does not declare, where no build script names the file. A convention plugin in the `src`
+  of `buildSrc` or an included build is not searched. What a build step compiles from the file onto the test
+  classpath is compared there, so its readers run.
+
+[`yoriwakeDoctor`](#checking-a-build-before-its-first-run) offers the setting once a map recorded every
+test JVM's reads and the repository holds a file it would leave out, changed or not, and names each
+one: twenty on the console, all of them in `doctor.json`.
 
 ### On Maven
 
@@ -4142,6 +4206,7 @@ the Gradle plugin.
   `isolatedCapture` only), `-Dyoriwake.isolatedCaptureBudget` (accepted; records shared),
   `-Dyoriwake.recordSequentially`, `-Dyoriwake.narrowDependencies`,
   `-Dyoriwake.narrowLineOnlyChanges`, `-Dyoriwake.testWrittenPathsUnread`,
+  `-Dyoriwake.looseSourcesUnread`,
   `-Dyoriwake.narrowPlainRunners`, the audit's
   `-Dyoriwake.audit.measureToll` with its two timings, and `-Dyoriwake.alwaysRun=<glob>[,<glob>…]`
   for one run, annotation entries (`@com.acme.Slow`) included. The off switch is
@@ -4155,9 +4220,9 @@ the Gradle plugin.
   per child element, `<variable>DB_MODE</variable>`, `<property>build.*</property>`,
   `<name>gpg.passphrase</name>`) and
   `<recordSequentially>`, `<narrowDependencies>`, `<narrowLineOnlyChanges>`,
-  `<testWrittenPathsUnread>` and `<narrowPlainRunners>` are read per module too, a module with no
+  `<testWrittenPathsUnread>`, `<looseSourcesUnread>` and `<narrowPlainRunners>` are read per module too, a module with no
   plugin entry of its own taking the root's; the `-D` of the same name overrides each of the last
-  five. So are the settings that
+  six. So are the settings that
   [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
   `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>`, `<lineEndingsStrict>`,
   `<javaAgentStrict>`, `<nestedLauncherStrict>`, `<buildOutputStrict>`, `<aliasReadsStrict>`,

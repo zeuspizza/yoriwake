@@ -56,6 +56,13 @@ internal object PathIgnore {
     const val UNTRACKED_UNREAD = "untracked-unread"
 
     /**
+     * The entry `looseSourcesUnread` turns on, for a tracked class source that lies in no source set
+     * ([LooseSources]). Matched after [DEFAULTS], on by itself whether or not they are, and held to a
+     * default's protections.
+     */
+    const val LOOSE_SOURCE = "loose-source"
+
+    /**
      * What a test that starts a Node tool names: the tool's process reads files the map does not
      * see. `node` itself is searched only under [Declaration.nodeStrict], being part of too many
      * names (`nodes`, `nodeId`).
@@ -104,6 +111,12 @@ internal object PathIgnore {
          */
         HANDED_TO_TESTS("handed-to-tests"),
 
+        /**
+         * [LOOSE_SOURCE] alone: a build script, `gradle.properties` or POM names the path's file name or a
+         * directory above it below the root, or they could not all be read.
+         */
+        NAMED_IN_BUILD("named-in-build"),
+
         /** A default entry, and the map cannot show that no test JVM read the path. */
         NO_READ_EVIDENCE("no-read-evidence"),
 
@@ -114,8 +127,9 @@ internal object PathIgnore {
         TASK_INPUT("task-input"),
 
         /**
-         * [UNTRACKED_UNREAD] alone: a test JVM read the path at capture. Running the tests from that
-         * read on would not do, as what they read may be what an earlier test wrote.
+         * An [UNTRACKED_UNREAD]: a test JVM read the path at capture. Running the tests from that
+         * read on would not do, as what they read may be what an earlier test wrote. A new
+         * or deleted [LOOSE_SOURCE]: a test JVM listed a directory above it, or its listings are not known.
          */
         READ_AT_CAPTURE("read-at-capture"),
     }
@@ -190,11 +204,16 @@ internal object PathIgnore {
         val nodeStrict: Boolean = false,
         /** Whether [UNTRACKED_UNREAD] is matched. */
         val untrackedUnread: Boolean = false,
+        /** What [LOOSE_SOURCE] is judged by; null matches none. */
+        val looseSources: LooseSources? = null,
     ) : java.io.Serializable {
-        /** Whether [path] matches an entry or a default, [UNTRACKED_UNREAD] aside, which only the map can tell. */
+        /**
+         * Whether [path] matches an entry or a default, [UNTRACKED_UNREAD] aside, which only the map can
+         * tell. For [LOOSE_SOURCE], as far as [LooseSources.mayMatch] tells.
+         */
         fun matches(path: String): Boolean =
             (entries + defaults).any { PathIgnore.matches(it, path) } || nestedBuildRoot(path, this) != null ||
-                nodeProjectRoot(path, this) != null
+                nodeProjectRoot(path, this) != null || looseSources?.mayMatch(rootDir, path) == true
 
         /**
          * Whether [path] lies in a Gradle project's directory outside its `src`, where a file may be
@@ -212,13 +231,17 @@ internal object PathIgnore {
         /** This declaration with [UNTRACKED_UNREAD] matched. */
         fun withUntrackedUnread() = copy(untrackedUnread = true)
 
+        /** This declaration with [LOOSE_SOURCE] judged by [sources]. */
+        fun withLooseSources(sources: LooseSources?) = copy(looseSources = sources)
+
         private fun copy(
             outsideRoot: Set<String> = this.outsideRoot,
             nodeStrict: Boolean = this.nodeStrict,
             untrackedUnread: Boolean = this.untrackedUnread,
+            looseSources: LooseSources? = this.looseSources,
         ) = Declaration(
             entries, rootDir, sourceDirs, buildLogicDirs, outsideRoot, defaults, maven, moduleDirs, sourceFiles,
-            includedBuildDirs, sourceSetNames, nodeStrict, untrackedUnread,
+            includedBuildDirs, sourceSetNames, nodeStrict, untrackedUnread, looseSources,
         )
     }
 
@@ -294,18 +317,20 @@ internal object PathIgnore {
      * [handed] answers the paths the test task hands its test JVM, which keep another build's
      * directory they lie in or above; null or a throw keeps every path inside another build or a
      * Node project. [judged] answers what [UNTRACKED_UNREAD] matches among the paths no other entry
-     * does; null or a throw matches none.
+     * does; null or a throw matches none. [loose] answers which of those are [LOOSE_SOURCE], each with
+     * what keeps it; a throw matches none.
      */
     fun apply(
         paths: List<String>,
         declaration: Declaration?,
         handed: () -> Collection<File>?,
         judged: (Collection<String>) -> UntrackedUnread.Judged?,
+        loose: (Collection<String>) -> Map<String, Protection?> = { emptyMap() },
         namedInClasses: (Collection<String>) -> Set<String>?,
     ): Applied {
         if (declaration == null ||
             (declaration.entries.isEmpty() && declaration.defaults.isEmpty() && declaration.includedBuildDirs == null &&
-                !declaration.untrackedUnread)
+                !declaration.untrackedUnread && declaration.looseSources == null)
         ) {
             return Applied.none(paths)
         }
@@ -317,8 +342,10 @@ internal object PathIgnore {
                 ?: nodeProjectRoot(path, declaration)?.let { root -> nodeRoots[path] = root; path to (NODE_PROJECT to true) }
                 ?: declaration.defaults.firstOrNull { matches(it, path) }?.let { path to (it to true) }
         }.toMap()
+        val looseSources = if (declaration.looseSources == null) emptyMap() else
+            runCatching { loose(paths.distinct() - byEntry.keys) }.getOrDefault(emptyMap())
         val untracked = if (!declaration.untrackedUnread) null else runCatching { judged(paths.distinct() - byEntry.keys) }.getOrNull()
-        val matched = byEntry + untracked?.seen.orEmpty().associateWith { UNTRACKED_UNREAD to true }
+        val matched = byEntry + looseSources.mapValues { LOOSE_SOURCE to true } + untracked?.seen.orEmpty().associateWith { UNTRACKED_UNREAD to true }
         if (matched.isEmpty()) return Applied.none(paths)
         val protectedBy = mutableMapOf<String, Protection>()
         matched.forEach { (path, entry) ->
@@ -362,6 +389,7 @@ internal object PathIgnore {
                 }
             }
         }
+        looseSources.forEach { (path, why) -> why?.let { protectedBy.putIfAbsent(path, it) } }
         untracked?.read.orEmpty().forEach { protectedBy.putIfAbsent(it, Protection.READ_AT_CAPTURE) }
         // An untracked clone is listed with a trailing `/`, which no class names it by.
         val listed = (matched.keys - protectedBy.keys).groupBy { it.removeSuffix("/") }
@@ -386,18 +414,20 @@ internal object PathIgnore {
         declaration: Declaration?,
         handed: () -> Collection<File>?,
         namedInClasses: (Collection<String>) -> Set<String>?,
-    ): Applied = apply(paths, declaration, handed, { null }, namedInClasses)
+    ): Applied = apply(paths, declaration, handed, { null }, namedInClasses = namedInClasses)
 
     /**
      * [applied] with every path a default entry left out put back when [taskInputs] answers any
      * file (`task-input`), and otherwise when [everyJvmRecorded] does not hold (`no-read-evidence`).
      * A user's entry stands as declared without read evidence; a default has nobody to vouch for it.
-     * Neither question is asked when no default left a path out.
+     * A [LOOSE_SOURCE] is also put back for want of read evidence when [unobservedJvms] holds: the task
+     * runs code in JVMs the agent cannot see. Neither question is asked when no default left a path out.
      */
     fun gated(
         applied: Applied,
         everyJvmRecorded: () -> Boolean,
         taskInputs: () -> List<String>,
+        unobservedJvms: () -> Boolean = { false },
     ): Applied {
         val defaults = applied.ignored.filter { it.default }
         if (defaults.isEmpty()) return applied
@@ -408,7 +438,8 @@ internal object PathIgnore {
         } else if (!everyJvmRecorded()) {
             defaults.associateWith { Protection.NO_READ_EVIDENCE }
         } else {
-            emptyMap()
+            defaults.filter { it.entry == LOOSE_SOURCE }.takeIf { it.isNotEmpty() && unobservedJvms() }.orEmpty()
+                .associateWith { Protection.NO_READ_EVIDENCE }
         }
         if (putBack.isEmpty()) return applied
         return Applied(

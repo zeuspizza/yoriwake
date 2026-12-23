@@ -63,7 +63,7 @@ internal abstract class QueryTask : DefaultTask() {
     @get:Option(
         option = "variants",
         description = "Also decides these settings, comma-separated, each a +-joined set of optimistic, " +
-            "narrowDependencies, narrowLineOnlyChanges, narrowPlainRunners and testWrittenPathsUnread, or default",
+            "narrowDependencies, narrowLineOnlyChanges, narrowPlainRunners, testWrittenPathsUnread and looseSourcesUnread, or default",
     )
     abstract val variants: Property<String>
 

@@ -115,7 +115,8 @@ class DoctorMojo : AbstractMojo() {
         val base = (gitFacts as? Doctor.Git.Checkout)?.base
         val changed = base?.let { runCatching { changedPaths(root, git, it) }.getOrNull() }
         val classpath = runCatching { project.testClasspathElements.map(::File) }
-        val pathIgnore = memo.tracked?.let { declaration(it.dirs) }
+        // The class sources too: a resource directory that is a whole module's judges each file by itself.
+        val pathIgnore = memo.tracked?.let { declaration(it.dirs + it.sources) }
         // The JaCoCo agent's argLine exists only once a lifecycle phase ran its prepare-agent goal,
         // and the test resources a parallelism setting may sit in only once they are compiled.
         val uncompiled = !hasPhase(session.goals) && !File(project.build.testOutputDirectory).isDirectory
@@ -175,6 +176,9 @@ class DoctorMojo : AbstractMojo() {
                         ?: if (memo.tracked == null && gitFacts is Doctor.Git.Checkout) "git could not list the tracked files" else null,
                     handed = runCatching { view.handedPaths() }.getOrNull(),
                     namedInClasses = DoctorGaps.namedInClasses(view.classpathFiles(), view.buildDirs.values, view.testOutputFiles()),
+                    looseSources = runCatching { selection.looseSources(module[SettingsCatalog.notReadByTests]) }.getOrNull(),
+                    trackedSources = memo.tracked?.sources.orEmpty(),
+                    unobservedJvms = DoctorGaps.unobservedJvms(view.classpathFiles(), view.buildDirs.values, view.testOutputFiles()),
                     attributeQueries = { AttributeQueries.inClasses(view.testOutputFiles()) },
                     trackedDirs = memo.tracked?.dirs,
                     hostEvidence = mapOf(
