@@ -234,6 +234,7 @@ internal object SelectingStep {
             digestRule(mapDir, bytesAreFresh = true, inputs.stampedConstants, trackedSource(rootDir, inputs.sourceDirs, classpathFacts)),
             recordedAnnotations = CoverageDecoder.readAnnotationDigests(mapDir),
             ownTestClasses = beforeWidening.testClasses,
+            testClassRefusals = beforeWidening.testClassRefusals,
             inlinedAway = beforeWidening.inlinedAway,
             lineOnly = if (!inputs.narrowLineOnlyChanges) null else LineOnlyRule.of(mapDir, rootDir, scoped.change, classpathFiles, inputs.asked),
             inlineSources = scoped.change.inlineSources,

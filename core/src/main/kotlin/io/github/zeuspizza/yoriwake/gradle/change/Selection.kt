@@ -34,6 +34,8 @@ internal data class Established(
      * names, so their discovery-time loading opens no JVM-shared window.
      */
     val exemptTestClasses: Set<String> = emptySet(),
+    /** Why each changed class of this task's test output is not among [testClasses]. */
+    val testClassRefusals: Map<String, String> = emptyMap(),
     /**
      * Changed files of only `inline` functions ([ChangeDetection.Change.inlineOnly]) whose class no
      * test could have depended on unseen: it would have fired a probe had one executed it, the map
@@ -80,10 +82,8 @@ internal fun establish(
     // Living in the test output is not enough: a constants-only fixture is discovered by nothing,
     // inlined into every test that reads it and never covered. So a test class must clear the same
     // recordability and resource gates as a main class; only the loaded-class union is waived.
-    val testClasses = verdicts
-        .filterKeys { prefix -> artifacts.onlyInTestOutput(artifacts.classesFor(prefix)) }
-        .filterValues { it.provable }
-        .keys
+    val inTestOutput = verdicts.filterKeys { prefix -> artifacts.onlyInTestOutput(artifacts.classesFor(prefix)) }
+    val testClasses = inTestOutput.filterValues { it.provable }.keys
     // A test class JUnit alone instantiates can reach another test only through a lookup, a read
     // or an execution the agent sees. One that anything else names can be reached without any.
     val exemptTestClasses = if (editedTestClassStrict) mutableSetOf() else testClasses.filterTo(mutableSetOf()) { prefix ->
@@ -117,6 +117,7 @@ internal fun establish(
         provable = gated.filterValues { it.provable }.keys,
         testClasses = testClasses,
         exemptTestClasses = exemptTestClasses,
+        testClassRefusals = (inTestOutput - testClasses).mapValues { (_, verdict) -> verdict.reason.orEmpty() },
         inlinedAway = inlinedAway,
         refusals = gated
             .filterValues { !it.provable }
@@ -708,9 +709,11 @@ internal fun widenForInlining(
     recordedJacoco: String? = null,
     /** The name a class was recorded under: a moved file's ([ChangeDetection.Change.movedFrom]) is the old file's. */
     recordedAs: (String) -> String = { it },
+    /** [Established.testClassRefusals], for the annotation refusal to say why a test class is not exempt. */
+    testClassRefusals: Map<String, String> = emptyMap(),
 ): InlineWidening = widen(
     prefixes, facts, recordedConstants, inlinableSourceChanged, digestRule, recordedAnnotations, ownTestClasses,
-    inlinedAway, lineOnly, inlineSources, recordedJacoco, recordedAs,
+    inlinedAway, lineOnly, inlineSources, recordedJacoco, recordedAs, testClassRefusals,
 ).let { widening -> if (lineOnly == null) widening else widening.withLines(widening.lines ?: LineOnly.NONE) }
 
 private fun widen(
@@ -726,6 +729,7 @@ private fun widen(
     inlineSources: Set<String>,
     recordedJacoco: String?,
     recordedAs: (String) -> String,
+    testClassRefusals: Map<String, String>,
 ): InlineWidening {
     val artifacts = runCatching {
         TaskArtifacts(facts.classpathFiles(), facts.buildDirs.values, facts.testOutputFiles())
@@ -794,7 +798,7 @@ private fun widen(
         ).withLines(lines)
     }
     // Last, so every refusal above keeps its own token when both apply.
-    annotationRefusal(prefixes, recordedAnnotations, ownTestClasses, recordedAs, artifacts::classesFor)
+    annotationRefusal(prefixes, recordedAnnotations, ownTestClasses, recordedAs, testClassRefusals, artifacts::classesFor)
         ?.let { return it.withDigest(digest).withLines(lines) }
     if (bytesUnknown) return bytesRefusal(digest).withLines(lines)
     // Asked per file, since the scan above answers for the change set as a whole. A scan that
@@ -1017,7 +1021,9 @@ internal fun absenceVerdicts(
         }
     val scopes = EffectiveScope.parseAll(recorded)
     return AbsenceEvidence
-        .assess(prefixes, scopes, artifacts::classesFor, artifacts::namedInResources, inlinesAccountedFor)
+        .assess(prefixes, scopes, artifacts::classesFor, artifacts::namedInResources, inlinesAccountedFor) { prefix ->
+            artifacts.onlyInTestOutput(artifacts.classesFor(prefix))
+        }
 }
 
 /**
@@ -1496,6 +1502,8 @@ internal fun annotationRefusal(
     ownTestClasses: Set<String> = emptySet(),
     /** The name a class's annotations were recorded under. */
     recordedAs: (String) -> String = { it },
+    /** [Established.testClassRefusals]: named in the refusal of a new class that declares a test. */
+    testClassRefusals: Map<String, String> = emptyMap(),
     classesOf: (String) -> List<Pair<String, ByteArray>>?,
 ): InlineWidening? = runCatching {
     fun refuse(kind: RefusalKind, name: String, why: String) = InlineWidening.refuse(
@@ -1531,9 +1539,11 @@ internal fun annotationRefusal(
             if (prefix in ownTestClasses && Recordability.declaresTestMethod(bytes)) continue
             if (prefix in ownTestClasses && closureOfFeatures(name, bytes, prefix, classes)) continue
             if (compilerWritten) continue
+            val notExempt = testClassRefusals[prefix]?.takeIf { Recordability.declaresTestMethod(bytes) }
             return@runCatching refuse(
                 RefusalKind.ANNOTATIONS_UNRECORDED, name,
-                "is new and carries annotations the map did not record",
+                "is new and carries annotations the map did not record" +
+                    notExempt?.let { "; the new-test exemption does not apply: $it" }.orEmpty(),
             )
         }
     }

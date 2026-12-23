@@ -245,9 +245,12 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
 - a changed source that compiles to a class the map never saw, when that class carries an
   annotation, on itself or any member, other than the ones the Kotlin compiler writes on its own
   (`annotations-unrecorded`); a map that recorded no annotations at all forces the same way. A new
-  test class this task runs that declares a test is exempt, because its own tests run anyway. A
-  changed annotation on a class the map holds does not force: it selects like any other change to
-  the class, and `annotations-changed` is no longer produced;
+  test class this task runs that declares a test is exempt, because its own tests run anyway. It
+  loses the exemption when nothing vouches for it, and the message then says why: for example, it
+  holds a compile-time constant another class could have copied (not private, stored in a field, or
+  in a nested class), a resource names it, or it is Kotlin. A changed annotation on a class the map
+  holds does not force: it selects like any other change to the class, and `annotations-changed` is
+  no longer produced;
 - compiled bytes that changed with no source change, in a class no test executed
   (`no-coverage-for-changed-bytes`), or a map holding no digest of the compiled classes to compare
   against (`bytes-unrecorded`). A test class whose bytes changed this way (it copied a constant

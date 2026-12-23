@@ -27,13 +27,19 @@ internal object Recordability {
     /**
      * Reads one compiled class; any failure is a "no". [inlinesAccountedFor] waives the Kotlin
      * refusal, for a class whose inlined copies the caller has already accounted for.
+     * [constantsAccountedFor] waives the constant refusal, except in Kotlin, for a class whose
+     * constants the caller has already accounted for.
      */
-    fun of(classBytes: ByteArray, inlinesAccountedFor: Boolean = false): Verdict = runCatching {
+    fun of(
+        classBytes: ByteArray,
+        inlinesAccountedFor: Boolean = false,
+        constantsAccountedFor: Boolean = false,
+    ): Verdict = runCatching {
         val visitor = Inspector()
         ClassReader(classBytes).accept(visitor, ClassReader.SKIP_FRAMES)
         when {
             visitor.kotlin && !inlinesAccountedFor -> Verdict.no("it is Kotlin, whose inline members are copied into their call sites")
-            visitor.constants -> Verdict.no("it declares a compile-time constant, which is inlined into every consumer")
+            visitor.constants && (visitor.kotlin || !constantsAccountedFor) -> Verdict.no("it declares a compile-time constant, whose value another class or object could hold")
             !visitor.executable -> Verdict.no("it carries no executable bytecode, so it has no probe to fire")
             else -> Verdict.YES
         }
