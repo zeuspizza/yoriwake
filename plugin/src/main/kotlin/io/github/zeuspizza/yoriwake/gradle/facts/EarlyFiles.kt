@@ -56,8 +56,19 @@ internal fun Collection<TransformedProject>.pathsIn(buildPath: String): Set<Stri
 internal fun earlyFiles(collection: FileCollection): EarlyFiles? =
     runCatching { EarlyWalk().also { (collection as FileCollectionInternal).visitStructure(it) }.found() }.getOrNull()
 
-/** With [lists] false, only tells whether a collection holds something back: it lists no file. */
-private class EarlyWalk(private val lists: Boolean = true) : FileCollectionStructureVisitor {
+/**
+ * The projects whose output a transform rewrites for [collection], or null when that cannot be told.
+ * Lists no file, and asks no provider for a value Gradle does not ask for itself while it configures:
+ * the configuration cache would keep one that comes of the machine, a variable's say.
+ */
+internal fun transformedProjects(collection: FileCollection): Set<TransformedProject>? =
+    runCatching { EarlyWalk(lists = false, asks = false).also { (collection as FileCollectionInternal).visitStructure(it) }.found().projects }.getOrNull()
+
+/**
+ * With [lists] false, only tells whether a collection holds something back: it lists no file. With
+ * [asks] false, a provider that comes of no transform is not asked for its value.
+ */
+private class EarlyWalk(private val lists: Boolean = true, private val asks: Boolean = true) : FileCollectionStructureVisitor {
     private val files = linkedSetOf<File>()
     private val projects = linkedSetOf<TransformedProject>()
 
@@ -123,7 +134,7 @@ private class EarlyWalk(private val lists: Boolean = true) : FileCollectionStruc
 
     /**
      * Whether [provider]'s value comes of a transform of a project's output, as the `elements` of a
-     * configuration do, whose projects are then noted. Asking for the value would run it. One whose
+     * configuration do, whose projects are then noted, or it is not to be asked. Asking for the value would run it. One whose
      * producer is not known Gradle asks for itself, to learn what it depends on.
      */
     private fun transforms(provider: ProviderInternal<*>): Boolean {
@@ -131,7 +142,8 @@ private class EarlyWalk(private val lists: Boolean = true) : FileCollectionStruc
         if (!producer.isKnown) return false
         val found = TransformedSources()
         found.visit(producer)
-        if (found.projects.isEmpty()) return false
+        // Walked no further where it is not to be asked: its files come of no project's output.
+        if (found.projects.isEmpty()) return !asks
         // Made from the transformed files by a function of the build's, which may name others beside them.
         check(provider is BuildableBackedProvider<*, *>) { "a provider made from a transform's output, whose files cannot be told" }
         val elementsOf = provider.valuesOfFields().firstNotNullOf { it as? FileCollectionInternal }
@@ -141,7 +153,7 @@ private class EarlyWalk(private val lists: Boolean = true) : FileCollectionStruc
     }
 
     private fun walkedInPlace(collection: FileCollectionInternal): Boolean {
-        val holds = EarlyWalk(lists = false).also { collection.visitStructure(it) }.heldBack
+        val holds = EarlyWalk(lists = false, asks).also { collection.visitStructure(it) }.heldBack
         if (holds) walked(collection).let { walk ->
             // With what lies in a root, as the root of the repository stands for no module of it.
             add(walk, walk.files + if (lists) walk.files.flatMap { it.listFiles().orEmpty().asList() } else emptyList())
@@ -150,7 +162,7 @@ private class EarlyWalk(private val lists: Boolean = true) : FileCollectionStruc
     }
 
     private fun walked(collection: FileCollection): EarlyWalk =
-        EarlyWalk(lists).also { (collection as FileCollectionInternal).visitStructure(it) }
+        EarlyWalk(lists, asks).also { (collection as FileCollectionInternal).visitStructure(it) }
 
     private fun add(walk: EarlyWalk, found: Collection<File>) {
         files += found

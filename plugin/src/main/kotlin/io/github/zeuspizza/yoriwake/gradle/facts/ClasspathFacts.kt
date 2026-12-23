@@ -248,8 +248,9 @@ internal fun handedPaths(test: Test, rootDir: File, moduleDirs: Map<String, Stri
 }
 
 /**
- * The modules owning a task [test] depends on, directly or not, and those holding a file such a
- * task reads (a copy from a sibling's `src`), as the task graph has them once it is ready: before
+ * The modules owning a task [test] depends on, directly or not, those holding a file such a
+ * task reads (a copy from a sibling's `src`), and those whose jar a transform rewrites for an input of
+ * [test] or of such a task, as the task graph has them once it is ready: before
  * the configuration cache stores its entry, and never from a task action. A task not in the graph,
  * as the test task is when only `yoriwakeExplain` runs, is asked for its own dependencies then.
  * Unset, so unknown, when the graph never becomes ready for it or a walk fails.
@@ -266,18 +267,40 @@ internal fun dependencyClosure(
     project.gradle.taskGraph.whenReady { graph ->
         runCatching {
             val read = mutableSetOf<File>()
-            val transformed = mutableSetOf<TransformedProject>()
+            // Here, not as the test task runs: loaded from the configuration cache's entry, a provider of a
+            // transform's output no longer names the project it comes of.
+            val transformed = transformedInputs(test).toMutableSet()
+            val behind = producersOf(transformed.pathsIn(build.buildTreePath), build, graph)
             modulesDependedOn(test, build) { task ->
                 if (task != test) {
                     val inputs = checkNotNull(earlyFiles(task.inputs.files)) { "the inputs of ${task.path} could not be listed" }
                     read += inputs.files
                     transformed += inputs.projects
                 }
-                if (graph.hasTask(task)) graph.getDependencies(task) else task.taskDependencies.getDependencies(task)
+                (if (graph.hasTask(task)) graph.getDependencies(task) else task.taskDependencies.getDependencies(task)) +
+                    if (task == test) behind else emptySet()
             } + modulesHolding(read, rootDir, moduleDirs) + moduleDirs.values.intersect(transformed.pathsIn(build.buildTreePath))
         }.getOrNull()?.let { closure.set(it) }
     }
     return closure
+}
+
+/** The projects whose transformed output [test] has as an input off its classpath, whose own are told by its resolution. Throws where that cannot be told. */
+private fun transformedInputs(test: Test): Set<TransformedProject> =
+    checkNotNull(transformedProjects(test.inputs.files)) { "the test task's inputs could not be told" } -
+        checkNotNull(transformedProjects(test.classpath)) { "the test classpath could not be told" }
+
+/**
+ * The tasks that make what [modules] publish, which the task graph does not give for a task that takes it
+ * through a transform: a jar may hold another module's classes that no resolution names. Those the build
+ * runs, or all where it runs none, as when only `yoriwakeExplain` runs.
+ */
+private fun producersOf(modules: Set<String>, build: Project, graph: org.gradle.api.execution.TaskExecutionGraph): Set<org.gradle.api.Task> {
+    val all = modules.map { build.project(it) }.flatMapTo(mutableSetOf()) { module ->
+        module.configurations.flatMap { made -> listOf(made.outgoing.artifacts) + made.outgoing.variants.map { it.artifacts } }
+            .flatMap { it.buildDependencies.getDependencies(null) }
+    }
+    return all.filterTo(mutableSetOf()) { graph.hasTask(it) }.ifEmpty { all }
 }
 
 /** The modules of [build] owning a task [test] depends on, through [dependencies], directly or not. */

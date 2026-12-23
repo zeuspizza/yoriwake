@@ -36,6 +36,21 @@ class EarlyFilesTest {
     }
 
     @Test
+    fun `which projects a transform rewrites is told without asking a provider for the machine's value`(@TempDir dir: File) {
+        val project = ProjectBuilder.builder().withProjectDir(dir).build()
+        val asked = mutableListOf<String>()
+        val machine = project.providers.environmentVariable("PATH").map { asked += "machine"; file(dir, "machine") }
+        // One Gradle cannot tell the source of, which it asks for itself.
+        val unknown = project.provider { asked += "unknown"; file(dir, "unknown") }
+
+        assertEquals(emptySet(), transformedProjects(project.files(machine, project.fileTree("tree"))))
+        assertEquals(emptyList(), asked)
+        assertEquals(emptySet(), transformedProjects(project.files(unknown)))
+        assertEquals(setOf("unknown"), asked.toSet())
+        assertEquals(setOf(File(dir, "machine")), assertNotNull(earlyFiles(project.files(machine))).files)
+    }
+
+    @Test
     fun `a collection that is not Gradle's own as this release knows it is unknown, and never listed`() {
         val foreign = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(FileCollection::class.java)) { _, method, _ ->
             error("asked for its ${method.name}")
