@@ -429,7 +429,9 @@ nothing). A copy of a tracked text file git checks out with `\r\n` counts with i
 as `\n` ([Windows](#windows)). The capture records them just before its tests start, and which test JVM read each one
 and when; a selecting run compares them at the same point. A file whose content changed runs the
 tests that read it, from the first test in each test JVM that read it on, since a value read once
-can be kept for later tests (`shares-jvm-with-change`); a read through `getResource`, a file
+can be kept for later tests (`shares-jvm-with-change`). A first read between two tests, or after the
+last, also runs the tests of the class before it, whose teardown may have made it.
+A read through `getResource`, a file
 stream, or a jar read whole counts, by whatever name opened the file: a link, another letter
 case, a short name, or a mount or drive alias of the project or of a directory above it. A read
 the run cannot place counts as a read of every file. One no test read runs nothing more. The run
@@ -1353,11 +1355,6 @@ in 0.10.0 too.
     such as a `files(...)` dependency, or a new version packaged by another tool. A test that asks
     for a folder in it, as Spring's classpath scan or `getResource("templates/")` does, may now find
     it where it found nothing before, and can be left out.
-- **A teardown is the first to read a changed file.** Where an `@AfterAll`, an `@AfterClass` or a
-  JUnit 3 suite's `tearDown` is the first code of its test JVM to read a changed [file on the test
-  classpath](#generated-files-on-the-test-classpath) or to use a changed dependency jar, its class
-  can be left out. A changed class of your build runs it, except in the last class of a test JVM. Pin
-  such a class with `alwaysRun`.
 - **A resource names another module's file in an unusual form** (since 0.6.0). When the only thing
   that names the file is a resource of the tested module that is compressed, or in an encoding that
   does not keep ASCII bytes as they are and is not UTF-16, the name is not found, and an edit to the
@@ -3192,7 +3189,8 @@ it replaces but for one version literal:
 The resolved test runtime classpath, compared with the one the map recorded, then says which
 libraries moved, transitive ones and BOM-managed ones included. Each moved or removed library runs
 every test that ran at or after its JVM first reached the library's jar (a class loaded from it, an
-entry found or read in it). A directory whose entry names the new version changed also runs every
+entry found or read in it), and where that was outside every test, the tests of the class before it,
+whose teardown may have reached it. A directory whose entry names the new version changed also runs every
 test that ran at or after its JVM first looked there for a name no jar held: a probe for an optional
 class, a scan for a service file. Each test so selected names the rule `shares-jvm-changed-jar` in
 `decisions.tsv`.
@@ -3257,7 +3255,8 @@ A line-only class forces nothing, and still runs every test that could have seen
 or its text: each test at or after its JVM first built or was handed a stack trace element naming
 it (a throwable's trace however it is read, a thread's or a thread dump's, a stack walker frame's
 line or file, an element built by hand), or read its class or source file, and never before the
-class arrived in that JVM. Each test so selected names the rule `shares-jvm-lines-observed` in
+class arrived in that JVM. Where that was first outside every test, the tests of the class before it
+run too, whose teardown it may have been. Each test so selected names the rule `shares-jvm-lines-observed` in
 `decisions.tsv`, and `decisions.tsv` notes how many classes were line-only as `lines-only`. In a JVM
 whose stack traces were not recorded, the class runs what a changed class would there. A class
 whose bytes moved with no source change, in line information only (a class that inlined a
@@ -3373,7 +3372,8 @@ path included, such as a `versions.properties` the build script reads its versio
 A path left out is still a changed path a test may read, and the map says so where it can: a test
 JVM that read the path at capture, a directory above it, a file below it (through a link to a
 directory), or every file (from a child process or an unreviewed native library on), runs every
-test from that read on (`shares-jvm-ignored-path`), and the
+test from that read on, and the tests of the class before a first read outside every test
+(`shares-jvm-ignored-path`), and the
 console says the path was read despite its entry. A changed source file left out runs every test
 of a test JVM whose record does not include the source files it opened, which a map recorded before
 this release does not. A map recorded before the plugin recorded reads,

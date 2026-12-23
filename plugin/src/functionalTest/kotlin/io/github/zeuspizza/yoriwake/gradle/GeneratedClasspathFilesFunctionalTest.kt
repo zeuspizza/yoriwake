@@ -207,6 +207,72 @@ class GeneratedClasspathFilesFunctionalTest : FunctionalTestSupport() {
         )
     }
 
+    /** Reads `info.properties` only once its tests have ended. */
+    private val infoTeardown = "src/test/java/dev/sample/AaInfoTest.java" to """
+        package dev.sample;
+        import org.junit.jupiter.api.*;
+        class AaInfoTest {
+            @Test void passes() {}
+            @AfterAll static void tearDown() throws Exception {
+                AaInfoTest.class.getResourceAsStream("/info.properties").close();
+            }
+        }
+    """.trimIndent()
+
+    @Test
+    fun `a generated resource first read by a teardown runs that class, between two classes and last in its JVM`(@TempDir root: File) {
+        for ((name, perClass) in listOf("between" to "", "last" to "\ntasks.test { forkEvery = 1 }\n")) {
+            val dir = File(root, name).apply { mkdirs() }
+            fixture(dir, perClass, infoReader = infoTeardown, readsManifests = false)
+            capture(dir, "-Pinfo=a")
+            editLegacy(dir)
+
+            val output = select(dir, "-Pinfo=x")
+
+            assertTrue("dev.sample.AaInfoTest" in ranTests(app(dir)), "$name: $output")
+            assertEquals(null, decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE], output)
+            assertEquals(null, decisionNotes(dir)[AgentContract.FULL_RUN_KIND_NOTE], output)
+        }
+    }
+
+    @Test
+    fun `a generated resource first read by a JUnit 3 suite's tearDown runs the suite`(@TempDir dir: File) {
+        val vintage = """
+
+            dependencies {
+                testImplementation("junit:junit:4.13.2")
+                testRuntimeOnly("org.junit.vintage:junit-vintage-engine")
+            }
+            tasks.test { forkEvery = 1 }
+        """.trimIndent()
+        val suite = "src/test/java/dev/sample/AaInfoTest.java" to """
+            package dev.sample;
+            import junit.extensions.TestSetup;
+            import junit.framework.TestCase;
+            import junit.framework.TestSuite;
+            public class AaInfoTest {
+                public static class Case extends TestCase { public void testPasses() {} }
+                public static junit.framework.Test suite() {
+                    return new TestSetup(new TestSuite(Case.class)) {
+                        @Override protected void tearDown() throws Exception {
+                            AaInfoTest.class.getResourceAsStream("/info.properties").close();
+                        }
+                    };
+                }
+            }
+        """.trimIndent()
+        fixture(dir, "\n" + vintage, infoReader = suite, readsManifests = false)
+        capture(dir, "-Pinfo=a")
+        editLegacy(dir)
+
+        val output = select(dir, "-Pinfo=x")
+
+        val results = File(app(dir), "build/test-results/test").listFiles().orEmpty().filter(File::isFile).joinToString { it.readText() }
+        assertContains(results, "testPasses", message = output)
+        assertEquals(null, decisionNotes(dir)[AgentContract.REFUSAL_KIND_NOTE], output)
+        assertEquals(null, decisionNotes(dir)[AgentContract.FULL_RUN_KIND_NOTE], output)
+    }
+
     @Test
     fun `a generated resource stampedFiles declares runs no test that reads it, and the run names it`(@TempDir dir: File) {
         fixture(dir, "yoriwake { stampedFiles.add(\"**/info.properties\") }")
