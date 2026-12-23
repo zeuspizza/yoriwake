@@ -1125,6 +1125,8 @@ same.
     the added packages would make the test JVM's command line too long for Windows, none is added
     and the run warns: name them in `<includes>`. A reactor whose sources declare no package at all
     is [declined](#maven) (`no-packages-derived`).
+  - That scope reaches the agent alone. `report`, `check` and the other goals an `<execution>` holds
+    beside `prepare-agent` read every class the POM gives them, as without yoriwake.
 - **On Maven, a run that leaves tests out** adds only the coverage of the tests it ran, and says so
   when a module declares a JaCoCo goal that reads it. JaCoCo appends, so without `clean` the file
   also holds earlier builds'. `jacoco:check` still runs and can fail a rule the whole suite meets:

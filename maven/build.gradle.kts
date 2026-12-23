@@ -46,13 +46,15 @@ dependencies {
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testImplementation(kotlin("test"))
-    // A test that names a class holding Maven's types compiles against them; none is loaded.
+    // Compiled against only, so that the functional suite, which extends the runtime ones, loads none of Maven.
     testCompileOnly("org.apache.maven:maven-core:$mavenFloor")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
 tasks.test {
     useJUnitPlatform()
+    // Maven's own types, for a test over a project's model: the files the tests compile against.
+    classpath += configurations.testCompileClasspath.get()
     // What the nested entry jar must report, read by McpJarBundleTest.
     systemProperty("yoriwake.pluginVersion", version.toString())
 }

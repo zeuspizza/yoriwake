@@ -2,6 +2,8 @@ package io.github.zeuspizza.yoriwake.maven
 
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -50,13 +52,15 @@ class HostCoverageFunctionalTest {
     /**
      * `lib`, whose check asks for the half of its lines its tests cover; `app`, with an integration
      * test of its own; and `report`, which aggregates both. [agent] configures `prepare-agent`,
-     * [read] the goals that read its file, [surefire] Surefire.
+     * [read] the goals that read its file, [surefire] Surefire. With [shared], one execution holds
+     * `prepare-agent` and the goals that read its file.
      */
-    private fun reactor(dir: File, agent: String = "", read: String = "", surefire: String = ""): File {
+    private fun reactor(dir: File, agent: String = "", read: String = "", surefire: String = "", shared: Boolean = false): File {
         val project = File(dir, "reactor")
         fun write(path: String, text: String) = File(project, path).run { parentFile.mkdirs(); writeText(text) }
-        fun execution(id: String, goal: String, configuration: String = "", phase: String? = null) =
-            "<execution><id>$id</id>${phase?.let { "<phase>$it</phase>" }.orEmpty()}<goals><goal>$goal</goal></goals>" +
+        fun execution(id: String, goals: String, configuration: String = "", phase: String? = null) =
+            "<execution><id>$id</id>${phase?.let { "<phase>$it</phase>" }.orEmpty()}" +
+                "<goals>${goals.split(' ').joinToString("") { "<goal>$it</goal>" }}</goals>" +
                 "<configuration>$configuration</configuration></execution>"
         fun module(name: String, dependencies: List<String>, plugins: String) = write(
             "$name/pom.xml",
@@ -70,10 +74,14 @@ class HostCoverageFunctionalTest {
             "<plugin><groupId>org.jacoco</groupId><artifactId>jacoco-maven-plugin</artifactId><version>0.8.12</version>" +
                 "<executions>${executions.joinToString("")}</executions></plugin>"
         val rule = "<rules><rule><element>BUNDLE</element><limits><limit><counter>LINE</counter>" +
-            "<value>COVEREDRATIO</value><minimum>0.50</minimum></limit></limits></rule></rules>"
-        val own = arrayOf(
+            "<value>COVEREDRATIO</value><minimum>\${floor}</minimum></limit></limits></rule></rules>"
+        val own = if (shared) arrayOf(execution("coverage", "prepare-agent report check", agent + read + rule)) else arrayOf(
             execution("agent", "prepare-agent", agent), execution("report", "report", read, "verify"),
             execution("check", "check", read + rule, "verify"),
+        )
+        val integration = if (shared) arrayOf(execution("integration", "prepare-agent-integration report-integration")) else arrayOf(
+            execution("integration-agent", "prepare-agent-integration"),
+            execution("integration-report", "report-integration", phase = "verify"),
         )
         write(
             "pom.xml",
@@ -82,6 +90,7 @@ class HostCoverageFunctionalTest {
             <modules><module>lib</module><module>app</module><module>report</module></modules>
             <properties>
               <maven.compiler.release>17</maven.compiler.release>
+              <floor>0.50</floor>
               <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
             </properties>
             <dependencies><dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId>
@@ -95,10 +104,7 @@ class HostCoverageFunctionalTest {
         module("lib", emptyList(), jacoco(*own))
         module(
             "app", listOf("lib"),
-            jacoco(
-                *own, execution("integration-agent", "prepare-agent-integration"),
-                execution("integration-report", "report-integration", phase = "verify"),
-            ) + "<plugin><artifactId>maven-failsafe-plugin</artifactId><version>3.5.6</version><executions><execution>" +
+            jacoco(*own, *integration) + "<plugin><artifactId>maven-failsafe-plugin</artifactId><version>3.5.6</version><executions><execution>" +
                 "<goals><goal>integration-test</goal><goal>verify</goal></goals></execution></executions></plugin>",
         )
         module("report", listOf("lib", "app"), jacoco(execution("aggregate", "report-aggregate", phase = "verify")))
@@ -117,13 +123,13 @@ class HostCoverageFunctionalTest {
     }
 
     /** Asserts that a recording build of [project] passes and reports the coverage a build without the plugin does. */
-    private fun assertSameCoverage(project: File, vararg arguments: String): String {
-        FunctionalMaven.run(maven, project, "verify", off, *arguments).succeeded()
+    private fun assertSameCoverage(project: File, vararg arguments: String, version: String = maven): String {
+        FunctionalMaven.run(version, project, "verify", off, *arguments).succeeded()
         val without = covered(project)
-        FunctionalMaven.run(maven, project, "clean", off).succeeded()
+        FunctionalMaven.run(version, project, "clean", off).succeeded()
         assertTrue(File(project, ".yoriwake/yoriwake").listFiles().isNullOrEmpty())
 
-        val output = FunctionalMaven.run(maven, project, "verify", *arguments).succeeded().output
+        val output = FunctionalMaven.run(version, project, "verify", *arguments).succeeded().output
 
         assertEquals(mapOf("Alpha" to 2, "Beta" to 2), without["lib/jacoco"])
         assertEquals(mapOf("Other" to 2), without["app/jacoco-it"])
@@ -142,6 +148,40 @@ class HostCoverageFunctionalTest {
         assertSameCoverage(project)
 
         assertEquals(whole, covered(project)["report/jacoco-aggregate"])
+    }
+
+    @ParameterizedTest(name = "Maven {0}")
+    @ValueSource(strings = ["3.9.16", "4.0.0-rc-7"])
+    fun `report and check in one execution with prepare-agent read what they read without the plugin`(version: String, @TempDir dir: File) {
+        val project = reactor(dir, shared = true)
+
+        assertSameCoverage(project, version = version)
+
+        // A rule the tests do not meet, which one that sees no class would let pass.
+        for (plugin in listOf(off, "-Dyoriwake.enabled=true")) {
+            val result = FunctionalMaven.run(version, project, "clean", "verify", "-pl", "lib", "-Dfloor=0.90", plugin)
+
+            assertNotEquals(0, result.exitCode, "$plugin\n${result.output}")
+            assertContains(result.output, "lines covered ratio is 0.50, but expected minimum is 0.90")
+        }
+        val scopes = effectiveScopes(project)
+        assertEquals(3, scopes.size)
+        scopes.forEach { assertEquals(listOf("include\tdev.sample.app.*", "include\tdev.sample.lib.*"), it) }
+    }
+
+    @Test
+    fun `includes the build sets on an execution of several goals reach them all, as without the plugin`(@TempDir dir: File) {
+        val project = reactor(dir, agent = "<includes><include>dev.sample.lib.Al*</include><include>**/Beta*</include></includes>", shared = true)
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", off, "-Dfloor=0").succeeded()
+        val reported = File(project, "lib/target/site/jacoco/jacoco.csv").readLines()
+        FunctionalMaven.run(maven, project, "clean", off).succeeded()
+
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dfloor=0").succeeded()
+
+        // The agent takes class names and the report file patterns: Beta's row is there, and uncovered.
+        assertEquals(listOf("Beta"), reported.drop(1).map { it.split(',')[2] })
+        assertEquals(reported, File(project, "lib/target/site/jacoco/jacoco.csv").readLines())
+        assertEquals(listOf(listOf("include\t**/Beta*", "include\tdev.sample.lib.Al*")), effectiveScopes(project).map { it.sorted() })
     }
 
     @Test

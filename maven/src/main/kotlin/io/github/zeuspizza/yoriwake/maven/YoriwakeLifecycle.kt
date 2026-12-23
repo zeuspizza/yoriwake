@@ -63,6 +63,7 @@ internal class YoriwakeLifecycle @Inject constructor(
 
         val facts = ReactorFacts(session)
         val wired = mutableMapOf<String, ScopeOutcome>()
+        val agentScope = AgentScope()
         val cached = BuildCache.decline(session)
         BuildCache.optOutDevelocity(session)
         for (project in session.projects) {
@@ -82,7 +83,9 @@ internal class YoriwakeLifecycle @Inject constructor(
                 // execution that agent reaches. In-process ones are reached by no agent.
                 val blocking = sharing.firstOrNull { it.decline != null && it.decline.kind != ScopeOutcome.NotApplied.Kind.SUREFIRE_IN_PROCESS }
                 val scoped = if (blocking == null && sharing.any { it.decline == null }) {
-                    JacocoAdoption.adopt(project, agentGoal, facts.scope)
+                    JacocoAdoption.outcome(project, agentGoal, facts.scope).also {
+                        if (it !is ScopeOutcome.NotApplied) agentScope.add(project, agentGoal, facts.scope)
+                    }
                 } else {
                     null
                 }
@@ -115,8 +118,10 @@ internal class YoriwakeLifecycle @Inject constructor(
             }
             return
         }
+        val records = wired.values.any { it !is ScopeOutcome.NotApplied }
         val hooks = listOfNotNull(
-            if (wired.values.any { it !is ScopeOutcome.NotApplied }) Recording(session, wired, facts.packages) else null,
+            agentScope.takeIf { records },
+            if (records) Recording(session, wired, facts.packages) else null,
             trial,
         )
         if (hooks.isNotEmpty()) session.request.executionListener = ChainedListener(session.request.executionListener, hooks)
