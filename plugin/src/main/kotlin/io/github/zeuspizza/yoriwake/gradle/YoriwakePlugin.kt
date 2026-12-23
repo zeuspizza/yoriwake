@@ -784,6 +784,14 @@ public abstract class YoriwakeExtension {
     public abstract val complementStampStrict: org.gradle.api.provider.Property<Boolean>
 
     /**
+     * Counts code let into the JDK's class- or library-loading internals as having touched every class from
+     * there: `jdkInternalsStrict = true`, or `-Pyoriwake.jdkInternalsStrict` for one invocation. For tests
+     * that reach a class by reflection into them, or through a class defined into a JDK package. Set it on
+     * the runs that record too. Off by default.
+     */
+    public abstract val jdkInternalsStrict: org.gradle.api.provider.Property<Boolean>
+
+    /**
      * Turns on every setting that closes a known gap and needs no input: `strict = true`, or
      * `-Pyoriwake.strict` (in the root `gradle.properties`, for every project) for one invocation.
      * Each such setting the build sets itself keeps its value; later releases add theirs. Off by
@@ -842,6 +850,8 @@ public abstract class YoriwakeExtension {
         complementStampStrict.convention(false)
         @Suppress("LeakingThis")
         doFirstEnvironmentStrict.convention(false)
+        @Suppress("LeakingThis")
+        jdkInternalsStrict.convention(false)
         @Suppress("LeakingThis")
         strict.convention(false)
     }

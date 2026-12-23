@@ -553,6 +553,20 @@ internal object SettingsCatalog {
             Level.BUILD,
         ),
     )
+    val jdkInternalsStrict = Entry(
+        "jdkInternalsStrict", Type.Flag, false, SettingNames.JDK_INTERNALS_STRICT, narrowing = false, Read.ALWAYS,
+        extension = "jdkInternalsStrict", mavenElement = "jdkInternalsStrict", mavenProperty = SettingNames.JDK_INTERNALS_STRICT,
+        agentProperty = AgentContract.JDK_INTERNALS_STRICT_PROPERTY,
+        closes = Gap(
+            "jdk-loader-internals",
+            "a test that reaches a class through the JDK's class- or library-loading internals by reflection, or through " +
+                "a class defined into a JDK package, is skipped when that class changes",
+            true, "true",
+            "a test that is let into those internals runs, with every test after it in its JVM, whenever a class changes, " +
+                "and a map recorded without the setting runs every test once",
+            Level.TASK,
+        ),
+    )
     /** Turns on every setting in [COVERED_BY_STRICT] the build does not set itself. */
     val strict = Entry(
         "strict", Type.Flag, false, SettingNames.STRICT, narrowing = false, Read.ALWAYS,
@@ -573,7 +587,7 @@ internal object SettingsCatalog {
         editedTestClassStrict, otherModulesStrict, ideStateStrict, lineEndingsStrict, javaAgentStrict,
         nestedLauncherStrict, wrappedActionsStrict, buildOutputStrict, aliasReadsStrict,
         jvmArgumentsStrict, zoneAndLocaleStrict, environmentReadsStrict, doFirstEnvironmentStrict,
-        complementStampStrict, strict,
+        complementStampStrict, jdkInternalsStrict, strict,
     )
 
     /**

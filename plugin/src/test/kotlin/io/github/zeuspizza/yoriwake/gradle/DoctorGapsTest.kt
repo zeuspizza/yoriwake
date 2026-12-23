@@ -712,6 +712,23 @@ class DoctorGapsTest {
     }
 
     @Test
+    fun `a map whose test JVMs were let into the JDK's internals is offered jdkInternalsStrict, and only until it is set`() {
+        val map = File(root, "map").apply { mkdirs() }
+        File(map, io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder.JDK_INTERNALS_FILE).writeText(
+            "run/worker-1\tdev.acme.BTest\tjava.lang.ClassLoader.findClass\nrun/worker-1\tdev.acme.BTest\tjava.lang.Class.forName0\n" +
+                (1..5).joinToString("") { "run/worker-2\tdev.acme.C${it}Test\tjava.lang.Class.forName0\n" },
+        )
+        val reached = io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder.jdkInternalsReached(map)
+        val task = facts(emptyList()).copy(hostEvidence = mapOf(SettingsCatalog.jdkInternalsStrict.closes!!.token to reached))
+        val offered = closes(task).single()
+        assertEquals("yoriwake { jdkInternalsStrict = true }", offered.line)
+        assertTrue("java.lang.Class.forName0 (in dev.acme.BTest, or before it)" in offered.details, offered.details.toString())
+        assertTrue("and 1 more test classes" in offered.details, offered.details.toString())
+        assertTrue(io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder.jdkInternalsReached(File(root, "none")).isEmpty())
+        assertTrue(closes(task.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.jdkInternalsStrict.name to true)))).isEmpty())
+    }
+
+    @Test
     fun `strict is named once in the block when it offers two settings it covers, on each host`() {
         val both = nodeProject() + nestedBuild()
         val gradle = Doctor.task(facts(both, named = setOf("node")), File(root, "map"))

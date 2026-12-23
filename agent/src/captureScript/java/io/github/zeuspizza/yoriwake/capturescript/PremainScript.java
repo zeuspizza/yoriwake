@@ -48,6 +48,10 @@ public final class PremainScript {
             case "list":
                 list(args[1]);
                 break;
+            case "internals":
+                Internals.run();
+                System.setProperty(RUN_FINISHED_PROPERTY, "true");
+                break;
             case "relist":
                 relist(args[1], args[2]);
                 break;
@@ -208,11 +212,11 @@ public final class PremainScript {
         }
     }
 
-    private interface Listing {
+    interface Listing {
         void run() throws Exception;
     }
 
-    private static void listing(String way, Listing listing) throws Exception {
+    static void listing(String way, Listing listing) throws Exception {
         Description test = Description.createTestDescription("com.acme.ListingTest", way);
         JUnit4Events.started(test);
         listing.run();

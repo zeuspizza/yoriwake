@@ -111,6 +111,7 @@ doctor-gap	environment-reads
 doctor-gap	ide-state-reads
 doctor-gap	inner-alias-reads
 doctor-gap	java-agent-unobserved
+doctor-gap	jdk-loader-internals
 doctor-gap	jvm-arguments
 doctor-gap	line-endings-converted
 doctor-gap	machine-zone-and-locale

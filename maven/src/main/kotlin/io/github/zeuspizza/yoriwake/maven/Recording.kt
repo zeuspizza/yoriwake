@@ -6,6 +6,7 @@ import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.DecodeRun
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
+import io.github.zeuspizza.yoriwake.gradle.capture.StrictCapture
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.change.CaptureStart
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
@@ -295,6 +296,7 @@ internal class Recording(
             if (recordsLoaded(project)) setProperty(AgentContract.LOADED_DIR_PROPERTY, loadedDir.path)
             if (settingsOf(project)[SettingsCatalog.nativeReviewedStrict]) setProperty(AgentContract.NATIVE_REVIEWED_STRICT_PROPERTY, "true")
             if (settingsOf(project)[SettingsCatalog.nestedLauncherStrict]) setProperty(AgentContract.NESTED_LAUNCHER_STRICT_PROPERTY, "true")
+            if (settingsOf(project)[SettingsCatalog.jdkInternalsStrict]) setProperty(AgentContract.JDK_INTERNALS_STRICT_PROPERTY, "true")
             // Plain JUnit 4 is captured by rewriting its RunNotifier. Never beside the Platform: on a
             // Vintage JVM both paths would steal each other's coverage windows.
             if (facts.junit4Provider != null) setProperty(AgentContract.JUNIT4_HOOK_PROPERTY, "true")
@@ -1047,7 +1049,9 @@ internal class Recording(
                 zoneAndLocale = lists.zoneAndLocale,
                 environmentReads = lists.environmentReads,
             )
-            return view to rules
+            // A map recorded under a setting that records more says so, for a run under it to compare.
+            val capture = StrictCapture.components(StrictCapture.names(ModuleSettings.of(project, session)))
+            return view.copy(plain = view.plain + capture) to rules
         }
 
         /** The variables Surefire keeps from the fork: elements, or the comma-separated property the element stands for. */

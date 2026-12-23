@@ -6,6 +6,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
 import io.github.zeuspizza.yoriwake.gradle.capture.StartOptions
 import io.github.zeuspizza.yoriwake.gradle.change.InnerDirectories
+import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.facts.dependencyHomes
@@ -241,6 +242,7 @@ internal abstract class DoctorTask : DefaultTask() {
                     SettingsCatalog.jvmArgumentsStrict.closes!!.token to jvmOptions.getOrElse(emptyList()),
                     SettingsCatalog.zoneAndLocaleStrict.closes!!.token to machineDefaults.getOrElse(emptyList()),
                     SettingsCatalog.ideStateStrict.closes!!.token to if (declined) emptyList() else service.tracked?.ideFiles.orEmpty(),
+                    SettingsCatalog.jdkInternalsStrict.closes!!.token to CoverageDecoder.jdkInternalsReached(mapDir),
                 ).filterValues { it.isNotEmpty() },
                 window = service.window.first,
                 moduleDirs = moduleDirs,

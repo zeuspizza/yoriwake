@@ -84,6 +84,12 @@ public final class AgentContract {
      */
     public static final String NESTED_LAUNCHER_STRICT_PROPERTY = "yoriwake.launcher.nestedStrict";
 
+    /**
+     * {@code true} when code let into the JDK's class- or library-loading internals ({@link
+     * #TOUCH_JDK_INTERNALS}) counts as having touched every class from there. Unset, that is only recorded.
+     */
+    public static final String JDK_INTERNALS_STRICT_PROPERTY = "yoriwake.jdk.internalsStrict";
+
     /** The changed classes, comma-separated. */
     public static final String CHANGED_CLASSES_PROPERTY = "yoriwake.change.classes";
 
@@ -769,6 +775,13 @@ public final class AgentContract {
 
     /** A touch kind: a listing could not be recorded, so anything may have been listed by now; why. */
     public static final String TOUCH_LISTINGS_LOST = "listings-lost";
+
+    /**
+     * A touch kind: code that is not the JDK's was let into the JDK's class- or library-loading internals,
+     * from where it can reach a class by a call no hook sees; the member, lookup or class it was let into.
+     * It touches no class: a {@link #TOUCH_ALL} beside it does, under {@link #JDK_INTERNALS_STRICT_PROPERTY}.
+     */
+    public static final String TOUCH_JDK_INTERNALS = "jdk-internals";
 
     /**
      * A touch kind: a stack trace element naming a class was built or handed to Java code (a

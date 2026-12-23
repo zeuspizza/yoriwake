@@ -109,8 +109,8 @@ dependencies {
     "captureScriptImplementation"("org.junit.platform:junit-platform-launcher")
     "captureScriptImplementation"("junit:junit:4.13.2")
     "captureScriptImplementation"("org.testng:testng:7.10.2")
-    // The agent attached through premain installs its hooks with ASM, unrelocated here.
-    "captureScriptRuntimeOnly"("org.ow2.asm:asm:9.10.1")
+    // The agent attached through premain installs its hooks with ASM, unrelocated here; one script writes classes with it.
+    "captureScriptImplementation"("org.ow2.asm:asm:9.10.1")
 }
 
 // The agent's manifest and no classes: attached with -javaagent, it starts premain from the
@@ -185,7 +185,7 @@ val jdkIdentityTest by tasks.registering(Test::class) {
 }
 
 val jdkNestTest by tasks.registering(Test::class) {
-    onAgentJdk(listOf("JdkNestTest", "JdkBranchTest", "JdkStackScanTest", "JdkListingScanTest"))
+    onAgentJdk(listOf("JdkNestTest", "JdkBranchTest", "JdkStackScanTest", "JdkListingScanTest", "JdkGrantScanTest"))
     withBootFixture()
     jvmArgs("--add-opens", "java.base/java.lang=ALL-UNNAMED")
 }
