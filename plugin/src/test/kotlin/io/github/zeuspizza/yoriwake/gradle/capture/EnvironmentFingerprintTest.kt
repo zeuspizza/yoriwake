@@ -3,6 +3,8 @@ package io.github.zeuspizza.yoriwake.gradle.capture
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint.Verdict
+import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
+import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
 import io.github.zeuspizza.yoriwake.gradle.wiring.environmentState
 import io.github.zeuspizza.yoriwake.gradle.wiring.readsState
 import org.junit.jupiter.api.Test
@@ -714,19 +716,71 @@ class EnvironmentFingerprintTest {
         assertContains(assertIs<Verdict.Changed>(check(started(environment = ci), rules)).reason, "environmentReadsStrict is set now and was not when")
     }
 
-    @Test
-    fun `the state of the files read changes with what they hold, whatever the map holds`() {
+    /** A map whose tests read [rows] by path, each file to its digest or the word that stands for it. */
+    private fun recordedByPath(vararg rows: Pair<String, String>) {
         File(mapDir, AgentContract.COVERAGE_FILE).writeText("")
         File(mapDir, AgentContract.MAP_SCHEMA_VERSION_FILE).writeText("another")
-        val read = File(dir, "build/state.txt").apply { parentFile.mkdirs(); writeText("a") }
-        CoverageDecoder.writeClasspathFilesTo(File(mapDir, CoverageDecoder.RESOURCE_DIGESTS_FILE), mapOf("read-by-path:build/state.txt" to "written", "read-by-path:#recorded" to "true"))
+        EnvironmentFingerprint.saltOf(mapDir)
+        CoverageDecoder.writeClasspathFilesTo(
+            File(mapDir, CoverageDecoder.RESOURCE_DIGESTS_FILE), rows.associate { (path, form) -> "read-by-path:$path" to form } + ("read-by-path:#recorded" to "true"),
+        )
+    }
+
+    private fun readsUpToDate(vararg stamped: String) = ReadByPath.upToDate(mapDir, dir, TrackedText(dir), stamped.toList(), narrows = true)
+
+    @Test
+    fun `the state of the files read tells the map's from others, and one map's from another's`() {
+        val read = File(dir, "build/state.txt").apply { parentFile.mkdirs() }
+        fun digestOf(content: String): String {
+            read.writeText(content)
+            return ReadByPath.now(listOf("build/state.txt"), dir, TrackedText(dir)).getValue("build/state.txt")
+        }
         fun state(buildOutput: Boolean = true) = readsState(mapDir, dir, buildOutput, lineEndings = false)
+        val (a, b) = digestOf("a") to digestOf("b")
+        recordedByPath("build/state.txt" to a)
+        read.writeText("a")
         val first = state()
         assertEquals(first, state())
         read.writeText("b")
         assertTrue(state() != first)
         assertEquals("", state(buildOutput = false))
+        recordedByPath("build/state.txt" to b)
+        assertTrue(state() != first, "the map's again, of another map")
+        // Another salt, another state: a digest of a file named as secret only since is no use without the map.
+        val salt = File(mapDir, EnvironmentFingerprint.SALT_FILE)
+        val before = state()
+        salt.delete()
+        assertTrue(state() != state(), "without a salt nothing is shown that a guess can be tested against")
+        EnvironmentFingerprint.saltOf(mapDir)
+        assertTrue(state() != before)
         assertEquals("", readsState(File(dir, "none"), dir, buildOutput = true, lineEndings = true))
+    }
+
+    @Test
+    fun `the state of the files read holds nothing of what a secret one holds, and its task runs all the same`() {
+        val secret = File(dir, "build/env/.env").apply { parentFile.mkdirs() }
+        fun state(content: String): String {
+            secret.writeText(content)
+            return readsState(mapDir, dir, buildOutput = true, lineEndings = false)
+        }
+        // Named as secret when recorded; and gone then, so that the map has no more than its path.
+        for (form in listOf("hidden", "absent")) {
+            recordedByPath("build/env/.env" to form)
+            assertEquals(state("PIN=1234"), state("PIN=9876"), form)
+            assertFalse(readsUpToDate(), form)
+            assertFalse(ReadByPath.cacheable(mapDir), form)
+        }
+    }
+
+    @Test
+    fun `the state of the files read leaves out one the tests write, which stampedFiles may list`() {
+        recordedByPath("build/out/report.txt" to "written")
+        val report = File(dir, "build/out/report.txt").apply { parentFile.mkdirs(); writeText("1") }
+        val first = readsState(mapDir, dir, buildOutput = true, lineEndings = false)
+        report.writeText("2")
+        assertEquals(first, readsState(mapDir, dir, buildOutput = true, lineEndings = false))
+        assertTrue(readsUpToDate("build/out/*"))
+        assertFalse(readsUpToDate())
     }
 
     @Test

@@ -62,9 +62,9 @@ class BuildOutputReadByPathFunctionalTest : FunctionalTestSupport() {
     private val reader = "dev.sample.StampTest"
     private val everyTest = setOf("dev.sample.AlphaTest", "dev.sample.BetaTest", reader)
 
-    private fun sample(dir: File, vararg files: Pair<String, String>) {
+    private fun sample(dir: File, vararg files: Pair<String, String>, settings: String = "") {
         build(
-            dir, "build.gradle.kts" to "$minimalBuild\n$fixtureBuild\n",
+            dir, "build.gradle.kts" to "$minimalBuild\n$fixtureBuild\n$settings\n",
             oneClass, oneTest, secondClass, secondTest, stampTest, classOrderByName, *files,
         )
         committed(dir)
@@ -176,6 +176,44 @@ class BuildOutputReadByPathFunctionalTest : FunctionalTestSupport() {
         assertEquals(TaskOutcome.UP_TO_DATE, outcome(strict), "nothing changed")
         assertEquals(TaskOutcome.SUCCESS, outcome(strict, "-Pstamp=b"))
         assertEquals(TaskOutcome.UP_TO_DATE, outcome(strict, "-Pstamp=b"), "recorded again")
+    }
+
+    @Test
+    fun `under buildOutputStrict a selecting run is up to date though its tests rewrote a file stampedFiles lists`(@TempDir dir: File) {
+        fun writer(name: String) = "src/test/java/dev/sample/YieldTest.java" to """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import java.io.*;
+            class YieldTest {
+                @Test void $name() throws Exception {
+                    File report = new File("build/out/report.txt");
+                    report.getParentFile().mkdirs();
+                    try (FileWriter out = new FileWriter(report)) { out.write("" + System.nanoTime()); }
+                    try (FileReader in = new FileReader(report)) { in.read(); }
+                }
+            }
+        """.trimIndent()
+        sample(dir, writer("writes"), settings = "yoriwake { stampedFiles.add(\"build/out/*\") }")
+        runner(dir, "test", strict).build()
+        writer("writesAgain").let { (path, text) -> File(dir, path).writeText(text) }
+
+        val changed = runner(dir, "test", SELECT, BASE, strict).build()
+        assertEquals(TaskOutcome.SUCCESS, changed.task(":test")!!.outcome)
+        assertEquals(setOf("dev.sample.YieldTest"), ranTests(dir), changed.output)
+        assertEquals(TaskOutcome.UP_TO_DATE, runner(dir, "test", SELECT, BASE, strict).build().task(":test")!!.outcome)
+    }
+
+    @Test
+    fun `under buildOutputStrict a selecting run whose tests read a secret file always runs, whatever it holds`(@TempDir dir: File) {
+        sample(dir, settings = "yoriwake { secretNames.add(\"build/fixture/stamp.txt\") }")
+        runner(dir, "test", strict).build()
+        changeBeta(dir)
+
+        for (stamp in listOf("a", "a", "b")) {
+            val selecting = runner(dir, "test", SELECT, BASE, strict, "-Pstamp=$stamp").build()
+            assertEquals(TaskOutcome.SUCCESS, selecting.task(":test")!!.outcome)
+            assertEquals(setOf("dev.sample.BetaTest", reader), ranTests(dir), selecting.output)
+        }
     }
 
     @Test

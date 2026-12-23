@@ -207,9 +207,10 @@ internal object ReadByPath {
     /**
      * Whether a result of the test task may stand in for this run, given the map at [mapDir]: not once a
      * file its tests read holds something else, nor, for a run that [narrows], when it cannot be told.
+     * With no map nothing is compared, and the task is as Gradle has it.
      */
     fun upToDate(mapDir: File, rootDir: File, text: TrackedText, stamped: List<String>, narrows: Boolean): Boolean {
-        val recorded = CoverageDecoder.readClasspathFiles(mapDir)?.let(::of) ?: return true
+        val recorded = CoverageDecoder.readClasspathFiles(mapDir)?.let(::of) ?: return !narrows || MapReader.noMap(mapDir)
         return now(recorded.digests.keys, rootDir, text) == recorded.digests && !(narrows && recorded.writtenBut(stamped).isNotEmpty())
     }
 
