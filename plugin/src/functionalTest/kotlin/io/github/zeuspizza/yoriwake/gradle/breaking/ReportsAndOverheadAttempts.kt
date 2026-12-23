@@ -97,4 +97,20 @@ class ReportsAndOverheadAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
+
+    // Track: code reading. Boundary: the second build of a checkout runs no test, so the map in place must still speak for the first.
+    @Test
+    fun `a change after a second build that was up to date runs the test that reaches it`(@TempDir dir: File) {
+        build(dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest, secondClass, secondTest, classOrderByName)
+        committed(dir)
+        runner(dir, "test").build()
+        val again = runner(dir, "test").build()
+        kotlin.test.assertEquals(org.gradle.testkit.runner.TaskOutcome.UP_TO_DATE, again.task(":test")?.outcome, again.output)
+        File(dir, "build/test-results").deleteRecursively()
+        changeBeta(dir)
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").run().output
+
+        kotlin.test.assertEquals(setOf("dev.sample.BetaTest"), ranTests(dir), output)
+    }
 }

@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle.breaking
 
 import io.github.zeuspizza.yoriwake.gradle.FunctionalTestSupport
+import org.gradle.testkit.runner.TaskOutcome
 import java.io.File
 
 /**
@@ -70,6 +71,68 @@ abstract class BreakAttempt : FunctionalTestSupport() {
             ),
             aim,
         )
+    }
+
+    /** What one build of [settledAttempt] is run with, and what is done to the project before it. */
+    protected class Run(
+        val arguments: List<String> = emptyList(),
+        val environment: Map<String, String> = emptyMap(),
+        val prepare: (File) -> Unit = {},
+    )
+
+    /**
+     * As [attempt], for a selecting build that follows another one over the same change: records the
+     * map as [recorded], applies [change], runs a selecting build as [settled], which must pass and
+     * leave something out, then one as [moved], and a full build as [moved] with yoriwake disabled.
+     * Nothing git reports differs between the two selecting builds, so Gradle may find the second up to
+     * date, or answered by its build cache: the target did not run then.
+     */
+    protected fun settledAttempt(
+        dir: File,
+        target: String,
+        aim: Aim,
+        sources: List<Pair<String, String>>,
+        buildScript: String,
+        recorded: Run,
+        settled: Run,
+        moved: Run,
+        change: (File) -> Unit,
+    ): Result {
+        fun started(run: Run, vararg arguments: String) = runner(dir, *arguments, *run.arguments.toTypedArray())
+            .withEnvironment(System.getenv() + run.environment)
+        build(dir, "build.gradle.kts" to buildScript, *sources.toTypedArray())
+        committed(dir)
+        recorded.prepare(dir)
+        started(recorded, "test").build()
+        val captured = ranTests(dir)
+        check(passed(dir, target) == true) { "$target did not pass when the map was recorded; ran $captured" }
+
+        change(dir)
+        settled.prepare(dir)
+        started(settled, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build()
+        val narrowed = ranTests(dir)
+        check((captured - narrowed).isNotEmpty()) { "the first selecting run left nothing out" }
+
+        moved.prepare(dir)
+        val outcome = started(moved, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").run().task(":test")?.outcome
+        val executed = outcome == TaskOutcome.SUCCESS || outcome == TaskOutcome.FAILED
+        val selected = if (executed) ranTests(dir) else emptySet()
+        val targetResult = if (executed) passed(dir, target) else null
+        val (notes, rows) = if (executed) decisions(File(dir, ".gradle/yoriwake"), target) else emptyList<Map<String, String>>() to emptyList()
+
+        started(moved, "test", "--rerun", "-Pyoriwake.disabled").run()
+        val result = classify(
+            Observed(
+                targetFailsUnderFullRun = passed(dir, target) == false,
+                targetRan = targetResult != null,
+                targetFailed = targetResult == false,
+                leftOut = captured - selected,
+                forcedKinds = forcedKinds(notes),
+                targetRows = rows,
+            ),
+            aim,
+        )
+        return Result(result.outcome, "the second selecting run's test task was $outcome: ${result.why}")
     }
 
     /** Whether [testClass] passed (true), failed (false), or did not run (null), from its result file. */

@@ -278,4 +278,52 @@ class TestClassEditsAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
+
+    // Track: code reading. Boundary: jdkInternalsStrict counts being let into the JDK's loading internals.
+    // No member is made accessible here: a private lookup finds the native method and calls it.
+    @Test
+    fun `under jdkInternalsStrict an edited test class found through a private lookup in ClassLoader runs the finder`(@TempDir dir: File) {
+        val finder = source(
+            "src/test/java/dev/sample/A1FinderTest.java",
+            """
+            package dev.sample;
+            import java.lang.invoke.*;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A1FinderTest {
+                @Test void sinceIsOne() throws Throwable {
+                    MethodHandle find = MethodHandles.privateLookupIn(ClassLoader.class, MethodHandles.lookup())
+                        .findVirtual(ClassLoader.class, "findLoadedClass0", MethodType.methodType(Class.class, String.class));
+                    Class<?> edited = (Class<?>) find.invoke(getClass().getClassLoader(), "dev.sample.A3".concat("EditedTest"));
+                    assertEquals("1", edited.getAnnotation(Deprecated.class).since());
+                }
+            }
+            """,
+        )
+        // The test before an edited class runs too, so one stands between.
+        val between = source(
+            "src/test/java/dev/sample/A2BetweenTest.java",
+            "package dev.sample;\nimport org.junit.jupiter.api.Test;\nclass A2BetweenTest { @Test void runs() { new Other().one(); } }",
+        )
+        val edited = source(
+            "src/test/java/dev/sample/A3EditedTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            @Deprecated(since = "1")
+            class A3EditedTest { @Test void runs() { assertEquals(1, new Other().one()); } }
+            """,
+        )
+        val build = minimalBuild.replace(
+            "tasks.test { useJUnitPlatform() }",
+            "tasks.test {\n    useJUnitPlatform()\n    jvmArgs(\"--add-opens=java.base/java.lang=ALL-UNNAMED\")\n}",
+        ) + "\nyoriwake { jdkInternalsStrict.set(true) }\n"
+        val result = attempt(
+            dir, "dev.sample.A1FinderTest", Aim.Row("shares-jvm-unobserved"),
+            listOf(other, first, finder, between, edited, classOrderByName), buildScript = build,
+        ) { File(it, edited.first).writeText(edited.second.replace("since = \"1\"", "since = \"2\"")) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
 }

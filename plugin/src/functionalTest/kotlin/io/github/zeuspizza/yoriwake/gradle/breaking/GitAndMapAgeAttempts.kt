@@ -560,6 +560,13 @@ class GitAndMapAgeAttempts : BreakAttempt() {
             dir, "dev.sample.A9ReaderTest", Aim.Forced("map-records-incomplete"),
             listOf(codec, codecTest, other, first, idle, idleReader, classOrderByName), buildScript = includes("dev.sample.*:dev.other.core.*"),
         ) {
+            // That release read the includes off the build, as one string; this one reads what the agent made of them.
+            val map = File(it, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory)
+            val split = "include\tdev.other.core.*\ninclude\tdev.sample.*\n"
+            val effective = File(map, "effective-scope")
+            check(split in effective.readText()) { effective.readText() }
+            effective.writeText(effective.readText().replace(split, "include\tdev.sample.*:dev.other.core.*\n"))
+            check(File(map, "scope").delete()) { "the map kept no prefixes" }
             asRecordedBefore011(it, "dev.sample.*:dev.other.core")
             changeIdle(it)
         }

@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.breaking
 
+import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -1760,6 +1761,230 @@ class ResourcesAndFilesAttempts : BreakAttempt() {
             listOf(codec, other, first, codecTest, idle, usesIdle("A5IdleTest"), usesIdle("A7IdleTest"), classOrderByName),
             buildScript = scoped("includes = listOf(\"dev.sample.*\", \"*.core.*\"); excludes = listOf(\"dev.other.core.I*\")", "maxParallelForks = 2"),
         ) { breakIdle(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: under buildOutputStrict the task is up to date while the files its
+    // tests read are the map's. The result it then keeps may be of a run in between, over other files.
+    @Test
+    fun `under buildOutputStrict a file that is again what the map recorded runs its reader after a run over another`(@TempDir dir: File) {
+        val policy = source(
+            "src/main/java/dev/sample/Policy.java",
+            "package dev.sample;\npublic class Policy { public boolean accepts(String s) { return s.length() == 1; } }",
+        )
+        val target = source(
+            "src/test/java/dev/sample/A1StateTest.java",
+            """
+            package dev.sample;
+            import java.nio.file.Files;
+            import java.nio.file.Paths;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertTrue;
+            class A1StateTest {
+                @Test void accepted() throws Exception {
+                    assertTrue(new Policy().accepts(Files.readString(Paths.get("build/state/state.txt"))));
+                }
+            }
+            """,
+        )
+        val build = minimalBuild + "\n" + """
+            val stateFile = tasks.register("stateFile") {
+                val state = providers.gradleProperty("state").get()
+                val out = layout.buildDirectory.file("state/state.txt")
+                inputs.property("state", state)
+                outputs.file(out)
+                doLast { out.get().asFile.writeText(state) }
+            }
+            tasks.test { dependsOn(stateFile) }
+            yoriwake { buildOutputStrict.set(true) }
+        """.trimIndent()
+        val result = settledAttempt(
+            dir, "dev.sample.A1StateTest", Aim.Row("SHARES_JVM_WITH_CHANGE"),
+            listOf(other, first, policy, target, classOrderByName), build,
+            recorded = Run(listOf("-Pstate=a")), settled = Run(listOf("-Pstate=b")), moved = Run(listOf("-Pstate=a")),
+        ) { File(it, policy.first).writeText(policy.second.replace("s.length() == 1", "\"b\".equals(s)")) }
+
+        // Policy changed too, so its test is selected by what it executes.
+        kotlin.test.assertTrue(result.outcome == Outcome.HELD_BY_RULE || result.outcome == Outcome.OFF_TARGET, result.toString())
+    }
+
+    // Track: code reading. Boundary: of a file that differs from the map's the task's key says only that,
+    // so two contents that both differ read the same to Gradle and to its build cache.
+    @Test
+    fun `under buildOutputStrict a file that differs in another way than at the last run runs its reader`(@TempDir dir: File) {
+        val policy = source(
+            "src/main/java/dev/sample/Policy.java",
+            "package dev.sample;\npublic class Policy { public boolean accepts(String s) { return s.length() == 1; } }",
+        )
+        val target = source(
+            "src/test/java/dev/sample/A1StateTest.java",
+            """
+            package dev.sample;
+            import java.nio.file.Files;
+            import java.nio.file.Paths;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertTrue;
+            class A1StateTest {
+                @Test void accepted() throws Exception {
+                    assertTrue(new Policy().accepts(Files.readString(Paths.get("build/state/state.txt"))));
+                }
+            }
+            """,
+        )
+        val build = minimalBuild + "\n" + """
+            val stateFile = tasks.register("stateFile") {
+                val state = providers.gradleProperty("state").get()
+                val out = layout.buildDirectory.file("state/state.txt")
+                inputs.property("state", state)
+                outputs.file(out)
+                doLast { out.get().asFile.writeText(state) }
+            }
+            tasks.test { dependsOn(stateFile) }
+            yoriwake { buildOutputStrict.set(true) }
+        """.trimIndent()
+        val result = settledAttempt(
+            dir, "dev.sample.A1StateTest", Aim.Row("SHARES_JVM_WITH_CHANGE"),
+            listOf(other, first, policy, target, classOrderByName), build,
+            recorded = Run(listOf("-Pstate=a", "--build-cache")), settled = Run(listOf("-Pstate=b", "--build-cache")), moved = Run(listOf("-Pstate=c", "--build-cache")),
+        ) { File(it, policy.first).writeText(policy.second.replace("s.length() == 1", "!\"c\".equals(s)")) }
+
+        // Policy changed too, so its test is selected by what it executes.
+        kotlin.test.assertTrue(result.outcome == Outcome.HELD_BY_RULE || result.outcome == Outcome.OFF_TARGET, result.toString())
+    }
+
+    // Track: code reading. Boundary: the same of lineEndingsStrict, which runs the task again only while
+    // a tracked file has other line endings than the map's.
+    @Test
+    fun `under lineEndingsStrict a file with the map's line endings again runs its reader after a run over others`(@TempDir dir: File) {
+        val policy = source(
+            "src/main/java/dev/sample/Policy.java",
+            "package dev.sample;\npublic class Policy { public boolean accepts(int length) { return length > 0; } }",
+        )
+        val target = source(
+            "src/test/java/dev/sample/A1BytesTest.java",
+            """
+            package dev.sample;
+            import java.nio.file.Files;
+            import java.nio.file.Paths;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertTrue;
+            class A1BytesTest {
+                @Test void accepted() throws Exception {
+                    assertTrue(new Policy().accepts(Files.readAllBytes(Paths.get("docs/data.txt")).length));
+                }
+            }
+            """,
+        )
+        val result = settledAttempt(
+            dir, "dev.sample.A1BytesTest", Aim.Row("SHARES_JVM_WITH_CHANGE"),
+            listOf(other, first, policy, target, classOrderByName, "docs/data.txt" to "one\ntwo\n"),
+            minimalBuild + "\nyoriwake { lineEndingsStrict.set(true) }\n",
+            recorded = Run { git(it, "config", "core.autocrlf", "input") },
+            settled = Run { File(it, "docs/data.txt").writeText("one\r\ntwo\r\n") },
+            moved = Run { File(it, "docs/data.txt").writeText("one\ntwo\n") },
+        ) { File(it, policy.first).writeText(policy.second.replace("length > 0", "length > 8")) }
+
+        kotlin.test.assertTrue(result.outcome == Outcome.HELD_BY_RULE || result.outcome == Outcome.OFF_TARGET, result.toString())
+    }
+
+    // Track: code reading. Boundary: a reviewed native library's loads touch no file, and its review says
+    // it opens the database files a test names. A database the build generates onto the classpath changes
+    // with no other sign than the read of it, which only native code makes.
+    @Disabled("Known gap: only native code reads the file, so no read of it is recorded")
+    @Test
+    fun `a database the build generates onto the classpath runs the test that opens it through SQLite`(@TempDir dir: File) {
+        org.junit.jupiter.api.Assumptions.assumeTrue(File("/usr/bin/sqlite3").canExecute(), "the build makes the database with the sqlite3 tool")
+        val target = source(
+            "src/test/java/dev/sample/A1CatalogTest.java",
+            """
+            package dev.sample;
+            import java.io.InputStream;
+            import java.nio.file.Files;
+            import java.nio.file.Path;
+            import java.nio.file.Paths;
+            import java.sql.Connection;
+            import java.sql.DriverManager;
+            import java.sql.ResultSet;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A1CatalogTest {
+                @Test void clean() throws Exception {
+                    String os = System.getProperty("os.name").startsWith("Mac") ? "Mac" : "Linux";
+                    String arch = System.getProperty("os.arch").matches("aarch64|arm64") ? "aarch64" : "x86_64";
+                    String file = System.mapLibraryName("sqlitejdbc");
+                    Path folder = Files.createTempDirectory("sqlite");
+                    try (InputStream in = org.sqlite.SQLiteJDBCLoader.class
+                            .getResourceAsStream("/org/sqlite/native/" + os + "/" + arch + "/" + file)) {
+                        Files.copy(in, folder.resolve(file));
+                    }
+                    System.setProperty("org.sqlite.lib.path", folder.toString());
+                    Path catalog = Paths.get(getClass().getResource("/catalog.db").toURI());
+                    try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + catalog);
+                            ResultSet rows = connection.createStatement().executeQuery("select state from catalog")) {
+                        rows.next();
+                        assertEquals("clean", rows.getString(1));
+                    }
+                }
+            }
+            """,
+        )
+        val build = minimalBuild.replace(
+            "testImplementation(\"org.junit.jupiter:junit-jupiter\")",
+            "testImplementation(\"org.junit.jupiter:junit-jupiter\")\n    testImplementation(\"org.xerial:sqlite-jdbc:3.53.4.0\")",
+        ) + "\n" + """
+            val treeState = providers.exec { commandLine("git", "status", "--porcelain") }
+                .standardOutput.asText.map { if (it.isBlank()) "clean" else "dirty" }
+            val catalog = tasks.register("catalog") {
+                val state = treeState
+                val out = layout.buildDirectory.dir("generated/catalog")
+                inputs.property("state", state)
+                outputs.dir(out)
+                doLast {
+                    val file = out.get().file("catalog.db").asFile
+                    file.delete()
+                    val sql = "create table catalog(state text); insert into catalog values('" + state.get() + "');"
+                    check(ProcessBuilder("/usr/bin/sqlite3", file.path, sql).inheritIO().start().waitFor() == 0)
+                }
+            }
+            sourceSets.test { resources.srcDir(catalog) }
+        """.trimIndent()
+        val result = attempt(
+            dir, "dev.sample.A1CatalogTest", Aim.Row("SHARES_JVM_WITH_CHANGE"),
+            listOf(codec, other, first, target, codecTest, classOrderByName), buildScript = build,
+        ) { File(it, codec.first).run { writeText(readText().replace("new StringBuilder(s)", "new StringBuilder().append(s)")) } }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: a copy of an ignored document lies under a build directory, off the
+    // classpath: pathIgnore's default leaves the document out, and only buildOutputStrict sees the copy.
+    @Test
+    fun `under buildOutputStrict a copy of a document pathIgnore leaves out runs the test that reads the copy`(@TempDir dir: File) {
+        val target = source(
+            "src/test/java/dev/sample/A1SiteTest.java",
+            """
+            package dev.sample;
+            import java.nio.file.Files;
+            import java.nio.file.Paths;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A1SiteTest {
+                @Test void reads() throws Exception {
+                    assertEquals("one", Files.readString(Paths.get("build", "site", new StringBuilder("dm.ediug").reverse().toString())));
+                }
+            }
+            """,
+        )
+        val build = minimalBuild + "\n" + """
+            val site = tasks.register<Copy>("site") { from("docs"); into(layout.buildDirectory.dir("site")) }
+            tasks.test { dependsOn(site) }
+            yoriwake { buildOutputStrict.set(true) }
+        """.trimIndent()
+        val result = attempt(
+            dir, "dev.sample.A1SiteTest", Aim.Row("SHARES_JVM_WITH_CHANGE"),
+            listOf(other, first, target, classOrderByName, "docs/guide.md" to "one"), buildScript = build,
+        ) { File(it, "docs/guide.md").writeText("two") }
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }

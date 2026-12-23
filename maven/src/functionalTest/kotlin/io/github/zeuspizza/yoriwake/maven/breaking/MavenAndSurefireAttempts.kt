@@ -8,6 +8,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.File
 import java.util.jar.Attributes
 import java.util.jar.JarEntry
@@ -717,13 +719,20 @@ class MavenAndSurefireAttempts : MavenBreakAttempt() {
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
 
-    // Track: code reading. Boundary: tests named for the run are read from the execution's `test`
-    // parameter, its POM value before its user property. Here the POM names them, so no `-Dtest`
-    // is passed.
+    // Track: code reading. Boundary: a `<test>` the POM itself spells out is the execution's own scope,
+    // one a profile gives names tests for that build. Here the profile is on by default, so nothing on
+    // the command line says so.
     @Test
-    fun `tests named in the POM's test parameter all run in a selecting run`(@TempDir dir: File) {
+    fun `tests a profile names all run in a selecting run`(@TempDir dir: File) {
         val result = attempt(dir, "dev.sample.BetaTest", Aim.Forced("tests-named"), twoClasses) { project ->
-            File(project, "pom.xml").writeText(withSurefire(minimalPom, "<test>*Test</test>"))
+            File(project, "pom.xml").writeText(
+                minimalPom.replace(
+                    "</project>",
+                    "<profiles><profile><id>named</id><activation><activeByDefault>true</activeByDefault></activation><build><plugins><plugin>" +
+                        "<artifactId>maven-surefire-plugin</artifactId><configuration><test>*Test</test></configuration>" +
+                        "</plugin></plugins></build></profile></profiles></project>",
+                ),
+            )
             breakBeta(project)
         }
 
@@ -1510,5 +1519,304 @@ class MavenAndSurefireAttempts : MavenBreakAttempt() {
         ) { changeIdle(it) }
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    /** [minimalPom] on JUnit 4 alone and the Surefire that then runs a test plan per class in one JVM. */
+    private val planPerClassPom = minimalPom
+        .replacing(
+            "<groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>",
+            "<groupId>junit</groupId>\n      <artifactId>junit</artifactId>\n      <version>4.13.2</version>",
+        )
+        .replacing("<artifactId>maven-surefire-plugin</artifactId><version>3.5.6</version>", "<artifactId>maven-surefire-plugin</artifactId><version>3.6.1</version>")
+        .replacing("<reuseForks>false</reuseForks>", "<reuseForks>true</reuseForks>")
+
+    private fun junit4Class(name: String, body: String, annotations: String = "") = source(
+        "src/test/java/dev/sample/$name.java",
+        """
+        package dev.sample;
+        import org.junit.*;
+        import static org.junit.Assert.*;
+        $annotations
+        public class $name { $body }
+        """,
+    )
+
+    private val value = source(
+        "src/main/java/dev/sample/Value.java",
+        "package dev.sample;\npublic class Value { public String text() { return \"v\"; } }",
+    )
+
+    private val cache = source("src/main/java/dev/sample/Cache.java", "package dev.sample;\npublic class Cache { public static String kept = \"v\"; }")
+
+    private val usesAlpha = junit4Class("A0FirstTest", "@Test public void passes() { assertEquals(2, new Alpha().twice(1)); }")
+
+    /** Between [usesAlpha], which must stay left out, and the class under attempt: its teardown may have been first. */
+    private val passesNext = junit4Class("A1NextTest", "@Test public void passes() { assertEquals(4, new Alpha().twice(2)); }")
+
+    private val readsCache = junit4Class("C2CachedTest", "@Test public void reads() { assertEquals(\"v\", Cache.kept); }")
+
+    /** `"v"` until Value has a second method. It runs no line of Value, so only its load dates the change. */
+    private val inspected = "Value.class.getDeclaredMethods().length > 2 ? \"w\" : \"v\""
+
+    /** JaCoCo adds a method of its own, so the change makes two more. */
+    private fun changeValue(project: File) =
+        File(project, value.first).edit { it.replace("public class Value {", "public class Value { public int a() { return 1; } public int b() { return 2; }") }
+
+    // Track: code reading. Boundary: a JVM's plans are one sequence, and a touch outside every test is
+    // dated by the last test that passed before it. An assumption skips the whole class whose setup
+    // leaves the changed value for the next plan's class.
+    @Test
+    fun `a class reading what an earlier plan's skipped class left behind runs`(@TempDir dir: File) {
+        val gate = junit4Class(
+            "B1GateTest",
+            "@BeforeClass public static void gate() { Cache.kept = $inspected; Assume.assumeTrue(false); } @Test public void never() {}",
+        )
+        val result = attempt(
+            dir, "dev.sample.C2CachedTest", Aim.Row("shares-jvm-changed-class"),
+            listOf(oneClass, value, cache, usesAlpha, passesNext, gate, readsCache), pom = planPerClassPom,
+        ) { changeValue(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: a teardown between two plans is dated by the class before it. The
+    // @AfterClass alone runs the change, and no other class uses it.
+    @Test
+    fun `a class whose @AfterClass alone runs the change runs in a JVM of several plans`(@TempDir dir: File) {
+        val closes = junit4Class(
+            "B1ClosesTest",
+            "@Test public void passes() {} @AfterClass public static void after() { assertEquals(\"v\", $inspected); }",
+        )
+        val last = junit4Class("C2LastTest", "@Test public void passes() { assertEquals(2, new Alpha().twice(1)); }")
+        val result = attempt(
+            dir, "dev.sample.B1ClosesTest", Aim.Row("shares-jvm-changed-class"),
+            listOf(oneClass, value, usesAlpha, closes, last), pom = planPerClassPom,
+        ) { changeValue(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: a directory listing counts from the plan that made it. A teardown
+    // lists the main classes, a later plan's class judges them, and a class is added.
+    @Test
+    fun `a class added after a teardown of an earlier plan listed the classes runs the test that judges them`(@TempDir dir: File) {
+        val lists = junit4Class(
+            "B1ListsTest",
+            "@Test public void passes() {} @AfterClass public static void after() { Cache.kept = \"\" + new java.io.File(\"target/classes/dev/sample\").list().length; }",
+        )
+        val judges = junit4Class("C2JudgesTest", "@Test public void three() { assertEquals(\"2\", Cache.kept); }")
+        val result = attempt(
+            dir, "dev.sample.C2JudgesTest", Aim.Forced("no-coverage-for-changed"),
+            listOf(oneClass, cache, usesAlpha, lists, judges), pom = planPerClassPom,
+        ) { File(it, "src/main/java/dev/sample/Added.java").writeText("package dev.sample;\npublic class Added { public int n() { return 1; } }") }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: Surefire's rerun of a failed test is a plan of its own, and what
+    // it executes is less than the first attempt did: the first one filled a static field.
+    @Test
+    fun `a test that passed only on a rerun that did not execute the class again runs when that class changes`(@TempDir dir: File) {
+        val flaky = source(
+            "src/test/java/dev/sample/B1FlakyTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.*;
+            class B1FlakyTest {
+                static Integer cached;
+                static int attempts;
+                @Test void passesOnTheSecondAttempt() {
+                    if (cached == null) cached = new Beta().thrice(1);
+                    if (attempts++ == 0) fail("the first attempt");
+                    assertEquals(3, cached);
+                }
+            }
+            """,
+        )
+        val pom = minimalPom.replacing(
+            surefireConfiguration,
+            "<runOrder>alphabetical</runOrder><forkCount>2</forkCount><reuseForks>true</reuseForks><rerunFailingTestsCount>2</rerunFailingTestsCount>",
+        )
+        val result = attempt(
+            dir, "dev.sample.B1FlakyTest", Aim.Row("NOT_KNOWN_TO_PASS"), listOf(oneClass, oneTest, secondClass, flaky), pom = pom,
+        ) { breakBeta(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: a property that sets how Surefire treats a failure is no difference
+    // in a POM edit. The same property also fills a system property a test asserts on.
+    @Test
+    fun `a rerun count the POM also hands the tests under another name runs every test when it is edited`(@TempDir dir: File) {
+        val pom = withProperties(
+            withSurefire(minimalPom, "<systemPropertyVariables><retries>${'$'}{surefire.rerunFailingTestsCount}</retries></systemPropertyVariables>"),
+            "<surefire.rerunFailingTestsCount>0</surefire.rerunFailingTestsCount>",
+        )
+        val retries = source(
+            "src/test/java/dev/sample/RetriesTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class RetriesTest { @Test void none() { assertEquals("0", System.getProperty("retries")); } }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.RetriesTest", Aim.Forced("environment-changed"), listOf(oneClass, oneTest, retries), pom = pom,
+        ) { File(it, "pom.xml").edit { text -> text.replacing("Count>0<", "Count>1<") } }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: a run that stops after a failure must not date the map. The commit
+    // breaks Beta, and the build of that commit stops before BetaTest; the next one asks since HEAD.
+    @Test
+    fun `a test a build that stopped after a failure never reached runs in the next selecting run`(@TempDir dir: File) {
+        val fails = source(
+            "src/test/java/dev/sample/A0MarkerTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertFalse;
+            class A0MarkerTest { @Test void noMarker() { new Alpha().twice(1); assertFalse(new java.io.File("target/fail").exists()); } }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.BetaTest", Aim.Row("NOT_KNOWN_TO_PASS"), twoClasses + fails, commit = true,
+            primer = Primer(listOf("verify", "-Dsurefire.skipAfterFailureCount=1")) { project, _ -> File(project, "target/fail").delete() },
+        ) { breakBeta(it); File(it, "target/fail").writeText("") }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: an execution whose POM pins it to some tests records and selects
+    // among them. The POM is edited in a way that changes no test, beside a class one pinned test uses.
+    @Test
+    fun `a pinned execution runs its reached test beside a POM edit that changes nothing`(@TempDir dir: File) {
+        fun pinned(name: String, body: String) = source(
+            "src/test/java/dev/sample/$name.java",
+            "package dev.sample;\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n" +
+                "class $name { @org.junit.jupiter.api.Test void passes() { $body } }",
+        )
+        val pom = withProperties(minimalPom, "<surefire.rerunFailingTestsCount>0</surefire.rerunFailingTestsCount>").replacing(
+            "<configuration>$surefireConfiguration</configuration>",
+            "<configuration>$surefireConfiguration</configuration><executions>" +
+                "<execution><id>default-test</id><configuration><excludes><exclude>**/*Pinned.java</exclude></excludes></configuration></execution>" +
+                "<execution><id>pinned</id><goals><goal>test</goal></goals><configuration><test>OnePinned,TwoPinned</test></configuration></execution></executions>",
+        )
+        val result = attempt(
+            dir, "dev.sample.TwoPinned", Aim.Row("reaches-change"),
+            listOf(
+                oneClass, oneTest, secondClass,
+                pinned("OnePinned", "assertEquals(2, new Alpha().twice(1));"), pinned("TwoPinned", "assertEquals(3, new Beta().thrice(1));"),
+            ),
+            pom = pom,
+        ) {
+            breakBeta(it)
+            File(it, "pom.xml").edit { text -> text.replacing("Count>0<", "Count>1<") }
+        }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    private fun changeToNg(pom: String, surefire: String) = pom
+        .replacing(
+            "<groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>",
+            "<groupId>org.testng</groupId>\n      <artifactId>testng</artifactId>\n      <version>7.10.2</version>",
+        )
+        .replace("<artifactId>maven-surefire-plugin</artifactId><version>3.5.6</version>", "<artifactId>maven-surefire-plugin</artifactId><version>$surefire</version>")
+
+    // Track: code reading. Boundary: Surefire 3.5 runs TestNG alone on its own provider, never narrowed;
+    // from 3.6 on it runs it on the JUnit Platform, where each test is judged alone. The change reaches
+    // a method that depends on another of its class, and the target beside that class.
+    @ParameterizedTest
+    @ValueSource(strings = ["3.5.6", "3.6.1"])
+    fun `a TestNG test on Surefire runs with the one it depends on left unreached`(surefire: String, @TempDir dir: File) {
+        // On 3.6 TestNG fails the run when a test it depends on is left out.
+        org.junit.jupiter.api.Assumptions.assumeTrue(surefire == "3.5.6", "Known gap: TestNG on the JUnit Platform")
+        fun ng(name: String, body: String) = source(
+            "src/test/java/dev/sample/$name.java",
+            "package dev.sample;\nimport org.testng.annotations.Test;\nimport static org.testng.Assert.assertEquals;\npublic class $name { $body }",
+        )
+        val result = attempt(
+            dir, "dev.sample.C3TargetTest", Aim.Row("reaches-change"),
+            listOf(
+                oneClass, secondClass, ng("A1OtherTest", "@Test public void passes() { assertEquals(new Alpha().twice(1), 2); }"),
+                ng(
+                    "B2StepsTest",
+                    "@Test public void opens() { assertEquals(new Alpha().twice(1), 2); } " +
+                        "@Test(dependsOnMethods = \"opens\") public void orders() { assertEquals(new Beta().thrice(0) * 0, 0); }",
+                ),
+                ng("C3TargetTest", "@Test public void breaks() { assertEquals(new Beta().thrice(1), 3); }"),
+            ),
+            pom = changeToNg(minimalPom, surefire),
+        ) { breakBeta(it) }
+
+        assertTrue(result.outcome != Outcome.GAP, "$result\n$selectingOutput")
+        assertTrue(selectingOutput.lines().any { "Tests run: 2" in it && "B2StepsTest" in it }, "$result\n$selectingOutput")
+    }
+
+    // Track: code reading. Boundary: a run of the last failures alone must not date the map, nor hide a
+    // failure it carried. A test fails, the commit after it breaks Beta, and its build runs only that test.
+    @Test
+    fun `a test a last failures run left out runs in the next selecting run`(@TempDir dir: File) {
+        val marker = source(
+            "src/test/java/dev/sample/A0MarkerTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertFalse;
+            class A0MarkerTest { @Test void noMarker() { new Alpha().twice(1); assertFalse(new java.io.File("target/fail").exists()); } }
+            """,
+        )
+        val pom = minimalPom.replacing(
+            "<artifactId>maven-surefire-plugin</artifactId><version>3.5.6</version>", "<artifactId>maven-surefire-plugin</artifactId><version>3.7.0</version>",
+        )
+        val result = attempt(
+            dir, "dev.sample.BetaTest", Aim.Row("reaches-change"), twoClasses + marker, pom = pom, commit = true,
+            primer = Primer(listOf("verify", "-Dsurefire.runLastFailed=true")) { project, output ->
+                assertTrue("runLastFailed is set" in output, output)
+                assertTrue(!File(project, "target/surefire-reports/TEST-dev.sample.BetaTest.xml").readText().contains("<failure"), "the last failures run ran BetaTest")
+            },
+        ) {
+            File(it, "target/fail").writeText("")
+            FunctionalMaven.run(defaultMaven, it, "verify", "-Dmaven.test.failure.ignore=true")
+            File(it, "target/fail").delete()
+            breakBeta(it)
+        }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: Surefire and Failsafe keep a map each for one test class. Only
+    // Failsafe's run of it takes the path through the change.
+    @Test
+    fun `a class Surefire and Failsafe both run is kept in the one whose run reaches the change`(@TempDir dir: File) {
+        val twice = source(
+            "src/test/java/dev/sample/TwiceTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class TwiceTest {
+                @Test void passes() { assertEquals(3, "it".equals(System.getProperty("mode")) ? new Beta().thrice(1) : new Alpha().twice(1) + 1); }
+            }
+            """,
+        )
+        val pom = minimalPom.replacing(
+            "\n    </plugins>\n  </build>",
+            "\n      <plugin><artifactId>maven-failsafe-plugin</artifactId><version>3.5.6</version><configuration>" +
+                "<includes><include>**/TwiceTest.java</include></includes><systemPropertyVariables><mode>it</mode></systemPropertyVariables></configuration>" +
+                "<executions><execution><goals><goal>integration-test</goal><goal>verify</goal></goals></execution></executions></plugin>\n    </plugins>\n  </build>",
+        )
+        val result = attempt(dir, "dev.sample.TwiceTest", Aim.Row("reaches-change"), listOf(oneClass, oneTest, secondClass, twice), pom = pom) { breakBeta(it) }
+
+        // Two maps hold the class, so the helper names no row; each map's own says what decided it.
+        assertTrue(result.outcome == Outcome.OFF_TARGET && "recorded []" in result.why, result.toString())
+        val rows = File(dir, "project/.yoriwake/yoriwake").walkTopDown().filter { it.isFile && it.name.startsWith("decisions.tsv") }
+            .groupBy({ it.parentFile.name }) { it.readLines().filter { line -> !line.startsWith("#") && "TwiceTest" in line } }
+            .mapValues { it.value.flatten().joinToString() }
+        assertTrue(rows.any { (map, row) -> "failsafe" in map && "REACHES_CHANGE" in row } && rows.any { (map, row) -> "failsafe" !in map && "SKIPPED" in row }, rows.toString())
     }
 }

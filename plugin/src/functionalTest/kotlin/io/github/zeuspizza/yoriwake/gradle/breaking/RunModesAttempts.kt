@@ -378,4 +378,53 @@ class RunModesAttempts : DeclinedAttempt() {
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
+
+    private val limitTest = source(
+        "src/test/java/dev/sample/A1LimitTest.java",
+        """
+        package dev.sample;
+        import java.nio.file.*;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertTrue;
+        class A1LimitTest { @Test void limit() throws Exception { assertTrue(Files.readString(Path.of("config/limit.txt")).compareTo("50") < 0); } }
+        """,
+    )
+
+    /**
+     * A first edit of `config/limit.txt` the test stands, then a second that breaks it with the same
+     * length and time, both from one configuration-cache entry. The run between them must be up to date.
+     */
+    private fun secondEdit(dir: File, script: String, kind: String) {
+        build(dir, "build.gradle.kts" to script, codec, other, first, limitTest, "config/limit.txt" to "10\n", classOrderByName)
+        ignoreBuildOutputs(dir)
+        git(dir, "init")
+        commit(dir, "base")
+        runner(dir, "test").build()
+        val limit = File(dir, "config/limit.txt")
+        fun selecting() = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").run()
+        limit.writeText("20\n")
+        val time = limit.lastModified()
+        selecting()
+        val between = selecting()
+        kotlin.test.assertEquals(org.gradle.testkit.runner.TaskOutcome.UP_TO_DATE, between.task(":test")?.outcome, between.output)
+
+        limit.writeText("90\n")
+        limit.setLastModified(time)
+        val second = selecting()
+
+        kotlin.test.assertEquals(org.gradle.testkit.runner.TaskOutcome.FAILED, second.task(":test")?.outcome, second.output)
+        kotlin.test.assertContains(decisionNotes(dir).toString(), kind)
+    }
+
+    // Track: code reading. Boundary: the file's content is an input of the task, told by its length and time or by its bytes.
+    @Test
+    fun `a second edit of the same length and time to a file that forces runs every test again`(@TempDir dir: File) =
+        secondEdit(dir, minimalBuild, "unmappable-paths")
+
+    // Track: code reading. Boundary: the same for a file only a dependsOn entry of the build script makes count.
+    @Test
+    fun `a second edit of the same length and time to a declared file runs every test again`(@TempDir dir: File) =
+        secondEdit(
+            dir, minimalBuild + "\nyoriwake { pathIgnore.add(\"config/**\"); dependsOn(\"test\", \"/config/**\") }\n", "declared-path-changed",
+        )
 }

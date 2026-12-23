@@ -359,6 +359,53 @@ class AbsenceAttempts : BreakAttempt() {
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
 
+    /** Passes while the class file of `dev.sample.Extra` cannot be [found], a Java expression over `file`. */
+    private fun absentTest(found: String) = source(
+        "src/test/java/dev/sample/A1AbsentTest.java",
+        """
+        package dev.sample;
+        import java.io.*;
+        import java.nio.file.*;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertFalse;
+        class A1AbsentTest {
+            static boolean opens(File file) { try { new FileInputStream(file).close(); return true; } catch (IOException none) { return false; } }
+            @Test void absent() {
+                File file = new File(System.getProperty("main.classes"), "dev/sample/" + new StringBuilder("artxE").reverse() + ".class");
+                assertFalse($found);
+            }
+        }
+        """,
+    )
+
+    private fun addExtra(dir: File) =
+        File(dir, "src/main/java/dev/sample/Extra.java").writeText("package dev.sample;\npublic class Extra { public int three() { return 3; } }\n")
+
+    // Track: code reading. Boundary: a class nothing could have found runs no test. The test opened its
+    // class file by path and found none, which names the class though no class loader was asked.
+    @Test
+    fun `a new class whose missing class file a test tried to open is no class nothing could have found`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1AbsentTest", Aim.Row("shares-jvm-changed-class"),
+            listOf(orphan, other, first, absentTest("opens(file)"), classOrderByName), buildScript = buildWith(),
+        ) { addExtra(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: the same where the test only asks whether the class file is there,
+    // which attributeReadsStrict counts as a read.
+    @Test
+    fun `under attributeReadsStrict a new class whose class file a test asked after is no class nothing could have found`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1AbsentTest", Aim.Row("shares-jvm-changed-class"),
+            listOf(orphan, other, first, absentTest("Files.exists(file.toPath())"), classOrderByName),
+            buildScript = buildWith() + "\nyoriwake { attributeReadsStrict.set(true) }\n",
+        ) { addExtra(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
     /** A new test class whose constant is private, so it cannot leave the class. */
     private fun addExtraChecks(dir: File, constant: String = "private static final int ONE = 1;") {
         File(dir, "src/test/java/dev/sample/ExtraChecks.java").writeText(
