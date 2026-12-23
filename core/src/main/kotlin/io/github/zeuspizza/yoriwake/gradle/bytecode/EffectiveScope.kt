@@ -28,7 +28,7 @@ internal data class EffectiveScope(val includes: List<String>, val excludes: Lis
      * would read as one nothing touched, and a change to it would leave out the tests that read it.
      */
     fun keptBy(prefixes: List<String>): Boolean = prefixes.isEmpty() || includes.isNotEmpty() && includes.all { include ->
-        val name = include.removeSuffix("*")
+        val name = dotted(include).trimEnd('*')
         name.none { it in "*?:" } && prefixes.any(name::startsWith)
     }
 
@@ -38,6 +38,19 @@ internal data class EffectiveScope(val includes: List<String>, val excludes: Lis
          * that reads as "unknown". Versioned so a format change reads as a different scope.
          */
         const val HEADER = "yoriwake-effective-scope 1"
+
+        /**
+         * [pattern] with dots for slashes. JaCoCo's agent reads `org/acme/` and `org.acme.` as the same
+         * text, in includes and excludes; everything yoriwake compares a pattern with has dots.
+         */
+        fun dotted(pattern: String): String = pattern.replace('/', '.')
+
+        /**
+         * What the name of every class [include] matches begins with: `org.acme` for `org.acme.*`,
+         * however many `*` end it and with slashes too. A wildcard before its end stays in it, so no
+         * class begins with that.
+         */
+        fun prefixOf(include: String): String = dotted(include).trimEnd('*', '?').removeSuffix(".")
 
         const val INCLUDE = "include"
         const val EXCLUDE = "exclude"

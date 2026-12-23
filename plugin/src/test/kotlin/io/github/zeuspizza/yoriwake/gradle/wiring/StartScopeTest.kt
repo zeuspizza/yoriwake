@@ -80,4 +80,13 @@ class StartScopeTest {
         assertEquals(listOf("com.acme", "org.gen"), patterns(listOf("com.acme"), "com.acme.*", "*.core.*", "org.gen.*"))
         assertEquals(listOf("com.acme"), patterns(listOf("com.acme"), "com.ac?e.*"))
     }
+
+    @Test
+    fun `an include with slashes adds the prefix the one with dots adds`() {
+        for (gen in listOf("org/gen/**", "org/gen/*", "org.gen.**")) {
+            assertEquals(listOf("com.acme", "org.gen"), patterns(listOf("com.acme"), "com/acme/**", gen), gen)
+        }
+        assertEquals(listOf("com.acme", "org.gen"), patterns(listOf("com.acme"), "org/gen/**", "org.gen.*"))
+        assertEquals(listOf("com.acme"), patterns(listOf("com.acme"), "**/core/**", "**"))
+    }
 }

@@ -173,10 +173,11 @@ internal object AbsenceEvidence {
     }
 
     /**
-     * JaCoCo's own pattern matcher, so "was this instrumented" is answered exactly as JaCoCo does.
+     * JaCoCo's own pattern matcher, so "was this instrumented" is answered exactly as JaCoCo does. Its
+     * agent compares patterns and class names with slashes; here both have dots.
      */
     private fun matcher(patterns: List<String>, default: String?): WildcardMatcher? = when {
-        patterns.isNotEmpty() -> WildcardMatcher(patterns.joinToString(":"))
+        patterns.isNotEmpty() -> WildcardMatcher(patterns.joinToString(":", transform = EffectiveScope::dotted))
         default != null -> WildcardMatcher(default)
         else -> null
     }

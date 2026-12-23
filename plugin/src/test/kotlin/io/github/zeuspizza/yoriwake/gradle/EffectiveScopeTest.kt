@@ -117,4 +117,30 @@ class EffectiveScopeTest {
         assertFalse(kept(prefixes))
         assertTrue(kept(emptyList(), "*.core.*"))
     }
+
+    @Test
+    fun `a pattern with slashes is the same prefix as one with dots`() {
+        for (include in listOf("org.a.*", "org.a.**", "org/a/*", "org/a/**", "org/a.*", "org.a/**")) {
+            assertEquals("org.a", EffectiveScope.prefixOf(include), include)
+            assertTrue(EffectiveScope(listOf(include), emptyList()).keptBy(listOf("org.a")), include)
+            assertFalse(EffectiveScope(listOf(include), emptyList()).keptBy(listOf("org.ab")), include)
+        }
+        assertEquals("org.a.Outer\$Inner", EffectiveScope.prefixOf("org/a/Outer\$Inner*"))
+        assertEquals("org.a.One", EffectiveScope.prefixOf("org/a/One"))
+        assertEquals("", EffectiveScope.prefixOf("**"))
+        // No class name begins with what is left of these.
+        assertEquals("*.core", EffectiveScope.prefixOf("*.core.*"))
+        assertEquals("**.core", EffectiveScope.prefixOf("**/core/**"))
+        assertFalse(EffectiveScope(listOf("org/a/**", "**/core/**"), emptyList()).keptBy(listOf("org.a", "**.core")))
+        // Records kept by a prefix with slashes hold no class: names have dots.
+        assertFalse(EffectiveScope(listOf("org/a/*"), emptyList()).keptBy(listOf("org/a/")))
+    }
+
+    @Test
+    fun `a pattern with slashes is recorded as the agent had it`() {
+        val scope = EffectiveScope.fromAgentArguments(listOf("$agent=includes=org/a/**:org.b.*,excludes=**/Gen*"))
+
+        assertEquals(EffectiveScope(listOf("org/a/**", "org.b.*"), listOf("**/Gen*")), scope)
+        assertEquals("${EffectiveScope.HEADER}\ninclude\torg.b.*\ninclude\torg/a/**\nexclude\t**/Gen*\n", scope!!.serialize())
+    }
 }

@@ -558,7 +558,7 @@ internal class Recording(
     }
 
     private fun decode(project: MavenProject, execution: MojoExecution, key: String, run: Run, succeeded: Boolean) {
-        val patterns = run.patterns.map { it.removeSuffix("*").removeSuffix("?").removeSuffix(".") }.filter(String::isNotEmpty).distinct()
+        val patterns = run.patterns.map(EffectiveScope::prefixOf).filter(String::isNotEmpty).distinct()
         val buildDirs = session.allProjects.map { it.build.directory }
         val classpath = run.classpath
         DecodeRun(
