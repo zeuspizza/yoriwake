@@ -958,6 +958,26 @@ class ComplementFunctionalTest : FunctionalTestSupport() {
         )
     }
 
+    @Test
+    fun `a record made under a key complements a run with that key, and one without it runs every test`(@TempDir root: File) {
+        val key = System.getenv() + ("YORIWAKE_FINGERPRINT_KEY" to "0123456789abcdef0123456789abcdef")
+        val keyless = System.getenv() - "YORIWAKE_FINGERPRINT_KEY"
+        for ((name, environment) in listOf("same" to key, "other" to keyless)) {
+            val dir = File(root, name).apply { mkdirs() }
+            writeSample(dir, extraBuild = "\ntasks.test { systemProperty(\"db.password\", \"hunter2\") }\n")
+            committed(dir)
+            runner(dir, "test").withEnvironment(key).build()
+            changeAlpha(dir)
+            commit(dir, "change alpha")
+            runner(dir, "test", SELECT, BASE).withEnvironment(key).build()
+
+            val output = runner(dir, "test", COMPLEMENT).withEnvironment(environment).build().output
+
+            assertEquals(if (name == "same") early else everyTest, ranTests(dir), output)
+            if (name == "other") assertContains(output, "the task's configuration")
+        }
+    }
+
     /** A committed sample whose map was recorded at HEAD. */
     private fun captured(dir: File, forkEvery: Boolean = false, parameterised: Boolean = false, extraBuild: String = "", vararg flags: String) {
         writeSample(dir, forkEvery, parameterised, extraBuild)

@@ -409,18 +409,29 @@ internal object SelectionRecord {
     /**
      * A digest of what a task's configuration decides about its tests: its system properties and JVM
      * arguments other than the plugin's own, its include and exclude patterns, and its framework's
-     * filters, each as text.
+     * filters, each as text. A record travels without its map, so no salt keeps a value in it from
+     * being guessed: one [protection] hides is replaced before the digest is made, wherever it
+     * stands ([origins] as in [NamedText.read]), and with none hidden the digest is as it always was.
      */
     fun configurationDigest(
         systemProperties: Map<String, Any?>,
         jvmArgs: List<String>,
         patterns: List<String>,
         frameworkFilter: String?,
+        protection: ValueDigests.Protection = ValueDigests.Protection.NONE,
+        origins: NamedText.Origins = NamedText.Origins.None,
     ): String = sha256(
         systemProperties.filterKeys { !it.startsWith("yoriwake.") }.toSortedMap()
-            .map { (key, value) -> "property $key=$value" } +
-            jvmArgs.map { "jvmArg $it" } + patterns + listOfNotNull(frameworkFilter?.let { "framework $it" })
+            .map { (key, value) -> "property $key=${recordedValue(protection, key, value.toString(), origins)}" } +
+            jvmArgs.map { "jvmArg " + recorded(protection, NamedText.ofArguments(listOf(it), origins)) } + patterns + listOfNotNull(frameworkFilter?.let { "framework $it" })
     )
+
+    /** The [value] of [name] as a configuration's text holds it. */
+    fun recordedValue(protection: ValueDigests.Protection, name: String, value: String, origins: NamedText.Origins = NamedText.Origins.None): String =
+        recorded(protection, NamedText.Builder().named(listOf(name)) { append(NamedText.ofProperty(name, value, origins)) }.build())
+
+    private fun recorded(protection: ValueDigests.Protection, text: NamedText): String =
+        NamedText.mask(text.text, text.spans, { protection.secretName(it.names) }) { span, name, value -> protection.inRecord(name, value, span.openEnded) }
 
     private fun sha256(lines: List<String>): String {
         val digest = MessageDigest.getInstance("SHA-256")

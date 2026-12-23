@@ -318,6 +318,7 @@ internal object SettingsCatalog {
     val dependsOn = extensionOnly("dependsOn", Type.Names, emptyList(), Read.SELECTING)
     val environmentInclude = extensionOnly("environmentInclude", Type.Names, emptyList(), Read.ALWAYS)
     val systemPropertyIgnore = extensionOnly("systemPropertyIgnore", Type.Names, emptyList(), Read.ALWAYS)
+    val secretNames = extensionOnly("secretNames", Type.Names, emptyList(), Read.ALWAYS)
 
     // The settings that close a known gap and are off by default: each runs more tests than the default.
     val loadedClassesStrict = Entry(
@@ -500,7 +501,7 @@ internal object SettingsCatalog {
         narrowDependencies, narrowLineOnlyChanges, testWrittenPathsUnread, measureToll, instrumentedSeconds, uninstrumentedSeconds, replay,
         fullRunBranches, fullRunEveryBuilds, fullRunEveryDays, largeChangeThreshold, pathIgnore, pathIgnoreDefaults,
         pathIgnoreNodeStrict, stampedFiles, stampedConstants, notReadByTests, dependsOn, environmentInclude,
-        systemPropertyIgnore, loadedClassesStrict, normalizationStrict, nativeReviewedStrict,
+        systemPropertyIgnore, secretNames, loadedClassesStrict, normalizationStrict, nativeReviewedStrict,
         editedTestClassStrict, otherModulesStrict, ideStateStrict, lineEndingsStrict, javaAgentStrict,
         nestedLauncherStrict, wrappedActionsStrict, buildOutputStrict, aliasReadsStrict, strict,
     )

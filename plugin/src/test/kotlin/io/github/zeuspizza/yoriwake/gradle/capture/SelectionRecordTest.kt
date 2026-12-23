@@ -784,4 +784,24 @@ class SelectionRecordTest {
         }
         assertEquals(null, complemented("tests-named").mismatch)
     }
+
+    @Test
+    fun `the configuration holds a secret by its key or its presence, and as before when none is hidden`() {
+        val key = "0123456789abcdef0123456789abcdef"
+        fun digest(value: String, protection: ValueDigests.Protection? = null): String {
+            val properties = mapOf("db.password" to value, "mode" to "a")
+            val arguments = listOf("-Ddb.password=$value", "-javaagent:x.jar=token=$value")
+            return if (protection == null) SelectionRecord.configurationDigest(properties, arguments, emptyList(), null)
+            else SelectionRecord.configurationDigest(properties, arguments, emptyList(), null, protection)
+        }
+        val keyed = { ValueDigests.Protection(emptyList(), key) }
+        val withheld = { ValueDigests.Protection(listOf("db.password", "token"), null) }
+        assertEquals(digest("a"), digest("a", ValueDigests.Protection(emptyList(), null)))
+        assertNotEquals(digest("a"), digest("a", keyed()))
+        assertEquals(digest("a", keyed()), digest("a", keyed()))
+        assertNotEquals(digest("a", keyed()), digest("b", keyed()))
+        assertNotEquals(digest("a", keyed()), digest("a", withheld()))
+        assertEquals(digest("a", withheld()), digest("b", withheld()))
+        assertNotEquals(digest("a", withheld()), digest("", withheld()))
+    }
 }

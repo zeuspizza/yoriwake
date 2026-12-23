@@ -1,6 +1,8 @@
 package io.github.zeuspizza.yoriwake.maven
 
+import io.github.zeuspizza.yoriwake.gradle.capture.NamedText
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
+import io.github.zeuspizza.yoriwake.gradle.capture.ValueDigests
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
 import java.io.File
@@ -33,6 +35,9 @@ internal object MavenStamp {
         text: TrackedText,
         /** See [SelectionRecord.Reading]. */
         readByPath: ((recorded: String?) -> String)? = null,
+        /** Which values the record may not hold a guessable digest of, and what each was made from. */
+        protection: ValueDigests.Protection = ValueDigests.Protection.NONE,
+        origins: NamedText.Origins = NamedText.Origins.None,
     ): SelectionRecord.Reading {
         val top = git.run(listOf("rev-parse", "--show-toplevel"))?.firstOrNull()
         val buildRoot = top?.let { runCatching { root.canonicalFile.relativeTo(File(it).canonicalFile).invariantSeparatorsPath }.getOrNull() }
@@ -48,6 +53,8 @@ internal object MavenStamp {
                 hostArguments.filter { !it.startsWith("-Dyoriwake.") },
                 filters.sorted(),
                 null,
+                protection,
+                origins,
             ),
             readByPath = readByPath,
         ) {

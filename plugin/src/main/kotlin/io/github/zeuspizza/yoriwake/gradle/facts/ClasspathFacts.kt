@@ -217,7 +217,8 @@ internal fun classpathFacts(
 internal fun handedPaths(test: Test, rootDir: File, moduleDirs: Map<String, String>, buildPath: String): Set<File> {
     val workingDir = test.workingDir
     val values = io.github.zeuspizza.yoriwake.gradle.capture.JvmArgFiles.expand(test.allJvmArgs, workingDir) +
-        test.environment.values.map { it?.toString().orEmpty() }
+        // The configuration cache stores the answer, and the key names no path.
+        test.environment.filterKeys { !io.github.zeuspizza.yoriwake.gradle.capture.ValueDigests.isKeyVariable(it) }.values.map { it?.toString().orEmpty() }
     val inputs = checkNotNull(earlyFiles(test.inputs.files)) { "the test task's inputs could not be listed" }
     // The classpath's own are told by its resolution; another input's by the project's directory.
     val others = (inputs.projects - checkNotNull(earlyFiles(test.classpath)) { "the test classpath could not be listed" }.projects)

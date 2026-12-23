@@ -468,4 +468,145 @@ class EnvironmentFingerprintTest {
         EnvironmentFingerprint.amendPending(mapDir, mapOf("strict.javaAgentStrict" to "apm.jar"))
         assertFalse(File(mapDir, EnvironmentFingerprint.PENDING_FILE).exists(), "a run that records nothing keeps nothing pending")
     }
+
+    private val key = "0123456789abcdef0123456789abcdef"
+    private val otherKey = "fedcba9876543210fedcba9876543210"
+
+    private fun secretRules(vararg listed: String) = EnvironmentFingerprint.Rules(
+        emptyList(), listOf("API_TOKEN"), "/work/checkout", "/home/ci/.gradle", "/home/ci", secretNames = listed.toList(),
+    )
+
+    private fun withToken(value: String?) = view(environment = listOfNotNull(value?.let { "API_TOKEN" to it }).toMap())
+
+    private fun recordedUnderKey(recorded: EnvironmentFingerprint.View, rules: EnvironmentFingerprint.Rules, key: String?) {
+        File(mapDir, AgentContract.POSITIONS_FILE).writeText(Tsv.join("run/worker-1", "1", "t") + "\n")
+        EnvironmentFingerprint.writePending(mapDir, recorded, rules, rules.protection(key))
+        EnvironmentFingerprint.write(mapDir, emptyList(), listOf("run/worker-1"), EnvironmentFingerprint.readPending(mapDir))
+    }
+
+    private fun verdict(value: String?, rules: EnvironmentFingerprint.Rules, key: String?) =
+        EnvironmentFingerprint.check(mapDir, withToken(value), rules, key).verdict
+
+    @Test
+    fun `a secret recorded before it was protected still matches, listed or not, with a key or without`() {
+        recordedUnderKey(withToken("a"), secretRules(), null)
+        for (rules in listOf(secretRules(), secretRules("API_TOKEN"))) for (reader in listOf(null, key)) {
+            assertEquals(Verdict.Matches, verdict("a", rules, reader))
+            assertIs<Verdict.Changed>(verdict("b", rules, reader))
+        }
+    }
+
+    @Test
+    fun `a keyed secret matches and differs under its key, and without it runs everything naming why`() {
+        recordedUnderKey(withToken("a"), secretRules(), key)
+        assertEquals(Verdict.Matches, verdict("a", secretRules(), key))
+        assertEquals("env:API_TOKEN", (verdict("b", secretRules(), key) as Verdict.Changed).component)
+        // A fork, which has neither.
+        assertIs<Verdict.Changed>(verdict(null, secretRules(), null))
+        assertIs<Verdict.Changed>(verdict("", secretRules(), null))
+
+        val keyless = (verdict("a", secretRules(), null) as Verdict.Unrecorded).reason
+        assertContains(keyless, "env:API_TOKEN was recorded under YORIWAKE_FINGERPRINT_KEY, which is not set here")
+        assertContains((verdict("a", secretRules(), otherKey) as Verdict.Unrecorded).reason, "another key here")
+        assertFalse(key in keyless)
+    }
+
+    @Test
+    fun `a difference beside a secret that cannot be compared is the one named`() {
+        recordedUnderKey(withToken("a"), secretRules(), key)
+        val now = view(jvmArgs = listOf("-Dfile.encoding=UTF-8", "-Dzone=1"), environment = mapOf("API_TOKEN" to "a"))
+        assertIs<Verdict.Changed>(EnvironmentFingerprint.check(mapDir, now, secretRules(), null).verdict)
+    }
+
+    @Test
+    fun `a withheld secret is compared for being set, empty or unset only`() {
+        recordedUnderKey(withToken("a"), secretRules("API_TOKEN"), null)
+        assertEquals(Verdict.Matches, verdict("b", secretRules("API_TOKEN"), null))
+        assertIs<Verdict.Changed>(verdict("", secretRules("API_TOKEN"), null))
+        assertIs<Verdict.Changed>(verdict(null, secretRules("API_TOKEN"), null))
+    }
+
+    @Test
+    fun `a property handed a listed variable's value under another name is withheld too`() {
+        fun handed(host: String, password: String) = view(
+            jvmArgs = listOf("-Ddb.url=jdbc://$host/app?password=$password", "-Dmode=$password"),
+            environment = mapOf("DB_URL" to "x:$password@h"),
+        )
+            .copy(origins = object : NamedText.Origins {
+                override fun of(place: String, value: String) =
+                    value.indexOf(password).let { listOf(NamedText.Span(it, it + password.length, listOf("DB"))) }
+            })
+        val rules = EnvironmentFingerprint.Rules(
+            emptyList(), listOf("DB_URL"), "/work/checkout", "/home/ci/.gradle", "/home/ci", secretNames = listOf("DB"),
+        )
+        recordedUnderKey(handed("one", "hunter2"), rules, null)
+        assertContains(mapFiles(), "secret:env:DB_URL/DB\tset")
+        assertContains(mapFiles(), "secret:sys:db.url/DB\tset")
+        assertContains(mapFiles(), "secret:sys:mode/DB\tset")
+
+        assertEquals(Verdict.Matches, EnvironmentFingerprint.check(mapDir, handed("one", "hunter3"), rules, null).verdict)
+        // What stands beside the secret is still compared.
+        val moved = EnvironmentFingerprint.check(mapDir, handed("two", "hunter2"), rules, null).verdict
+        assertEquals("sys:db.url", (moved as Verdict.Changed).component)
+        val ignoring = EnvironmentFingerprint.Rules(listOf("db.url", "mode"), emptyList(), "/work/checkout", "/home/ci/.gradle", "/home/ci")
+        assertEquals(Verdict.Matches, EnvironmentFingerprint.check(mapDir, view(jvmArgs = emptyList(), environment = emptyMap()), ignoring, null).verdict)
+    }
+
+    @Test
+    fun `a partial recording under a protection drops the rows made without it, and one without keeps all`() {
+        fun partial(rules: EnvironmentFingerprint.Rules): Boolean {
+            recordedUnderKey(withToken("a"), secretRules(), null)
+            EnvironmentFingerprint.writePending(mapDir, withToken("a"), rules, rules.protection(null))
+            return EnvironmentFingerprint.write(
+                mapDir, listOf("run/worker-1"), listOf("later/worker-1"), EnvironmentFingerprint.readPending(mapDir),
+            )
+        }
+        assertFalse(partial(secretRules()))
+        assertContains(File(mapDir, AgentContract.ENVIRONMENT_FILE).readText(), "run/worker-1")
+        assertTrue(partial(secretRules("API_TOKEN")))
+        assertFalse("run/worker-1" in File(mapDir, AgentContract.ENVIRONMENT_FILE).readText())
+        // The dropped row's JVM still has tests in the map, so the next run is full.
+        assertIs<Verdict.Unrecorded>(verdict("a", secretRules("API_TOKEN"), null))
+    }
+
+    @Test
+    fun `the key's variable is compared by no listing`() {
+        val rules = EnvironmentFingerprint.Rules(emptyList(), listOf("YORIWAKE_FINGERPRINT_KEY", "YORIWAKE_*"), "/w", "/g", "/h")
+        recordedUnderKey(view(environment = mapOf("YORIWAKE_FINGERPRINT_KEY" to key)), rules, key)
+        assertFalse("YORIWAKE_FINGERPRINT_KEY" in mapFiles(), mapFiles())
+    }
+
+    @Test
+    fun `a secret variable the tests read is never suggested for listing on its own`() {
+        File(mapDir, AgentContract.ENV_READS_FILE).writeText("API_KEY\nDB_MODE\nLDAP\nYORIWAKE_FINGERPRINT_KEY\n")
+        val rules = EnvironmentFingerprint.Rules(emptyList(), emptyList(), "/w", "/g", "/h", secretNames = listOf("LDAP"))
+        val lines = EnvironmentFingerprint.uncomparedReads(mapDir, rules)
+        assertContains(lines[0], "not compared: DB_MODE; list them in environmentInclude")
+        assertContains(lines[1], "secret by their names: API_KEY, LDAP; to compare them under YORIWAKE_FINGERPRINT_KEY")
+        assertEquals(2, lines.size, "$lines")
+    }
+
+    @Test
+    fun `a property given twice is read value by value, so what each was made from is still told`() {
+        val origins = object : NamedText.Origins {
+            override fun of(place: String, value: String) =
+                if (place == "auth" && value == "hunter2") listOf(NamedText.Span(0, value.length, listOf("DB_PASSWORD"))) else emptyList()
+        }
+        val twice = view(jvmArgs = listOf("-Dauth=hunter2", "-Dauth=hunter2"), environment = emptyMap()).copy(origins = origins)
+        val listed = EnvironmentFingerprint.Rules(emptyList(), emptyList(), "/w", "/g", "/h", secretNames = listOf("DB_PASSWORD"))
+        val salt = ByteArray(32)
+        val components = EnvironmentFingerprint.compute(twice, salt, listed, listed.protection(null)).components
+        assertEquals("set", components["secret:sys:auth/DB_PASSWORD"])
+        assertFalse(EnvironmentFingerprint.digest(salt, "sys:auth", "hunter2\u0000hunter2") in components.values)
+    }
+
+    @Test
+    fun `a listed option in one value of a property hides no change to the property's other value`() {
+        val listed = EnvironmentFingerprint.Rules(emptyList(), emptyList(), "/w", "/g", "/h", secretNames = listOf("token"))
+        fun components(mode: String) = EnvironmentFingerprint.compute(
+            view(jvmArgs = listOf("-Dopts=token=abc", "-Dopts=mode=$mode"), environment = emptyMap()), ByteArray(32), listed, listed.protection(null),
+        ).components
+        assertEquals("set", components("a")["secret:sys:opts/token"])
+        assertFalse(components("a")["sys:opts"] == components("b")["sys:opts"])
+    }
 }

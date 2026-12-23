@@ -299,6 +299,7 @@ MAVEN_REPLAY_MOJO = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Re
 MAVEN_EARLIER = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/EarlierExecutions.kt"
 MAVEN_EXPLAIN = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ExplainMojo.kt"
 MAVEN_CLASSPATH_VIEWS = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ClasspathViews.kt"
+MAVEN_POM_ORIGINS = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/PomOrigins.kt"
 MAVEN_EXPRESSIONS = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Expressions.kt"
 MAVEN_FORK_SYSTEM_PROPERTIES = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/ForkSystemProperties.kt"
 MAVEN_BUILD_CACHE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/BuildCache.kt"
@@ -320,6 +321,10 @@ CLASS_FILE_CEILING = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/c
 JACOCO_SWAP = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/JacocoSwap.kt"
 COORDINATE_DIFF = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/CoordinateDiff.kt"
 DEPENDENCY_RULE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/DependencyRule.kt"
+SECRET_PARTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/SecretParts.kt"
+NAMED_TEXT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/NamedText.kt"
+VALUE_DIGESTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/ValueDigests.kt"
+JVM_RECORDS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/JvmRecords.kt"
 TEST_INPUTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/TestInputs.kt"
 CLASSPATH_RECORD = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ClasspathRecord.kt"
 SCHEDULE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/Schedule.kt"
@@ -680,6 +685,8 @@ def unit_suite():
          # The JVM argument files a test JVM is started with, and the fingerprint they feed.
          "--tests", "*JvmArgFilesTest*", "--tests", "*EnvironmentFingerprintTest*",
          "--tests", "*JavaAgentsTest*",
+         # How a value is kept and compared when its name is secret, and that no file holds a guessable digest of one.
+         "--tests", "*ValueDigestsTest*", "--tests", "*SecretsInAMapTest*",
          # Map provenance: the digest a trusted-map list is compared with, and the list of files it
          # covers.
          "--tests", "*MapProvenanceTest*", "--tests", "*MapFilesReadTest*",
@@ -853,11 +860,12 @@ def maven_unit_suite():
     """The Maven plugin's unit tests of the classpath digest a Maven build stamps its record with,
     of the entry jar it nests, of the test results a replayed build reports, of what the trial
     refuses before any build, of where the agent jar is extracted, of the framework an execution is
-    reported on, of the build's own JaCoCo file, of the packages its classes add to the scope, and of
-    the warnings a goal prints before its tests."""
+    reported on, of the build's own JaCoCo file, of the packages its classes add to the scope, of the
+    warnings a goal prints before its tests, and of what a POM's values were made from."""
     done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--tests", "*McpJarBundleTest*", "--tests", "*ReplayTrialTest*", "--tests", "*TrialChecksTest*", "--tests", "*AgentJarLocationTest*",
                    "--tests", "*RunDeclinesTest*", "--tests", "*HostCoverageTest*", "--tests", "*CompiledScopeTest*",
-                   "--tests", "*PackagedGoalsTest*", "--tests", "*LicenceWalkTest*", "--tests", "*BuildControlTest*", "--rerun"])
+                   "--tests", "*PackagedGoalsTest*", "--tests", "*LicenceWalkTest*", "--tests", "*BuildControlTest*",
+                   "--tests", "*ExpressionsTest*", "--rerun"])
     if done.returncode == 0:
         return []
     lines = (done.stdout + done.stderr).splitlines()
@@ -872,7 +880,8 @@ def maven_unit_suite():
 def dependency_suite():
     """The dependency-bump classifier and rule: which build-file lines are a version bump, and which
     readers of a bumped value refuse."""
-    done = gradle([":plugin:test", "--tests", "*CoordinateDiffTest*", "--tests", "*DependencyRuleTest*", "--rerun"])
+    done = gradle([":plugin:test", "--tests", "*CoordinateDiffTest*", "--tests", "*DependencyRuleTest*",
+                   "--tests", "*capture.TestInputsTest*", "--rerun"])
     if done.returncode == 0:
         return []
     lines = (done.stdout + done.stderr).splitlines()
@@ -3562,9 +3571,9 @@ MUTATIONS = [
     # The two tasks hand the test JVM's arguments over in memory: a file of them outlives a killed
     # build, with any password among them.
     ("the test JVM's arguments are written beside the map", TEST_TASK_WIRING,
-     "            val handOver = { arguments.get().handOver(mapDir, IsolatedPick.withoutDebugger(test.allJvmArgs)) }",
-     "            val handOver = { File(mapDir, \"handed.txt\").writeText(test.allJvmArgs.joinToString()); "
-     "arguments.get().handOver(mapDir, IsolatedPick.withoutDebugger(test.allJvmArgs)) }",
+     "                arguments.get().handOver(mapDir, IsolatedPick.withoutDebugger(test.allJvmArgs))\n",
+     "                File(mapDir, \"handed.txt\").writeText(test.allJvmArgs.joinToString())\n"
+     "                arguments.get().handOver(mapDir, IsolatedPick.withoutDebugger(test.allJvmArgs))\n",
      functional_suite, "a budgeted recording writes no JVM argument to a file of the project"),
     ("arguments an earlier release left beside the map stay while the tests run", TEST_TASK_WIRING,
      "            observation.delete()\n            deleteLeftHandOff(mapDir)\n",
@@ -3792,8 +3801,10 @@ MUTATIONS = [
     # A path touched during a dating capture stays in the change set until the next one.
     # Anchored on the decode handing the whole re-observation through.
     ("a tree that moved during a capture is trusted", DECODE_RUN,
-     "                        WorkingTree.readStart(startStats, pending?.statsId),\n                        ideStateStrict = ideStateStrict,\n                    )\n",
-     "                        WorkingTree.readStart(startStats, pending?.statsId),\n                        ideStateStrict = ideStateStrict,\n                    )?.let { "
+     "                        WorkingTree.readStart(startStats, pending?.statsId),\n                        ideStateStrict = ideStateStrict,\n"
+     "                        hidden = { path, sha -> WorkingTree.hiddenForm(mapDir, protection, path, sha) },\n                    )\n",
+     "                        WorkingTree.readStart(startStats, pending?.statsId),\n                        ideStateStrict = ideStateStrict,\n"
+     "                        hidden = { path, sha -> WorkingTree.hiddenForm(mapDir, protection, path, sha) },\n                    )?.let { "
      "WorkingTree.Reobserved(WorkingTree.readStart(datedSnapshot, pending?.snapshotId) ?: it.undated, it.moved) }\n",
      functional_suite, "a file edited during a capture stays in the change set until the next capture"),
     ("a start snapshot another build rewrote is read", WORKING_TREE,
@@ -3969,8 +3980,8 @@ MUTATIONS = [
      "SelectionRecord.Start(start.token, start.stamp, start.stamp.configuration)",
      functional_suite, "a system property only the selecting run's doFirst sets runs every test in the complement"),
     ("a complement run's last look never compares the configuration", LAST_LOOK,
-     "            configurationMoved(copy) { configurationOf(test, agentArgument, strict) }",
-     "            configurationMoved(copy) { configurationOf(test, agentArgument, strict) }.takeIf { false }",
+     "            configurationMoved(copy) { configurationOf(test, agentArgument, secretNames.getOrElse(emptyList()), strict) }",
+     "            configurationMoved(copy) { configurationOf(test, agentArgument, secretNames.getOrElse(emptyList()), strict) }.takeIf { false }",
      functional_suite, "a JVM argument only the complement's doFirst adds runs every test, naming the configuration"),
     # The agent's absolute path differs between checkouts: kept in the late digest, it forces every
     # complement run in another job.
@@ -3986,7 +3997,7 @@ MUTATIONS = [
      "            test.logger.info(\"[yoriwake] ${test.path}: --fail-fast drops the results of tests that finish after the first failure, so this run leaves no selection record\")\n"
      "            return\n"
      "        }\n"
-     "        val failure = addLateConfiguration(mapDir) { configurationOf(test, agentArgument, strict) }\n"
+     "        val failure = addLateConfiguration(mapDir) { configurationOf(test, agentArgument, secretNames.getOrElse(emptyList()), strict) }\n"
      "        if (failure != null) {\n"
      "            test.logger.info(\"[yoriwake] ${test.path}: the selection record's start could not be completed ($failure), so this run leaves no selection record\")\n"
      "            return\n"
@@ -3997,7 +4008,7 @@ MUTATIONS = [
      "            test.logger.info(\"[yoriwake] ${test.path}: --fail-fast drops the results of tests that finish after the first failure, so this run leaves no selection record\")\n"
      "            return\n"
      "        }\n"
-     "        val failure = addLateConfiguration(mapDir) { configurationOf(test, agentArgument, strict) }\n"
+     "        val failure = addLateConfiguration(mapDir) { configurationOf(test, agentArgument, secretNames.getOrElse(emptyList()), strict) }\n"
      "        if (failure != null) {\n"
      "            test.logger.info(\"[yoriwake] ${test.path}: the selection record's start could not be completed ($failure), so this run leaves no selection record\")\n"
      "            return\n"
@@ -6469,11 +6480,11 @@ MUTATIONS = [
      "            runCatching { Unit }\n",
      functional_suite, "under javaAgentStrict a map recorded without it, or with an agent attached, runs every test once"),
     ("a strict setting is compared with a map that says nothing of it as absent", ENVIRONMENT_FINGERPRINT,
-     "                    component.startsWith(STRICT) -> component in current.components\n",
+     "                    component.startsWith(STRICT) -> component in current.plain\n",
      "                    component.startsWith(STRICT) -> false\n",
      unit_suite, "a map recorded without a strict setting is no match for a run with it, and a run without it compares nothing of it"),
     ("a run without a strict setting compares what a map says of it", ENVIRONMENT_FINGERPRINT,
-     "                    component.startsWith(STRICT) -> component in current.components\n",
+     "                    component.startsWith(STRICT) -> component in current.plain\n",
      "                    component.startsWith(STRICT) -> true\n",
      unit_suite, "a map recorded without a strict setting is no match for a run with it, and a run without it compares nothing of it"),
     ("a complement refused for how its test JVM starts says it left tests out", SELECTION_RECORD,
@@ -6575,6 +6586,10 @@ MUTATIONS = [
      "                changed >= since -> WRITTEN\n",
      "",
      unit_suite, "a file written while the tests ran is named for its readers on every run, unless stampedFiles lists it"),
+    ("a secret file under a build directory leaves a digest anybody can recompute", READ_BY_PATH,
+     "                hides(path.substringBefore(\"!/\")) -> HIDDEN\n",
+     "",
+     unit_suite, "a file named as secret leaves no digest, and its readers run on every run"),
     ("a file copied in with an old time passes for one the tests read", READ_BY_PATH,
      "        return maxOf(modified, changed)\n",
      "        return minOf(modified, changed)\n",
@@ -7159,10 +7174,135 @@ MUTATIONS = [
      "            val names = s.extension { it.environmentInclude.getOrElse(emptyList()) }.orEmpty()",
      "            val names = emptyList<String>()",
      functional_suite, "a listed variable with another value runs everything"),
-    ("a system property's value is stored in plain text", ENVIRONMENT_FINGERPRINT,
-     "                else -> components[PROPERTY + name] = digest(salt, PROPERTY + name, rules.normalize(value))",
-     "                else -> components[PROPERTY + name] = rules.normalize(value)",
+    ("a system property's value is stored in plain text", SECRET_PARTS,
+     "} + (component to EnvironmentFingerprint.digest(salt, component, rest))",
+     "} + (component to rest.ifEmpty { \"-\" })",
      functional_suite, "another value of a system property runs everything, and no value is printed or stored"),
+    # SECRETS IN A MAP. Whoever reads a map can test guesses against a digest it can recompute.
+    ("a secret stays in the digest of a text it is part of", SECRET_PARTS,
+     "component, text, normalize, { protection.secretName(it.names, it.file) },",
+     "component, text, normalize, { null },",
+     unit_suite, "with a key, or with the names listed, the right guess is found nowhere and neither the value nor the key is written"),
+    ("a listed file's content digest stays in the snapshot", WORKING_TREE,
+     "        if (protection.hidesFile(path)) protection.fileForm(",
+     "        if (false) protection.fileForm(",
+     unit_suite, "with a key, or with the names listed, the right guess is found nowhere and neither the value nor the key is written"),
+    ("a secret stays in the selection record's digest", SELECTION_RECORD,
+     "text.spans, { protection.secretName(it.names) })",
+     "text.spans, { null })",
+     unit_suite, "the configuration holds a secret by its key or its presence, and as before when none is hidden"),
+    ("a missing key reads as a match", VALUE_DIGESTS,
+     "                key == null -> Match.NO_KEY",
+     "                key == null -> Match.SAME",
+     unit_suite, "each reader tells of each form what its key allows, and never takes a missing key for a match"),
+    ("a build edit a key is missing for is judged by its text", DEPENDENCY_RULE,
+     "            is Effect.Uncomparable -> return Verdict.Forced(",
+     "            is Effect.Uncomparable -> return if (inputs.context.narrowDependencies) null else Verdict.Forced(",
+     dependency_suite, "an effect that cannot be compared for want of the key forces, with the flag or without"),
+    ("another key reads as a match", VALUE_DIGESTS,
+     "+ \":\") -> Match.OTHER_KEY",
+     "+ \":\") -> Match.SAME",
+     unit_suite, "each reader tells of each form what its key allows, and never takes a missing key for a match"),
+    ("a file that could not be read matches itself", VALUE_DIGESTS,
+     "        content == UNREADABLE || recorded == UNREADABLE -> Match.DIFFERENT",
+     "        content == UNREADABLE || recorded == UNREADABLE -> Match.SAME",
+     unit_suite, "a file that cannot be read is never the same, and an empty one is not told by its known digest"),
+    ("an environment no key could compare matches", ENVIRONMENT_FINGERPRINT,
+     "        return Check(uncomparable?.let(Verdict::Unrecorded) ?: Verdict.Matches, current.ignored)",
+     "        return Check(Verdict.Matches, current.ignored)",
+     unit_suite, "a keyed secret matches and differs under its key, and without it runs everything naming why"),
+    ("test inputs no key could compare match", TEST_INPUTS,
+     "        return uncomparable?.let(Verdict::Uncomparable) ?: Verdict.Matches",
+     "        return Verdict.Matches",
+     dependency_suite, "a secret among the joined properties is a component of its own, and both sides still compare"),
+    ("a hidden file that cannot be compared has not moved", WORKING_TREE,
+     "if (recorded is Hidden) now is Present && sameHidden(path, recorded.form, now.sha)",
+     "if (recorded is Hidden) now is Present",
+     unit_suite, "an environment file is kept hidden with a protection, and moves as it did by what a reader can compare"),
+    ("a reverted edit to a listed file is withheld", WORKING_TREE,
+     "                path in pinned && !ValueDigests.isKeyed(form) -> Unknown",
+     "                false -> Unknown",
+     unit_suite, "a listed file git tracks that was edited when recorded counts as moved once the edit is reverted"),
+    ("what follows a withheld option is hidden with it", VALUE_DIGESTS,
+     "            openEnded && !value.isNullOrEmpty() -> UNTOLD",
+     "            false -> UNTOLD",
+     unit_suite, "a withheld option whose end is not told hides nothing of what follows it"),
+    ("text written after a withheld option is not told", SECRET_PARTS,
+     "                part.openEnded && ValueDigests.isWithheld(form)",
+     "                false && ValueDigests.isWithheld(form)",
+     unit_suite, "a withheld option whose end is not told hides nothing of what follows it"),
+    ("two secrets that change places compare the same", SECRET_PARTS,
+     '            "\\u0001$normalized\\u0001"',
+     '            "\\u0001"',
+     unit_suite, "two secrets that change places are a change"),
+    ("a glob for variables hides a source file", VALUE_DIGESTS,
+     "PathGlob.problem(it) == null && PathGlob.matches(it, path)",
+     "Glob.matches(it, path)",
+     unit_suite, "a glob written for variables hides no source file, and a file is listed by its path or an Ant-style glob"),
+    ("a partial recording keeps the rows made without its protection", JVM_RECORDS,
+     "            .partition { protection == null || ",
+     "            .partition { true || ",
+     unit_suite, "a partial recording under a protection drops the rows made without it, and one without keeps all"),
+    ("a key short enough to guess is used", VALUE_DIGESTS,
+     "require(key.length >= MIN_KEY_LENGTH) {",
+     "require(true) {",
+     unit_suite, "a key of few different characters is refused as a short one is, and neither is quoted"),
+    ("a secret the POM hands on under another name is not told", MAVEN_POM_ORIGINS,
+     "written[place].orEmpty().filter { fits(it, value) }",
+     "emptySet<String>().filter { fits(it, value) }",
+     maven_unit_suite, "what a value was made from is told by what the POM writes at that place, and by nothing that reads alike"),
+    ("a value the POM writes more than one way at a place passes for the secret", MAVEN_POM_ORIGINS,
+     "if (each.all { span in it }) span else",
+     "if (true) span else",
+     maven_unit_suite, "a value a place holds more than one way is not told from the secret it equals"),
+    ("a variable made from a secret is digested whole", ENVIRONMENT_FINGERPRINT,
+     "?.let { NamedText.read(it, view.origins, name) }",
+     "?.let { NamedText.read(it) }",
+     unit_suite, "a property handed a listed variable's value under another name is withheld too"),
+    ("a POM with a byte order mark tells of no secret", MAVEN_POM_ORIGINS,
+     "        starts(0xEF, 0xBB, 0xBF) -> after(3, Charsets.UTF_8)",
+     "        starts(0xEF, 0xBB, 0xBF) -> after(0, Charsets.UTF_8)",
+     maven_unit_suite, "a POM is read as Maven reads it, by its byte order mark or its declared encoding"),
+    ("a POM nobody could read passes for one without expressions", MAVEN_POM_ORIGINS,
+     "visit(parsedPom(pom) ?: error(",
+     "visit(parsedPom(pom) ?: return@forEach) ; if (false) (error(",
+     maven_unit_suite, "a POM that cannot be read is an error, never a value made from nothing"),
+    ("a piece of a secret's value is reported as a name", NAMED_TEXT,
+     " && left(span)) taken += ",
+     " && left(span) && false) taken += ",
+     unit_suite, "a piece of a secret's value that reads as a name is not reported as one"),
+    ("a withheld option hides what a bracket or a hash sets apart from it", NAMED_TEXT,
+     "quoted == null && !WHOLE.matches(",
+     "quoted == null && SEPARATOR.containsMatchIn(",
+     unit_suite, "a withheld option whose end is not certain never hides a change to what follows it"),
+    ("a record made while another project listed the name passes for this project's", VALUE_DIGESTS,
+     "(names + \"\\u0001\" + paths + \"\\u0001\" + keyId(key, salt).orEmpty())",
+     "((names + paths).distinct().sorted() + keyId(key, salt).orEmpty())",
+     unit_suite, "a record made while only another project listed the name says so"),
+    ("the file Surefire hands its test JVM every property in is digested", TEST_INPUTS,
+     "            .filterNot { SUREFIRE_HAND_OVER.matches(it.substringAfterLast('/')) }\n",
+     "",
+     dependency_suite, "the files Surefire hands its test JVM, all system properties in one, are no file a test read"),
+    ("a listed file git tracks below a build directory is withheld after an edit", WORKING_TREE,
+     "        val pinned = tracked.keys + said.tracked.split('\\u0000')",
+     "        val pinned = tracked.keys",
+     unit_suite, "a listed file git tracks that was edited when recorded counts as moved once the edit is reverted"),
+    ("a value is not told by the attribute that names it", MAVEN_EXPRESSIONS,
+     "named.takeIf { node.children.isEmpty() }, node.name)",
+     "node.name)",
+     maven_unit_suite, "a secret in a configuration is named by its element, its attribute, the name beside it, an option or its expression"),
+    ("an argument made whole from a property hides its secret from the record", NAMED_TEXT,
+     "NamedText(it.text, whole + it.spans)",
+     "it",
+     unit_suite, "a whole argument made from a secret is told by it, and only the value's part of it is hidden"),
+    ("the configuration cache keeps the variables a budgeted recording was configured with", ISOLATED_COMPANION,
+     "            task.workingDir = source.workingDir\n",
+     "            task.workingDir = source.workingDir\n            task.environment = source.environment\n",
+     functional_suite, "a reused configuration cache entry starts both tasks' tests with the variables of now, not of the build that stored it"),
+    ("Maven's start file holds a listed file's digest", MAVEN_RECORDING,
+     "{ path -> protection.hidesFile(path) }",
+     "{ false }",
+     maven_suite, "the start file a cache of the maps keeps holds nothing of a listed file"),
     ("the OS version in a system property is compared", ENVIRONMENT_FINGERPRINT,
      '            return osVersionToken?.replace(paths, "<os-version>") ?: paths',
      "            return paths",
@@ -7189,8 +7329,8 @@ MUTATIONS = [
     # Gradle lists the properties it sets ahead of an argument file and sets them after the JVM
     # starts, so the last value on the list is not always the one a test sees.
     ("a property given twice is compared by its last value only", ENVIRONMENT_FINGERPRINT,
-     '        properties.mapValues { it.value.joinToString("\\u0000") }',
-     "        properties.mapValues { it.value.last() }",
+     "                    given.forEachIndexed { i, value ->",
+     "                    given.takeLast(1).forEachIndexed { i, value ->",
      unit_suite, "a property given twice is compared by both values"),
     # NEW JDK RELEASES. A class or test JVM newer than a reader of it must be refused by
     # name; without the check the run still forces, but as an unreadable digest or as nothing.
@@ -7989,8 +8129,8 @@ MUTATIONS = [
      maven_suite, "a user property left out by systemPropertyIgnore narrows"),
     # Surefire promotes its own failure and report switches too; no test runs differently by them.
     ("a Maven failure flag is compared", MAVEN_RECORDING,
-     "Settings.Environment(configured.systemPropertyIgnore + BUILD_CONTROL_PROPERTIES, configured.environmentInclude)",
-     "configured",
+     "                configured.systemPropertyIgnore + BUILD_CONTROL_PROPERTIES, configured.environmentInclude, configured.secretNames,",
+     "                configured.systemPropertyIgnore, configured.environmentInclude, configured.secretNames,",
      maven_suite, "a flag that only says how to treat a failure narrows, and explain says so"),
     ("a Maven module's environmentInclude is not handed to the comparison", MAVEN_RECORDING,
      "                lists.systemPropertyIgnore + SESSION_DIRECTORIES, lists.environmentInclude, root.path,",
@@ -8167,8 +8307,8 @@ MUTATIONS = [
      "",
      maven_suite, "a POM property that is a switch for treating failures runs nothing extra"),
     ("a failure switch in a POM's properties is compared by the parameter that reads it", MAVEN_RECORDING,
-     "canonical(configuration, BUILD_CONTROL.keys)",
-     "canonical(configuration)",
+     "canonical(configuration, fork.origins(project), BUILD_CONTROL.keys)",
+     "canonical(configuration, fork.origins(project))",
      maven_suite, "a POM property that is a switch for treating failures runs nothing extra"),
     ("a failure switch in a POM's properties is compared by an earlier test execution", MAVEN_EARLIER,
      "BUILD_CONTROL.keys else emptySet()",
@@ -8637,12 +8777,12 @@ MUTATIONS = [
      "        return emptyList()",
      functional_suite, "a file the build writes while configuring, read by path, runs its reader when the build changes it"),
     ("the Surefire configuration is not compared", MAVEN_RECORDING,
-     '            components["configuration"] = configuration',
-     '            components["configuration"] = ""',
+     '            put("configuration", configuration)',
+     '            put("configuration", NamedText(""))',
      maven_suite, "a POM edit to Surefire's configuration or a property it reads runs every test"),
     ("the executions run before the tests are not compared", MAVEN_RECORDING,
-     '            earlier.forEach { (name, record) -> components[name] = record ?: error("$name could not be read") }',
-     '            earlier.forEach { (name, record) -> if (false) components[name] = record ?: error("$name could not be read") }',
+     '            earlier.forEach { (name, record) -> put(name, record ?: error("$name could not be read")) }',
+     '            earlier.forEach { (name, record) -> if (false) put(name, record ?: error("$name could not be read")) }',
      maven_suite, "a POM edit to a plugin run before the tests or to Surefire's plugin dependencies runs every test"),
     ("Surefire's plugin dependencies are not compared", MAVEN_RECORDING,
      '            components["plugin-dependencies"] = execution.dependencies',
@@ -8653,8 +8793,8 @@ MUTATIONS = [
      '    if (false) components["setting:workingDir"] = ',
      functional_suite, "a build edit to the test task's settings, environment or working directory runs every test"),
     ("the test task's environment is not compared", TEST_TASK_WIRING,
-     '        if (daemon[name] != now) components["env:$name"] = now',
-     '        if (false) components["env:$name"] = now',
+     '        if (daemon[name] != now) put("env:$name", NamedText.read(now))',
+     '        if (false) put("env:$name", NamedText.read(now))',
      functional_suite, "a build edit to the test task's settings, environment or working directory runs every test"),
     # The JDK is compared by its files: by its path, the same one installed elsewhere ran every test;
     # by nothing, or by sizes, an edit that moves the tests to another JDK ran none of them.

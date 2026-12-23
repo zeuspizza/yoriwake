@@ -2,6 +2,8 @@ package io.github.zeuspizza.yoriwake.gradle.change
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
+import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
+import io.github.zeuspizza.yoriwake.gradle.capture.ValueDigests
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import java.io.File
 import java.nio.file.Files
@@ -56,6 +58,13 @@ internal object WorkingTree {
 
     sealed interface State
     data class Present(val stat: String, val mtimeMillis: Long, val sha: String) : State
+    /**
+     * A present path whose content the map keeps keyed or withheld, as [ValueDigests] stores it.
+     * Without its stat, whose size would tell how long a secret is.
+     */
+    data class Hidden(val form: String) : State
+    /** A present path in a start file, readable by the process that wrote it alone; see [onceOf]. */
+    data class Once(val mac: String) : State
     object Absent : State
     /** Could not be read as one regular file. Never equal to anything, so it always reports. */
     object Unknown : State
@@ -187,12 +196,28 @@ internal object WorkingTree {
         return if (paths.any { '�' in it }) null else paths
     }
 
-    /** The tree a capture's tests will see, from paths already [listing]ed, as a dated snapshot. */
-    fun startSnapshot(rootDir: File, listed: List<String>, previousText: String?): String {
+    /** Of this process: what it digests, no other can recompute, and none needs to. */
+    private val onceKey = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+
+    /** What tells [state] of [path] from any other that [untouched] would: its content and its stat but its ctime. */
+    private fun onceOf(path: String, state: Present): String {
+        val stat = state.stat.split(',').let { if (it.size == 4) it.filterIndexed { i, _ -> i != 2 } else it }
+        return ValueDigests.hmac(onceKey, path, stat.joinToString(",") + "\u0000" + state.sha)
+    }
+
+    /**
+     * The tree a capture's tests will see, from paths already [listing]ed, as a dated snapshot. One
+     * that [hides] a path writes nothing of it another process could compare, for a host whose start
+     * file lies where its maps' cache keeps it.
+     */
+    fun startSnapshot(rootDir: File, listed: List<String>, previousText: String?, hides: (String) -> Boolean = { false }): String {
         // Taken BEFORE anything is observed, so a file touched during the walk is racy, not trusted.
         val now = System.currentTimeMillis()
         val previous = previousText?.let(::parse)
-        return render(Snapshot(now, listed.associateWith { observe(rootDir, it, previous) }))
+        return render(Snapshot(now, listed.associateWith { path ->
+            val state = observe(rootDir, path, previous)
+            if (state is Present && hides(path)) Once(onceOf(path, state)) else state
+        }))
     }
 
     /**
@@ -249,7 +274,8 @@ internal object WorkingTree {
      * unreadable at both ends is not. Null when either start file is missing or unreadable, or the
      * tree cannot be listed: the snapshot is then removed, and the next run refuses and captures.
      * Without [ideStateStrict] the stats of an IDE's files are passed over: naming one would change
-     * what a later run finds changed.
+     * what a later run finds changed. [hidden] gives what the map keeps of a path whose content digest
+     * it may not hold, from that digest, and null for any other.
      */
     fun reobserve(
         rootDir: File,
@@ -257,18 +283,20 @@ internal object WorkingTree {
         statsText: String?,
         git: (List<String>) -> String? = { ChangeDetection.rawGit(rootDir, it) },
         ideStateStrict: Boolean = false,
+        hidden: (path: String, sha: String) -> String? = { _, _ -> null },
     ): Reobserved? {
         val start = startText?.let(::parse) ?: return null
         val (excluded, tracked) = statsText?.let(::parseStats) ?: return null
         val stats = if (ideStateStrict) tracked else tracked.filterKeys { !NotRead.isIdeState(it) }
-        val listed = listing(rootDir, excluded, git) ?: return null
+        val said = askGit(excluded, git) ?: return null
+        val listed = filter(rootDir, excluded, said) ?: return null
         val now = System.currentTimeMillis()
         val entries = HashMap<String, State>()
         val moves = HashMap<String, Move>()
         (start.entries.keys + listed).forEach { path ->
             val recorded = start.entries[path]
             val current = observe(rootDir, path, start)
-            if (recorded != null && untouched(recorded, current)) {
+            if (recorded != null && untouched(path, recorded, current)) {
                 entries[path] = current
                 return@forEach
             }
@@ -290,7 +318,18 @@ internal object WorkingTree {
                 if (touched(token, now) && !onlyCtimeMoved(token, now)) entries[path] = Unknown
             }
         }
-        return Reobserved(render(Snapshot(now, entries)), renderMoves(Moves(now, moves)))
+        // Git's own answer too: the stats leave out a tracked file below a build directory.
+        val pinned = tracked.keys + said.tracked.split('\u0000')
+        val kept = entries.mapValues { (path, state) ->
+            val form = (state as? Present)?.let { hidden(path, it.sha) }
+            when {
+                form == null -> state
+                // A dirty edit git no longer reports once it is reverted: withheld, nothing would.
+                path in pinned && !ValueDigests.isKeyed(form) -> Unknown
+                else -> Hidden(form)
+            }
+        }
+        return Reobserved(render(Snapshot(now, kept)), renderMoves(Moves(now, moves)))
     }
 
     /**
@@ -345,7 +384,8 @@ internal object WorkingTree {
     }
 
     /** As [same], and for a file present at both ends its stat token too: touched counts, not only changed. */
-    private fun untouched(a: State, b: State): Boolean = when {
+    private fun untouched(path: String, a: State, b: State): Boolean = when {
+        a is Once -> b is Present && onceOf(path, b) == a.mac
         a is Present && b is Present -> (!touched(a.stat, b.stat) || onlyCtimeMoved(a.stat, b.stat)) && a.sha == b.sha
         else -> same(a, b)
     }
@@ -422,7 +462,7 @@ internal object WorkingTree {
     ): Drift = driftOver(rootDir, mapDir, listing(rootDir, excluded, git))
 
     /** The same, over a tree already listed; null [listed] is a tree git could not list. */
-    fun driftOver(rootDir: File, mapDir: File, listed: List<String>?): Drift {
+    fun driftOver(rootDir: File, mapDir: File, listed: List<String>?, key: String? = ValueDigests.keyOrNull()): Drift {
         if (!File(mapDir, AgentContract.MAP_SCHEMA_VERSION_FILE).isFile) {
             return Drift.Moved(emptySet())
         }
@@ -441,14 +481,35 @@ internal object WorkingTree {
                 "uncommitted and ignored files cannot be established",
         )
         listed ?: return Drift.Unlisted
-        return Drift.Moved(moved(rootDir, snapshot, listed))
+        val salt by lazy { EnvironmentFingerprint.readSalt(mapDir) }
+        return Drift.Moved(moved(rootDir, snapshot, listed) { path, form, content ->
+            salt?.let { ValueDigests.compareFile(form, it, key, HIDDEN_PATH + path, content) } == ValueDigests.Match.SAME
+        })
     }
 
-    /** Recorded paths whose state differs now, and listed paths the snapshot never saw. */
-    internal fun moved(rootDir: File, snapshot: Snapshot, listed: Collection<String>): Set<String> {
+    /** What a [Hidden] path's component is named by, before the path. */
+    private const val HIDDEN_PATH = "worktree:"
+
+    /** What the map in [mapDir] keeps of [path]'s content digest [sha] under [protection]; null keeps it as it is. */
+    fun hiddenForm(mapDir: File, protection: ValueDigests.Protection, path: String, sha: String): String? =
+        if (protection.hidesFile(path)) protection.fileForm(EnvironmentFingerprint.saltOf(mapDir), HIDDEN_PATH + path, sha)
+        else null.also { protection.left(listOf(path), file = true) }
+
+    /**
+     * Recorded paths whose state differs now, and listed paths the snapshot never saw. A hidden one
+     * [sameHidden] cannot compare with its content, as without its key, counts as moved.
+     */
+    internal fun moved(
+        rootDir: File,
+        snapshot: Snapshot,
+        listed: Collection<String>,
+        sameHidden: (path: String, form: String, content: String) -> Boolean = { _, _, _ -> false },
+    ): Set<String> {
         val moved = sortedSetOf<String>()
         snapshot.entries.forEach { (path, recorded) ->
-            if (!same(recorded, observe(rootDir, path, snapshot))) moved += path
+            val now = observe(rootDir, path, snapshot)
+            val same = if (recorded is Hidden) now is Present && sameHidden(path, recorded.form, now.sha) else same(recorded, now)
+            if (!same) moved += path
         }
         listed.filterTo(moved) { it !in snapshot.entries }
         return moved
@@ -537,6 +598,8 @@ internal object WorkingTree {
             when (state) {
                 is Present -> append("F\t").append(state.stat).append('\t').append(state.mtimeMillis)
                     .append('\t').append(state.sha)
+                is Hidden -> append("H\t").append(state.form)
+                is Once -> append("O\t").append(state.mac)
                 Absent -> append("D")
                 Unknown -> append("?")
             }
@@ -560,6 +623,8 @@ internal object WorkingTree {
                     require(fields.size == 5 && fields[3].length == 64)
                     unescape(fields[4]) to Present(fields[1], fields[2].toLong(), fields[3])
                 }
+                "H" -> { require(fields.size == 3); unescape(fields[2]) to Hidden(fields[1]) }
+                "O" -> { require(fields.size == 3); unescape(fields[2]) to Once(fields[1]) }
                 "D" -> { require(fields.size == 2); unescape(fields[1]) to Absent }
                 "?" -> { require(fields.size == 2); unescape(fields[1]) to Unknown }
                 else -> error("unknown state ${fields[0]}")

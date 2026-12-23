@@ -477,4 +477,31 @@ class IsolatedCaptureBudgetFunctionalTest : FunctionalTestSupport() {
         val alone = classesByMode(dir).getValue("isolated")
         first.forEach { assertContains(alone, setOf(it.removePrefix("dev.sample.")), "$it was not recorded alone") }
     }
+
+    @Test
+    fun `a reused configuration cache entry starts both tasks' tests with the variables of now, not of the build that stored it`(@TempDir dir: File) {
+        sample(dir)
+        listOf("E0UnrelatedTest" to "first()", "E1AdderTest" to "adds()", "E2LaterTest" to "later1()").forEach { (name, method) ->
+            File(dir, "src/test/java/dev/sample/$name.java").apply {
+                writeText(readText().replace("void $method throws Exception {", "void $method throws Exception { System.out.println(\"PIN=\" + System.getenv(\"PIN\") + System.getenv(\"YORIWAKE_FINGERPRINT_KEY\"));"))
+            }
+        }
+        commit(dir, "print a variable")
+        runner(dir, "test").build()
+        // Without `--rerun`: a budgeted recording is never up to date, as what it left out may not have run.
+        fun recorded(pin: String, key: String): String = runner(dir, "test", *budget.toTypedArray())
+            .withEnvironment(System.getenv() + mapOf("PIN" to pin, "YORIWAKE_FINGERPRINT_KEY" to key)).build().output
+        // Which classes run alone can differ between the recordings; each prints.
+        fun printed(task: String) = File(dir, "build/test-results/$task").listFiles().orEmpty().filter { it.extension == "xml" }
+            .flatMap { Regex("PIN=\\w+").findAll(it.readText()).map { found -> found.value } }
+
+        recorded("old", "0123456789abcdef0123456789abcdef")
+        File(dir, "build/test-results").deleteRecursively()
+        val output = recorded("new", "fedcba9876543210fedcba9876543210")
+
+        assertContains(output, "Reusing configuration cache")
+        listOf("test", "testYoriwakeIsolated").forEach {
+            assertEquals(setOf("PIN=newfedcba9876543210fedcba9876543210"), printed(it).toSet(), "$it\n$output")
+        }
+    }
 }

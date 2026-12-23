@@ -95,6 +95,16 @@ internal abstract class DecodeTask : DefaultTask() {
     @get:Optional
     abstract val ideStateStrict: Property<Boolean>
 
+    /** The project's `secretNames`, whose values the map may not hold a guessable digest of. */
+    @get:Input
+    @get:Optional
+    abstract val secretNames: ListProperty<String>
+
+    /** Those of every project of the build, for the files of the root. */
+    @get:Input
+    @get:Optional
+    abstract val secretFiles: ListProperty<String>
+
     /** The build's `stampedConstants`, under which a capture records masked digests. */
     @get:Input
     @get:Optional
@@ -155,6 +165,8 @@ internal abstract class DecodeTask : DefaultTask() {
             fullRunPolicy = fullRunPolicy.getOrElse(false),
             stampedConstants = stampedConstants.getOrElse(emptyList()),
             ideStateStrict = ideStateStrict.getOrElse(false),
+            secretNames = secretNames.getOrElse(emptyList()),
+            secretFiles = secretFiles.getOrElse(emptyList()),
             notWholeTask = notWholeTask.getOrElse(""),
             unionFilter = unionFilter.getOrElse("").takeIf(String::isNotEmpty),
             mergesDecisions = true,
@@ -195,6 +207,10 @@ internal abstract class DecodeTask : DefaultTask() {
         val isolatedWithinBudget: Boolean = false,
         /** Whether `ideStateStrict` is on. */
         val ideStateStrict: Boolean = false,
+        /** The project's `secretNames`. */
+        val secretNames: List<String> = emptyList(),
+        /** The `secretNames` of every project of the build. */
+        val secretFiles: Provider<List<String>>? = null,
     )
 
     internal companion object {
@@ -242,6 +258,8 @@ internal abstract class DecodeTask : DefaultTask() {
                 task.optimistic.set(wired.optimistic)
                 task.fullRunPolicy.set(wired.fullRunPolicy)
                 task.ideStateStrict.set(wired.ideStateStrict)
+                task.secretNames.set(wired.secretNames)
+                wired.secretFiles?.let(task.secretFiles::set)
                 project.extensions.findByType(YoriwakeExtension::class.java)?.let { task.stampedConstants.set(it.stampedConstants) }
                 task.afterTest = wired.afterTest
                 // A File, not the property: wired as a property it carries the test task as its

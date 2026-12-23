@@ -19,8 +19,11 @@ import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
+import io.github.zeuspizza.yoriwake.gradle.capture.NamedText
+import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
 import io.github.zeuspizza.yoriwake.gradle.capture.StartOptions
 import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
+import io.github.zeuspizza.yoriwake.gradle.capture.ValueDigests
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.change.DependencyRule
@@ -128,10 +131,11 @@ internal class Recording(
         // Each module's environment lists, read now for the same reason.
         session.projects.forEach { settingsOf(it)[SettingsCatalog.systemPropertyIgnore] }
     }
-    private val fork = ForkEnvironment(session, root)
+    private val pomTexts = PomTexts(session.projects)
+    private val fork = ForkEnvironment(session, root, pomTexts)
     private val declines = RunDeclines(session, fork)
 
-    private val earlier = EarlierExecutions(session)
+    private val earlier = EarlierExecutions(session, pomTexts)
     init {
         // Whether each module records one test at a time, read now for the same reason.
         session.projects.forEach { settingsOf(it)[SettingsCatalog.recordSequentially] }
@@ -227,7 +231,7 @@ internal class Recording(
         val mapDir = MapLocation.forTask(home, key)
         val configuration = execution.configuration ?: Xpp3Dom("configuration")
         // As the POM set it, before any edit below: a selecting run compares it with the capture's.
-        val pomConfiguration = ForkEnvironment.canonical(configuration, BUILD_CONTROL.keys) { value -> fork.resolved(project, value) ?: value }
+        val pomConfiguration = ForkEnvironment.canonical(configuration, fork.origins(project), BUILD_CONTROL.keys) { value -> fork.resolved(project, value) ?: value }
         val host = fork.argLine(project, configuration)
         // Before any decline: the build's coverage check reads what a declined execution ran too.
         val patterns = compiledScope.of(project, outcome, listOf(host, toolOptionsOf(configuration), launcherOptionsOf(configuration)), log::warn)
@@ -315,7 +319,9 @@ internal class Recording(
         val text = TrackedText(root, byBytes = settingsOf(project)[SettingsCatalog.lineEndingsStrict])
         // On the configuration as the POM set it, before the parallel switches below, so a flagged
         // selecting run, which keeps them on, compares equal to the capture.
-        val environment = fingerprints(project, execution, mapDir, configuration, classpath, arguments(host.let { resolved(project, it).orEmpty() }), text)
+        val origins = fork.origins(project)
+        val protection = protectionOf(project)
+        val environment = fingerprints(project, execution, mapDir, configuration, classpath, arguments(host.let { resolved(project, it).orEmpty() }), text, origins, protection)
         val undated = undatedBy(project, execution, configuration, knownReports)
         val unionFilter = unionFilterOf(configuration, { resolved(project, it) }, { Declines.property(project, session, it) })
         val hostArguments = arguments(resolved(project, host).orEmpty())
@@ -325,12 +331,13 @@ internal class Recording(
                 fork.testInputs(
                     project,
                     ForkEnvironment.Execution(execution.artifactId == FAILSAFE, execution.version, execution.artifactId, EarlierExecutions.dependenciesOf(execution)),
-                    pomConfiguration, hostArguments, earlier.of(project),
+                    pomConfiguration, hostArguments, earlier.of(project), origins,
                 )
             }
                 .onFailure { log.debug("[yoriwake] ${project.artifactId}: no test inputs recorded ($it)") }.getOrNull()
-                ?.also { view -> environment?.let { (_, rules) -> runCatching { TestInputs.writePending(mapDir, view, rules) } } }
+                ?.also { view -> environment?.let { (_, rules) -> runCatching { TestInputs.writePending(mapDir, view, rules, protection) } } }
         }
+        runCatching { ValueDigests.writeGuessable(mapDir, protection.guessable) }
         val identities = moduleIdentities(project)
         recordClasspath(project, mapDir, classpath, identities, properties)
         val narrowDependencies = settingsOf(project)[SettingsCatalog.narrowDependencies]
@@ -363,7 +370,7 @@ internal class Recording(
         val kind = selection.apply(
             name, mapDir, project.basedir.relativeTo(root).invariantSeparatorsPath, view(project, execution, classpath, configuration),
             environment, undated, isolated,
-            stamp = { stampOf(project, execution, key, mapDir, configuration, classpath, hostArguments, text) },
+            stamp = { stampOf(project, execution, key, mapDir, configuration, classpath, hostArguments, text, origins) },
             stopsAfterFailure = parameter(
                 project, configuration, "skipAfterFailureCount",
                 if (execution.artifactId == FAILSAFE) "failsafe.skipAfterFailureCount" else "surefire.skipAfterFailureCount",
@@ -539,6 +546,8 @@ internal class Recording(
             unionFilter = run.unionFilter,
             stampedConstants = settingsOf(project)[SettingsCatalog.stampedConstants],
             ideStateStrict = settingsOf(project)[SettingsCatalog.ideStateStrict],
+            secretNames = settingsOf(project)[SettingsCatalog.secretNames],
+            secretFiles = secretFiles,
             explain = packaged("explain"),
         ).run()
     }
@@ -616,6 +625,8 @@ internal class Recording(
         classpath: List<File>,
         hostArguments: List<String>,
         text: TrackedText,
+        origins: NamedText.Origins,
+        protection: ValueDigests.Protection = protectionOf(project),
     ) = MavenStamp.observe(
         selection.git, root, key, project.id, classpath,
         File(session.localRepository?.basedir ?: File(System.getProperty("user.home"), ".m2/repository").path),
@@ -639,16 +650,25 @@ internal class Recording(
             listOf("runLastFailed").filter { runsLastFailed(project, execution, configuration) } +
             // Beside the map, which keeps one value per name: the other sources Surefire reads its system properties from.
             forkSystemProperties(project, execution, configuration).filter { it.source != ForkSystemProperty.SYSTEM_PROPERTY_VARIABLES }
-                .map { "${it.source} ${it.name}=${valueOf(project, it)}" } +
+                .map { "${it.source} ${it.name}=${SelectionRecord.recordedValue(protection, it.name, valueOf(project, it), origins)}" } +
             // Surefire applies the user properties last: the fork gets the command line's value where the map keeps the POM's.
             session.userProperties.stringPropertyNames()
                 .filter { configuration.getChild("systemPropertyVariables")?.getChild(it) != null }
-                .map { "userProperty $it=${session.userProperties.getProperty(it)}" } +
+                .map { "userProperty $it=${SelectionRecord.recordedValue(protection, it, session.userProperties.getProperty(it), origins)}" } +
             // A record made without a strict setting is not used by a run with it.
             StrictStart.of(settingsOf(project)).names.map { "strict $it" },
         text,
         readByPath = if (!settingsOf(project)[SettingsCatalog.buildOutputStrict]) null else { recorded -> ReadByPath.stamp(mapDir, root, text, recorded) },
+        protection,
+        origins,
     )
+
+    /** How this module's recordings store a value whose name is secret. */
+    private fun protectionOf(project: MavenProject) =
+        ValueDigests.Protection(settingsOf(project)[SettingsCatalog.secretNames], ValueDigests.key(), secretFiles)
+
+    /** What any module lists, `-pl` leaving it out or not: each map records the files of the whole reactor root. */
+    private val secretFiles get() = session.allProjects.flatMap { settingsOf(it)[SettingsCatalog.secretNames] }.distinct().sorted()
 
     /**
      * Why this execution cannot date the map, or null when it can: tests named on the command line
@@ -733,6 +753,8 @@ internal class Recording(
         classpath: List<File>,
         hostArguments: List<String>,
         text: TrackedText,
+        origins: NamedText.Origins,
+        protection: ValueDigests.Protection,
     ): Pair<EnvironmentFingerprint.View, EnvironmentFingerprint.Rules>? {
         val classpathPending = pendingClasspathFiles(mapDir)
         classpathPending.delete()
@@ -749,13 +771,13 @@ internal class Recording(
         File(mapDir, EnvironmentFingerprint.PENDING_FILE).delete()
         return runCatching {
             val lists = modules[project.id]?.let {
-                Settings.Environment(it[SettingsCatalog.systemPropertyIgnore], it[SettingsCatalog.environmentInclude])
+                Settings.Environment(it[SettingsCatalog.systemPropertyIgnore], it[SettingsCatalog.environmentInclude], it[SettingsCatalog.secretNames])
             } ?: Settings.Environment(emptyList(), emptyList())
             fork.of(
                 project, ForkEnvironment.Execution(execution.artifactId == FAILSAFE, execution.version), configuration, hostArguments, lists,
-                classpath, StrictStart.of(settingsOf(project)),
+                classpath, StrictStart.of(settingsOf(project)), origins,
             )
-                .also { (view, rules) -> EnvironmentFingerprint.writePending(mapDir, view, rules) }
+                .also { (view, rules) -> EnvironmentFingerprint.writePending(mapDir, view, rules, protection) }
         }.onFailure { log.debug("[yoriwake] ${project.artifactId}: no environment fingerprint recorded ($it)") }.getOrNull()
     }
 
@@ -807,7 +829,11 @@ internal class Recording(
         val listed = WorkingTree.listing(root, excluded)
         val snapshot = File(home, WorkingTree.SNAPSHOT_PENDING_FILE)
         val previous = WorkingTree.takePreviousStart(snapshot)
-        if (listed != null) WorkingTree.writeStart(snapshot, WorkingTree.startSnapshot(root, listed, previous))
+        // Beneath the directory a cache of the maps keeps, so a file any module's map hides is hidden here too.
+        val protection = protectionOf(session.topLevelProject)
+        if (listed != null) WorkingTree.writeStart(
+            snapshot, WorkingTree.startSnapshot(root, listed, previous) { path -> protection.hidesFile(path) },
+        )
         val tracked = ChangeDetection.rawGit(root, listOf("ls-files", "-z"))?.split('\u0000')?.filter(String::isNotEmpty)
         val stats = File(home, WorkingTree.STATS_PENDING_FILE)
         WorkingTree.takePreviousStart(stats)
@@ -875,7 +901,7 @@ internal class Recording(
      * What a test JVM will see and the rules it is compared by, read once for the recording, the
      * selecting and the explaining run, so that an explanation compares what the run would.
      */
-    class ForkEnvironment(private val session: MavenSession, private val root: File) {
+    class ForkEnvironment(private val session: MavenSession, private val root: File, private val pomTexts: PomTexts = PomTexts()) {
 
         /** What the reading needs of an execution: whether Failsafe runs it, at which version, and the plugin's name. */
         class Execution(val failsafe: Boolean, val version: String?, val plugin: String? = null, val dependencies: String = "")
@@ -891,24 +917,32 @@ internal class Recording(
         fun testInputs(
             project: MavenProject,
             execution: Execution,
-            configuration: String,
+            configuration: NamedText,
             hostArguments: List<String>,
-            earlier: List<Pair<String, String?>> = emptyList(),
+            earlier: List<Pair<String, NamedText?>> = emptyList(),
+            origins: NamedText.Origins = NamedText.Origins.None,
         ): TestInputs.View {
             val components = sortedMapOf<String, String>()
+            val named = mutableMapOf<String, List<NamedText.Span>>()
+            fun put(component: String, text: NamedText) {
+                components[component] = text.text
+                if (text.spans.isNotEmpty()) named[component] = text.spans
+            }
             components[MAVEN_VERSION] = session.systemProperties.getProperty("maven.version")
                 ?: MavenSession::class.java.`package`?.implementationVersion ?: "unknown"
             components[PLUGIN_VERSION] = "${execution.plugin}:${execution.version}"
-            components["configuration"] = configuration
+            put("configuration", configuration)
             components["plugin-dependencies"] = execution.dependencies
-            earlier.forEach { (name, record) -> components[name] = record ?: error("$name could not be read") }
+            earlier.forEach { (name, record) -> put(name, record ?: error("$name could not be read")) }
             (project.properties.stringPropertyNames() + session.userProperties.stringPropertyNames())
                 .filter { name -> !name.startsWith("yoriwake.") && name !in BUILD_CONTROL_PROPERTIES && SUREFIRE_PROPERTY.matches(name) }
-                .forEach { name -> components["property:$name"] = Declines.property(project, session, name).orEmpty() }
-            components["arg-line"] = hostArguments.filterNot { YORIWAKE_AGENT.containsMatchIn(it) }
-                .map { argument -> if (JACOCO_AGENT.containsMatchIn(argument)) argument.substringBefore('=') else argument }
-                .joinToString("\u0000")
-            return TestInputs.View(components, plain = setOf(MAVEN_VERSION, PLUGIN_VERSION))
+                .forEach { name -> put("property:$name", NamedText.read(Declines.property(project, session, name).orEmpty(), origins, name)) }
+            put("arg-line", NamedText.ofArguments(
+                hostArguments.filterNot { YORIWAKE_AGENT.containsMatchIn(it) }
+                    .map { argument -> if (JACOCO_AGENT.containsMatchIn(argument)) argument.substringBefore('=') else argument },
+                origins,
+            ))
+            return TestInputs.View(components, plain = setOf(MAVEN_VERSION, PLUGIN_VERSION), named = named)
         }
 
         /**
@@ -936,6 +970,9 @@ internal class Recording(
                     ?.let { File(it).takeIf(File::isAbsolute) ?: File(project.basedir, it) } ?: project.basedir,
             )
 
+        /** What each value of [project]'s configuration was made from, by its POM and its parents'. */
+        fun origins(project: MavenProject) = PomOrigins(pomTexts.of(project), { Declines.property(project, session, it) }, project.properties::getProperty)
+
         /**
          * [hostArguments] are the arguments of [argLine], resolved; [configured] the module's
          * [Settings.environmentOf]; [strict] its settings that judge how the fork starts.
@@ -948,8 +985,11 @@ internal class Recording(
             configured: Settings.Environment,
             classpath: List<File>,
             strict: StrictStart = StrictStart(),
+            origins: NamedText.Origins = NamedText.Origins.None,
         ): Pair<EnvironmentFingerprint.View, EnvironmentFingerprint.Rules> {
-            val lists = Settings.Environment(configured.systemPropertyIgnore + BUILD_CONTROL_PROPERTIES, configured.environmentInclude)
+            val lists = Settings.Environment(
+                configured.systemPropertyIgnore + BUILD_CONTROL_PROPERTIES, configured.environmentInclude, configured.secretNames,
+            )
             val jvm = resolved(project, configuration.getChild("jvm")?.value)
             // Another JDK forks the tests, whose version nobody read here.
             val otherJdk = jvm != null || configuration.getChild("jdkToolchain")?.childCount?.let { it > 0 } == true ||
@@ -970,18 +1010,20 @@ internal class Recording(
                 // As Gradle's JVM arguments carry its system properties.
                 hostArguments + forkSystemProperties(project, execution, configuration)
                     .map { "-D${it.name}=${valueOf(project, it)}" } + userProperties,
-                environment,
+                environment.filterKeys { !ValueDigests.isKeyVariable(it) },
                 // A map recorded before user properties were compared stored none of them, and would
                 // otherwise match a run under a property it never saw.
                 plain = mapOf(USER_PROPERTIES_COMPONENT to "compared") +
                     if (strict.names.isEmpty()) emptyMap() else agents(project, configuration, hostArguments, classpath)
                         .let { strict.components(it.foreign, reviewed = it.reviewed) },
+                origins = origins,
             )
             val rules = EnvironmentFingerprint.Rules(
                 // A map recorded with them, before they were left out, compares without them too.
                 lists.systemPropertyIgnore + SESSION_DIRECTORIES, lists.environmentInclude, root.path,
                 session.localRepository?.basedir ?: File(System.getProperty("user.home"), ".m2/repository").path,
                 System.getProperty("user.home"),
+                secretNames = lists.secretNames,
             )
             return view to rules
         }
@@ -1000,22 +1042,13 @@ internal class Recording(
             resolveExpressions(value) { Declines.property(project, session, it) }
 
         companion object {
-            /**
-             * [node] as text: element and attribute order kept, each value's `${'$'}{...}` expressions
-             * [resolve]d, as a property the POM sets reaches the fork through them, and its whitespace
-             * collapsed. `argLine` is left out: it is compared resolved, its JaCoCo agent's options
-             * left out, as yoriwake shapes them. A parameter of [node] named in [asWritten] keeps its
-             * expression, so another value of the property it names is no difference.
-             */
-            fun canonical(node: Xpp3Dom, asWritten: Set<String> = emptySet(), resolve: (String) -> String): String = buildString {
-                if (node.name == "argLine") return@buildString
-                append('<').append(node.name)
-                node.attributeNames.forEach { append(' ').append(it).append("=\"").append(resolve(node.getAttribute(it))).append('"') }
-                append('>')
-                if (node.childCount == 0) append(node.value?.let(resolve)?.trim()?.replace(Regex("\\s+"), " ").orEmpty())
-                node.children.forEach { child -> append(if (child.name in asWritten) canonical(child) { it } else canonical(child, resolve = resolve)) }
-                append("</").append(node.name).append('>')
-            }
+            /** [node] as [canonicalText] writes it. */
+            fun canonical(node: Xpp3Dom, origins: PomOrigins, asWritten: Set<String> = emptySet(), resolve: (String) -> String): NamedText =
+                canonicalText(read(node), origins, asWritten, resolve)
+
+            private fun read(node: Xpp3Dom): ConfigurationNode = ConfigurationNode(
+                node.name, node.attributeNames.map { it to node.getAttribute(it) }, node.value, node.children.map(::read),
+            )
         }
     }
 

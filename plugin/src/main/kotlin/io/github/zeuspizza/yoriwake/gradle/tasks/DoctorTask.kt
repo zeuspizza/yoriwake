@@ -242,6 +242,8 @@ internal abstract class DoctorTask : DefaultTask() {
                     )
                 },
                 buildOutputReads = { ReadByPath.readsNow(mapDir, buildDirs, classpath.getOrDefault(emptyList()), rootDir) },
+                systemProperties = parallelProperties.getOrElse(emptyMap()).keys +
+                    parallelJvmArgs.getOrElse(emptyList()).filter { it.startsWith("-D") }.map { it.removePrefix("-D").substringBefore('=') },
             ),
             mapDir,
         )

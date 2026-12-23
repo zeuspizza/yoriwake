@@ -194,4 +194,37 @@ class BuildEditByEffectFunctionalTest {
         assertEquals(all, ran(output), output)
         assertEquals("unmappable-paths", notes(project)["full-run-kind"], output)
     }
+
+    @Test
+    fun `a secret in a plugin's configuration is a component of its own, whichever way it is named`(@TempDir dir: File) {
+        val lib = "<artifactId>lib</artifactId>"
+        // Maven hands a mojo only the parameters it has, so in a list of texts the resources mojo takes;
+        // each shape names the secret its own way.
+        val shapes = "<nonFilteredFileExtensions><password>hunter2</password><extension name=\"db.password\">hunter2</extension>" +
+            "<extension>run --token=hunter2 -q</extension><url>\${lib.password}</url></nonFilteredFileExtensions>"
+        val project = FunctionalMaven.copy(FunctionalMaven.demo, dir)
+        edit(
+            project, "lib/pom.xml", lib, "$lib\n  <properties><lib.password>hunter2</lib.password></properties>\n" +
+                "  <build><plugins><plugin><artifactId>maven-resources-plugin</artifactId><configuration>$shapes</configuration></plugin></plugins></build>",
+        )
+        File(project, ".gitignore").writeText("target/\n")
+        git(project, "init", "-q")
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "demo")
+        val key = mapOf("YORIWAKE_FINGERPRINT_KEY" to "0123456789abcdef0123456789abcdef")
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", environment = key).succeeded()
+
+        val blocks = File(project, ".yoriwake/yoriwake").walk().single { it.name == "test-inputs-blocks.tsv" }.readLines()
+            .filter { "secret:mojo:" in it && "testResources@default-testResources/" in it }
+        listOf("password", "db.password", "token", "lib.password").forEach { name ->
+            assertEquals(1, blocks.count { "/$name\thmac:" in it }, "$name: $blocks")
+        }
+
+        edit(project, "lib/pom.xml", "--token=hunter2", "--token=hunter3")
+        val output = FunctionalMaven.run(
+            maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD", environment = key,
+        ).succeeded().output
+        assertEquals(all, ran(output), output)
+        assertEquals("build-edit-inputs-changed", notes(project)["refusal-kind"], output)
+    }
 }

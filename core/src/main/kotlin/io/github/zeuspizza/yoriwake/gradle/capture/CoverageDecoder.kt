@@ -110,6 +110,8 @@ internal object CoverageDecoder {
         val mapTests: Int = 0,
         /** Worker directories read; durations are summed across them, so the audit needs this. */
         val workers: Int = 0,
+        /** Whether records of JVMs this run did not start were dropped for want of its protection; see [JvmRecords.write]. */
+        val unprotectedDropped: Boolean = false,
     )
 
     /** `className<TAB>digest` for classes declaring a compile-time constant. Absent forces. */
@@ -341,6 +343,8 @@ internal object CoverageDecoder {
          * `ReadByPath.recorded`. Null when that cannot be told: the file is then removed.
          */
         withReadsByPath: (Map<String, String>?, List<String>) -> Map<String, String>? = { table, _ -> table },
+        /** How the values this decode records are stored; see [ValueDigests]. */
+        protection: ValueDigests.Protection = ValueDigests.Protection.NONE,
     ): Outcome? {
         val workers = recordsDir(mapDir)
             .listFiles { f: File -> f.isDirectory && f.name.startsWith(WORKER_DIR_PREFIX) }
@@ -408,10 +412,12 @@ internal object CoverageDecoder {
         writeAtomically(File(mapDir, MISS_TOUCH_FILE), missTouches.joinToString("") { "$it\n" })
         val decodedJvms = jvms.map { it.first }
         val retainedJvms = positions.map { Tsv.split(it).first() }.filterNot { it in decodedJvms }.distinct()
-        EnvironmentFingerprint.write(mapDir, retainedJvms, decodedJvms, environment)
-        TestInputs.write(
+        val environmentDropped = EnvironmentFingerprint.write(mapDir, retainedJvms, decodedJvms, environment)
+        val inputsDropped = TestInputs.write(
             mapDir, retainedJvms, decodedJvms,
-            testInputs?.let { TestInputs.withBuiltReads(mapDir, it, resourceTouches, rootDir, classpathRecord?.entries?.mapNotNull { entry -> entry.file }) },
+            testInputs?.let {
+                TestInputs.withBuiltReads(mapDir, it, resourceTouches, rootDir, classpathRecord?.entries?.mapNotNull { entry -> entry.file }, protection)
+            },
         )
         writeEnvironmentReads(mapDir, workers)
         writePropertyReads(mapDir, jvms, retainedJvms.toSet())
@@ -480,6 +486,7 @@ internal object CoverageDecoder {
             merged.size,
             unionDropped = unionDropped,
             unattributable = unattributable,
+            unprotectedDropped = environmentDropped || inputsDropped,
             mapUnattributable = mapTestRecords.count { line ->
                 val parts = line.split('	')
                 parts.size >= 4 && parts[2].isBlank()

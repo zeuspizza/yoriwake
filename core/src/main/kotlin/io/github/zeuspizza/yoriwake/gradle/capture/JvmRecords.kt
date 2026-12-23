@@ -37,11 +37,16 @@ internal class JvmRecords(
     /**
      * Rewrites both tables: the rows of the [retained] JVMs and the records they name, and a row per
      * JVM of this capture for [pending]. With no [pending], this capture's JVMs get no row.
+     *
+     * A [pending] record that names what it protects drops the retained rows that were made without
+     * the same protection, as their values may be ones it hides; returns whether it dropped any.
      */
-    fun write(mapDir: File, retained: Collection<String>, decodedJvms: List<String>, pending: Map<String, String>?) {
+    fun write(mapDir: File, retained: Collection<String>, decodedJvms: List<String>, pending: Map<String, String>?): Boolean {
         val keep = retained.toHashSet()
-        val rows = EnvironmentFingerprint.readTable(File(mapDir, rowsFile), 2).orEmpty().filter { it[0] in keep }
         val blocks = readBlocks(mapDir).orEmpty()
+        val protection = pending?.get(ValueDigests.PROTECTION)
+        val (rows, dropped) = EnvironmentFingerprint.readTable(File(mapDir, rowsFile), 2).orEmpty().filter { it[0] in keep }
+            .partition { protection == null || blocks[it[1]]?.get(ValueDigests.PROTECTION) == protection }
         val kept = rows.map { it[1] }.toHashSet()
         val table = blocks.filterKeys { it in kept }.toMutableMap()
         val newRows = rows.map { Tsv.join(it[0], it[1]) }.toMutableList()
@@ -54,6 +59,7 @@ internal class JvmRecords(
             components.entries.sortedWith(compareBy(order) { it.key }).joinToString("") { Tsv.join(id, it.key, it.value) + "\n" }
         })
         writeAtomically(File(mapDir, rowsFile), newRows.distinct().sorted().joinToString("") { "$it\n" })
+        return dropped.isNotEmpty()
     }
 
     /** Each JVM to its record's id, or null for a torn or malformed table. */

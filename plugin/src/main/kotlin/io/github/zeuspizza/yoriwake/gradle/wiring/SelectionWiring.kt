@@ -519,6 +519,7 @@ internal fun TestTaskWiring.configureComplement(
     lineEndingsStrict: Boolean,
     buildOutputStrict: Boolean,
     strictStart: StrictStart,
+    secretNames: List<String>,
 ) {
     val from = runPlan.complementFrom ?: return
     val record = if (from.isEmpty()) {
@@ -568,7 +569,7 @@ internal fun TestTaskWiring.configureComplement(
     // Everything the selecting run ran may be left out.
     allowAnEmptyRun(test)
     val recorded = SelectionRecord.stampOf(read)
-    val identity = StampIdentity.of(project, test, agent, lineEndingsStrict, strictStart, mapDir.takeIf { buildOutputStrict })
+    val identity = StampIdentity.of(project, test, agent, lineEndingsStrict, strictStart, mapDir.takeIf { buildOutputStrict }, secretNames)
     val listed = read.ran().size
     // Held from configuration time: a task action may not reach Task.extensions under the
     // configuration cache.

@@ -105,6 +105,10 @@ internal class DecodeRun(
      * summary, for a host that told the test JVMs to print none.
      */
     private val mergesDecisions: Boolean = false,
+    /** The project's `secretNames`: the values whose digests the map may not hold in a form anybody can guess from. */
+    private val secretNames: List<String> = emptyList(),
+    /** Those of every project of the build, for the files of the root. */
+    private val secretFiles: List<String> = secretNames,
 ) {
 
     /** The host's console, at its three levels. */
@@ -122,6 +126,21 @@ internal class DecodeRun(
             val unmatched = UnmatchedDeclarations.unmatched(tags.map { it.resolved }) { ChangeDetection.rawGit(rootDir, it) }
             tags.filter { it.resolved in unmatched }.forEach { logger.warn(UnmatchedDeclarations.tagLine(taskPath, it, unmatched[it.resolved])) }
         }
+    }
+
+    /** What the map now holds of the build's secrets, by name, and what a new protection cost it. */
+    private fun reportProtection(guessable: List<String>, dropped: Boolean) {
+        val names = guessable.distinct().sorted()
+        if (names.isNotEmpty()) logger.lifecycle(
+            "[yoriwake] $taskPath: the map holds a digest of ${names.size} ${if (names.size == 1) "value whose name looks" else "values whose names look"} " +
+                "secret (${ValueDigests.listNames(names)}), which whoever reads the map can test a guess against. List a name in " +
+                "secretNames to keep its value out, or set ${ValueDigests.KEY_VARIABLE} to compare it under a key."
+        )
+        if (dropped) logger.lifecycle(
+            "[yoriwake] $taskPath: dropped what the map recorded of the environment and inputs of test JVMs this run did not " +
+                "start, made before the current secretNames or ${ValueDigests.KEY_VARIABLE}; the next selecting run may run every test. " +
+                "The next recording of the whole task replaces the digests of files too."
+        )
     }
 
     /** The schedule's count, kept only when a limit is set; a failed write never fails the decode. */
@@ -176,6 +195,9 @@ internal class DecodeRun(
         // What the test task ran the tests with, read once and removed as the walk above.
         val testInputs = TestInputs.readPending(mapDir)
             .also { runCatching { File(mapDir, TestInputs.PENDING_FILE).delete() } }
+        // The names whose values the two above hold as digests a reader can guess from, for one line below.
+        val guessable = ValueDigests.takeGuessable(mapDir)
+        val protection = ValueDigests.Protection(secretNames, ValueDigests.keyOrNull(), secretFiles)
         val pending = CaptureStart.Pending.decode(
             pendingHead(mapDir).takeIf(File::isFile)?.let { runCatching { it.readText() }.getOrNull() }
         )
@@ -498,6 +520,7 @@ internal class DecodeRun(
                 withReadsByPath = { table, reads ->
                     ReadByPath.recorded(
                         table, reads, facts.buildDirs.values, runCatching { facts.classpathFiles() }.getOrDefault(emptyList()), rootDir,
+                        hides = { path -> protection.hidesFile(path).also { hidden -> if (!hidden) protection.left(listOf(path), file = true) } },
                     )
                 },
                 // Asked only once records were merged, which only a dating capture does. Every path
@@ -509,6 +532,7 @@ internal class DecodeRun(
                         WorkingTree.readStart(datedSnapshot, pending?.snapshotId),
                         WorkingTree.readStart(startStats, pending?.statsId),
                         ideStateStrict = ideStateStrict,
+                        hidden = { path, sha -> WorkingTree.hiddenForm(mapDir, protection, path, sha) },
                     )
                 },
                 isolated = isolated,
@@ -522,6 +546,7 @@ internal class DecodeRun(
                 unionFilter = unionFilter,
                 jacocoVersion = runCatching { facts.capturingJacocoVersion() }.getOrNull(),
                 ownPackages = patterns,
+                protection = protection,
             )
         }
         // A map we cannot write leaves the previous one alone; it never fails someone
@@ -554,6 +579,7 @@ internal class DecodeRun(
                 )
             }
             else -> {
+                reportProtection(guessable + protection.guessable, decoded.unprotectedDropped)
                 runCatching { IsolatedPick.recordWall(mapDir, pick, testWall) }
                 runCatching { IsolatedPick.commit(mapDir, pick) }
                     .onFailure {

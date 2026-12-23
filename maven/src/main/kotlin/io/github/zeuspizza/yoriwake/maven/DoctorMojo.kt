@@ -195,6 +195,11 @@ class DoctorMojo : AbstractMojo() {
                     testSourceDirs = ForcingPaths.sourceDirs(root, project.testCompileSourceRoots.map(::File)),
                     change = base?.let { ref -> changed?.let { ref to it } },
                     mapReads = { PathIgnore.recordedReads(mapDir) },
+                    systemProperties = runCatching {
+                        val fork = Recording.ForkEnvironment(session, root)
+                        forkSystemProperties(project, session, configuration, each.plugin.artifactId == Recording.FAILSAFE).map { it.name } +
+                            splitArguments(fork.argLine(project, configuration)).filter { it.startsWith("-D") }.map { it.removePrefix("-D").substringBefore('=') }
+                    }.getOrDefault(emptyList()),
                     innerAliases = {
                         InnerDirectories.aliases(
                             InnerDirectories.ofClasspath(view.classpathFiles(), view.buildDirs.values, root, view.dependencyHomes), root,

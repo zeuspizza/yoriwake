@@ -35,8 +35,10 @@ internal class Settings(
     val schedule: Schedule.Limits = Schedule.Limits(null, null),
 ) {
 
-    /** What a module's environment fingerprint compares beyond the fixed variables, and leaves out. */
-    class Environment(val systemPropertyIgnore: List<String>, val environmentInclude: List<String>)
+    /** What a module's environment fingerprint compares beyond the fixed variables, what it leaves out, and what is secret. */
+    class Environment(
+        val systemPropertyIgnore: List<String>, val environmentInclude: List<String>, val secretNames: List<String> = emptyList(),
+    )
 
     /**
      * A module's `<pathIgnore>` entries, whether [PathIgnore.DEFAULTS] are matched after them, its
@@ -119,7 +121,7 @@ internal class Settings(
         }
 
         /**
-         * [project]'s `<systemPropertyIgnore>` and `<environmentInclude>`, one name per child element,
+         * [project]'s `<systemPropertyIgnore>`, `<environmentInclude>` and `<secretNames>`, one name per child element,
          * read where `<alwaysRun>` is. A module with no plugin entry of its own (its parent is not the
          * reactor's root) takes the root's, so a variable the root lists is still compared there.
          * An entry that names nothing or everything fails the build.
@@ -141,7 +143,7 @@ internal class Settings(
                 }
                 return names.map(String::trim)
             }
-            return Environment(names("systemPropertyIgnore"), names("environmentInclude"))
+            return Environment(names("systemPropertyIgnore"), names("environmentInclude"), names("secretNames"))
         }
 
         /**

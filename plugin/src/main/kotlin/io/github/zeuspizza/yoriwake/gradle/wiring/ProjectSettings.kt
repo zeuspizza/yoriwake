@@ -120,6 +120,10 @@ internal object ProjectSettings {
             val names = s.extension { it.systemPropertyIgnore.getOrElse(emptyList()) }.orEmpty()
             if (s.validate) validNames(names, "systemPropertyIgnore", s.project.path) else names
         },
+        SettingsCatalog.secretNames to { s: Source ->
+            val names = s.extension { it.secretNames.getOrElse(emptyList()) }.orEmpty()
+            if (s.validate) validNames(names, "secretNames", s.project.path) else names
+        },
         SettingsCatalog.loadedClassesStrict to { s: Source ->
             s.settings.loadedClassesStrict ?: s.extension { it.loadedClassesStrict.getOrElse(false) } ?: false
         },

@@ -1,6 +1,8 @@
 package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
+import io.github.zeuspizza.yoriwake.gradle.capture.ValueDigests
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
@@ -538,5 +540,89 @@ class WorkingTreeTest {
         drifts.forEach { assertEquals(it, WorkingTree.decode(WorkingTree.encode(it))) }
         assertEquals(WorkingTree.Drift.Unlisted, WorkingTree.decode(null))
         assertEquals(WorkingTree.Drift.Unlisted, WorkingTree.decode("garbage"))
+    }
+
+    private val key = "0123456789abcdef0123456789abcdef"
+
+    @Test
+    fun `an environment file is kept hidden with a protection, and moves as it did by what a reader can compare`(@TempDir dir: File) {
+        val root = repo(dir)
+        val mapDir = File(dir, "map").apply { mkdirs() }
+        val file = File(root, ".env").apply { writeText("TOKEN=hunter2") }
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+        fun snapshot(protection: ValueDigests.Protection): WorkingTree.Snapshot {
+            val start = started(root)
+            val text = assertNotNull(
+                WorkingTree.reobserve(root, start.first, start.second, hidden = { path, content -> WorkingTree.hiddenForm(mapDir, protection, path, content) }),
+            ).undated
+            assertFalse(sha in text, text)
+            assertFalse("${file.length()}," in text.lines().single { it.endsWith("\t.env") }, text)
+            return assertNotNull(WorkingTree.parse(text))
+        }
+        fun moved(snapshot: WorkingTree.Snapshot, reader: String?): Boolean {
+            File(mapDir, WorkingTree.SNAPSHOT_FILE).writeText(WorkingTree.render(snapshot))
+            File(mapDir, io.github.zeuspizza.yoriwake.agent.contract.AgentContract.MAP_SCHEMA_VERSION_FILE).writeText("7\n")
+            return ".env" in (WorkingTree.driftOver(root, mapDir, listOf(".env"), reader) as WorkingTree.Drift.Moved).paths
+        }
+
+        val keyed = snapshot(ValueDigests.Protection(emptyList(), key))
+        val withheld = snapshot(ValueDigests.Protection(listOf(".env"), null))
+        assertFalse(moved(keyed, key))
+        assertTrue(moved(keyed, null), "what cannot be compared counts as moved")
+        assertFalse(moved(withheld, null))
+        file.writeText("TOKEN=hunter3")
+        assertTrue(moved(keyed, key))
+        assertFalse(moved(withheld, null), "a listed file is compared for its presence")
+        assertTrue(moved(WorkingTree.Snapshot(1, mapOf(".env" to WorkingTree.Hidden("unreadable"))), key), "unreadable matches nothing")
+        file.delete()
+        assertTrue(moved(keyed, null))
+        assertTrue(moved(withheld, null))
+    }
+
+    @Test
+    fun `a start file that hides a path holds nothing of it and still tells whether it moved`(@TempDir dir: File) {
+        val root = repo(dir)
+        val file = File(root, ".env").apply { writeText("TOKEN=hunter2") }
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+        val stats = started(root).second
+        val listed = assertNotNull(WorkingTree.listing(root, emptyList()))
+        val start = WorkingTree.startSnapshot(root, listed, null) { it == ".env" }
+        assertFalse(sha in start, start)
+
+        fun state() = assertNotNull(WorkingTree.parse(assertNotNull(WorkingTree.reobserve(root, start, stats)).undated)).entries[".env"]
+        assertEquals(sha, (state() as WorkingTree.Present).sha)
+        // Restored to the same content, it was still touched.
+        Thread.sleep(20)
+        file.writeText("TOKEN=hunter2")
+        assertEquals(WorkingTree.Unknown, state())
+        // An earlier build's is no reading of the file's state to reuse.
+        assertContains(WorkingTree.startSnapshot(root, listed, start), sha)
+    }
+
+    @Test
+    fun `a listed file git tracks that was edited when recorded counts as moved once the edit is reverted`(@TempDir dir: File) {
+        val root = repo(dir)
+        val mapDir = mapDir(root, null)
+        // Below a build directory too: the tree's readings leave those out, git's answer does not.
+        val source = "src/main/java/A.java"
+        val built = "build/local.properties"
+        File(root, "build.gradle.kts").writeText("")
+        File(root, built).apply { parentFile.mkdirs() }.writeText("token=a")
+        git(root, "add", "-f", ".")
+        git(root, "-c", "user.email=t@e.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "a tracked file below a build directory")
+        val paths = listOf(source, built)
+        val committed = paths.associateWith { File(root, it).readText() }
+        fun movedAfterRevert(reader: String?, protection: ValueDigests.Protection): Set<String> {
+            paths.forEach { File(root, it).writeText("edited") }
+            val start = started(root)
+            val snapshot = assertNotNull(
+                WorkingTree.reobserve(root, start.first, start.second, hidden = { path, sha -> WorkingTree.hiddenForm(mapDir, protection, path, sha) }),
+            ).undated
+            File(mapDir, WorkingTree.SNAPSHOT_FILE).writeText(snapshot)
+            committed.forEach { (path, text) -> File(root, path).writeText(text) }
+            return (WorkingTree.driftOver(root, mapDir, emptyList(), reader) as WorkingTree.Drift.Moved).paths
+        }
+        assertEquals(paths.toSet(), movedAfterRevert(null, ValueDigests.Protection(paths, null)))
+        assertEquals(paths.toSet(), movedAfterRevert(key, ValueDigests.Protection(paths, key)))
     }
 }

@@ -70,10 +70,10 @@ class ReadByPathTest {
     ).digests
 
     /** Starts a recording, runs [tests], and keeps what the map records of [reads]. */
-    private fun record(vararg reads: String, classpath: List<File> = emptyList(), tests: () -> Unit = {}): Map<String, String> {
+    private fun record(vararg reads: String, classpath: List<File> = emptyList(), hides: (String) -> Boolean = { false }, tests: () -> Unit = {}): Map<String, String> {
         val started = ReadByPath.started(table(*classpath.toTypedArray()), map, view().buildDirs.values)
         tests()
-        val kept = assertNotNull(ReadByPath.recorded(started, reads.map { touch(it) }, view().buildDirs.values, classpath, root))
+        val kept = assertNotNull(ReadByPath.recorded(started, reads.map { touch(it) }, view().buildDirs.values, classpath, root, hides = hides))
         CoverageDecoder.writeClasspathFilesTo(File(map, CoverageDecoder.RESOURCE_DIGESTS_FILE), kept)
         File(map, AgentContract.RESOURCE_TOUCH_FILE).writeText(reads.joinToString("") { touch(it) + "\n" })
         return kept
@@ -170,6 +170,26 @@ class ReadByPathTest {
         written = listOf("untouched")
         rule(strict = false, written = { written = it })
         assertEquals(listOf("untouched"), written)
+    }
+
+    @Test
+    fun `a file named as secret leaves no digest, and its readers run on every run`() {
+        val hidden = aged(file("build/env/.env", "PIN=1234"))
+        aged(file(stamp, "one"))
+        val open = record(stamp, "build/env/.env")
+        val kept = record(stamp, "build/env/.env", hides = { it.endsWith(".env") })
+
+        assertEquals(setOf(stamp), recorded(kept).digests.keys)
+        assertEquals(listOf("build/env/.env"), recorded(kept).written)
+        val digest = recorded(open).digests.getValue("build/env/.env")
+        assertFalse(digest in kept.values, "$kept")
+        var written = emptyList<String>()
+        assertEquals(ClasspathFilesVerdict.Unchanged, rule(written = { written = it }))
+        assertEquals(listOf("build/env/.env"), written)
+        assertFalse(digest in ReadByPath.stamp(map, root, text, null), "the selection record")
+
+        hidden.delete()
+        assertEquals(emptyList(), recorded(record("build/env/.env", hides = { true })).written, "one that is not there holds nothing")
     }
 
     @Test

@@ -71,6 +71,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.isAgentJar
 import io.github.zeuspizza.yoriwake.gradle.wiring.ProjectSettings
 import io.github.zeuspizza.yoriwake.gradle.wiring.dependencyOutputs
 import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedDependency
+import io.github.zeuspizza.yoriwake.gradle.wiring.requireUsableKey
 import io.github.zeuspizza.yoriwake.gradle.wiring.testInputsSettings
 import io.github.zeuspizza.yoriwake.gradle.wiring.testInputsView
 import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedAction
@@ -219,7 +220,7 @@ internal abstract class ExplainTask : DefaultTask() {
     @get:Optional
     abstract val strictStartReason: Property<String>
 
-    @get:Internal("the build's environmentInclude and systemPropertyIgnore, and the paths they normalize")
+    @get:Internal("the build's environmentInclude, systemPropertyIgnore and secretNames, and the paths they normalize")
     var environment: EnvironmentFingerprint.Rules? = null
 
     @get:Internal("read through the map's own reader, which knows which of its files matter")
@@ -253,7 +254,7 @@ internal abstract class ExplainTask : DefaultTask() {
          * What the test task runs its tests with but for its files, what the tasks it depends on write,
          * and its first action no record shows, read as the entry is stored.
          */
-        val testInputs: org.gradle.api.provider.Provider<Triple<Map<String, String>, Set<File>, String>>? = null,
+        val testInputs: org.gradle.api.provider.Provider<Triple<TestInputs.View, Set<File>, String>>? = null,
     )
 
     /** The test task's input files beyond its classpath, as the run lists them; every one of [changed] when they are not known. */
@@ -337,6 +338,7 @@ internal abstract class ExplainTask : DefaultTask() {
 
     @TaskAction
     fun explain() {
+        requireUsableKey()
         val options = query ?: return answer()
         requestedVariants = options.variants.orNull?.let {
             try {
