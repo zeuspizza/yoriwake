@@ -1163,7 +1163,7 @@ private class GradleSelectingHost(
     override fun captureNothing() {
         test.systemProperty(RECORDS_DIR_PROPERTY, "")
         runCatching {
-            jacoco?.isEnabled = false
+            JacocoScoping.switchOff(test, jacoco)
         }.onFailure {
             // Costs speed, not correctness. `warn`, because Gradle hides `info`.
             test.logger.warn(

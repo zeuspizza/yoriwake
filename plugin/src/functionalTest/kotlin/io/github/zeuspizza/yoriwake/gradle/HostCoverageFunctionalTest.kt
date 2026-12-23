@@ -119,6 +119,166 @@ class HostCoverageFunctionalTest : FunctionalTestSupport() {
         assertEquals(TaskOutcome.SKIPPED, result.task(":jacocoTestReport")?.outcome)
     }
 
+    /** Without the configuration cache Gradle's own cleanup reads the switch yoriwake turned off, and leaves the file. */
+    @Test
+    fun `a narrowed run nothing instruments deletes the execution file an earlier run left`(@TempDir dir: File) {
+        val rule = "\ntasks.jacocoTestCoverageVerification { violationRules { rule { limit { minimum = \"0.1\".toBigDecimal() } } } }"
+        build(dir, "build.gradle.kts" to build + rule, *sources)
+        committed(dir)
+        val reports = arrayOf("test", "jacocoTestReport", "jacocoTestCoverageVerification")
+        uncached(dir, *reports).build()
+        assertEquals(mainClasses, mainClassesIn(hostFile(dir)))
+        changeGamma(dir)
+
+        val narrowed = uncached(dir, *reports, "-Pyoriwake.select").build()
+
+        assertEquals(setOf("dev.sample.GammaTest"), ranTests(dir))
+        assertFalse(hostFile(dir).exists())
+        assertEquals(TaskOutcome.SKIPPED, narrowed.task(":jacocoTestReport")?.outcome)
+        assertEquals(TaskOutcome.SKIPPED, narrowed.task(":jacocoTestCoverageVerification")?.outcome)
+
+        val recorded = uncached(dir, *reports).build()
+
+        assertEquals(TaskOutcome.SUCCESS, recorded.task(":jacocoTestReport")?.outcome)
+        assertEquals(mainClasses, mainClassesIn(hostFile(dir)))
+    }
+
+    @Test
+    fun `a narrowed run leaves no execution file where the build moved it, nor in the build cache`(@TempDir dir: File) {
+        val moved = File(dir, "build/coverage/unit.exec")
+        build(
+            dir,
+            "build.gradle.kts" to build + "\ntasks.test { extensions.configure<JacocoTaskExtension> { " +
+                "setDestinationFile(layout.buildDirectory.file(\"coverage/unit.exec\").map { it.asFile }) } }",
+            *sources,
+        )
+        committed(dir)
+        uncached(dir, "test", "--build-cache").build()
+        assertEquals(mainClasses, mainClassesIn(moved))
+        changeGamma(dir)
+
+        uncached(dir, "test", "--build-cache", "-Pyoriwake.select").build()
+        assertEquals(setOf("dev.sample.GammaTest"), ranTests(dir))
+        assertFalse(moved.exists())
+
+        assertTrue(File(dir, "build").deleteRecursively())
+        val cached = uncached(dir, "test", "--build-cache", "-Pyoriwake.select").build()
+        assertEquals(TaskOutcome.FROM_CACHE, cached.task(":test")?.outcome)
+        assertFalse(moved.exists())
+    }
+
+    @Test
+    fun `an observing run writes the execution file anew, and tests named under the select flag leave none`(@TempDir dir: File) {
+        build(dir, "build.gradle.kts" to build, *sources)
+        committed(dir)
+        uncached(dir, "test").build()
+        changeGamma(dir)
+
+        uncached(dir, "test", "-Pyoriwake.observe").build()
+        assertEquals(mainClasses, mainClassesIn(hostFile(dir)))
+
+        uncached(dir, "test", "--tests", "*GammaTest", "-Pyoriwake.select").build()
+        assertFalse(hostFile(dir).exists())
+
+        uncached(dir, "test", "--tests", "*GammaTest").build()
+        assertEquals(setOf("dev/sample/Gamma"), mainClassesIn(hostFile(dir)))
+    }
+
+    @Test
+    fun `a build's own action still finds the execution file, and may move it`(@TempDir dir: File) {
+        val action = """
+
+            tasks.test {
+                val coverage = extensions.getByType<JacocoTaskExtension>()
+                val early = layout.buildDirectory.file("jacoco/test.exec").get().asFile
+                val late = layout.buildDirectory.file("jacoco/late.exec").get().asFile
+                doFirst {
+                    if (early.isFile) early.copyTo(late, overwrite = true)
+                    if (project.hasProperty("late")) coverage.setDestinationFile(late)
+                }
+            }
+        """.trimIndent()
+        build(dir, "build.gradle.kts" to build + action, *sources)
+        committed(dir)
+        uncached(dir, "test").build()
+        changeGamma(dir)
+
+        uncached(dir, "test", "-Pyoriwake.select").build()
+
+        assertFalse(hostFile(dir).exists())
+        assertEquals(mainClasses, mainClassesIn(File(dir, "build/jacoco/late.exec")))
+
+        uncached(dir, "test", "-Pyoriwake.select", "-Plate", "--rerun").build()
+
+        assertFalse(File(dir, "build/jacoco/late.exec").exists())
+    }
+
+    @Test
+    fun `an agent the build turned off for the run keeps the execution file`(@TempDir dir: File) {
+        // Turned off as the task starts, ahead of yoriwake's own actions.
+        val off = """
+
+            gradle.taskGraph.whenReady {
+                if (project.hasProperty("fast")) tasks.test { extensions.getByType<JacocoTaskExtension>().isEnabled = false }
+            }
+        """.trimIndent()
+        build(dir, "build.gradle.kts" to build + off, *sources)
+        committed(dir)
+        uncached(dir, "test").build()
+        val recorded = hostFile(dir).readBytes()
+        changeGamma(dir)
+
+        uncached(dir, "test", "-Pyoriwake.select", "-Pfast").build()
+
+        assertEquals(setOf("dev.sample.GammaTest"), ranTests(dir))
+        assertTrue(recorded.contentEquals(hostFile(dir).readBytes()))
+    }
+
+    @Test
+    fun `a complement run deletes the execution file an earlier run left`(@TempDir dir: File) {
+        build(dir, "build.gradle.kts" to build, *sources)
+        committed(dir)
+        uncached(dir, "test").build()
+        changeGamma(dir)
+        commit(dir, "change gamma")
+        uncached(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build()
+        assertEquals(setOf("dev.sample.GammaTest"), ranTests(dir))
+        hostFile(dir).apply { parentFile.mkdirs() }.writeText("what a run between the two wrote")
+
+        uncached(dir, "test", "-Pyoriwake.complement").build()
+
+        assertEquals(setOf("dev.sample.AlphaTest", "dev.sample.BetaTest"), ranTests(dir))
+        assertFalse(hostFile(dir).exists())
+    }
+
+    @Test
+    fun `a suite kept parallel deletes the execution file an earlier run left`(@TempDir dir: File) {
+        build(dir, "build.gradle.kts" to build, *sources)
+        committed(dir)
+        uncached(dir, "test").build()
+        assertTrue(hostFile(dir).isFile)
+        val parallel = "\ntasks.test { systemProperty(\"junit.jupiter.execution.parallel.enabled\", \"true\") }"
+        File(dir, "build.gradle.kts").appendText(parallel)
+
+        val declined = uncached(dir, "test", "jacocoTestReport").build()
+
+        assertTrue("in-jvm-parallelism" in declined.output)
+        assertFalse(hostFile(dir).exists())
+        assertEquals(TaskOutcome.SKIPPED, declined.task(":jacocoTestReport")?.outcome)
+
+        // The same suite, recorded one test at a time (the flag is no input, so rerun), then selected with its own scheduling.
+        val flag = "-Pyoriwake.recordSequentially"
+        uncached(dir, "test", flag, "--rerun").build()
+        assertEquals(mainClasses, mainClassesIn(hostFile(dir)))
+        changeGamma(dir)
+
+        val kept = uncached(dir, "test", "jacocoTestReport", flag, "-Pyoriwake.select").build()
+
+        assertTrue("tests run in parallel as configured" in kept.output)
+        assertFalse(hostFile(dir).exists())
+        assertEquals(TaskOutcome.SKIPPED, kept.task(":jacocoTestReport")?.outcome)
+    }
+
     @Test
     fun `a failing test restores the host file before the host's report reads it`(@TempDir dir: File) {
         build(
@@ -150,6 +310,11 @@ class HostCoverageFunctionalTest : FunctionalTestSupport() {
         assertEquals(TaskOutcome.FROM_CACHE, cached.task(":test")?.outcome)
         assertTrue(stored.contentEquals(hostFile(dir).readBytes()))
         assertEquals(mainClasses, mainClassesIn(hostFile(dir)))
+    }
+
+    /** [runner] without the configuration cache. */
+    private fun uncached(dir: File, vararg args: String) = runner(dir, *args).let { run ->
+        run.withArguments(run.arguments.map { if (it == "--configuration-cache") "--no-configuration-cache" else it })
     }
 
     private fun testClass(name: String, vararg bodies: String) = "src/test/java/dev/sample/$name.java" to """

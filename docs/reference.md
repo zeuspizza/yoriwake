@@ -1112,14 +1112,17 @@ same.
     with, those a `doFirst` of the build sets among them. Where the build adds an action that runs
     after yoriwake last looks at the task, the map records none, and a change to a class no test ran
     runs every test.
-- **On Gradle, a run yoriwake does not instrument** writes no execution file, so without an earlier
-  run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data. A skipped
-  verification has checked nothing. With an earlier run's still there, they [read
-  that](#known-in-0110-not-fixed-yet). These runs are:
+- **On Gradle, a run yoriwake does not instrument** leaves no execution file, with or without `clean`:
+  the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So
+  `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data. A skipped
+  verification has checked nothing. These runs are:
   - selecting runs that narrow;
   - selecting runs that run everything while the map already covers the commit;
   - selecting runs that run everything over a map recorded with a test JVM per class;
-  - runs declined over in-JVM parallelism.
+  - selecting runs in optimistic mode, or with tests named (`--tests`);
+  - complement runs, except one that runs everything and records;
+  - runs declined over in-JVM parallelism, and with `recordSequentially` on every run of such a suite
+    that keeps its parallel scheduling, an observing one included.
 - **On Maven, a run yoriwake instruments** adds its tests' coverage to the file JaCoCo's agent
   writes (`prepare-agent`'s `destFile`, `target/jacoco.exec` by default) as soon as the Surefire or
   Failsafe execution ends, its tests passed or not. `jacoco:check`, `report` and `report-aggregate`
@@ -1435,13 +1438,6 @@ in 0.10.0 too.
   missed none of the failures the replayed commits caused ("0 of m"). A possible miss, a test the
   setting left out that failed only inside the suite and passes alone (an order-dependent failure),
   does not keep it out. Read the possible misses in the replay's `settings.md` first.
-
-**Reads old coverage, leaves out nothing:**
-
-- **Gradle, a selecting run after another run in the same checkout, without `clean`:** a run yoriwake
-  does not instrument leaves the JaCoCo execution file an earlier run wrote, and the project's JaCoCo
-  report and verification run on it, or are up to date with it. Delete `build/jacoco` first, or read
-  them only from a run that records. A fresh checkout, as in CI, has no such file.
 
 **Costs time, leaves out nothing:**
 

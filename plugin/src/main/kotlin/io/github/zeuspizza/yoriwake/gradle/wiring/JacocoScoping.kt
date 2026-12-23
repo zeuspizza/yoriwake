@@ -8,8 +8,12 @@ import io.github.zeuspizza.yoriwake.gradle.facts.BuildMemo
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import org.gradle.api.Project
 import org.gradle.api.tasks.testing.Test
+import org.gradle.api.tasks.testing.TestDescriptor
+import org.gradle.api.tasks.testing.TestListener
+import org.gradle.api.tasks.testing.TestResult
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 import java.io.File
+import java.nio.file.Files
 
 /**
  * Scopes a `Test` task's JaCoCo to the build's own packages and makes Robolectric's location-less
@@ -133,6 +137,13 @@ internal object JacocoScoping {
         }
     }
 
+    /** Turns [test]'s JaCoCo agent off for this run, and has the execution file an earlier run left removed. */
+    internal fun switchOff(test: Test, jacoco: JacocoTaskExtension?) {
+        if (jacoco?.isEnabled != true) return
+        jacoco.isEnabled = false
+        test.addTestListener(DeleteLeftExecutionFile(test, jacoco))
+    }
+
     /**
      * Instruments classes with no location, but only if the JDK's generated ones can be kept out:
      * without that exclusion a deserializing suite produces no test results at all. The fallback,
@@ -174,4 +185,33 @@ internal object JacocoScoping {
                     "uninstrumented, so those tests are unattributable and run on every build."
             )
         }.isSuccess
+}
+
+/**
+ * Removes the execution file an earlier run left as the tests of a run nothing instruments begin, so
+ * no report reads it as this run's. Gradle's own action removes it only while JaCoCo is on, and
+ * without the configuration cache it finds the agent already off.
+ *
+ * As the tests begin, not where the agent is turned off: the build's own `doFirst` actions run in
+ * between, and may still copy the file or move it, as they may before Gradle's action.
+ */
+internal class DeleteLeftExecutionFile(private val test: Test, private val jacoco: JacocoTaskExtension) : TestListener {
+
+    override fun beforeSuite(suite: TestDescriptor) {
+        // An agent that writes no file has none of its own to replace.
+        if (suite.parent != null || jacoco.output != JacocoTaskExtension.Output.FILE) return
+        val left = jacoco.destinationFile?.takeIf(File::isFile) ?: return
+        runCatching { Files.deleteIfExists(left.toPath()) }.onFailure {
+            test.logger.warn(
+                "[yoriwake] ${test.path}: could not delete $left ($it). An earlier run wrote it and this run " +
+                    "measures no coverage, so a JaCoCo report made now shows the earlier run's."
+            )
+        }
+    }
+
+    override fun afterSuite(suite: TestDescriptor, result: TestResult) {}
+
+    override fun beforeTest(testDescriptor: TestDescriptor) {}
+
+    override fun afterTest(testDescriptor: TestDescriptor, result: TestResult) {}
 }
