@@ -85,12 +85,12 @@ class MultiplatformAndroidFunctionalTest : FunctionalTestSupport() {
      * A module on `com.android.kotlin.multiplatform.library`, which needs no AGP 9 opt-out. Its test
      * tasks run on the JUnit Platform, in class-name order: `ATwiceTest`, then `BThriceTest`, the
      * only one that reaches `thrice`. The order matters: a change selects every test that ran after
-     * its class was first loaded in the same JVM.
+     * its class was first loaded in the same JVM. [jvm] names the module's JVM target; null adds none.
      */
-    private fun droidOnMultiplatformLibrary(dir: File, vararg plugins: String, jvm: Boolean): File {
+    private fun droidOnMultiplatformLibrary(dir: File, vararg plugins: String, jvm: String?): File {
         val (androidBlock, hostTests) =
             if (gradle9) "android" to "withHostTest {}" else "androidLibrary" to "withHostTestBuilder {}"
-        val jvmTarget = if (jvm) "jvm()" else ""
+        val jvmTarget = if (jvm != null) "jvm(\"$jvm\")" else ""
         val order = "\"junit.jupiter.testclass.order.default\", \"org.junit.jupiter.api.ClassOrderer\\\$ClassName\""
         fun tests(sourceSet: String) = arrayOf(
             testOf(sourceSet, "ATwiceTest", "assertEquals(4, twice(2))"),
@@ -127,7 +127,7 @@ class MultiplatformAndroidFunctionalTest : FunctionalTestSupport() {
             """.trimIndent(),
             twice,
             "src/commonMain/kotlin/dev/droid/Thrice.kt" to THRICE,
-            *(if (jvm) tests("jvmTest") else emptyArray()),
+            *(if (jvm != null) tests("${jvm}Test") else emptyArray()),
             *tests("androidHostTest"),
         )
         return finishModule(dir)
@@ -231,7 +231,7 @@ class MultiplatformAndroidFunctionalTest : FunctionalTestSupport() {
 
     @Test
     fun `the plugin attaches to a multiplatform library module with no JVM target`(@TempDir dir: File) {
-        droidOnMultiplatformLibrary(dir, kmp, yoriwake, multiplatformLibrary, "jacoco", jvm = false)
+        droidOnMultiplatformLibrary(dir, kmp, yoriwake, multiplatformLibrary, "jacoco", jvm = null)
         val tasks = listOf("testAndroidHostTest")
 
         assertStoresAndReuses(dir, tasks = tasks)
@@ -243,7 +243,7 @@ class MultiplatformAndroidFunctionalTest : FunctionalTestSupport() {
         @TempDir dir: File,
         @TempDir scripts: File,
     ) {
-        droidOnMultiplatformLibrary(dir, kmp, multiplatformLibrary, jvm = false)
+        droidOnMultiplatformLibrary(dir, kmp, multiplatformLibrary, jvm = null)
         val script = initScriptUnderTest(scripts).absolutePath
         val tasks = listOf("testAndroidHostTest")
 
@@ -256,7 +256,7 @@ class MultiplatformAndroidFunctionalTest : FunctionalTestSupport() {
         @TempDir dir: File,
         @TempDir scripts: File,
     ) {
-        droidOnMultiplatformLibrary(dir, kmp, multiplatformLibrary, jvm = true)
+        droidOnMultiplatformLibrary(dir, kmp, multiplatformLibrary, jvm = "jvm")
         val script = initScriptUnderTest(scripts).absolutePath
         val tasks = listOf("jvmTest", "testAndroidHostTest")
 
@@ -319,6 +319,17 @@ class MultiplatformAndroidFunctionalTest : FunctionalTestSupport() {
             File(project, "jvm/src/main/java/dev/jvm/Value.java").writeText(value(2))
             assertContains(uncached("-Pyoriwake.select", "-Pyoriwake.base=HEAD").buildAndFail().output, "JvmTest > value() FAILED")
         }
+    }
+
+    @Test
+    fun `the plugin attaches to a multiplatform library module whose JVM target has a name of its own`(@TempDir dir: File) {
+        // The shape is the same on either Gradle; one of them is enough for it.
+        assumeTrue(gradle9, "runs on Gradle 9")
+        droidOnMultiplatformLibrary(dir, kmp, yoriwake, multiplatformLibrary, "jacoco", jvm = "desktop")
+        val tasks = listOf("desktopTest")
+
+        assertStoresAndReuses(dir, tasks = tasks)
+        assertNarrows(dir, tasks = tasks)
     }
 
     private companion object {

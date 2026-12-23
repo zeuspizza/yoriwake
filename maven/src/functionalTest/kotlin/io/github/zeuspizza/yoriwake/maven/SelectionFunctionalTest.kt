@@ -194,6 +194,75 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
         assertFalse("in dev.demo.lib.PlatformSuiteTest" in selected || "in dev.demo.lib.Member" in selected, selected)
     }
 
+    @Test
+    fun `an unnamed JUnit 3 suite inside a Platform Suite runs whole when the change reaches one of its tests`(@TempDir dir: File) {
+        val project = committed(dir)
+        intoPom(
+            project, "lib",
+            "<dependencies><dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version>" +
+                "<scope>test</scope></dependency><dependency><groupId>org.junit.vintage</groupId>" +
+                "<artifactId>junit-vintage-engine</artifactId><scope>test</scope></dependency><dependency>" +
+                "<groupId>org.junit.platform</groupId><artifactId>junit-platform-suite</artifactId>" +
+                "<scope>test</scope></dependency></dependencies>",
+        )
+        val tests = File(project, "lib/src/test/java/dev/demo/lib")
+        // Neither is named as a test, so only the Platform suite runs them.
+        File(tests, "GreetCase.java").writeText(
+            """
+            package dev.demo.lib;
+            public class GreetCase extends junit.framework.TestCase {
+                public void testGreets() { assertEquals("Hello, Ada", new Greeter().greet("Ada")); }
+            }
+            """.trimIndent() + "\n",
+        )
+        File(tests, "TwiceCase.java").writeText(
+            """
+            package dev.demo.lib;
+            public class TwiceCase extends junit.framework.TestCase {
+                public void testTwice() { assertEquals(4, new Counter().twice(2)); }
+            }
+            """.trimIndent() + "\n",
+        )
+        File(tests, "Unnamed.java").writeText(
+            """
+            package dev.demo.lib;
+            import junit.framework.TestSuite;
+            public class Unnamed {
+                public static junit.framework.Test suite() {
+                    TestSuite all = new TestSuite();
+                    all.addTestSuite(TwiceCase.class);
+                    all.addTestSuite(GreetCase.class);
+                    return all;
+                }
+            }
+            """.trimIndent() + "\n",
+        )
+        File(tests, "PlatformSuiteTest.java").writeText(
+            """
+            package dev.demo.lib;
+            import org.junit.platform.suite.api.*;
+            @Suite @SelectClasses(Unnamed.class)
+            public class PlatformSuiteTest {}
+            """.trimIndent() + "\n",
+        )
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "a Platform suite over a JUnit 3 suite")
+        // A JVM per class. TwiceCase runs before Greeter is loaded, so only its suite keeps it.
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.isolatedCapture").succeeded()
+        editGreeter(project)
+        val reports = File(project, "lib/target/surefire-reports").also { it.deleteRecursively() }
+
+        val selected = selecting(project)
+
+        val rows = libDecisions(project).filterKeys { "[suite:dev.demo.lib.PlatformSuiteTest]" in it && "[test:" in it }
+        assertEquals(listOf("included", "REACHES_CHANGE"), rows.entries.single { "testGreets" in it.key }.value, "$rows\n$selected")
+        assertEquals(listOf("included", "CLASS_RUNS_WHOLE"), rows.entries.single { "testTwice" in it.key }.value, "$rows\n$selected")
+        assertEquals(listOf("excluded", "SKIPPED"), counterDecision(project), selected)
+        val cases = reports.listFiles { f: File -> f.name.endsWith(".xml") }.orEmpty()
+            .joinToString("") { it.readText() }
+        for (test in listOf("testGreets", "testTwice")) assertContains(cases, "name=\"$test\"", message = selected)
+    }
+
     /**
      * The demo with commons-lang3 on `lib`'s test classpath at `${lang3.version}`, 3.17.0 unless set,
      * the property left out of the environment comparison; captured.
