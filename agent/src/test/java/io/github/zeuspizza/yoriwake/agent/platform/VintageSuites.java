@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.agent.platform;
 
 import java.util.Collections;
 import java.util.List;
+import junit.extensions.TestSetup;
 import junit.framework.JUnit4TestAdapter;
 import junit.framework.Test;
 import junit.framework.TestCase;
@@ -81,6 +82,84 @@ public final class VintageSuites {
         public static Test suite() {
             return Nested.suite();
         }
+    }
+
+    public static class TwoTests extends TestCase {
+        public void testOne() {
+        }
+
+        public void testTwo() {
+        }
+    }
+
+    public static class ThirdTest extends TestCase {
+        public void testThree() {
+        }
+    }
+
+    private static TestSuite inSub() {
+        TestSuite sub = new TestSuite("Sub");
+        sub.addTestSuite(TwoTests.class);
+        TestSuite top = new TestSuite("Top");
+        top.addTest(sub);
+        return top;
+    }
+
+    public static class Flat {
+        public static Test suite() {
+            return new TestSuite(TwoTests.class);
+        }
+    }
+
+    public static class InSub {
+        public static Test suite() {
+            return inSub();
+        }
+    }
+
+    public static class Wrapped {
+        public static Test suite() {
+            return new TestSetup(new TestSuite(TwoTests.class));
+        }
+    }
+
+    public static class WrappedInSub {
+        public static Test suite() {
+            return new TestSetup(inSub());
+        }
+    }
+
+    /** A test case whose own {@code suite()} sets up once for all its tests. */
+    public static class WrapsItself extends TestCase {
+        public static Test suite() {
+            return new TestSetup(new TestSuite(WrapsItself.class));
+        }
+
+        public void testOne() {
+        }
+
+        public void testTwo() {
+        }
+    }
+
+    @RunWith(Suite.class)
+    @Suite.SuiteClasses({WrapsItself.class, ThirdTest.class})
+    public static class WrapsItselfInSuite {
+    }
+
+    /** A {@code suite()} with no name, which describes itself by how many tests it holds. */
+    public static class NoName {
+        public static Test suite() {
+            TestSuite suite = new TestSuite();
+            suite.addTest(TestSuite.createTest(TwoTests.class, "testOne"));
+            suite.addTest(TestSuite.createTest(TwoTests.class, "testTwo"));
+            return suite;
+        }
+    }
+
+    @RunWith(Suite.class)
+    @Suite.SuiteClasses({NoName.class, ThirdTest.class})
+    public static class NoNameInSuite {
     }
 
     /** A {@code suite()} adapting a JUnit 4 class; its runner filters only when it is the suite. */

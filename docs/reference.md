@@ -1206,8 +1206,9 @@ Tested with version 1.1.21 of both plugins and images built by GraalVM Community
   It narrows on the JVM only: a test no change reaches there can still fail natively, where
   reachability metadata or build arguments changed. It holds for an image made in the same build and in
   a later one (`nativeTest -x test`).
-- A test the build itself leaves out, by a tag or a name filter, is not added. One in a sub-suite of a
-  JUnit 3 `suite()` is, when the whole suite is left out: JUnit runs it whatever the build's filter says.
+- A test the build itself leaves out, by a tag or a name filter, is not added. When a whole JUnit 3
+  `suite()` is left out, those of its tests that JUnit runs whatever the build's filter says are added,
+  for example in a sub-suite or under a `TestSetup`.
 - If that file cannot be written, the console says that an image made from there lacks the tests, and
   on Gradle the test task is not up to date for the next build.
 - **A budgeted recording** (`-Pyoriwake.isolatedCaptureBudget`, Gradle) in a build that makes the image
@@ -1220,10 +1221,6 @@ Tested with version 1.1.21 of both plugins and images built by GraalVM Community
   since renamed or removed, as it does without yoriwake.
 - **Not covered:** `nativeTest -x test` after a budgeted recording whose `testYoriwakeIsolated` did not
   run builds the image without the classes it was to run; run `test nativeTest` instead.
-- **Known in 0.12.0, not fixed yet:** where a JUnit 4 `@Suite` holds a class whose own `suite()` returns
-  a JUnit 3 `TestSetup` over that class, and the build's filter leaves out every test of it, an image
-  made after a run that leaves out the whole suite lacks those tests. Make the image from a run without
-  `-Pyoriwake.select` (on Maven `-Dyoriwake.select`).
 
 ## Kover
 

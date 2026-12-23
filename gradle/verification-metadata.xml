@@ -2599,6 +2599,14 @@
             <sha256 value="60c4533209ba587b1cda7d72c087f351a3231f9b91c94f3f76394b0e22341cc4" origin="Maven Central and its mirror"/>
          </artifact>
       </component>
+      <component group="org.junit.vintage" name="junit-vintage-engine" version="5.11.4">
+         <artifact name="junit-vintage-engine-5.11.4.jar">
+            <sha256 value="19239ff6cbef4b43e51ed5551faf1f2f1083494596ce1dd2c3275e698ccbc023" origin="Maven Central and its mirror"/>
+         </artifact>
+         <artifact name="junit-vintage-engine-5.11.4.module">
+            <sha256 value="1a0b4f93f373fa618babb1727f73819e407bafe75ebb32f4be1ae7ed3fb12849" origin="Maven Central and its mirror"/>
+         </artifact>
+      </component>
       <component group="org.mockito" name="mockito-bom" version="4.11.0">
          <artifact name="mockito-bom-4.11.0.pom">
             <sha256 value="d8531a746c988f7f68ed5f188cdea945006aea993ec5df9e524e0d27d61491da" origin="Maven Central and its mirror"/>

@@ -11,11 +11,17 @@ import org.junit.platform.engine.FilterResult
 import org.junit.platform.engine.TestDescriptor
 import org.junit.platform.engine.TestSource
 import org.junit.platform.engine.UniqueId
+import org.junit.platform.engine.discovery.DiscoverySelectors
 import org.junit.platform.engine.support.descriptor.AbstractTestDescriptor
 import org.junit.platform.engine.support.descriptor.ClassSource
 import org.junit.platform.engine.support.descriptor.MethodSource
 import org.junit.platform.launcher.PostDiscoveryFilter
+import org.junit.platform.launcher.TestExecutionListener
+import org.junit.platform.launcher.TestIdentifier
+import org.junit.platform.launcher.core.LauncherConfig
 import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder
+import org.junit.platform.launcher.core.LauncherFactory
+import org.junit.vintage.engine.VintageTestEngine
 import java.io.File
 import java.util.Optional
 import kotlin.test.assertContains
@@ -1146,18 +1152,21 @@ class SelectionFilterTest {
 
     @Test
     fun `a JUnit 3 suite left out counts for the build unless the build excludes every test in it`(@TempDir dir: File) {
-        fun noted(name: String, vararg excluded: String): Boolean {
+        fun noted(name: String, vararg excluded: String, flat: Boolean = true): Boolean {
             val runner = suiteTree(*twoTests)
-            // In no sub-suite: the runner drops such a test when the build excludes it.
-            val sub = runner.children.single()
-            runner.removeChild(sub)
-            sub.children.toList().forEach(runner::addChild)
+            if (flat) {
+                // In no sub-suite: the runner drops such a test when the build excludes it.
+                val sub = runner.children.single()
+                runner.removeChild(sub)
+                sub.children.toList().forEach(runner::addChild)
+            }
             val own = PostDiscoveryFilter { test -> FilterResult.includedIf(excluded.none { it in "${test.uniqueId}" }) }
             return notesABuiltTest(File(dir, name), runner, leavesOf(runner), own)
         }
 
         assertTrue(noted("one", "testOne"))
         assertFalse(noted("both", "testOne", "testTwo"))
+        assertTrue(noted("sub", "testOne", "testTwo", flat = false))
     }
 
     @Test
@@ -1178,48 +1187,149 @@ class SelectionFilterTest {
         assertEquals("[yoriwake] of 2 tests discovered: skipped=2", tallyOf(filter))
     }
 
+    /** Excludes the tests whose ids hold one of [names]; finds a test by the class above it, as a tag on that class does. */
+    private fun excluding(vararg names: String) = PostDiscoveryFilter { test ->
+        FilterResult.includedIf(!test.parent.flatMap { it.parent }.isPresent || names.none { "[test:$it(" in "${test.uniqueId}" })
+    }
+
+    private fun namesOf(ids: List<String>): List<String> = ids.map { it.substringAfterLast("[test:").substringBefore('(') }
+
+    /** The ids of the tests a launcher runs of [type] under the build's [own] filter, [selection] asked first when given. */
+    private fun ranOf(type: Class<*>, own: PostDiscoveryFilter, selection: SelectionFilter? = null): List<String> {
+        val ran = mutableListOf<String>()
+        val request = LauncherDiscoveryRequestBuilder.request().selectors(DiscoverySelectors.selectClass(type)).filters(own).build()
+        val config = LauncherConfig.builder().apply { selection?.let { addPostDiscoveryFilters(it) } }.build()
+        LauncherFactory.create(config).execute(request, object : TestExecutionListener {
+            override fun executionStarted(test: TestIdentifier) {
+                if (test.isTest) ran += test.uniqueId
+            }
+        })
+        return ran.sorted()
+    }
+
+    /** Runs [body] in a test JVM whose native test image, when one [isMade], is listed in [ids]. */
+    private fun <T> listingIn(ids: File, isMade: Boolean = true, body: () -> T): T {
+        val keys = listOf(NativeTestIds.LISTENER_ENABLED, NativeTestIds.LISTENER_DIR)
+        val before = keys.associateWith(System::getProperty)
+        System.setProperty(AgentContract.NATIVE_TEST_IDS_PROPERTY, "$isMade")
+        System.setProperty(NativeTestIds.LISTENER_ENABLED, "true")
+        System.setProperty(NativeTestIds.LISTENER_DIR, ids.path)
+        try {
+            return body()
+        } finally {
+            before.forEach { (key, value) -> if (value == null) System.clearProperty(key) else System.setProperty(key, value) }
+        }
+    }
+
+    private fun listedIn(ids: File): List<String> = ids.listFiles().orEmpty().flatMap(File::readLines).sorted()
+
+    /** A filter that reaches none of [tests], given by id. */
+    private fun reachingNone(dir: File, tests: List<String>): SelectionFilter {
+        writeMap(dir, record("Alpha", "com.acme.A"), *tests.map { "SUCCESSFUL\t1000000\tcom.acme.B\t$it" }.toTypedArray())
+        selectingAgainst(dir, "com.acme.A")
+        return SelectionFilter(false)
+    }
+
     @Test
     fun `the tests of a JUnit 3 suite left out are listed for the native test image, one the build excludes only if the suite runs it`(
         @TempDir dir: File,
     ) {
-        val keys = listOf(NativeTestIds.LISTENER_ENABLED, NativeTestIds.LISTENER_DIR)
-        val before = keys.associateWith(System::getProperty)
+        val member = arrayOf("testOne", "testTwo")
+        val filters = listOf(emptyArray(), arrayOf("testOne"), member, member + "testThree")
+        val shapes = listOf(
+            VintageSuites.Flat::class.java, VintageSuites.InSub::class.java, VintageSuites.Wrapped::class.java,
+            VintageSuites.WrappedInSub::class.java, VintageSuites.WrapsItselfInSuite::class.java,
+        )
+        val listed = shapes.associateWith { shape ->
+            val tests = ranOf(shape, excluding())
+            filters.mapIndexed { index, excluded ->
+                val own = excluding(*excluded)
+                val at = File(dir, "${shape.simpleName}-$index")
+                val ids = File(at, "ids")
+                listingIn(ids) {
+                    val filter = reachingNone(at, tests)
+                    assertEquals(emptyList(), ranOf(shape, own, filter))
+                    recordOf(filter, at)
+                }
+                assertEquals(ranOf(shape, own), listedIn(ids), "$shape without ${excluded.toList()}")
+                namesOf(listedIn(ids)).sorted()
+            }
+        }
 
-        /** The tests listed when selection leaves out the suite, its two in a sub-suite or not, and the build excludes [excluded]. */
-        fun listed(name: String, vararg excluded: String, flat: Boolean = false, observing: Boolean = false): List<String> {
-            val ids = File(dir, "$name-ids")
-            // Finds a test by the class above it, as a tag on that class does.
-            val own = PostDiscoveryFilter { test ->
-                val inTree = test.parent.flatMap { it.parent }.isPresent
-                FilterResult.includedIf(!inTree || excluded.none { it in "${test.uniqueId}" })
-            }
-            System.setProperty(AgentContract.NATIVE_TEST_IDS_PROPERTY, "true")
-            System.setProperty(NativeTestIds.LISTENER_ENABLED, "true")
-            System.setProperty(NativeTestIds.LISTENER_DIR, ids.path)
-            System.setProperty(AgentContract.OBSERVE_PROPERTY, "$observing")
-            val request = LauncherDiscoveryRequestBuilder.request().filters(own).build()
-            val runner = suiteTree(*twoTests)
-            if (flat) {
-                val sub = runner.children.single()
-                runner.removeChild(sub)
-                sub.children.toList().forEach(runner::addChild)
-            }
-            val filter = reachingOnly(File(dir, name), null, leavesOf(runner))
-            RequestFilters().launcherDiscoveryStarted(request)
-            filter.visit(runner)
-            RequestFilters().launcherDiscoveryFinished(request)
-            recordOf(filter, File(dir, name))
-            return ids.listFiles().orEmpty().flatMap(File::readLines).map { it.substringAfterLast("[test:").substringBefore('(') }
+        val two = listOf("testOne", "testTwo")
+        val all = listOf("testOne", "testThree", "testTwo")
+        // Vintage drops a test of the suite itself, none of a sub-suite or under a TestSetup, and a
+        // suite whose every test is excluded.
+        assertEquals(listOf(two, listOf("testTwo"), emptyList(), emptyList()), listed[VintageSuites.Flat::class.java])
+        assertEquals(listOf(two, two, two, two), listed[VintageSuites.InSub::class.java])
+        assertEquals(listOf(two, two, emptyList(), emptyList()), listed[VintageSuites.Wrapped::class.java])
+        assertEquals(listOf(two, two, two, two), listed[VintageSuites.WrappedInSub::class.java])
+        assertEquals(listOf(all, all, all, two), listed[VintageSuites.WrapsItselfInSuite::class.java])
+    }
+
+    @Test
+    fun `a test the build keeps is listed for the native test image though its unnamed JUnit 3 suite is renamed`(@TempDir dir: File) {
+        val shape = VintageSuites.NoNameInSuite::class.java
+        val tests = ranOf(shape, excluding())
+        val ids = File(dir, "ids")
+        listingIn(ids) {
+            val filter = reachingNone(dir, tests)
+            assertEquals(emptyList(), ranOf(shape, excluding("testOne"), filter))
+            recordOf(filter, dir)
         }
+
+        assertEquals(listOf("testThree", "testTwo"), namesOf(listedIn(ids)).sorted())
+    }
+
+    @Test
+    fun `every test of a JUnit 3 suite left out is listed for the native test image when vintage cannot tell`(@TempDir dir: File) {
+        val stuck = object : AbstractTestDescriptor(UniqueId.parse("[engine:e]/[test:testOne(X)]"), "testOne") {
+            override fun getType() = TestDescriptor.Type.TEST
+            override fun removeFromHierarchy() = error("boom")
+        }
+        val runner = suiteTree(*twoTests)
+        runner.addChild(stuck)
+        val tests = leavesOf(runner)
+        val request = LauncherDiscoveryRequestBuilder.request().filters(excluding("testOne", "testTwo")).build()
+        RequestFilters().launcherDiscoveryStarted(request)
         try {
-            assertEquals(listOf("testOne", "testTwo"), listed("all"))
-            // The runner drops a test of the suite itself, not one of a sub-suite, which runs though the build excludes it.
-            assertEquals(listOf("testOne", "testTwo"), listed("sub", "testTwo"))
-            assertEquals(listOf("testOne"), listed("flat", "testTwo", flat = true))
-            assertEquals(emptyList(), listed("observed", observing = true))
+            assertEquals(tests, VintageRunners.runWithoutSelection(runner, tests))
         } finally {
-            before.forEach { (key, value) -> if (value == null) System.clearProperty(key) else System.setProperty(key, value) }
+            RequestFilters().launcherDiscoveryFinished(request)
         }
+    }
+
+    @Test
+    fun `only a selecting run that makes the native test image takes a JUnit 3 suite's excluded tests off the tree`(@TempDir dir: File) {
+        val shape = VintageSuites.WrapsItselfInSuite::class.java
+        val own = excluding("testThree")
+
+        /** The tests left below the suite's runner once the filter is asked of it, and what is listed. */
+        fun left(name: String, image: Boolean, observing: Boolean): Pair<List<String>, List<String>> {
+            val at = File(dir, name)
+            val request = LauncherDiscoveryRequestBuilder.request().selectors(DiscoverySelectors.selectClass(shape)).filters(own).build()
+            // Kept by the test: a runner left out may no longer hold them.
+            val runner = VintageTestEngine().discover(request, UniqueId.forEngine("junit-vintage")).children.single()
+            val tests = leavesOf(runner)
+            System.setProperty(AgentContract.OBSERVE_PROPERTY, "$observing")
+            return listingIn(File(at, "ids"), image) {
+                val filter = reachingNone(at, tests.map { "${it.uniqueId}" })
+                RequestFilters().launcherDiscoveryStarted(request)
+                try {
+                    assertEquals(observing, filter.apply(runner).included())
+                } finally {
+                    RequestFilters().launcherDiscoveryFinished(request)
+                }
+                recordOf(filter, at)
+                assertEquals(observing, runner.parent.isPresent)
+                namesOf(tests.filter { it.parent.isPresent }.map { "${it.uniqueId}" }).sorted() to namesOf(listedIn(File(at, "ids"))).sorted()
+            }
+        }
+        val all = listOf("testOne", "testThree", "testTwo")
+
+        assertEquals(listOf("testOne", "testTwo") to listOf("testOne", "testTwo"), left("image", image = true, observing = false))
+        assertEquals(all to emptyList(), left("no-image", image = false, observing = false))
+        assertEquals(all to emptyList(), left("observing", image = true, observing = true))
     }
 
     private fun leavesOf(at: TestDescriptor): List<TestDescriptor> = at.descendants.filter(TestDescriptor::isTest)

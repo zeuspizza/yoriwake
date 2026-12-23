@@ -569,11 +569,13 @@ public class SelectionFilter implements PostDiscoveryFilter {
             }
             verdicts.add(verdict);
         }
-        List<String> forTheImage = nativeTestIds == null || run.observing()
-                ? Collections.<String>emptyList() : NativeTestIds.listable(tests, vintageRunners::runsExcluded);
         // Asked before the runner leaves the tree: a test off it has lost the tags the class above gave it.
         boolean theBuildRunsOne = tests.stream()
                 .anyMatch(test -> RequestFilters.keep(test) || vintageRunners.runsExcluded(test));
+        List<TestDescriptor> forTheImage = Collections.emptyList();
+        if (nativeTestIds != null && !run.observing()) {
+            forTheImage = VintageRunners.runWithoutSelection(runner, tests);
+        }
         // Before any row: a suite that cannot be removed runs, and its tests are judged one by one.
         if (!run.observing() && !removed(runner)) {
             return false;
@@ -621,7 +623,7 @@ public class SelectionFilter implements PostDiscoveryFilter {
         try {
             runner.removeFromHierarchy();
         } catch (Throwable unremovable) {
-            // Its place in the tree tells.
+            // Its place in the tree tells. Vintage may have taken it off already, for the native image's list.
         }
         return !runner.getParent().isPresent();
     }

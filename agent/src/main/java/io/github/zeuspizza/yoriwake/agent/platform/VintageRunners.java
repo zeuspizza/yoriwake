@@ -404,7 +404,8 @@ final class VintageRunners {
     /**
      * Whether vintage runs this leaf though one of the build's own filters excludes it. As
      * {@link #runsAnyway}, but for a test right in a JUnit 3 suite, in no sub-suite, which its runner does
-     * drop; one a {@code TestSetup} wraps looks the same and counts as dropped. Never throws.
+     * drop; one a {@code TestSetup} wraps looks the same and counts as dropped. Leaves the tree as it
+     * is, unlike {@link #runWithoutSelection}, which knows. Never throws.
      */
     boolean runsExcluded(TestDescriptor leaf) {
         try {
@@ -412,6 +413,41 @@ final class VintageRunners {
                     && kindOfClass(classNameOf(leaf.getParent().get()), listedWith(leaf).loader) != Kind.JUNIT3_SUITE;
         } catch (Throwable unreadable) {
             return false;
+        }
+    }
+
+    /**
+     * Those of {@code tests}, all the {@code runner} lists, that run without selection. Vintage answers:
+     * the tests the build's filters exclude are taken off the tree and the runner pruned, as the
+     * launcher does, and what is left runs. One of two tests with one description may be left though
+     * neither runs. All of them when vintage cannot answer. Changes the tree, also for a suite that then
+     * stays: only by what the launcher itself would take off it. Never throws.
+     */
+    static List<TestDescriptor> runWithoutSelection(TestDescriptor runner, List<TestDescriptor> tests) {
+        try {
+            // All asked first: a test off the tree has lost the tags the class above gave it.
+            List<TestDescriptor> excluded = new ArrayList<>();
+            for (TestDescriptor test : tests) {
+                if (RequestFilters.exclude(test)) {
+                    excluded.add(test);
+                }
+            }
+            if (excluded.isEmpty()) {
+                return tests;
+            }
+            excluded.forEach(TestDescriptor::removeFromHierarchy);
+            runner.prune();
+            if (!runner.getParent().isPresent()) {
+                return Collections.emptyList();
+            }
+            // A test nobody excluded stays listed though it is off the tree: an unnamed suite that drops
+            // one test takes a new name, and vintage then runs the others under other ids.
+            excluded.removeAll(runner.getDescendants());
+            List<TestDescriptor> left = new ArrayList<>(tests);
+            left.removeAll(excluded);
+            return left;
+        } catch (Throwable unanswered) {
+            return tests;
         }
     }
 
