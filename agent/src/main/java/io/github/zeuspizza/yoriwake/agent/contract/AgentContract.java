@@ -245,6 +245,27 @@ public final class AgentContract {
     public static final String CHANGE_SET_MAP_PROPERTY = "yoriwake.change.map";
 
     /**
+     * The build process that started the test JVM, which its journal repeats: two builds running one
+     * task at once share the map directory, and neither may take the other's failures for its own.
+     */
+    public static final String BUILD_PROPERTY = "yoriwake.internal.build";
+
+    /**
+     * In the {@link #CHANGE_SET_FILE}, for the decode alone: each changed file that counts for this
+     * task, from the repository's top level. {@code <path> \t <class>} for each class of the change
+     * set it gave, {@code <path> \t} for one no test can be linked to; items escaped as those of
+     * {@link #MOVED_FILES_PROPERTY}. No input of the decision.
+     */
+    public static final String CHANGE_SOURCES_PROPERTY = "yoriwake.change.sources";
+
+    /**
+     * In the {@link #CHANGE_SET_FILE}, for the decode alone: {@code true} when the run was refused
+     * while its change set was made, or runs everything over another change, so its lists leave out
+     * something that may link a test.
+     */
+    public static final String CHANGE_LISTS_EMPTIED_PROPERTY = "yoriwake.change.listsEmptied";
+
+    /**
      * The file holding every list-valued change-set property, a {@link #CHANGE_SET_FILE} in the map
      * directory. A change set can name tens of thousands of paths, more than one command line
      * carries, so those properties are never passed to the test JVM directly. Set means the file
@@ -645,6 +666,48 @@ public final class AgentContract {
     /** The raw records directory, beneath the map; {@link #RECORDS_DIR_PROPERTY} points at it. */
     public static final String RAW_DIR = "raw";
 
+
+    /** One journal per test JVM, {@code <pid>-<start>.journal}, in the {@link #RAW_DIR}. */
+    public static final String OUTCOMES_DIR = "outcomes";
+
+    /** Ends a journal's name. Its lines are the {@code JOURNAL_*} ones, tab-separated and escaped. */
+    public static final String JOURNAL_SUFFIX = ".journal";
+
+    /**
+     * Follows the name of a journal that could not be written to its end: what it holds happened, and
+     * what it lacks says nothing.
+     */
+    public static final String JOURNAL_LOST_SUFFIX = ".lost";
+
+    /** {@code jvm \t <epoch ms> \t <build>}: the test JVM started, for that {@link #BUILD_PROPERTY}. The first line. */
+    public static final String JOURNAL_JVM = "jvm";
+
+    /** The outermost test plan started. One JVM may run several, one after the other. */
+    public static final String JOURNAL_PLAN_START = "plan-start";
+
+    /** {@code start \t <n> \t test|container \t <id>}: it started; {@code n} names it from here on. */
+    public static final String JOURNAL_START = "start";
+
+    /** {@code failure \t <n> \t <class of the throwable>}, before the end of one that failed. */
+    public static final String JOURNAL_FAILURE = "failure";
+
+    /** {@code end \t <n> \t SUCCESSFUL|FAILED|ABORTED}. */
+    public static final String JOURNAL_END = "end";
+
+    /** The outermost test plan ended. */
+    public static final String JOURNAL_PLAN_END = "plan-end";
+
+    /** {@code exit \t <epoch ms>}: the test JVM shut down in order. A halted or killed one writes none. */
+    public static final String JOURNAL_EXIT = "exit";
+
+    /** A {@link #JOURNAL_START} line's type of a test. */
+    public static final String JOURNAL_TEST = "test";
+
+    /** A {@link #JOURNAL_START} line's type of a container. */
+    public static final String JOURNAL_CONTAINER = "container";
+
+    /** What each failing test of the last executed run did, in the {@link #RAW_DIR}; written by the decode. */
+    public static final String LAST_RUN_FILE = "last-run.json";
 
     /** One directory per test JVM, {@code worker-<id>}, so two workers never share a sequence. */
     public static final String WORKER_DIR_PREFIX = "worker-";

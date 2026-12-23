@@ -1,0 +1,237 @@
+package io.github.zeuspizza.yoriwake.gradle.report
+
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.contract.Tsv
+import io.github.zeuspizza.yoriwake.agent.select.FilterRule
+import java.io.File
+
+/**
+ * What the test JVMs' journals ([AgentContract.OUTCOMES_DIR]) say together: which tests and
+ * containers failed, which were cut off, and which of those a retry passed.
+ */
+internal class Outcomes(
+    /** Everything that failed or did not finish, by id, sorted. */
+    val failures: List<Failure>,
+    val counts: Counts,
+    /** Why a failure may be missing, as far as the journals tell. */
+    val incomplete: List<Incomplete>,
+) {
+    class Failure(
+        val id: String,
+        val test: Boolean,
+        /** Whether it ended [FAILED]; else it was running, or open, when its JVM ended. */
+        val finished: Boolean,
+        val throwable: String?,
+        val passedOnRetry: Boolean,
+    )
+
+    /** What the build does with a failure, as far as the journals have to be read by it. */
+    class Policy(
+        /** After how many failures it stops the run; 0 for never. */
+        val stopsAfter: Int = 0,
+        /** Whether it then ends the test JVMs where they stand, so a test open there is not at fault. */
+        val stopEndsJvms: Boolean = false,
+        /** Whether it runs a failed test again. */
+        val retries: Boolean = false,
+        /** Whether it may fail over a test that passed on a retry; such a pass excuses nothing. */
+        val failsOnRetryPass: Boolean = false,
+    )
+
+    /** One of the kinds [LastRun] documents, and what it is about; [detail] never holds a test's text. */
+    data class Incomplete(val kind: String, val detail: String?)
+
+    /** Tests by their last execution; one that did not finish is in [executed] alone. */
+    data class Counts(val executed: Int, val passed: Int, val failed: Int, val aborted: Int, val passedOnRetry: Int)
+
+    /** One start of a test or container; [status] is null while it is open. */
+    private class Execution(val journal: Journal, val test: Boolean, val number: Int) {
+        var status: String? = null
+        var throwable: String? = null
+        var cutOff = false
+        val bad get() = status == FAILED || cutOff
+    }
+
+    private class Journal(val name: String) {
+        var started = 0L
+        var exited: Long? = null
+        var plans = 0
+        var planOpen = false
+        var unreadable = false
+        /** It could not be written to its end, so what is open in it says nothing. */
+        val lost = name.endsWith(AgentContract.JOURNAL_LOST_SUFFIX)
+        /** The build process that started the JVM; empty when it was not told. */
+        var build = ""
+        /** In the order they started. */
+        val executions = mutableListOf<Pair<String, Execution>>()
+
+        /**
+         * Whether the JVM did what it was handed: one handed no test ends by itself, without a plan. In a
+         * task that failed, one that ended between two plans, in no order, may have been handed more.
+         */
+        fun whole(taskFailed: Boolean) = if (plans > 0) !planOpen && (exited != null || !taskFailed) else exited != null
+    }
+
+    companion object {
+        const val FAILED = "FAILED"
+        const val JVM_DID_NOT_FINISH = "jvm-did-not-finish"
+        const val JOURNAL_UNREADABLE = "journal-unreadable"
+        const val STOPPED_EARLY = "stopped-early"
+        const val TASK_FAILED = "task-failed"
+
+        /**
+         * Reads the journals under [recordsDir]. One last written before [since] is an earlier run's and
+         * adds nothing but the doubt, as does one of a build other than [build]. [unaccounted] is what the
+         * build tool said, or could not say, that failing tests do not explain; null when it is nothing.
+         */
+        fun read(
+            recordsDir: File, since: Long, build: String, policy: Policy, taskFailed: Boolean, unaccounted: String? = null,
+        ): Outcomes {
+            val files = File(recordsDir, AgentContract.OUTCOMES_DIR).listFiles { file ->
+                file.isFile && file.name.removeSuffix(AgentContract.JOURNAL_LOST_SUFFIX).endsWith(AgentContract.JOURNAL_SUFFIX)
+            }.orEmpty().sortedBy(File::getName)
+            val (current, older) = files.partition { it.lastModified() >= since }
+            val (journals, others) = current.map(::parse).sortedWith(compareBy({ it.started }, { it.name }))
+                .partition { it.build.isEmpty() || it.build == build }
+            val incomplete = mutableListOf<Incomplete>()
+            older.forEach { incomplete += Incomplete(JOURNAL_UNREADABLE, "${it.name} is of an earlier run") }
+            others.forEach { incomplete += Incomplete(JOURNAL_UNREADABLE, "${it.name} is of another build") }
+            journals.filter { it.unreadable || it.lost }.forEach { incomplete += Incomplete(JOURNAL_UNREADABLE, it.name) }
+
+            val stopped = policy.stopsAfter > 0 &&
+                journals.sumOf { journal -> journal.executions.count { it.second.status == FAILED } } >= policy.stopsAfter
+            if (stopped) incomplete += Incomplete(STOPPED_EARLY, null)
+            // Where the stop ends the JVMs, what was open then is not at fault.
+            if (!stopped || !policy.stopEndsJvms) {
+                for (journal in journals.filterNot { it.lost || it.whole(taskFailed) }) {
+                    incomplete += Incomplete(JVM_DID_NOT_FINISH, journal.name.removeSuffix(AgentContract.JOURNAL_SUFFIX))
+                    markCutOff(journal)
+                }
+            }
+
+            val byId = LinkedHashMap<String, MutableList<Execution>>()
+            journals.forEach { journal -> journal.executions.forEach { (id, execution) -> byId.getOrPut(id, ::mutableListOf) += execution } }
+            val bad = byId.filterValues { executions -> executions.any { it.bad } }.toSortedMap()
+            val passed = if (!policy.retries) emptySet() else bad.filter { (id, executions) -> passedOnRetry(id, executions) }.keys
+            // The task failed and nothing left explains it: one of these did, so none is said to be fine.
+            val unexplained = taskFailed && passed.size == bad.size
+            // Beside a test JVM that did not finish, that is what the build tool's failure says too.
+            if (unexplained || unaccounted != null && incomplete.none { it.kind == JVM_DID_NOT_FINISH }) {
+                incomplete += Incomplete(TASK_FAILED, unaccounted)
+            }
+            val marked = if (unexplained || policy.failsOnRetryPass) emptySet() else passed
+            val failures = bad.map { (id, executions) ->
+                val last = executions.last { it.bad }
+                Failure(id, last.test, finished = last.status == FAILED, throwable = last.throwable, passedOnRetry = id in marked)
+            }
+            return Outcomes(failures, count(byId, failures), incomplete)
+        }
+
+        private fun parse(file: File): Journal {
+            val journal = Journal(file.name)
+            val open = HashMap<String, Execution>()
+            val text = runCatching { file.readText() }.getOrElse { journal.unreadable = true; return journal }
+            // Cut off within its last line: the rest stands.
+            if (!text.endsWith("\n")) journal.unreadable = true
+            for (line in text.substringBeforeLast('\n', "").split('\n').filter(String::isNotEmpty)) {
+                val fields = Tsv.split(line)
+                val read = when {
+                    fields[0] == AgentContract.JOURNAL_JVM && fields.size == 3 -> {
+                        journal.build = fields[2]
+                        fields[1].toLongOrNull()?.let { journal.started = it } != null
+                    }
+                    fields[0] == AgentContract.JOURNAL_PLAN_START && fields.size == 1 -> {
+                        journal.plans++
+                        journal.planOpen = true
+                        open.clear()
+                        true
+                    }
+                    fields[0] == AgentContract.JOURNAL_START && fields.size == 4 &&
+                        (fields[2] == AgentContract.JOURNAL_TEST || fields[2] == AgentContract.JOURNAL_CONTAINER) -> {
+                        val execution = Execution(journal, fields[2] == AgentContract.JOURNAL_TEST, journal.executions.size)
+                        open[fields[1]] = execution
+                        journal.executions += fields[3] to execution
+                        true
+                    }
+                    fields[0] == AgentContract.JOURNAL_FAILURE && fields.size == 3 ->
+                        open[fields[1]]?.let { it.throwable = fields[2].ifEmpty { null } } != null
+                    fields[0] == AgentContract.JOURNAL_END && fields.size == 3 ->
+                        open.remove(fields[1])?.let { it.status = fields[2] } != null
+                    fields[0] == AgentContract.JOURNAL_PLAN_END && fields.size == 1 -> {
+                        journal.planOpen = false
+                        true
+                    }
+                    fields[0] == AgentContract.JOURNAL_EXIT && fields.size == 2 ->
+                        fields[1].toLongOrNull()?.let { journal.exited = it } != null
+                    else -> false
+                }
+                if (!read) journal.unreadable = true
+            }
+            return journal
+        }
+
+        /** Marks what was running as [journal]'s JVM ended: its open tests, or with none its innermost open container. */
+        private fun markCutOff(journal: Journal) {
+            if (!journal.planOpen) return
+            val open = journal.executions.filter { it.second.status == null }
+            // A test may hold others, as a Spock feature its iterations: the inner one was running.
+            fun innermost(of: List<Pair<String, Execution>>) = of.filter { (id, _) -> of.none { it.first.startsWith("$id/") } }
+            val tests = innermost(open.filter { it.second.test })
+            tests.ifEmpty { listOfNotNull(innermost(open).maxByOrNull { it.second.number }) }.forEach { it.second.cutOff = true }
+        }
+
+        /**
+         * Whether the last of [executions], ordered by JVM start and then as they ran, passed, and is a
+         * retry of every one that did not: later in its JVM, or in a JVM that started once the JVM it
+         * failed in had ended. An id that names no class is in every JVM, so nothing says one repeats it.
+         */
+        private fun passedOnRetry(id: String, executions: List<Execution>): Boolean {
+            val last = executions.last()
+            return last.status == AgentContract.OUTCOME_SUCCESSFUL && classPrefixOf(id) != null &&
+                executions.filter { it.bad }.all { failed ->
+                    failed.journal === last.journal || failed.journal.exited?.let { last.journal.started > it } == true
+                }
+        }
+
+        private fun count(byId: Map<String, List<Execution>>, failures: List<Failure>): Counts {
+            val listed = failures.filterNot { it.passedOnRetry }.associateBy { it.id }
+            // A failure no retry is known to have passed counts as one, whatever ran after it.
+            val ended = byId.filterValues { it.last().test }.map { (id, executions) ->
+                val failure = listed[id]
+                if (failure == null) executions.last().status else if (failure.finished) FAILED else null
+            }
+            return Counts(
+                executed = ended.size,
+                passed = ended.count { it == AgentContract.OUTCOME_SUCCESSFUL },
+                failed = ended.count { it == FAILED },
+                aborted = ended.count { it == "ABORTED" },
+                passedOnRetry = failures.count { it.passedOnRetry },
+            )
+        }
+
+        /** The segment types that name a test class, outermost first in an id: Jupiter's, Vintage's, Spock's and Kotest's. */
+        private val CLASS_SEGMENTS = setOf("class", "class-template", "runner", "spec")
+
+        /** [id] up to and including its outermost class; null when it names none, as an engine's or Cucumber's. */
+        fun classPrefixOf(id: String): String? {
+            var end = 0
+            for (segment in id.split("]/[")) {
+                end += segment.length + if (end == 0) 0 else SEPARATOR
+                if (segment.removePrefix("[").substringBefore(':') in CLASS_SEGMENTS) {
+                    return if (end == id.length) id else id.substring(0, end) + "]"
+                }
+            }
+            return null
+        }
+
+        private const val SEPARATOR = 3
+
+        /** The top-level class of each class [id] names, a suite's and that of the test in it. */
+        fun classesOf(id: String): Set<String> {
+            val segments = FilterRule.segments(id)
+            // Under a JUnit 4 suite the test's own class is in its description: `Suite`, `ATest`, `a(ATest)`.
+            val described = if (segments.none { it[0] == "runner" }) emptyList()
+            else segments.filter { it[0] == "test" }.map { it[1].substringAfterLast('(').substringBefore(')') }
+            return (segments.filter { it[0] in CLASS_SEGMENTS }.map { it[1] } + described).mapTo(LinkedHashSet()) { it.substringBefore('$') }
+        }
+    }
+}

@@ -17,11 +17,14 @@ internal object JUnitXmlFailures {
      * is no report. A report that cannot be read is passed to [unreadable] and adds nothing, which
      * leaves the agent's own records as the account of it.
      *
+     * A report last written before [since] is an earlier run's, which Surefire leaves in place for a
+     * class this run did not run, and is not read.
+     *
      * Streamed, not parsed whole: a report inlines everything its tests printed, and this runs in
      * the build's own JVM.
      */
-    fun classes(dir: File?, unreadable: (File, Throwable) -> Unit = { _, _ -> }): Set<String> {
-        val reports = dir?.listFiles { file -> file.isFile && file.name.endsWith(".xml") }.orEmpty()
+    fun classes(dir: File?, since: Long = 0, unreadable: (File, Throwable) -> Unit = { _, _ -> }): Set<String> {
+        val reports = dir?.listFiles { file -> file.isFile && file.name.endsWith(".xml") && file.lastModified() >= since }.orEmpty()
         val found = LinkedHashSet<String>()
         for (report in reports.sortedBy(File::getName)) {
             runCatching { found += failedIn(report) }.onFailure { unreadable(report, it) }

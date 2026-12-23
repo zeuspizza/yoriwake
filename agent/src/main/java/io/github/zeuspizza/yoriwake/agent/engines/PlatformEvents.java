@@ -17,6 +17,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
 import io.github.zeuspizza.yoriwake.agent.host.AttachedLoader;
 import io.github.zeuspizza.yoriwake.agent.host.HostBuild;
 import io.github.zeuspizza.yoriwake.agent.platform.Concurrency;
+import io.github.zeuspizza.yoriwake.agent.platform.OutcomeJournal;
 import io.github.zeuspizza.yoriwake.agent.platform.RanTests;
 import java.io.File;
 import java.io.IOException;
@@ -143,6 +144,9 @@ public class PlatformEvents implements TestExecutionListener {
             outermost = false;
             return;
         }
+        if (outermost) {
+            OutcomeJournal.planStarted();
+        }
         // A nested in-process Launcher gets its own instance, which loses the claim and does
         // nothing, so the nested run's coverage lands on the outer test.
         if (outputDir != null) {
@@ -208,6 +212,9 @@ public class PlatformEvents implements TestExecutionListener {
 
     @Override
     public void executionStarted(TestIdentifier identifier) {
+        if (outermost) {
+            OutcomeJournal.started(identifier.getUniqueId(), identifier.isTest());
+        }
         CaptureSession capture = session;
         if (capture != null && identifier.isTest()) {
             capture.started(identifier.getUniqueId());
@@ -219,6 +226,9 @@ public class PlatformEvents implements TestExecutionListener {
         // Before the capture check: a run that narrowed captures nothing and still ran these.
         if (outermost && identifier.isTest() && result != null) {
             RanTests.record(identifier.getUniqueId(), result.getStatus().name());
+        }
+        if (outermost && result != null) {
+            OutcomeJournal.finished(identifier.getUniqueId(), result.getStatus().name(), result.getThrowable().orElse(null));
         }
         CaptureSession capture = session;
         if (capture == null) {
@@ -288,6 +298,9 @@ public class PlatformEvents implements TestExecutionListener {
             return;
         }
         EXECUTING.decrementAndGet();
+        if (outermost) {
+            OutcomeJournal.planFinished();
+        }
         outermost = false;
         CaptureSession capture = session;
         if (capture == null) {

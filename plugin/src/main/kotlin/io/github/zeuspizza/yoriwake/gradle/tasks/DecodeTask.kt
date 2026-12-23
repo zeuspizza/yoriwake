@@ -4,10 +4,16 @@ import io.github.zeuspizza.yoriwake.gradle.YoriwakeExtension
 import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
 import io.github.zeuspizza.yoriwake.gradle.bytecode.InstrumentationScope
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
+import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.DecodeRun
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
+import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
 import io.github.zeuspizza.yoriwake.gradle.wiring.TestEnvironment
+import io.github.zeuspizza.yoriwake.gradle.wiring.IsolatedCompanion
+import io.github.zeuspizza.yoriwake.gradle.wiring.TaskFailures
+import io.github.zeuspizza.yoriwake.gradle.wiring.failureOfNoTestMarker
+import io.github.zeuspizza.yoriwake.gradle.wiring.isolatedRunMarker
 import io.github.zeuspizza.yoriwake.gradle.wiring.AfterTest
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import io.github.zeuspizza.yoriwake.gradle.wiring.StartScope
@@ -124,6 +130,30 @@ internal abstract class DecodeTask : DefaultTask() {
     @get:Internal("the map directory, read, merged and rewritten in place")
     lateinit var mapDir: File
 
+    /** Says over what the test task failed. */
+    @get:Internal
+    abstract val failures: Property<TaskFailures>
+
+    /** The test task's path in the build tree, by which [failures] knows it. */
+    @get:Input
+    @get:Optional
+    abstract val treePath: Property<String>
+
+    /** Whether the build stops the run at its first failure. */
+    @get:Input
+    @get:Optional
+    abstract val stopsAtFirstFailure: Property<Boolean>
+
+    /** Whether the build runs a test that failed again. */
+    @get:Input
+    @get:Optional
+    abstract val retries: Property<Boolean>
+
+    /** Whether the build may fail over a test that passed on a retry. */
+    @get:Input
+    @get:Optional
+    abstract val failsOnRetryPass: Property<Boolean>
+
     @get:Internal("the classpath the digests read without depending on the tasks that build it")
     lateinit var facts: ClasspathFacts
 
@@ -136,6 +166,9 @@ internal abstract class DecodeTask : DefaultTask() {
     @TaskAction
     fun decode() {
         val taskPath = taskPath.get()
+        val recordsDir = CoverageDecoder.recordsDir(mapDir)
+        val ownFailed = afterTest.failed()
+        val isolatedFailed = isolatedRunMarker(recordsDir).isFile
         // First, so a report that runs after this task reads the restored file.
         afterTest.runIfPending(taskPath, logger)
         val facts = facts
@@ -179,6 +212,20 @@ internal abstract class DecodeTask : DefaultTask() {
             else notWholeTask.getOrElse(""),
             unionFilter = unionFilter.getOrElse("").takeIf(String::isNotEmpty),
             mergesDecisions = true,
+            taskFailed = ownFailed || isolatedFailed,
+            unaccounted = {
+                val failed = listOfNotNull(
+                    treePath.orNull.takeIf { ownFailed },
+                    treePath.orNull?.let(IsolatedCompanion::nameFor).takeIf { isolatedFailed },
+                )
+                // Asked only of a task that failed: its failure is told of beside the build.
+                val overTests = !failureOfNoTestMarker(recordsDir).isFile && failed.all { failures.orNull?.isOverTestsAlone(it) == true }
+                if (overTests) null else "Gradle reports a failure that is no test's"
+            },
+            failurePolicy = Outcomes.Policy(
+                stopsAfter = if (stopsAtFirstFailure.getOrElse(false)) 1 else 0, stopEndsJvms = true,
+                retries = retries.getOrElse(false), failsOnRetryPass = failsOnRetryPass.getOrElse(false),
+            ),
         ).run()
     }
 
@@ -221,6 +268,12 @@ internal abstract class DecodeTask : DefaultTask() {
         val secretFiles: Provider<List<String>>? = null,
         /** Whether `environmentReadsStrict` is on. */
         val environmentReads: Boolean = false,
+        /** Whether the build stops the run at its first failure. */
+        val stopsAtFirstFailure: Provider<Boolean>? = null,
+        /** Whether the build runs a test that failed again. */
+        val retries: Provider<Boolean>? = null,
+        /** Whether the build may fail over a test that passed on a retry. */
+        val failsOnRetryPass: Provider<Boolean>? = null,
     )
 
     internal companion object {
@@ -262,6 +315,9 @@ internal abstract class DecodeTask : DefaultTask() {
                 wired.unionFilter?.let(task.unionFilter::set) ?: task.unionFilter.set("")
                 task.datesTheMap.set(wired.datesTheMap)
                 task.undatedReason.set(wired.undatedReason)
+                wired.stopsAtFirstFailure?.let(task.stopsAtFirstFailure::set)
+                wired.retries?.let(task.retries::set)
+                wired.failsOnRetryPass?.let(task.failsOnRetryPass::set)
                 task.isolated.set(wired.isolated || wired.isolatedWithinBudget)
                 task.scheduleSet.set(wired.scheduleSet)
                 task.optimistic.set(wired.optimistic)
@@ -275,6 +331,10 @@ internal abstract class DecodeTask : DefaultTask() {
                     task.testEnvironment.set(environment)
                 }
                 project.extensions.findByType(YoriwakeExtension::class.java)?.let { task.stampedConstants.set(it.stampedConstants) }
+                val failures = TaskFailures.of(project)
+                task.usesService(failures)
+                task.failures.set(failures)
+                task.treePath.set(TaskFailures.treePath(project, testName))
                 task.afterTest = wired.afterTest
                 // A File, not the property: wired as a property it carries the test task as its
                 // producer, which the configuration cache cannot store on this task. None when the

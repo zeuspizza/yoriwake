@@ -1,0 +1,354 @@
+package io.github.zeuspizza.yoriwake.gradle.report
+
+import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
+import io.github.zeuspizza.yoriwake.agent.contract.Tsv
+import io.github.zeuspizza.yoriwake.agent.select.FilterRule
+import io.github.zeuspizza.yoriwake.agent.select.MapReader
+import io.github.zeuspizza.yoriwake.agent.select.Rule
+import io.github.zeuspizza.yoriwake.agent.select.Selector
+import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
+import io.github.zeuspizza.yoriwake.gradle.capture.JUnitXmlFailures
+import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
+import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
+import io.github.zeuspizza.yoriwake.gradle.change.ChangeSources
+import io.github.zeuspizza.yoriwake.gradle.wiring.develocityRefusalMarker
+import io.github.zeuspizza.yoriwake.gradle.wiring.ranMarker
+import java.io.File
+import java.io.Writer
+import java.util.EnumSet
+import java.util.function.UnaryOperator
+
+/**
+ * `raw/last-run.json`: which tests of the last executed run failed, what each has to do with the
+ * change, how it ended when the map was recorded, and whether a failure may be missing. Read from the
+ * map as the run found it, so it is written before the decode changes anything. A report: nothing
+ * reads it to decide what runs.
+ */
+internal object LastRun {
+
+    /** What the decode knows of the run beside the files. */
+    class Run(
+        val taskPath: String,
+        /** `record`, `select`, `observe` or `complement`. */
+        val kind: String,
+        /** HEAD as the run started, or now when that was not read. */
+        val commit: String?,
+        /** Whether the build tool counts the test task or execution as failed. */
+        val taskFailed: Boolean,
+        /**
+         * What the build tool said, or could not say, of the run that failing tests do not explain, such
+         * as a test process that never started; null when it is nothing.
+         */
+        val unaccounted: String?,
+        /** What the build does with a failure. */
+        val policy: Outcomes.Policy,
+        /** The host's own report, which knows failures a journal lost. */
+        val junitXml: File?,
+        /** The filter the loaded-class union is read under, as the test JVMs read it. */
+        val unionFilter: String?,
+    )
+
+    /** What a failing test has to do with the change; the first that holds. */
+    enum class Link(val token: String) {
+        NOT_IN_MAP("not-in-map"),
+        NO_CHANGE_SET("no-change-set"),
+        COVERAGE("coverage"),
+        CLASS("class"),
+        DECLARES("declares"),
+        SHARED_JVM("shared-jvm"),
+        NONE("none"),
+        UNKNOWN("unknown"),
+    }
+
+    private const val REPORTED_CLASS_MISSING = "reported-class-missing"
+    private const val RUNNER_NOT_JOURNALED = "runner-not-journaled"
+    private const val DEVELOCITY = "develocity"
+
+    /** Where the decode leaves the file, cleared as the next run starts. */
+    fun fileIn(mapDir: File) = File(CoverageDecoder.recordsDir(mapDir), AgentContract.LAST_RUN_FILE)
+
+    /** Writes the file for the run [mapDir] holds the journals and the decision record of. */
+    fun write(mapDir: File, run: Run) {
+        val file = fileIn(mapDir)
+        file.parentFile.mkdirs()
+        // Written as it is made: many failures over a large change are more than a build's heap holds.
+        writeAtomically(file) { json(mapDir, run, it) }
+    }
+
+    private fun json(mapDir: File, run: Run, out: Writer) {
+        val recordsDir = CoverageDecoder.recordsDir(mapDir)
+        val since = ranMarker(recordsDir).lastModified()
+        val outcomes = Outcomes.read(recordsDir, since, ChangeSetFile.process, run.policy, run.taskFailed, run.unaccounted)
+        val change = Change.of(mapDir, run.unionFilter)
+        val record = Record.of(mapDir)
+        val incomplete = outcomes.incomplete + unseen(mapDir, run, outcomes, since)
+        val judged = judge(mapDir, run, outcomes.failures, change, record)
+        out.apply {
+            append("{\n")
+            field("version", "1")
+            field("task", Json.string(run.taskPath))
+            field("kind", Json.string(run.kind))
+            field("commit", Json.string(run.commit))
+            field("mapCommit", Json.string(textOf(mapDir, AgentContract.CAPTURE_COMMIT_FILE)))
+            field("mapDigest", Json.string(textOf(mapDir, AgentContract.MAP_DIGEST_FILE)))
+            field("run", obj(RUN_NOTES.map { (name, note) -> name to Json.string(record.notes[note]) }))
+            field("map", (!MapReader.noMap(mapDir)).toString())
+            field("changeSet", (change != null).toString())
+            field("complete", incomplete.isEmpty().toString())
+            field("incomplete", list(incomplete.map { obj(listOf("kind" to Json.string(it.kind), "detail" to Json.string(it.detail))) }))
+            field("counts", outcomes.counts.run {
+                obj(listOf("executed" to executed, "passed" to passed, "failed" to failed, "aborted" to aborted, "passedOnRetry" to passedOnRetry))
+            })
+            field("alsoChangedUnlinked", Json.strings(change?.sources?.unlinked.orEmpty()))
+            append("  \"failures\": [")
+            var first = true
+            for (failure in judged) {
+                append(if (first) "\n    " else ",\n    ").append(failure)
+                first = false
+            }
+            append(if (first) "]" else "\n  ]").append("\n}\n")
+        }
+    }
+
+    private fun Writer.field(name: String, value: String) = append("  \"$name\": $value,\n")
+
+    private fun obj(fields: List<Pair<String, Any>>) = fields.joinToString(", ", "{ ", " }") { (name, value) -> "\"$name\": $value" }
+
+    private fun list(items: List<String>) =
+        if (items.isEmpty()) "[]" else items.joinToString(",\n", "[\n", "\n  ]") { "    $it" }
+
+    private fun textOf(mapDir: File, name: String): String? =
+        runCatching { File(mapDir, name).takeIf(File::isFile)?.readText()?.trim()?.ifEmpty { null } }.getOrNull()
+
+    /** The notes of the decision record that say how the run went, under their names in the file. */
+    private val RUN_NOTES = listOf(
+        "outcome" to AgentContract.OUTCOME_NOTE,
+        "fullRunKind" to AgentContract.FULL_RUN_KIND_NOTE,
+        "refusalKind" to AgentContract.REFUSAL_KIND_NOTE,
+        "declines" to AgentContract.DECLINES_NOTE,
+        "mode" to AgentContract.MODE_NOTE,
+    )
+
+    /** What may hide a failure from the journals, beside what they say themselves. */
+    private fun unseen(mapDir: File, run: Run, outcomes: Outcomes, since: Long): List<Outcomes.Incomplete> = buildList {
+        val develocity = develocityRefusalMarker(CoverageDecoder.recordsDir(mapDir)).isFile
+        val framework = Audit.TaskFacts.read(mapDir).framework
+        if (develocity) add(Outcomes.Incomplete(DEVELOCITY, null))
+        if (!develocity && framework != null && framework != Audit.TaskFacts.PLATFORM) {
+            add(Outcomes.Incomplete(RUNNER_NOT_JOURNALED, framework))
+        }
+        val named = outcomes.failures.map { Outcomes.classesOf(it.id) }
+        // Where an id names no class, as Cucumber's, the report's names are not classes either.
+        if (named.none { it.isEmpty() }) {
+            val journaled = named.flatten().toSet()
+            val reported = runCatching { JUnitXmlFailures.classes(run.junitXml, since) }.getOrDefault(emptySet())
+            // A report may name a class by its display name, which a test wrote.
+            (reported - journaled).sorted().forEach { add(Outcomes.Incomplete(REPORTED_CLASS_MISSING, it.takeIf(CLASS_NAME::matches))) }
+        }
+    }
+
+    private val CLASS_NAME = Regex("""[\p{L}_$][\p{L}\p{N}_$]*(\.[\p{L}_$][\p{L}\p{N}_$]*)*""")
+
+    /** The run's own change set, or null when it computed none, or one for another map than [mapDir] holds. */
+    private class Change(val properties: UnaryOperator<String>, val sources: ChangeSources.Read) {
+        /** Whether something that may link a test is in none of its lists. */
+        val listsEmptied = properties.apply(AgentContract.CHANGE_LISTS_EMPTIED_PROPERTY).toBoolean()
+
+        companion object {
+            fun of(mapDir: File, unionFilter: String?): Change? {
+                val file = ChangeSetFile.of(mapDir).takeIf(File::isFile) ?: return null
+                val read = runCatching { FilterRule.changeSetProperties(file) }.getOrNull() ?: return null
+                if (read.getProperty(AgentContract.CHANGE_SET_MAP_PROPERTY) != FilterRule.mapIdentity(mapDir)) return null
+                val properties = UnaryOperator<String> { name ->
+                    if (name == AgentContract.UNION_FILTER_PROPERTY) unionFilter else read.getProperty(name)
+                }
+                return Change(properties, ChangeSources.read(FilterRule.escapedList(properties, AgentContract.CHANGE_SOURCES_PROPERTY)))
+            }
+        }
+    }
+
+    /** What the run's decision record says: its notes, and each test's rules, which hold what only the test JVM sees. */
+    private class Record(val notes: Map<String, String>, val rulesById: Map<String, Set<String>>) {
+        /** The classes a test of which declares a dependency on a changed file. */
+        val declaring: Set<String> by lazy {
+            rulesById.filterValues { AgentContract.RULE_DECLARES_CHANGED_PATH in it }.keys.mapNotNullTo(HashSet(), Outcomes::classPrefixOf)
+        }
+
+        companion object {
+            fun of(mapDir: File): Record {
+                val notes = HashMap<String, String>()
+                val rules = HashMap<String, Set<String>>()
+                runCatching {
+                    File(mapDir, AgentContract.DECISIONS_FILE).takeIf(File::isFile)?.forEachLine { line ->
+                        if (line.startsWith(AgentContract.NOTE_PREFIX)) {
+                            val fields = Tsv.split(line.removePrefix(AgentContract.NOTE_PREFIX))
+                            fields.getOrNull(1)?.let { notes.putIfAbsent(fields[0], it) }
+                        } else if (line.startsWith(AgentContract.RULES_LINE_PREFIX)) {
+                            val fields = Tsv.split(line.removePrefix(AgentContract.RULES_LINE_PREFIX))
+                            fields.getOrNull(1)?.let { rules[fields[0]] = it.split(',').toSet() }
+                        }
+                    }
+                }
+                return Record(notes, rules)
+            }
+        }
+    }
+
+    private fun judge(mapDir: File, run: Run, failures: List<Outcomes.Failure>, change: Change?, record: Record): Sequence<String> {
+        // A run in which nothing failed costs no read of the map.
+        if (failures.isEmpty()) return emptySequence()
+        val noMap = MapReader.noMap(mapDir)
+        val known = if (noMap) null else runCatching {
+            MapReader.read(mapDir, run.unionFilter).takeIf { it.isUsable }?.let(::Known)
+        }.getOrNull()
+        val rules = if (known == null || change == null) null else runCatching {
+            // No refusal among them: a refused run's lists are judged as those of one that selects.
+            Selector.rules(known.map, FilterRule.changeSetFrom(change.properties, null), true).takeIf { it.computed() }
+        }.getOrNull()
+        // The map does not say which test a changed class reached, so every test runs for it.
+        val unlinked = rules != null && rules.forcingKinds().split(',').any(CANNOT_LINK::contains)
+        return failures.asSequence().map { failure ->
+            val own = known?.standIns(failure.id)
+            // Without one, such as a whole engine's, the id has the whole suite beneath it, which says
+            // nothing of this failure.
+            val classPrefix = Outcomes.classPrefixOf(failure.id)
+            val named = classPrefix != null
+            val changed = if (!named) emptySet() else own.orEmpty().flatMapTo(sortedSetOf<String>()) { rules?.classesFor(it).orEmpty() }
+            val ofClass = classPrefix?.let { rules?.classesFor(it) }.orEmpty()
+            val held = EnumSet.noneOf(Rule::class.java)
+            if (named) own.orEmpty().forEach { held += rules?.rulesFor(it, null).orEmpty() }
+            held += record.rulesById[failure.id].orEmpty().mapNotNull(BY_TOKEN::get)
+            if (classPrefix in record.declaring) held += Rule.DECLARES_CHANGED_PATH
+            val link = when {
+                noMap || own != null && own.isEmpty() -> Link.NOT_IN_MAP
+                known == null -> Link.UNKNOWN
+                change == null -> Link.NO_CHANGE_SET
+                !named || rules == null -> Link.UNKNOWN
+                changed.isNotEmpty() -> Link.COVERAGE
+                ofClass.isNotEmpty() -> Link.CLASS
+                // Emptied lists, or a class that could not be named: a link may be there and not show.
+                change.listsEmptied || held.any { it in NAMES_CLASSES } -> Link.UNKNOWN
+                Rule.DECLARES_CHANGED_PATH in held -> Link.DECLARES
+                held.any { it in SHARES_JVM } -> Link.SHARED_JVM
+                unlinked -> Link.UNKNOWN
+                else -> Link.NONE
+            }
+            fun classes(names: Collection<String>) = names.take(LISTED).joinToString(", ", "[", "]") {
+                obj(listOf("name" to Json.string(it), "file" to Json.string(change?.sources?.fileOf(it))))
+            }
+            obj(
+                listOf(
+                    "id" to Json.string(failure.id),
+                    "type" to Json.string(if (failure.test) "test" else "container"),
+                    "outcome" to Json.string(if (failure.finished) Outcomes.FAILED else "DID_NOT_FINISH"),
+                    "passedOnRetry" to failure.passedOnRetry,
+                    "throwable" to Json.string(failure.throwable),
+                    "inMap" to (if (noMap) "false" else own?.isNotEmpty() ?: "null"),
+                    "outcomeAtCapture" to Json.string(own?.let { known?.outcomeOf(it, beneath = named) }),
+                    "link" to Json.string(link.token),
+                    "changedClasses" to classes(changed),
+                    "changedClassCount" to changed.size,
+                    "classChangedClasses" to classes(ofClass),
+                    "classChangedClassCount" to ofClass.size,
+                    "rules" to Json.strings(held.map { it.token() }),
+                )
+            )
+        }
+    }
+
+    /** How many classes a list of one failure names; its count says how many there are. */
+    private const val LISTED = 50
+
+    /** The full runs made because a changed class cannot be told to reach a test, or not to. */
+    private val CANNOT_LINK = listOf(
+        Selector.Decision.FullRunKind.NO_COVERAGE_FOR_CHANGED, Selector.Decision.FullRunKind.NO_COVERAGE_FOR_CHANGED_BYTES,
+        Selector.Decision.FullRunKind.STARTUP_COVERAGE,
+    ).mapTo(HashSet()) { it.token() }
+
+    /** The rules that match a changed class, whose names then say which. */
+    private val NAMES_CLASSES = EnumSet.of(Rule.REACHES_CHANGE, Rule.OWN_CLASS_CHANGED, Rule.CHANGED_BYTES, Rule.CLASS_SETUP)
+
+    private val SHARES_JVM = Rule.entries.filterTo(EnumSet.noneOf(Rule::class.java)) { it.name.startsWith("SHARES_JVM") }
+
+    private val BY_TOKEN = Rule.entries.associateBy { it.token() }
+
+    /** The tests of the map as the run found it. */
+    private class Known(val map: MapReader.Result) {
+        private val outcomes = HashMap<String, String>()
+        /** Every id above a recorded one, as the rules match a subtree. */
+        private val parents = HashSet<String>()
+
+        init {
+            for (entry in map.entries()) {
+                val id = entry.testId()
+                if (id == AgentContract.UNATTRIBUTED_RECORD_ID || id.startsWith(AgentContract.CLASS_SCOPED_RECORD_PREFIX)) continue
+                outcomes.merge(id, entry.outcome(), ::better)
+                var slash = id.indexOf('/')
+                while (slash >= 0) {
+                    parents += id.substring(0, slash)
+                    slash = id.indexOf('/', slash + 1)
+                }
+            }
+        }
+
+        private fun holds(id: String) = id in outcomes || id in parents
+
+        /**
+         * The ids of the map that speak for [id]: itself, a failed container included; for a new
+         * invocation the template or factory above it; for one inside a class template's invocation, the
+         * same test in the invocations recorded. Empty for a test the map does not know, which its class
+         * never stands in for.
+         */
+        fun standIns(id: String): List<String> {
+            for (candidate in listOfNotNull(id, templateAbove(id))) {
+                if (holds(candidate)) return listOf(candidate)
+                val others = inOtherInvocations(candidate)
+                if (others.isNotEmpty()) return others
+            }
+            return emptyList()
+        }
+
+        private fun templateAbove(id: String): String? {
+            var at = id
+            while (true) {
+                val slash = at.lastIndexOf("/[").takeIf { it > 0 } ?: return null
+                at = at.substring(0, slash)
+                val type = at.substring(at.lastIndexOf("/[") + 2).substringBefore(':')
+                // A Spock feature holds its iterations; Cucumber's of that name holds scenarios of their own.
+                if (type in TEMPLATES || type == "feature" && "[spec:" in at) return at
+            }
+        }
+
+        private fun inOtherInvocations(id: String): List<String> {
+            if (CLASS_INVOCATION !in id) return emptyList()
+            return byTemplate[INVOCATION.replace(id, "")].orEmpty().sorted()
+        }
+
+        /** The ids inside a class template's invocations, by what they are without the invocation. */
+        private val byTemplate: Map<String, List<String>> by lazy {
+            (outcomes.keys + parents).filter { CLASS_INVOCATION in it }.groupBy { INVOCATION.replace(it, "") }
+        }
+
+        /**
+         * How [ids] ended at the capture: the best where they stand for several tests, so one that
+         * failed then does not explain a set-up that breaks now. Null when the map does not know, and
+         * for an id only tests [beneath] could answer for, unless they may.
+         */
+        fun outcomeOf(ids: List<String>, beneath: Boolean): String? = ids.flatMap { id ->
+            outcomes[id]?.let(::listOf) ?: if (beneath) outcomes.filterKeys { it.startsWith("$id/") }.values.toList() else emptyList()
+        }.reduceOrNull(::better)?.takeIf { it != AgentContract.OUTCOME_UNKNOWN && it != AgentContract.OUTCOME_NOT_A_TEST }
+
+        private fun better(a: String, b: String): String = if (rank(a) <= rank(b)) a else b
+
+        private fun rank(outcome: String) = BEST.indexOf(outcome).let { if (it < 0) BEST.size else it }
+
+        private companion object {
+            val BEST = listOf(AgentContract.OUTCOME_SUCCESSFUL, AgentContract.OUTCOME_FLAKY, Outcomes.FAILED)
+
+            val TEMPLATES = setOf("test-template", "test-factory")
+
+            const val CLASS_INVOCATION = "[class-template-invocation:"
+            val INVOCATION = Regex("""\[class-template-invocation:#\d+]""")
+        }
+    }
+}

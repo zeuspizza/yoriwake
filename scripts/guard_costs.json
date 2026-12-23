@@ -99,6 +99,7 @@
   "functional/JvmSharedFunctionalTest": {"baseline": 43, "guard": 38},
   "functional/KoverFunctionalTest": {"baseline": 50, "guard": 50},
   "functional/LargeChangeFunctionalTest": {"baseline": 31, "guard": 27},
+  "functional/LastRunFunctionalTest": {"baseline": 48, "guard": 40},
   "functional/LineOnlyChangeFunctionalTest": {"baseline": 30, "guard": 33},
   "functional/MapAfterConfigurationFunctionalTest": {"baseline": 29, "guard": 29},
   "functional/MapDatingFunctionalTest": {"baseline": 29, "guard": 30},

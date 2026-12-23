@@ -114,6 +114,39 @@ class IsolatedCaptureBudgetFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a picked class's JVM that dies before the agent starts leaves the run's list of failures incomplete`(@TempDir dir: File) {
+        sample(dir)
+        val options = File(dir, "build/vm.options").apply { parentFile.mkdirs(); writeText("-Dfine=1\n") }
+        val path = options.invariantSeparatorsPath
+        File(dir, "build.gradle.kts").appendText("\ntasks.test { jvmArgs(\"-XX:VMOptionsFile=$path\") }\n")
+        val (file, body) = test(
+            "E0UnrelatedTest",
+            """
+            @Test void first() throws Exception {
+                Thread.sleep(500);
+                assertEquals(Setup.READY, new Other().one());
+                if (java.nio.file.Files.deleteIfExists(java.nio.file.Path.of("$path.armed"))) {
+                    java.nio.file.Files.writeString(java.nio.file.Path.of("$path"), "-XX:NoSuchOption=1\\n");
+                    fail("a failure of its own");
+                }
+            }
+            """.trimIndent(),
+        )
+        File(dir, file).writeText(body)
+        commit(dir, "a test that spoils the next JVM")
+        runner(dir, "test").build()
+        File("$path.armed").writeText("")
+
+        val output = runner(dir, "test", *budget.toTypedArray()).buildAndFail().output
+
+        assertContains(output, "recording 1 test classes in their own JVM")
+        val run = File(mapDir(dir), "raw/last-run.json").readText()
+        assertContains(run, "\"complete\": false")
+        assertContains(run, "task-failed")
+        assertEquals(1, Regex("\"outcome\": \"FAILED\"").findAll(run).count(), run)
+    }
+
+    @Test
     fun `a budgeted recording labels the picked class's JVM isolated and the rest shared`(@TempDir dir: File) {
         recordedWithinBudget(dir)
 

@@ -177,6 +177,8 @@ class TestTaskWiringCharacterizationTest {
         result = result.replace(Regex("[0-9a-f]{40}"), "<sha>")
         result = result.replace(Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"), "<token>")
         result = result.replace(Regex("""worker-\d+"""), "worker-<n>")
+        result = result.replace(Regex("""(?<=yoriwake\.internal\.build=)[A-Za-z0-9._]+-\d+"""), "<process>")
+        result = result.replace(Regex("""\d+-\d+\.journal"""), "<pid>-<n>.journal")
         result = result.replace(Regex("zip_[0-9a-f]+"), "zip_<hash>")
         result = result.replace(Regex("""\.\d+-\d+-\d+\.part"""), ".<pid>-<n>.part")
         return result.replace(Regex("""@\d+:\d+"""), "@<id>")
@@ -235,6 +237,7 @@ class TestTaskWiringCharacterizationTest {
             #0 Execute yoriwake
               +file .gradle/yoriwake/test-7f007aca/start-scope.pending
             #1 Execute yoriwake
+              prop yoriwake.internal.build=<process>
             #2 Execute yoriwake
             #3 Execute yoriwake
             #4 Execute yoriwake
@@ -290,6 +293,8 @@ class TestTaskWiringCharacterizationTest {
             #0 Execute yoriwake
               +file .gradle/yoriwake/test-7f007aca/start-scope.pending
             #1 Execute yoriwake
+              prop yoriwake.internal.build=<process>
+              -file .gradle/yoriwake/test-7f007aca/raw/last-run.json
             #2 Execute yoriwake
             #3 Execute yoriwake
             #4 Execute yoriwake
@@ -324,6 +329,7 @@ class TestTaskWiringCharacterizationTest {
               +file .gradle/yoriwake/test-7f007aca/ran.marker
               -file .gradle/yoriwake/test-7f007aca/decisions.tsv
               -file .gradle/yoriwake/test-7f007aca/decisions.tsv.<pid>-<n>.part
+              -file .gradle/yoriwake/test-7f007aca/raw/outcomes/<pid>-<n>.journal
               -file .gradle/yoriwake/test-7f007aca/raw/worker-<n>/000001.exec
               -file .gradle/yoriwake/test-7f007aca/raw/worker-<n>/000002.exec
               -file .gradle/yoriwake/test-7f007aca/raw/worker-<n>/000003.exec
@@ -355,6 +361,7 @@ class TestTaskWiringCharacterizationTest {
     @Test
     fun `a capture build hands the test JVM exactly these properties and agents`() {
         val expected = """
+            prop yoriwake.internal.build=<process>
             prop yoriwake.internal.capture.outputDir=<project>/.gradle/yoriwake/test-7f007aca/raw
             prop yoriwake.internal.capture.owner=io.github.zeuspizza.yoriwake.agent.engines.PlatformEvents@<id>
             prop yoriwake.internal.capture.root=<project>
@@ -362,6 +369,7 @@ class TestTaskWiringCharacterizationTest {
             prop yoriwake.loaded.out=<project>/.gradle/yoriwake/test-7f007aca/loaded
             prop yoriwake.map.dir=<project>/.gradle/yoriwake/test-7f007aca
             prop yoriwake.tally.decode=true
+            arg -Dyoriwake.internal.build=<process>
             arg -Dyoriwake.internal.capture.outputDir=<project>/.gradle/yoriwake/test-7f007aca/raw
             arg -Dyoriwake.internal.capture.root=<project>
             arg -Dyoriwake.jars.modules=<project>/.gradle/yoriwake/test-7f007aca/jar-modules.tsv
@@ -381,6 +389,7 @@ class TestTaskWiringCharacterizationTest {
             prop yoriwake.change.accountedFor=false
             prop yoriwake.change.file=<project>/.gradle/yoriwake/test-7f007aca/change-set-<process>
             prop yoriwake.change.map=<sha>,7,sha256:<sha256>
+            prop yoriwake.internal.build=<process>
             prop yoriwake.internal.capture.outputDir=
             prop yoriwake.internal.capture.root=<project>
             prop yoriwake.internal.comparedState=<sha256>
@@ -395,6 +404,7 @@ class TestTaskWiringCharacterizationTest {
             arg -Dyoriwake.change.accountedFor=false
             arg -Dyoriwake.change.file=<project>/.gradle/yoriwake/test-7f007aca/change-set-<process>
             arg -Dyoriwake.change.map=<sha>,7,sha256:<sha256>
+            arg -Dyoriwake.internal.build=<process>
             arg -Dyoriwake.internal.capture.outputDir
             arg -Dyoriwake.internal.capture.root=<project>
             arg -Dyoriwake.internal.comparedState=<sha256>
@@ -417,14 +427,16 @@ class TestTaskWiringCharacterizationTest {
             yoriwake.change.bytes=
             yoriwake.change.classes=dev.sample.Alpha
             yoriwake.change.exemptTestClasses=
+            yoriwake.change.map=<sha>,7,sha256:<sha256>
             yoriwake.change.metadataAbsenceProvable=
             yoriwake.change.metadataUnchanged=dev.sample.Alpha
             yoriwake.change.movedFiles=
             yoriwake.change.ownTestClasses=
             yoriwake.change.paths=src/main/java/dev/sample/Alpha.java
+            yoriwake.change.sources=src/main/java/dev/sample/Alpha.java\tdev.sample.Alpha
             yoriwake.change.unmappable=
-            """.trimIndent(),
-            selectChangeSet,
+            """.trimIndent().replace("\\t", "\t"),
+            normalise(selectChangeSet),
         )
     }
 }

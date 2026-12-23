@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.agent.select;
 import io.github.zeuspizza.yoriwake.agent.capture.ClassFileSupport;
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract;
 import java.io.File;
+import java.io.IOException;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -96,19 +97,16 @@ public final class FilterRule {
         if (path == null || path.isEmpty()) {
             return system;
         }
-        Properties file = new Properties();
-        String failure = null;
+        Properties read = null;
+        String failure;
         try {
-            String text = new String(Files.readAllBytes(new File(path).toPath()), StandardCharsets.UTF_8);
-            if (text.endsWith(AgentContract.CHANGE_SET_END + "\n")) {
-                file.load(new StringReader(text));
-            } else {
-                failure = "it was cut short";
-            }
+            read = changeSetProperties(new File(path));
+            failure = read == null ? "it was cut short" : null;
         } catch (Exception e) {
             failure = e.toString();
         }
         if (failure == null) {
+            Properties file = read;
             return name -> CHANGE_SET_INPUTS.contains(name) ? file.getProperty(name) : system.apply(name);
         }
         String refusal = "the change set in " + path + " could not be read (" + failure + ")";
@@ -129,6 +127,17 @@ public final class FilterRule {
             }
             return system.apply(name);
         };
+    }
+
+    /** Everything a change-set file holds, the lists only the decode reads included; null when it was cut short. */
+    public static Properties changeSetProperties(File file) throws IOException {
+        String text = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+        if (!text.endsWith(AgentContract.CHANGE_SET_END + "\n")) {
+            return null;
+        }
+        Properties read = new Properties();
+        read.load(new StringReader(text));
+        return read;
     }
 
     /**
@@ -249,13 +258,9 @@ public final class FilterRule {
         return decisionFrom(property, mapDir, System.getProperty("java.specification.version"));
     }
 
-    /**
-     * The same decision, judging {@code testJvmSpecification} as the test JVM's Java version; null
-     * judges none, for a caller that is not the test JVM and cannot know it.
-     */
-    public static Selector.Decision decisionFrom(
-            UnaryOperator<String> property, File mapDir, String testJvmSpecification) {
-        ChangeSet change = ChangeSet.of(
+    /** The change set these properties hold, judged for {@code testJvmSpecification}, null for none. */
+    public static ChangeSet changeSetFrom(UnaryOperator<String> property, String testJvmSpecification) {
+        return ChangeSet.of(
                         splitProperty(property, AgentContract.CHANGED_CLASSES_PROPERTY),
                         splitProperty(property, AgentContract.UNMAPPABLE_PATHS_PROPERTY))
                 .withAccountedFor(Boolean.parseBoolean(orEmpty(property, AgentContract.ACCOUNTED_PROPERTY)))
@@ -277,6 +282,15 @@ public final class FilterRule {
                 .withTestJvmUnsupported(ClassFileSupport.testJvmUnsupported(
                         testJvmSpecification,
                         property.apply(AgentContract.AGENT_ASM_CEILING_PROPERTY)));
+    }
+
+    /**
+     * The same decision, judging {@code testJvmSpecification} as the test JVM's Java version; null
+     * judges none, for a caller that is not the test JVM and cannot know it.
+     */
+    public static Selector.Decision decisionFrom(
+            UnaryOperator<String> property, File mapDir, String testJvmSpecification) {
+        ChangeSet change = changeSetFrom(property, testJvmSpecification);
         MapReader.Result map = MapReader.read(mapDir, property.apply(AgentContract.UNION_FILTER_PROPERTY));
         Strictness strictness = Strictness.of(property.apply(AgentContract.MODE_PROPERTY));
         Selector.Decision decision = Selector.decide(map, change, Collections.<String>emptyList(), strictness);

@@ -38,6 +38,9 @@ internal class AfterTest(private val pending: File, private val steps: List<Step
         }
     }
 
+    /** Whether the task executed and did not reach its own `doLast`, as when a test failed. Asked before [runIfPending]. */
+    fun failed(): Boolean = pending.isFile
+
     /** Runs the steps only if the task executed and did not reach its own `doLast`. */
     fun runIfPending(taskPath: String, logger: Logger) {
         if (pending.isFile) {

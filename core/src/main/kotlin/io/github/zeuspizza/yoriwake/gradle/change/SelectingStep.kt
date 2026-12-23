@@ -17,6 +17,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.MISS_DIRECTORIE
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.MOVED_FILES_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.OWN_TEST_CLASSES_PROPERTY
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract.UNMAPPABLE_PATHS_PROPERTY
+import io.github.zeuspizza.yoriwake.agent.select.FilterRule
 import io.github.zeuspizza.yoriwake.agent.select.PathGlob
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.capture.CaptureDecision
@@ -160,6 +161,8 @@ internal object SelectingStep {
         val classpathFacts = inputs.classpathFacts
         val against = inputs.against
         val changeSetFile = ChangeSetFile.of(mapDir)
+        // Before the map is read, so one replaced meanwhile is not taken for the one it was judged by.
+        val map = FilterRule.mapIdentity(mapDir)
         ChangeSetFile.sweep(mapDir)
         // With no map the test JVM runs every test and names that itself; a rule that reads the map
         // would otherwise refuse on the first table it lacks and hide why.
@@ -422,6 +425,16 @@ internal object SelectingStep {
                 // names Gradle's, so a Gradle build hands over what it did.
                 if (host.flag(SettingNames.BASE) == "-P${SettingNames.BASE}") emptyMap()
                 else mapOf(BASE_FLAG_PROPERTY to listOf(host.flag(SettingNames.BASE)))
+            ) + mapOf(
+                // For the decode, which says what each failing test has to do with the change; no
+                // input of the decision, so neither it nor its record holds them.
+                AgentContract.CHANGE_SET_MAP_PROPERTY to listOf(map),
+                AgentContract.CHANGE_SOURCES_PROPERTY to ChangeSources.of(
+                    // A build file whose dependency change was accepted left the change, and still changed.
+                    scoped.change, bump?.paths.orEmpty(), ChangeSources.fromTop(rootDir, listOfNotNull(against, inputs.stamp)),
+                ),
+            ) + (
+                if (widening.forces || movedUnseen(classpathFiles, scoped.change.unmappablePaths)) mapOf(AgentContract.CHANGE_LISTS_EMPTIED_PROPERTY to listOf("true")) else emptyMap()
             ),
         )
         if (established.testClasses.isNotEmpty()) {
@@ -478,6 +491,18 @@ internal object SelectingStep {
                 declared.none { PathGlob.matches(it.first, path) } && PathIgnore.listable(path, declaration.value, kept)
             }.getOrDefault(false)
         }
+    }
+
+    /**
+     * Whether classpath files or dependencies moved that no list of the change set holds: where the
+     * [unmappable] paths already run everything, the move is only logged. One that is a changed
+     * path's own copy, by its name, is not: that path is in the change.
+     */
+    private fun movedUnseen(verdict: ClasspathFilesVerdict, unmappable: List<String>): Boolean {
+        if (unmappable.isEmpty() || verdict == ClasspathFilesVerdict.Unchanged) return false
+        val moved = (verdict as? ClasspathFilesVerdict.Handed)?.moved ?: (verdict as? ClasspathFilesVerdict.Moved)?.moved ?: return true
+        val changed = unmappable.mapTo(HashSet()) { it.substringAfterLast('/') }
+        return moved.files.keys.any { it.substringAfterLast('/') !in changed }
     }
 
     /** What `narrowLineOnlyChanges` made of the change set, for the console; nothing with the flag off. */
