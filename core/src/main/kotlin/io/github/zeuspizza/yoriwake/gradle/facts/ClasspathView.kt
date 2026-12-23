@@ -113,20 +113,22 @@ internal data class SourceSetLayout(val name: String, val sourceDirs: List<Strin
 
 /**
  * The modules [paths] lie in, or lie above strictly below [rootDir]: a directory above a module
- * hands over every module under it, and the root or anything above it hands over none.
+ * hands over every module under it, and the root or anything above it hands over none. Looked up by
+ * directory, since a build asks it of every file its tasks read for each test task.
  */
 internal fun modulesHolding(paths: Collection<File>, rootDir: File, moduleDirs: Map<String, String>): Set<String> {
     val root = rootDir.absoluteFile.toPath().normalize()
     val dirs = moduleDirs.filterKeys { it.isNotEmpty() }
         .map { (dir, module) -> root.resolve(dir).normalize() to module }
+    fun upwards(path: java.nio.file.Path) = generateSequence(path) { it.parent }
+    val at = dirs.groupBy({ it.first }, { it.second })
+    val below = mutableMapOf<java.nio.file.Path, MutableSet<String>>()
+    dirs.forEach { (dir, module) -> upwards(dir).forEach { below.getOrPut(it, ::mutableSetOf) += module } }
     val held = mutableSetOf<String>()
     paths.forEach { file ->
         val path = pathOf(file) ?: return@forEach
-        dirs.forEach { (dir, module) ->
-            if (path.startsWith(dir) || (dir.startsWith(path) && path.startsWith(root) && path != root)) {
-                held += module
-            }
-        }
+        upwards(path).forEach { held += at[it].orEmpty() }
+        if (path != root && path.startsWith(root)) held += below[path].orEmpty()
     }
     return held
 }
