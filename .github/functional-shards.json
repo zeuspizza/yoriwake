@@ -33,6 +33,7 @@
    "io.github.zeuspizza.yoriwake.maven.SeedRepositoriesFunctionalTest": 3,
    "io.github.zeuspizza.yoriwake.maven.SelectionFunctionalTest": 1,
    "io.github.zeuspizza.yoriwake.maven.SequentialRecordingFunctionalTest": 2,
+   "io.github.zeuspizza.yoriwake.maven.SeveralPlansFunctionalTest": 1,
    "io.github.zeuspizza.yoriwake.maven.ShadowedJacocoRuntimeFunctionalTest": 4,
    "io.github.zeuspizza.yoriwake.maven.SiblingSelectionFunctionalTest": 2
   }

@@ -345,10 +345,12 @@ internal object CoverageDecoder {
 
         refuseForeignWorkers(workers)
 
-        // One id per worker of this capture, so positions from two captures never mix in a merge.
+        // One id per JVM of this capture, so positions from two captures never mix in a merge.
         val run = UUID.randomUUID().toString().substring(0, 8)
-        val decoded = workers.map { worker ->
-            decodeWorker(worker, includePackages, ownPackages, "$run/${worker.name}", isolated, rootDir, jarModules)
+        val jvms = workers.groupBy { jvmDirectory(it.name) }
+            .map { (jvm, plans) -> "$run/$jvm" to plans.sortedBy { planNumber(it.name) } }
+        val decoded = jvms.map { (jvm, plans) ->
+            decodeJvm(plans, includePackages, ownPackages, jvm, isolated, rootDir, jarModules)
         }
         val captured = markFlaky(decoded.flatMap(WorkerRecords::lines))
         if (captured.isEmpty()) return null
@@ -399,7 +401,7 @@ internal object CoverageDecoder {
         writeAtomically(File(mapDir, RESOURCE_TOUCH_FILE), resourceTouches.joinToString("") { "$it\n" })
         writeAtomically(File(mapDir, JAR_TOUCH_FILE), jarTouches.joinToString("") { "$it\n" })
         writeAtomically(File(mapDir, MISS_TOUCH_FILE), missTouches.joinToString("") { "$it\n" })
-        val decodedJvms = workers.map { "$run/${it.name}" }
+        val decodedJvms = jvms.map { it.first }
         val retainedJvms = positions.map { Tsv.split(it).first() }.filterNot { it in decodedJvms }.distinct()
         EnvironmentFingerprint.write(mapDir, retainedJvms, decodedJvms, environment)
         TestInputs.write(
@@ -407,8 +409,8 @@ internal object CoverageDecoder {
             testInputs?.let { TestInputs.withBuiltReads(mapDir, it, resourceTouches, rootDir, classpathRecord?.entries?.mapNotNull { entry -> entry.file }) },
         )
         writeEnvironmentReads(mapDir, workers)
-        writePropertyReads(mapDir, workers.map { "$run/${it.name}" to it }, retainedJvms.toSet())
-        writeJvmSeconds(mapDir, workers.map { "$run/${it.name}" to it }, retainedJvms.toSet())
+        writePropertyReads(mapDir, jvms, retainedJvms.toSet())
+        writeJvmSeconds(mapDir, jvms, retainedJvms.toSet())
         writeScope(mapDir, includePackages)
         writeEffectiveScope(
             mapDir,
@@ -486,9 +488,15 @@ internal object CoverageDecoder {
      * directory per plan, and one loaded-class list and completion marker for all of them.
      */
     internal fun jvmCount(workers: List<File>): Int =
-        workers.map { it.name.replace(PLAN_SUFFIX, "") }.distinct().size
+        workers.map { jvmDirectory(it.name) }.distinct().size
 
-    private val PLAN_SUFFIX = Regex("""${Regex.escape(AgentContract.PLAN_DIR_SUFFIX)}[0-9]+$""")
+    private val PLAN_SUFFIX = Regex("""${Regex.escape(AgentContract.PLAN_DIR_SUFFIX)}([0-9]+)$""")
+
+    /** The name of the JVM's first record directory, given any of its plans'. */
+    private fun jvmDirectory(name: String): String = name.replace(PLAN_SUFFIX, "")
+
+    /** Which of its JVM's test plans a record directory holds, from 1. */
+    private fun planNumber(name: String): Long = PLAN_SUFFIX.find(name)?.groupValues?.get(1)?.toLongOrNull() ?: 1L
 
     /**
      * What a capture that does not date the map keeps of its records: the outcome of every test it
@@ -570,17 +578,19 @@ internal object CoverageDecoder {
 
     /**
      * One row per JVM whose tests' system property reads were recorded: the [retainedJvms]' rows as
-     * the map had them, and one for each worker of this capture that wrote its reads. A JVM without a
-     * row was not recorded, so a file that cannot be written is removed rather than left stale.
+     * the map had them, and one for each JVM of this capture whose every test plan wrote its reads. A
+     * JVM without a row was not recorded, so a file that cannot be written is removed rather than left stale.
      */
-    private fun writePropertyReads(mapDir: File, decoded: List<Pair<String, File>>, retainedJvms: Set<String>) {
+    private fun writePropertyReads(mapDir: File, decoded: List<Pair<String, List<File>>>, retainedJvms: Set<String>) {
         val file = File(mapDir, AgentContract.PROPERTY_READS_FILE)
         val retained = runCatching { file.takeIf(File::isFile)?.readLines() }.getOrNull().orEmpty()
             .filter { it.isNotBlank() && Tsv.split(it).first() in retainedJvms }
-        val recorded = decoded.mapNotNull { (jvm, worker) ->
-            val names = runCatching { File(worker, AgentContract.PROPERTY_READS_FILE).takeIf(File::isFile)?.readLines() }
-                .getOrNull() ?: return@mapNotNull null
-            Tsv.join(jvm, *names.filter(String::isNotEmpty).map(Tsv::unescape).toTypedArray())
+        val recorded = decoded.mapNotNull { (jvm, plans) ->
+            val names = plans.flatMap { plan ->
+                runCatching { File(plan, AgentContract.PROPERTY_READS_FILE).takeIf(File::isFile)?.readLines() }
+                    .getOrNull() ?: return@mapNotNull null
+            }
+            Tsv.join(jvm, *names.filter(String::isNotEmpty).distinct().map(Tsv::unescape).toTypedArray())
         }
         runCatching { writeAtomically(file, (retained + recorded).sorted().joinToString("") { "$it\n" }) }
             .onFailure { file.delete() }
@@ -788,14 +798,17 @@ internal object CoverageDecoder {
     /** An [UNOBSERVED_CAUSE_FILE] table: the named touches, which date a test class. */
     const val UNOBSERVED_NAMED = "named"
 
-    private fun writeJvmSeconds(mapDir: File, decoded: List<Pair<String, File>>, retainedJvms: Set<String>) {
+    private fun writeJvmSeconds(mapDir: File, decoded: List<Pair<String, List<File>>>, retainedJvms: Set<String>) {
         val file = File(mapDir, JVM_SECONDS_FILE)
         val retained = file.takeIf(File::isFile)?.readLines().orEmpty()
             .filter { it.isNotBlank() && Tsv.split(it).first() in retainedJvms }
-        val measured = decoded.mapNotNull { (jvm, worker) ->
-            val line = File(worker, AgentContract.OVERHEAD_FILE).takeIf(File::isFile)
-                ?.let { runCatching { it.readText() }.getOrNull() } ?: return@mapNotNull null
-            val millis = JVM_MILLIS.find(line)?.groupValues?.get(1)?.toLongOrNull() ?: return@mapNotNull null
+        val measured = decoded.mapNotNull { (jvm, plans) ->
+            // Each plan wrote the JVM's uptime at its own end, so the longest is the JVM's.
+            val millis = plans.mapNotNull { plan ->
+                File(plan, AgentContract.OVERHEAD_FILE).takeIf(File::isFile)
+                    ?.let { runCatching { it.readText() }.getOrNull() }
+                    ?.let { line -> JVM_MILLIS.find(line)?.groupValues?.get(1)?.toLongOrNull() }
+            }.maxOrNull() ?: return@mapNotNull null
             Tsv.join(jvm, (millis / 1000.0).toString())
         }
         runCatching { writeAtomically(file, (retained + measured).sorted().joinToString("") { "$it\n" }) }
@@ -1004,7 +1017,114 @@ internal object CoverageDecoder {
         }
     }
 
-    /** One worker's decoded records, where each test ran, and when each class first arrived. */
+    /**
+     * The one sequence of a JVM's records over the test plans it ran, each numbering its own from 1.
+     *
+     * In a JVM that ran [several] plans it also moves what was touched outside every test back into
+     * the class that ran before it: a teardown, or code still running between two plans, belongs to
+     * that class as much as to the tests after it, and a map cannot say so later for an id that
+     * names no class, for a file or a jar, or for the JVM's last class.
+     */
+    private class Timeline(private val several: Boolean) {
+        /** The sequence the plan being read counts from. */
+        private var offset = 0
+        private var highest = 0
+
+        /** Where a touch before the plan's first test is dated, once a test [ranBefore] the plan. */
+        private var planStart = 0
+        private var ranBefore = false
+
+        /** The plan's first and last tests; null while it has none. */
+        private var firstTest: Int? = null
+        private var lastTest = 0
+        private var plan = 0
+
+        /** The tests that ran in a window of their own, by sequence. */
+        private val windows = HashSet<Int>()
+
+        /** For each test, where a touch after it and outside every test is dated. */
+        private val datedAfter = java.util.TreeMap<Int, Int>()
+
+        /** Each class's first test; an engine can run another class's tests between a class's own. */
+        private val classStarts = HashMap<String, Int>()
+
+        fun nextPlan() {
+            plan++
+            offset = highest
+            firstTest?.let {
+                planStart = afterPlan(it)
+                ranBefore = true
+            }
+            firstTest = null
+        }
+
+        /** Whether a touch dated [at] came before the plan being read. */
+        fun isBeforePlan(at: Int): Boolean = at <= offset
+
+        /** Where the record the plan numbered [sequence] stands in the JVM. */
+        fun position(sequence: Int): Int = offset + sequence
+
+        /**
+         * Where a touch after the plan's last test is dated: no later than the plan's [first] test,
+         * since what closes with the plan (an engine's own resource, a suite's teardown) can belong
+         * to any class of it.
+         */
+        private fun afterPlan(first: Int): Int = minOf(first, datedAfter.lastEntry().value)
+
+        /** A record of the plan, all of them before any touch; [testId] is null for a window no test owns. */
+        fun record(sequence: Int, testId: String?, passed: Boolean, hasWindow: Boolean) {
+            if (!several) return
+            val at = position(sequence)
+            highest = maxOf(highest, at)
+            if (testId == null) return
+            if (hasWindow) windows += at
+            if (firstTest == null) firstTest = at
+            lastTest = at
+            val classStart = classStarts.getOrPut(classOf(testId) ?: "plan $plan") { at }
+            // One that did not pass may never have run (skipped, or failed with its container), so
+            // the class before it may be the one whose teardown comes next.
+            datedAfter[at] = if (passed) classStart else minOf(classStart, datedAfter.lowerEntry(at)?.value ?: 0)
+        }
+
+        /**
+         * Where a touch the plan filed under its record [sequence] is dated: there, when a test made
+         * it; otherwise at the first test of the class whose test was the last to pass before it.
+         * Its whole class, because a teardown can depend on what any of its tests left behind. At the
+         * JVM's start when tests ran before it and none passed; where it stands when none ran. After
+         * the plan's last test, no later than its first ([afterPlan]). A [sequence] of 0 is the start
+         * of the plan.
+         *
+         * What a test touched first stays that test's even if its class's teardown touches it again,
+         * as in a JVM with one plan: the agent keeps a first touch only.
+         */
+        fun touched(sequence: Int): Int {
+            if (!several) return sequence
+            if (sequence <= 0) return planStart
+            val at = position(sequence)
+            if (at in windows) return at
+            val first = firstTest
+            return when {
+                first == null || at <= first -> if (ranBefore) planStart else at
+                at > lastTest -> afterPlan(first)
+                else -> datedAfter.lowerEntry(at)?.value ?: planStart
+            }
+        }
+
+        /**
+         * What tells one test class's tests from the next one's: its class, or for an engine whose
+         * ids name none the segment under the engine (a Vintage runner). A Platform suite counts as
+         * one class, since its own teardown runs after all its members. Null when the segment under
+         * the engine is the test itself; the tests of such a plan count as one class.
+         */
+        private fun classOf(testId: String): String? {
+            val underEngine = testId.indexOf("]/[")
+            val beneath = if (underEngine < 0) -1 else testId.indexOf("]/[", underEngine + 1)
+            val outermost = if (beneath < 0) null else testId.substring(0, beneath + 1)
+            return if (testId.startsWith("[suite:", underEngine + 2)) outermost else TestClassIds.scopeOf(testId) ?: outermost
+        }
+    }
+
+    /** One JVM's decoded records, where each test ran, and when each class first arrived. */
     private class WorkerRecords(
         val lines: List<String>,
         /** `jvm \t sequence \t testId` rows. */
@@ -1067,8 +1187,12 @@ internal object CoverageDecoder {
     private fun ownedBy(className: String, owner: String) =
         className == owner || className == owner + "Kt" || className.startsWith("$owner$")
 
-    private fun decodeWorker(
-        worker: File,
+    /**
+     * Decodes the record directories of one JVM, one per test plan it ran, as one sequence: what a
+     * plan loaded or read is there for every later plan's tests, and the agent records it once.
+     */
+    private fun decodeJvm(
+        plans: List<File>,
         includePackages: List<String>,
         ownPackages: List<String>,
         jvm: String,
@@ -1076,116 +1200,161 @@ internal object CoverageDecoder {
         rootDir: File?,
         jarModules: Map<String, String>?,
     ): WorkerRecords {
-        val index = File(worker, INDEX_FILE)
-        if (!index.isFile) return WorkerRecords(emptyList(), emptyList(), emptyList(), emptyList(), Tsv.join(jvm, MODE_SHARED))
+        val several = plans.size > 1 || planNumber(plans.first().name) > 1
+        if (!several && !File(plans.single(), INDEX_FILE).isFile) {
+            return WorkerRecords(emptyList(), emptyList(), emptyList(), emptyList(), Tsv.join(jvm, MODE_SHARED))
+        }
+        val timeline = Timeline(several)
         val inScope = { name: String -> includePackages.isEmpty() || includePackages.any { name.startsWith(it) } }
         val own = { name: String -> ownPackages.isEmpty() || ownPackages.any { name.startsWith(it) } }
         val first = HashMap<String, Int>()
         // The same, leaving out metadata reads: what dates a class whose scan-visible declarations did not change.
         val firstOther = HashMap<String, Int>()
         val touch = { name: String, sequence: Int ->
-            first.merge(name, sequence, ::minOf)
-            firstOther.merge(name, sequence, ::minOf)
+            val at = timeline.touched(sequence)
+            first.merge(name, at, ::minOf)
+            firstOther.merge(name, at, ::minOf)
             Unit
         }
         val named = HashMap<String, Int>()
         val namedOther = HashMap<String, Int>()
         val touchNamed = { name: String, sequence: Int ->
-            named.merge(name, sequence, ::minOf)
-            namedOther.merge(name, sequence, ::minOf)
+            val at = timeline.touched(sequence)
+            named.merge(name, at, ::minOf)
+            namedOther.merge(name, at, ::minOf)
             Unit
         }
         val metadataRead = MetadataSink(
-            first = { name, sequence -> first.merge(name, sequence, ::minOf) },
-            named = { name, sequence -> named.merge(name, sequence, ::minOf) },
+            first = { name, sequence -> first.merge(name, timeline.touched(sequence), ::minOf) },
+            named = { name, sequence -> named.merge(name, timeline.touched(sequence), ::minOf) },
         )
         val positions = mutableListOf<String>()
+        val lines = mutableListOf<String>()
         var unknownEngine = false
         // The outermost class of each test this JVM ran; null for a test id that names none.
         val testClasses = HashSet<String?>()
         val unreadUnowned = HashSet<String>()
-        // The first window that ran project code, or whose coverage could not be read.
-        var firstRanProjectCode = Int.MAX_VALUE
-
-        val lines = index.readLines().filter(String::isNotBlank).mapNotNull { line ->
-            // sequence, durationNanos, byteCount, outcome, testId
-            val parts = Tsv.split(line)
-            if (parts.size != 5) return@mapNotNull null
-            val sequence = parts[0].toIntOrNull() ?: return@mapNotNull null
-
-            val exec = File(worker, EXEC_FILE_FORMAT.format(sequence))
-            val testId = parts[4]
-            val attributable = !testId.startsWith(CLASS_SCOPED_RECORD_PREFIX) &&
-                testId != UNATTRIBUTED_RECORD_ID
-            // An unreadable blob makes a test UNKNOWN, which always runs, rather than leaving its
-            // older record standing. A window no test owns has no outcome to spend, so it yields
-            // no record and the older ones survive; see decode.
-            val classes = coveredClasses(exec) ?: if (attributable) emptySet() else {
-                unreadUnowned += testId
-                firstRanProjectCode = minOf(firstRanProjectCode, sequence)
-                return@mapNotNull null
-            }
-            val inScopeClasses = classes.filter(inScope)
-            if (inScopeClasses.isNotEmpty()) firstRanProjectCode = minOf(firstRanProjectCode, sequence)
-            inScopeClasses.forEach { touch(it, sequence) }
-            // A class executed in some other class's window was reached from outside its own tests.
-            val owners = ownersOf(testId)
-            inScopeClasses.filter { name -> owners.none { ownedBy(name, it) } }.forEach { touchNamed(it, sequence) }
-            // Empty is not "covers nothing" (e.g. Robolectric's sandboxed classloader): record the
-            // test UNKNOWN so it always runs, instead of SUCCESSFUL and never selected again.
-            if (attributable) {
-                positions += Tsv.join(jvm, sequence.toString(), testId)
-                testClasses += owners.firstOrNull()
-                // From its first test on, a test class's own code may have handed its Class to any
-                // later test. A named touch, unlike a position, outlives a recapture of its tests.
-                owners.firstOrNull()?.let { if (inScope(it)) touchNamed(it, sequence) }
-                if (!engineOwnsItsClasses(testId)) unknownEngine = true
-            }
-            val outcome = if (attributable && inScopeClasses.none(own)) OUTCOME_UNKNOWN else parts[3]
-            Tsv.join(outcome, parts[1], inScopeClasses.sorted().joinToString(","), testId)
-        }
         val read = HashMap<Pair<String, String>, Int>()
-        val resource = { kind: String, path: String, sequence: Int -> read.merge(kind to path, sequence, ::minOf); Unit }
+        val resource = { kind: String, path: String, sequence: Int ->
+            read.merge(kind to path, timeline.touched(sequence), ::minOf)
+            Unit
+        }
         val reached = HashMap<String, Int>()
         val missed = HashMap<String, Int>()
-        val jars = jarSink(jarModules, reached, missed)
-        // A lookup that can reach every class reaches every jar too.
-        val touchNamedAndJars = { name: String, sequence: Int ->
-            touchNamed(name, sequence)
-            if (name == FIRST_TOUCH_ANY) jars.all(sequence)
-        }
         val debug = HashMap<String, Int>()
-        val debugTouch = { name: String, sequence: Int -> debug.merge(name, sequence, ::minOf); Unit }
+        val debugTouch = { name: String, sequence: Int -> debug.merge(name, timeline.touched(sequence), ::minOf); Unit }
         // Why every class counts as touched, per table, as of the earliest such touch.
         val unobserved = HashMap<String, Pair<Int, String>>()
         val unobservedAt = { table: String, sequence: Int, cause: String ->
-            if (unobserved[table].let { it == null || sequence < it.first }) unobserved[table] = sequence to cause
+            val at = timeline.touched(sequence)
+            if (unobserved[table].let { it == null || at < it.first }) unobserved[table] = at to cause
         }
-        val bothUnobservedAt = { sequence: Int, cause: String ->
-            unobservedAt(UNOBSERVED_FIRST, sequence, cause)
-            unobservedAt(UNOBSERVED_NAMED, sequence, cause)
+        // What was touched before the JVM's first test plan started, and whether project code ran there.
+        var discoveryTouched = emptySet<String>()
+        var projectCodeInDiscovery = false
+
+        var expected = 1L
+        for (worker in plans) {
+            timeline.nextPlan()
+            val number = planNumber(worker.name)
+            // The first window of the plan that ran project code, or whose coverage could not be read.
+            var firstRanProjectCode = Int.MAX_VALUE
+
+            // sequence, durationNanos, byteCount, outcome, testId
+            val records = File(worker, INDEX_FILE).takeIf(File::isFile)?.readLines().orEmpty().filter(String::isNotBlank)
+                .map(Tsv::split).filter { it.size == 5 && it[0].toIntOrNull() != null }
+            val ownsTest = { testId: String ->
+                !testId.startsWith(CLASS_SCOPED_RECORD_PREFIX) && testId != UNATTRIBUTED_RECORD_ID
+            }
+            // Before any touch is dated: one after the plan's last test is told by there being no later one.
+            records.forEach { parts ->
+                val sequence = parts[0].toInt()
+                val exec = File(worker, EXEC_FILE_FORMAT.format(sequence))
+                timeline.record(
+                    sequence, parts[4].takeIf(ownsTest), passed = parts[3] == OUTCOME_SUCCESSFUL,
+                    // One the engine never finished was closed with its container, whose teardown its window holds.
+                    hasWindow = exec.length() > 0L && parts[3] != OUTCOME_UNKNOWN,
+                )
+            }
+            records.mapNotNullTo(lines) { parts ->
+                val sequence = parts[0].toInt()
+                val exec = File(worker, EXEC_FILE_FORMAT.format(sequence))
+                val testId = parts[4]
+                val attributable = ownsTest(testId)
+                // An unreadable blob makes a test UNKNOWN, which always runs, rather than leaving its
+                // older record standing. A window no test owns has no outcome to spend, so it yields
+                // no record and the older ones survive; see decode.
+                val classes = coveredClasses(exec) ?: if (attributable) emptySet() else {
+                    unreadUnowned += testId
+                    firstRanProjectCode = minOf(firstRanProjectCode, sequence)
+                    return@mapNotNullTo null
+                }
+                val inScopeClasses = classes.filter(inScope)
+                if (inScopeClasses.isNotEmpty()) firstRanProjectCode = minOf(firstRanProjectCode, sequence)
+                inScopeClasses.forEach { touch(it, sequence) }
+                // A class executed in some other class's window was reached from outside its own tests.
+                val owners = ownersOf(testId)
+                inScopeClasses.filter { name -> owners.none { ownedBy(name, it) } }.forEach { touchNamed(it, sequence) }
+                // Empty is not "covers nothing" (e.g. Robolectric's sandboxed classloader): record the
+                // test UNKNOWN so it always runs, instead of SUCCESSFUL and never selected again.
+                if (attributable) {
+                    positions += Tsv.join(jvm, timeline.position(sequence).toString(), testId)
+                    testClasses += owners.firstOrNull()
+                    // From its first test on, a test class's own code may have handed its Class to any
+                    // later test. A named touch, unlike a position, outlives a recapture of its tests.
+                    owners.firstOrNull()?.let { if (inScope(it)) touchNamed(it, sequence) }
+                    if (!engineOwnsItsClasses(testId)) unknownEngine = true
+                }
+                val outcome = if (attributable && inScopeClasses.none(own)) OUTCOME_UNKNOWN else parts[3]
+                Tsv.join(outcome, parts[1], inScopeClasses.sorted().joinToString(","), testId)
+            }
+            val jars = jarSink(
+                jarModules,
+                reach = { value, sequence -> reached.merge(value, timeline.touched(sequence), ::minOf) },
+                miss = { value, sequence -> missed.merge(value, timeline.touched(sequence), ::minOf) },
+            )
+            // A lookup that can reach every class reaches every jar too.
+            val touchNamedAndJars = { name: String, sequence: Int ->
+                touchNamed(name, sequence)
+                if (name == FIRST_TOUCH_ANY) jars.all(sequence)
+            }
+            // The agent records a touch once per JVM, so what a plan failed to keep is in no other's.
+            val lost = when {
+                !several -> null
+                number != expected -> "the records of the JVM's test plan $expected are missing"
+                !File(worker, INDEX_FILE).isFile || !File(worker, PLAN_COMPLETE_FILE).isFile ->
+                    "the records of the JVM's test plan $number are not complete"
+                else -> null
+            }
+            if (lost != null) {
+                unobservedAt(UNOBSERVED_FIRST, 0, lost)
+                unobservedAt(UNOBSERVED_NAMED, 0, lost)
+                touch(FIRST_TOUCH_ANY, 0)
+                touchNamedAndJars(FIRST_TOUCH_ANY, 0)
+                resource(RESOURCE_READ, FIRST_TOUCH_ANY, 0)
+                debugTouch(FIRST_TOUCH_ANY, 0)
+            }
+            val discovery = readTouches(
+                worker, number, inScope, touch, touchNamedAndJars, resourceSink(rootDir, resource), jars, debugTouch, metadataRead,
+                unobservedAt,
+            )
+            // Project code that ran during discovery (a class orderer, a filter, a listener) was handed
+            // every test class without a lookup by name, and may have kept what it read for later tests.
+            if (discovery != null && firstRanProjectCode < discovery.planStartedAt) {
+                discovery.touched.forEach { touchNamed(it, 0) }
+                if (several) first.filterValues(timeline::isBeforePlan).keys.forEach { touchNamed(it, 0) }
+                if (number == 1L) projectCodeInDiscovery = true
+            }
+            if (number == 1L) discoveryTouched = discovery?.touched.orEmpty()
+            expected = number + 1
         }
-        val discovery = readTouches(
-            worker, inScope, touch, touchNamedAndJars, resourceSink(rootDir, resource), jars, debugTouch, metadataRead,
-            unobservedAt,
-        )
-        // Project code that ran during discovery (a class orderer, a filter, a listener) was handed
-        // every test class without a lookup by name, and may have kept what it read for later tests.
-        val projectCodeInDiscovery = discovery != null && firstRanProjectCode < discovery.planStartedAt
-        if (discovery != null && projectCodeInDiscovery) {
-            discovery.touched.forEach { touchNamed(it, 0) }
-        }
-        if (unknownEngine) unobservedAt(UNOBSERVED_NAMED, 0, "a test ran on an engine not known to build its tests from their own class alone")
-        if (unknownEngine) touchNamed(FIRST_TOUCH_ANY, 0)
-        // A JVM's later test plan: what its earlier plans loaded and read is not in these touches, so
-        // it is taken as having seen every class and file from its start.
-        if (PLAN_SUFFIX.containsMatchIn(worker.name)) {
-            bothUnobservedAt(0, "a later test plan in the same JVM, whose earlier plans' touches were not kept")
-            touch(FIRST_TOUCH_ANY, 0)
-            touchNamed(FIRST_TOUCH_ANY, 0)
-            resource(RESOURCE_READ, FIRST_TOUCH_ANY, 0)
-            jars.all(0)
-            debugTouch(FIRST_TOUCH_ANY, 0)
+        // From the JVM's own start, not a plan's, so past the timeline.
+        if (unknownEngine) {
+            if (unobserved[UNOBSERVED_NAMED].let { it == null || it.first > 0 }) {
+                unobserved[UNOBSERVED_NAMED] = 0 to "a test ran on an engine not known to build its tests from their own class alone"
+            }
+            named[FIRST_TOUCH_ANY] = 0
+            namedOther[FIRST_TOUCH_ANY] = 0
         }
         val rows = { touches: Map<String, Int> ->
             touches.entries.sortedBy { it.key }.map { (name, sequence) -> Tsv.join(jvm, sequence.toString(), name) }
@@ -1204,7 +1373,7 @@ internal object CoverageDecoder {
         return WorkerRecords(
             lines, positions, rows(first), rows(named), Tsv.join(jvm, mode), unreadUnowned, resourceRows,
             rows(reached), rows(missed), rows(debug), metadataRows(first, firstOther), metadataRows(named, namedOther),
-            discovery?.touched.orEmpty()
+            discoveryTouched
                 .filter { name ->
                     name != FIRST_TOUCH_ANY &&
                         (projectCodeInDiscovery || testClasses.none { it != null && ownedBy(name, it) })
@@ -1225,14 +1394,16 @@ internal object CoverageDecoder {
     private class Discovery(val planStartedAt: Int, val touched: Set<String>)
 
     /**
-     * Feeds [firstTouch] what the worker's JVM loaded or read, by the record it preceded, and
+     * Feeds [firstTouch] what the JVM's test plan [plan] loaded or read, by the record it preceded, and
      * [touchNamed] the lookups and reads after discovery. Anything this cannot vouch for (no file,
      * no end marker, no plan start, a jar it cannot list, an observation the agent said was
      * incomplete) touches every class from that point, never none; it then returns null, and
-     * otherwise what discovery touched.
+     * otherwise what discovery touched. Before a later plan's start tests have run already, so what
+     * was touched there is named as after it.
      */
     private fun readTouches(
         worker: File,
+        plan: Long,
         inScope: (String) -> Boolean,
         firstTouch: (String, Int) -> Unit,
         touchNamed: (String, Int) -> Unit,
@@ -1246,12 +1417,13 @@ internal object CoverageDecoder {
         unobserved: (String, Int, String) -> Unit,
     ): Discovery? {
         // Discovery loads and inspects every test class; what it did stays out of the named touches.
-        var planStarted = false
+        var planStarted = plan > 1
+        var startRecorded = false
         var planStartedAt = 0
         val discovered = HashSet<String>()
         val touch = { name: String, sequence: Int ->
             firstTouch(name, sequence)
-            if (!planStarted) discovered += name
+            if (!startRecorded) discovered += name
         }
         // Whatever widens to every class widens to every file, and every class's lines, too.
         val both = { name: String, sequence: Int ->
@@ -1289,7 +1461,7 @@ internal object CoverageDecoder {
                 unobserved(UNOBSERVED_NAMED, if (planStarted) sequence else 0, "a class was looked up by a name that was not recorded")
             }
             when (parts[1]) {
-                TOUCH_PLAN_STARTED -> if (!planStarted) { planStarted = true; planStartedAt = sequence }
+                TOUCH_PLAN_STARTED -> if (!startRecorded) { startRecorded = true; planStarted = true; planStartedAt = sequence }
                 TOUCH_LOADED -> if (inScope(parts[2])) touch(parts[2], sequence)
                 TOUCH_DEFINED -> named(parts[2])
                 TOUCH_LOOKUP -> if (parts[2] == FIRST_TOUCH_ANY) touchNamed(FIRST_TOUCH_ANY, if (planStarted) sequence else 0)
@@ -1297,7 +1469,7 @@ internal object CoverageDecoder {
                 // No debug touch: the reader skips debug information, so no line number reached it.
                 TOUCH_METADATA_READ -> namesForPath(parts[2]).filter(inScope).forEach { name ->
                     metadataRead.first(name, sequence)
-                    if (!planStarted) discovered += name
+                    if (!startRecorded) discovered += name
                     if (planStarted) metadataRead.named(name, sequence)
                 }
                 TOUCH_READ -> namesForPath(parts[2]).forEach { name ->
@@ -1332,9 +1504,9 @@ internal object CoverageDecoder {
                 else -> all(sequence, "a touch of a kind this plugin does not know: ${parts[1]}")
             }
         }
-        if (!planStarted) unobserved(UNOBSERVED_NAMED, 0, "the start of the test plan was not recorded")
-        if (!planStarted) touchNamed(FIRST_TOUCH_ANY, 0)
-        return if (planStarted) Discovery(planStartedAt, discovered) else null
+        if (!startRecorded) unobserved(UNOBSERVED_NAMED, 0, "the start of the test plan was not recorded")
+        if (!startRecorded) touchNamed(FIRST_TOUCH_ANY, 0)
+        return if (startRecorded) Discovery(planStartedAt, discovered) else null
     }
 
     /** Where [readTouches] reports a reviewed reader's reads of class files, which date first and named touches only. */
@@ -1354,14 +1526,12 @@ internal object CoverageDecoder {
     )
 
     /**
-     * Feeds [reached] and [missed] the rows of [JAR_TOUCH_FILE] and [MISS_TOUCH_FILE]: the
+     * Feeds [reach] and [miss] the rows of [JAR_TOUCH_FILE] and [MISS_TOUCH_FILE]: the
      * [JARS_RECORDED] row once the JVM says it records them, each jar by its module's identity, and
      * [FIRST_TOUCH_ANY] for a jar no module of [modules] is (the JVM was told of other jars) and for
      * everything the JVM could not observe. Without [modules] no touch is known.
      */
-    private fun jarSink(modules: Map<String, String>?, reached: MutableMap<String, Int>, missed: MutableMap<String, Int>): JarSink {
-        val reach = { value: String, sequence: Int -> reached.merge(value, sequence, ::minOf); Unit }
-        val miss = { value: String, sequence: Int -> missed.merge(value, sequence, ::minOf); Unit }
+    private fun jarSink(modules: Map<String, String>?, reach: (String, Int) -> Unit, miss: (String, Int) -> Unit): JarSink {
         val all = { sequence: Int -> reach(FIRST_TOUCH_ANY, sequence); miss(FIRST_TOUCH_ANY, sequence) }
         if (modules == null) {
             all(0)

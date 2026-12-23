@@ -595,4 +595,36 @@ class CaptureSessionTest {
 
         assertFalse(complete(), "the worker was marked complete")
     }
+
+    @Test
+    fun `what is read as one plan closes and before the next starts is in the next plan's touches, before its start`(@TempDir root: File) {
+        fun file(name: String) = File(root, name).apply { writeText(name) }
+        val (inTest, closing, between, again) = listOf("in-test.txt", "closing.txt", "between.txt", "again.txt").map(::file)
+        val recorder = TouchRecorder(root.path)
+        val agent = object : JacocoAgent {
+            override fun version() = "stub"
+            override fun takeExecutionData() = ByteArray(1)
+            // Asked once the plan's last touches are drained.
+            override fun anotherStarted(): String? = null.also { recorder.read(closing) }
+        }
+        fun plan(worker: String, id: String, read: File): List<List<String>> {
+            val session = CaptureSession.open(agent, records, worker, false, recorder).also { sessions += it }
+            session.startupEnded()
+            session.started(id)
+            recorder.read(read)
+            recorder.read(again)
+            session.finished(id, "SUCCESSFUL")
+            session.endRun()
+            return File(records, "worker-$worker/${AgentContract.TOUCHES_FILE}").readLines().map { it.split('\t') }
+        }
+
+        val first = plan("0", alpha, inTest)
+        recorder.read(between)
+        val second = plan("0${AgentContract.PLAN_DIR_SUFFIX}2", beta, inTest)
+
+        fun reads(rows: List<List<String>>) = rows.filter { it.getOrNull(1) == AgentContract.TOUCH_RESOURCE }.map { File(it[2]).name }
+        assertEquals(listOf("in-test.txt", "again.txt"), reads(first))
+        assertEquals(listOf("closing.txt", "between.txt"), reads(second), "the recorder keeps the first read only")
+        assertEquals(listOf("closing.txt", "between.txt"), reads(second.takeWhile { it.getOrNull(1) != AgentContract.TOUCH_PLAN_STARTED }))
+    }
 }
