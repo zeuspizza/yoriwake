@@ -3,8 +3,8 @@ What a sweep will cost before it starts, and what it cost after. Neither is a st
 cap: the cost follows from the sample rules, and this only says what it is.
 
 PROJECTION, per project, from its last results file (or its qualification run when it has none):
-fixed work -- a warm-up and a baseline per repeat, each about one baseline run, the capture, and
-the preflight -- plus each planned row at a per-row cost:
+fixed work -- the first build and the capture, both recording, a baseline per repeat and the
+preflight -- plus each planned row at a per-row cost:
 
   timed row           the compile gate, the selected arm and the full arm
   untimed, forced     the gate and the selected arm, which ran everything and is the ground truth
@@ -93,7 +93,9 @@ def project(data, rows, timing_cap=None, recall_only=False, ground_truth="full",
     unit = per_row(data, forced_share_without_rows)
     suite = data.get("baseline_seconds") or unit["full"]
     repeats = data.get("baseline_repeats") or run.DEFAULT_BASELINE_REPEATS
-    fixed = (data.get("capture_seconds") or suite) + suite * (1 + repeats) + unit["selected"]
+    # The shared arm's first build records like the capture, and takes about as long; one that
+    # fails is built again, which this leaves out.
+    fixed = 2 * (data.get("capture_seconds") or suite) + suite * repeats + unit["selected"]
     timed = 0 if recall_only else rows if timing_cap is None else min(timing_cap, rows)
     untimed = rows - timed
     # `check` runs both the full arm and the complement on an untimed narrowed row.

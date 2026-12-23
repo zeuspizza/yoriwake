@@ -25,6 +25,9 @@ carry their order-dependent part, and a project with tests `sweep.json` flags `u
 "Not measured" lists each project and arm that measured nothing, with its cause
 (`sweep.json`'s `not_measured`); skips by design are left to the file.
 
+"Clean first builds" names each project whose first build with yoriwake did not pass, those that
+fail only with it before the others (`sweep.json`'s `first_builds`).
+
 With `--doctor-check`, a section compares what `yoriwakeDoctor` said of each project with what its
 recording saw (`doctor_check.py --merge`): every disagreement in full, then a line per project
 with each check's verdict and the doctor's seconds, and the seconds of all against their budget.
@@ -46,6 +49,7 @@ from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import first_build  # noqa: E402
 import merge  # noqa: E402  (one split of a row's missed tests)
 
 # The induced failures the selected arm did not catch, or that count as neither caught nor missed.
@@ -303,6 +307,26 @@ def not_measured_section(sweep, missing):
     return [f"### Not measured ({len(lines)})", "", *lines, ""]
 
 
+def first_build_section(builds):
+    """Each project whose clean first build with yoriwake did not pass, whose failure it is and what
+    went wrong, those of yoriwake's own first; and what these builds took."""
+    if not isinstance(builds, dict) or not builds:
+        return []
+    odd = sorted(((record.get("status") != first_build.OWN, name, record)
+                  for name, record in builds.items() if record.get("status") != first_build.OK),
+                 key=lambda entry: entry[:2])
+    own = sum(1 for other, _, _ in odd if not other)
+    seconds = sum(took or 0 for record in builds.values()
+                  for took in (record.get("seconds") or {}).values())
+    title = f": {own} fail{'s' if own == 1 else ''} only with yoriwake" if own else ""
+    return [f"### Clean first builds with yoriwake ({len(builds)}){title}", "",
+            *[f"- **{name}**: {_code(record.get('status'))}, {record.get('phase')}: "
+              f"{record.get('cause')}" for _, name, record in odd],
+            *([""] if odd else []),
+            f"{len(builds) - len(odd)} of {len(builds)} passed; {seconds / 60:.1f} runner minutes.",
+            ""]
+
+
 def page(merged_dir, unpacked_dir, run=None):
     sweep_path = find_sweep(merged_dir)
     if sweep_path is None:
@@ -315,6 +339,10 @@ def page(merged_dir, unpacked_dir, run=None):
         return f"## Sweep\n\n`{sweep_path}` could not be read ({type(error).__name__}).\n"
     arm = sweep.get("arm") or "unknown"
     lines = [f"## Sweep run {run}, {arm} arm" if run else f"## Sweep, {arm} arm", ""]
+    try:
+        lines += first_build_section(sweep.get("first_builds"))
+    except Exception as error:  # noqa: BLE001 -- an odd entry must not cost the page its rows
+        lines += [f"The first builds could not be shown ({type(error).__name__}).", ""]
     lines += not_measured_section(sweep, missing)
     where = "the `sweep-results` artifact of this run holds the merged results"
     if run:

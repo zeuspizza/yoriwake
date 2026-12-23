@@ -51,7 +51,11 @@ paired isolated arm `isolated-recording.json` and `isolated-shard-<k>-of-<n>.jso
 cause: what the project's jobs wrote in `DIR/<project>/arms/<arm>[-<k>-of-<n>].json` where they
 wrote it, else what the files' absence tells. With `--commit-replay`, the replay arm too, from the
 merged real-commit figure. Skips by design are kept there with status `by-design`; the workflow
-fails the run on any other entry.
+fails the run on any other entry but `project-broken`: a project whose tests are reached neither
+with yoriwake nor without it, which is a finding about the project.
+
+`first_builds` holds each merged project's clean first build with yoriwake (`first_build.py`), one
+that fails only with yoriwake among them; the workflow fails the run on it.
 """
 
 import argparse
@@ -64,6 +68,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import corpus_state  # noqa: E402
 import family_order  # noqa: E402
+import first_build  # noqa: E402
 import run  # noqa: E402
 from sweep_corpus import REDUCED_ARM  # noqa: E402
 
@@ -308,6 +313,8 @@ def isolated_directory(path, merged, arm="isolated"):
 
 # The status of a `not_measured` entry: a failure, or a skip by design that never turns a run red.
 NOT_MEASURED, BY_DESIGN = "not-measured", "by-design"
+# And one that is no failure of the sweep's: the project builds neither with yoriwake nor without.
+PROJECT_BROKEN = "project-broken"
 ARM_ORDER = ("shared", "isolated", "budget", "replay")
 # What `commit_replay.py` says of a project it never replays, whatever the run: no failure.
 REPLAY_BY_DESIGN = ("no upstream history", "a fixture", "a Maven project")
@@ -341,7 +348,8 @@ def _written(project, arm, slice_, outcome):
     """The entry an outcome file states, or None for an arm that ran."""
     if outcome is None or outcome.get("status") == RAN:
         return None
-    status = BY_DESIGN if outcome.get("status") == BY_DESIGN else NOT_MEASURED
+    status = outcome.get("status")
+    status = status if status in (BY_DESIGN, PROJECT_BROKEN) else NOT_MEASURED
     return _entry(project, arm, slice_, status, outcome.get("cause") or "no-outcome",
                   outcome.get("cause_detail"))
 
@@ -483,6 +491,8 @@ def check_sweep(planned, merged, arm, isolated, missing=None):
     return {"arm": arm, "projects": sorted(merged), "missing": dict(sorted(missing.items())),
             "miss_possible_rows": possible, "isolated_arm": RAN if isolated else NOT_RUN,
             "plugin_commits": commits,
+            "first_builds": {name: data["first_build"] for name, data in sorted(merged.items())
+                             if data.get("first_build")},
             "recall": recall([row for data in merged.values()
                               for row in data.get("mutations") or []]),
             "unstable": {name: tests for name, tests in flagged.items() if tests}}

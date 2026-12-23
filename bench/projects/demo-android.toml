@@ -28,6 +28,9 @@ sweep_limit = 6
 fixture = true
 copy_of = "samples/demo-android"
 commit = "local"
+# On `core`, a plain JVM module: the shape whose clean build failed when yoriwake listed the test
+# classpath before `core`'s jar was built. The full sweep always runs this project, so its first build
+# asks about that shape every time. Keep the module. `sources` leaves it out: its rows are no aim here.
 module = "library"
 
 # NOT `test`. Android's unit-test tasks are per variant, and `test` is a lifecycle task depending on

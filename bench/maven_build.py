@@ -820,6 +820,20 @@ def _poms(checkout):
     return poms
 
 
+def remove_plugin(checkout):
+    """Takes the plugin `stage` wired out of the root POM, uncommitted and all else staged kept, for
+    a build that must not load it: `yoriwake.enabled=false` leaves its extension loaded. Whether
+    there was one; `run.restore` puts it back."""
+    pom = _Pom(os.path.join(checkout, "pom.xml"))
+    build = pom.root.find(pom.q("build"))
+    ours = [p for p in pom.plugins(build) if pom.is_plugin(p, PLUGIN_ARTIFACT, PLUGIN_GROUP)]
+    for plugin in ours:
+        build.find(pom.q("plugins")).remove(plugin)
+    if ours:
+        pom.write()
+    return bool(ours)
+
+
 def stage(checkout, project):
     """Wires the plugin under test, JaCoCo and the measured execution's `skipTests` into the POMs
     and COMMITS the change, dated as the pinned commit so its SHA is the same on every run (as

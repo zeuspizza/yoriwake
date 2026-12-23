@@ -503,9 +503,9 @@ def controls_suite():
 
 def sharding_suite():
     """The CI sweep without a build: the merge's refusals and truncation, the slicing, the tier a
-    change asks for, and the dependency pack its jobs share."""
+    change asks for, the dependency pack its jobs share, and a project's first build."""
     return [line for script in ("bench/test_merge.py", "bench/test_shard.py", "bench/test_tier.py",
-                                "bench/test_deps_pack.py")
+                                "bench/test_deps_pack.py", "bench/test_first_build.py")
             for line in _python_checks(script)]
 
 
@@ -7582,6 +7582,16 @@ MUTATIONS = [
      '            "missed": missed, "order_dependent": order_dependent,',
      '            "missed": missed - order_dependent, "order_dependent": order_dependent,',
      sharding_suite, "the recall block"),
+    ("a project's failing tests cover for a build yoriwake broke earlier", "bench/first_build.py",
+     "    if got >= plain:",
+     "    if plain != PASSED:", sharding_suite,
+     "a build broken before the tests, of a project with failing tests"),
+    ("a sweep's first build applies no plugin", "bench/run.py",
+     "[*(INIT_SCRIPT_ARGS if with_yoriwake else off), task_path,",
+     "[*([] if with_yoriwake else off), task_path,", sharding_suite, "the builds applied yoriwake as"),
+    ("a sweep's first build finds the jars of an earlier one", "bench/run.py",
+     "            first_build.clean(checkout, names, remove_tree)\n", "            pass\n", sharding_suite,
+     "a build found an earlier one's jars"),
     ("the dependency pack keeps the plugin under test", "bench/deps_pack.py",
      "        return tuple(parts[:3]) != PLUGIN_GROUP", "        return True", sharding_suite,
      "the pack holds"),
@@ -9979,7 +9989,7 @@ SUITE_TESTS = {
     "scan": ("bench/test_scan_private.py",),
     "ci": (".github/test_ci.py",),
     "sharding": ("bench/test_merge.py", "bench/test_shard.py", "bench/test_tier.py",
-                 "bench/test_deps_pack.py"),
+                 "bench/test_deps_pack.py", "bench/test_first_build.py"),
     "controls": ("bench/test_controls.py", "bench/test_cost.py"),
     "maven harness": ("bench/test_maven_build.py",),
     "preflight": ("bench/test_sweep_preflight.py",),

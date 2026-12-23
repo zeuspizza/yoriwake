@@ -282,6 +282,37 @@ def case_each_arm_that_measured_nothing_is_a_line_with_its_cause_and_skips_by_de
     return problems
 
 
+def case_a_clean_build_yoriwake_breaks_is_named_first_with_its_cause():
+    problems = 0
+    with tempfile.TemporaryDirectory() as root:
+        merged = _sweep(root, {"demo": _project("demo", [_row("x")])})
+        path = os.path.join(merged, "sweep.json")
+        with open(path, encoding="utf-8") as handle:
+            sweep = json.load(handle)
+        if "Clean first builds" in _page(root, merged):
+            problems += fail("a sweep from before the first builds were recorded shows them")
+        odd = lambda status, cause: {"status": status, "phase": "before-tests",  # noqa: E731
+                                     "cause": cause, "seconds": {"with": 30.0, "without": 60.0}}
+        sweep["first_builds"] = {"demo": {"status": "ok", "seconds": {"with": 90.0}},
+                                 "kafka": odd("fails-without-yoriwake", "no such task"),
+                                 "okio": odd("fails-only-with-yoriwake", "no jar")}
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(sweep, handle)
+        wanted = ("### Clean first builds with yoriwake (3): 1 fails only with yoriwake\n\n"
+                  "- **okio**: `fails-only-with-yoriwake`, before-tests: no jar\n"
+                  "- **kafka**: `fails-without-yoriwake`, before-tests: no such task\n\n"
+                  "1 of 3 passed; 4.5 runner minutes.\n")
+        text = _page(root, merged)
+        if wanted not in text:
+            problems += fail(f"the first builds: {text.split('Results:')[0]}")
+        sweep["first_builds"] = {"demo": 3}
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(sweep, handle)
+        if "could not be shown" not in _page(root, merged) or "<summary>demo:" not in _page(root, merged):
+            problems += fail("an odd entry costs the page its rows")
+    return problems
+
+
 def case_the_budget_arm_counts_the_projects_whose_pick_was_empty_by_design():
     """A budget that picked no class is the shared map: not a failure, one counted line."""
     problems = 0

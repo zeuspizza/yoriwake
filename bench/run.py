@@ -67,7 +67,7 @@ ISOLATED_CAPTURE_BUDGET_FLAG = "-Pyoriwake.isolatedCaptureBudget"
 # directory (IsolatedPick.STAMP_FILE): one `class` line per picked class.
 ISOLATED_PICK_FILE = "isolated-pick"
 # The exit status of a budget arm refused because its pick is empty, and of nothing else (3 is a
-# setup-forced stop): the sweep records that arm as skipped by design, any other status a failure.
+# setup-forced stop, 5 `first_build.PROJECT_BROKEN`): the sweep records that arm as skipped by design, any other status a failure.
 EMPTY_PICK = 4
 # Beside it, the wall time of the task's last shared and last budgeted recording
 # (IsolatedPick.WALL_FILE).
@@ -98,6 +98,7 @@ import mutations  # noqa: E402
 import config_cost  # noqa: E402  (the plugin's counters file has one reader)
 import sweep_data  # noqa: E402
 import maven_build  # noqa: E402  (the Maven side of every build seam)
+import first_build  # noqa: E402  (a project's first build of a sweep, and whose failure it is)
 # Re-exported deliberately. These moved out on a seam the review named; every existing caller,
 # including the tests, still says `run.STALLED` and `run.run`.
 from process import STALLED, STALL_SECONDS, run, stalled  # noqa: E402,F401
@@ -1225,7 +1226,7 @@ def ci_environment(task_args, base=None):
     return {**(os.environ if base is None else base), **values}
 
 
-def gradle(checkout, project, task_args, log_path, timeout=None):
+def gradle(checkout, project, task_args, log_path, timeout=None, before_rerun=None):
     """Drives one Gradle build for the harness, with the build cache off. `timeout` replaces
     `process.run`'s own limit when given.
 
@@ -1245,10 +1246,11 @@ def gradle(checkout, project, task_args, log_path, timeout=None):
 
     A build that failed on a dependency download alone runs once more after a pause; the first
     attempt's log and its sidecar files are kept as `<name>.network-1.<ext>`, and the record
-    describes the rerun, with `network_retries` saying it was one.
+    describes the rerun, with `network_retries` saying it was one. `before_rerun` is called before
+    it: a build that must start clean finds what the first attempt made otherwise.
     """
     if maven_build.is_maven(project):
-        return _maven_build(checkout, project, task_args, log_path)
+        return _maven_build(checkout, project, task_args, log_path, before_rerun)
     result, record = _build_once(checkout, project, task_args, log_path, timeout)
     retries = 0
     if result[0] not in (0, STALLED):
@@ -1262,6 +1264,8 @@ def gradle(checkout, project, task_args, log_path, timeout=None):
             pause = network_retry_pause(why)
             print(f"    rerunning in {pause}s, once: a dependency download failed: {why}", flush=True)
             time.sleep(pause)
+            if before_rerun:
+                before_rerun()
             result, record = _build_once(checkout, project, task_args, log_path, timeout)
             retries = 1
     if result[0] == STALLED:
@@ -1388,7 +1392,7 @@ def _build_once(checkout, project, task_args, log_path, timeout=None):
     return result, arm_record(log_path, project, sampler, launched, ended)
 
 
-def _maven_build(checkout, project, task_args, log_path):
+def _maven_build(checkout, project, task_args, log_path, before_rerun=None):
     """`gradle` for a Maven project: one build, run once more after a pause when it failed on a
     dependency download alone, the first attempt's log kept as `<name>.network-1.<ext>`. No daemon
     outlives a killed Maven build, so nothing is stopped after one."""
@@ -1402,6 +1406,8 @@ def _maven_build(checkout, project, task_args, log_path):
             pause = network_retry_pause(why)
             print(f"    rerunning in {pause}s, once: a dependency download failed: {why}", flush=True)
             time.sleep(pause)
+            if before_rerun:
+                before_rerun()
             result, record = _maven_once(checkout, project, task_args, log_path)
             retries = 1
     ARM_STATS[log_path] = {**record, "network_retries": retries}
@@ -4743,6 +4749,68 @@ def write_results(out_path, project, module, capture_seconds, baseline_seconds, 
 
 
 
+# A build without yoriwake that failed before its tests for a reason other than the project's state:
+# a dependency its repository did not give, the harness's own init scripts, or a task the project
+# file names and the build lacks.
+SURROUNDINGS = re.compile(r"Could not (?:resolve|GET|HEAD|download|find|transfer)\b|"
+                          r"Failed to read artifact descriptor|Initialization script '|"
+                          r"Cannot locate tasks that match|not found in project|"
+                          r"No space left on device")
+# A test task that failed because tests did, in Gradle's words and in Surefire's and Failsafe's.
+TESTS_FAILED = re.compile(r"There were failing tests|There are test failures")
+
+
+def log_says(pattern, log_path):
+    try:
+        with open(log_path, encoding="utf-8", errors="replace") as handle:
+            return pattern.search(handle.read()) is not None
+    except OSError:
+        return False
+
+
+def run_first_build(checkout, project, seams, scratch, task_path):
+    """`first_build.check` on this project: each build clean, with the project's own configuration
+    cache setting, and the map it recorded discarded, so the capture after it starts from none."""
+    maven = maven_build.is_maven(project)
+    names = {"target"} if maven else {"build", build_dir(project)}
+    # Off by property too: a sample applies the plugin in its own build file.
+    off = [] if maven else ["-Pyoriwake.disabled"]
+
+    def build(label, with_yoriwake):
+        def clean():
+            first_build.clean(checkout, names, remove_tree)
+
+        clean()
+        # The staged POM's extension loads whatever the switch says, and its own failure to load is
+        # not the project's.
+        unwired = maven and not with_yoriwake and maven_build.remove_plugin(checkout)
+        log = os.path.join(scratch, f"first-build-{label}.log")
+        try:
+            code, seconds = gradle(checkout, project,
+                                   [*(INIT_SCRIPT_ARGS if with_yoriwake else off), task_path,
+                                    "--rerun-tasks"], log, before_rerun=clean)
+        finally:
+            if unwired and not restore(checkout):
+                raise SystemExit(f"{project['name']}: the POM without the plugin could not be put "
+                                 f"back; refusing to measure on it")
+        for recorded in seams.map_dirs():
+            remove_tree(recorded)
+        return code, seconds, log
+
+    first_build.forget_record(scratch)
+    record, reached = first_build.check(
+        build, seams.ran, lambda log: log_says(TESTS_FAILED, log),
+        maven_build.download_failure if maven else download_failure,
+        lambda log: log_says(SURROUNDINGS, log))
+    first_build.write_record(scratch, record)
+    status = record["status"]
+    took = ", ".join(f"{label} {seconds}s" for label, seconds in record["seconds"].items())
+    print(f"  first build, clean and with yoriwake: {status} ({took})"
+          + (f"; {record['phase']}: {record['cause']}" if status != first_build.OK else ""),
+          flush=True)
+    return record, reached
+
+
 # What one invocation stamps on its results file beside the rows: which capture arm it is, the
 # machine and build it ran on, what the capture and baseline builds cost, and where its raw evidence
 # was archived. Filled by `main`; every field is listed in docs/sweep-data-dictionary.md.
@@ -5582,7 +5650,8 @@ def main():
         # Carried from the file this run resumes, and replaced when this run captures.
         **{key: previous.get(key) for key in ("capture_arm", "baseline_arm",
                                              "capture_touch_all_reasons", "capture_facts",
-                                             "capture_raw_bytes_kept", "capture_raw_archive")},
+                                             "capture_raw_bytes_kept", "capture_raw_archive",
+                                             "first_build")},
     })
 
     assert_owns(checkout)
@@ -5704,18 +5773,30 @@ def main():
         # enough for this pair: --rerun-tasks recompiles in both arms anyway, so what the second arm
         # actually inherits is a warm daemon, which only running the task can produce.
         warmup_log = os.path.join(scratch, "warmup.log")
+        # THE SWEEP'S FIRST BUILD IS THAT RUN, clean and with the plugin: a build that only passes
+        # on another build's jars is broken for every user with a fresh checkout, and every later
+        # build here has them.
         # `--capture-only` follows the shared recording in the same job, which is its warm-up.
-        if not args.capture_only:
+        if first_build.opens_the_sweep(args.capture_only, paired_rows is not None, args.control):
+            first, reached = run_first_build(checkout, project, seams, scratch, task_path)
+            RUN_STAMPS["first_build"] = first
+            status = first_build.exit_status(first, reached)
+            if status is not None:
+                print(f"the first build never reached the tests ({first['status']}: "
+                      f"{first['cause']}); aborting", flush=True)
+                return status
+        elif not args.capture_only:
             gradle(checkout, project,
                    [task_path, "--rerun-tasks"], warmup_log)
-        # Checked, not assumed. A warm-up that never reached the tests leaves the daemon exactly as
-        # cold as before, so capture pays the startup cost and baseline does not -- which is the
-        # artefact this block exists to remove, silently reintroduced while the printout claims it
-        # was handled. Refusing to measure beats publishing a number whose method is not what it says.
-        if not args.capture_only and not seams.ran(warmup_log):
-            print("the warm-up run never reached the tests, so the timing arms would not be "
-                  "comparable; aborting", flush=True)
-            return 1
+            # Checked, not assumed. A warm-up that never reached the tests leaves the daemon exactly
+            # as cold as before, so capture pays the startup cost and baseline does not -- which is
+            # the artefact this block exists to remove, silently reintroduced while the printout
+            # claims it was handled. Refusing to measure beats publishing a number whose method is
+            # not what it says.
+            if not seams.ran(warmup_log):
+                print("the warm-up run never reached the tests, so the timing arms would not be "
+                      "comparable; aborting", flush=True)
+                return 1
 
         # A RE-CAPTURE REPLACES THE MAP, and this is the last moment before the capture writes one.
         # It used to capture into the map that was already there, and the decode merge keeps every
@@ -5732,10 +5813,10 @@ def main():
         # the same suite twice, so its audit read 3,072 tests and put this plugin's own agent
         # classes in the most-reached list at exactly 50.0%. armeria kept 213 such rows, micrometer 4.
         #
-        # DELETED HERE AND NOT EARLIER. The warm-up above runs without the init script, so on most
-        # projects it writes no map -- but a fixture that applies the plugin in its own build file
+        # DELETED HERE AND NOT EARLIER. The first build removes the map it records itself; a paired or
+        # control arm's warm-up runs without the init script and writes none -- but a fixture that applies the plugin in its own build file
         # writes one anyway, and deleting before the warm-up would let that run repopulate the
-        # directory this capture is supposed to start from empty. It also means an aborted warm-up
+        # directory this capture is supposed to start from empty. It also means that warm-up, aborted,
         # no longer destroys a map for nothing.
         #
         # NOT BACKED UP FIRST, deliberately. An abort between here and a finished map leaves the

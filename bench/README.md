@@ -78,6 +78,12 @@ reading a stack trace needs the logs of the machine that ran the sweep.
 
 ## The other instruments
 
+- `first_build.py`: whose failure a project's first build of a sweep is. That build is a clean one
+  with yoriwake applied; when it fails, the same build runs without yoriwake. One that fails only
+  with yoriwake turns the sweep red, and the project's rows are still measured
+  `demo-android`, an Android module on a plain JVM one, is in every full sweep for it; the reduced
+  and narrow tiers do not run it
+  ([fields](../docs/sweep-data-dictionary.md#results-file-header-one-per-project-and-arm)).
 - `sweep_corpus.py`: `run.py` over every qualified project, one at a time, and what each answered.
   `--set forcing/v1 --narrow-dependencies` reverts recent version-only commits with
   `-Pyoriwake.narrowDependencies` on and reports how far each narrowed, into a results folder of
