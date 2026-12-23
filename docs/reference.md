@@ -945,7 +945,8 @@ these are the rules that keep them selected:
     a jar it could not list, a class defined from bytes whose name cannot be read) counts as every
     class touched from that point. So does a child process started from it: what the child reads
     or runs is out of the agent's sight, so every later test in that JVM runs after any change,
-    unless it is a [reviewed child process](#reviewed-child-processes). So
+    unless it is a [reviewed child process](#reviewed-child-processes). So does a file opened by its
+    name in a directory held open (a `SecureDirectoryStream`), which no path tells. So
     does native code loaded or reached from outside the JDK, unless it is a [reviewed native
     library](#native-libraries) loaded by its own class.
 - **An edit to a test class.** Every test of an edited test class that the map knows runs, whatever

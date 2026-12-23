@@ -72,13 +72,27 @@ final class ResourceReads {
         this.sameFile = sameFile;
     }
 
-    /** The read hooks' sink: a {@link File}, a {@link Path}, or a {@code {ZipFile, ZipEntry}} pair. */
+    /**
+     * The read hooks' sink: a {@link File}, a {@link Path}, a {@code {ZipFile, ZipEntry}} pair, or a
+     * {@code {handle, path}} one for a file opened by its name in a directory held open.
+     */
     void read(Object opened) {
         if (recorder.inside.get() != null) {
             return;
         }
         boolean[] mine = recorder.inside.enter();
         try {
+            if (opened instanceof Object[] && ((Object[]) opened)[0] instanceof java.nio.file.DirectoryStream) {
+                opened = ((Object[]) opened)[1];
+                if (opened == null) {
+                    return;
+                }
+                if (!((Path) opened).isAbsolute()) {
+                    // Which directory the handle is of cannot be asked, so it may be any file, a class's too.
+                    recorder.touch(AgentContract.TOUCH_ALL, "a file was opened by its name in a directory held open");
+                    return;
+                }
+            }
             if (opened instanceof Object[]) {
                 Object[] pair = (Object[]) opened;
                 ZipFile zip = (ZipFile) pair[0];

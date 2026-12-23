@@ -223,6 +223,10 @@ class PremainCaptureTest {
             under("through-handle", AgentContract.TOUCH_LISTED).filter { it == AgentContract.FIRST_TOUCH_ANY },
             "the platforms whose directory streams are secure list relative to a handle",
         )
+        assertEquals(
+            if ("listed through a handle" in run.output) listOf("a file was opened by its name in a directory held open") else emptyList(),
+            under("open-through-handle", AgentContract.TOUCH_ALL),
+        )
         assertFalse(touches.any { it[1] == AgentContract.TOUCH_LISTINGS_LOST }, touches.toString())
     }
 
