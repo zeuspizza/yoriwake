@@ -76,6 +76,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.testInputsView
 import io.github.zeuspizza.yoriwake.gradle.wiring.untrustedAction
 import io.github.zeuspizza.yoriwake.gradle.capture.StartOptions
 import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
+import io.github.zeuspizza.yoriwake.gradle.capture.copyMap
 import io.github.zeuspizza.yoriwake.gradle.wiring.checkEnvironment
 import io.github.zeuspizza.yoriwake.gradle.wiring.environmentRefusal
 import io.github.zeuspizza.yoriwake.gradle.wiring.DeactivatedListener
@@ -647,7 +648,7 @@ internal abstract class ExplainTask : DefaultTask() {
             host: ExplainingHost,
             declaration: PathIgnore.Declaration? = ignore,
         ): SelectingStep.Worked {
-            mapDir.copyRecursively(copy, overwrite = true)
+            copyMap(mapDir, copy)
             properties.setProperty(AgentContract.CHANGE_SET_FILE_PROPERTY, ChangeSetFile.of(copy).absolutePath)
             properties.setProperty(AgentContract.MODE_PROPERTY, strictness.token())
             val dependencyContext = dependencies?.let { held ->
