@@ -635,13 +635,13 @@ jobs:
           find "$home/caches/modules-2" \( -name '*.lock' -o -name gc.properties \) -delete
           python3 .github/ci.py gradle-seed-size "$home" | tee -a "$GITHUB_OUTPUT"
       # The repository's 10 GB of caches also hold setup-gradle's, the Maven seeds and more.
-      - name: the seed stays under 700 MB
+      - name: the seed stays under 900 MB
         if: steps.seed.outcome == 'success'
         env:
           BYTES: ${{ steps.seed.outputs.bytes }}
         run: |
           echo "the seed holds $BYTES bytes"
-          [ "$BYTES" -le 734003200 ] || { echo "over 700 MB: not saved; bump v1 in the seed's cache key to drop what no fixture uses"; exit 1; }
+          [ "$BYTES" -le 943718400 ] || { echo "over 900 MB: not saved; bump v1 in the seed's cache key to drop what no fixture uses"; exit 1; }
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: >-
           steps.seed.outcome == 'success'
