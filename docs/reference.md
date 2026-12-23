@@ -626,6 +626,11 @@ records it again. Both are read from the test task as it starts, before its own
 `doFirst` actions from the build script. A property the build sets in a `gradle.taskGraph.whenReady`
 hook only on the graph's tasks is missing from `yoriwakeExplain<Task>` and `yoriwakeQuery<Task>`,
 whose test task is not in the graph: they answer that everything runs, while the test run narrows.
+Gradle itself takes no variable of the machine for an input of a test task, so a run without
+`-Pyoriwake.select` stays up to date when only one changed. A selecting run does not: it is up to
+date, or from the build cache, only while all below is as it was, compared with the same recording.
+That is asked before the task's actions run: a property a `whenReady` hook sets in a `doFirst` of the
+task makes every selecting run execute.
 
 What it compares:
 
@@ -3083,8 +3088,9 @@ element.
   `systemPropertyIgnore` leaves a property out; for a variable the tests read, turn
   `environmentReadsStrict` off and list the names that matter in `environmentInclude`.
   `yoriwakeExplain<Task>` runs no action, so it does not see such a difference. Set it on the runs
-  that record too: a map recorded without it runs every test once. The doctor offers it when the
-  test task has an action yoriwake does not know.
+  that record too: a map recorded without it runs every test once. A selecting run of a task that has
+  such an action always executes, as what the action sets shows only then. The doctor offers it when
+  the test task has an action yoriwake does not know.
 
 - `complementStampStrict`: a [complement run](#running-what-a-selection-skipped) leaves out what the
   selecting run ran even where the two jobs differ in what a test reads outside the classpath. Set
