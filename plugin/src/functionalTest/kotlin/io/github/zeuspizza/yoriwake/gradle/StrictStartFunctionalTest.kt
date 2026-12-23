@@ -480,7 +480,8 @@ class StrictStartFunctionalTest : FunctionalTestSupport() {
         val first = runner(dir, "test", SELECT, BASE, strict).build().output
         assertEquals(everyTest + "dev.sample.ListTest", ranTests(dir), first)
         assertContains(first, "the map was recorded without aliasReadsStrict")
-        assertContains(first.replace('\\', '/'), "/build/resources/test")
+        // The file holds a backslash escaped, as the product reads it back; collapse the doubled separator too.
+        assertContains(first.replace('\\', '/').replace(Regex("/+"), "/"), "/build/resources/test")
         assertFalse(File(selectionRecord(dir).parentFile, "inner-directories.tsv").exists(), "machine paths beside the map")
 
         commitChangeToBeta(dir)
