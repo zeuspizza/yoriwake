@@ -73,6 +73,7 @@ import io.github.zeuspizza.yoriwake.gradle.facts.moduleIdentities
 import io.github.zeuspizza.yoriwake.gradle.facts.projectFacts
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.NativeImageIds
+import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.runPlan
 import io.github.zeuspizza.yoriwake.gradle.tasks.AuditTask
 import io.github.zeuspizza.yoriwake.gradle.tasks.DoctorTask
@@ -157,6 +158,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             project.gradle.gradleUserHomeDir.absolutePath,
             System.getProperty("user.home").orEmpty(),
             secretNames = values[SettingsCatalog.secretNames],
+            jvmArguments = values[SettingsCatalog.jvmArgumentsStrict],
         )
 
         // One instance for the whole build, so git questions are asked once rather than per `Test`
@@ -366,6 +368,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
             runAgainOnAnUnseenStart(test, mapDir, strictStart, narrows = selecting || runPlan.complementing)
         }
         if (strictStart.nestedLauncher) test.systemProperty(AgentContract.NESTED_LAUNCHER_STRICT_PROPERTY, "true")
+        // What a map holds of the environment follows these, so a recording that has no other reason to runs again.
+        ENVIRONMENT_SETTINGS.filter { values[it] }.forEach { test.inputs.property("yoriwake.${it.name}", true) }
         val recording = settings.loaded && !strictUnion
         // Why it refused, not just that it did. A build's own `test.includes`/`excludes` define
         // which classes are tests and do not refuse; `--tests` and per-run filters narrow the run
@@ -690,7 +694,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         test.doFirst(YORIWAKE_ACTION) {
             pending.delete()
             inputsPending.delete()
-            ValueDigests.takeGuessable(mapDir)
+            ValueDigests.writeNoted(mapDir, ValueDigests.Protection.NONE)
             if (declinedUnderDevelocity(test)) return@doFirst
             if (selecting && !fullRunMarker.isFile) return@doFirst
             val protection = rules.protection(files = secretFiles.get())
@@ -701,7 +705,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             // narrowDependencies is judged by its text.
             runCatching { TestInputs.writePending(mapDir, testInputsView(test, rootDir, outputs.orNull), rules, protection) }
                 .onFailure { test.logger.info("[yoriwake] ${test.path}: no test inputs recorded ($it)") }
-            runCatching { ValueDigests.writeGuessable(mapDir, protection.guessable) }
+            runCatching { ValueDigests.writeNoted(mapDir, protection) }
         }
     }
 
@@ -1843,12 +1847,21 @@ private const val GRADLE_VERSION = "gradle.version"
 /** Inputs compared through the arguments above, or that yoriwake itself sets differently on a selecting run. */
 private val LEFT_OUT_PROPERTIES = setOf("systemProperties", "jvmArgs", "failOnNoDiscoveredTests", "filter.failOnNoMatchingTests")
 
+/** The settings that add to what a recording stores of the test JVM's environment. */
+private val ENVIRONMENT_SETTINGS = listOf(SettingsCatalog.jvmArgumentsStrict)
+
 /** `Type@1a2b3c`: a value printed by identity, which differs between two builds with nothing changed. */
 private val IDENTITY = Regex("""@[0-9a-f]{5,8}\b""")
 
 /** A `-javaagent` argument of yoriwake's own agent or of JaCoCo's, which yoriwake attaches and swaps. */
 private fun ownAgent(argument: String) =
     argument.startsWith("-javaagent:") && JavaAgents.trusted(File(argument.removePrefix("-javaagent:").substringBefore('=')))
+
+/** What the doctor says of the options the build gives [test]'s JVM; Gradle's own defaults are none. */
+internal fun jvmOptionsOf(test: Test): List<String> = DoctorGaps.jvmOptionsOf(
+    listOfNotNull(test.minHeapSize?.let { "-Xms" }, test.maxHeapSize?.let { "-Xmx" }) + JacocoSwap.jvmArgsWithoutAgent(test).filterNot(::ownAgent),
+    test.environment.keys,
+)
 
 /**
  * The Java agents [test]'s JVM starts with besides yoriwake's, JaCoCo's and the reviewed ones, as
@@ -1880,12 +1893,14 @@ internal fun environmentView(
 ): EnvironmentFingerprint.View {
     val metadata = runCatching { test.javaLauncher.get().metadata }.getOrNull()
     val agents = if (strict.names.isEmpty()) null else attachedAgents(test, allJvmArgs, classpath)
+    val arguments = JvmArgFiles.expand(allJvmArgs, test.workingDir)
     return EnvironmentFingerprint.View(
         metadata?.javaRuntimeVersion, metadata?.vendor, test.executable,
         System.getProperty("os.name"), System.getProperty("os.arch"),
         // Without the key: this view is stored with the explain task.
-        JvmArgFiles.expand(allJvmArgs, test.workingDir), test.environment.filterKeys { !ValueDigests.isKeyVariable(it) }.mapValues { it.value?.toString().orEmpty() },
+        arguments, test.environment.filterKeys { !ValueDigests.isKeyVariable(it) }.mapValues { it.value?.toString().orEmpty() },
         plain = agents?.let { strict.components(it.foreign, LastLook.isWrapped(LastLook.actionNames(test)), it.reviewed) }.orEmpty(),
+        arguments = arguments.filterNot(::ownAgent),
     )
 }
 

@@ -160,6 +160,9 @@ internal object ProjectSettings {
         SettingsCatalog.aliasReadsStrict to { s: Source ->
             s.settings.aliasReadsStrict ?: s.extension { it.aliasReadsStrict.getOrElse(false) } ?: false
         },
+        SettingsCatalog.jvmArgumentsStrict to { s: Source ->
+            s.settings.jvmArgumentsStrict ?: s.extension { it.jvmArgumentsStrict.getOrElse(false) } ?: false
+        },
         SettingsCatalog.strict to { s: Source -> s.settings.strict ?: s.extension { it.strict.getOrElse(false) } ?: false },
     )
 

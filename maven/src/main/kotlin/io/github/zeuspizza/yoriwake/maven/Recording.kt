@@ -19,6 +19,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
+import io.github.zeuspizza.yoriwake.gradle.capture.JvmArgFiles
 import io.github.zeuspizza.yoriwake.gradle.capture.NamedText
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
 import io.github.zeuspizza.yoriwake.gradle.capture.StartOptions
@@ -337,7 +338,7 @@ internal class Recording(
                 .onFailure { log.debug("[yoriwake] ${project.artifactId}: no test inputs recorded ($it)") }.getOrNull()
                 ?.also { view -> environment?.let { (_, rules) -> runCatching { TestInputs.writePending(mapDir, view, rules, protection) } } }
         }
-        runCatching { ValueDigests.writeGuessable(mapDir, protection.guessable) }
+        runCatching { ValueDigests.writeNoted(mapDir, protection) }
         val identities = moduleIdentities(project)
         recordClasspath(project, mapDir, classpath, identities, properties)
         val narrowDependencies = settingsOf(project)[SettingsCatalog.narrowDependencies]
@@ -667,8 +668,8 @@ internal class Recording(
     private fun protectionOf(project: MavenProject) =
         ValueDigests.Protection(settingsOf(project)[SettingsCatalog.secretNames], ValueDigests.key(), secretFiles)
 
-    /** What any module lists, `-pl` leaving it out or not: each map records the files of the whole reactor root. */
-    private val secretFiles get() = session.allProjects.flatMap { settingsOf(it)[SettingsCatalog.secretNames] }.distinct().sorted()
+    /** Each map records the files of the whole reactor root. */
+    private val secretFiles get() = Settings.Environment.secretFilesOf(session)
 
     /**
      * Why this execution cannot date the map, or null when it can: tests named on the command line
@@ -770,9 +771,7 @@ internal class Recording(
         }
         File(mapDir, EnvironmentFingerprint.PENDING_FILE).delete()
         return runCatching {
-            val lists = modules[project.id]?.let {
-                Settings.Environment(it[SettingsCatalog.systemPropertyIgnore], it[SettingsCatalog.environmentInclude], it[SettingsCatalog.secretNames])
-            } ?: Settings.Environment(emptyList(), emptyList())
+            val lists = modules[project.id]?.let { Settings.Environment.of(it, session) } ?: Settings.Environment(emptyList(), emptyList())
             fork.of(
                 project, ForkEnvironment.Execution(execution.artifactId == FAILSAFE, execution.version), configuration, hostArguments, lists,
                 classpath, StrictStart.of(settingsOf(project)), origins,
@@ -987,21 +986,23 @@ internal class Recording(
             strict: StrictStart = StrictStart(),
             origins: NamedText.Origins = NamedText.Origins.None,
         ): Pair<EnvironmentFingerprint.View, EnvironmentFingerprint.Rules> {
-            val lists = Settings.Environment(
-                configured.systemPropertyIgnore + BUILD_CONTROL_PROPERTIES, configured.environmentInclude, configured.secretNames,
-            )
+            val lists = configured.ignoring(BUILD_CONTROL_PROPERTIES)
             val jvm = resolved(project, configuration.getChild("jvm")?.value)
             // Another JDK forks the tests, whose version nobody read here.
             val otherJdk = jvm != null || configuration.getChild("jdkToolchain")?.childCount?.let { it > 0 } == true ||
                 project.getPlugin("org.apache.maven.plugins:maven-toolchains-plugin") != null
-            val environment = System.getenv() + configuration.getChild("environmentVariables")?.children.orEmpty()
-                .associate { it.name to it.value.orEmpty() }
+            // As Surefire hands them: a value a plugin set by now is in the expression that names it.
+            val excluded = excludedVariables(project, execution, configuration)
+            val own = configuration.getChild("environmentVariables")?.children.orEmpty()
+                .associate { it.name to resolved(project, it.value).orEmpty() }
+            val environment = System.getenv() - excluded + own
             // Surefire promotes the invocation's user properties to the test JVM's system properties,
             // after the POM's; the core compares a name given twice by every value.
             val userProperties = if (promotesUserProperties(project, execution, configuration)) {
                 session.userProperties.stringPropertyNames().filter { it !in SESSION_DIRECTORIES }.sorted()
                     .map { "-D$it=${session.userProperties.getProperty(it)}" }
             } else emptyList()
+            val argumentFiles = sortedMapOf<String, String>()
             val view = EnvironmentFingerprint.View(
                 // Maven's own JVM forks the tests unless the POM names another, whose version nobody read.
                 if (otherJdk) null else System.getProperty("java.runtime.version"),
@@ -1017,6 +1018,8 @@ internal class Recording(
                     if (strict.names.isEmpty()) emptyMap() else agents(project, configuration, hostArguments, classpath)
                         .let { strict.components(it.foreign, reviewed = it.reviewed) },
                 origins = origins,
+                arguments = forkArguments(project, configuration, hostArguments, lists, argumentFiles),
+                argumentFiles = argumentFiles,
             )
             val rules = EnvironmentFingerprint.Rules(
                 // A map recorded with them, before they were left out, compares without them too.
@@ -1024,8 +1027,35 @@ internal class Recording(
                 session.localRepository?.basedir ?: File(System.getProperty("user.home"), ".m2/repository").path,
                 System.getProperty("user.home"),
                 secretNames = lists.secretNames,
+                jvmArguments = lists.jvmArguments,
             )
             return view to rules
+        }
+
+        /** The variables Surefire keeps from the fork: elements, or the comma-separated property the element stands for. */
+        private fun excludedVariables(project: MavenProject, execution: Execution, configuration: Xpp3Dom): Set<String> {
+            val element = configuration.getChild("excludedEnvironmentVariables")
+            val names = element?.children.orEmpty().map { it.value }.ifEmpty {
+                val property = (if (execution.failsafe) "failsafe" else "surefire") + ".excludedEnvironmentVariables"
+                (element?.value?.trim()?.ifEmpty { null } ?: "\${$property}").let { resolved(project, it) }
+                    ?.takeUnless { it.startsWith("\${") }.orEmpty().split(',')
+            }
+            return names.mapNotNullTo(HashSet()) { name -> resolved(project, name)?.trim()?.ifEmpty { null } }
+        }
+
+        /**
+         * [hostArguments] with what the files they name hold, without yoriwake's agent and JaCoCo's. A file
+         * whose path is a secret's, listed in any module or not at all, goes to [secretFiles] whole.
+         */
+        private fun forkArguments(
+            project: MavenProject, configuration: Xpp3Dom, hostArguments: List<String>, lists: Settings.Environment, secretFiles: MutableMap<String, String>,
+        ): List<String> {
+            val workingDir = resolved(project, configuration.getChild("workingDirectory")?.value)?.let(::File) ?: project.basedir
+            val listed = ValueDigests.Protection(lists.secretNames, null, lists.secretFiles)
+            return JvmArgFiles.expand(hostArguments, workingDir) { file ->
+                val path = file.absoluteFile.normalize().let { it.relativeToOrNull(root.absoluteFile.normalize()) ?: it }.invariantSeparatorsPath
+                (listed.hidesFile(path) || ValueDigests.looksSecretFile(path)).also { if (it) secretFiles[path] = TestInputs.contentOf(file) }
+            }.filterNot(::ownAgent)
         }
 
         private fun promotesUserProperties(project: MavenProject, execution: Execution, configuration: Xpp3Dom): Boolean =
@@ -1076,6 +1106,9 @@ internal class Recording(
 
         private val YORIWAKE_AGENT = Regex("""^-javaagent:\S*yoriwake-agent[^/\\]*\.jar""")
         private val JACOCO_AGENT = Regex("""^-javaagent:("[^"]*|\S*)(jacocoagent|org\.jacoco\.agent)[^/\\]*\.jar""")
+        /** Whether [argument] attaches yoriwake's agent or JaCoCo's, which yoriwake shapes. */
+        internal fun ownAgent(argument: String) = YORIWAKE_AGENT.containsMatchIn(argument) || JACOCO_AGENT.containsMatchIn(argument)
+
         private const val PLUGIN_VERSION = "plugin.version"
 
         /**

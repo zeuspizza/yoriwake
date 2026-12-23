@@ -115,7 +115,7 @@ internal object TestInputs {
                     if (name.file) protection.fileForm(salt, component, value) else protection.form(salt, component, rules.normalize(value))
                 else -> {
                     val told = name != null && protection.left(listOf(name.name), name.file)
-                    recorded += SecretParts.record(component, textOf(view, component), salt, protection, told, rules::normalize)
+                    recorded += SecretParts.record(component, textOf(view, component), salt, protection, told, normalize = rules::normalize)
                 }
             }
         }

@@ -585,6 +585,24 @@ class DoctorGapsTest {
     }
 
     @Test
+    fun `a build that gives its test JVM options is offered jvmArgumentsStrict, by their names alone`() {
+        assertEquals(
+            listOf("-javaagent", "-XX:MaxHeapSize", "--add-opens", "-XX:+UseSerialGC", "JAVA_TOOL_OPTIONS"),
+            DoctorGaps.jvmOptionsOf(
+                listOf("-javaagent:/x/probe.jar=token=hunter2", "-XX:MaxHeapSize=1g", "--add-opens", "java.base/java.lang=ALL-UNNAMED", "-Da=b", "-XX:+UseSerialGC"),
+                setOf("JAVA_TOOL_OPTIONS", "GRADLE_OPTS"),
+            ),
+        )
+        assertTrue(DoctorGaps.jvmOptionsOf(listOf("-Da=b"), setOf("PATH")).isEmpty())
+        val task = facts(emptyList()).copy(hostEvidence = mapOf(SettingsCatalog.jvmArgumentsStrict.closes!!.token to listOf("-Xmx")))
+        val offered = DoctorGaps.task(task).closes.single { it.setting == "jvmArgumentsStrict" }
+        assertEquals("yoriwake { jvmArgumentsStrict = true }", offered.line)
+        assertTrue("-Xmx" in offered.details, "${offered.details}")
+        val set = task.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.jvmArgumentsStrict.name to true)))
+        assertTrue(DoctorGaps.task(set).closes.none { it.setting == "jvmArgumentsStrict" })
+    }
+
+    @Test
     fun `a task whose resources git converts is offered lineEndingsStrict, and only until it is set`() {
         val expected = "src/test/resources/expected.txt"
         val task = facts(emptyList()).copy(convertedText = { listOf(expected) })

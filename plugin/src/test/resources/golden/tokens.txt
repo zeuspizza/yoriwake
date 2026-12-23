@@ -108,6 +108,7 @@ doctor-gap	build-output-read-by-path
 doctor-gap	ide-state-reads
 doctor-gap	inner-alias-reads
 doctor-gap	java-agent-unobserved
+doctor-gap	jvm-arguments
 doctor-gap	line-endings-converted
 doctor-gap	native-reviewed-reads
 doctor-gap	nested-build-run

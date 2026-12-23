@@ -7,6 +7,7 @@ import io.github.zeuspizza.yoriwake.gradle.IsolatedCaptureForks
 import io.github.zeuspizza.yoriwake.gradle.capture.IsolatedPick
 import io.github.zeuspizza.yoriwake.gradle.RunPlan
 import io.github.zeuspizza.yoriwake.gradle.SettingNames
+import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.Schedule
@@ -38,7 +39,26 @@ internal class Settings(
     /** What a module's environment fingerprint compares beyond the fixed variables, what it leaves out, and what is secret. */
     class Environment(
         val systemPropertyIgnore: List<String>, val environmentInclude: List<String>, val secretNames: List<String> = emptyList(),
-    )
+        val jvmArguments: Boolean = false,
+        /** The secret names of every module, for files: each map holds what the whole build reads of them. */
+        val secretFiles: List<String> = secretNames,
+    ) {
+        /** This one, leaving the system properties [names] out as well. */
+        fun ignoring(names: Collection<String>) = Environment(systemPropertyIgnore + names, environmentInclude, secretNames, jvmArguments, secretFiles)
+
+        companion object {
+            /** What a module's [settings] say of the comparison, and what any module of [session] says of files. */
+            fun of(settings: SettingValues, session: MavenSession) = Environment(
+                settings[SettingsCatalog.systemPropertyIgnore], settings[SettingsCatalog.environmentInclude], settings[SettingsCatalog.secretNames],
+                jvmArguments = settings[SettingsCatalog.jvmArgumentsStrict],
+                secretFiles = secretFilesOf(session),
+            )
+
+            /** What any module lists as secret, `-pl` leaving it out or not. */
+            fun secretFilesOf(session: MavenSession): List<String> =
+                session.allProjects.flatMap { ModuleSettings.of(it, session)[SettingsCatalog.secretNames] }.distinct().sorted()
+        }
+    }
 
     /**
      * A module's `<pathIgnore>` entries, whether [PathIgnore.DEFAULTS] are matched after them, its
@@ -249,6 +269,11 @@ internal class Settings(
         /** `-Dyoriwake.aliasReadsStrict` over the module's `<aliasReadsStrict>`; null when neither is given. */
         fun aliasReadsStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
             project, session, SettingNames.ALIAS_READS_STRICT, moduleConfiguration(project, session)?.getChild("aliasReadsStrict"),
+        )
+
+        /** `-Dyoriwake.jvmArgumentsStrict` over the module's `<jvmArgumentsStrict>`; null when neither is given. */
+        fun jvmArgumentsStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
+            project, session, SettingNames.JVM_ARGUMENTS_STRICT, moduleConfiguration(project, session)?.getChild("jvmArgumentsStrict"),
         )
 
         /** `-Dyoriwake.loadedClassesStrict` over the module's `<loadedClassesStrict>`; null when neither is given. */
