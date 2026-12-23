@@ -667,6 +667,8 @@ internal object EnvironmentFingerprint {
             else "$setting found $recorded when the map was recorded and $now now"
         }
         val what = when {
+            // Of the setting turned on since, or of a machine asked where the build set the value before.
+            recorded == null && (component == ZONE || component == LOCALE) -> "zoneAndLocaleStrict compares $component, and the map holds none"
             recorded == null && component in ADDED_BY -> "${ADDED_BY[component]} is set now and was not when the map was recorded"
             recorded == null -> "$component is set now and was not when the map was recorded"
             now == null -> "$component was set when the map was recorded and is not now"
