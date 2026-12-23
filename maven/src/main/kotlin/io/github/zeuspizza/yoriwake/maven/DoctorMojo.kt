@@ -18,6 +18,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.facts.modulesOnClasspath
 import io.github.zeuspizza.yoriwake.gradle.report.CommitWindow
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
+import io.github.zeuspizza.yoriwake.gradle.report.DoctorConsole
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorFeatures
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorHistory
@@ -28,7 +29,6 @@ import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import io.github.zeuspizza.yoriwake.gradle.report.buildLines
 import io.github.zeuspizza.yoriwake.gradle.report.historyLines
-import io.github.zeuspizza.yoriwake.gradle.report.lines
 import io.github.zeuspizza.yoriwake.gradle.report.write
 import org.apache.maven.execution.MavenExecutionRequest
 import org.apache.maven.execution.MavenSession
@@ -68,6 +68,8 @@ class DoctorMojo : AbstractMojo() {
     override fun execute() {
         val root = (session.request.multiModuleProjectDirectory ?: session.topLevelProject.basedir).absoluteFile
         val home = File(root, Recording.MAPS_HOME)
+        // The doctor writes there too, and a file of its own is no change.
+        Recording.ensureHome(home)
         val git = ChangeDetection.directRunner(root)
         val gitFacts = Doctor.git(git, session.userProperties.getProperty(SettingNames.BASE)?.let { ChangeDetection.Base(it, "-D${SettingNames.BASE}") })
         val fork = Recording.ForkEnvironment(session, root)
@@ -111,12 +113,12 @@ class DoctorMojo : AbstractMojo() {
         }
         val build = memo.build
         val base = (gitFacts as? Doctor.Git.Checkout)?.base
-        val changed = base?.let { runCatching { ChangeDetection.changedPaths(git, root, it) }.getOrNull() }
+        val changed = base?.let { runCatching { changedPaths(root, git, it) }.getOrNull() }
         val classpath = runCatching { project.testClasspathElements.map(::File) }
         val pathIgnore = memo.tracked?.let { declaration(it.dirs) }
         // The JaCoCo agent's argLine exists only once a lifecycle phase ran its prepare-agent goal,
         // and the test resources a parallelism setting may sit in only once they are compiled.
-        val phased = session.goals.any { ':' !in it }
+        val phased = hasPhase(session.goals)
         val uncompiled = !phased && !File(project.build.testOutputDirectory).isDirectory
         val module = ModuleSettings.of(project, session)
         for (each in TestExecutions.of(session, listOf(project)).filter { execution == null || it.id == execution }) {
@@ -207,6 +209,7 @@ class DoctorMojo : AbstractMojo() {
                     change = base?.let { ref -> changed?.let { ref to it } },
                     mapReads = { PathIgnore.recordedReads(mapDir) },
                     variableReads = { EnvironmentFingerprint.variableReads(mapDir) },
+                    noTests = noTestsWritten(project, session, configuration),
                     systemProperties = runCatching {
                         val fork = Recording.ForkEnvironment(session, root)
                         forkSystemProperties(project, session, configuration, each.plugin.artifactId == Recording.FAILSAFE).map { it.name } +
@@ -245,7 +248,7 @@ class DoctorMojo : AbstractMojo() {
                 false
             }
             if (history != null) rootHistories(memo, report, each.key, history)
-            Doctor.lines(report).forEach { log.info("[yoriwake] $it") }
+            memo.console.lines(report).forEach { log.info("[yoriwake] $it") }
             if (nameWizard) wizardCommand(home)?.let { log.info("[yoriwake] ${DoctorReplay.CLOSES_WIZARD}$it") }
         }
     }
@@ -319,6 +322,10 @@ class DoctorMojo : AbstractMojo() {
                 .joinToString(" ") { arg -> if (arg.any(Char::isWhitespace)) "\"$arg\"" else arg }
         }
     }.getOrNull()
+
+    /** The paths a selecting run of this checkout sees changed since [base]: what the build's tools write is none. */
+    private fun changedPaths(root: File, git: ChangeDetection.Runner, base: String): List<String>? =
+        ChangeDetection.changedPaths(git, root, base) { path -> Recording.isBuildState(path) || ReplayWiring.wroteExtensions(session, root, path) }
 
     /** Why yoriwake does nothing in this build, when the extension is missing or switched off. */
     private fun notAttached(): Doctor.Finding? = when {
@@ -407,6 +414,8 @@ class DoctorMojo : AbstractMojo() {
         val window: CommitWindow.Window?,
         val history: DoctorHistory.Inputs?,
     ) {
+        val console = DoctorConsole()
+
         /** Each gap token's evidence roots and the replay's names of the executions that offered it, for the root file's union. */
         val roots = HashMap<String, MutableSet<String>>()
         val offeredBy = HashMap<String, MutableSet<String>>()

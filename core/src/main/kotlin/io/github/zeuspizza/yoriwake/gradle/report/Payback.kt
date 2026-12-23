@@ -152,21 +152,23 @@ internal object Payback {
                     "nothing is weighted by it.",
             )
         }
-        if (tasks.isEmpty()) {
+        val (untested, tested) = tasks.partition { it.missing == NO_TESTS }
+        if (tested.isEmpty()) {
             return listOf(
                 "BUILD PAYBACK NOT ANSWERED: no `Test` task in this build has left a payback " +
                     "record, so there is nothing to aggregate.",
                 CACHED,
             )
         }
-        val answered = tasks.filter(TaskPayback::answered)
-        val refused = tasks.filterNot(TaskPayback::answered)
-        val composition = "${answered.size} of ${tasks.size} `Test` task(s) with a record " +
+        val answered = tested.filter(TaskPayback::answered)
+        val refused = tested.filterNot(TaskPayback::answered)
+        val composition = "${answered.size} of ${tested.size} `Test` task(s) with a record " +
             "answered" + (configured?.let { " (this build configured $it)" } ?: "") +
-            if (refused.isEmpty()) "." else
-                "; " + refused.joinToString("; ") {
-                    "${it.taskPath} could not (${it.missing ?: "no reason recorded"})"
-                }
+            if (refused.isEmpty() && untested.isEmpty()) "." else
+                "; " + (
+                    refused.map { "${it.taskPath} could not (${it.missing ?: "no reason recorded"})" } +
+                        untested.map { "${it.taskPath} has no tests" }
+                    ).joinToString("; ")
         if (answered.isEmpty()) {
             return listOf(
                 "BUILD PAYBACK NOT ANSWERED: no `Test` task in this build produced both axes.",
@@ -207,6 +209,9 @@ internal object Payback {
             NOT_A_SUITE_WALL_CLOCK,
         )
     }
+
+    /** What [TaskPayback.missing] says of a task with no tests, which is left out of the count. */
+    const val NO_TESTS = "no tests"
 
     /** Each task's contribution, beside its map; a sibling's may date from another commit. */
     private const val TASK_FILE = "payback.tsv"

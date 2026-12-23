@@ -26,7 +26,6 @@ import io.github.zeuspizza.yoriwake.gradle.facts.DoctorBuildService
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorScan
-import io.github.zeuspizza.yoriwake.gradle.report.lines
 import io.github.zeuspizza.yoriwake.gradle.report.write
 import io.github.zeuspizza.yoriwake.gradle.wiring.DeactivatedListener
 import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoSwap
@@ -119,6 +118,9 @@ internal abstract class DoctorTask : DefaultTask() {
     @get:Internal("the test task's compiled test classes, searched for the names a path is kept by")
     abstract val testClassesDirs: ConfigurableFileCollection
 
+    @get:Internal("the command that records this task, where the project's `test` task does not")
+    var ownCommand: String? = null
+
     @get:Internal
     var buildDirs: List<String> = emptyList()
 
@@ -189,6 +191,9 @@ internal abstract class DoctorTask : DefaultTask() {
         service.printOnce(logger, pathIgnore)
         val declined = scopeRefusal != null
         val classpath = runCatching { testClasspath.files.toList() }
+        // Compiled by now only where they are on the classpath this task depends on.
+        val testClasses = runCatching { testClassesDirs.files }.getOrDefault(emptySet())
+        val noTests = classpath.getOrDefault(emptyList()).containsAll(testClasses) && Audit.TaskFacts.noTestClasses(testClasses)
         val scan = classpath.mapCatching { DoctorScan.scan(it) }
         val parallelism = if (declined) null else ParallelismDetector.detect(
             systemProperties = parallelProperties.getOrElse(emptyMap()),
@@ -263,12 +268,14 @@ internal abstract class DoctorTask : DefaultTask() {
                 variableReads = { EnvironmentFingerprint.variableReads(mapDir) },
                 systemProperties = parallelProperties.getOrElse(emptyMap()).keys +
                     parallelJvmArgs.getOrElse(emptyList()).filter { it.startsWith("-D") }.map { it.removePrefix("-D").substringBefore('=') },
+                noTests = noTests,
+                ownCommand = ownCommand,
             ),
             mapDir,
         )
         // Written before anything is logged, as the audit does.
         Doctor.write(mapDir, service.build, report)
-        Doctor.lines(report).forEach { logger.lifecycle("[yoriwake] $it") }
+        service.console.lines(report).forEach { logger.lifecycle("[yoriwake] $it") }
         service.addCloses(logger, report.task, report.closes)
         service.offer(report, mapDir)
     }
@@ -345,6 +352,8 @@ internal abstract class DoctorTask : DefaultTask() {
                 task.captureTask.set(test.name)
                 task.mapDir = mapDir
                 task.scopeRefusal = refusal
+                // Where `test` only gathers other tasks (Android, Kotlin Multiplatform), it runs this one.
+                if (testName != "test" && "test" in project.tasks.withType(Test::class.java).names) task.ownCommand = "./gradlew ${test.path}"
                 task.rootDir = project.rootDir
                 // What the test task compiles, so the classpath scan reads what the run will run on.
                 task.testClasspath.from(test.classpath)

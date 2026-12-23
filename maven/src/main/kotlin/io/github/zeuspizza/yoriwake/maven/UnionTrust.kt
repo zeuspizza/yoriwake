@@ -20,7 +20,7 @@ internal object UnionTrust {
     const val UNVETTED = io.github.zeuspizza.yoriwake.gradle.change.SelectingStep.UNVETTED_UNION
 
     /**
-     * The digest of an execution's own test filter: `groups`, `excludedGroups`, the JUnit Platform's
+     * The digest of an execution's own test filter: `test`, `groups`, `excludedGroups`, the JUnit Platform's
      * `includeTags`/`excludeTags` properties, JUnit 5 engines and TestNG suite files, as resolved
      * from the POM, a profile or `-D`; null when none is set. A union recorded under a filter is
      * trusted only by a run under the same one. [value] and [list] read the execution's
@@ -36,6 +36,8 @@ internal object UnionTrust {
         fun listed(name: String, fallback: String) =
             (list(name).takeIf(List<String>::isNotEmpty) ?: listOfNotNull(property(fallback))).sorted()
         val lines = listOf("groups", "excludedGroups").mapNotNull { name -> (value(name) ?: property(name))?.let { "$name $it" } } +
+            // Only the configuration's: a run that `-Dtest` names tests for keeps no union.
+            listOfNotNull(value("test")?.let { "test $it" }) +
             listOf("includeTags", "excludeTags").mapNotNull { name -> platformProperty(name)?.let { "$name $it" } } +
             listOf("includeJUnit5Engines", "excludeJUnit5Engines").mapNotNull { name ->
                 listed(name, "surefire.$name").takeIf(List<String>::isNotEmpty)?.let { "$name $it" }

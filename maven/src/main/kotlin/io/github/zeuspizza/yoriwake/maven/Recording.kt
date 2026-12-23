@@ -109,6 +109,8 @@ internal class Recording(
         val hostCoverage: HostCoverage,
         /** The environment its test JVMs start with, for the variables their tests read; null when unreadable. */
         val environment: EnvironmentFingerprint.Handed?,
+        /** The reports there before it ran, a crashed test JVM's dumps included; null when the reports cannot say what ran. */
+        val reportsBefore: Map<String, Pair<Long, Long>>?,
     )
 
     private val selection = Selection(session, root, log).also { it.validate() }
@@ -230,7 +232,7 @@ internal class Recording(
         val run = running.remove(key) ?: return
         // Before any goal that reads the file starts, whatever the decode then makes of the run.
         run.hostCoverage.restore(nameOf(event.project, execution), run.mapDir, log::info, log::warn)
-        decode(event.project, execution, key, run)
+        decode(event.project, execution, key, run, succeeded)
     }
 
     private fun wire(project: MavenProject, execution: MojoExecution, key: String, outcome: ScopeOutcome) {
@@ -256,6 +258,11 @@ internal class Recording(
         parallelMarker.delete()
         // Nothing runs, so nothing of the last run's is cleared and the map is not touched.
         if (skipsTests(project, execution, configuration)) return
+        if (testsHere(project, session, configuration).noneCompiled()) {
+            Audit.TaskFacts.recordNoTests(mapDir, true)
+            log.info("[yoriwake] $name: no test classes here, so there is nothing to record")
+            return
+        }
         val classpath = runCatching { project.testClasspathElements.map(::File) }.getOrDefault(emptyList())
         val facts = declines.facts(
             project, execution.artifactId == FAILSAFE, execution.version, configuration, classpath,
@@ -302,6 +309,8 @@ internal class Recording(
             // Plain JUnit 4 is captured by rewriting its RunNotifier. Never beside the Platform: on a
             // Vintage JVM both paths would steal each other's coverage windows.
             if (facts.junit4Provider != null) setProperty(AgentContract.JUNIT4_HOOK_PROPERTY, "true")
+            // Surefire has closed the channel by the time a test JVM would print its summary.
+            setProperty(AgentContract.TALLY_BY_DECODE_PROPERTY, "true")
         }
 
         val agent = agentJar()
@@ -331,7 +340,8 @@ internal class Recording(
         val origins = fork.origins(project)
         val protection = protectionOf(project)
         val environment = fingerprints(project, execution, mapDir, configuration, classpath, arguments(host.let { resolved(project, it).orEmpty() }), text, origins, protection)
-        val undated = undatedBy(project, execution, configuration, knownReports)
+        val named = namedTests(project, execution, configuration)
+        val undated = named?.let { "the run was filtered with $it" } ?: undatedBy(project, execution, configuration, knownReports)
         val unionFilter = unionFilterOf(configuration, { resolved(project, it) }, { Declines.property(project, session, it) })
         val hostArguments = arguments(resolved(project, host).orEmpty())
         val inputs = File(mapDir, TestInputs.PENDING_FILE).let { pending ->
@@ -398,8 +408,7 @@ internal class Recording(
             properties = properties,
             alwaysRun = modules[project.id]?.get(SettingsCatalog.alwaysRun).orEmpty(),
             unionFilter = failsafeDoubt(execution)?.let { UnionTrust.UNVETTED } ?: unionFilter,
-            namedTests = parameter(project, configuration, "test", if (execution.artifactId == FAILSAFE) "it.test" else "test")
-                ?.let { "tests were named with -D${if (execution.artifactId == FAILSAFE) "it.test" else "test"}=$it" },
+            namedTests = named?.let { "tests were named with $it" },
             text = text,
             dependencies = dependencies,
             unseenStart = StrictStart.of(settingsOf(project)).takeIf { it.names.isNotEmpty() }
@@ -452,6 +461,7 @@ internal class Recording(
         running[key] = Run(
             mapDir, undated, classpath, reports, isolated, kind, patterns, scope?.serialize(), notWholeTaskOf(project, execution, undated), unionFilter,
             hostCoverage, environment?.let { (view, rules) -> EnvironmentFingerprint.Handed(view, rules) },
+            reportsNow(project, session, configuration, knownReports),
         )
     }
 
@@ -547,7 +557,7 @@ internal class Recording(
         InnerDirectories.record(mapDir, classpath, session.allProjects.map { it.build.directory }, root, dependencyHomes(session))?.let { log.debug("[yoriwake] ${project.artifactId}: the directories of its classpath could not be listed ($it)") }
     }
 
-    private fun decode(project: MavenProject, execution: MojoExecution, key: String, run: Run) {
+    private fun decode(project: MavenProject, execution: MojoExecution, key: String, run: Run, succeeded: Boolean) {
         val patterns = run.patterns.map { it.removeSuffix("*").removeSuffix("?").removeSuffix(".") }.filter(String::isNotEmpty).distinct()
         val buildDirs = session.allProjects.map { it.build.directory }
         val classpath = run.classpath
@@ -591,6 +601,12 @@ internal class Recording(
             secretFiles = secretFiles,
             environmentReads = if (settingsOf(project)[SettingsCatalog.environmentReadsStrict]) ({ run.environment }) else null,
             explain = packaged("explain"),
+            mergesDecisions = true,
+            // A pattern of the parent POM matches in one module and not in the others.
+            warnsOfUnmatchedPins = false,
+            noTestRan = {
+                succeeded && run.reportsBefore != null && run.reportsBefore == reportsNow(project, session, execution.configuration, run.reports)
+            },
         ).run()
     }
 
@@ -715,15 +731,33 @@ internal class Recording(
     private val secretFiles get() = Settings.Environment.secretFilesOf(session)
 
     /**
-     * Why this execution cannot date the map, or null when it can: tests named on the command line
-     * or in a file narrow the run, as running only the last failures does, and stopping after a
+     * What names tests for this invocation alone: `-Dtest` (Failsafe's `-Dit.test`), or a `<test>` that
+     * a profile or another property gives; null for none. A name the POM itself spells out is the
+     * execution's own scope, as its `<includes>` are: every run of it runs those tests, so it records
+     * and selects within them.
+     */
+    private fun namedTests(project: MavenProject, execution: MojoExecution, configuration: Xpp3Dom): String? {
+        val name = if (execution.artifactId == FAILSAFE) "it.test" else "test"
+        (session.userProperties.getProperty(name) ?: session.systemProperties.getProperty(name))?.let { return "-D$name=$it" }
+        val pinned = resolved(project, configuration.getChild("test")?.value)?.trim()?.takeIf(String::isNotEmpty) ?: return null
+        val spelledOut = generateSequence(project) { it.parent }.mapNotNull { it.originalModel }.any { pom ->
+            pom.properties.getProperty(name)?.trim() == pinned ||
+                (pom.build?.plugins.orEmpty() + pom.build?.pluginManagement?.plugins.orEmpty())
+                    .filter { it.artifactId == execution.artifactId }
+                    .flatMap { plugin -> listOf(plugin.configuration) + plugin.executions.map { it.configuration } }
+                    .any { (it as? Xpp3Dom)?.getChild("test")?.value?.trim() == pinned }
+        }
+        return if (spelledOut) null else "<test>$pinned</test>, which a profile or a property sets"
+    }
+
+    /**
+     * Why this execution cannot date the map, or null when it can: tests named in a file narrow the run, as running only the last failures does, and stopping after a
      * failure leaves later tests unobserved. The JUnit Platform's own filters (`groups`, engines)
      * still date it, as Gradle's do.
      */
     private fun undatedBy(project: MavenProject, execution: MojoExecution, configuration: Xpp3Dom, reports: File?): String? {
         fun parameter(name: String, property: String): String? = parameter(project, configuration, name, property)
         val failsafe = execution.artifactId == FAILSAFE
-        parameter("test", if (failsafe) "it.test" else "test")?.let { return "the run was filtered to $it" }
         parameter("includesFile", if (failsafe) "failsafe.includesFile" else "surefire.includesFile")?.let { return "the run was filtered by $it" }
         parameter("excludesFile", if (failsafe) "failsafe.excludesFile" else "surefire.excludesFile")?.let { return "the run was filtered by $it" }
         val stopAfter = parameter("skipAfterFailureCount", if (failsafe) "failsafe.skipAfterFailureCount" else "surefire.skipAfterFailureCount")
@@ -831,11 +865,7 @@ internal class Recording(
 
     private fun resolved(project: MavenProject, value: String?): String? = fork.resolved(project, value)
 
-    /** `.yoriwake/`, ignored by git before anything is written into it. */
-    private fun ensureHome() {
-        home.mkdirs()
-        File(home, ".gitignore").takeUnless(File::isFile)?.writeText("*\n")
-    }
+    private fun ensureHome() = ensureHome(home)
 
     private fun allowNoTests(configuration: Xpp3Dom) {
         child(configuration, "failIfNoTests").value = "false"
@@ -1186,6 +1216,12 @@ internal class Recording(
 
         /** A command line's arguments; see [splitArguments]. */
         fun arguments(line: String): List<String> = splitArguments(line)
+
+        /** `.yoriwake/`, ignored by git before anything is written into it, by a run or by a goal. */
+        fun ensureHome(home: File) {
+            home.mkdirs()
+            File(home, ".gitignore").takeUnless(File::isFile)?.writeText("*\n")
+        }
 
         /** Under the reactor root, beside `.mvn`; it writes its own `.gitignore`, so it is never committed. */
         const val MAPS_HOME = ".yoriwake"

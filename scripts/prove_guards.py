@@ -8339,6 +8339,20 @@ MUTATIONS = [
     ("a carried failure is hidden by an assumption that skipped the test first", COVERAGE_DECODER,
      "if (next == OUTCOME_FAILED) next else first }", "first }",
      decoder_suite, "a test its class's assumption skipped before an outer class failed is carried as failed"),
+    # What a newcomer reads: a task with no tests is no failed recording, and each answer is said once.
+    ("the audit of a task with no tests asks for a run that cannot help", AUDIT_COMPUTE,
+     "    if (noTests) {", "    if (false) {",
+     unit_suite, "a task with no tests is said to have none, whatever map is left, until a run finds one"),
+    ("a second task's blocker is only counted", DOCTOR_RENDER,
+     "report.findings.partition { it.severity == Doctor.Severity.BLOCKS }", "report.findings.partition { false }",
+     unit_suite, "what reads the same for a second task is named, its blockers and its own findings are printed"),
+    # Tests named on the command line are not the execution's own: such a run neither selects nor dates the map.
+    ("tests named with -Dtest are taken for the execution's own", MAVEN_RECORDING,
+     "(session.userProperties.getProperty(name) ?: session.systemProperties.getProperty(name))?.let { return \"-D$name=$it\" }", "",
+     maven_suite, "an execution the POM pins to some tests records and selects among them, and names on the command line still decline"),
+    ("tests a profile's <test> names are taken for the execution's own", MAVEN_RECORDING,
+     "        return if (spelledOut) null else", "        return if (true) null else",
+     maven_suite, "a profile's test names tests for that build alone"),
     # A runner test's fixture class failing inside JUnitCore is that nested run's, not a test of the run.
     ("a nested run's class-level failure is recorded", CAPTURE_SESSION,
      "        if (nestedRuns) {\n            // A nested run reports its own class-level failures",

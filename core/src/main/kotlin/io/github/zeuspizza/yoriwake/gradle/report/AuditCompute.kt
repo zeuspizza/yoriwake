@@ -77,6 +77,8 @@ internal fun Audit.audit(
     configureCost: Payback.ConfigureCost? = null,
     /** Whether this is a Maven execution, whose toll keeps the build's own JaCoCo agent on both sides. */
     maven: Boolean = false,
+    /** Whether the task has no tests, as its last build found. */
+    noTests: Boolean = TaskFacts.read(mapDir).noTests == true,
 ): Result {
     val provenance = provenance(mapDir)
     fun refuse(headline: String, counts: Counts = NO_COUNTS, vararg detail: String) = Result(
@@ -88,6 +90,14 @@ internal fun Audit.audit(
         provenance = provenance,
         blockers = blockers,
     )
+
+    // Before the map: none is coming, and an older one describes tests that are gone.
+    if (noTests) {
+        return Result(
+            State.NO_TESTS, "$taskPath: no tests here, so there is nothing to record or select.", emptyList(), NO_COUNTS,
+            distribution = null, provenance = provenance,
+        )
+    }
 
     val coverage = File(mapDir, AgentContract.COVERAGE_FILE)
     if (!coverage.isFile) {
@@ -196,7 +206,7 @@ internal fun Audit.audit(
     // No toll given: report narrowing only, and state that the toll is unmeasured.
     if (toll == null) {
         return Result(
-            State.NARROWING_ONLY, shape, described + unmeasuredToll(captureTask),
+            State.NARROWING_ONLY, shape, described + unmeasuredToll(captureTask, maven),
             counts, distribution, provenance, blockers, recordedTime, widening,
         )
     }
@@ -466,13 +476,13 @@ internal fun Audit.blockers(
                 } else {
                     ""
                 }) +
-                "run JUnit 4 through the vintage engine -- " +
-                    "`scripts/junit-vintage.init.gradle.kts` does this without editing the " +
+                "run JUnit 4 through the vintage engine -- the init script " +
+                    "$SCRIPTS/junit-vintage.init.gradle.kts does this without editing the " +
                     "build. A vintage run is only honest evidence about the suite it " +
                     "actually runs: the test runtime gained an engine, so say so wherever " +
                     "its numbers are quoted. It does not help a Robolectric suite, whose " +
                     "classes fail Platform discovery. See " +
-                    "docs/reference.md#junit-4-and-the-vintage-engine.",
+                    "${Doctor.REFERENCE}#junit-4-and-the-vintage-engine",
             )
         )
     }

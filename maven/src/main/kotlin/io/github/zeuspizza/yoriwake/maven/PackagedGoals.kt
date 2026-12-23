@@ -29,6 +29,9 @@ internal fun answersWithoutTests(goals: List<String>, userProperty: (String) -> 
 internal fun skipsAnswerTests(name: String, value: String?): Boolean =
     name in ANSWER_SKIPS && value != null && (value.isEmpty() || value.equals("true", ignoreCase = true))
 
+/** Whether [goals] name a phase of the build, whose plugins then set the `argLine`; `clean` sets none. */
+internal fun hasPhase(goals: List<String>): Boolean = goals.any { ':' !in it && it != "clean" }
+
 /**
  * What to warn before a doctor, explain or query goal among [goals] that runs before the jars exist,
  * or null when it needs none. A test's classpath holds its sibling modules' jars in `mvn verify` and
@@ -38,7 +41,7 @@ internal fun skipsAnswerTests(name: String, value: String?): Boolean =
 internal fun packageWarning(goals: List<String>, modules: Int): String? {
     val goal = answeringGoal(goals) ?: return null
     if (goals.any { it in FROM_PACKAGE }) return null
-    val phased = goals.any { ':' !in it && it != "clean" }
+    val phased = hasPhase(goals)
     if (phased && modules == 1) return null
     return "yoriwake:$goal answers for mvn verify only once the modules are packaged" +
         (if (goal == "doctor" && !phased) ", and without a phase it does not check JaCoCo's agent in the argLine" else "") +

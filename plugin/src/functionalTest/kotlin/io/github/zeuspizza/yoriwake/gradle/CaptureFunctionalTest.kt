@@ -276,7 +276,7 @@ class CaptureFunctionalTest : FunctionalTestSupport() {
             File(mapDir, "schema-version").readText().trim(),
         )
         assertTrue(
-            Regex("""map updated: \d+ records captured, \d+ known(, \d+ of them unattributable)?, [\d.]+ (B|KiB|MiB) on disk""")
+            Regex("""map updated: \d+ records captured, \d+ known(, \d+ of them unattributable \([^)]+\))?, [\d.]+ (B|KiB|MiB) on disk""")
                 .containsMatchIn(output),
             "the map updated line does not end with the map's size: $output",
         )

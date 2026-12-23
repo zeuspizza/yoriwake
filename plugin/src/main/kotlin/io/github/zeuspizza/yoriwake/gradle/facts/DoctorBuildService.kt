@@ -7,6 +7,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.report.CommitWindow
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
+import io.github.zeuspizza.yoriwake.gradle.report.DoctorConsole
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorFeatures
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorHistory
@@ -61,6 +62,8 @@ internal abstract class DoctorBuildService : BuildService<DoctorBuildService.Par
 
     /** The base a selecting run diffs against and the paths changed since, for each task's forcing paths. */
     class ChangeSet(val base: String?, val changed: List<String>?)
+
+    val console = DoctorConsole()
 
     private val printed = AtomicBoolean(false)
 

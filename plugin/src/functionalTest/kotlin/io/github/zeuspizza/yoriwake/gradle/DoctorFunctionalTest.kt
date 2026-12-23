@@ -69,13 +69,19 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
         assertContains(File(mapDir, "doctor.json").readText(), """"token": "one-class-width"""")
     }
 
+    /** Every `doctor.json` of the build, by its path. */
+    private fun reports(dir: File): Map<String, String> = File(dir, ".gradle/yoriwake").walkTopDown()
+        .filter { it.name == "doctor.json" }.associate { it.relativeTo(dir).invariantSeparatorsPath to it.readText() }
+
     @Test
     fun `the build section prints once, and a configuration-cache hit gives the same findings`(@TempDir dir: File) {
         build(
             dir,
-            "settings.gradle.kts" to "include(\"a\", \"b\")",
-            "a/build.gradle.kts" to minimalBuild + "\ntasks.register<Test>(\"slowTest\") { useJUnitPlatform() }",
+            "settings.gradle.kts" to "include(\"a\", \"b\", \"empty\")",
+            "a/build.gradle.kts" to minimalBuild + "\nval test = tasks.test.get()\ntasks.register<Test>(\"slowTest\") {\n" +
+                "  useJUnitPlatform(); testClassesDirs = test.testClassesDirs; classpath = test.classpath\n}",
             "b/build.gradle.kts" to minimalBuild,
+            "empty/build.gradle.kts" to minimalBuild,
             "a/" + oneClass.first to oneClass.second, "a/" + oneTest.first to oneTest.second,
             "b/" + oneClass.first to oneClass.second, "b/" + oneTest.first to oneTest.second,
         )
@@ -85,30 +91,39 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
         git(dir, "-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-m", "base")
 
         val first = runner(dir, "yoriwakeDoctor").build().output
+        // Tasks run in any order, so what each found is compared in its file, not in the output.
+        val written = reports(dir)
         val second = runner(dir, "yoriwakeDoctor").build().output
 
         assertEquals(1, Regex("""\[yoriwake] Build$""", RegexOption.MULTILINE).findAll(first).count(), first)
         assertContains(second, "Reusing configuration cache")
-        // Tasks run in any order, so compare each section on its own.
+        // Said for one of the three tasks alone, whichever ran first.
+        for (output in listOf(first, second)) {
+            assertEquals(1, Regex("ok +framework: junit-platform").findAll(output).count(), output)
+            assertContains(output, "more checks, the same as for another task")
+            assertContains(output, "it records and selects for it, whenever it runs (`./gradlew :a:slowTest`")
+            assertContains(output, "ok      no test classes, so there is nothing to record or select")
+        }
         fun sections(output: String): Map<String, List<String>> {
             val out = sortedMapOf<String, MutableList<String>>()
             var current: MutableList<String>? = null
-            output.lines().filter { it.startsWith("[yoriwake]") }.forEach { line ->
+            // The wizard's line comes where the first gap was found, before or after the replay's section.
+            output.lines().filter { it.startsWith("[yoriwake]") && "To add the settings" !in it }.forEach { line ->
                 if (!line.startsWith("[yoriwake]  ")) current = out.getOrPut(line) { mutableListOf() } else current?.add(line)
             }
             return out
         }
         assertEquals(
             setOf(
-                "[yoriwake] Build", "[yoriwake] :a:slowTest", "[yoriwake] :a:test", "[yoriwake] :b:test",
+                "[yoriwake] Build", "[yoriwake] :a:slowTest", "[yoriwake] :a:test", "[yoriwake] :b:test", "[yoriwake] :empty:test",
                 "[yoriwake] From a replay of this build's history",
             ),
             sections(first).keys,
         )
-        assertEquals(sections(first), sections(second))
-        val doctors = File(dir, ".gradle/yoriwake").walkTopDown().filter { it.name == "doctor.json" }.count()
+        assertEquals(sections(first).keys, sections(second).keys)
         // One per task, and the build's own.
-        assertEquals(4, doctors)
+        assertEquals(5, reports(dir).size)
+        assertEquals(written, reports(dir))
     }
 
     @Test

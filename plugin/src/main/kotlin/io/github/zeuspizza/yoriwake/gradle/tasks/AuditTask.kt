@@ -5,6 +5,7 @@ import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.bytecode.scanOrExplain
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.change.classFileCeiling
+import io.github.zeuspizza.yoriwake.gradle.facts.AuditBuildService
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
@@ -83,6 +84,13 @@ internal abstract class AuditTask : DefaultTask() {
     @get:Internal("a timing of this build's configuration, which differs on every build")
     abstract val configureCost: Property<Payback.ConfigureCost>
 
+    @get:Internal("what this build's audits share, and how many it runs")
+    abstract val service: Property<AuditBuildService>
+
+    /** How many audits this build runs, resolved once the task graph is known. */
+    @get:Internal
+    abstract val audits: Property<Int>
+
     @TaskAction
     fun audit() {
         val taskPath = taskPath.get()
@@ -125,6 +133,9 @@ internal abstract class AuditTask : DefaultTask() {
         val result = Audit.audit(
             mapDir, taskPath, captureTask.get(), Audit.DEFAULT_UNATTRIBUTABLE_CEILING, toll, blockers,
             configureCost = configureCost.orNull,
+            // Recorded by the last build that ran it, and still so: tests written since are for the next one.
+            noTests = Audit.TaskFacts.read(mapDir).noTests == true &&
+                (facts == null || Audit.TaskFacts.noTestClasses(facts.testOutputs.files)),
         )
         // Written before anything is logged, as `yoriwakeExplain` does.
         Audit.write(mapDir, result)
@@ -132,19 +143,19 @@ internal abstract class AuditTask : DefaultTask() {
         // so the aggregate never reports a partial project as complete.
         Payback.writeTask(
             mapDir,
-            Audit.taskPayback(taskPath, result, configureCost.orNull, toll),
+            if (result.state == Audit.State.NO_TESTS) Payback.TaskPayback(taskPath, missing = Payback.NO_TESTS)
+            else Audit.taskPayback(taskPath, result, configureCost.orNull, toll),
         )
         logger.lifecycle("[yoriwake] ${result.state.token} -- ${result.headline}")
-        result.lines.forEach { logger.lifecycle("[yoriwake]   $it") }
+        service.get().console.lines(result).forEach { logger.lifecycle("[yoriwake]   $it") }
         // Whether selection pays for itself across this build. Printed last, as the weaker
-        // claim built from other runs' files.
-        Payback.aggregateLines(
-            Payback.readTasks(mapDir.parentFile),
-            forcedShare.orNull,
-            // The build's own count of configured `Test` tasks, so a first audit does not
-            // read "1 of 1 answered".
-            configureCost.orNull?.testTasks,
-        ).forEach { logger.lifecycle("[yoriwake]   $it") }
+        // claim built from other runs' files, and once: after each audit it would count those so far.
+        val maps = mapDir.parentFile
+        val share = forcedShare.orNull
+        // The build's own count of configured `Test` tasks, so a first audit does not
+        // read "1 of 1 answered".
+        val configured = configureCost.orNull?.testTasks
+        service.get().done(audits.getOrElse(1)) { Payback.aggregateLines(Payback.readTasks(maps), share, configured) }
     }
 
     /**
@@ -192,6 +203,14 @@ internal abstract class AuditTask : DefaultTask() {
                 task.captureTask.set(test.name)
                 task.mapDir = mapDir
                 task.auditFile.set(File(mapDir, Audit.AUDIT_FILE))
+                val service = AuditBuildService.register(project)
+                task.usesService(service)
+                task.service.set(service)
+                // Under Isolated Projects the graph's other tasks may not be read: each audit then ends with the build's answer so far.
+                if (scopeRefusal?.kind != ScopeOutcome.NotApplied.Kind.ISOLATED_PROJECTS) {
+                    val graph = project.gradle.taskGraph
+                    task.audits.set(project.provider { graph.allTasks.count { it is AuditTask } })
+                }
                 task.scopeRefusal = scopeRefusal
                 task.toll = Audit.Toll.from(
                     settings.measureToll, settings.instrumentedSeconds, settings.uninstrumentedSeconds,

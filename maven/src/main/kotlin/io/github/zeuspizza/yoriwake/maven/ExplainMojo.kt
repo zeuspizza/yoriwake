@@ -95,6 +95,7 @@ internal class Explaining(private val session: MavenSession, private val project
         val answered = mutableListOf<Pair<String, File>>()
         val root = (session.request.multiModuleProjectDirectory ?: session.topLevelProject.basedir).absoluteFile
         val home = File(root, Recording.MAPS_HOME)
+        Recording.ensureHome(home)
         val classpath = runCatching { project.testClasspathElements.map(::File) }.getOrDefault(emptyList())
         val selection = Selection(session, root, consoleLog).also { it.requireUsableKey() }
         val module = ModuleSettings.of(project, session)
@@ -141,7 +142,7 @@ internal class Explaining(private val session: MavenSession, private val project
         val configuration = each.execution.configuration as? Xpp3Dom ?: Xpp3Dom("configuration")
         // The JaCoCo agent's argLine exists only once a lifecycle phase ran its prepare-agent goal; a
         // goal invoked alone cannot tell a missing agent from one not yet prepared.
-        val phased = session.goals.any { ':' !in it }
+        val phased = hasPhase(session.goals)
         val facts = runDeclines.facts(
             project, each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version, configuration, classpath,
             each.plugin.dependencies.map { "${it.groupId}:${it.artifactId}" },
@@ -207,6 +208,7 @@ internal class Explaining(private val session: MavenSession, private val project
                 alwaysRun = module[SettingsCatalog.alwaysRun],
                 explaining = true,
                 listedName = mapDir.name,
+                shownMapDir = mapDir,
                 worked = { done, base, unedited -> worked = Triple(done, base, unedited) },
                 narrowLineOnlyChanges = narrowLineOnlyChanges,
                 unionFilter = unionFilter,
@@ -252,6 +254,12 @@ internal class Explaining(private val session: MavenSession, private val project
                 EnvironmentFingerprint.uncomparedReads(copy, rules).forEach { consoleLog.info("[yoriwake] $name: $it") }
             }
             val (step, base, unedited) = done
+            // Asked of the module's own map: a reason names where it is, not where this copy was.
+            MapReader.read(mapDir, unionFilter).takeUnless { it.isUsable }?.let { unusable ->
+                consoleLog.info("[yoriwake] $name would run everything: ${unusable.unusableReason()}")
+                unanswered(mapDir, name, base, unusable.unusableReason(), null, kind = Selector.Decision.FullRunKind.MAP_UNUSABLE)
+                return
+            }
             val decision = FilterRule.decisionFrom(FilterRule.resolveInputs { properties.getProperty(it) }, copy)
             val strictness = Strictness.of(properties.getProperty(AgentContract.MODE_PROPERTY))
             query?.let { asked ->
@@ -352,8 +360,15 @@ internal class Explaining(private val session: MavenSession, private val project
     private fun runCommand(): String = "mvn verify -D${SettingNames.SELECT}" + (query?.base?.let { " -D${SettingNames.BASE}=$it" } ?: "")
 
     /** Where every declined or refused outcome goes: `explain.json`, or a query's full-run answer. */
-    private fun unanswered(mapDir: File, name: String, base: String?, reason: String, refusalKind: String?, selectable: Boolean = true) {
-        val kind = Selector.Decision.FullRunKind.DAEMON_REFUSED
+    private fun unanswered(
+        mapDir: File,
+        name: String,
+        base: String?,
+        reason: String,
+        refusalKind: String?,
+        selectable: Boolean = true,
+        kind: Selector.Decision.FullRunKind = Selector.Decision.FullRunKind.DAEMON_REFUSED,
+    ) {
         if (query != null) answer(mapDir, everything(name, base, kind, reason, refusalKind, selectable))
         else writeUnanswered(mapDir, name, base.orEmpty(), kind, reason, refusalKind = refusalKind)
     }

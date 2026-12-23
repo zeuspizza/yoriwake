@@ -87,6 +87,7 @@ internal object Doctor {
         COMMITS_OUTSIDE_CLASSPATH("commits-outside-classpath"),
         UNTRUSTED_TEST_ACTION("untrusted-test-action"),
         SECRET_DIGESTED("secret-digested"),
+        NO_TESTS("no-tests"),
     }
 
     /**
@@ -212,7 +213,7 @@ internal object Doctor {
         val classified = ForcingPaths.classify(rootDir, mapDir, rest, sourceDirs, base)
         // classify answers NONE when it fails, and `untold` when git cannot list the tracked tree:
         // either way these paths are unknown, never edits that force nothing.
-        check(!classified.untold && (rest.isEmpty() || classified.origins.isNotEmpty() || classified.unnamed > 0)) {
+        check(rest.isEmpty() || !classified.untold && (classified.origins.isNotEmpty() || classified.unnamed > 0)) {
             "git could not tell tracked from untracked for ${rest.size} changed paths"
         }
         // Its tracked paths are counted as edits, not as forcing.
@@ -419,10 +420,10 @@ internal object Doctor {
     private fun cacheSize(mapRoot: File, cacheDir: String): Finding {
         val none = Finding(Token.CACHE_SIZE.token, Severity.INFO, "no map in $cacheDir yet: nothing to cache until a recording run", source = Source.MAP)
         return runCatching {
-            // The doctor's own reports are left out, so a second doctor run reads the same size as the first.
+            // The doctor's own reports are left out, as is the file that keeps the directory out of git, so a second doctor run reads the same size as the first.
             val files = mapRoot.walkTopDown()
                 .onEnter { it.name != AgentContract.RAW_DIR }
-                .filter { it.isFile && it.name != DOCTOR_FILE }
+                .filter { it.isFile && it.name != DOCTOR_FILE && it.name != ".gitignore" }
                 .toList()
             if (files.isEmpty()) return none
             val bytes = files.sumOf(File::length)
@@ -543,6 +544,10 @@ internal object Doctor {
         val variableReads: () -> List<String>? = { emptyList() },
         /** The names of the system properties the task passes its test JVM. */
         val systemProperties: Collection<String> = emptyList(),
+        /** Whether the task has no test class, so that there is nothing to record or select. */
+        val noTests: Boolean = false,
+        /** The command that runs this task and so records it, where the build's usual test command may not (Gradle only). */
+        val ownCommand: String? = null,
     ) {
         /** Whether a run declines this task, so that nothing is recorded or selected for it. */
         val declined: Boolean get() = scopeRefusal != null || runDecline != null
@@ -550,12 +555,18 @@ internal object Doctor {
 
     fun task(facts: TaskFacts, mapDir: File): Report {
         val findings = mutableListOf<Finding>()
+        val recorded = Audit.TaskFacts.read(mapDir)
+        // Nothing else about it is worth a line: no finding could change what it runs.
+        if (facts.noTests) {
+            findings += Finding(Token.NO_TESTS.token, Severity.INFO, "no test classes, so there is nothing to record or select")
+            return Report(facts.taskPath, findings, emptyList(), emptyList())
+        }
         findings += support(facts)
         findings += engines(facts)
         findings += natives(facts)
         findings += forcing(facts)
-        findings += recorded(facts, Audit.TaskFacts.read(mapDir))
-        findings += map(facts, mapDir)
+        findings += recorded(facts, recorded)
+        findings += map(facts, mapDir, recorded)
         findings += DoctorFeatures.task(facts)
         val gaps = DoctorGaps.task(facts)
         findings += gaps.notChecked
@@ -594,7 +605,8 @@ internal object Doctor {
         blockers.forEach { add(Finding(it.token, Severity.BLOCKS, it.detail, remedyFor(it.remedy))) }
         facts.runDecline?.let { (token, sentence) -> add(Finding(token, Severity.BLOCKS, sentence.removePrefix("$token: "))) }
         if (!facts.declined) {
-            add(Finding(Token.SUPPORTED.token, Severity.INFO, "yoriwake configures ${facts.taskPath}: it records and selects for it"))
+            val own = facts.ownCommand?.let { ", whenever it runs (`$it`; `./gradlew test` may not run it)" }.orEmpty()
+            add(Finding(Token.SUPPORTED.token, Severity.INFO, "yoriwake configures ${facts.taskPath}: it records and selects for it$own"))
         }
         facts.framework?.let {
             add(Finding(Token.FRAMEWORK.token, Severity.INFO, "framework: $it"))
@@ -638,7 +650,7 @@ internal object Doctor {
         val parts = remedy.split(Regex("""(?<=\.)\s+|;\s+or\s+"""))
         val safe = parts.filterNot(::narrows)
         if (safe.size == parts.size) return remedy
-        val pointer = "an opt-in lifts this at a cost; see \"Opt-ins that run fewer tests\" below"
+        val pointer = "an opt-in lifts this at a cost; see \"Opt-ins that run fewer tests\""
         return if (safe.isEmpty()) pointer else (safe + "Or $pointer").joinToString(" ")
     }
 
@@ -742,9 +754,14 @@ internal object Doctor {
     }
 
     /** What the map adds once a recording run wrote one: the audit's own figures, read, not recomputed. */
-    private fun map(facts: TaskFacts, mapDir: File): List<Finding> = buildList {
+    private fun map(facts: TaskFacts, mapDir: File, recorded: Audit.TaskFacts): List<Finding> = buildList {
         if (facts.declined) return@buildList
         if (!File(mapDir, AgentContract.COVERAGE_FILE).isFile) {
+            // Classes there and none run (integration tests bound where there are none): another run changes nothing.
+            if (recorded.noTests == true && facts.host == Host.MAVEN) {
+                add(Finding(Token.NO_TESTS.token, Severity.INFO, "no tests ran here in the last build, so there is no map", source = Source.RECORDED))
+                return@buildList
+            }
             add(
                 Finding(
                     Token.NO_MAP.token, Severity.INFO,

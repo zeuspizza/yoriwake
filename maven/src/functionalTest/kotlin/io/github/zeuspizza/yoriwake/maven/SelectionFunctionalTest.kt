@@ -109,6 +109,84 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
         assertFalse("in dev.demo.lib.CounterTest" in selecting, output)
     }
 
+    /** `lib`'s Surefire with [configuration], and a test class no `*erTest` pattern matches, committed and recorded. */
+    private fun recordedWith(dir: File, configuration: String): Pair<File, String> {
+        val project = committed(dir)
+        intoPom(project, "lib", "<build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><configuration>$configuration</configuration></plugin></plugins></build>")
+        File(project, "lib/src/test/java/dev/demo/lib/LooseTest.java").writeText(
+            "package dev.demo.lib;\nclass LooseTest { @org.junit.jupiter.api.Test void loose() { new Greeter().greet(\"x\"); } }\n",
+        )
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "surefire")
+        return project to FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded().output
+    }
+
+    @Test
+    fun `an execution the POM pins to some tests records and selects among them, and names on the command line still decline`(@TempDir dir: File) {
+        val (project, recorded) = recordedWith(dir, "<test>*erTest</test>")
+        assertContains(recorded, "[yoriwake] lib surefire:test (default-test) map updated: ")
+        editGreeter(project)
+
+        val output = selecting(project)
+
+        assertFalse("tests were named" in output, output)
+        assertContains(output, "[yoriwake] lib surefire:test (default-test) of 2 tests discovered: ")
+        assertContains(output, "Running dev.demo.lib.GreeterTest")
+        assertFalse("Running dev.demo.lib.CounterTest" in output, output)
+        assertFalse("Running dev.demo.lib.LooseTest" in output, output)
+
+        val named = selecting(project, "-Dtest=CounterTest")
+        assertContains(named, "tests were named with -Dtest=CounterTest")
+    }
+
+    @Test
+    fun `a profile's test names tests for that build alone`(@TempDir dir: File) {
+        val project = committed(dir)
+        intoPom(
+            project, "lib",
+            "<profiles><profile><id>quick</id><build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId>" +
+                "<configuration><test>CounterTest</test></configuration></plugin></plugins></build></profile></profiles>",
+        )
+        git(project, "commit", "-q", "-am", "a quick profile")
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib").succeeded()
+
+        val quick = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Pquick").succeeded().output
+
+        assertContains(quick, "the run was filtered with <test>CounterTest</test>, which a profile or a property sets")
+        assertContains(quick, "this run's coverage was not kept")
+    }
+
+    @Test
+    fun `an execution the POM pins to one class may leave it out`(@TempDir dir: File) {
+        val (project, _) = recordedWith(dir, "<test>CounterTest</test>")
+        editGreeter(project)
+
+        val output = selecting(project)
+
+        assertContains(output, "[yoriwake] lib surefire:test (default-test) of 1 tests discovered: skipped=1")
+        assertFalse("Running dev.demo.lib.CounterTest" in output, output)
+    }
+
+    @Test
+    fun `a selecting run on several test JVMs prints one summary over all of them`(@TempDir dir: File) {
+        val (project, _) = recordedWith(dir, "<forkCount>2</forkCount><reuseForks>false</reuseForks>")
+        editGreeter(project)
+
+        val output = selecting(project)
+
+        val summary = output.lines().filter { "tests discovered" in it }
+        assertEquals(1, summary.size, output)
+        assertContains(summary.single(), "[yoriwake] lib surefire:test (default-test) of 3 tests discovered in 3 test JVMs: ")
+        assertContains(summary.single(), "skipped=1")
+        assertEquals(3, counterDecisionRows(project), output)
+    }
+
+    /** How many tests `lib`'s decision record holds. */
+    private fun counterDecisionRows(project: File): Int {
+        val map = File(project, ".yoriwake/yoriwake").listFiles().orEmpty().single { it.name.startsWith("dev.demo-lib-") }
+        return File(map, "decisions.tsv").readLines().count { it.isNotBlank() && !it.startsWith("#") }
+    }
+
     @Test
     fun `an observing run runs every test and reports what selection would have done`(@TempDir dir: File) {
         val project = captured(dir)
@@ -1158,8 +1236,8 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
     private fun writeWorkspaceId(project: File, id: String = "a-workspace-id") =
         File(project, ".mvn/.develocity/develocity-workspace-id").also { it.parentFile.mkdirs() }.writeText(id)
 
-    private fun selecting(project: File): String =
-        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1")
+    private fun selecting(project: File, vararg arguments: String): String =
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1", *arguments)
             .succeeded().output
 
     @Test

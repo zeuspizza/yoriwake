@@ -6,6 +6,7 @@ import io.github.zeuspizza.yoriwake.gradle.bytecode.InlineScan
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.change.establish
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
+import io.github.zeuspizza.yoriwake.gradle.report.AuditConsole
 import io.github.zeuspizza.yoriwake.gradle.report.Payback
 import io.github.zeuspizza.yoriwake.gradle.report.audit
 import io.github.zeuspizza.yoriwake.gradle.report.blockers
@@ -791,15 +792,66 @@ class AuditTest {
     }
 
     @Test
-    fun `on Maven the unmeasured toll names the script and the Maven run it times`(@TempDir dir: File) {
+    fun `the unmeasured toll says how to time it in the reader's own build, on Gradle and on Maven`(@TempDir dir: File) {
         paybackMap(dir, tests = 10, nanosEach = 1_000_000_000, workers = 2)
 
         val gradle = Audit.audit(dir, ":app:test", "test").text()
         val maven = Audit.audit(dir, "lib surefire:test (default-test)", "mvn verify", maven = true).text()
 
-        assertContains(gradle, "run scripts/measure-toll.sh, which times `test` twice")
+        assertContains(gradle, "time two full runs of `test`, one as usual and one with -Pyoriwake.disabled")
+        assertContains(gradle, "-Pyoriwake.audit.measureToll -Pyoriwake.audit.instrumentedSeconds=<seconds>")
+        assertContains(gradle, "https://github.com/zeuspizza/yoriwake/blob/main/scripts/measure-toll.sh")
         assertContains(maven, "UNMEASURED")
-        assertContains(maven, "run scripts/measure-toll.sh, which times `mvn verify` twice")
+        assertContains(maven, "time two full runs of `mvn verify`, one as usual and one with -Dyoriwake.enabled=false")
+        assertContains(maven, "-Dyoriwake.audit.measureToll -Dyoriwake.audit.instrumentedSeconds=<seconds>")
+        assertFalse("-Pyoriwake" in maven, maven)
+    }
+
+    @Test
+    fun `a task with no tests is said to have none, whatever map is left, until a run finds one`(@TempDir dir: File) {
+        val classes = File(dir, "classes")
+        assertTrue(Audit.TaskFacts.noTestClasses(listOf(classes)))
+        assertFalse(Audit.TaskFacts.noTestClasses(emptyList()), "no directory given says nothing")
+        val mapDir = map(File(dir, "map"), record("[engine:junit-jupiter]/[class:A]/[method:a()]", "A"))
+        Audit.TaskFacts.recordNoTests(mapDir, true)
+        assertContains(
+            Payback.aggregateLines(
+                listOf(Payback.TaskPayback(":a:test", 1, 1), Payback.TaskPayback(":b:test", missing = Payback.NO_TESTS)), null, 2,
+            ).joinToString("\n"),
+            "1 of 1 `Test` task(s) with a record answered (this build configured 2); :b:test has no tests",
+        )
+
+        val none = audit(mapDir)
+
+        assertEquals(Audit.State.NO_TESTS, none.state)
+        assertEquals(":app:test: no tests here, so there is nothing to record or select.", none.headline)
+        assertEquals(emptyList(), none.lines)
+        assertEquals(emptyList(), none.blockers)
+
+        File(classes, "a/ATest.class").apply { parentFile.mkdirs() }.writeText("")
+        assertFalse(Audit.TaskFacts.noTestClasses(listOf(classes)))
+        Audit.TaskFacts.recordNoTests(mapDir, false)
+        assertEquals(Audit.State.NARROWING_ONLY, audit(mapDir).state)
+        Audit.TaskFacts.recordNoTests(mapDir, true)
+        Audit.TaskFacts.write(mapDir, Audit.TaskFacts.PLATFORM, parallelism = null)
+        assertEquals(null, Audit.TaskFacts.read(mapDir).noTests, "a run that has tests says so")
+    }
+
+    @Test
+    fun `an explanation is printed for the first task that has it, a task's own facts for every task`(@TempDir dir: File) {
+        val result = Audit.audit(
+            map(dir, record("[engine:junit-jupiter]/[class:A]/[method:a()]", "A")), ":a:test", "test",
+            blockers = Audit.blockers(Audit.TaskFacts("TestNG", null)),
+        )
+        val console = AuditConsole()
+
+        assertEquals(result.lines, console.lines(result))
+        val again = console.lines(result)
+
+        assertTrue(again.none { "is not recorded in it" in it || "UNMEASURED" in it || "vintage engine" in it }, "$again")
+        assertTrue(again.any { "[not-on-junit-platform]" in it }, "$again")
+        assertTrue(again.any { "1 tests and 1 classes" in it }, "$again")
+        assertContains(again.last(), "audit.json holds them all")
     }
 
     @Test

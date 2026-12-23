@@ -105,6 +105,43 @@ internal fun Doctor.lines(report: Doctor.Report): List<String> = buildList {
 }
 
 /**
+ * The doctors one build prints. What reads the same for several tasks is printed in full for the
+ * first of them and named for the others, so a build of many modules does not repeat it;
+ * `doctor.json` holds every task's whole report. A blocker's sentence is printed for every task.
+ */
+internal class DoctorConsole {
+    private val said = HashSet<Any>()
+
+    /** [report]'s lines as this build prints them. */
+    @Synchronized
+    fun lines(report: Doctor.Report): List<String> = buildList {
+        val (blocks, others) = report.findings.partition { it.severity == Doctor.Severity.BLOCKS }
+        val (repeated, fresh) = others.partition { !said.add(it) }
+        val (known, closes) = report.closes.partition { !said.add(it) }
+        val (knownRecommended, recommended) = report.recommended.partition { !said.add(it) }
+        val (knownOptIns, optIns) = report.optIns.partition { !said.add(it) }
+        val strict = report.strict?.takeIf { Doctor.strictCovers(closes).isNotEmpty() && said.add(it) }
+        addAll(
+            Doctor.lines(
+                report.copy(
+                    findings = report.findings.filter { it in blocks || it in fresh },
+                    recommended = recommended,
+                    closes = closes, optIns = optIns, strict = strict,
+                ),
+            ),
+        )
+        if (repeated.isEmpty() && known.isEmpty() && knownOptIns.isEmpty() && knownRecommended.isEmpty()) return@buildList
+        val (ok, notOk) = repeated.partition { it.severity == Doctor.Severity.INFO }
+        if (notOk.isNotEmpty()) add("  The same as for another task: ${notOk.map { it.token }.distinct().joinToString()}")
+        if (ok.isNotEmpty()) add("  ok      ${ok.size} more ${if (ok.size == 1) "check" else "checks"}, the same as for another task")
+        val settings = (known + knownOptIns).mapNotNull { it.setting ?: it.sentence.substringBefore(" narrows:").takeIf { _ -> it in knownOptIns } }
+        if (knownRecommended.isNotEmpty()) add("  $RECOMMENDED_HEADING: the same as for another task")
+        if (settings.isNotEmpty()) add("  Settings offered here too, as for another task: ${settings.distinct().joinToString { "`$it`" }}")
+        add("  All of it: ${Doctor.DOCTOR_FILE} beside this task's map")
+    }
+}
+
+/**
  * `--gap-history`'s lines for [title] (a task, or the build): each offered setting and its history,
  * and under `strict` the sum of the gaps it closes, when the doctor offers it.
  */
