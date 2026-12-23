@@ -78,12 +78,12 @@ class MapDatingFunctionalTest : FunctionalTestSupport() {
         val capturedAt = File(mapDir, CoverageDecoder.CAPTURE_COMMIT_FILE)
         val first = capturedAt.readText().trim()
 
-        // A class the map has never seen: the run forces, and there is something to learn, so it
-        // captures.
+        // A class the map has never seen, with an annotation a scan could look for: the run forces,
+        // and there is something to learn, so it captures.
         File(dir, "src/main/java/dev/sample/Gamma.java").also { it.parentFile.mkdirs() }.writeText(
             """
             package dev.sample;
-            public class Gamma { public int quad(int n) { return n * 4; } }
+            @Deprecated public class Gamma { public int quad(int n) { return n * 4; } }
             """.trimIndent()
         )
         File(dir, "src/test/java/dev/sample/GammaTest.java").also { it.parentFile.mkdirs() }.writeText(
@@ -121,7 +121,7 @@ class MapDatingFunctionalTest : FunctionalTestSupport() {
         File(dir, "src/main/java/dev/sample/Gamma.java").writeText(
             """
             package dev.sample;
-            public class Gamma { public int quad(int n) { return n + n + n + n; } }
+            @Deprecated public class Gamma { public int quad(int n) { return n + n + n + n; } }
             """.trimIndent()
         )
         commit(dir, "a class the map does know")
