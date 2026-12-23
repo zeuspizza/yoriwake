@@ -1064,6 +1064,23 @@ class EngineSupportTest {
     }
 
     @Test
+    fun `a Platform Suite whose last test the build's own tag filter leaves out does not run either`(@TempDir dir: File) {
+        platformSuiteProject(dir)
+        File(dir, "src/test/java/dev/engine/SecondTest.java").run { writeText(readText().replace("@Test", "@org.junit.jupiter.api.Tag(\"slow\") @Test")) }
+        File(dir, "build.gradle.kts").run { writeText(readText().replace("useJUnitPlatform()", "useJUnitPlatform { excludeTags(\"slow\") }")) }
+        git(dir, "commit", "-am", "a slow test the build leaves out")
+        runner(dir, "test").build()
+        assertEquals(setOf("member", "doubles"), ranMethods(dir))
+        File(dir, "build/test-results").deleteRecursively()
+        val source = File(dir, "src/main/java/dev/engine/Subject.java")
+        source.writeText(source.readText().replace("n * 2", "n + n"))
+
+        val output = runner(dir, "test", "-Pyoriwake.select").build().output
+
+        assertEquals(setOf("doubles"), ranMethods(dir), output)
+    }
+
+    @Test
     fun `a change only a Platform Suite's BeforeSuite method reaches runs the suite's tests`(@TempDir dir: File) {
         val map = platformSuiteProject(dir)
         val source = File(dir, "src/main/java/dev/engine/Prepare.java")
