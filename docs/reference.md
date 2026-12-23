@@ -616,8 +616,8 @@ What it compares:
   differ;
 - `TZ`, `LANG` and `LC_ALL`, and the environment variables `environmentInclude` lists, as
   `env:<name>`. A listed name is compared whether or not it is set;
-- with [settings of their own](#closing-the-known-gaps), the JVM's other options, and the machine's
-  time zone and locale.
+- with [settings of their own](#closing-the-known-gaps), the JVM's other options, the machine's time
+  zone and locale, and every variable the tests read.
 
 On Maven the system properties are the `argLine`'s `-D` arguments, `<systemProperties>`, the
 properties in the file `systemPropertiesFile` names (a file that exists and cannot be read makes the
@@ -646,7 +646,8 @@ compared, as it could as well be a version of the build's own.
 
 What it does not compare:
 
-- environment variables nobody listed, even ones a test reads. `yoriwakeExplain<Task>` names the
+- environment variables nobody listed, even ones a test reads, until
+  [`environmentReadsStrict`](#closing-the-known-gaps) is set. `yoriwakeExplain<Task>` names the
   variables the tests read by name and are not compared, and says when a test read the whole
   environment, from the last recording;
 - what the build sets in its own `doFirst` actions, which run after yoriwake's;
@@ -732,7 +733,7 @@ URL with a password in it (`https://user:password@host`).
 | under a key | compared | the secret unset or empty here: differs, runs everything. Set here: cannot be compared, runs everything (`environment-unrecorded`, or `build-edit-inputs-unrecorded` for a build edit) |
 | under another key | runs everything until the next recording | runs everything |
 | listed, without a key | set, empty or unset only | the same |
-| looks secret, without a key, and compared only because `jvmArgumentsStrict` is on | set, empty or unset only; the recording names it. Where a text does not show its end, as in the row above | the same |
+| looks secret, without a key, and compared only because `jvmArgumentsStrict` or `environmentReadsStrict` is on | set, empty or unset only; the recording names it. Where a text does not show its end, as in the row above | the same |
 | listed, without a key, in a text that does not say where it ends (`token=abc,debug`, `token=abc@host/v1`: anything but letters, digits, `_`, `.`, `-` and `=` at its end), or equal to another value the POM writes at a place of that name | runs everything (`environment-unrecorded`, or `build-edit-inputs-unrecorded` for a build edit) | the same |
 
 A file recorded under a key counts as changed where it cannot be compared, and so does a listed file
@@ -791,7 +792,8 @@ environment of a build that ran `yoriwakeExplain<Task>`, without yoriwake's key.
 
 The test JVM inherits `YORIWAKE_FINGERPRINT_KEY`, as it does any variable of the job. The most
 private choice stays to let tests read a secret from a variable of the CI job that no build script
-or POM reads and `environmentInclude` does not list: the map then holds its name at most.
+or POM reads and `environmentInclude` does not list: the map then holds its name at most, and with
+[`environmentReadsStrict`](#closing-the-known-gaps) what the table above says of it.
 `yoriwakeExplain<Task>` names such a variable apart from those it suggests listing.
 
 A recording with `isolatedCaptureBudget` on Gradle by 0.7.0 to 0.11.0 that was killed can have left
@@ -2611,7 +2613,8 @@ The settings it suggests come in three blocks, never mixed:
   file under a build directory the map records a test opening by path; `aliasReadsStrict` for a mount
   or drive of this machine that shows a directory of the task's built classpath; `jvmArgumentsStrict` for
   an option of the test JVM that is no system property; `zoneAndLocaleStrict` for a test JVM that
-  takes the machine's time zone or locale; and, for
+  takes the machine's time zone or locale; `environmentReadsStrict` for a variable the map records a
+  test reading; and, for
   the build, `trustedMaps` for a CI file that restores the map on pull requests
   without the action and without a trusted list ([how to write one](#who-can-write-the-map-you-restore)).
 - **Opt-ins that run fewer tests** are the settings that can skip a test the safe rule would run
@@ -2694,7 +2697,8 @@ offers gets a history, printed per task after the replay section and written to 
   - `jvmArgumentsStrict`: a commit's paths do not show the options a run's machine or command line
     gives the test JVM;
   - `zoneAndLocaleStrict`: a commit's paths do not show the time zone or locale of the machine a run
-    is on.
+    is on;
+  - `environmentReadsStrict`: a commit's paths do not show the environment a run is given.
 - **Cost:** from the replay alone, which decides `pathIgnoreNodeStrict` and `pathIgnoreDefaults =
   false` at every commit as rows of their own (never in a combined row or a recommendation): the
   tests the setting runs beyond the default's over every judged commit (`pathIgnoreDefaults = false`
@@ -2958,6 +2962,22 @@ element.
   shared between them runs every test on one side: pinning the zone for the tests is the better cure
   where they can be pinned. Set it on the runs that record too: a map recorded without it runs every
   test once. The doctor offers it when the test JVM takes either from the machine.
+- `environmentReadsStrict`: an environment variable a test reads that `environmentInclude` does not
+  list is not compared, so the test is skipped when only that variable changed ([The environment
+  fingerprint](#the-environment-fingerprint)). Set, every variable the recording's tests read by name
+  is compared as `env:<name>`, set or not, and a selecting run where one differs runs every test and
+  names it. What a launcher listener or a JUnit 4 class's parameters read before the first test
+  counts too, but not what a `-javaagent` reads as it starts. No other variable is recorded, not as a digest either. Turn it on only where the tests
+  read no variable whose value differs between the build that saves the map and those that restore
+  it: a test that reads `GITHUB_REF` or a build number makes every selecting run run everything,
+  naming that variable, and then `environmentInclude` with the names that matter is the setting to
+  use. Not compared: a test that reads the whole environment (`System.getenv()`), which
+  `yoriwakeExplain<Task>` says, and a variable only a child process reads. A read variable whose name
+  is a [secret](#secrets-in-a-map)'s is kept keyed or withheld; one whose name does not show it, such
+  as `DATABASE_URL` with a password in it, is now a digest in the map unless `secretNames` lists it.
+  Set it on the runs that record too: a map recorded without it, or by a run that could not see what
+  the tests read, runs every test. The doctor offers it when the map records a test reading such a
+  variable.
 
 `strict` turns on every such setting that needs no input from you: today `pathIgnoreNodeStrict`,
 `pathIgnoreDefaults = false` and each of the settings above, and each such setting a later release
@@ -3760,7 +3780,8 @@ the Gradle plugin.
   [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
   `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>`, `<lineEndingsStrict>`,
   `<javaAgentStrict>`, `<nestedLauncherStrict>`, `<buildOutputStrict>`, `<aliasReadsStrict>`,
-  `<jvmArgumentsStrict>`, `<zoneAndLocaleStrict>` and `<strict>`, each overridden by its `-D`.
+  `<jvmArgumentsStrict>`, `<zoneAndLocaleStrict>`, `<environmentReadsStrict>` and
+  `<strict>`, each overridden by its `-D`.
   `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
   `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
   (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for

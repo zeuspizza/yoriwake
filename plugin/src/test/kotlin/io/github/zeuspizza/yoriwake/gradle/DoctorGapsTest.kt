@@ -624,6 +624,21 @@ class DoctorGapsTest {
     }
 
     @Test
+    fun `a variable the map's tests read that nobody listed is offered environmentReadsStrict, by its name`() {
+        val task = facts(emptyList()).copy(
+            settings = SettingSnapshot(mapOf(SettingsCatalog.environmentInclude.name to listOf("CACHE_*"), SettingsCatalog.secretNames.name to listOf("PIN"))),
+        )
+        fun found(vararg reads: String) = DoctorGaps.task(task.copy(variableReads = { reads.toList() }))
+        val offered = found("*", "DB_MODE", "CACHE_DIR", "TZ", "API_TOKEN", "PIN").closes.single()
+        assertEquals("yoriwake { environmentReadsStrict = true }", offered.line)
+        assertEquals("DB_MODE", offered.details.last())
+        assertTrue(found("*", "CACHE_DIR", "TZ", "API_TOKEN", "PIN").closes.isEmpty())
+        val unread = DoctorGaps.task(task.copy(variableReads = { null }))
+        assertTrue(unread.closes.isEmpty())
+        assertTrue("reads an environment variable" in unread.notChecked.single().sentence, "${unread.notChecked}")
+    }
+
+    @Test
     fun `a task whose resources git converts is offered lineEndingsStrict, and only until it is set`() {
         val expected = "src/test/resources/expected.txt"
         val task = facts(emptyList()).copy(convertedText = { listOf(expected) })

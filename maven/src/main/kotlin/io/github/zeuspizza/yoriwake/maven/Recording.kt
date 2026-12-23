@@ -104,6 +104,8 @@ internal class Recording(
         val unionFilter: String?,
         /** The build's own JaCoCo file, which this run's coverage is added to. */
         val hostCoverage: HostCoverage,
+        /** The environment its test JVMs start with, for the variables their tests read; null when unreadable. */
+        val environment: EnvironmentFingerprint.Handed?,
     )
 
     private val selection = Selection(session, root, log).also { it.validate() }
@@ -434,7 +436,7 @@ internal class Recording(
         )
         running[key] = Run(
             mapDir, undated, classpath, reports, isolated, kind, patterns, scope?.serialize(), notWholeTaskOf(project, execution, undated), unionFilter,
-            hostCoverage,
+            hostCoverage, environment?.let { (view, rules) -> EnvironmentFingerprint.Handed(view, rules) },
         )
     }
 
@@ -550,6 +552,7 @@ internal class Recording(
             ideStateStrict = settingsOf(project)[SettingsCatalog.ideStateStrict],
             secretNames = settingsOf(project)[SettingsCatalog.secretNames],
             secretFiles = secretFiles,
+            environmentReads = if (settingsOf(project)[SettingsCatalog.environmentReadsStrict]) ({ run.environment }) else null,
             explain = packaged("explain"),
         ).run()
     }
@@ -1033,6 +1036,7 @@ internal class Recording(
                 secretNames = lists.secretNames,
                 jvmArguments = lists.jvmArguments,
                 zoneAndLocale = lists.zoneAndLocale,
+                environmentReads = lists.environmentReads,
             )
             return view to rules
         }

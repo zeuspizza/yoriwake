@@ -202,6 +202,7 @@ class DoctorMojo : AbstractMojo() {
                     testSourceDirs = ForcingPaths.sourceDirs(root, project.testCompileSourceRoots.map(::File)),
                     change = base?.let { ref -> changed?.let { ref to it } },
                     mapReads = { PathIgnore.recordedReads(mapDir) },
+                    variableReads = { EnvironmentFingerprint.variableReads(mapDir) },
                     systemProperties = runCatching {
                         val fork = Recording.ForkEnvironment(session, root)
                         forkSystemProperties(project, session, configuration, each.plugin.artifactId == Recording.FAILSAFE).map { it.name } +

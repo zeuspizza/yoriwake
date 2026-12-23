@@ -286,17 +286,24 @@ public final class TouchRecorder implements CaptureSession.Touches {
 
     /**
      * The environment hooks' sink: a variable's name, or null for the whole environment. Any other
-     * value is the warm-up, and records nothing. Only reads once the test plan started are the
-     * tests': before it, the test worker reads its own.
+     * value is the warm-up, and records nothing. Before the test plan starts, the test worker reads
+     * its own, and so do the launcher and the engines; the project's code can read one too, as a
+     * JUnit 4 class's parameters or a launcher session listener do.
      */
     void environmentRead(Object name) {
         // Hosts read the same few variables over and over: a name already kept costs a lookup, no lock.
         String key = name == null ? AgentContract.ENV_READ_WHOLE : name instanceof String ? (String) name : null;
-        if (key == null || !planStarted || environmentReads.contains(key) || inside.get() != null) {
+        if (key == null || environmentReads.contains(key) || inside.get() != null) {
             return;
         }
         boolean[] mine = inside.enter();
         try {
+            if (!planStarted) {
+                Class<?> caller = callerOfHooked(new boolean[1]);
+                if (caller == null || runsTheTests(caller.getName()) || JdkCode.isJdk(caller) || ofAnAgent(caller)) {
+                    return;
+                }
+            }
             environmentReads.add(key);
         } catch (Throwable t) {
             environmentIncomplete = "a read of the environment could not be recorded: " + t;
@@ -304,6 +311,61 @@ public final class TouchRecorder implements CaptureSession.Touches {
             mine[0] = false;
         }
     }
+
+    /**
+     * Whether a class is another Java agent's, which reads its own settings as it starts (a tracing
+     * agent, the CI run's number): from a jar this JVM was given as an agent, or from none, as one an
+     * agent put on the boot class path. An agent the project itself builds is the project's code
+     * where its jar is only on the class path.
+     */
+    static boolean ofAnAgent(Class<?> caller) {
+        return ofAnAgent(caller, () -> java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments());
+    }
+
+    /** {@link #ofAnAgent} with the JVM's arguments given, asked for only once a jar's manifest names an agent class. */
+    static boolean ofAnAgent(Class<?> caller, java.util.function.Supplier<List<String>> arguments) {
+        java.security.CodeSource source = caller.getProtectionDomain().getCodeSource();
+        if (source == null || source.getLocation() == null) {
+            return caller.getClassLoader() == null;
+        }
+        try {
+            java.io.File jar = new java.io.File(source.getLocation().toURI());
+            if (!jar.isFile()) {
+                return false;
+            }
+            try (java.util.jar.JarFile file = new java.util.jar.JarFile(jar)) {
+                java.util.jar.Manifest manifest = file.getManifest();
+                if (manifest == null || manifest.getMainAttributes().getValue("Premain-Class") == null) {
+                    return false;
+                }
+            }
+            for (String argument : arguments.get()) {
+                if (argument.startsWith("-javaagent:")) {
+                    String path = argument.substring("-javaagent:".length()).split("=", 2)[0];
+                    if (new java.io.File(path).getCanonicalFile().equals(jar.getCanonicalFile())) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        } catch (Exception notAFile) {
+            return false;
+        }
+    }
+
+    /** Whether a class of this name belongs to what starts the tests, not to them. */
+    static boolean runsTheTests(String name) {
+        for (String prefix : RUNNER_PACKAGES) {
+            if (name.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return io.github.zeuspizza.yoriwake.agent.host.GradleHost.isGradles(name);
+    }
+
+    private static final String[] RUNNER_PACKAGES = {
+        "org.apache.maven.", "org.junit.", "junit.", "org.testng.", "org.jacoco.",
+    };
 
     /**
      * The names of the system properties this JVM's tests read, or null when its reads were not all

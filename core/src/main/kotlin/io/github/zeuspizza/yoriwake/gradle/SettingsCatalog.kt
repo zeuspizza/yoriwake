@@ -511,6 +511,19 @@ internal object SettingsCatalog {
             Level.TASK,
         ),
     )
+    val environmentReadsStrict = Entry(
+        "environmentReadsStrict", Type.Flag, false, SettingNames.ENVIRONMENT_READS_STRICT, narrowing = false, Read.ALWAYS,
+        extension = "environmentReadsStrict", mavenElement = "environmentReadsStrict", mavenProperty = SettingNames.ENVIRONMENT_READS_STRICT,
+        closes = Gap(
+            "environment-reads",
+            "a test switched by an environment variable that environmentInclude does not list is skipped when " +
+                "only that variable changed",
+            true, "true",
+            "a change to any variable a test reads by name runs every test, on every build for one whose value " +
+                "differs between builds, and so does the first run after it is turned on",
+            Level.TASK,
+        ),
+    )
     /** Turns on every setting in [COVERED_BY_STRICT] the build does not set itself. */
     val strict = Entry(
         "strict", Type.Flag, false, SettingNames.STRICT, narrowing = false, Read.ALWAYS,
@@ -530,7 +543,7 @@ internal object SettingsCatalog {
         systemPropertyIgnore, secretNames, loadedClassesStrict, normalizationStrict, nativeReviewedStrict,
         editedTestClassStrict, otherModulesStrict, ideStateStrict, lineEndingsStrict, javaAgentStrict,
         nestedLauncherStrict, wrappedActionsStrict, buildOutputStrict, aliasReadsStrict,
-        jvmArgumentsStrict, zoneAndLocaleStrict, strict,
+        jvmArgumentsStrict, zoneAndLocaleStrict, environmentReadsStrict, strict,
     )
 
     /**

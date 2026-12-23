@@ -504,6 +504,38 @@ class TouchRecorderTest {
     }
 
     @Test
+    fun `what starts the tests reads the environment for itself, the project's code before them for the tests`() {
+        for (runner in listOf("worker.org.gradle.process.Main", "org.gradle.api.Test", "org.apache.maven.surefire.booter.ForkedBooter", "org.junit.platform.Launcher")) {
+            assertTrue(TouchRecorder.runsTheTests(runner), runner)
+        }
+        for (project in listOf("dev.sample.ReadsTheMode", "org.gradlex.Tool", "junitparams.Runner")) assertFalse(TouchRecorder.runsTheTests(project), project)
+    }
+
+    @Test
+    fun `another agent's class is told by the jar this JVM was given as an agent`(@TempDir dir: File) {
+        val name = AgentLikeClass::class.java.name
+        val bytes = javaClass.classLoader.getResourceAsStream(name.replace('.', '/') + ".class")!!.use { it.readBytes() }
+        fun loadedFrom(jarName: String, premain: String?): Class<*> {
+            val manifest = java.util.jar.Manifest().apply {
+                mainAttributes[java.util.jar.Attributes.Name.MANIFEST_VERSION] = "1.0"
+                premain?.let { mainAttributes.putValue("Premain-Class", it) }
+            }
+            val jar = File(dir, jarName)
+            java.util.jar.JarOutputStream(jar.outputStream(), manifest).use { out ->
+                out.putNextEntry(java.util.zip.ZipEntry(name.replace('.', '/') + ".class"))
+                out.write(bytes)
+            }
+            return java.net.URLClassLoader(arrayOf(jar.toURI().toURL()), null).loadClass(name)
+        }
+        val given = java.util.function.Supplier { listOf("-Xmx1g", "-javaagent:${File(dir, "agent.jar").path}=mode=x") }
+        assertTrue(TouchRecorder.ofAnAgent(loadedFrom("agent.jar", "a.Premain"), given))
+        assertFalse(TouchRecorder.ofAnAgent(loadedFrom("built-here.jar", "a.Premain"), given), "an agent the project builds, on the class path")
+        assertFalse(TouchRecorder.ofAnAgent(loadedFrom("library.jar", null)))
+        assertFalse(TouchRecorder.ofAnAgent(javaClass), "a directory of classes")
+        assertTrue(TouchRecorder.ofAnAgent(String::class.java), "on the boot class path")
+    }
+
+    @Test
     fun `a recorder the agent never installed reports no property reads, and a read touches no class`() {
         val recorder = TouchRecorder()
         recorder.planStarted()
@@ -1359,3 +1391,6 @@ class TouchRecorderTest {
         )
     }
 }
+
+/** Loaded again from a jar of its own. */
+internal class AgentLikeClass

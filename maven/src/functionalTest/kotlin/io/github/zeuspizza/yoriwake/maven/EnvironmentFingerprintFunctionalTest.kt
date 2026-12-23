@@ -195,6 +195,32 @@ class EnvironmentFingerprintFunctionalTest {
     }
 
     @Test
+    fun `a variable an expression names is compared by the value a plugin gives it during the build`(@TempDir dir: File) {
+        val file = File(dir, "mode.properties").apply { writeText("db.mode=a\n") }
+        val project = captured(
+            dir, setup = {
+                readingItsMode(it)
+                File(it, "lib/pom.xml").edit { pom ->
+                    pom.replaceFirst(
+                        "<plugins>",
+                        "<plugins><plugin><groupId>org.codehaus.mojo</groupId><artifactId>properties-maven-plugin</artifactId><version>1.2.1</version>" +
+                            "<executions><execution><phase>initialize</phase><goals><goal>read-project-properties</goal></goals>" +
+                            "<configuration><files><file>${file.absolutePath}</file></files></configuration></execution></executions></plugin>",
+                    )
+                }
+            },
+            surefire = "<environmentVariables><DB_MODE>${'$'}{db.mode}</DB_MODE></environmentVariables>",
+            yoriwake = "<environmentReadsStrict>true</environmentReadsStrict>",
+        )
+        assertNarrowed(selecting(project))
+
+        file.writeText("db.mode=b\n")
+        val output = selecting(project)
+        assertContains(refusalLine(output), "env:DB_MODE")
+        assertFalse("db.mode" in File(libMap(project), "environment-fingerprints.tsv").readText())
+    }
+
+    @Test
     fun `under zoneAndLocaleStrict a map from another time zone or locale runs every test, one from this narrows`(@TempDir dir: File) {
         val strict = "-Dyoriwake.zoneAndLocaleStrict"
         // Set but empty, the machine's own is used.
@@ -618,27 +644,58 @@ class EnvironmentFingerprintFunctionalTest {
         assertNarrowed(selecting(project, jvm))
     }
 
+    /** Adds a test that reads `DB_MODE`, named to run before GreeterTest, so only GreeterTest reaches the change. */
+    private fun readingItsMode(project: File) {
+        File(project, "lib/src/test/java/dev/demo/lib/EnvModeTest.java").writeText(
+            """
+            package dev.demo.lib;
+
+            import static org.junit.jupiter.api.Assertions.assertNotNull;
+
+            import org.junit.jupiter.api.Test;
+
+            class EnvModeTest {
+                @Test
+                void readsItsMode() {
+                    assertNotNull(System.getenv("DB_MODE"));
+                    System.getenv("RUN_PORT");
+                }
+            }
+            """.trimIndent() + "\n",
+        )
+    }
+
+    @Test
+    fun `under environmentReadsStrict a variable a test reads runs every test once it differs, and a run's own variables do not`(@TempDir dir: File) {
+        val strict = "-Dyoriwake.environmentReadsStrict"
+        fun ci(mode: String, run: String) = mapOf("DB_MODE" to mode, "RUN_PORT" to run, "GITHUB_RUN_ID" to run, "PLANTED_VALUE" to "planted-hunter2")
+        // Excluded from the test JVM, so what the build's own environment has under that name is no change.
+        val project = captured(
+            dir, strict, environment = ci("a", "1"), setup = ::readingItsMode,
+            surefire = "<excludedEnvironmentVariables><variable>RUN_PORT</variable></excludedEnvironmentVariables>",
+        )
+
+        assertNarrowed(selecting(project, strict, environment = ci("a", "2")))
+        val stored = File(project, ".yoriwake").walk().filter(File::isFile).joinToString("\n") { it.readText(Charsets.ISO_8859_1) }
+        assertFalse("PLANTED_VALUE" in stored || "planted" in stored, "the map holds a variable no test read")
+        assertNarrowed(selecting(project, environment = ci("b", "3")))
+
+        val output = selecting(project, strict, environment = ci("b", "4"))
+        assertContains(output, "Tests run: 3, Failures: 0")
+        assertContains(refusalLine(output), "env:DB_MODE")
+    }
+
+    @Test
+    fun `a variable the command line keeps from the test JVM is no change under environmentReadsStrict`(@TempDir dir: File) {
+        val arguments = arrayOf("-Dyoriwake.environmentReadsStrict", "-Dsurefire.excludedEnvironmentVariables=OTHER,RUN_PORT")
+        fun ci(run: String) = mapOf("DB_MODE" to "a", "RUN_PORT" to run)
+        val project = captured(dir, *arguments, environment = ci("1"), setup = ::readingItsMode)
+        assertNarrowed(selecting(project, *arguments, environment = ci("2")))
+    }
+
     @Test
     fun `explain under the recorded environment narrows and names a variable a test read that nobody compares`(@TempDir dir: File) {
-        val project = captured(dir, environment = mapOf("DB_MODE" to "a")) {
-            // Named to run before GreeterTest, so only GreeterTest reaches the change.
-            File(it, "lib/src/test/java/dev/demo/lib/EnvModeTest.java").writeText(
-                """
-                package dev.demo.lib;
-
-                import static org.junit.jupiter.api.Assertions.assertNotNull;
-
-                import org.junit.jupiter.api.Test;
-
-                class EnvModeTest {
-                    @Test
-                    void readsItsMode() {
-                        assertNotNull(System.getenv("DB_MODE"));
-                    }
-                }
-                """.trimIndent() + "\n",
-            )
-        }
+        val project = captured(dir, environment = mapOf("DB_MODE" to "a"), setup = ::readingItsMode)
 
         val explained = explaining(project, feature = "on", environment = mapOf("DB_MODE" to "b"))
 

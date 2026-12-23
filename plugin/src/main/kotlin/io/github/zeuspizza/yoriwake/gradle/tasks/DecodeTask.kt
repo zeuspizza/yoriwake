@@ -5,6 +5,7 @@ import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
 import io.github.zeuspizza.yoriwake.gradle.capture.DecodeRun
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
+import io.github.zeuspizza.yoriwake.gradle.wiring.TestEnvironment
 import io.github.zeuspizza.yoriwake.gradle.wiring.AfterTest
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import java.io.File
@@ -105,6 +106,10 @@ internal abstract class DecodeTask : DefaultTask() {
     @get:Optional
     abstract val secretFiles: ListProperty<String>
 
+    /** Under `environmentReadsStrict`, where the test task leaves what its JVMs' environment was. */
+    @get:Internal
+    abstract val testEnvironment: Property<TestEnvironment>
+
     /** The build's `stampedConstants`, under which a capture records masked digests. */
     @get:Input
     @get:Optional
@@ -167,6 +172,7 @@ internal abstract class DecodeTask : DefaultTask() {
             ideStateStrict = ideStateStrict.getOrElse(false),
             secretNames = secretNames.getOrElse(emptyList()),
             secretFiles = secretFiles.getOrElse(emptyList()),
+            environmentReads = testEnvironment.orNull?.let { { it.take(mapDir) } },
             notWholeTask = notWholeTask.getOrElse(""),
             unionFilter = unionFilter.getOrElse("").takeIf(String::isNotEmpty),
             mergesDecisions = true,
@@ -211,6 +217,8 @@ internal abstract class DecodeTask : DefaultTask() {
         val secretNames: List<String> = emptyList(),
         /** The `secretNames` of every project of the build. */
         val secretFiles: Provider<List<String>>? = null,
+        /** Whether `environmentReadsStrict` is on. */
+        val environmentReads: Boolean = false,
     )
 
     internal companion object {
@@ -260,6 +268,11 @@ internal abstract class DecodeTask : DefaultTask() {
                 task.ideStateStrict.set(wired.ideStateStrict)
                 task.secretNames.set(wired.secretNames)
                 wired.secretFiles?.let(task.secretFiles::set)
+                if (wired.environmentReads) {
+                    val environment = TestEnvironment.of(project)
+                    task.usesService(environment)
+                    task.testEnvironment.set(environment)
+                }
                 project.extensions.findByType(YoriwakeExtension::class.java)?.let { task.stampedConstants.set(it.stampedConstants) }
                 task.afterTest = wired.afterTest
                 // A File, not the property: wired as a property it carries the test task as its

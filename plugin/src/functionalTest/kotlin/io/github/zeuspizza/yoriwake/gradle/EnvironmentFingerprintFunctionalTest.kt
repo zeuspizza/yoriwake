@@ -247,6 +247,7 @@ class EnvironmentFingerprintFunctionalTest : FunctionalTestSupport() {
         runner(dir, "test").withEnvironment(untold).build()
         for ((setting, component) in listOf(
             "jvmArgumentsStrict" to "jvm:arguments", "zoneAndLocaleStrict" to "tz.zone",
+            "environmentReadsStrict" to "environment-reads",
         )) {
             assertFalse("\t$component\t" in fingerprints(dir).readText(), setting)
             runner(dir, "test", "-Pyoriwake.$setting").withEnvironment(untold).build()
@@ -273,6 +274,39 @@ class EnvironmentFingerprintFunctionalTest : FunctionalTestSupport() {
         val other = runner(dir, "test", "-Pyoriwake.select", strict).withEnvironment(untold).build().output
         assertEquals(both, ranTests(dir), other)
         assertContains(refusalLine(other), "tz.zone was Antarctica/Troll when the map was recorded")
+    }
+
+    @Test
+    fun `under environmentReadsStrict a variable a test reads runs everything once it differs, and a run's own variables do not`(@TempDir dir: File) {
+        val strict = arrayOf("-Pyoriwake.environmentReadsStrict", "--configuration-cache")
+        // Read by no test: a value that must be nowhere beside the map, whatever its name.
+        fun ci(mode: String, run: String) = System.getenv() + mapOf(
+            "DB_MODE" to mode, "GITHUB_RUN_ID" to run, "GITHUB_REF" to "refs/pull/$run/merge", "PLANTED_VALUE" to "planted-hunter2",
+        )
+        recorded(dir, *strict, environment = ci("a", "1"))
+        assertContains(fingerprints(dir).readText(), "env:DB_MODE")
+
+        val same = runner(dir, "test", "-Pyoriwake.select", *strict).withEnvironment(ci("a", "2")).build().output
+        assertEquals(narrowed, ranTests(dir), same)
+        val stored = File(dir, ".gradle/yoriwake").walk().filter(File::isFile).joinToString("\n") { it.readText(Charsets.ISO_8859_1) }
+        assertFalse("PLANTED_VALUE" in stored || "planted" in stored, "the map holds a variable no test read")
+
+        changeBetaAgain(dir)
+        val unset = runner(dir, "test", "-Pyoriwake.select").withEnvironment(ci("b", "3")).build().output
+        assertEquals(narrowed, ranTests(dir), unset)
+
+        File(dir, "src/main/java/dev/sample/Beta.java").appendText("// again\n")
+        val other = runner(dir, "test", "-Pyoriwake.select", *strict).withEnvironment(ci("b", "4")).build().output
+        assertEquals(both, ranTests(dir), other)
+        assertEquals("environment-changed", decisionNotes(dir)["refusal-kind"], other)
+        assertContains(refusalLine(other), "env:DB_MODE")
+
+        // Recorded again by that run.
+        File(dir, "src/main/java/dev/sample/Beta.java").writeText(
+            "package dev.sample;\npublic class Beta { public int thrice(int n) { return n + 2 * n; } }\n"
+        )
+        val next = runner(dir, "test", "-Pyoriwake.select", *strict).withEnvironment(ci("b", "5")).build().output
+        assertEquals(narrowed, ranTests(dir), next)
     }
 
     @Test

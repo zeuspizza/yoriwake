@@ -109,6 +109,11 @@ internal class DecodeRun(
     private val secretNames: List<String> = emptyList(),
     /** Those of every project of the build, for the files of the root. */
     private val secretFiles: List<String> = secretNames,
+    /**
+     * Under `environmentReadsStrict`, what the test JVMs' environment was, which no file holds; null when it is off,
+     * and answered null when the host cannot say.
+     */
+    private val environmentReads: (() -> EnvironmentFingerprint.Handed?)? = null,
 ) {
 
     /** The host's console, at its three levels. */
@@ -200,6 +205,8 @@ internal class DecodeRun(
         // The environment the test JVMs started in, read once and removed as the walk above.
         val environment = EnvironmentFingerprint.readPending(mapDir)
             .also { runCatching { File(mapDir, EnvironmentFingerprint.PENDING_FILE).delete() } }
+        // Taken whether or not this run writes the map, so it stays in memory no longer than it is needed.
+        val handed = environmentReads?.invoke()
         // What the test task ran the tests with, read once and removed as the walk above.
         val testInputs = TestInputs.readPending(mapDir)
             .also { runCatching { File(mapDir, TestInputs.PENDING_FILE).delete() } }
@@ -428,6 +435,7 @@ internal class DecodeRun(
         }
         // Only a capture that dates the map writes them; read once for both tables.
         val constantFields = if (!datesTheMap) null else runCatching { artifacts?.constantFields() }.getOrNull()
+        var readsKnown = true
         val outcome = runCatching {
             CoverageDecoder.decode(
                 mapDir,
@@ -546,6 +554,9 @@ internal class DecodeRun(
                 },
                 isolated = isolated,
                 environment = environment,
+                withReads = environmentReads?.let {
+                    { names -> EnvironmentFingerprint.withReads(mapDir, environment, names, handed, protection).also { readsKnown = it != null } }
+                },
                 testInputs = testInputs,
                 // Which classpath files each JVM read, by the paths the classpath digests name.
                 rootDir = rootDir,
@@ -588,6 +599,10 @@ internal class DecodeRun(
                 )
             }
             else -> {
+                if (!readsKnown) logger.lifecycle(
+                    "[yoriwake] $taskPath: which environment variables the tests read, or what they were, is not known, and environmentReadsStrict is on, " +
+                        "so selecting runs run every test until a recording that knows it."
+                )
                 reportProtection(guessable + protection.guessable, withheld + protection.withheld, decoded.unprotectedDropped)
                 runCatching { IsolatedPick.recordWall(mapDir, pick, testWall) }
                 runCatching { IsolatedPick.commit(mapDir, pick) }
