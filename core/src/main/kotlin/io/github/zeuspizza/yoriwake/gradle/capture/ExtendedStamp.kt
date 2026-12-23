@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.capture.ValueDigests.Match
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
+import io.github.zeuspizza.yoriwake.gradle.change.RealPlace
 import java.io.File
 import java.security.SecureRandom
 
@@ -91,7 +92,7 @@ internal data class ExtendedStamp(val salt: String, val components: Map<String, 
 
         /** Those of [tracked] that are, or lie below, a link to a file outside the project or one git does not track; null when it could not say. */
         private fun linksToUntracked(tracked: List<String>): Set<String>? {
-            val root = rootDir.canonicalFile
+            val root = RealPlace.of(rootDir)
             val targets = tracked.associateWith { path -> TestInputs.targetOf(root, path) }
                 .filter { (path, target) -> target != File(root, path) }
             fun inside(target: File) = target.takeIf { it.startsWith(root) }?.relativeTo(root)?.invariantSeparatorsPath

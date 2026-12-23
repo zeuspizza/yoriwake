@@ -326,6 +326,7 @@ DEPENDENCY_RULE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/chan
 SECRET_PARTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/SecretParts.kt"
 MACHINE_DEFAULTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/MachineDefaults.kt"
 NAMED_TEXT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/NamedText.kt"
+REAL_PLACE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/RealPlace.kt"
 VALUE_DIGESTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/ValueDigests.kt"
 JVM_RECORDS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/JvmRecords.kt"
 EXTENDED_STAMP = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/ExtendedStamp.kt"
@@ -6597,6 +6598,10 @@ MUTATIONS = [
      "                hides(path.substringBefore(\"!/\")) -> HIDDEN\n",
      "",
      unit_suite, "a file named as secret leaves no digest, and its readers run on every run"),
+    ("a file behind a link that leads nowhere yet is placed at the link", REAL_PLACE,
+     "        if (links == 0 || !Files.isSymbolicLink(there)) return path.normalize()\n",
+     "        if (links >= 0) return path.normalize()\n",
+     unit_suite, "a link that leads nowhere yet is followed, and one that leads to itself is left"),
     ("a link under a build directory hides that it leads to a secret file", VALUE_DIGESTS,
      "            val names = TestInputs.namesOf(root, path)\n",
      "            val names = listOf(path)\n",
