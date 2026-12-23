@@ -10,13 +10,16 @@ import kotlin.test.assertNotNull
 
 class CompiledScopeTest {
 
-    private val root = CompiledScope.Module(":", File("/repo/build"), listOf(File("/repo/build/classes/java/main")))
-    private val lib = CompiledScope.Module(":lib", File("/repo/build/modules/lib"), listOf(File("/repo/build/modules/lib/classes/java/main")))
-    private val off = CompiledScope.Module(":off", File("/repo/off/build"), listOf(File("/repo/off/build/classes/java/main")))
+    /** Absolute, as Gradle gives them: on Windows a path without its drive is not. */
+    private fun at(path: String): File = File(path).absoluteFile
+
+    private val root = CompiledScope.Module(":", at("/repo/build"), listOf(at("/repo/build/classes/java/main")))
+    private val lib = CompiledScope.Module(":lib", at("/repo/build/modules/lib"), listOf(at("/repo/build/modules/lib/classes/java/main")))
+    private val off = CompiledScope.Module(":off", at("/repo/off/build"), listOf(at("/repo/off/build/classes/java/main")))
     private val modules = listOf(root, lib, off)
 
     private fun onClasspath(vararg files: String, of: List<CompiledScope.Module> = modules) =
-        CompiledScope.onClasspath(of, files.map(::File)).map { it.path }
+        CompiledScope.onClasspath(of, files.map(::at)).map { it.path }
 
     @Test
     fun `only a module with a file on the classpath counts`() {
@@ -33,7 +36,7 @@ class CompiledScopeTest {
     @Test
     fun `a jar counts for the module that makes it, wherever it lies`() {
         // In the root's build directory, where a build may gather its modules' jars.
-        val gathered = CompiledScope.Module(":off", off.buildDir, off.classes, jars = setOf(File("/repo/build/libs/off.jar")))
+        val gathered = CompiledScope.Module(":off", off.buildDir, off.classes, jars = setOf(at("/repo/build/libs/off.jar")))
         assertEquals(listOf(":off"), onClasspath("/repo/build/libs/off.jar", of = listOf(root, lib, gathered)))
         assertEquals(emptyList(), onClasspath("/elsewhere/other.jar", of = listOf(root, lib, gathered)))
     }
