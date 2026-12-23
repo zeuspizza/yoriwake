@@ -29,6 +29,25 @@ class EarlyFilesTest {
     }
 
     @Test
+    fun `a tree in a module counts for it whatever is there, one above modules for those that have a file`(@TempDir dir: File) {
+        val project = ProjectBuilder.builder().withProjectDir(dir).build()
+        listOf("a/one.txt", "a/b/two.txt", "c/three.md").forEach { file(dir, it) }
+        val modules = listOf("a", "a/b", "c", "gone", "gone/in").associateWith { it }
+        val directories = ModuleDirectories(modules.keys.map(project::file).toSet())
+        fun held(collection: FileCollection) = modulesHolding(assertNotNull(earlyFiles(collection, directories)).files, project.projectDir, modules)
+
+        assertEquals(setOf("c"), held(project.fileTree("c/missing")))
+        assertEquals(setOf("gone"), held(project.fileTree("gone")))
+        assertEquals(setOf("c"), held(project.files("c/none.txt").asFileTree.filter { false }))
+        assertEquals(setOf("c"), held(project.files("c/none.txt").filter { false }.asFileTree))
+        assertEquals(setOf("c"), held((project.fileTree("c/missing") - project.files("c/none.txt")).asFileTree))
+        assertEquals(setOf("gone"), held(project.files("gone").asFileTree.filter { false }))
+        assertEquals(setOf("a", "a/b"), held(project.fileTree("a")))
+        assertEquals(setOf("a", "a/b"), held(project.fileTree(".") { it.include("**/*.txt") }))
+        assertEquals(modules.keys, held(project.fileTree(".") { it.include("**/*.txt"); it.exclude { each -> each.size == 0L } }))
+    }
+
+    @Test
     fun `an archive's tree is the archive, which a task may not have made yet`(@TempDir dir: File) {
         val project = ProjectBuilder.builder().withProjectDir(dir).build()
 

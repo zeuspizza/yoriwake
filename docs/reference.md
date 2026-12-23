@@ -1523,12 +1523,6 @@ What a default setup can meet comes first. 0.11.0 has these too.
   - a new class comes to a source set that is not on the test classpath.
 
   Two more such cases are in [A new class](#a-new-class).
-- **Gradle, with the configuration cache on: the tests take a file or directory from another module's
-  build directory that no task of the build makes,** and it appears only after the cache entry was
-  stored (not tried on 0.11.0). A run that reuses the entry does not count that module as reached, so an
-  uncommitted edit there can leave the tests out. Make the task that writes the file part of the build,
-  or, once the file is there, delete `.gradle/configuration-cache` so that a new entry is stored; a run
-  with `--no-configuration-cache` is not affected.
 
 **Can leave out a test, only with a setting you turned on:**
 
@@ -1542,7 +1536,9 @@ What a default setup can meet comes first. 0.11.0 has these too.
 - **Gradle, with the configuration cache on:** some edits make Gradle store a new entry where it alone
   reuses the one it has, and so configure the build again. Any build does so when an edit adds or
   removes a package the sources declare, and a run of the tests after a commit or a change of branch. A
-  selecting, observing or complement run also stores one after an edit to a source. What configuring
+  selecting, observing or complement run also stores one when a file joins or leaves the change set, when a
+  changed source declares other types or stops holding code, and when a changed file that
+  `pathIgnore` matches is edited again. Further edits of the same files keep the entry. What configuring
   the build does comes back with it: the tasks of an included build that holds build logic, and a notice
   of deprecated Gradle features.
 

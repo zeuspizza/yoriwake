@@ -46,6 +46,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.BuildFileReach
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.change.ChangedFileSource
+import io.github.zeuspizza.yoriwake.gradle.change.ChangedNamesSource
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFilesVerdict
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
@@ -272,7 +273,7 @@ internal fun TestTaskWiring.configureSelection(
     // were: which of them git tracks is in the key too, only where the setting is on.
     val trackedKey = if (ignore?.untrackedUnread != true) null else listOfNotNull(against, stamp)
         .flatMap { ChangeDetection.trackedPaths(project.providers, rootDir, it, buildMemo) ?: listOf("unread") }
-        .let { ":tracked-" + changeSetDigest(ChangeDetection.split(it.distinct(), project.rootDir)) }
+        .let { ":tracked-" + changedNames(project, it.distinct(), buildMemo).digest }
     val settingsKey = listOfNotNull(
         ":edited-test-class-strict".takeIf { editedTestClassStrict },
         ":other-modules-strict".takeIf { otherModulesStrict },
@@ -288,14 +289,14 @@ internal fun TestTaskWiring.configureSelection(
         // system properties below.
         listKey("depends-on", declarations.filter { it.tests == null && paths.any { path -> PathGlob.matches(it.resolved, path) } }.map { it.resolved }),
     ).joinToString("")
-    val change = ChangeDetection.split(paths, project.rootDir)
+    val names = changedNames(project, paths, buildMemo)
     test.inputs.property(
         "yoriwake.changeSet",
-        changeSetDigest(change) + settingsKey +
+        names.digest + settingsKey +
             (ignore?.let { ":" + ignoredContentDigest(project, it, paths) } ?: ""),
     )
     changedContentInputs(
-        project, test, paths, change.unmappablePaths, ignore, declarations, notReadByTests,
+        project, test, paths, names.unmappable, ignore, declarations, notReadByTests,
         everyPath = otherModulesStrict || !pathIgnoreDefaults, projectDir, ideStateStrict, mapDir,
         bases = listOfNotNull(against, stamp), classpathFacts, buildMemo,
     )
@@ -1100,12 +1101,16 @@ private fun listKey(name: String, entries: List<String>): String? {
     return ":$name-" + digest.digest().joinToString("") { "%02x".format(it) }
 }
 
-/** The configuration-time change set as one short value, standing in for it as a task input. */
-private fun changeSetDigest(change: ChangeDetection.Change): String {
-    val digest = java.security.MessageDigest.getInstance("SHA-256")
-    (change.classPrefixes.sorted() + "\u0000" + change.unmappablePaths.sorted())
-        .forEach { digest.update(it.toByteArray(Charsets.UTF_8)); digest.update(0) }
-    return digest.digest().joinToString("") { "%02x".format(it) }
+/** The names [paths] declare, told once per build for every test task with the same change set. */
+private fun changedNames(project: Project, paths: List<String>, buildMemo: BuildMemo?): ChangedNamesSource.Names {
+    val create = {
+        project.providers.of(ChangedNamesSource::class.java) {
+            it.parameters.rootDir.set(project.rootDir.path)
+            it.parameters.paths.set(paths)
+        }
+    }
+    val key = (listOf("changed-names", project.rootDir.path) + paths).joinToString("\u0000")
+    return ChangedNamesSource.Names.decode((buildMemo?.provider(key, create) ?: create()).get())
 }
 
 /**

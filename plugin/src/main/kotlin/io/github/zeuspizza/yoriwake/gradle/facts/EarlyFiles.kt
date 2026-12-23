@@ -2,6 +2,8 @@ package io.github.zeuspizza.yoriwake.gradle.facts
 
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.file.FileCollection
+import org.gradle.api.file.FileVisitDetails
+import org.gradle.api.file.FileVisitor
 import org.gradle.api.internal.artifacts.ivyservice.resolveengine.artifact.LocalFileDependencyBackedArtifactSet
 import org.gradle.api.internal.artifacts.transform.DefaultTransformNodeDependency
 import org.gradle.api.internal.artifacts.transform.TransformNodeDependency
@@ -24,6 +26,7 @@ import org.gradle.api.internal.provider.ValueSupplier
 import org.gradle.api.internal.tasks.AbstractTaskDependencyResolveContext
 import org.gradle.api.internal.tasks.TaskDependencyContainer
 import org.gradle.api.tasks.util.PatternSet
+import org.gradle.api.tasks.util.internal.IntersectionPatternSet
 import java.io.File
 import java.lang.reflect.Modifier
 
@@ -52,9 +55,14 @@ internal fun Collection<TransformedProject>.pathsIn(buildPath: String): Set<Stri
  * Walked as Gradle's configuration cache walks a collection to store it, through types that are
  * Gradle's own. One that has other types, or a new kind of transformed set, gives null: a caller
  * then takes the files for unknown, and never lists them the other way.
+ *
+ * With [modules] a caller asks only which of them a task may read from. A tree or a part of a
+ * collection that lies in one then counts for it whatever is there, by a path below it that need not
+ * exist: what a condition keeps, and what is there only later, no input of the configuration cache
+ * would tell. Only a tree with modules below its root is looked through.
  */
-internal fun earlyFiles(collection: FileCollection): EarlyFiles? =
-    runCatching { EarlyWalk().also { (collection as FileCollectionInternal).visitStructure(it) }.found() }.getOrNull()
+internal fun earlyFiles(collection: FileCollection, modules: ModuleDirectories? = null): EarlyFiles? =
+    runCatching { EarlyWalk(modules = modules).also { (collection as FileCollectionInternal).visitStructure(it) }.found() }.getOrNull()
 
 /**
  * The projects whose output a transform rewrites for [collection], or null when that cannot be told.
@@ -64,11 +72,25 @@ internal fun earlyFiles(collection: FileCollection): EarlyFiles? =
 internal fun transformedProjects(collection: FileCollection): Set<TransformedProject>? =
     runCatching { EarlyWalk(lists = false, asks = false).also { (collection as FileCollectionInternal).visitStructure(it) }.found().projects }.getOrNull()
 
+/** A build's module directories, absolute and normalized, looked up by directory: every tree of every task asks. */
+internal class ModuleDirectories(private val all: Set<File>) {
+    private val under = mutableMapOf<File, MutableSet<File>>().apply {
+        all.forEach { module -> generateSequence(module.parentFile) { it.parentFile }.forEach { getOrPut(it, ::mutableSetOf) += module } }
+    }
+
+    /** Those strictly below [dir]. */
+    fun below(dir: File): Set<File> = under[dir].orEmpty()
+}
+
 /**
  * With [lists] false, only tells whether a collection holds something back: it lists no file. With
  * [asks] false, a provider that comes of no transform is not asked for its value.
  */
-private class EarlyWalk(private val lists: Boolean = true, private val asks: Boolean = true) : FileCollectionStructureVisitor {
+private class EarlyWalk(
+    private val lists: Boolean = true,
+    private val asks: Boolean = true,
+    private val modules: ModuleDirectories? = null,
+) : FileCollectionStructureVisitor {
     private val files = linkedSetOf<File>()
     private val projects = linkedSetOf<TransformedProject>()
 
@@ -83,18 +105,18 @@ private class EarlyWalk(private val lists: Boolean = true, private val asks: Boo
      * has for its input, only where it holds something back: its roots then stand for what is in them.
      */
     override fun startVisit(source: FileCollectionInternal.Source, fileCollection: FileCollectionInternal): Boolean = when (fileCollection) {
-        is FileCollectionBackedFileTree -> !walkedInPlace(fileCollection.collection)
-        is FilteredFileTree -> !walkedInPlace(fileCollection.tree)
+        is FileCollectionBackedFileTree -> goesOnWithout(fileCollection.collection)
+        is FilteredFileTree -> goesOnWithout(fileCollection.tree)
         is ProviderBackedFileCollection -> !transforms(fileCollection.provider)
         is FilteredFileCollection -> {
             val walk = walked(fileCollection.collection)
-            add(walk, walk.files.filter { fileCollection.filterSpec.isSatisfiedBy(it) })
+            add(walk, if (modules != null) walk.files else walk.files.filter { fileCollection.filterSpec.isSatisfiedBy(it) })
             false
         }
         is SubtractingFileCollection -> {
             val walk = walked(fileCollection.left)
             val without = walked(fileCollection.right)
-            add(walk, walk.files - without.files)
+            add(walk, if (modules != null) walk.files else walk.files - without.files)
             heldBack = heldBack || without.heldBack
             false
         }
@@ -124,7 +146,49 @@ private class EarlyWalk(private val lists: Boolean = true, private val asks: Boo
     }
 
     override fun visitFileTree(root: File, patterns: PatternSet, fileTree: FileTreeInternal) {
-        if (lists) files += fileTree.files
+        if (!lists) return
+        // Gradle makes the content of a tree asked for its `files` an input of the configuration cache.
+        if (modules == null) files += fileTree.files else tellModules(modules, root, patterns, fileTree)
+    }
+
+    /**
+     * Of the modules below the root, those with a file the tree has. Gradle notes nothing of a visit, so
+     * the names in each of the others are asked for as well: one that writes there itself stores another
+     * entry until its output is all there.
+     */
+    private fun tellModules(modules: ModuleDirectories, root: File, patterns: PatternSet, fileTree: FileTreeInternal) {
+        files += File(root, "any")
+        val below = modules.below(root)
+        if (below.isEmpty()) return
+        // Directories between the root and a file found: a module among them has one.
+        val holding = mutableSetOf<File>()
+        fileTree.visit(object : FileVisitor {
+            override fun visitDir(details: FileVisitDetails) = Unit
+
+            override fun visitFile(details: FileVisitDetails) {
+                files += details.file
+                generateSequence(details.file) { it.parentFile }.takeWhile { holding.add(it) && it != root }.count()
+            }
+        })
+        val without = below - holding
+        // A condition of the build's own may ask for more than a name, so each may come to have one. A
+        // tree filtered again, as every copy does, keeps those it had in the other set.
+        val all = generateSequence(patterns) { (it as? IntersectionPatternSet)?.other }
+        if (all.any { it.includeSpecs.isNotEmpty() || it.excludeSpecs.isNotEmpty() }) {
+            files += without
+            return
+        }
+        fun watched(dir: File) = generateSequence(dir) { it.parentFile }.any { it in without }
+        // The names, and of each whether it is a directory: a link may come to lead to one.
+        fun name(dir: File) = dir.listFiles()?.forEach(File::isDirectory)
+        without.forEach(::name)
+        fileTree.visit(object : FileVisitor {
+            override fun visitDir(details: FileVisitDetails) {
+                if (watched(details.file)) name(details.file)
+            }
+
+            override fun visitFile(details: FileVisitDetails) = Unit
+        })
     }
 
     /** An archive's or a single file's tree: the file itself, as listing an archive unpacks it. */
@@ -152,6 +216,13 @@ private class EarlyWalk(private val lists: Boolean = true, private val asks: Boo
         return true
     }
 
+    /** Whether the walk goes on into a tree made from [collection], which then is of the files a condition kept. */
+    private fun goesOnWithout(collection: FileCollectionInternal): Boolean {
+        if (walkedInPlace(collection)) return false
+        if (modules != null) walked(collection).let { walk -> add(walk, walk.files.map { if (modules.below(it).isEmpty()) it else File(it, "any") }) }
+        return true
+    }
+
     private fun walkedInPlace(collection: FileCollectionInternal): Boolean {
         val holds = EarlyWalk(lists = false, asks).also { collection.visitStructure(it) }.heldBack
         if (holds) walked(collection).let { walk ->
@@ -162,7 +233,7 @@ private class EarlyWalk(private val lists: Boolean = true, private val asks: Boo
     }
 
     private fun walked(collection: FileCollection): EarlyWalk =
-        EarlyWalk(lists, asks).also { (collection as FileCollectionInternal).visitStructure(it) }
+        EarlyWalk(lists, asks, modules).also { (collection as FileCollectionInternal).visitStructure(it) }
 
     private fun add(walk: EarlyWalk, found: Collection<File>) {
         files += found

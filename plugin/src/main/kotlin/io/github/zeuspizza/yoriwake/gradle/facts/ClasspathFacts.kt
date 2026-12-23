@@ -267,13 +267,15 @@ internal fun dependencyClosure(
     project.gradle.taskGraph.whenReady { graph ->
         runCatching {
             val read = mutableSetOf<File>()
+            // Without the root's own, which every file lies in.
+            val modules = ModuleDirectories(moduleDirs.keys.filter(String::isNotEmpty).mapTo(mutableSetOf()) { rootDir.resolve(it).normalize() })
             // Here, not as the test task runs: loaded from the configuration cache's entry, a provider of a
             // transform's output no longer names the project it comes of.
             val transformed = transformedInputs(test).toMutableSet()
             val behind = producersOf(transformed.pathsIn(build.buildTreePath), build, graph)
             modulesDependedOn(test, build) { task ->
                 if (task != test) {
-                    val inputs = checkNotNull(earlyFiles(task.inputs.files)) { "the inputs of ${task.path} could not be listed" }
+                    val inputs = checkNotNull(earlyFiles(task.inputs.files, modules)) { "the inputs of ${task.path} could not be listed" }
                     read += inputs.files
                     transformed += inputs.projects
                 }
