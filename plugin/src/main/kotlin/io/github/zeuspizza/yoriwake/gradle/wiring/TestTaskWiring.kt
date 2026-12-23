@@ -378,8 +378,14 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // Registered in this order because `doFirst` prepends: the recorder must run before the
         // parallelism check can throw, so `yoriwakeAudit` can name the cause; the isolation after
         // that check, which may switch capture off.
+        val imageBuild = nativeTestImageBuild(project, test, buildMemo)
+        if (runPlan.selecting || runPlan.complementing || settings.isolatedCaptureBudget != null) {
+            // An input of every run that may leave tests to another: without it, `test` would be up to
+            // date in a build that makes the image after one that left tests out of the same tree.
+            test.inputs.property("yoriwake.nativeTestIds", imageBuild).optional(true)
+        }
         isolateWhileCapturing(test, runPlan)
-        isolateWithinBudget(test, runPlan, mapDir, fromBuildScript)
+        isolateWithinBudget(test, runPlan, mapDir, fromBuildScript, imageBuild)
         refuseInJvmParallelism(
             test, mapDir, runPlan.declines.firstOrNull()?.kind, runPlan.observing,
             values[SettingsCatalog.recordSequentially], recording = runPlan.asked == RunPlan.Kind.RECORD,
@@ -390,12 +396,14 @@ internal class TestTaskWiring(internal val settings: Settings) {
         recordTaskFacts(test, mapDir)
         if (runPlan.declines.isEmpty()) {
             // Registered before the marker's deletion, so it runs after it and may write one.
-            if (runPlan.complementing) configureComplement(project, test, mapDir, runPlan, agent, buildMemo, lineEndingsStrict)
+            if (runPlan.complementing) {
+                configureComplement(project, test, mapDir, runPlan, agent, buildMemo, lineEndingsStrict, imageBuild)
+            }
             // One a declined run left when its decode never ran must not discard this capture.
             val leftAlone = declinedLeftAloneMarker(recordsDir)
             test.doFirst(YORIWAKE_ACTION) { leftAlone.delete() }
             configureSelection(project, test, mapDir, buildMemo, runPlan, fromBuildScript, values, environment,
-                projectDir, declarations.filter { it.task == test.name })
+                projectDir, declarations.filter { it.task == test.name }, imageBuild)
         } else {
             declineSelection(test, mapDir, runPlan)
         }
@@ -843,7 +851,9 @@ internal class TestTaskWiring(internal val settings: Settings) {
      *
      * Registered beside [isolateWhileCapturing], so it runs after the refusals that switch capture off.
      */
-    private fun isolateWithinBudget(test: Test, runPlan: RunPlan, mapDir: File, fromBuildScript: TestPatterns) {
+    private fun isolateWithinBudget(
+        test: Test, runPlan: RunPlan, mapDir: File, fromBuildScript: TestPatterns, imageBuild: Provider<String>,
+    ) {
         val budget = settings.isolatedCaptureBudget ?: return
         val pending = File(mapDir, IsolatedPick.PENDING_FILE)
         val handOff = isolatedHandOff(mapDir)
@@ -874,6 +884,14 @@ internal class TestTaskWiring(internal val settings: Settings) {
             discard()
             if (test.systemProperties[RECORDS_DIR_PROPERTY]?.toString().isNullOrEmpty()) return@doFirst
             if (!readFilterVerdict(test, fromBuildScript).definesTheTask) return@doFirst
+            // It waits for this task alone, and would be made without the classes the companion runs.
+            imageBuild.orNull?.let { image ->
+                test.logger.lifecycle(
+                    "[yoriwake] ${test.path}: $flag isolates no class, as $image builds its image from the tests that " +
+                        "run here, so this run records every class in shared JVMs"
+                )
+                return@doFirst
+            }
             val ranking = IsolatedPick.rank(mapDir)
             if (ranking == null) {
                 test.logger.lifecycle(

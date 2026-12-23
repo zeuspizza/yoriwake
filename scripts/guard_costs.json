@@ -103,6 +103,7 @@
   "functional/MultiplatformAndroidFunctionalTest": {"baseline": 71, "guard": 39},
   "functional/MultiplatformFunctionalTest": {"baseline": 36, "guard": 31},
   "functional/NamedTestsFunctionalTest": {"baseline": 23, "guard": 23},
+  "functional/NativeTestIdsFunctionalTest": {"baseline": 50, "guard": 45},
   "functional/NestedLoaderFunctionalTest": {"baseline": 22, "guard": 17},
   "functional/NoMapFunctionalTest": {"baseline": 30, "guard": 23},
   "functional/ObservationFunctionalTest": {"baseline": 27, "guard": 25},
