@@ -32,6 +32,8 @@ class SelectorTest {
         namedTouches: List<String> = emptyList(),
         /** `jvm\tsequence\tkind\tpath` rows of the resource-read table; null writes none. */
         resourceTouches: List<String>? = null,
+        /** `jvm\tsequence\tkind\tvalue` rows of the listings table; null writes none. */
+        listings: List<String>? = null,
     ): MapReader.Result {
         dir.mkdirs()
         scope?.let { File(dir, "scope").writeText(it.joinToString("\n", postfix = "\n")) }
@@ -56,6 +58,7 @@ class SelectorTest {
         resourceTouches?.let {
             File(dir, AgentContract.RESOURCE_TOUCH_FILE).writeText(it.joinToString("") { row -> "$row\n" })
         }
+        listings?.let { File(dir, AgentContract.LISTING_TOUCH_FILE).writeText(it.joinToString("") { row -> "$row\n" }) }
         version?.let { File(dir, "schema-version").writeText("$it\n") }
         return MapReader.read(dir)
     }
@@ -1418,7 +1421,7 @@ class SelectorTest {
     private fun read(jvm: String, sequence: Int, path: String, kind: String = AgentContract.RESOURCE_READ) =
         "$jvm\t$sequence\t$kind\t$path"
 
-    private fun stampMap(dir: File, resourceTouches: List<String>?) = map(
+    private fun stampMap(dir: File, resourceTouches: List<String>?, listings: List<String>? = null) = map(
         dir,
         test("com.acme.EarlierTest", "com.acme.Other"),
         test("com.acme.ReaderTest", "com.acme.Other"),
@@ -1430,6 +1433,7 @@ class SelectorTest {
         ),
         firstTouches = listOf("k\t2\tcom.acme.Rates"),
         resourceTouches = resourceTouches,
+        listings = listings,
     )
 
     @Test
@@ -1564,6 +1568,72 @@ class SelectorTest {
 
         assertTrue(Rule.SHARES_JVM_MOVED_CLASSPATH_FILE in rules.rulesFor(placed("com.acme.ReaderTest"), Verdict.SHARES_JVM_WITH_CHANGE))
         assertFalse(Rule.SHARES_JVM_MOVED_CLASSPATH_FILE in rules.rulesFor(placed("com.acme.EarlierTest"), Verdict.SKIPPED))
+    }
+
+    // A moved entry that ends in a slash is a directory whose listing answers otherwise.
+
+    private fun listed(jvm: String, sequence: Int, directory: String) = "$jvm\t$sequence\t${AgentContract.LISTING_DIRECTORY}\t$directory"
+
+    private fun listingsOf(jvm: String) = "$jvm\t0\t${AgentContract.LISTINGS_RECORDED}\t"
+
+    private fun afterListings(dir: File, listings: List<String>?, vararg directories: String) = decide(
+        stampMap(dir, listOf(recorded("j"), recorded("k")), listings),
+        changed = listOf("com.acme.Rates"), moved = directories.toList(),
+    )
+
+    @Test
+    fun `a changed directory runs the tests from its first listing on in the JVM that listed it`(@TempDir dir: File) {
+        val decision = afterListings(dir, listOf(listingsOf("j"), listingsOf("k"), listed("j", 4, "src/test/java")), "./", "src/test/java/")
+
+        assertFalse(decision.includes(placed("com.acme.EarlierTest")))
+        assertTrue(decision.includes(placed("com.acme.ReaderTest")))
+        assertTrue(decision.includes(placed("com.acme.LaterTest")))
+    }
+
+    @Test
+    fun `a listing of another directory runs nothing more`(@TempDir dir: File) {
+        val decision = afterListings(dir, listOf(listingsOf("j"), listingsOf("k"), listed("j", 4, "src/test/resources")), "src/test/java/")
+
+        assertFalse(decision.includes(placed("com.acme.ReaderTest")))
+        assertTrue(decision.includes(placed("com.acme.ChangedTest")))
+    }
+
+    @Test
+    fun `a JVM that could have listed any directory runs from there`(@TempDir dir: File) {
+        val decision = afterListings(dir, listOf(listingsOf("j"), listingsOf("k"), listed("j", 6, AgentContract.FIRST_TOUCH_ANY)), "src/test/java/")
+
+        assertFalse(decision.includes(placed("com.acme.ReaderTest")))
+        assertTrue(decision.includes(placed("com.acme.LaterTest")))
+    }
+
+    @Test
+    fun `a JVM whose listings were not recorded runs whole on a changed directory`(@TempDir dir: File) {
+        assertTrue(afterListings(File(dir, "one"), listOf(listingsOf("k")), "src/test/java/").includes(placed("com.acme.EarlierTest")))
+        assertTrue(afterListings(File(dir, "none"), null, "src/test/java/").includes(placed("com.acme.EarlierTest")))
+    }
+
+    @Test
+    fun `a changed directory outside the root project runs every test`(@TempDir dir: File) {
+        val decision = afterListings(dir, listOf(listingsOf("j"), listingsOf("k")), AgentContract.FIRST_TOUCH_ANY + "/")
+
+        assertTrue(decision.includes(placed("com.acme.EarlierTest")))
+    }
+
+    @Test
+    fun `a new class's file asked for before runs the tests from there on`(@TempDir dir: File) {
+        val rows = listOf(listingsOf("j"), listingsOf("k"), "j\t4\t${AgentContract.LISTING_NAME}\tcom/acme/NewTest.class")
+        val decision = afterListings(File(dir, "asked"), rows, "/newTest.class")
+
+        assertFalse(decision.includes(placed("com.acme.EarlierTest")))
+        assertTrue(decision.includes(placed("com.acme.ReaderTest")))
+        assertFalse(afterListings(File(dir, "other"), rows, "src/test/java/", "/Test.class").includes(placed("com.acme.ReaderTest")))
+    }
+
+    @Test
+    fun `a moved file alone asks nothing of the listings`(@TempDir dir: File) {
+        val decision = afterListings(dir, null, "build/info.properties")
+
+        assertFalse(decision.includes(placed("com.acme.EarlierTest")))
     }
 
     // A path the build declares no test reads, which a test read at capture, runs the tests from

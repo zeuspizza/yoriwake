@@ -344,6 +344,7 @@ CLASSPATH_RECORD = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/cha
 SCHEDULE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/Schedule.kt"
 ISOLATED_PICK = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/IsolatedPick.kt"
 ISOLATED_COMPANION = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/IsolatedCompanion.kt"
+LISTED_DIRECTORIES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ListedDirectories.kt"
 UNFOUND_CLASSES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/UnfoundClasses.kt"
 # The audit's computation, split from its types (Audit.kt) and its rendering. The anchors moved
 # with it, four columns left: the functions were members of `object Audit` and are now top level.
@@ -874,9 +875,9 @@ def maven_suite(test_class=None, expect=None):
 
 def decoder_suite():
     """The decoder's own tests, where a map that parses and means something else is caught, and those
-    of what it keeps of a JVM's listings and of the one rule that reads them."""
+    of what it keeps of a JVM's listings and of the two rules that read them."""
     done = gradle([":plugin:test", "--tests", "*CoverageDecoderTest*", "--tests", "*SeveralPlansTest*", "--tests", "*ListingTouchDecodeTest*",
-                   "--tests", "*UnfoundClassesTest*", "--rerun"])
+                   "--tests", "*UnfoundClassesTest*", "--tests", "*ListedDirectoriesTest*", "--rerun"])
     if done.returncode == 0:
         return []
     lines = (done.stdout + done.stderr).splitlines()
@@ -3827,6 +3828,53 @@ MUTATIONS = [
      "    val unheld = unheldAtCapture(mapDir, verdicts.filterValues { it.provable }.keys - exemptTestClasses, artifacts, recordedAs, unfound)\n",
      "    val unheld = emptyMap<String, AbsenceEvidence.Verdict>()\n",
      functional_suite, "a new class runs every test once one walked the sources"),
+    # A new test class is exempt because its own tests run; what listed its directory runs beside it.
+    ("a new test class leaves out the test that listed its directory", SELECTING_STEP,
+     "if (directories.isEmpty() || it.forces) it else",
+     "if (true) it else",
+     maven_suite, "a new test class runs the test that lists the test classes, and no test of another fork"),
+    ("a listed directory opens no window", SELECTOR,
+     "        if (directories && listings != null) {",
+     "        if (false) {",
+     agent_suite, "a changed directory runs the tests from its first listing on in the JVM that listed it"),
+    ("a listing no JVM recorded reads as none", SELECTOR,
+     "(anywhere || listings == null || !listings.recorded(position.jvm()))",
+     "anywhere",
+     agent_suite, "a JVM whose listings were not recorded runs whole on a changed directory"),
+    ("a directory outside the root project runs nothing", SELECTOR,
+     "(anywhere || listings == null",
+     "(listings == null",
+     agent_suite, "a changed directory outside the root project runs every test"),
+    ("a new test class changes only its class files' directories", LISTED_DIRECTORIES,
+     "if (names.isEmpty() || (names.any(held::contains) && prefixes.none(leftBehind::contains))) continue",
+     "if (prefixes.none(leftBehind::contains)) continue",
+     decoder_suite, "a new test class changes the directories above its class file and its source file"),
+    ("a test class new beside a held one changes no directory", LISTED_DIRECTORIES,
+     "artifacts.outputsHolding(outer).isNotEmpty() && !inTestOutput(outer)) continue",
+     "artifacts.outputsHolding(outer).isNotEmpty()) continue",
+     decoder_suite, "a nested class new in a test class only those of the class files"),
+    ("a deleted class source changes no directory", LISTED_DIRECTORIES,
+     "        gone.mapTo(changed) { File(rootDir, it.key).absoluteFile.parentFile }\n",
+     "",
+     decoder_suite, "a source file that went changes the directories above it, and its package in every output"),
+    ("an output outside the root project changes no directory", LISTED_DIRECTORIES,
+     "?: setOf(ANYWHERE)",
+     "?: emptySet()",
+     decoder_suite, "a directory reached through a link counts under both names, and one outside the root as any"),
+    ("a class that left a test class changes no directory", LISTED_DIRECTORIES,
+     "(if (gone) artifacts.ownRoots() else outputs)",
+     "outputs",
+     decoder_suite, "a nested class gone from a test class changes the directories above its package"),
+    ("a new class's class file is not a name a test can have asked for", LISTED_DIRECTORIES,
+     """            if (!gone) asked += "/" + name.substringAfterLast('.') + ".class"\n""", "",
+     decoder_suite, "a new test class changes the directories above its class file and its source file"),
+    ("a new class's source file is not a name a test can have asked for", LISTED_DIRECTORIES,
+     """            asked += "/" + path.substringAfterLast('/')\n""", "",
+     decoder_suite, "a new test class changes the directories above its class file and its source file"),
+    ("a new class's file asked for before opens no window", SELECTOR,
+     'if (files.contains("/" + name.toLowerCase(java.util.Locale.ROOT))) {',
+     "if (false) {",
+     agent_suite, "a new class's file asked for before runs the tests from there on"),
     # A class the capture did not hold is let through only when nothing could have found it: each line
     # of that rule missing would skip the test that did.
     ('a listed directory does not hold a new class back', UNFOUND_CLASSES,

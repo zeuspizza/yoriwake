@@ -994,7 +994,8 @@ internal class TaskArtifacts(
         return InlineScan.Found(found)
     }
 
-    private fun ownRoots(): List<File> =
+    /** The class and resource directories this build's own modules and this task's tests are compiled to. */
+    fun ownRoots(): List<File> =
         (testOutputs + directories.filter(::isOwnOutput)).filter(File::isDirectory).distinct()
 
     /**

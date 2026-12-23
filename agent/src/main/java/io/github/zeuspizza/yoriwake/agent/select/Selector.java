@@ -1354,27 +1354,60 @@ public final class Selector {
     /**
      * Where each JVM's window for the moved classpath files opens: at its first read of one of them,
      * of an archive holding one, or of every file; at its first record when its reads were not
-     * recorded, or the map records no reads at all. A file that moved no JVM read opens none. Every
-     * read that opens one is added to {@code opening}.
+     * recorded, or the map records no reads at all. A file that moved no JVM read opens none. A
+     * directory, which ends in a {@code /}, opens one likewise where the JVM first listed it, and a
+     * file name, which starts with one, where it first asked for a resource so named. Every read or
+     * listing that opens one is added to {@code opening}.
      */
     private static Map<String, Integer> movedFileWindows(MapReader.Result map, List<MapReader.Entry> tests,
             Collection<String> moved, List<MapReader.FirstTouch> opening) {
         Map<String, Integer> opens = new HashMap<>();
         MapReader.ResourceReads reads = map.resourceReads();
+        MapReader.Listings listings = map.listings();
+        boolean directories = false;
+        for (String file : moved) {
+            directories |= file.endsWith("/") || file.startsWith("/");
+        }
+        // Outside the root project no listing leaves a row, so any JVM may have made one.
+        boolean anywhere = moved.contains(AgentContract.FIRST_TOUCH_ANY + "/");
         for (MapReader.Entry test : tests) {
             for (MapReader.Position position : map.positionsOf(test.testId())) {
                 if (reads == null || !reads.recorded(position.jvm())) {
                     opens.put(position.jvm(), 0);
                 }
+                if (directories && (anywhere || listings == null || !listings.recorded(position.jvm()))) {
+                    opens.put(position.jvm(), 0);
+                }
             }
         }
-        if (reads == null) {
-            return opens;
+        if (reads != null) {
+            for (MapReader.FirstTouch read : reads.reads()) {
+                if (readsMoved(read.className(), moved)) {
+                    opens.merge(read.jvm(), read.sequence(), Math::min);
+                    opening.add(read);
+                }
+            }
         }
-        for (MapReader.FirstTouch read : reads.reads()) {
-            if (readsMoved(read.className(), moved)) {
-                opens.merge(read.jvm(), read.sequence(), Math::min);
-                opening.add(read);
+        if (directories && listings != null) {
+            for (MapReader.FirstTouch listing : listings.directories()) {
+                if (AgentContract.FIRST_TOUCH_ANY.equals(listing.className())
+                        || moved.contains(listing.className() + "/")) {
+                    opens.merge(listing.jvm(), listing.sequence(), Math::min);
+                    opening.add(listing);
+                }
+            }
+            Set<String> files = new HashSet<>();
+            for (String file : moved) {
+                if (file.startsWith("/")) {
+                    files.add(file.toLowerCase(java.util.Locale.ROOT));
+                }
+            }
+            for (MapReader.FirstTouch asked : listings.names()) {
+                String name = asked.className().substring(asked.className().lastIndexOf('/') + 1);
+                if (files.contains("/" + name.toLowerCase(java.util.Locale.ROOT))) {
+                    opens.merge(asked.jvm(), asked.sequence(), Math::min);
+                    opening.add(asked);
+                }
             }
         }
         return opens;

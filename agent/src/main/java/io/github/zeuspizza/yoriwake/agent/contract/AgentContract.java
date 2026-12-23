@@ -172,7 +172,12 @@ public final class AgentContract {
     /**
      * Build-produced non-class files on the classpath whose content differs from the capture's, and
      * the build files a dependency bump accepted, by their {@link #RESOURCE_TOUCH_FILE} path, comma-separated. Each selects the tests from its
-     * first read on in every JVM that read it; a JVM whose reads were not recorded runs whole.
+     * first read on in every JVM that read it; a JVM whose reads were not recorded runs whole. One that
+     * ends in a {@code /} is a directory a class came to or a class source went from, or one above
+     * it, by its {@link #LISTING_TOUCH_FILE} path: it selects the tests from its first listing on in every
+     * JVM that listed it, and whole a JVM whose listings were not recorded. {@code *}{@code /} is a
+     * directory outside the root project, whose listings no JVM records. One that starts with a {@code /} is
+     * the name of a new class's class file or source file, and selects from the first {@link #LISTING_NAME} row so named on.
      */
     public static final String MOVED_FILES_PROPERTY = "yoriwake.change.movedFiles";
 
@@ -565,8 +570,9 @@ public final class AgentContract {
      * #LISTING_NAME} a class or source file asked for as a resource, by the name asked for, found or
      * not. {@link #FIRST_TOUCH_ANY} as the value stands for every one of its kind. Every JVM whose
      * listings were recorded has a {@link #LISTINGS_RECORDED} row with sequence 0 and no value; what one
-     * without it listed is unknown. The selector in the test JVM does not use it; the plugin does: a class the capture did not hold forces
-     * unless no JVM did anything here that could have found it.
+     * without it listed is unknown. A class the capture did not hold forces unless no JVM did anything
+     * here that could have found it, or, in the task's own test output, runs the tests from each JVM's
+     * first listing of a directory above it ({@link #MOVED_FILES_PROPERTY}).
      */
     public static final String LISTING_TOUCH_FILE = "listing-touch.tsv";
 
@@ -1229,7 +1235,8 @@ public final class AgentContract {
 
     /**
      * The test ran at or after its JVM first read a build-produced classpath file that moved since
-     * the capture, or in a JVM whose reads of such files were not recorded.
+     * the capture, or first listed a directory a class came to or a class source went from, or in
+     * a JVM whose reads or listings were not recorded.
      */
     public static final String RULE_SHARES_JVM_MOVED_CLASSPATH_FILE = "shares-jvm-moved-classpath-file";
 

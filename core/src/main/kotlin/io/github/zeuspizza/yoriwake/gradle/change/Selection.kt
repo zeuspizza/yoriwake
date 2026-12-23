@@ -367,6 +367,15 @@ internal class InlineWidening private constructor(
     }
 }
 
+/** [ListedDirectories.changed] once [widening] compared the classes; empty when it forces. */
+internal fun changedDirectories(mapDir: File, facts: ClasspathView, change: ChangeDetection.Change, widening: InlineWidening): Set<String> =
+    if (widening.forces) emptySet()
+    else ListedDirectories.changed(
+        change, widening.digest?.takeIf { it.silence == null }?.added,
+        TaskArtifacts(facts.classpathFiles(), facts.buildDirs.values, facts.testOutputFiles()),
+        facts.rootDir, CoverageDecoder.readClassDigests(mapDir)?.keys.orEmpty(),
+    )
+
 /** What the bytes comparison compares against on this call. */
 internal class DigestRule(
     /** The map's recorded table, from `CoverageDecoder.readClassDigests`. Null when it has none. */

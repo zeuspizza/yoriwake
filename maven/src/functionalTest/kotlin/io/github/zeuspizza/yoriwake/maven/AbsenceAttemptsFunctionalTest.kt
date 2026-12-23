@@ -479,4 +479,33 @@ class AbsenceAttemptsFunctionalTest {
         assertEquals("SKIPPED", rows.single { "CounterTest" in it[0] }[2], rows.toString())
         assertFalse("matched NO test" in output, output)
     }
+
+    @Test
+    fun `a new test class runs the test that lists the test classes, and no test of another fork`(@TempDir dir: File) {
+        val naming = "lib/src/test/java/dev/demo/lib/NamingTest.java" to """
+            package dev.demo.lib;
+            import java.nio.file.*;
+            class NamingTest {
+                @org.junit.jupiter.api.Test void everyTestClassIsNamedTest() throws Exception {
+                    try (var files = Files.walk(Path.of("target/test-classes"))) {
+                        org.junit.jupiter.api.Assertions.assertTrue(files.noneMatch(file -> file.endsWith("PeekCheck.class")));
+                    }
+                }
+            }
+        """.trimIndent() + "\n"
+        val project = committed(dir, "<reuseForks>false</reuseForks><includes><include>**/*Test.java</include><include>**/*Check.java</include></includes>", naming)
+        capture(project).succeeded()
+        File(project, "lib/src/test/java/dev/demo/lib/PeekCheck.java").writeText(
+            "package dev.demo.lib;\nclass PeekCheck {\n    private static final int ONE = 1;\n" +
+                "    @org.junit.jupiter.api.Test void one() { org.junit.jupiter.api.Assertions.assertEquals(1, ONE); }\n}\n",
+        )
+        git(project, "add", ".")
+        editOrphan(project)
+
+        val selecting = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1")
+
+        assertContains(selecting.output, "Running dev.demo.lib.NamingTest")
+        assertContains(selecting.output, "a test JVM listed")
+        assertFalse("Running dev.demo.lib.CounterTest" in selecting.output, selecting.output)
+    }
 }
