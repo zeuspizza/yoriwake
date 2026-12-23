@@ -16,4 +16,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "demo-android"
-include(":library")
+include(":library", ":core")

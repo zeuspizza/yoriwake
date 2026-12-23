@@ -38,6 +38,7 @@ import tomllib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import assert_recall  # noqa: E402  (narrowed_at_all lives with the gate, not in a second copy)
 import cost  # noqa: E402
+import first_build  # noqa: E402
 import maven_build  # noqa: E402
 import run  # noqa: E402  (coverage_only: which rules coverage alone applies, defined once)
 import own_processes  # noqa: E402
@@ -48,6 +49,12 @@ ROOT = os.path.dirname(BENCH)
 SCRATCH = os.path.join(BENCH, "logs")
 SUMMARY = os.path.join(SCRATCH, "sweep-summary.jsonl")
 os.makedirs(SCRATCH, exist_ok=True)
+
+
+def clean_build_failures(summaries):
+    """A line per project whose clean first build fails only with yoriwake."""
+    return [f"{s['project']} ({s['first_build'].get('phase')}): {s['first_build'].get('cause')}"
+            for s in summaries if (s.get("first_build") or {}).get("status") == first_build.OWN]
 
 
 def qualified(path):
@@ -285,6 +292,8 @@ def summarise(name, capture_mode="shared", shapes=run.DEFAULT_SHAPES, narrow_dep
         "shape_set": shapes,
         **sweep_fields(data, rows),
         "plugin_commit": data.get("plugin_commit"),
+        # The clean build with yoriwake that opened this project's sweep; None on an older file.
+        "first_build": data.get("first_build"),
         # How hard this project was asked, and out of how much. "16 of 1,059" and "16 of 18" are
         # different claims and a bare 16 reads the same either way.
         "sweep_limit": (limits[0] if len(limits) == 1 else
@@ -859,6 +868,10 @@ def main(argv=None):
               f"{', from its project file' if limit != args.limit else ''})", flush=True)
         reap()
         started = time.time()
+        scratch = run.results_location(run.RESULTS, SCRATCH, name, args.set,
+                                       narrow_dependencies=args.narrow_dependencies,
+                                       narrow_line_only=args.narrow_line_only)[1]
+        first_build.forget_record(scratch)
         with open(log, "w", encoding="utf-8") as handle:
             # NOT check=True. A sweep exits non-zero when nothing it mutated induced a failure,
             # which is a finding about that project and not a reason to abandon the twenty after it.
@@ -885,6 +898,8 @@ def main(argv=None):
         summary["arm"] = args.arm
         summary["exit"] = code
         summary["seconds"] = round(time.time() - started, 1)
+        # From the run itself, which may have stopped before it wrote a results file.
+        summary["first_build"] = first_build.read_record(scratch) or summary.get("first_build")
         summaries.append(summary)
         with open(SUMMARY, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(summary) + "\n")
@@ -988,6 +1003,14 @@ def main(argv=None):
         for line in setup_forced:
             print(f"  {line}", flush=True)
 
+    # YORIWAKE BROKE A CLEAN BUILD that passes without it. The rows after it stand, and the sweep
+    # is red for it at the end; reported here so no other gate's return hides it.
+    broke = clean_build_failures(summaries)
+    if broke:
+        print("\nprojects whose clean build fails only with yoriwake:", flush=True)
+        for line in broke:
+            print(f"  {line}", flush=True)
+
     # THE GATE. A row that entered no bucket is a row nobody can attribute, and the whole reason
     # this classification exists is that such a row used to be invisible: a refused run recorded
     # `selection-not-requested`, which the forced filter misses and the narrowed comparison never
@@ -1051,7 +1074,7 @@ def main(argv=None):
                   "induced a failure, so nothing here is evidence that selection did not skip a "
                   "failing test. This is not a pass.", flush=True)
             return 1
-    return 0
+    return 1 if broke else 0
 
 
 if __name__ == "__main__":

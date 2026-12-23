@@ -773,6 +773,34 @@ def case_the_replay_arm_names_projects_without_a_file_and_those_not_replayed_for
     return failures
 
 
+def case_a_first_build_is_kept_and_a_project_broken_by_itself_is_no_failure():
+    own = {"status": "fails-only-with-yoriwake", "phase": "before-tests", "cause": "no jar"}
+    with tempfile.TemporaryDirectory() as root:
+        art = os.path.join(root, "art")
+        _project(art, "okio", MISS)
+        _project(art, "moshi", MISS)
+        path = os.path.join(art, "okio", "recording.json")
+        with open(path, encoding="utf-8") as handle:
+            recording = json.load(handle)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({**recording, "first_build": own}, handle)
+        for arm in ("shared", "isolated"):
+            _outcome(art, "kafka", arm, "project-broken", "fails-without-yoriwake", "no such task")
+        code, summary = _merge([art, "--planned", "okio", "moshi", "kafka", "--missing",
+                                "kafka=it fails its own build without yoriwake too", "--arm",
+                                "full", "--isolated", "--out", os.path.join(root, "out")])
+        if code != 0:
+            return fail(f"a sweep without a broken project was refused: {summary}")
+        failures = 0
+        if summary["first_builds"] != {"okio": own}:
+            failures += fail(f"the first builds: {summary['first_builds']}")
+        broken = [e for e in _unmeasured(summary) if e[0] == "kafka"]
+        if broken != [("kafka", arm, None, "project-broken", "fails-without-yoriwake",
+                       "no such task") for arm in ("shared", "isolated")]:
+            failures += fail(f"the broken project's arms: {broken}")
+    return failures
+
+
 def case_a_completion_keeps_what_the_earlier_sweep_did_not_measure_of_projects_it_did_not_rerun():
     failures = 0
     with tempfile.TemporaryDirectory() as root:

@@ -634,6 +634,9 @@ jobs:
             exit 0
           fi
           declared=()
+          # The projects that build neither with yoriwake nor without: missing from the sweep, and no
+          # reason to fail it.
+          broken=()
           mkdir -p evidence
           started=$(date +%s)
           total=${#planned[@]}
@@ -659,6 +662,11 @@ jobs:
             list=""
             if [ -d "downloaded/record-$name" ]; then
               list=$(find "downloaded/record-$name" -path "*/$name/accepted.json" -print -quit)
+            fi
+            if [ -z "$list" ] && [ "$(jq -r '.status' "art/$name/arms/shared.json" 2>/dev/null)" = project-broken ]; then
+              echo "::warning::$name fails its own build without yoriwake too"
+              broken+=("$name=it fails its own build without yoriwake too")
+              continue
             fi
             if [ -z "$list" ]; then
               echo "::warning::$name: no accepted list; its record job failed"
@@ -714,7 +722,7 @@ jobs:
           done
           python3 bench/progress.py "$collected" "$total" projects "$started" merge
           missing_args=()
-          for entry in "${declared[@]+"${declared[@]}"}"; do missing_args+=(--missing "$entry"); done
+          for entry in "${declared[@]+"${declared[@]}"}" "${broken[@]+"${broken[@]}"}"; do missing_args+=(--missing "$entry"); done
           completes=()
           if [ -n "$COMPLETES" ]; then
             # The earlier run's newest draft: each merge attempt of a run adds a draft under the
@@ -767,12 +775,19 @@ jobs:
           # it makes this not the planned sweep.
           # Read apart from mapfile: a jq failure inside a process substitution would pass unseen
           # and leave the list empty, a green run.
-          listed=$(jq -r '.not_measured[]? | select(.status != "by-design")
+          listed=$(jq -r '.not_measured[]? | select(.status != "by-design" and .status != "project-broken")
             | "\(.project) \(.arm)\(if .slice then " " + .slice else "" end) (\(.cause))"' \
             "$(find merged -name sweep.json)")
           unmeasured=()
           [ -z "$listed" ] || mapfile -t unmeasured <<< "$listed"
-          partial=("${declared[@]+"${declared[@]}"}")
+          # Each project whose clean first build fails with yoriwake and not without: its rows stand,
+          # and the run fails after the release, as for an arm that measured nothing.
+          listed=$(jq -r '.first_builds // {} | to_entries[]
+            | select(.value.status == "fails-only-with-yoriwake")
+            | "\(.key) (\(.value.phase): \(.value.cause))"' "$(find merged -name sweep.json)")
+          unbuilt=()
+          [ -z "$listed" ] || mapfile -t unbuilt <<< "$listed"
+          partial=("${declared[@]+"${declared[@]}"}" "${broken[@]+"${broken[@]}"}")
           title="Benchmark sweep $RUN ($ARM arm)"
           notes="Merged results of sweep run $RUN, with the maps and decision records."
           if [ -n "$COMPLETES" ]; then
@@ -844,6 +859,11 @@ jobs:
 
           Not measured: $(printf '%s; ' "${unmeasured[@]}")"
           fi
+          if [ "${#unbuilt[@]}" -gt 0 ]; then
+            notes="$notes
+
+          Clean build fails only with yoriwake: $(printf '%s; ' "${unbuilt[@]}")"
+          fi
           # The tarball last: a draft holding it holds every part, so a completion never reads a
           # draft whose upload broke off. It goes to the draft this attempt created, named by the
           # URL it printed: a re-run attempt adds a draft under the same tag, so the tag may name
@@ -869,7 +889,7 @@ jobs:
           # fails must leave the last good draft. Nor when this attempt lacks a project, which an
           # earlier one may hold (its artifacts expired since). Drafts only, checked again at
           # deletion: one published since the listing stays.
-          if [ "${#declared[@]}" -gt 0 ]; then
+          if [ "${#declared[@]}" -gt 0 ] || [ "${#broken[@]}" -gt 0 ]; then
             echo "::warning::this attempt lacks a project; earlier drafts of $TAG are kept"
           else
             awk -F '\t' '$1 == "earlier" { print $2 }' drafts-of-run.tsv | while read -r stale; do
@@ -884,7 +904,10 @@ jobs:
           if [ "${#unmeasured[@]}" -gt 0 ]; then
             echo "::error::not measured: $(printf '%s; ' "${unmeasured[@]}")"
           fi
-          [ "${#declared[@]}" -eq 0 ] && [ "${#unmeasured[@]}" -eq 0 ]
+          if [ "${#unbuilt[@]}" -gt 0 ]; then
+            echo "::error::clean build fails only with yoriwake: $(printf '%s; ' "${unbuilt[@]}")"
+          fi
+          [ "${#declared[@]}" -eq 0 ] && [ "${#unmeasured[@]}" -eq 0 ] && [ "${#unbuilt[@]}" -eq 0 ]
       # The run page: one section per merged project. Also after the merge step failed for a missing
       # project or an unmeasured arm, which it does after the release; a fault here never turns the
       # sweep red.

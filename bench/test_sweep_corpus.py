@@ -13,7 +13,9 @@ returns instead of asserting would be collected by pytest and pass however many 
 single test_* entry point below asserts.
 """
 
+import contextlib
 import glob
+import io
 import json
 import os
 import re
@@ -1002,6 +1004,63 @@ def case_the_workflow_reads_each_project_s_flags_from_the_sweep_itself():
     if any(arg.startswith("/") for args in plan.values() for arg in args):
         failures += fail("a planned command names a path of this machine")
     return failures
+
+
+def case_a_clean_build_that_fails_only_with_yoriwake_fails_the_sweep_and_no_other_does():
+    build = lambda status: {"status": status, "phase": "before-tests", "cause": "no jar"}  # noqa: E731
+    found = sweep_corpus.clean_build_failures(
+        [{"project": "own", "first_build": build("fails-only-with-yoriwake")},
+         {"project": "broken", "first_build": build("fails-without-yoriwake")},
+         {"project": "flaky", "first_build": build("passed-again")},
+         {"project": "good", "first_build": {"status": "ok"}},
+         {"project": "older", "first_build": None}, {"project": "none"}])
+    return 0 if found == ["own (before-tests): no jar"] else fail(f"the failing projects: {found}")
+
+
+def case_a_sweep_ends_red_for_a_clean_build_of_a_run_that_wrote_no_results():
+    """`main` over a stubbed `run.py` that keeps its first build's record and stops."""
+    failures = 0
+    for status, wanted in (("fails-only-with-yoriwake", 1), ("fails-without-yoriwake", 0)):
+        with tempfile.TemporaryDirectory() as root:
+            scratch = os.path.join(root, "demo-android")
+            os.makedirs(scratch)
+
+            def stub(*_args, **_kwargs):
+                sweep_corpus.first_build.write_record(
+                    scratch, {"status": status, "phase": "before-tests", "cause": "no jar"})
+                return sweep_corpus.subprocess.CompletedProcess([], 1)
+
+            kept = (sweep_corpus.SCRATCH, sweep_corpus.SUMMARY, sweep_corpus.run.RESULTS,
+                    sweep_corpus.reap, sweep_corpus.subprocess.run, sweep_corpus.results_file)
+            sweep_corpus.SCRATCH, sweep_corpus.SUMMARY = root, os.path.join(root, "summary.jsonl")
+            sweep_corpus.reap, sweep_corpus.subprocess.run = (lambda: None), stub
+            sweep_corpus.results_file = lambda *_args, **_kwargs: os.path.join(root, "none.json")
+            try:
+                with contextlib.redirect_stdout(io.StringIO()) as said:
+                    code = sweep_corpus.main(["--only", "demo-android", "--no-isolated-arm"])
+            finally:
+                (sweep_corpus.SCRATCH, sweep_corpus.SUMMARY, sweep_corpus.run.RESULTS,
+                 sweep_corpus.reap, sweep_corpus.subprocess.run, sweep_corpus.results_file) = kept
+        if code != wanted or ("demo-android (before-tests): no jar" in said.getvalue()) != bool(wanted):
+            failures += fail(f"a first build {status}: exit {code}, {said.getvalue()[-300:]}")
+    return failures
+
+
+def case_every_full_sweep_builds_an_android_module_on_a_jvm_module():
+    """The clean first build shows a jar read before it was built only on a project of that shape."""
+    with contextlib.redirect_stdout(io.StringIO()) as printed:
+        code = sweep_corpus.main(["--arm", "full", "--print-commands"])
+    if code or "demo-android" not in [entry["project"] for entry in json.loads(printed.getvalue())]:
+        return fail("the full sweep does not plan demo-android")
+    sample = os.path.join(sweep_corpus.run.SOURCE, "samples", "demo-android")
+    def read(module):
+        with open(os.path.join(sample, module, "build.gradle.kts"), encoding="utf-8") as handle:
+            return handle.read()
+    library, core = read("library"), read("core")
+    if 'id("com.android.library")' not in library or 'project(":core")' not in library \
+            or "`java-library`" not in core or "com.android" in core:
+        return fail("demo-android's Android module no longer depends on a plain JVM module")
+    return 0
 
 
 def case_the_plan_names_the_checkout_each_record_job_hands_to_its_slices():

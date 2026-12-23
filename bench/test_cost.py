@@ -41,6 +41,9 @@ def case_the_worked_example_prices_a_timed_and_a_capped_row():
     if not 32 <= today["timed_row_minutes"] <= 36 or today["timed_rows"] != 16:
         failures += fail(f"a timed bitwarden-android row is {today['timed_row_minutes']} min, "
                          f"not about 34")
+    # Two recordings, a baseline per repeat and the preflight: 2 x 1000 + 2 x 500 + 700 s.
+    if today["fixed_hours"] != 1.03:
+        failures += fail(f"the fixed work is {today['fixed_hours']} h, not 1.03")
     capped = cost.project(BITWARDEN, 16, timing_cap=8, ground_truth="auto")
     if capped["timed_rows"] != 8 or not 19 <= capped["untimed_row_minutes"] <= 23:
         failures += fail(f"a bitwarden-android row past the cap is "

@@ -77,7 +77,8 @@ or "does not apply", never zero. Figures derived from these fields carry the cav
   or whose last budget pick named no class,
   once for the project, a replay of a project with no upstream history, a fixture or a Maven
   project), `cause` and `cause_detail` (at most 300 characters, or null). The cause is what the
-  arm's job wrote where it wrote one (`record-failed`, `recording-failed` with the exit and the
+  arm's job wrote where it wrote one (`record-failed`, `fails-only-with-yoriwake` where the first
+  build failed so and the recording after it too, `recording-failed` with the exit and the
   last line `run.py` printed, `out-of-time`, `too-few-minutes`, `slice-failed`, `replay-failed`,
   `maven`, `skipped` with the file's reason, `empty-pick`, `no-paired-rows` for an isolated or
   budget slice whose shared slice gave no row a ground truth, with the paired rows' statuses),
@@ -87,9 +88,15 @@ or "does not apply", never zero. Figures derived from these fields carry the cav
   other stamps or cannot be read), `not-replayed` (`commit-replay.json`'s reason). A project declared missing has one entry per planned arm. A
   completion keeps the earlier sweep's entries for the projects it did not re-run, and for a
   merged project it re-ran (one with an isolated or budget entry `not-measured`) that failed again.
-  Any entry other
-  than `by-design` makes the run red and its release PARTIAL; `missing` stays as it was. Absent
+  Status `project-broken`: the project reaches its tests neither with yoriwake nor without, so none
+  of its arms ran; the project is in `missing` too, the release is PARTIAL and the run is not red
+  for it, but for a reduced arm, which is refused short of a member. Any other entry than these
+  and `by-design` makes the run red and its release PARTIAL; `missing` stays as it was. Absent
   from a sweep merged before the field existed.
+- **Clean first builds** (`sweep.json`'s `first_builds`, from `merge.py`): each merged project's
+  `first_build` header field, below. One `fails-only-with-yoriwake` makes the run red after its
+  release is written; the project's rows stand. A run with `replay_only` does not report them.
+  Absent from a sweep merged before the field existed.
 - **Recall, split** (`sweep.json`'s `recall`, from `merge.py`): the shared arm over every merged
   project, fixtures included: `changes` where a miss was possible and the failures `induced` on
   them (`full_failures`), `missed` over every row, its `order_dependent` part (missed tests also in
@@ -215,6 +222,7 @@ failure would save more hours and keep fewer of those rows.
 | `capture_mode` | the arm run.py was asked for | every per-arm comparison |
 | `capture_budget`, `capture_picked_classes` | `--isolated-budget`, and the classes the plugin's pick (`isolated-pick` in the map) named; None on the other arms | the budget arm against the shared one |
 | `capture_picks` | one entry per budgeted recording, in order: its picked `classes` (sorted), its pick's `isolated_wall_seconds` and `predicted_extra`, the `recording-wall` record after it (`shared_wall_seconds`, `budgeted_wall_seconds`, `wall_isolated_seconds`; the record's budgeted figures are the last recording's whose isolated task ran, so they belong to this one only when `wall_isolated_seconds` equals `isolated_wall_seconds`) and the invocation's `capture_seconds`; None on the other arms | whether the pick holds from recording to recording, and within its budget |
+| `first_build` | the project's first build of the sweep: clean, with yoriwake applied, no arm chosen and the project's own configuration cache setting; also the discarded run that warms the daemon. `status` (`ok`; `fails-only-with-yoriwake`; `fails-without-yoriwake`; `passed-again`, a test that failed once in three builds; `undecided`, a dependency that did not resolve, a task the build lacks, or a build without yoriwake that was killed or ran no measured test), the `seconds` of each build made (`with`, `without`, `again`), and for any but `ok` the `phase` it failed in (`before-tests`, `tests`) and its `cause`. Also in the scratch directory's `first-build.json`, for a run that stopped before its results. `capture_seconds` follows a build that loaded yoriwake into the daemon since this field exists, and one that did not before it: recording overhead is not comparable across the two. None on a paired or control arm, and before the field existed | whether a fresh checkout builds with yoriwake, which no later build of a sweep can show |
 | `capture_max_parallel_forks` | `--isolated-forks` (default: cores); never above `max_parallel_forks`; None on the shared arm | overhead shared vs isolated (the isolated figure is not the host's layout) |
 | `max_parallel_forks` | the project file's cap on every build's test forks, both arms and every phase alike (`fork-cap.init.gradle`, which only lowers); None: the guest's own forks | which files ran fewer forks than the guest's CI would |
 | `paired_with` | `--pair-with`; each row is matched to its paired row per mutation, `(target, kind, index)`, and a paired file holding one mutation twice is refused (files written before 2026-10-08 matched by label, so two declarations of one name could take each other's ground truth) | provenance of the isolated rows' ground truth |

@@ -73,6 +73,7 @@ jobs:
     outputs:
       shards: ${{ steps.record.outputs.shards }}
       of: ${{ steps.record.outputs.of }}
+      broken: ${{ steps.record.outputs.broken }}
       isolated: ${{ steps.isolated-upload.outcome == 'success' }}
       # A budget map the slices measure: uploaded, and its last pick names a class. One that picked
       # none is not uploaded when its only recording exits 4, and is when it is the last of several;
@@ -191,10 +192,23 @@ jobs:
           mapfile -t args < <(jq -r '.[]' <<< "$ARGS")
           # Its last line is the cause of a failed record job's arms, named below.
           recording=$(date +%s)
+          code=0
           python3 bench/run.py "${args[@]}" --accepted-out "bench/logs/$NAME/accepted.json" 2>&1 \
-            | tee "$RUNNER_TEMP/record.log"
-          # The recording's wall time, its build included, which the budget step's limits scale.
-          echo $(( $(date +%s) - recording )) > "$RUNNER_TEMP/shared-seconds"
+            | tee "$RUNNER_TEMP/record.log" || code=$?
+          # The project reaches its tests neither with yoriwake nor without (bench/first_build.py):
+          # nothing to measure and no failure of the sweep's, so this job ends green, its arms named
+          # below.
+          if [ "$code" = 5 ]; then
+            echo "::warning::$NAME: $(sed '/^progress: /d' "$RUNNER_TEMP/record.log" | tail -n 1 | cut -c 1-300)"
+            { echo "broken=true"; echo "shards=[]"; echo "of=0"; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [ "$code" = 0 ] || exit "$code"
+          # The recording's wall time, its build included, which the budget step's limits scale. Not
+          # the builds a failed first build was made again in.
+          again=$(jq -r '[.seconds.without, .seconds.again | numbers] | add // 0 | floor' \
+            "bench/logs/$NAME/first-build.json" 2>/dev/null || true)
+          echo $(( $(date +%s) - recording - ${again:-0} )) > "$RUNNER_TEMP/shared-seconds"
           # Priced from what runners measured of this project in the last published sweep, when
           # it has rows there; else from this job's own header.
           priced=()
@@ -236,7 +250,7 @@ jobs:
       # the shared map and the daemons are warm; after the record's upload, so nothing it writes
       # reaches a slice. A fault or its timeout costs the project its line of that comparison.
       - name: ask the doctor about the recorded task
-        if: ${{ !inputs.replay_only }}
+        if: ${{ !inputs.replay_only && steps.record.outputs.broken != 'true' }}
         continue-on-error: true
         timeout-minutes: 10
         env:
@@ -264,7 +278,8 @@ jobs:
       # only when it lets the cache go, so every Gradle the wrapper fetched stops its daemons first.
       - name: pack the dependencies
         id: deps-pack
-        if: steps.deps.outputs.name != ''
+        # A project whose build broke resolved less than its next sweep needs.
+        if: steps.deps.outputs.name != '' && steps.record.outputs.broken != 'true'
         continue-on-error: true
         timeout-minutes: 15
         run: |
@@ -508,10 +523,12 @@ jobs:
           retention-days: 3
           path: ${{ runner.temp }}/isolated-failed/
       # A failed record job measures none of its arms, and the steps above that would have said so
-      # did not run: each planned arm without its outcome is named with the line run.py ended on.
+      # did not run: each planned arm without its outcome is named with the line run.py ended on. So
+      # is each arm of a project broken without yoriwake too, under a status that fails no sweep.
       - name: name the arms a failed record leaves unmeasured
-        if: failure()
+        if: failure() || steps.record.outputs.broken == 'true'
         env:
+          BROKEN: ${{ steps.record.outputs.broken }}
           NAME: ${{ fromJSON(inputs.project).project }}
           ARGS: ${{ toJSON(fromJSON(inputs.project).args) }}
           ISOLATED: ${{ inputs.isolated }}
@@ -527,6 +544,9 @@ jobs:
           budget_skipped=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("budget_capture_skipped", ""))' \
             "$(jq -r '.[0]' <<< "$ARGS")" || true)
           last=$(sed '/^progress: /d' "$RUNNER_TEMP/record.log" 2>/dev/null | tail -n 1 | cut -c 1-300 || true)
+          # Where yoriwake alone broke the first build and the capture after it, the first is the cause.
+          own=$(jq -r 'select(.status == "fails-only-with-yoriwake") | "\(.phase): \(.cause)"' \
+            "bench/logs/$NAME/first-build.json" 2>/dev/null | cut -c 1-300 || true)
           arms=()
           if [ "$REPLAY_ONLY" != true ]; then
             arms=(shared)
@@ -547,6 +567,12 @@ jobs:
             elif [ -n "$budget_skipped" ] && [ "$arm" = budget ]; then
               jq -n --arg arm "$arm" --arg status by-design --arg cause skipped \
                 --arg cause_detail "$(cut -c 1-300 <<< "$budget_skipped")" '$ARGS.named' > "$out"
+            elif [ "${BROKEN:-}" = true ]; then
+              jq -n --arg arm "$arm" --arg status project-broken --arg cause fails-without-yoriwake \
+                --arg cause_detail "$last" '$ARGS.named' > "$out"
+            elif [ -n "$own" ]; then
+              jq -n --arg arm "$arm" --arg status not-measured --arg cause fails-only-with-yoriwake \
+                --arg cause_detail "$own" '$ARGS.named' > "$out"
             else
               jq -n --arg arm "$arm" --arg status not-measured --arg cause record-failed \
                 --arg cause_detail "$last" '$ARGS.named' > "$out"
@@ -563,10 +589,10 @@ jobs:
           path: ${{ runner.temp }}/arms/
           if-no-files-found: ignore
           overwrite: true
-      # A record job that fails says why in its logs, not in the job's own output: the warm-up's
-      # build error, the stalled capture's last lines. Not named record-*, which the merge reads.
+      # A record job that fails, or whose project is broken by itself, says why in its logs, not in
+      # the job's own output: the first build's error, the stalled capture's last lines. Not named record-*, which the merge reads.
       # A person reads it to see why the record job failed.
-      - if: failure()
+      - if: failure() || steps.record.outputs.broken == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: failed-record-${{ fromJSON(inputs.project).project }}
@@ -876,7 +902,7 @@ jobs:
   # never its rows. The merge reads its file where there is one and names the project where not.
   replay:
     needs: record
-    if: inputs.commits != '0'
+    if: inputs.commits != '0' && needs.record.outputs.broken != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     continue-on-error: true

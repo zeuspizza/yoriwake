@@ -6281,7 +6281,7 @@ def case_real_commits_are_replayed_in_a_job_of_their_own_that_no_slice_waits_for
     # The job's own keys, read above its steps: the replay step's deeper-indented
     # `continue-on-error: true` would otherwise stand in for a deleted job-level one.
     header = replay.split("\n    steps:\n")[0] + "\n"
-    for needed in ("    needs: record\n", "    if: inputs.commits != '0'\n", "    continue-on-error: true\n",
+    for needed in ("    needs: record\n", "    if: inputs.commits != '0' && needs.record.outputs.broken != 'true'\n", "    continue-on-error: true\n",
                    "    timeout-minutes: 90\n"):
         if needed not in header:
             problems += fail(f"the replay job lacks {needed!r}")
@@ -6756,9 +6756,10 @@ def _release_stub(root):
 
 
 def _sweep_merge(root, plan, arm="full", split_bytes=None, isolated="off", not_measured=(),
-                 releases=(), upload_fails=False):
+                 releases=(), upload_fails=False, first_builds=None):
     """sweep.yml's merge step over `root/downloaded`, `merge.py` stubbed to record its arguments,
-    to refuse a reduced arm short of a member, as the real one does, and to report `not_measured`;
+    to refuse a reduced arm short of a member, as the real one does, and to report `not_measured`
+    and `first_builds`;
     `split_bytes` replaces the evidence parts' size, and `releases` is what the releases API lists
     before this attempt's draft."""
     with open(os.path.join(WORKFLOWS, "sweep.yml"), encoding="utf-8") as handle:
@@ -6781,7 +6782,8 @@ def _sweep_merge(root, plan, arm="full", split_bytes=None, isolated="off", not_m
         handle.write(f"import json, os, sys\njson.dump(sys.argv[1:], open({root!r} + '/merge-args', 'w'))\n"
                      "if 'reduced' in sys.argv and '--missing' in sys.argv: sys.exit(1)\n"
                      "os.makedirs('merged', exist_ok=True)\n"
-                     f"json.dump({{'missing': {{}}, 'not_measured': {list(not_measured)!r}}}, "
+                     f"json.dump({{'missing': {{}}, 'not_measured': {list(not_measured)!r}, "
+                     f"'first_builds': {first_builds or {}!r}}}, "
                      "open('merged/sweep.json', 'w'))\n")
     env = {**os.environ, "PATH": bin_dir + os.pathsep + os.environ.get("PATH", ""),
            "PLAN": json.dumps([{"project": n} for n in plan]), "ARM": arm, "RUN": "7",
@@ -6880,6 +6882,57 @@ def case_an_arm_that_measured_nothing_makes_the_sweep_partial_and_red_after_its_
             problems += fail(f"{[e['status'] for e in entries]}: exit {done.returncode}, {notes!r}")
         if [c.split()[-1] for c in calls[-1:]] != ["sweep-7.tar.gz"]:
             problems += fail(f"{[e['status'] for e in entries]}: the release was not up first: {calls}")
+    return problems
+
+
+def case_a_clean_build_only_yoriwake_breaks_turns_the_sweep_red_and_a_broken_project_does_not():
+    """The project whose clean first build fails only with yoriwake keeps its rows, is named, and
+    ends the run red once the release is up. One that fails without yoriwake too is missing from
+    the sweep, so its release is PARTIAL, and the run stays green."""
+    problems = 0
+    build = {"status": "fails-only-with-yoriwake", "phase": "before-tests", "cause": "no jar"}
+    for status, red in (("fails-only-with-yoriwake", True), ("fails-without-yoriwake", False),
+                        ("passed-again", False), ("undecided", False), ("ok", False)):
+        with tempfile.TemporaryDirectory() as root:
+            _recorded(root, "okio", 1, (1,))
+            done = _sweep_merge(root, ("okio",), first_builds={"okio": {**build, "status": status}})
+            notes = open(os.path.join(root, "gh-args")).read()
+            calls = open(os.path.join(root, "gh-calls")).read().splitlines()
+        if (done.returncode != 0) is not red or ("Clean build fails only with yoriwake: okio (before-tests: no jar)" in notes) is not red \
+                or ("::error::clean build fails only with yoriwake: okio" in done.stdout) is not red:
+            problems += fail(f"a first build {status}: exit {done.returncode}, {notes!r}")
+        if [c.split()[-1] for c in calls[-1:]] != ["sweep-7.tar.gz"] or "PARTIAL" in notes:
+            problems += fail(f"a first build {status}: the release is not whole: {calls}, {notes!r}")
+    broken = {"status": "project-broken", "cause": "fails-without-yoriwake", "cause_detail": "no task"}
+    entry = {**broken, "project": "kafka", "arm": "shared", "slice": None}
+    with tempfile.TemporaryDirectory() as root:
+        _recorded(root, "okio", 1, (1,))
+        arms = os.path.join(root, "downloaded", "arms-kafka", "kafka")
+        os.makedirs(arms)
+        with open(os.path.join(arms, "shared.json"), "w", encoding="utf-8") as handle:
+            json.dump(broken, handle)
+        done = _sweep_merge(root, ("okio", "kafka"), not_measured=[entry])
+        notes = open(os.path.join(root, "gh-args")).read()
+        asked = json.load(open(os.path.join(root, "merge-args")))
+    declared = "kafka=it fails its own build without yoriwake too"
+    if done.returncode != 0 or "::error::" in done.stdout:
+        problems += fail(f"a project broken without yoriwake too: exit {done.returncode}, {done.stdout}")
+    if declared not in asked or declared not in notes or "PARTIAL" not in notes:
+        problems += fail(f"a broken project is not declared: {asked}, {notes!r}")
+    return problems
+
+
+def case_a_record_job_ends_green_only_for_a_project_broken_without_yoriwake_too():
+    """run.py's exit 5 measures nothing and is no failure of the job; any other is one."""
+    problems = 0
+    for code in (5, 1, 3):
+        with tempfile.TemporaryDirectory() as root:
+            done, asked, outputs, _ = _record_step(root, False, exits=code)
+        green = code == 5
+        if (done.returncode == 0) is not green or asked is not None:
+            problems += fail(f"run.py exiting {code}: the step exited {done.returncode}, cut {asked}")
+        if outputs != ({"broken": "true", "shards": "[]", "of": "0"} if green else {}):
+            problems += fail(f"run.py exiting {code}: the job's outputs are {outputs}")
     return problems
 
 
@@ -7488,10 +7541,10 @@ def case_a_record_job_archives_the_checkout_the_plan_names():
     return problems
 
 
-def _record_step(root, published, budget_skipped=""):
+def _record_step(root, published, budget_skipped="", exits=0):
     """sweep-project.yml's record step for demo, `run.py` and `shard.py` stubbed; with `published`,
     the last published sweep has rows for demo, and `budget_skipped` is its file's skip of the
-    budget arm, under a paired one. What `shard.py` was asked, and the step's outputs."""
+    budget arm, under a paired one; `exits` is `run.py`'s exit status. What `shard.py` was asked, and the step's outputs."""
     with open(os.path.join(WORKFLOWS, "sweep-project.yml"), encoding="utf-8") as handle:
         script = _sweep_step(handle.read(), "\n      - name: record and cut into slices")
     bin_dir, bench = os.path.join(root, "bin"), os.path.join(root, "bench")
@@ -7504,7 +7557,7 @@ def _record_step(root, published, budget_skipped=""):
         handle.write("#!/bin/sh\ncase $1 in\n"
                      "  bench/run.py) mkdir -p bench/logs/demo bench/logs/evidence bench/results "
                      "bench/checkouts/demo; echo '{}' > bench/logs/demo/accepted.json; "
-                     "echo '{}' > bench/results/demo.json ;;\n"
+                     f"echo '{{}}' > bench/results/demo.json; exit {exits} ;;\n"
                      f'  bench/shard.py) printf "%s\\n" "$@" > "{root}/shard-args"; echo "[1,2,3]" ;;\n'
                      f'  -c) case $2 in *budget_capture_skipped*) echo "{budget_skipped}" ;; esac ;;\n'
                      "esac\n")
@@ -7771,10 +7824,14 @@ def case_a_failed_record_names_each_arm_it_leaves_unmeasured():
         script = _sweep_step(handle.read(), "\n      - name: name the arms a failed record leaves unmeasured")
     problems = 0
     with tempfile.TemporaryDirectory() as root:
-        def run(toml, written=None, **env):
+        def run(toml, written=None, first=None, **env):
             temp = os.path.join(root, "temp-" + str(len(os.listdir(root))))
             arms = os.path.join(temp, "arms", "p")
             os.makedirs(arms)
+            if first:
+                os.makedirs(os.path.join(temp, "bench", "logs", "p"))
+                with open(os.path.join(temp, "bench", "logs", "p", "first-build.json"), "w", encoding="utf-8") as handle:
+                    json.dump(first, handle)
             with open(os.path.join(temp, "record.log"), "w", encoding="utf-8") as handle:
                 # A progress line last, as a capture's heartbeat leaves one: never the cause.
                 handle.write("capturing p\nREFUSING: Central said 429\nprogress: p capture: 23 min\n")
@@ -7808,6 +7865,18 @@ def case_a_failed_record_names_each_arm_it_leaves_unmeasured():
         code, got = run('name = "p"\n', written={"budget": ran}, BUDGET="paired", ISOLATED="off", COMMITS="0")
         if code or got != {"shared": failed, "budget": ("ran", None, None)}:
             problems += fail(f"an arm already written was not left alone: {code} {got}")
+        broken = ("project-broken", "fails-without-yoriwake", "REFUSING: Central said 429")
+        code, got = run('name = "p"\n', BROKEN="true")
+        if code or got != {"shared": broken, "isolated": broken, "budget": broken, "replay": broken}:
+            problems += fail(f"a project broken without yoriwake too: {code} {got}")
+        # A capture that yoriwake breaks as it broke the first build: the first build's word is the cause.
+        for status, wanted in (("fails-only-with-yoriwake",
+                                ("not-measured", "fails-only-with-yoriwake", "before-tests: no jar")),
+                               ("ok", failed)):
+            code, got = run('name = "p"\n', first={"status": status, "phase": "before-tests", "cause": "no jar"},
+                            ISOLATED="off", BUDGET="off", COMMITS="0")
+            if code or got != {"shared": wanted}:
+                problems += fail(f"a failed record after a first build {status}: {code} {got}")
     return problems
 
 
@@ -8573,8 +8642,10 @@ CASES = (
     case_a_sweep_of_every_project_can_be_asked_for,
     case_a_sweep_without_inputs_runs_the_full_arm_of_every_project,
     case_a_record_job_archives_the_checkout_the_plan_names,
+    case_a_record_job_ends_green_only_for_a_project_broken_without_yoriwake_too,
     case_a_failed_project_is_declared_missing_and_the_rest_still_merge,
     case_an_arm_that_measured_nothing_makes_the_sweep_partial_and_red_after_its_release,
+    case_a_clean_build_only_yoriwake_breaks_turns_the_sweep_red_and_a_broken_project_does_not,
     case_each_project_s_slices_follow_its_own_record_and_the_merge_follows_them_all,
     case_a_record_job_prices_its_slices_from_the_last_published_sweep_when_it_has_rows,
     case_a_record_job_leaves_no_untracked_file_in_the_checkout_its_isolated_recording_builds,
