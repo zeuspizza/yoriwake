@@ -190,8 +190,8 @@ internal enum class RefusalKind(val token: String, val requested: Boolean = fals
     LATE_TASK_ACTION("late-task-action"),
 
     /**
-     * Under `javaAgentStrict`, the test JVM starts with a Java agent besides yoriwake's and JaCoCo's,
-     * whose rewrites of JDK methods no hook sees. A selecting or complement run runs everything;
+     * Under `javaAgentStrict`, the test JVM starts with a Java agent besides yoriwake's, JaCoCo's and
+     * the reviewed ones, whose rewrites of JDK methods no hook sees. A selecting or complement run runs everything;
      * detaching the agent from the test task lifts this.
      */
     JAVA_AGENT("java-agent"),

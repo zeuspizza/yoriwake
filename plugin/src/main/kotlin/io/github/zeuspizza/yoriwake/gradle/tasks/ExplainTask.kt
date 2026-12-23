@@ -80,6 +80,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.checkEnvironment
 import io.github.zeuspizza.yoriwake.gradle.wiring.environmentRefusal
 import io.github.zeuspizza.yoriwake.gradle.wiring.DeactivatedListener
 import io.github.zeuspizza.yoriwake.gradle.wiring.LastLook
+import io.github.zeuspizza.yoriwake.gradle.wiring.earlyClasspath
 import io.github.zeuspizza.yoriwake.gradle.wiring.environmentView
 import io.github.zeuspizza.yoriwake.gradle.wiring.foreignAgents
 import io.github.zeuspizza.yoriwake.gradle.wiring.extraTaskInputs
@@ -1049,13 +1050,14 @@ internal abstract class ExplainTask : DefaultTask() {
                 task.environment = environment
                 val strictStart = StrictStart.of(values)
                 task.environmentView.set(project.provider {
-                    environmentView(test, JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions), strictStart)
+                    environmentView(test, JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions), strictStart, earlyClasspath(test))
                 })
                 // What a `doFirst` adds later is the run's to find.
                 val strictRefusal = project.provider<Pair<RefusalKind, String>> {
                     if (strictStart.names.isEmpty()) null
                     else strictStart.refusal(
-                        foreignAgents(test, JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions)), LastLook.isWrapped(LastLook.actionNames(test)),
+                        foreignAgents(test, JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions), earlyClasspath(test)),
+                        LastLook.isWrapped(LastLook.actionNames(test)),
                     )
                 }
                 task.strictStartKind.set(strictRefusal.map { it.first.token })

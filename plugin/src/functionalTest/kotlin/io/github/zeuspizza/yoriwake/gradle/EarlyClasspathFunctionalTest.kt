@@ -89,6 +89,15 @@ class EarlyClasspathFunctionalTest : FunctionalTestSupport() {
         tasks.named<Test>("test") { dependsOn(stage, pack, unpack, rest, joined); inputs.files(measured.asFileTree.matching { include("*.jar") }) }
     """.trimIndent()
 
+    /** Under `-Pagent`, test JVMs that start with a Java agent yoriwake reviewed, whose class it looks for on their classpath. */
+    private val attaching = """
+        val agents by configurations.creating
+        dependencies { agents("net.bytebuddy:byte-buddy-agent:1.18.17") }
+        if (providers.gradleProperty("agent").isPresent) {
+            tasks.withType<Test>().configureEach { jvmArgs("-javaagent:" + agents.singleFile.absolutePath) }
+        }
+    """.trimIndent()
+
     /** `app`, whose tests use `lib` and whose second suite, run after them, uses `other` as well. */
     private fun sample(dir: File, transforms: String = rewriting, plugins: String = "") {
         build(
@@ -180,7 +189,7 @@ class EarlyClasspathFunctionalTest : FunctionalTestSupport() {
 
     @Test
     fun `nothing asks for a module's jar before the build made it, whatever the run`(@TempDir dir: File) {
-        sample(dir, rewriting + "\n" + copying)
+        sample(dir, rewriting + "\n" + copying + "\n" + attaching)
         val suites = arrayOf(":app:test", ":app:integrationTest")
         runner(dir, *suites).build()
         val early = File(dir, ".gradle/early.txt")
@@ -190,6 +199,8 @@ class EarlyClasspathFunctionalTest : FunctionalTestSupport() {
             // The content of a changed path a tag may name, or the tests may have written, is judged by the classpath.
             "selecting past written files" to arrayOf(*suites, *selecting, "-Pyoriwake.testWrittenPathsUnread"),
             "explaining beside a selecting run" to arrayOf(":app:yoriwakeExplainTest", *suites, *selecting, "-Pyoriwake.testWrittenPathsUnread"),
+            "explaining beside a selecting run whose test JVM starts with an agent" to
+                arrayOf(":app:yoriwakeExplainTest", *suites, *selecting, "-Pyoriwake.javaAgentStrict", "-Pagent"),
             "observing" to arrayOf(*suites, "-Pyoriwake.observe", "-Pyoriwake.base=HEAD"),
             "budgeted" to arrayOf(*suites, "-Pyoriwake.isolatedCaptureBudget=3x"),
             "explaining" to arrayOf(":app:yoriwakeExplainTest", *suites, "-Pyoriwake.base=HEAD"),

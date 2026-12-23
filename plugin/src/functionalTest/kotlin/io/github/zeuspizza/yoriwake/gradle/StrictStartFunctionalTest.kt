@@ -9,6 +9,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * The strict settings that judge how a test JVM starts: under one, a run whose test task shows its
@@ -157,6 +158,100 @@ class StrictStartFunctionalTest : FunctionalTestSupport() {
 
         val set = runner(dir, "yoriwakeDoctorTest", "-Pagent=argument", agentStrict).build().output
         assertFalse("javaAgentStrict closes a gap" in set, set)
+    }
+
+    /** The released agents `-Pagents=` names, comma-separated, attached to the test JVM. */
+    private val releasedAgents = """
+        val released = configurations.create("released") { isTransitive = false }
+        dependencies {
+            testImplementation("org.mockito:mockito-core:5.25.0")
+            "released"("org.mockito:mockito-core:5.25.0")
+            "released"("net.bytebuddy:byte-buddy-agent:1.18.17")
+            "released"("org.jetbrains.kotlinx:kover-jvm-agent:0.9.11")
+        }
+        val coverageOptions = file("kover.args")
+        val names = providers.gradleProperty("agents").get().split(",").filter(String::isNotEmpty)
+        tasks.test {
+            names.forEach { name ->
+                val jar = released.files.single { it.name.startsWith(name + "-") }.absolutePath
+                jvmArgs("-javaagent:" + jar + if (name == "kover-jvm-agent") "=file:" + coverageOptions.absolutePath else "")
+            }
+        }
+    """.trimIndent()
+
+    /** Mocks the class whose opens yoriwake hooks, before ReadsTest opens Delta's class file through it. */
+    private val mockThenRead = arrayOf(
+        "src/main/java/dev/sample/Delta.java" to "package dev.sample;\npublic class Delta { public int one() { return 1; } }\n",
+        "src/test/java/dev/sample/MocksTest.java" to """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            import static org.mockito.Mockito.*;
+            class MocksTest {
+                @Test void mocks() throws Exception {
+                    java.io.FileInputStream stream = mock(java.io.FileInputStream.class);
+                    when(stream.read()).thenReturn(7);
+                    assertEquals(7, stream.read());
+                    Alpha alpha = mock(Alpha.class);
+                    when(alpha.twice(1)).thenReturn(5);
+                    assertEquals(5, alpha.twice(1));
+                }
+            }
+        """.trimIndent(),
+        "src/test/java/dev/sample/ReadsTest.java" to """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertTrue;
+            class ReadsTest {
+                @Test void reads() throws Exception {
+                    try (java.io.InputStream in = new java.io.FileInputStream("build/classes/java/main/dev/sample/Delta.class")) {
+                        assertTrue(in.readAllBytes().length > 0);
+                    }
+                }
+            }
+        """.trimIndent(),
+    )
+
+    /** Each test and the classes the map says it executed. */
+    private fun recordedClasses(dir: File) = File(selectionRecord(dir).parentFile, "coverage.tsv").readLines()
+        .filter { "[method:" in it }.map { it.split('\t') }
+        .associate { columns -> columns.first { "[method:" in it } to columns[2] }
+
+    @Test
+    fun `under javaAgentStrict a reviewed release of a well-known agent leaves selection as it is without one`(@TempDir root: File) {
+        var alone: Map<String, String>? = null
+        for (agents in listOf("", "mockito-core", "byte-buddy-agent", "kover-jvm-agent,mockito-core")) {
+            val dir = File(root, "with-" + agents.replace(',', '-')).apply { mkdirs() }
+            sample(dir, releasedAgents, "kover.args" to "report.file=build/kover.ic\n", *mockThenRead)
+            val attached = "-Pagents=$agents"
+            runner(dir, "test", agentStrict, attached).build()
+            val recorded = recordedClasses(dir)
+            assertTrue(recorded.values.any { "Beta" in it }, "$agents: $recorded")
+            assertEquals(alone ?: recorded, recorded, agents)
+            alone = recorded
+
+            // Only the read says that ReadsTest depends on Delta, through a hook in the class MocksTest mocked.
+            File(dir, "src/main/java/dev/sample/Delta.java").writeText("package dev.sample;\npublic class Delta { public int one() { return 2; } }\n")
+            commit(dir, "change delta")
+            val delta = runner(dir, "test", SELECT, BASE, agentStrict, attached).build().output
+            assertEquals(setOf("dev.sample.ReadsTest"), ranTests(dir), "$agents:\n$delta")
+            assertNull(refusal(dir), "$agents:\n$delta")
+
+            // Every test from the first that loads Beta on may see it; AlphaTest ran before.
+            commitChangeToBeta(dir)
+            val beta = runner(dir, "test", SELECT, BASE, agentStrict, attached).build().output
+            assertEquals(reached + setOf("dev.sample.MocksTest", "dev.sample.ReadsTest"), ranTests(dir), "$agents:\n$beta")
+            assertNull(refusal(dir), "$agents:\n$beta")
+
+            val doctor = runner(dir, "yoriwakeDoctorTest", attached).build().output
+            assertFalse("javaAgentStrict closes a gap" in doctor, "$agents:\n$doctor")
+
+            if (agents != "mockito-core") continue
+            // A test may need the agent itself, so one that is gone runs every test once.
+            val gone = runner(dir, "test", SELECT, BASE, agentStrict, "-Pagents=").build().output
+            assertEquals("environment-changed", refusal(dir), gone)
+            assertContains(gone, "started with the reviewed Java agents mockito-core-5.25.0.jar when the map was recorded and none now")
+        }
     }
 
     /**

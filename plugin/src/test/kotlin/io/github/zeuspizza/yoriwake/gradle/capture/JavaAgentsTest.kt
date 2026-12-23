@@ -5,19 +5,24 @@ import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.nio.file.Files
+import java.util.jar.Attributes
+import java.util.jar.JarOutputStream
+import java.util.jar.Manifest
+import java.util.zip.ZipEntry
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
-/** Which Java agents a test JVM starts with besides yoriwake's and JaCoCo's, wherever they are attached. */
+/** Which Java agents a test JVM starts with besides yoriwake's, JaCoCo's and the reviewed ones, wherever they are attached. */
 class JavaAgentsTest {
 
     @TempDir
     lateinit var dir: File
 
-    private fun named(vararg arguments: String, environment: Map<String, String?> = emptyMap()) =
-        JavaAgents.foreign(StartOptions.of(arguments.toList(), environment, dir)).map { it.toString() }
+    private fun named(vararg arguments: String, environment: Map<String, String?> = emptyMap(), classpath: List<File> = emptyList()) =
+        JavaAgents.read(StartOptions.of(arguments.toList(), environment, dir)) { classpath }.foreign.map { it.toString() }
 
     @Test
     fun `yoriwake's and JaCoCo's agents do not count, in any version, with options or without`() {
@@ -43,6 +48,109 @@ class JavaAgentsTest {
         )
     }
 
+    /** A jar named [name] whose manifest starts [premainClass], or says nothing of an agent where that is null. */
+    private fun agentJar(name: String, premainClass: String?, at: File = dir): String {
+        val manifest = Manifest()
+        manifest.mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
+        premainClass?.let { manifest.mainAttributes.putValue("Premain-Class", it) }
+        return File(at, name).also { JarOutputStream(it.outputStream(), manifest).close() }.path
+    }
+
+    private val mockito = "org.mockito.internal.PremainAttach"
+
+    @Test
+    fun `a reviewed release of a well-known agent does not count, wherever it is attached and with options or without`() {
+        val jars = listOf(
+            agentJar("mockito-core-5.14.0.jar", mockito), agentJar("mockito-core-5.25.0.jar", mockito),
+            agentJar("byte-buddy-agent-1.14.0.jar", "net.bytebuddy.agent.Installer"),
+            agentJar("byte-buddy-agent-1.18.17.jar", "net.bytebuddy.agent.Installer"),
+            agentJar("kover-jvm-agent-0.9.0.jar", "kotlinx.kover.jvmagent.KoverJvmAgentPremain") + "=file:/x/kover.args",
+            agentJar("kover-jvm-agent-0.9.11.jar", "kotlinx.kover.jvmagent.KoverJvmAgentPremain"),
+        ).map { "-javaagent:$it" }
+
+        assertEquals(emptyList(), named(*jars.toTypedArray(), environment = mapOf("JAVA_TOOL_OPTIONS" to jars.first())))
+        assertEquals(
+            listOf("probe.jar"), named(jars.first(), "-javaagent:/x/probe.jar", *jars.drop(1).toTypedArray()),
+            "one beside them still counts",
+        )
+    }
+
+    @Test
+    fun `an agent only its name or only its manifest tells is unknown, as is a release nobody reviewed`() {
+        val counted = listOf(
+            agentJar("mockito-core-5.25.0.jar", "shaded.org.mockito.internal.PremainAttach"),
+            agentJar("kover-jvm-agent-0.9.11.jar", null),
+            agentJar("byte-buddy-agent-1.18.17.jar", mockito),
+            agentJar("mockito.jar", mockito), agentJar("mockito-core.jar", mockito), agentJar("test-mockito-core-5.25.0.jar", mockito),
+            agentJar("mockito-core-5.25.0", mockito), agentJar("mockito-core-5.25.0-all.jar", mockito),
+            agentJar("mockito-core-5.13.0.jar", mockito), agentJar("mockito-core-99.0.0.jar", mockito),
+            File(dir, "mockito-core-5.20.0.jar").apply { writeText("no jar") }.path,
+            File(dir, "mockito-core-5.21.0.jar").path,
+        )
+        for (jar in counted) assertEquals(listOf(File(jar).name), named("-javaagent:$jar"), jar)
+
+        val directory = File(dir, "mockito-core-5.22.0.jar").apply { mkdirs() }
+        assertEquals(listOf(directory.name), named("-javaagent:$directory"), "a directory")
+    }
+
+    @Test
+    fun `a reviewed agent given by a relative path counts, as the test JVM resolves it from its own directory`() {
+        val here = File("").absoluteFile
+        val jar = File(agentJar("mockito-core-5.23.0.jar", mockito, Files.createTempDirectory(here.toPath(), "agent").toFile()))
+        try {
+            assertEquals(emptyList(), named("-javaagent:$jar"))
+            assertEquals(listOf(jar.name), named("-javaagent:${jar.relativeTo(here)}"))
+        } finally {
+            jar.parentFile.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a reviewed agent counts where the test classpath holds another copy of the class it starts`() {
+        val agent = "-javaagent:" + agentJar("mockito-core-5.20.0.jar", mockito)
+        fun holding(name: String) = File(dir, "classpath/$name").apply {
+            parentFile.mkdirs()
+            JarOutputStream(outputStream()).use { it.putNextEntry(ZipEntry("org/mockito/internal/PremainAttach.class")) }
+        }
+        val other = File(dir, "classpath/other.jar").apply { parentFile.mkdirs(); JarOutputStream(outputStream()).use { it.putNextEntry(ZipEntry("a/B.class")) } }
+        val reviewed = holding("mockito-core-5.25.0.jar")
+        val classes = File(dir, "classes").apply { File(this, "org/mockito/internal").mkdirs(); File(this, "org/mockito/internal/PremainAttach.class").writeText("") }
+
+        assertEquals(emptyList(), named(agent, classpath = listOf(other, File(dir, "missing"), reviewed, holding("mockito-core-99.0.0.jar"))))
+        assertEquals(listOf("mockito-core-5.20.0.jar"), named(agent, classpath = listOf(holding("mockito-core-99.0.0.jar"), reviewed)))
+        assertEquals(listOf("mockito-core-5.20.0.jar"), named(agent, classpath = listOf(classes, reviewed)))
+
+        val kover = "-javaagent:" + agentJar("kover-jvm-agent-0.9.9.jar", "kotlinx.kover.jvmagent.KoverJvmAgentPremain")
+        val copy = File(dir, "classpath/kover.jar").apply {
+            JarOutputStream(outputStream()).use { it.putNextEntry(ZipEntry("kotlinx/kover/jvmagent/KoverJvmAgentPremain.class")) }
+        }
+        assertEquals(emptyList(), named(kover, classpath = listOf(copy)), "its manifest puts its own jar on the boot class path")
+    }
+
+    @Test
+    fun `a recording says which reviewed agents it started with, and an agent without a jar is named so`() {
+        val jars = listOf(agentJar("mockito-core-5.20.0.jar", mockito), agentJar("byte-buddy-agent-1.17.0.jar", "net.bytebuddy.agent.Installer"))
+        val read = JavaAgents.read(StartOptions.of(jars.map { "-javaagent:$it" } + "-javaagent:", emptyMap(), dir)) { emptyList() }
+
+        assertEquals(listOf("byte-buddy-agent-1.17.0.jar", "mockito-core-5.20.0.jar"), read.reviewed)
+        assertEquals(listOf("(no jar named)"), read.foreign.map { it.toString() })
+        assertEquals(
+            mapOf("strict.javaAgentStrict" to "none", "strict.reviewedAgents" to "byte-buddy-agent-1.17.0.jar, mockito-core-5.20.0.jar"),
+            StrictStart(javaAgent = true).components(emptyList(), reviewed = read.reviewed),
+        )
+        assertEquals(emptyMap(), StrictStart().components(emptyList(), reviewed = read.reviewed))
+    }
+
+    @Test
+    fun `Mockito's agent counts where a property has it rewrite static initializers`() {
+        val agent = "-javaagent:" + agentJar("mockito-core-5.25.0.jar", mockito)
+
+        assertEquals(listOf("mockito-core-5.25.0.jar"), named(agent, "-Dmockito.suppress.clinit=dev.sample.*"))
+        assertEquals(listOf("mockito-core-5.25.0.jar"), named(agent, environment = mapOf("_JAVA_OPTIONS" to "-Dmockito.suppress.clinit=a.B")))
+        assertEquals(listOf("mockito-core-5.25.0.jar"), named(agent, "-Dmockito.suppress.clinit"))
+        assertEquals(emptyList(), named(agent, "-Dmockito.other=1"))
+    }
+
     @Test
     fun `argument files and the variables a JVM reads options from are read`() {
         File(dir, "test.args").writeText("-Xmx1g\n\"-javaagent:/a b/in-file.jar\"\n")
@@ -63,9 +171,9 @@ class JavaAgentsTest {
 
     @Test
     fun `only the setting makes an agent refuse, and the refusal names it and where it comes from`() {
-        val agents = JavaAgents.foreign(
+        val agents = JavaAgents.read(
             StartOptions.of(listOf("-javaagent:/x/apm.jar"), mapOf("JAVA_TOOL_OPTIONS" to "-javaagent:/y/other.jar"), dir),
-        )
+        ) { emptyList() }.foreign
 
         assertNull(StrictStart().refusal(agents))
         assertNull(StrictStart(javaAgent = true).refusal(emptyList()))

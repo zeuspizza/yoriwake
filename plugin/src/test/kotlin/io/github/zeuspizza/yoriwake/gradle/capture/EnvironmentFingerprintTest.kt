@@ -443,6 +443,18 @@ class EnvironmentFingerprintTest {
     }
 
     @Test
+    fun `a reviewed agent there at only one of two runs is a change, and no gap`() {
+        fun started(reviewed: String) = view().copy(plain = mapOf("strict.javaAgentStrict" to "none", "strict.reviewedAgents" to reviewed))
+        recordedUnder(started("mockito-core-5.25.0.jar"))
+
+        assertFalse(EnvironmentFingerprint.strictFound(mapDir))
+        assertEquals(Verdict.Matches, EnvironmentFingerprint.check(mapDir, started("mockito-core-5.25.0.jar"), rules()).verdict)
+        assertEquals(Verdict.Matches, EnvironmentFingerprint.check(mapDir, strict(null), rules()).verdict)
+        val gone = assertIs<Verdict.Changed>(EnvironmentFingerprint.check(mapDir, started("none"), rules()).verdict)
+        assertContains(gone.reason, "the test JVM started with the reviewed Java agents mockito-core-5.25.0.jar when the map was recorded and none now")
+    }
+
+    @Test
     fun `what is found after the environment was read replaces only its own component`() {
         EnvironmentFingerprint.writePending(mapDir, strict("none"), rules())
         val before = EnvironmentFingerprint.readPending(mapDir)!!

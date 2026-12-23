@@ -652,6 +652,8 @@ class DoctorGapsTest {
         assertEquals("yoriwake { javaAgentStrict = true }", offered.line)
         assertTrue("mockito-core-5.14.2.jar" in offered.details, offered.details.toString())
         assertTrue(closes(facts(emptyList())).isEmpty(), "no other agent")
+        val unnamed = task.copy(hostEvidence = mapOf(SettingsCatalog.javaAgentStrict.closes!!.token to listOf("(no jar named)")))
+        assertTrue(closes(unnamed).isEmpty(), "a jar only a later build phase names")
         assertTrue(closes(task.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.javaAgentStrict.name to true)))).isEmpty())
     }
 

@@ -29,14 +29,16 @@ internal data class StrictStart(
 
     /**
      * What a map recorded by a test JVM started with [agents], by a task whose actions the build
-     * [wrapped] or not, says of each setting that is on.
+     * [wrapped] or not, says of each setting that is on. [reviewed] are the reviewed agents beside
+     * them; null where they are not to be compared.
      */
-    fun components(agents: List<JavaAgents.Found>, wrapped: Boolean = false): Map<String, String> = listOfNotNull(
+    fun components(agents: List<JavaAgents.Found>, wrapped: Boolean = false, reviewed: List<String>? = null): Map<String, String> = listOfNotNull(
         (SettingsCatalog.javaAgentStrict.name to found(agents.map(JavaAgents.Found::jar))).takeIf { javaAgent },
         // The test JVM looks for this gap itself, so a map says only that it did.
         (SettingsCatalog.nestedLauncherStrict.name to EnvironmentFingerprint.NOTHING_FOUND).takeIf { nestedLauncher },
         (SettingsCatalog.wrappedActionsStrict.name to if (wrapped) "wrapped actions" else EnvironmentFingerprint.NOTHING_FOUND).takeIf { wrappedActions },
-    ).associate { (name, value) -> EnvironmentFingerprint.STRICT + name to value }
+    ).associate { (name, value) -> EnvironmentFingerprint.STRICT + name to value } +
+        if (javaAgent && reviewed != null) mapOf(EnvironmentFingerprint.REVIEWED_AGENTS to found(reviewed)) else emptyMap()
 
     /** Why a run whose test JVM starts with [agents], its actions [wrapped] or not, may not leave tests out, or null when it may. */
     fun refusal(agents: List<JavaAgents.Found>, wrapped: Boolean = false): Pair<RefusalKind, String>? = when {

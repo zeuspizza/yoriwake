@@ -173,7 +173,10 @@ class DoctorMojo : AbstractMojo() {
                             .map { it.basedir.relativeTo(root).invariantSeparatorsPath }.filter(String::isNotEmpty).sorted(),
                         SettingsCatalog.ideStateStrict.closes!!.token to memo.tracked?.ideFiles.orEmpty(),
                         SettingsCatalog.javaAgentStrict.closes!!.token to runCatching {
-                            fork.foreignAgents(project, configuration, Recording.arguments(fork.resolved(project, fork.argLine(project, configuration)).orEmpty()))
+                            fork.agents(
+                                project, configuration, Recording.arguments(fork.resolved(project, fork.argLine(project, configuration)).orEmpty()),
+                                classpath.getOrDefault(emptyList()),
+                            ).foreign
                         }.getOrDefault(emptyList()).map { it.toString() },
                         SettingsCatalog.nestedLauncherStrict.closes!!.token to listOfNotNull(
                             runCatching {
