@@ -1452,6 +1452,12 @@ in 0.10.0 too.
   that names the file is a resource of the tested module that is compressed, or in an encoding that
   does not keep ASCII bytes as they are and is not UTF-16, the name is not found, and an edit to the
   file is dropped when nothing else keeps it. Pin the tests concerned with `alwaysRun`.
+- **A database file the build generates onto the test classpath** (0.11.0 too). Tests that open it only
+  through a reviewed native driver, such as SQLite's, are not seen to read it, and a change of it alone
+  leaves them out. Pin them with `alwaysRun`.
+- **A file that was missing is added in another letter case than a test asked for it in** (0.11.0 too),
+  on a file system that ignores case, as on macOS and Windows. The two names count as two files. Pin the
+  test with `alwaysRun`.
 
 **Can leave out a test, only with a setting you turned on:**
 
