@@ -329,7 +329,7 @@ CLASS_FILE_CEILING = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/c
 JACOCO_SWAP = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/JacocoSwap.kt"
 COORDINATE_DIFF = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/CoordinateDiff.kt"
 DEPENDENCY_RULE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/DependencyRule.kt"
-SECRET_PARTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/SecretParts.kt"
+VALUE_PARTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/SecretParts.kt"
 MACHINE_DEFAULTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/MachineDefaults.kt"
 NAMED_TEXT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/NamedText.kt"
 REAL_PLACE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/RealPlace.kt"
@@ -7727,12 +7727,12 @@ MUTATIONS = [
      "            val names = s.extension { it.environmentInclude.getOrElse(emptyList()) }.orEmpty()",
      "            val names = emptyList<String>()",
      functional_suite, "a listed variable with another value runs everything"),
-    ("a system property's value is stored in plain text", SECRET_PARTS,
+    ("a system property's value is stored in plain text", VALUE_PARTS,
      "} + (component to EnvironmentFingerprint.digest(salt, component, rest))",
      "} + (component to rest.ifEmpty { \"-\" })",
      functional_suite, "another value of a system property runs everything, and no value is printed or stored"),
     # SECRETS IN A MAP. Whoever reads a map can test guesses against a digest it can recompute.
-    ("a secret stays in the digest of a text it is part of", SECRET_PARTS,
+    ("a secret stays in the digest of a text it is part of", VALUE_PARTS,
      "component, text, normalize, { protection.hide(it.names, it.file, known) },",
      "component, text, normalize, { null },",
      unit_suite, "with a key, or with the names listed, the right guess is found nowhere and neither the value nor the key is written"),
@@ -7780,11 +7780,11 @@ MUTATIONS = [
      "            openEnded && !value.isNullOrEmpty() -> UNTOLD",
      "            false -> UNTOLD",
      unit_suite, "a withheld option whose end is not told hides nothing of what follows it"),
-    ("text written after a withheld option is not told", SECRET_PARTS,
+    ("text written after a withheld option is not told", VALUE_PARTS,
      "                part.openEnded && ValueDigests.isWithheld(form)",
      "                false && ValueDigests.isWithheld(form)",
      unit_suite, "a withheld option whose end is not told hides nothing of what follows it"),
-    ("two secrets that change places compare the same", SECRET_PARTS,
+    ("two secrets that change places compare the same", VALUE_PARTS,
      '            "\\u0001$normalized\\u0001"',
      '            "\\u0001"',
      unit_suite, "two secrets that change places are a change"),
