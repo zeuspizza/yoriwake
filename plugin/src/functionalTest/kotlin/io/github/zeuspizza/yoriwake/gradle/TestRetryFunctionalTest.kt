@@ -117,6 +117,52 @@ class TestRetryFunctionalTest : FunctionalTestSupport() {
         }
     """.trimIndent()
 
+    /**
+     * `aSibling` comes first and reaches no more than the other test: only a failure in the recording
+     * selects it alone. By name both classes run before anything loads Zeta, so a Zeta change selects
+     * none of their tests.
+     */
+    private fun siblingFirst(name: String, flips: String) = "src/test/java/dev/sample/$name.java" to """
+        package dev.sample;
+        import org.junit.jupiter.api.MethodOrderer;
+        import org.junit.jupiter.api.Nested;
+        import org.junit.jupiter.api.Test;
+        import org.junit.jupiter.api.TestMethodOrder;
+        import static org.junit.jupiter.api.Assertions.assertEquals;
+        import static org.junit.jupiter.api.Assertions.fail;
+        @TestMethodOrder(MethodOrderer.MethodName.class)
+        class $name {
+            @Test void aSibling() throws Exception {
+                assertEquals(2, new Alpha().twice(1));
+                if (Script.failsNow("$name.aSibling")) fail("armed to fail this execution");
+            }
+            $flips
+        }
+    """.trimIndent()
+
+    private val flipLastTest = siblingFirst(
+        "FlipLastTest",
+        """
+            @Test void flips() throws Exception {
+                assertEquals(2, new Alpha().twice(1));
+                if (Script.failsNow("FlipLastTest.flips")) fail("armed to fail this execution");
+            }
+        """.trim(),
+    )
+
+    /** Its one failing test is nested, so the retry names the inner class alone. */
+    private val flipInsideTest = siblingFirst(
+        "FlipInsideTest",
+        """
+            @Nested class Inner {
+                @Test void flips() throws Exception {
+                    assertEquals(2, new Alpha().twice(1));
+                    if (Script.failsNow("FlipInsideTest.flips")) fail("armed to fail this execution");
+                }
+            }
+        """.trim(),
+    )
+
     private val zetaTest = "src/test/java/dev/sample/ZetaTest.java" to """
         package dev.sample;
         import org.junit.jupiter.api.Test;
@@ -168,9 +214,9 @@ class TestRetryFunctionalTest : FunctionalTestSupport() {
         committed(dir)
     }
 
-    private fun sampleRetriedBy(retrying: String, dir: File) {
-        if (retrying == TEST_RETRY) return sample(dir)
-        sample(dir, develocityRetryBuild)
+    private fun sampleRetriedBy(retrying: String, dir: File, vararg extra: Pair<String, String>) {
+        if (retrying == TEST_RETRY) return sample(dir, extra = extra)
+        sample(dir, develocityRetryBuild, *extra)
         File(dir, "settings.gradle.kts").writeText(
             "plugins { id(\"com.gradle.develocity\") version \"4.6.0\" }\nrootProject.name = \"sample\"\n"
         )
@@ -351,6 +397,34 @@ class TestRetryFunctionalTest : FunctionalTestSupport() {
 
         assertEquals("CLASS_GRANULARITY", decisionReasons(dir)[id("FlipTest", "flips")], output)
         assertEquals(2, executions(dir, "FlipTest", "flips"), output)
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = [TEST_RETRY, DEVELOCITY])
+    fun `a test included only because its class is selected runs again though its selected sibling comes first`(
+        retrying: String,
+        @TempDir dir: File,
+    ) {
+        sampleRetriedBy(retrying, dir, flipLastTest, flipInsideTest)
+        arm(dir, "FlipLastTest.aSibling")
+        arm(dir, "FlipInsideTest.aSibling")
+        run(dir)
+        changeZeta(dir)
+        arm(dir, "FlipLastTest.flips")
+        arm(dir, "FlipInsideTest.flips")
+
+        val output = run(dir, "-Pyoriwake.select", "-P${Settings.CLASS_GRANULARITY}=true").output
+
+        val nested = "[engine:junit-jupiter]/[class:dev.sample.FlipInsideTest]/[nested-class:Inner]/[method:flips()]"
+        val reasons = decisionReasons(dir)
+        for (testClass in listOf("FlipLastTest", "FlipInsideTest")) {
+            assertEquals("NOT_KNOWN_TO_PASS", reasons[id(testClass, "aSibling")], output)
+            assertEquals(1, executions(dir, testClass, "aSibling"), output)
+        }
+        assertEquals("CLASS_GRANULARITY", reasons[id("FlipLastTest", "flips")], output)
+        assertEquals("CLASS_GRANULARITY", reasons[nested], output)
+        assertEquals(2, executions(dir, "FlipLastTest", "flips"), output)
+        assertEquals(2, executions(dir, "FlipInsideTest\$Inner", "flips"), output)
     }
 
     @Test

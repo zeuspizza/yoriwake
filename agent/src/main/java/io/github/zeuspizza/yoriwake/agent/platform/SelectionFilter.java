@@ -438,6 +438,9 @@ public class SelectionFilter implements PostDiscoveryFilter {
             record(descriptor, Verdict.SELECTION_NOT_REQUESTED);
             return FilterResult.included("selection not requested");
         }
+        if (run.classGranularity()) {
+            settleItsClass(descriptor);
+        }
         if (judgedThroughChildren(descriptor)) {
             if (leavesOutSuite(descriptor)) {
                 return FilterResult.excluded(UNREACHED);
@@ -695,8 +698,22 @@ public class SelectionFilter implements PostDiscoveryFilter {
         return FilterResult.included("the selecting run did not run it");
     }
 
+    /**
+     * Answers {@link #anySiblingSelects} for the class while the tree holds all of it: a retry's filter
+     * keeps only the failed test, and JUnit removes each other one as it is visited. From the class
+     * itself on, which JUnit visits first: another filter may drop a test before this one is asked.
+     */
+    private void settleItsClass(TestDescriptor descriptor) {
+        try {
+            anySiblingSelects(descriptor, run.decide());
+        } catch (Throwable undecided) {
+            // The first test that needs the decision reports it; a pinned one runs without.
+        }
+    }
+
     // Outermost, not innermost: a @Nested class shares static state with its enclosing class.
-    // Memoised per class; each sibling still pays a full reasonForTest scan of the recorded ids.
+    // Memoised per class, so every test gets the answer the whole class gave; each sibling still pays
+    // a full reasonForTest scan of the recorded ids.
     private boolean anySiblingSelects(TestDescriptor descriptor, Selector.Decision current) {
         TestDescriptor outermost = outermostClass(descriptor);
         if (outermost == null) {
@@ -706,12 +723,10 @@ public class SelectionFilter implements PostDiscoveryFilter {
                 outermost.getUniqueId().toString(), key -> subtreeSelects(outermost, current));
     }
 
-    /** The highest ancestor that is still a class, or null when the descriptor is not in one. */
+    /** The highest class the descriptor is or lies in, or null when there is none. */
     private TestDescriptor outermostClass(TestDescriptor descriptor) {
         TestDescriptor found = null;
-        for (TestDescriptor at = descriptor.getParent().orElse(null);
-                at != null;
-                at = at.getParent().orElse(null)) {
+        for (TestDescriptor at = descriptor; at != null; at = at.getParent().orElse(null)) {
             if (TestClassIds.scopeOf(at.getUniqueId().toString()) != null) {
                 found = at;
             }

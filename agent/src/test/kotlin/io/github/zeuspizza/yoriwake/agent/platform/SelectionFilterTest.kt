@@ -2036,6 +2036,87 @@ class SelectionFilterTest {
         assertTrue(SelectionFilter(false).apply(skipped).included())
     }
 
+    /**
+     * The tests left of [root] in a retry's round, which runs only [failed]: JUnit asks this filter
+     * first, then the retry's, and removes a test as soon as one of them leaves it out. A filter that
+     * comes before this one leaves out the ids ending in [dropped], about which this one is not asked.
+     */
+    private fun retried(root: TestDescriptor, failed: String, dropped: String? = null): List<String> {
+        val filter = SelectionFilter(false)
+        root.accept { descriptor ->
+            val id = "${descriptor.uniqueId}"
+            val out = dropped != null && id.endsWith(dropped) || filter.apply(descriptor).excluded() || id != failed
+            if (descriptor.children.isEmpty() && out) descriptor.removeFromHierarchy()
+        }
+        return root.descendants.filter { it.children.isEmpty() }.map { it.uniqueId.toString() }
+    }
+
+    /** `Flip`, whose test the change reaches comes before [failed], which it does not reach. */
+    private fun flipClass(dir: File, vararg failed: TestDescriptor): TestDescriptor {
+        val recorded = failed.map {
+            // A template is recorded by its invocations.
+            val id = if (it.isTest) "${it.uniqueId}" else "${it.uniqueId}/[test-template-invocation:#1]"
+            "SUCCESSFUL\t1000000\tcom.acme.B\t$id"
+        }
+        writeMap(dir, methodRecord("Flip", "aSibling()", "com.acme.A"), *recorded.toTypedArray())
+        selectingAgainst(dir, "com.acme.A")
+        return Descriptor("[engine:junit-jupiter]/[class:Flip]", test = false).apply {
+            addChild(Descriptor("$uniqueId/[method:aSibling()]", test = true))
+            failed.forEach { addChild(it) }
+        }
+    }
+
+    @Test
+    fun `class granularity runs a failed test again after its selected sibling left the tree`(@TempDir dir: File) {
+        val flips = "[engine:junit-jupiter]/[class:Flip]/[method:flips()]"
+        val template = "[engine:junit-jupiter]/[class:Flip]/[test-template:flips(int)]"
+        fun tree() = flipClass(dir, Descriptor(flips, test = true), Descriptor(template, test = false))
+
+        assertEquals(emptyList(), retried(tree(), flips), "without the flag")
+        System.setProperty(AgentContract.CLASS_GRANULARITY_PROPERTY, "true")
+        assertEquals(listOf(flips), retried(tree(), flips))
+        assertEquals(listOf(template), retried(tree(), template))
+    }
+
+    @Test
+    fun `class granularity runs a nested class's failed test again after the selected one outside it left the tree`(
+        @TempDir dir: File,
+    ) {
+        val inner = "[engine:junit-jupiter]/[class:Flip]/[nested-class:Inner]"
+        val flips = "$inner/[method:flips()]"
+        writeMap(dir, methodRecord("Flip", "aSibling()", "com.acme.A"), "SUCCESSFUL\t1000000\tcom.acme.B\t$flips")
+        selectingAgainst(dir, "com.acme.A")
+        System.setProperty(AgentContract.CLASS_GRANULARITY_PROPERTY, "true")
+        val outer = Descriptor("[engine:junit-jupiter]/[class:Flip]", test = false)
+        outer.addChild(Descriptor("[engine:junit-jupiter]/[class:Flip]/[method:aSibling()]", test = true))
+        outer.addChild(Descriptor(inner, test = false).apply { addChild(Descriptor(flips, test = true)) })
+
+        assertEquals(listOf(flips), retried(outer, flips))
+    }
+
+    @Test
+    fun `class granularity runs a failed test again though another filter drops its selected sibling first`(
+        @TempDir dir: File,
+    ) {
+        val flips = "[engine:junit-jupiter]/[class:Flip]/[method:flips()]"
+        val tree = flipClass(dir, Descriptor(flips, test = true))
+        System.setProperty(AgentContract.CLASS_GRANULARITY_PROPERTY, "true")
+
+        assertEquals(listOf(flips), retried(tree, flips, dropped = "[method:aSibling()]"))
+    }
+
+    @Test
+    fun `class granularity runs a failed test again after a selected sibling that is pinned too left the tree`(
+        @TempDir dir: File,
+    ) {
+        val flips = "[engine:junit-jupiter]/[class:Flip]/[method:flips()]"
+        val tree = flipClass(dir, Descriptor(flips, test = true))
+        System.setProperty(AgentContract.CLASS_GRANULARITY_PROPERTY, "true")
+        System.setProperty(AgentContract.ALWAYS_RUN_PROPERTY, "Flip.aSibling")
+
+        assertEquals(listOf(flips), retried(tree, flips))
+    }
+
     @Test
     fun `a container with children is included even when none of them would be`(@TempDir dir: File) {
         // Excluding a container removes its children wholesale, without the selector ever having
