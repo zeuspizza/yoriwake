@@ -246,12 +246,33 @@ class EnvironmentFingerprintFunctionalTest : FunctionalTestSupport() {
         recorded(dir, environment = untold)
         runner(dir, "test").withEnvironment(untold).build()
         for ((setting, component) in listOf(
-            "jvmArgumentsStrict" to "jvm:arguments",
+            "jvmArgumentsStrict" to "jvm:arguments", "zoneAndLocaleStrict" to "tz.zone",
         )) {
             assertFalse("\t$component\t" in fingerprints(dir).readText(), setting)
             runner(dir, "test", "-Pyoriwake.$setting").withEnvironment(untold).build()
             assertContains(fingerprints(dir).readText(), "\t$component\t")
         }
+    }
+
+    @Test
+    fun `under zoneAndLocaleStrict a map from another time zone runs everything, one from this narrows`(@TempDir dir: File) {
+        val strict = "-Pyoriwake.zoneAndLocaleStrict"
+        val untold = System.getenv() - "TZ"
+        recorded(dir, strict, environment = untold)
+        // The build's own JVM in another zone, which the test JVM is not told, is no change.
+        val same = runner(dir, "test", "-Pyoriwake.select", strict, "-Duser.timezone=Asia/Tokyo").withEnvironment(untold).build().output
+        assertEquals(narrowed, ranTests(dir), same)
+
+        rewriteRecorded(dir, "tz.zone", "Antarctica/Troll")
+        changeBetaAgain(dir)
+        val unset = runner(dir, "test", "-Pyoriwake.select").withEnvironment(untold).build().output
+        assertEquals(narrowed, ranTests(dir), unset)
+
+        rewriteRecorded(dir, "tz.zone", "Antarctica/Troll")
+        File(dir, "src/main/java/dev/sample/Beta.java").appendText("// again\n")
+        val other = runner(dir, "test", "-Pyoriwake.select", strict).withEnvironment(untold).build().output
+        assertEquals(both, ranTests(dir), other)
+        assertContains(refusalLine(other), "tz.zone was Antarctica/Troll when the map was recorded")
     }
 
     @Test

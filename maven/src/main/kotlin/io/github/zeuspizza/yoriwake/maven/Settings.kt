@@ -37,20 +37,22 @@ internal class Settings(
 ) {
 
     /** What a module's environment fingerprint compares beyond the fixed variables, what it leaves out, and what is secret. */
-    class Environment(
+    data class Environment(
         val systemPropertyIgnore: List<String>, val environmentInclude: List<String>, val secretNames: List<String> = emptyList(),
         val jvmArguments: Boolean = false,
+        val zoneAndLocale: Boolean = false,
         /** The secret names of every module, for files: each map holds what the whole build reads of them. */
         val secretFiles: List<String> = secretNames,
     ) {
         /** This one, leaving the system properties [names] out as well. */
-        fun ignoring(names: Collection<String>) = Environment(systemPropertyIgnore + names, environmentInclude, secretNames, jvmArguments, secretFiles)
+        fun ignoring(names: Collection<String>) = copy(systemPropertyIgnore = systemPropertyIgnore + names)
 
         companion object {
             /** What a module's [settings] say of the comparison, and what any module of [session] says of files. */
             fun of(settings: SettingValues, session: MavenSession) = Environment(
                 settings[SettingsCatalog.systemPropertyIgnore], settings[SettingsCatalog.environmentInclude], settings[SettingsCatalog.secretNames],
                 jvmArguments = settings[SettingsCatalog.jvmArgumentsStrict],
+                zoneAndLocale = settings[SettingsCatalog.zoneAndLocaleStrict],
                 secretFiles = secretFilesOf(session),
             )
 
@@ -274,6 +276,11 @@ internal class Settings(
         /** `-Dyoriwake.jvmArgumentsStrict` over the module's `<jvmArgumentsStrict>`; null when neither is given. */
         fun jvmArgumentsStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
             project, session, SettingNames.JVM_ARGUMENTS_STRICT, moduleConfiguration(project, session)?.getChild("jvmArgumentsStrict"),
+        )
+
+        /** `-Dyoriwake.zoneAndLocaleStrict` over the module's `<zoneAndLocaleStrict>`; null when neither is given. */
+        fun zoneAndLocaleStrictOf(project: MavenProject, session: MavenSession): Boolean? = switchOf(
+            project, session, SettingNames.ZONE_AND_LOCALE_STRICT, moduleConfiguration(project, session)?.getChild("zoneAndLocaleStrict"),
         )
 
         /** `-Dyoriwake.loadedClassesStrict` over the module's `<loadedClassesStrict>`; null when neither is given. */

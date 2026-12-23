@@ -12,6 +12,8 @@ import io.github.zeuspizza.yoriwake.gradle.facts.dependencyHomes
 import io.github.zeuspizza.yoriwake.gradle.facts.earlyFiles
 import io.github.zeuspizza.yoriwake.gradle.facts.handedPaths
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
+import io.github.zeuspizza.yoriwake.gradle.capture.MachineDefaults
+import io.github.zeuspizza.yoriwake.gradle.wiring.environmentView
 import io.github.zeuspizza.yoriwake.gradle.wiring.extraTaskInputs
 import io.github.zeuspizza.yoriwake.gradle.wiring.jvmOptionsOf
 import io.github.zeuspizza.yoriwake.gradle.wiring.pathIgnoreProbe
@@ -129,6 +131,10 @@ internal abstract class DoctorTask : DefaultTask() {
     @get:Internal
     abstract val jvmOptions: ListProperty<String>
 
+    /** What the test JVM takes from the machine, in words. */
+    @get:Internal
+    abstract val machineDefaults: ListProperty<String>
+
     /** The directories of the build's other projects but the root, relative to the root. */
     @get:Internal
     var otherModules: List<String> = emptyList()
@@ -232,6 +238,7 @@ internal abstract class DoctorTask : DefaultTask() {
                         ),
                     ),
                     SettingsCatalog.jvmArgumentsStrict.closes!!.token to jvmOptions.getOrElse(emptyList()),
+                    SettingsCatalog.zoneAndLocaleStrict.closes!!.token to machineDefaults.getOrElse(emptyList()),
                     SettingsCatalog.ideStateStrict.closes!!.token to if (declined) emptyList() else service.tracked?.ideFiles.orEmpty(),
                 ).filterValues { it.isNotEmpty() },
                 window = service.window.first,
@@ -372,6 +379,7 @@ internal abstract class DoctorTask : DefaultTask() {
                     })
                     task.testClassesDirs.from(test.testClassesDirs)
                     task.jvmOptions.set(project.provider { runCatching { jvmOptionsOf(test) }.getOrNull() })
+                    task.machineDefaults.set(project.provider { runCatching { MachineDefaults().taken(environmentView(test)) }.getOrNull() })
                     task.outsideProcesses.set(project.provider { runCatching { outsideProcessTasks(test) }.getOrNull() })
                     task.normalizationIgnores = normalizationIgnores(project)
                     task.startOptions.set(project.provider {

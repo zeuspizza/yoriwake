@@ -195,6 +195,23 @@ class EnvironmentFingerprintFunctionalTest {
     }
 
     @Test
+    fun `under zoneAndLocaleStrict a map from another time zone or locale runs every test, one from this narrows`(@TempDir dir: File) {
+        val strict = "-Dyoriwake.zoneAndLocaleStrict"
+        // Set but empty, the machine's own is used.
+        val untold = mapOf("TZ" to "", "LC_ALL" to "")
+        val project = captured(dir, strict, environment = untold)
+        // Maven's own JVM in another zone, which the fork is not told, is no change.
+        assertNarrowed(selecting(project, strict, environment = untold + ("MAVEN_DEBUG_OPTS" to "-Duser.timezone=Asia/Tokyo")))
+
+        for ((component, value) in listOf("tz.zone" to "Antarctica/Troll", "locale" to "nb-SJ")) {
+            rewriteBlock(libMap(project)) { block -> block.map { if (it.first == component) component to value else it } }
+            val output = selecting(project, strict, environment = untold)
+            assertRanEverything(project, output)
+            assertContains(refusalLine(output), "$component was $value when the map was recorded")
+        }
+    }
+
+    @Test
     fun `another value in Surefire's systemProperties runs every test`(@TempDir dir: File) {
         val project = captured(dir, argLine = "", surefire = "<systemProperties><mode>fast</mode></systemProperties>")
         File(project, "lib/pom.xml").edit { it.replace("<mode>fast</mode>", "<mode>slow</mode>") }

@@ -546,6 +546,79 @@ class EnvironmentFingerprintTest {
         assertIs<Verdict.Unrecorded>(check(probe("hunter2", 1), strictArguments(), null))
     }
 
+    private fun strictZone() = EnvironmentFingerprint.Rules(
+        emptyList(), emptyList(), "/work/checkout", "/home/ci/.gradle", "/home/ci", zoneAndLocale = true,
+    )
+
+    private fun machine(zone: String, locale: String = "en-US") = MachineDefaults({ zone }, { locale })
+
+    private fun recordedOn(machine: MachineDefaults, view: EnvironmentFingerprint.View, rules: EnvironmentFingerprint.Rules = strictZone()) {
+        File(mapDir, AgentContract.POSITIONS_FILE).writeText(Tsv.join("w", "1", "t") + "\n")
+        EnvironmentFingerprint.writePending(mapDir, view, rules, rules.protection(null), machine)
+        EnvironmentFingerprint.write(mapDir, emptyList(), listOf("w"), EnvironmentFingerprint.readPending(mapDir))
+    }
+
+    private fun checkOn(machine: MachineDefaults, view: EnvironmentFingerprint.View, rules: EnvironmentFingerprint.Rules = strictZone()) =
+        EnvironmentFingerprint.check(mapDir, view, rules, null, machine).verdict
+
+    @Test
+    fun `under zoneAndLocaleStrict another machine's time zone or locale is a change that names both, and without it none`() {
+        val vienna = machine("Europe/Vienna", "de-AT")
+        recordedOn(vienna, started())
+        assertEquals(Verdict.Matches, checkOn(vienna, started()))
+        assertContains(
+            assertIs<Verdict.Changed>(checkOn(machine("Etc/UTC", "de-AT"), started())).reason,
+            "tz.zone was Europe/Vienna when the map was recorded and is Etc/UTC now",
+        )
+        assertContains(
+            assertIs<Verdict.Changed>(checkOn(machine("Europe/Vienna", "en-US"), started())).reason,
+            "locale was de-AT when the map was recorded and is en-US now",
+        )
+        assertEquals(Verdict.Matches, checkOn(machine("Etc/UTC"), started(), rules()))
+        recordedOn(vienna, started(), rules())
+        assertIs<Verdict.Changed>(checkOn(vienna, started()))
+    }
+
+    @Test
+    fun `a time zone the build sets for the test JVM is compared by what sets it, wherever the machine is`() {
+        val vienna = machine("Europe/Vienna")
+        val tokyo = machine("Asia/Tokyo")
+        for (pinned in listOf(
+            started("-Duser.timezone=UTC"), started(environment = mapOf("TZ" to "UTC")),
+        )) {
+            recordedOn(vienna, pinned)
+            assertEquals(Verdict.Matches, checkOn(tokyo, pinned), "$pinned")
+        }
+        // None of these sets either.
+        for (unpinned in listOf(
+            started("-Duser.timezone="), started(environment = mapOf("TZ" to "")), started(environment = mapOf("TZ" to ":/etc/localtime")),
+        )) {
+            recordedOn(vienna, unpinned)
+            assertEquals("tz.zone", assertIs<Verdict.Changed>(checkOn(tokyo, unpinned)).component, "$unpinned")
+        }
+    }
+
+    @Test
+    fun `the locale is compared whatever part of it the build sets, on machines that differ and on images that do not`() {
+        val british = machine("UTC", "en-GB")
+        val american = machine("UTC", "en-US")
+        // A language says no country, and `LANG` nothing on macOS or beside another `LC_CTYPE`.
+        for (part in listOf(started("-Duser.language=en"), started(environment = mapOf("LANG" to "en_US.UTF-8")), started(environment = mapOf("LC_ALL" to "C")))) {
+            recordedOn(british, part)
+            assertEquals("locale", assertIs<Verdict.Changed>(checkOn(american, part)).component, "$part")
+        }
+        // Set for the test JVM alone, the variables decide, not what the build's own JVM was given.
+        fun alone(vararg variables: Pair<String, String>) =
+            started(environment = mapOf(*variables)).copy(localeFrom = MachineDefaults.LocaleFrom.VARIABLES)
+        recordedOn(british, alone("LANG" to "en_US.UTF-8"))
+        assertEquals(Verdict.Matches, checkOn(american, alone("LANG" to "en_US.UTF-8")))
+        assertEquals("locale", assertIs<Verdict.Changed>(checkOn(british, alone("LANG" to "en_US.UTF-8", "LC_CTYPE" to "it_IT.UTF-8"))).component)
+        // Gradle hands the test JVM all of it, compared by name.
+        val handed = started("-Duser.language=en", "-Duser.country=US").copy(localeFrom = MachineDefaults.LocaleFrom.ARGUMENTS)
+        recordedOn(british, handed)
+        assertEquals(Verdict.Matches, checkOn(american, handed))
+    }
+
     @Test
     fun `a secret file the arguments name is kept whole and apart, and a property systemPropertyIgnore lists is in none`() {
         val rules = EnvironmentFingerprint.Rules(

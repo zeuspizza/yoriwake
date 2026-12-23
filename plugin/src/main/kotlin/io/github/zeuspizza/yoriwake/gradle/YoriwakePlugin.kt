@@ -748,6 +748,14 @@ public abstract class YoriwakeExtension {
     public abstract val jvmArgumentsStrict: org.gradle.api.provider.Property<Boolean>
 
     /**
+     * Compares the machine's own time zone where the build sets none for the test JVM (`TZ`,
+     * `-Duser.timezone`): `zoneAndLocaleStrict = true`, or `-Pyoriwake.zoneAndLocaleStrict` for one
+     * invocation. A selecting run on a machine in another one than the recording's runs every test. Set
+     * it on the runs that record too. Off by default.
+     */
+    public abstract val zoneAndLocaleStrict: org.gradle.api.provider.Property<Boolean>
+
+    /**
      * Turns on every setting that closes a known gap and needs no input: `strict = true`, or
      * `-Pyoriwake.strict` (in the root `gradle.properties`, for every project) for one invocation.
      * Each such setting the build sets itself keeps its value; later releases add theirs. Off by
@@ -799,6 +807,8 @@ public abstract class YoriwakeExtension {
         aliasReadsStrict.convention(false)
         @Suppress("LeakingThis")
         jvmArgumentsStrict.convention(false)
+        @Suppress("LeakingThis")
+        zoneAndLocaleStrict.convention(false)
         @Suppress("LeakingThis")
         strict.convention(false)
     }

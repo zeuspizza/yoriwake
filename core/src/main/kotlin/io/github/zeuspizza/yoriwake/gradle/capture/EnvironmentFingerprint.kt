@@ -36,7 +36,7 @@ internal object EnvironmentFingerprint {
 
     /**
      * The variables every run compares: the JVM derives its default time zone and locale from them.
-     * Unset, the machine's own settings decide, and those are not compared.
+     * Unset, the machine's own settings decide, which only `zoneAndLocaleStrict` compares.
      */
     val FIXED_VARIABLES = listOf("LANG", "LC_ALL", "TZ")
 
@@ -64,6 +64,8 @@ internal object EnvironmentFingerprint {
     private const val JDK_UNAVAILABLE = "jdk.unavailable"
     private const val OS_NAME = "os.name"
     private const val OS_ARCH = "os.arch"
+    private const val ZONE = "tz.zone"
+    private const val LOCALE = "locale"
     private const val JVM = "jvm:"
 
     /** Every argument of the test JVM that sets no system property, in order, under `jvmArgumentsStrict`. */
@@ -73,7 +75,7 @@ internal object EnvironmentFingerprint {
     val OPTION_VARIABLES = listOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
 
     /** Not secret, so stored and named as they are. */
-    private val PLAIN = setOf(JDK_VERSION, JDK_VENDOR, JDK_EXECUTABLE, JDK_UNAVAILABLE, OS_NAME, OS_ARCH)
+    private val PLAIN = setOf(JDK_VERSION, JDK_VENDOR, JDK_EXECUTABLE, JDK_UNAVAILABLE, OS_NAME, OS_ARCH, ZONE, LOCALE)
 
     /** The components a setting adds to every recording made with it, so a map without one was made without it. */
     private val ADDED_BY = mapOf(JVM_ARGUMENTS to "jvmArgumentsStrict")
@@ -85,7 +87,8 @@ internal object EnvironmentFingerprint {
      * components a host stores as they are, such as what its view compares that an older one did not.
      * [origins] says what a property's or variable's value was made from. [arguments] are the JVM's
      * without yoriwake's agent and JaCoCo's, which a selecting run starts with other options;
-     * [argumentFiles] the files they name that are kept secret, by path, with a digest of their content.
+     * [argumentFiles] the files they name that are kept secret, by path, with a digest of their content;
+     * [localeFrom] what decides the JVM's locale.
      */
     data class View(
         val jdkVersion: String?,
@@ -99,6 +102,7 @@ internal object EnvironmentFingerprint {
         val origins: NamedText.Origins = NamedText.Origins.None,
         val arguments: List<String> = emptyList(),
         val argumentFiles: Map<String, String> = emptyMap(),
+        val localeFrom: MachineDefaults.LocaleFrom = MachineDefaults.LocaleFrom.MACHINE,
     ) : Serializable {
         private companion object {
             private const val serialVersionUID = 1L
@@ -123,6 +127,8 @@ internal object EnvironmentFingerprint {
         val secretNames: List<String> = emptyList(),
         /** `jvmArgumentsStrict`. */
         val jvmArguments: Boolean = false,
+        /** `zoneAndLocaleStrict`. */
+        val zoneAndLocale: Boolean = false,
     ) : Serializable {
         // Longest first, so a checkout under the home directory is named as the checkout.
         private val placeholders: List<Pair<String, String>> = listOf(
@@ -148,7 +154,9 @@ internal object EnvironmentFingerprint {
         fun protection(key: String? = ValueDigests.key(), files: List<String> = secretNames) = ValueDigests.Protection(secretNames, key, files)
 
         /** Whether [name] is listed as secret or reads as one. */
-        fun isSecret(name: String) = ValueDigests.looksSecret(name) || secretNames.any { Glob.matches(it.trim(), name) }
+        fun isSecret(name: String) = ValueDigests.looksSecret(name) || isListed(name)
+
+        fun isListed(name: String) = secretNames.any { Glob.matches(it.trim(), name) }
 
         fun ignoresProperty(name: String) = systemPropertyIgnore.any { Glob.matches(it.trim(), name) }
 
@@ -198,7 +206,7 @@ internal object EnvironmentFingerprint {
     /** What [view] holds: [plain] components as they are stored, [values] as they are, null for a variable that is unset. */
     private class Seen(val plain: Map<String, String>, val values: Map<String, NamedText?>, val ignored: List<String>)
 
-    private fun see(view: View, rules: Rules): Seen {
+    private fun see(view: View, rules: Rules, machine: MachineDefaults): Seen {
         val components = sortedMapOf<String, String>(ORDER)
         val values = sortedMapOf<String, NamedText?>(ORDER)
         when {
@@ -212,6 +220,10 @@ internal object EnvironmentFingerprint {
         components[OS_NAME] = view.osName ?: "unknown"
         components[OS_ARCH] = view.osArch ?: "unknown"
         components.putAll(view.plain)
+        if (rules.zoneAndLocale) {
+            machine.zoneOf(view, rules::isListed)?.let { components[ZONE] = it }
+            machine.localeOf(view, rules::isListed)?.let { components[LOCALE] = it }
+        }
         val ignored = sortedSetOf<String>()
         // A name given more than once is compared by every value it is given. Which one a test sees
         // cannot be told from the order: Gradle lists the properties it sets first, ahead of
@@ -257,8 +269,10 @@ internal object EnvironmentFingerprint {
      * [view]'s fingerprint, each value normalized and, for properties and variables, digested with
      * [salt], or kept as [protection] says when its name is secret.
      */
-    fun compute(view: View, salt: ByteArray, rules: Rules, protection: ValueDigests.Protection = rules.protection()): Computed {
-        val seen = see(view, rules)
+    fun compute(
+        view: View, salt: ByteArray, rules: Rules, protection: ValueDigests.Protection = rules.protection(), machine: MachineDefaults = MachineDefaults(),
+    ): Computed {
+        val seen = see(view, rules, machine)
         val components = sortedMapOf<String, String>(ORDER).apply { putAll(seen.plain) }
         seen.values.forEach { (component, value) -> components += forms(component, value, salt, rules, protection) }
         protection.marker(salt)?.let { components[ValueDigests.PROTECTION] = it }
@@ -290,13 +304,15 @@ internal object EnvironmentFingerprint {
      * dropped from the list since is not a change. A value recorded under a key this run does not
      * have is [Verdict.Unrecorded], unless another component differs.
      */
-    fun check(mapDir: File, view: View, rules: Rules, key: String? = ValueDigests.key()): Check {
+    fun check(
+        mapDir: File, view: View, rules: Rules, key: String? = ValueDigests.key(), machine: MachineDefaults = MachineDefaults(),
+    ): Check {
         val jvms = runCatching { jvmsWithPositions(mapDir) }.getOrNull()
             ?: return Check(Verdict.Unrecorded("the map's test positions could not be read"))
         if (jvms.isEmpty()) return Check(Verdict.Matches)
         val salt = readSalt(mapDir)
             ?: return Check(Verdict.Unrecorded(UNRECORDED))
-        val current = see(view, rules)
+        val current = see(view, rules, machine)
         val recorded = readRecorded(mapDir, jvms)
             ?: return Check(Verdict.Unrecorded(UNRECORDED), current.ignored)
         var uncomparable: String? = null
@@ -308,6 +324,7 @@ internal object EnvironmentFingerprint {
                     component.startsWith(VARIABLE) -> rules.comparesVariable(component.removePrefix(VARIABLE))
                     component.startsWith(STRICT) -> component in current.plain
                     component == JVM_ARGUMENTS -> rules.jvmArguments
+                    component == ZONE || component == LOCALE -> rules.zoneAndLocale
                     else -> component != ValueDigests.PROTECTION
                 }
             }
@@ -393,8 +410,10 @@ internal object EnvironmentFingerprint {
     }.getOrDefault(false)
 
     /** Writes [view]'s fingerprint for the decode to fold in, creating the map's salt if it has none. */
-    fun writePending(mapDir: File, view: View, rules: Rules, protection: ValueDigests.Protection = rules.protection()) {
-        records.writePending(mapDir, compute(view, saltOf(mapDir), rules, protection).components)
+    fun writePending(
+        mapDir: File, view: View, rules: Rules, protection: ValueDigests.Protection = rules.protection(), machine: MachineDefaults = MachineDefaults(),
+    ) {
+        records.writePending(mapDir, compute(view, saltOf(mapDir), rules, protection, machine).components)
     }
 
     /**
@@ -446,7 +465,7 @@ internal object EnvironmentFingerprint {
         when {
             component == JDK_VERSION -> 0
             component.startsWith("jdk.") -> 1
-            component.startsWith("os.") -> 2
+            component.startsWith("os.") || component == ZONE || component == LOCALE -> 2
             component.startsWith(PROPERTY) -> 3
             component.startsWith(JVM) -> 4
             else -> 5

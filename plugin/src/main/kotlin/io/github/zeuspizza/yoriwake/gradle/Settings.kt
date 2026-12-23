@@ -115,6 +115,8 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
 
     /** Null when not passed, so the build's `jvmArgumentsStrict` answers. */
     val jvmArgumentsStrict: Boolean? = lookup(JVM_ARGUMENTS_STRICT)?.let { parseFlag(JVM_ARGUMENTS_STRICT, it) }
+    /** Null when not passed, so the build's `zoneAndLocaleStrict` answers. */
+    val zoneAndLocaleStrict: Boolean? = lookup(ZONE_AND_LOCALE_STRICT)?.let { parseFlag(ZONE_AND_LOCALE_STRICT, it) }
     /** Null when not passed, so the build's `strict` answers. */
     val strict: Boolean? = lookup(STRICT)?.let { parseFlag(STRICT, it) }
     val counters: String? = lookup(COUNTERS)
@@ -157,6 +159,7 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
         const val BUILD_OUTPUT_STRICT = SettingNames.BUILD_OUTPUT_STRICT
         const val ALIAS_READS_STRICT = SettingNames.ALIAS_READS_STRICT
         const val JVM_ARGUMENTS_STRICT = SettingNames.JVM_ARGUMENTS_STRICT
+        const val ZONE_AND_LOCALE_STRICT = SettingNames.ZONE_AND_LOCALE_STRICT
         const val STRICT = SettingNames.STRICT
 
         const val LOADED = "yoriwake.internal.loaded"

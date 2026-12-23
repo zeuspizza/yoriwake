@@ -64,6 +64,7 @@ internal object DoctorGaps {
         SettingsCatalog.buildOutputStrict to Detector.Task(::buildOutputReads),
         SettingsCatalog.aliasReadsStrict to Detector.Task(::innerAliases),
         SettingsCatalog.jvmArgumentsStrict to Detector.Task(::jvmOptions),
+        SettingsCatalog.zoneAndLocaleStrict to Detector.Task(::machineZone),
     )
 
     /**
@@ -115,6 +116,8 @@ internal object DoctorGaps {
             "a file under a build directory is no commit's, so its paths do not show when one changed",
         SettingsCatalog.aliasReadsStrict.closes!!.token to
             "a commit's paths do not show the mounts and drives of the machine its tests run on",
+        SettingsCatalog.zoneAndLocaleStrict.closes!!.token to
+            "a commit's paths do not show the time zone or locale of the machine a run is on",
         SettingsCatalog.jvmArgumentsStrict.closes!!.token to
             "a commit's paths do not show the options a run's machine or command line gives the test JVM",
     )
@@ -460,6 +463,14 @@ internal object DoctorGaps {
             argument.substringBefore('=').let { if (it.startsWith("-XX:")) it else it.substringBefore(':') }
         } + EnvironmentFingerprint.OPTION_VARIABLES.filter { it in environment }
         ).distinct()
+
+    /** A test JVM whose time zone, or on Maven locale, nothing the build gives it sets. */
+    private fun machineZone(facts: Doctor.TaskFacts): Outcome? {
+        val left = facts.hostEvidence[SettingsCatalog.zoneAndLocaleStrict.closes!!.token].orEmpty()
+        return if (left.isEmpty()) null else Evidence(
+            "the tests take ${left.joinToString(" and ")} of the machine they run on, which a selecting run does not compare",
+        )
+    }
 
     /** The first five of [names], and how many more there are. */
     private fun firstOf(names: List<String>): String =

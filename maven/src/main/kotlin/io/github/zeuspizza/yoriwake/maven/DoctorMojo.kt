@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingNames
 import io.github.zeuspizza.yoriwake.gradle.SettingSnapshot
 import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
+import io.github.zeuspizza.yoriwake.gradle.capture.MachineDefaults
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
@@ -193,6 +194,7 @@ class DoctorMojo : AbstractMojo() {
                         ),
                         SettingsCatalog.jvmArgumentsStrict.closes!!.token to
                             forked?.let { DoctorGaps.jvmOptionsOf(it.arguments, it.environment.keys) }.orEmpty(),
+                        SettingsCatalog.zoneAndLocaleStrict.closes!!.token to forked?.let(MachineDefaults()::taken).orEmpty(),
                     ).filterValues { it.isNotEmpty() },
                     window = memo.window,
                     moduleDirs = view.moduleDirs,
