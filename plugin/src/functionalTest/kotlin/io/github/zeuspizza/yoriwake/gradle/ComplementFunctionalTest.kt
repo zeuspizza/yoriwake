@@ -50,6 +50,21 @@ class ComplementFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a complement with nothing left to run passes where the build fails on a warning`(@TempDir dir: File) {
+        build(dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest)
+        committed(dir)
+        runner(dir, "test").build()
+        changeAlpha(dir)
+        commit(dir, "change alpha")
+        runner(dir, "test", SELECT, BASE).build()
+
+        val output = runner(dir, "test", COMPLEMENT, "--warning-mode=fail").build().output
+
+        assertEquals(setOf("ALREADY_RAN"), decisionReasons(dir).values.toSet(), output)
+        assertFalse("No test executed" in output, output)
+    }
+
+    @Test
     fun `a complement in a fresh clone of the same commit leaves out what the selecting run ran`(@TempDir root: File) {
         // Another CI job: its own checkout, compiled from nothing, with the selecting run's record.
         val dir = File(root, "select")

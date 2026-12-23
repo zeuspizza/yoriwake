@@ -708,29 +708,6 @@ builds = ["S3 broken", "S3 restored", "S4 broken", "S4 restored"]
 reference = "What configuring the build does comes back with it: the tasks of an included build that holds build logic, and a notice of deprecated Gradle features."
 
 [[differs]]
-kind = "console"
-names = ["Deprecated Gradle features were used in this build"]
-without = "absent"
-with = "printed"
-projects = ["jar-rewriting"]
-versions = ["8.14"]
-modes = ["selecting"]
-builds = ["S3 broken"]
-reference = "Gradle prints that no test was executed, which is deprecated, and writes its problems report under the root's `build/reports/problems/`."
-
-[[differs]]
-kind = "left-behind"
-names = ["build"]
-without = "absent"
-with = "there"
-projects = ["jar-rewriting"]
-versions = ["8.14"]
-caches = ["off"]
-modes = ["selecting"]
-builds = ["S3 broken", "S3 restored", "S4 broken", "S4 restored"]
-reference = "Gradle prints that no test was executed, which is deprecated, and writes its problems report under the root's `build/reports/problems/`."
-
-[[differs]]
 kind = "task"
 names = [":app:coverageReport"]
 without = "executed"

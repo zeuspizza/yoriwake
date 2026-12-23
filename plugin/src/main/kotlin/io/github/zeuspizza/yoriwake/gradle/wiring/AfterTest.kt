@@ -33,6 +33,7 @@ internal class AfterTest(private val pending: File, private val steps: List<Step
         }
         test.doLast(YORIWAKE_ACTION) {
             if (declinedUnderDevelocity(test)) return@doLast
+            LeftOutEverything.restoreFilter(test)
             run(test.path, test.logger)
         }
     }

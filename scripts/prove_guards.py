@@ -224,6 +224,8 @@ CLASSPATH_VIEW = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/facts
 NOT_READ = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/NotRead.kt"
 DECLARATIONS = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/Declarations.kt"
 PATH_IGNORE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/PathIgnore.kt"
+AFTER_TEST = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/AfterTest.kt"
+LEFT_OUT_EVERYTHING = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/LeftOutEverything.kt"
 SELECTION_WIRING = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/SelectionWiring.kt"
 TAGGED_CONTENT = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/TaggedContentSource.kt"
 WRITTEN_CONTENT = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/WrittenContentSource.kt"
@@ -1446,6 +1448,38 @@ MUTATIONS = [
      "        if (mergesDecisions && marker.isFile) mergeDecisions()",
      "        if (mergesDecisions) mergeDecisions()",
      functional_suite, "a selecting run that did no work leaves the record and prints no summary"),
+    # Gradle 8 takes a test task yoriwake emptied for one without tests, and `--warning-mode=fail` fails on it.
+    ("Gradle 8 is not told that yoriwake left out every test", SELECTION_WIRING,
+     "        if (mapDir != null) test.addTestListener(LeftOutEverything(test, mapDir))\n", "",
+     functional_suite, "a selecting run that leaves out every test of a task passes where the build fails on a warning"),
+    ("a complement that leaves out every test is not told to Gradle 8", SELECTION_WIRING,
+     "    // Everything the selecting run ran may be left out.\n    allowAnEmptyRun(test, mapDir)\n",
+     "    // Everything the selecting run ran may be left out.\n    allowAnEmptyRun(test)\n",
+     functional_suite, "a complement with nothing left to run passes where the build fails on a warning"),
+    ("a selecting run hides that a test task holds no test", LEFT_OUT_EVERYTHING,
+     " || !DecisionParts.leftOutATest(mapDir)", "",
+     functional_suite, "a selecting run keeps Gradle's notice on a task whose classes hold no test"),
+    ("the pattern that answers Gradle 8 fails the task", LEFT_OUT_EVERYTHING,
+     "        test.filter.isFailOnNoMatchingTests = false\n", "",
+     functional_suite, "a selecting run that leaves out every test of a task passes where the build fails on a warning"),
+    ("a task with name patterns of its own is told as one yoriwake emptied", LEFT_OUT_EVERYTHING,
+     "!TestPatterns.of(test.filter).isEmpty() || ", "",
+     unit_suite, "a task with name patterns of its own keeps Gradle's answer"),
+    ("a task whose tests ran is told as one yoriwake emptied", LEFT_OUT_EVERYTHING,
+     " || result.testCount > 0", "",
+     unit_suite, "only a whole run that ran no test is answered for"),
+    ("one test JVM's end is told as the task's", LEFT_OUT_EVERYTHING,
+     "suite.parent != null || ", "",
+     unit_suite, "only a whole run that ran no test is answered for"),
+    ("a run Develocity shapes is told as one yoriwake emptied", LEFT_OUT_EVERYTHING,
+     " || declinedUnderDevelocity(test)", "",
+     unit_suite, "a run declined under Develocity is not answered for"),
+    ("the test task keeps the exclusion that answered Gradle 8", AFTER_TEST,
+     "            LeftOutEverything.restoreFilter(test)\n", "",
+     functional_suite, "a selecting run that leaves out every test of a task passes where the build fails on a warning"),
+    ("a test JVM that ran every test counts as leaving one out", DECISION_PARTS,
+     "rows.any { Tsv.split(it).getOrNull(1) == Verdict.SKIPPED.inclusionToken() }", "rows.isNotEmpty()",
+     unit_suite, "a test left out by any test JVM is told apart from none left out"),
     ("a decision part cut short is merged as whole", DECISION_PARTS,
      '                part.note(AgentContract.ROWS_NOTE)?.firstOrNull() != part.rows.size.toString() -> "was cut short"\n', "",
      unit_suite, "a part cut short or of another run is left out, and the record and the line say so"),

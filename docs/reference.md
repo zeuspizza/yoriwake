@@ -1438,10 +1438,9 @@ in 0.10.0 too.
 
 **Can fail a build, leaves out nothing:**
 
-- **Gradle 8, a selecting run that leaves out every test of a test task:** Gradle prints that no test
-  was executed, which is deprecated, and writes its problems report under the root's
-  `build/reports/problems/`. A build that turns warnings into failures (`--warning-mode=fail`) then
-  fails. Run the selecting build without that setting.
+- **Gradle, a selecting run that leaves out every test of a test task with a filter in the build script**
+  (`filter.includeTestsMatching` and the like): Gradle fails the task with "No tests found for given
+  includes". Set `filter.isFailOnNoMatchingTests = false` on the task for selecting runs.
 
 **Reads old coverage, leaves out nothing:**
 
