@@ -24,6 +24,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.change.DependencyRule
+import io.github.zeuspizza.yoriwake.gradle.change.InnerDirectories
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
@@ -490,6 +491,12 @@ internal class Recording(
             ClasspathRecord.write(ClasspathRecord.pending(mapDir), ClasspathRecord.pendingDirs(mapDir), record)
             ClasspathRecord.writeModules(modules, record)
         }.onFailure { log.debug("[yoriwake] ${project.artifactId}: no resolved classpath recorded ($it)") }
+        val inner = File(mapDir, InnerDirectories.FILE)
+        inner.delete()
+        if (!settingsOf(project)[SettingsCatalog.aliasReadsStrict]) return
+        properties.setProperty(AgentContract.INNER_DIRECTORIES_PROPERTY, inner.path)
+        // None listed: the test JVM counts as having read every file.
+        InnerDirectories.record(mapDir, classpath, session.allProjects.map { it.build.directory }, root, dependencyHomes(session))?.let { log.debug("[yoriwake] ${project.artifactId}: the directories of its classpath could not be listed ($it)") }
     }
 
     private fun decode(project: MavenProject, execution: MojoExecution, key: String, run: Run) {

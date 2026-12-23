@@ -477,7 +477,8 @@ recorded name ([Build file edits](#build-file-edits)).
 
 Three ways of depending on such a file are not seen, and each ran everything before 0.3.0: a test
 that only checks a changed file's size, a process the test hands the file's path to over a
-socket, such as a container or a server, that reads it there, and a read through a mount or drive
+socket, such as a container or a server, that reads it there, and, unless
+[`aliasReadsStrict`](#closing-the-known-gaps) is set, a read through a mount or drive
 alias of a directory inside the project rather than of the project itself. A file a test writes
 into such a directory is not there when a fresh checkout's tests start; where the build directory
 survives between runs, one a test rewrites with new content each run forces every selecting run,
@@ -2515,7 +2516,8 @@ The settings it suggests come in three blocks, never mixed:
   `javaAgentStrict` for a Java agent the test JVM starts with that is neither JaCoCo's nor reviewed;
   `nestedLauncherStrict` for a pattern that switches yoriwake's JUnit Platform listener off;
   `wrappedActionsStrict` for a build that wraps the test task's actions; `buildOutputStrict` for a
-  file under a build directory the map records a test opening by path; and, for
+  file under a build directory the map records a test opening by path; `aliasReadsStrict` for a mount
+  or drive of this machine that shows a directory of the task's built classpath; and, for
   the build, `trustedMaps` for a CI file that restores the map on pull requests
   without the action and without a trusted list ([how to write one](#who-can-write-the-map-you-restore)).
 - **Opt-ins that run fewer tests** are the settings that can skip a test the safe rule would run
@@ -2592,7 +2594,9 @@ offers gets a history, printed per task after the replay section and written to 
   - `wrappedActionsStrict`: a commit's paths do not show what a wrapper around the test task's
     actions does;
   - `buildOutputStrict`: a file under a build directory is no commit's, so its paths do not show
-    when one changed.
+    when one changed;
+  - `aliasReadsStrict`: a commit's paths do not show the mounts and drives of the machine its tests
+    run on.
 - **Cost:** from the replay alone, which decides `pathIgnoreNodeStrict` and `pathIgnoreDefaults =
   false` at every commit as rows of their own (never in a combined row or a recommendation): the
   tests the setting runs beyond the default's over every judged commit (`pathIgnoreDefaults = false`
@@ -2802,6 +2806,21 @@ element.
   or by code the recording could not observe; and a build directory outside the root project or
   of a build this one includes. The doctor offers it when the map records a test JVM reading such
   a file and it is still there.
+- `aliasReadsStrict`: a test that reads a generated classpath file through a bind mount or a
+  `subst` drive of a directory inside the project, such as one that shows `build/resources/test`,
+  is skipped when that file changed: the name it opened says nothing of the project ([Generated
+  files on the test classpath](#generated-files-on-the-test-classpath)). Set, a recording
+  compares each directory a test JVM reads a file in with the directories that hold the classpath
+  files the build wrote, those above them and those below them, and records the read under the
+  file's own path too, so a changed file runs the tests that read it. Up to 2,000 directories
+  below them are compared, the nearest first: a read through an alias of one beyond them stays
+  unseen, and so does one through an alias of any other directory of the project, such as a
+  source directory. Set it on the runs that record: a map recorded without it runs every test
+  (`environment-changed`) until one is recorded with it, and a selection record made without it
+  is not used. The doctor offers it on Linux and Windows when the machine it runs on has such a
+  mount or drive; macOS does not say, and a CI machine may have other mounts than yours.
+  What it costs a recording on Windows, where each drive or share a test reads from is compared
+  with every listed directory, was not measured.
 
 `strict` turns on every such setting that needs no input from you: today `pathIgnoreNodeStrict`,
 `pathIgnoreDefaults = false` and each of the settings above, and each such setting a later release
@@ -3598,8 +3617,8 @@ the Gradle plugin.
   five. So are the settings that
   [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
   `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>`, `<lineEndingsStrict>`,
-  `<javaAgentStrict>`, `<nestedLauncherStrict>`, `<buildOutputStrict>` and `<strict>`, each
-  overridden by its `-D`.
+  `<javaAgentStrict>`, `<nestedLauncherStrict>`, `<buildOutputStrict>`, `<aliasReadsStrict>` and
+  `<strict>`, each overridden by its `-D`.
   `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
   `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
   (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for

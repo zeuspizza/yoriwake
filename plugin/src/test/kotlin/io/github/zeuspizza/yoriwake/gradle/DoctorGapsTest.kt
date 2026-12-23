@@ -617,6 +617,17 @@ class DoctorGapsTest {
     }
 
     @Test
+    fun `a mount or drive that shows a directory of the task's classpath is offered aliasReadsStrict, and only until it is set`() {
+        val alias = "/mnt/res is build/resources/test"
+        val task = facts(emptyList()).copy(innerAliases = { listOf(alias) })
+        val offered = closes(task).single()
+        assertEquals("yoriwake { aliasReadsStrict = true }", offered.line)
+        assertTrue(alias in offered.details, offered.details.toString())
+        assertTrue(closes(facts(emptyList())).isEmpty(), "none on this machine")
+        assertTrue(closes(task.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.aliasReadsStrict.name to true)))).isEmpty())
+    }
+
+    @Test
     fun `strict is named once in the block when it offers two settings it covers, on each host`() {
         val both = nodeProject() + nestedBuild()
         val gradle = Doctor.task(facts(both, named = setOf("node")), File(root, "map"))

@@ -33,6 +33,7 @@ internal object SettingNames {
     const val NESTED_LAUNCHER_STRICT = "yoriwake.nestedLauncherStrict"
     const val WRAPPED_ACTIONS_STRICT = "yoriwake.wrappedActionsStrict"
     const val BUILD_OUTPUT_STRICT = "yoriwake.buildOutputStrict"
+    const val ALIAS_READS_STRICT = "yoriwake.aliasReadsStrict"
     const val STRICT = "yoriwake.strict"
     const val TEST_WRITTEN_PATHS_UNREAD = "yoriwake.testWrittenPathsUnread"
 }

@@ -5,8 +5,10 @@ import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
 import io.github.zeuspizza.yoriwake.gradle.capture.StartOptions
+import io.github.zeuspizza.yoriwake.gradle.change.InnerDirectories
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
+import io.github.zeuspizza.yoriwake.gradle.facts.dependencyHomes
 import io.github.zeuspizza.yoriwake.gradle.facts.earlyFiles
 import io.github.zeuspizza.yoriwake.gradle.facts.handedPaths
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
@@ -113,6 +115,10 @@ internal abstract class DoctorTask : DefaultTask() {
 
     @get:Internal
     var buildDirs: List<String> = emptyList()
+
+    /** Where the classpath takes dependencies from; see `ClasspathView.dependencyHomes`. */
+    @get:Internal
+    var homes: Map<String, File> = emptyMap()
 
     /** The tasks the test task depends on that start a process of their own; absent when they could not be read. */
     @get:Internal
@@ -230,6 +236,11 @@ internal abstract class DoctorTask : DefaultTask() {
                 testSourceDirs = testSourceDirs,
                 change = change.base?.let { base -> change.changed?.let { base to it } },
                 mapReads = { PathIgnore.recordedReads(mapDir) },
+                innerAliases = {
+                    InnerDirectories.aliases(
+                        InnerDirectories.ofClasspath(classpath.getOrDefault(emptyList()), buildDirs, rootDir, homes), rootDir,
+                    )
+                },
                 buildOutputReads = { ReadByPath.readsNow(mapDir, buildDirs, classpath.getOrDefault(emptyList()), rootDir) },
             ),
             mapDir,
@@ -367,6 +378,7 @@ internal abstract class DoctorTask : DefaultTask() {
                     })
                     task.otherModules = projectFacts.moduleDirs.filter { (dir, path) -> dir.isNotEmpty() && path != project.path }.keys.sorted()
                     task.buildDirs = projectFacts.buildDirs.values.toList()
+                    task.homes = dependencyHomes(project)
                     task.moduleDirs = projectFacts.moduleDirs
                     task.moduleBuildDirs = projectFacts.buildDirs
                     task.ownPath = project.path

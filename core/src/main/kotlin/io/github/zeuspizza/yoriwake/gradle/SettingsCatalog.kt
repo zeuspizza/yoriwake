@@ -471,6 +471,19 @@ internal object SettingsCatalog {
             Level.TASK,
         ),
     )
+    val aliasReadsStrict = Entry(
+        "aliasReadsStrict", Type.Flag, false, SettingNames.ALIAS_READS_STRICT, narrowing = false, Read.ALWAYS,
+        extension = "aliasReadsStrict", mavenElement = "aliasReadsStrict", mavenProperty = SettingNames.ALIAS_READS_STRICT,
+        closes = Gap(
+            "inner-alias-reads",
+            "a test that reads a generated classpath file through a mount or drive alias of a directory inside the " +
+                "project is skipped when only that file changed",
+            true, "true",
+            "while recording, each directory a test JVM reads a file in is compared once with the directories of the " +
+                "build's classpath output; a map recorded without the setting runs every test once",
+            Level.TASK,
+        ),
+    )
     /** Turns on every setting in [COVERED_BY_STRICT] the build does not set itself. */
     val strict = Entry(
         "strict", Type.Flag, false, SettingNames.STRICT, narrowing = false, Read.ALWAYS,
@@ -489,7 +502,7 @@ internal object SettingsCatalog {
         pathIgnoreNodeStrict, stampedFiles, stampedConstants, notReadByTests, dependsOn, environmentInclude,
         systemPropertyIgnore, loadedClassesStrict, normalizationStrict, nativeReviewedStrict,
         editedTestClassStrict, otherModulesStrict, ideStateStrict, lineEndingsStrict, javaAgentStrict,
-        nestedLauncherStrict, wrappedActionsStrict, buildOutputStrict, strict,
+        nestedLauncherStrict, wrappedActionsStrict, buildOutputStrict, aliasReadsStrict, strict,
     )
 
     /**

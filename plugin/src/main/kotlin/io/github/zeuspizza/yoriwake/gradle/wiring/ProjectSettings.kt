@@ -153,6 +153,9 @@ internal object ProjectSettings {
         SettingsCatalog.buildOutputStrict to { s: Source ->
             s.settings.buildOutputStrict ?: s.extension { it.buildOutputStrict.getOrElse(false) } ?: false
         },
+        SettingsCatalog.aliasReadsStrict to { s: Source ->
+            s.settings.aliasReadsStrict ?: s.extension { it.aliasReadsStrict.getOrElse(false) } ?: false
+        },
         SettingsCatalog.strict to { s: Source -> s.settings.strict ?: s.extension { it.strict.getOrElse(false) } ?: false },
     )
 

@@ -110,6 +110,8 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
     val wrappedActionsStrict: Boolean? = lookup(WRAPPED_ACTIONS_STRICT)?.let { parseFlag(WRAPPED_ACTIONS_STRICT, it) }
     /** Null when not passed, so the build's `buildOutputStrict` answers. */
     val buildOutputStrict: Boolean? = lookup(BUILD_OUTPUT_STRICT)?.let { parseFlag(BUILD_OUTPUT_STRICT, it) }
+    /** Null when not passed, so the build's `aliasReadsStrict` answers. */
+    val aliasReadsStrict: Boolean? = lookup(ALIAS_READS_STRICT)?.let { parseFlag(ALIAS_READS_STRICT, it) }
     /** Null when not passed, so the build's `strict` answers. */
     val strict: Boolean? = lookup(STRICT)?.let { parseFlag(STRICT, it) }
     val counters: String? = lookup(COUNTERS)
@@ -150,6 +152,7 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
         const val NESTED_LAUNCHER_STRICT = SettingNames.NESTED_LAUNCHER_STRICT
         const val WRAPPED_ACTIONS_STRICT = SettingNames.WRAPPED_ACTIONS_STRICT
         const val BUILD_OUTPUT_STRICT = SettingNames.BUILD_OUTPUT_STRICT
+        const val ALIAS_READS_STRICT = SettingNames.ALIAS_READS_STRICT
         const val STRICT = SettingNames.STRICT
 
         const val LOADED = "yoriwake.internal.loaded"

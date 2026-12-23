@@ -7,17 +7,19 @@ import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
 import java.io.Serializable
 
 /**
- * The strict settings that judge how a test JVM starts, as plain values a task action may hold. A
- * selecting or complement run that finds the gap runs every test ([refusal]). A recording under one
- * says so in the map's environment ([components]), and only a map that says so is selected from
- * under it: one recorded without the setting may lack what an unseen agent hid, hold what a
- * launcher ran while another discovered as tests of its own, or digest a classpath file as it was
- * before a wrapper wrote it.
+ * The strict settings that judge how a test JVM starts, and [aliasReads], which only decides what
+ * one records, as plain values a task action may hold. A selecting or complement run that finds the
+ * gap of one of the first runs every test ([refusal]). A recording under any says so in the map's
+ * environment ([components]), and only a map that says so is selected from under it: one recorded
+ * without the setting may lack what an unseen agent hid, hold what a launcher ran while another
+ * discovered as tests of its own, digest a classpath file as it was before a wrapper wrote it, or
+ * miss a read through an alias.
  */
 internal data class StrictStart(
     val javaAgent: Boolean = false,
     val nestedLauncher: Boolean = false,
     val wrappedActions: Boolean = false,
+    val aliasReads: Boolean = false,
 ) : Serializable {
 
     /** The settings that are on, by name: an input of the test task, and part of a selection record's stamp. */
@@ -25,6 +27,7 @@ internal data class StrictStart(
         SettingsCatalog.javaAgentStrict.name.takeIf { javaAgent },
         SettingsCatalog.nestedLauncherStrict.name.takeIf { nestedLauncher },
         SettingsCatalog.wrappedActionsStrict.name.takeIf { wrappedActions },
+        SettingsCatalog.aliasReadsStrict.name.takeIf { aliasReads },
     )
 
     /**
@@ -37,6 +40,8 @@ internal data class StrictStart(
         // The test JVM looks for this gap itself, so a map says only that it did.
         (SettingsCatalog.nestedLauncherStrict.name to EnvironmentFingerprint.NOTHING_FOUND).takeIf { nestedLauncher },
         (SettingsCatalog.wrappedActionsStrict.name to if (wrapped) "wrapped actions" else EnvironmentFingerprint.NOTHING_FOUND).takeIf { wrappedActions },
+        // The test JVM places such a read as it records it, so a map says only that it did.
+        (SettingsCatalog.aliasReadsStrict.name to EnvironmentFingerprint.NOTHING_FOUND).takeIf { aliasReads },
     ).associate { (name, value) -> EnvironmentFingerprint.STRICT + name to value } +
         if (javaAgent && reviewed != null) mapOf(EnvironmentFingerprint.REVIEWED_AGENTS to found(reviewed)) else emptyMap()
 
@@ -60,6 +65,7 @@ internal data class StrictStart(
             javaAgent = values[SettingsCatalog.javaAgentStrict],
             nestedLauncher = values[SettingsCatalog.nestedLauncherStrict],
             wrappedActions = values[SettingsCatalog.wrappedActionsStrict],
+            aliasReads = values[SettingsCatalog.aliasReadsStrict],
         )
     }
 }

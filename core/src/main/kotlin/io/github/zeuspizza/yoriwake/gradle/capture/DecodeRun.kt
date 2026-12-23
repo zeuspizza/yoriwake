@@ -15,6 +15,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
 import io.github.zeuspizza.yoriwake.gradle.change.CaptureStart
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
+import io.github.zeuspizza.yoriwake.gradle.change.InnerDirectories
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.change.classFileCeiling
@@ -167,6 +168,8 @@ internal class DecodeRun(
         val jarModules = File(mapDir, ClasspathRecord.MODULES_FILE).let { file ->
             ClasspathRecord.readModules(file).also { runCatching { file.delete() } }
         }
+        // The test JVMs' alone, and machine paths too.
+        runCatching { File(mapDir, InnerDirectories.FILE).delete() }
         // The environment the test JVMs started in, read once and removed as the walk above.
         val environment = EnvironmentFingerprint.readPending(mapDir)
             .also { runCatching { File(mapDir, EnvironmentFingerprint.PENDING_FILE).delete() } }

@@ -133,6 +133,14 @@ class PremainCaptureTest {
     }
 
     @Test
+    fun `a JVM whose list of inner directories is missing says it did not see everything`() {
+        val root = root()
+        val file = File(root, "fixture.txt").apply { writeText("x") }
+        val seen = observed(reading(file, root, coverage = true, "${AgentContract.INNER_DIRECTORIES_PROPERTY}=${File(dir, "missing.tsv")}"))
+        assertTrue(seen.any { "aliasReadsStrict" in it && it.trim().startsWith(AgentContract.TOUCH_ALL) }, seen.joinToString("\n"))
+    }
+
+    @Test
     fun `every hook installs on this JDK, and a file the test reads is recorded`() {
         val root = root()
         val file = File(root, "fixture.txt").apply { writeText("x") }

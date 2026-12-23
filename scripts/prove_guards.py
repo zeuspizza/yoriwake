@@ -238,6 +238,7 @@ SELECTION_SETUP = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/chan
 PATH_GLOB = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/PathGlob.java"
 LAST_LOOK = "plugin/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/wiring/LastLook.kt"
 READ_BY_PATH = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ReadByPath.kt"
+INNER_ALIASES = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture/InnerAliases.java"
 CLASSPATH_FILES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ClasspathFiles.kt"
 TRANSFORM_CACHE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/TransformCache.kt"
 DIGEST_MEMO = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/DigestMemo.kt"
@@ -696,6 +697,7 @@ def unit_suite():
          "--tests", "*ForcingPathsTest*",
          # Which moved classpath files reach the selector, and which force the run.
          "--tests", "*ClasspathFilesTest*", "--tests", "*ReadByPathTest*",
+         "--tests", "*InnerDirectoriesTest*",
          # pathIgnore's grammar, checked against Gradle's own, and what it may never leave out.
          "--tests", "*PathIgnoreTest*",
          # What the test task's key holds of a changed path's content.
@@ -6628,6 +6630,26 @@ MUTATIONS = [
      "        return if (files.isEmpty()) null else Evidence(\n            \"a test JVM of this task read a file under a build directory",
      "        return if (false) null else Evidence(\n            \"a test JVM of this task read a file under a build directory",
      unit_suite, "a file under a build directory a test read by path is offered buildOutputStrict, and only until it is set"),
+    ("a read through an alias of an inner directory is dropped under aliasReadsStrict", RESOURCE_READS,
+     "            known = placed(absolute, forms(absolute, prefixes), prefixes);\n",
+     "            known = forms(absolute, prefixes);\n",
+     agent_suite, "a file read through an alias of a directory inside the root is kept under the root's own path"),
+    ("where file keys are missing every directory is compared", INNER_ALIASES,
+     "dir.getParent() == null ? compared(dir) : Optional.empty();",
+     "compared(dir);",
+     agent_suite, "where the platform gives no keys only the root of a path is compared"),
+    ("a missing list of inner directories leaves the reads known", TOUCH_RECORDER,
+     "            return \"the project's directories could not be read for aliasReadsStrict: \" + e;\n",
+     "            return null;\n",
+     agent_suite, "the directories the host lists are read back, and a list that is missing leaves the reads unknown"),
+    ("an agent that could not read the list of inner directories says it saw everything", TOUCH_RECORDER,
+     "            if (innerUnread != null && incomplete == null) {\n",
+     "            if (false) {\n",
+     agent_suite, "a JVM whose list of inner directories is missing says it did not see everything"),
+    ("a Gradle recording passes no inner directories", TEST_TASK_WIRING,
+     "        if (aliasReads) test.systemProperty(AgentContract.INNER_DIRECTORIES_PROPERTY, inner.absolutePath)\n",
+     "",
+     functional_suite, "under aliasReadsStrict a recording lists the classpath's directories for its test JVMs, and a map without it runs every test"),
     ("strict turns on no setting it covers", YORIWAKE_PLUGIN,
      "        followStrict(project, extension, settings)\n",
      "",

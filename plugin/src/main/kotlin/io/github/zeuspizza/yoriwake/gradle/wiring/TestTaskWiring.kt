@@ -49,6 +49,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.change.Declarations
+import io.github.zeuspizza.yoriwake.gradle.change.InnerDirectories
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
 import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
@@ -376,7 +377,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         test.systemProperty(CAPTURE_ROOT_PROPERTY, project.rootDir.absolutePath)
         // First, so its action runs last: after the selecting action has decided whether this run
         // captures, and with nothing between it and the test JVM.
-        recordClasspathFiles(project, test, mapDir, selecting, buildMemo, lineEndingsStrict, buildOutputStrict)
+        recordClasspathFiles(project, test, mapDir, selecting, buildMemo, lineEndingsStrict, buildOutputStrict, strictStart.aliasReads)
         observeWorkingTree(project, test, mapDir, selecting, buildMemo, startReading(project, buildMemo))
         discardPreviousRecords(test, recordsDir)
         recordWhetherTheRunDates(test, recordsDir, fromBuildScript)
@@ -609,6 +610,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         buildMemo: BuildMemo?,
         lineEndingsStrict: Boolean,
         buildOutputStrict: Boolean,
+        aliasReads: Boolean,
     ) {
         val pending = pendingClasspathFiles(mapDir)
         val fullRunMarker = fullRunMarker(CoverageDecoder.recordsDir(mapDir))
@@ -620,11 +622,14 @@ internal class TestTaskWiring(internal val settings: Settings) {
         val digests = TransformDigests.usedBy(test, project)
         val modules = File(mapDir, ClasspathRecord.MODULES_FILE)
         test.systemProperty(AgentContract.JAR_MODULES_PROPERTY, modules.absolutePath)
+        val inner = File(mapDir, InnerDirectories.FILE)
+        if (aliasReads) test.systemProperty(AgentContract.INNER_DIRECTORIES_PROPERTY, inner.absolutePath)
         test.doFirst(YORIWAKE_ACTION) {
             pending.delete()
             ClasspathRecord.pending(mapDir).delete()
             ClasspathRecord.pendingDirs(mapDir).delete()
             modules.delete()
+            inner.delete()
             if (declinedUnderDevelocity(test)) return@doFirst
             if (selecting && !fullRunMarker.isFile) return@doFirst
             // The resolved classpath, for a later bump to be compared with; none recorded leaves a
@@ -634,6 +639,9 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 ClasspathRecord.write(ClasspathRecord.pending(mapDir), ClasspathRecord.pendingDirs(mapDir), record)
                 ClasspathRecord.writeModules(modules, record)
             }.onFailure { test.logger.info("[yoriwake] ${test.path}: no resolved classpath recorded ($it)") }
+            // None listed: the test JVMs count as having read every file.
+            if (aliasReads) InnerDirectories.record(mapDir, classpath.files, buildDirs, rootDir, homes)
+                ?.let { test.logger.info("[yoriwake] ${test.path}: the directories of its classpath could not be listed ($it)") }
             val walk = runCatching {
                 ClasspathFiles.table(
                     classpath.files, buildDirs, rootDir, homes, text = TrackedText(rootDir, byBytes = lineEndingsStrict),

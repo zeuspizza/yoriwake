@@ -439,6 +439,37 @@ class StrictStartFunctionalTest : FunctionalTestSupport() {
         assertContains(wrapped, "yoriwake { wrappedActionsStrict = true }")
     }
 
+    @Test
+    fun `under aliasReadsStrict a recording lists the classpath's directories for its test JVMs, and a map without it runs every test`(@TempDir dir: File) {
+        // A test sees the list its own JVM was given; the map keeps none.
+        val listTest = "src/test/java/dev/sample/ListTest.java" to """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            class ListTest {
+                @Test void lists() throws Exception {
+                    String file = System.getProperty("yoriwake.internal.capture.innerDirectories");
+                    // A run that narrows captures nothing, and is given none.
+                    if (file != null && new java.io.File(file).exists()) for (String line : java.nio.file.Files.readAllLines(java.nio.file.Path.of(file))) System.out.println("inner " + line);
+                }
+            }
+        """.trimIndent()
+        sample(dir, "tasks.test { testLogging.showStandardStreams = true }", listTest)
+        val strict = "-Pyoriwake.aliasReadsStrict"
+        val plain = runner(dir, "test").build().output
+        assertFalse("inner " in plain, plain)
+        commitChangeToBeta(dir)
+
+        val first = runner(dir, "test", SELECT, BASE, strict).build().output
+        assertEquals(everyTest + "dev.sample.ListTest", ranTests(dir), first)
+        assertContains(first, "the map was recorded without aliasReadsStrict")
+        assertContains(first.replace('\\', '/'), "/build/resources/test")
+        assertFalse(File(selectionRecord(dir).parentFile, "inner-directories.tsv").exists(), "machine paths beside the map")
+
+        commitChangeToBeta(dir)
+        val second = runner(dir, "test", SELECT, BASE, strict).build().output
+        assertFalse("dev.sample.AlphaTest" in ranTests(dir), second)
+    }
+
     private companion object {
         const val SELECT = "-Pyoriwake.select"
         const val COMPLEMENT = "-Pyoriwake.complement"

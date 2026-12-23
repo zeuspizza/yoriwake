@@ -525,6 +525,8 @@ internal object Doctor {
         val convertedText: () -> List<String>? = { emptyList() },
         /** The build output the task's map records its tests reading by path ([ReadByPath.readsNow]); null when it does not say. */
         val buildOutputReads: () -> List<String>? = { emptyList() },
+        /** The other names this machine gives a directory of the task's built classpath ([InnerDirectories.aliases]). */
+        val innerAliases: () -> List<String> = { emptyList() },
     ) {
         /** Whether a run declines this task, so that nothing is recorded or selected for it. */
         val declined: Boolean get() = scopeRefusal != null || runDecline != null
