@@ -1,6 +1,5 @@
 package io.github.zeuspizza.yoriwake.gradle.wiring
 
-import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.gradle.IsolatedCaptureForks
 import io.github.zeuspizza.yoriwake.gradle.Settings
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
@@ -68,10 +67,11 @@ internal object IsolatedCompanion {
             task.outputs.doNotCacheIf("it runs what the test task picked as it executed") { true }
 
             val pending = File(map, IsolatedPick.PENDING_FILE)
-            val handOff = isolatedHandOff(map)
+            val arguments = IsolatedArguments.of(project)
+            task.usesService(arguments)
             val ran = ranMarker(CoverageDecoder.recordsDir(map))
             task.onlyIf("the test task recorded and the budget picked test classes") {
-                pending.isFile && handOff.isFile && ran.isFile
+                pending.isFile && arguments.get().has(map) && ran.isFile
             }
             task.doFirst(YORIWAKE_ACTION) {
                 val pick = IsolatedPick.Stamp.read(pending) ?: throw IllegalStateException("$pending cannot be read")
@@ -79,8 +79,7 @@ internal object IsolatedCompanion {
                 task.setIncludes(pick.classes.keys.flatMap { IsolatedPick.scanPatterns(it, pick.nested) })
                 // The test task's arguments as its JVMs started: its system properties, the agent and
                 // JaCoCo's; a debugger agent was left out of them.
-                task.jvmArgs(handOff.readLines().filter(String::isNotEmpty).map(Tsv::unescape))
-                handOff.delete()
+                task.jvmArgs(arguments.get().take(map) ?: throw IllegalStateException("${task.path} was handed no JVM arguments"))
                 task.maxParallelForks = minOf(forks?.resolve() ?: IsolatedPick.DEFAULT_FORKS, Runtime.getRuntime().availableProcessors())
                 val parallel = task.maxParallelForks
                 task.addTestListener(object : TestListener {

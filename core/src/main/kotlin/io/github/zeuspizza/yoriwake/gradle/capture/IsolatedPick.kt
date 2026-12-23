@@ -48,12 +48,11 @@ internal object IsolatedPick {
         (listOf(className) + nested.filter { it.startsWith("$className$") }.sorted()).map { it.replace('.', '/') + ".class" }
 
     /**
-     * [arguments] as the hand-off file holds them, one escaped per line, without a debugger agent:
-     * the isolated JVMs run in parallel and would all listen on its one port.
+     * [arguments] without a debugger agent: the isolated JVMs run in parallel and would all listen on
+     * its one port.
      */
-    fun handOff(arguments: List<String>): String =
+    fun withoutDebugger(arguments: List<String>): List<String> =
         arguments.filterNot { it.startsWith("-agentlib:jdwp") || it.startsWith("-Xrunjdwp") }
-            .joinToString("") { Tsv.escape(it) + "\n" }
 
     /** The test class [testId] belongs to, outermost, or null when it names none. */
     fun classOf(testId: String): String? = testClassOf(testId)?.substringBefore('$')?.takeIf(String::isNotEmpty)

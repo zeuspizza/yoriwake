@@ -687,9 +687,9 @@ comparison and its digests, and out of nothing else:
 - `selection.tsv`, which a selecting run that narrowed writes in the map's directory, holds an
   unsalted digest of the task's configuration, its system properties included; on Maven, of every
   `-D` of the invocation but the switches left out above, whether or not the tests are given it.
-- On Gradle, a recording with `isolatedCaptureBudget` keeps the test JVM's arguments as they are in
-  `isolated-pick.jvm-args`, in the map's directory, until it ends; a build killed before that leaves
-  the file there.
+- On Gradle, a recording with `isolatedCaptureBudget` by 0.7.0 to 0.11.0 that was killed can have
+  left the test JVM's arguments as they are in `isolated-pick.jvm-args`, in the map's directory. The
+  next run of the test task with yoriwake on deletes the file there, not in a cache or an artifact.
 
 To keep a secret out, let the tests read it from an environment variable the CI job sets, and keep
 that variable out of the build: no build script or POM reads it, sets it or declares it as an input,
@@ -1284,9 +1284,6 @@ in 0.10.0 too.
   where that encryption is off, or where the directory is shared together with the Gradle user home,
   which holds the key. Keep `.gradle/configuration-cache` out of such a cache or artifact, and delete
   it where it was shared.
-- **Gradle, with `isolatedCaptureBudget`** (since 0.7.0): a build killed between the two steps of a
-  recording leaves `isolated-pick.jvm-args` in the map directory, with every argument of the test JVM
-  and its value. Delete that file after such a kill, before the directory is cached or uploaded.
 
 ### Other limits
 
@@ -2023,6 +2020,8 @@ can be.
   JVMs: the classes of your project that JVM had first loaded at or before a test, less those the
   test covers itself. That counts the changes that would select the test only because of its JVM.
   The first recording of a task has no map, records shared and says so; the next one picks.
+- **It always runs.** Under a budget the test task is never `UP-TO-DATE` or from the build cache:
+  which classes it leaves to the isolated part is decided as it runs.
 - **The budget is wall clock.** The first budgeted recording, and one whose task's test classes
   changed by more than a quarter, picks from scratch: a class costs what its own JVM took when
   recorded alone, else a shared JVM's start overhead (its time less its tests') plus its tests'

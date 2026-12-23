@@ -23,9 +23,9 @@ import io.github.zeuspizza.yoriwake.gradle.report.NativeImageIds
 import io.github.zeuspizza.yoriwake.gradle.report.Observation
 import io.github.zeuspizza.yoriwake.gradle.report.UnmatchedDeclarations
 import io.github.zeuspizza.yoriwake.gradle.wiring.declinedLeftAloneMarker
+import io.github.zeuspizza.yoriwake.gradle.wiring.deleteLeftHandOff
 import io.github.zeuspizza.yoriwake.gradle.wiring.develocityRefusalMarker
 import io.github.zeuspizza.yoriwake.gradle.wiring.fullRunMarker
-import io.github.zeuspizza.yoriwake.gradle.wiring.isolatedHandOff
 import io.github.zeuspizza.yoriwake.gradle.wiring.testWallMarker
 import io.github.zeuspizza.yoriwake.gradle.wiring.parallelRefusalMarker
 import io.github.zeuspizza.yoriwake.gradle.wiring.pendingClasspathFiles
@@ -189,7 +189,8 @@ internal class DecodeRun(
             file.takeIf(File::isFile)?.let { runCatching { it.readText().trim().toDouble() }.getOrNull() }
                 .also { runCatching { file.delete() } }
         }
-        runCatching { isolatedHandOff(mapDir).delete() }
+        // Here too, for a test task that was up to date.
+        deleteLeftHandOff(mapDir)
         val datesTheMap = undatedAtExecution == null && this.datesTheMap
         val wholeTask = undatedAtExecution == null && this.wholeTask
         val undatedReason = undatedAtExecution ?: this.undatedReason

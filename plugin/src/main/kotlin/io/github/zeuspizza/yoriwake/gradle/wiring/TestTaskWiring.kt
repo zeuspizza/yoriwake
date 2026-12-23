@@ -256,6 +256,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             // instead of "task not found". It runs nothing and writes nothing.
             configured[test.name] = Configured(mapDir, scope, scopeOutcome, decode = null)
             test.doFirst(YORIWAKE_ACTION) {
+                deleteLeftHandOff(mapDir)
                 test.logger.lifecycle(
                     "[yoriwake] ${test.path} declined, ${scopeOutcome.kind.token}: ${scopeOutcome.detail}. " +
                         "Nothing is captured or selected " +
@@ -505,8 +506,10 @@ internal class TestTaskWiring(internal val settings: Settings) {
         val decisions = File(recordsDir.parentFile, AgentContract.DECISIONS_FILE)
         // As does an observation, which describes the run that wrote it.
         val observation = File(recordsDir.parentFile, AgentContract.OBSERVATION_FILE)
+        val mapDir = recordsDir.parentFile
         test.doFirst(YORIWAKE_ACTION) { task ->
             observation.delete()
+            deleteLeftHandOff(mapDir)
             if (decisions.isFile && !decisions.delete()) {
                 task.logger.warn(
                     "[yoriwake] ${task.path}: could not delete $decisions; if it survives this run it " +
@@ -867,17 +870,15 @@ internal class TestTaskWiring(internal val settings: Settings) {
     ) {
         val budget = settings.isolatedCaptureBudget ?: return
         val pending = File(mapDir, IsolatedPick.PENDING_FILE)
-        val handOff = isolatedHandOff(mapDir)
         // Whatever this run does, a pick an earlier run left must never run after it.
-        val discard = { pending.delete(); handOff.delete() }
         if (runPlan.selecting) {
-            test.doFirst(YORIWAKE_ACTION) { discard() }
+            test.doFirst(YORIWAKE_ACTION) { pending.delete() }
             return
         }
         val flag = "-P${Settings.ISOLATED_CAPTURE_BUDGET}=${IsolatedPick.describe(budget)}"
         if (settings.isolatedCapture) {
             test.doFirst(YORIWAKE_ACTION) {
-                discard()
+                pending.delete()
                 test.logger.lifecycle(
                     "[yoriwake] ${test.path}: $flag is ignored: -P${Settings.ISOLATED_CAPTURE} records every test class in its own JVM"
                 )
@@ -886,8 +887,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
         }
         // What it leaves out is decided as it executes, so a cached result would not be this run's.
         test.outputs.doNotCacheIf("a budgeted recording picks the classes it leaves out as it executes") { true }
-        // Nor is this task the whole of it: up to date, it would leave the companion skipped after one that
-        // failed, and the classes picked for it never run.
+        // Nor is it up to date: in a build where the companion did not run what was left out, or failed
+        // it, this task's own outputs are complete, and the next build would pass without those classes.
         test.outputs.upToDateWhen { false }
         val forks = settings.isolatedCaptureForks
         val companion = IsolatedCompanion.nameFor(test.name)
@@ -895,8 +896,10 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // An input: without it, `test` would be up to date in a build that makes the image after one that
         // left classes to a companion that never ran.
         test.inputs.property("yoriwake.nativeTestIds", imageBuild).optional(true)
+        val arguments = IsolatedArguments.of(project)
+        test.usesService(arguments)
         test.doFirst(YORIWAKE_ACTION) {
-            discard()
+            pending.delete()
             if (test.systemProperties[RECORDS_DIR_PROPERTY]?.toString().isNullOrEmpty()) return@doFirst
             if (!readFilterVerdict(test, fromBuildScript).definesTheTask) return@doFirst
             // It waits for this task alone, and would be made without the classes the companion runs.
@@ -932,14 +935,14 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 )
                 return@doFirst
             }
-            val write = { writeAtomically(handOff, IsolatedPick.handOff(test.allJvmArgs)) }
-            // Both written before anything is left out: without either, the companion cannot run them.
+            val handOver = { arguments.get().handOver(mapDir, IsolatedPick.withoutDebugger(test.allJvmArgs)) }
+            // Both done before anything is left out: without either, the companion cannot run them.
             val written = runCatching {
                 writeAtomically(pending, pick.encode())
-                write()
+                handOver()
             }
             if (written.isFailure) {
-                discard()
+                pending.delete()
                 test.logger.lifecycle(
                     "[yoriwake] ${test.path}: $flag could not hand its pick over (${written.exceptionOrNull()}), so this " +
                         "run records every class in shared JVMs"
@@ -951,7 +954,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             // Again once every action has run, so the arguments are those the JVMs start with.
             test.addTestListener(object : TestListener {
                 override fun beforeSuite(suite: TestDescriptor) {
-                    if (suite.parent == null) runCatching { write() }
+                    if (suite.parent == null) runCatching { handOver() }
                 }
                 override fun afterSuite(suite: TestDescriptor, result: TestResult) {}
                 override fun beforeTest(testDescriptor: TestDescriptor) {}
