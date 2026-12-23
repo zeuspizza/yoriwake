@@ -289,6 +289,8 @@ MAVEN_LISTENER = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Chain
 MAVEN_DOCTOR = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/DoctorMojo.kt"
 MAVEN_RECORDING = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/Recording.kt"
 MAVEN_COMPILED_SCOPE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/CompiledScope.kt"
+MAVEN_JACOCO_ADOPTION = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/JacocoAdoption.kt"
+MAVEN_AGENT_SCOPE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/AgentScope.kt"
 MAVEN_HOST_COVERAGE = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/HostCoverage.kt"
 MAVEN_AGENT_JAR = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/AgentJarLocation.kt"
 MAVEN_RUN_DECLINES = "maven/src/main/kotlin/io/github/zeuspizza/yoriwake/maven/RunDeclines.kt"
@@ -875,10 +877,11 @@ def maven_unit_suite():
     of the entry jar it nests, of the test results a replayed build reports, of what the trial
     refuses before any build, of where the agent jar is extracted, of the framework an execution is
     reported on, of the build's own JaCoCo file, of the packages its classes add to the scope, of the
-    warnings a goal prints before its tests, and of what a POM's values were made from."""
+    goals that scope reaches, of the warnings a goal prints before its tests, and of what a POM's
+    values were made from."""
     done = gradle([":maven:test", "--tests", "*MavenStampTest*", "--tests", "*McpJarBundleTest*", "--tests", "*ReplayTrialTest*", "--tests", "*TrialChecksTest*", "--tests", "*AgentJarLocationTest*",
                    "--tests", "*RunDeclinesTest*", "--tests", "*HostCoverageTest*", "--tests", "*CompiledScopeTest*",
-                   "--tests", "*PackagedGoalsTest*", "--tests", "*LicenceWalkTest*", "--tests", "*BuildControlTest*",
+                   "--tests", "*AgentScopeTest*", "--tests", "*PackagedGoalsTest*", "--tests", "*LicenceWalkTest*", "--tests", "*BuildControlTest*",
                    "--tests", "*ExpressionsTest*", "--rerun"])
     if done.returncode == 0:
         return []
@@ -10256,6 +10259,27 @@ MUTATIONS = [
      """(?=[,"'\\s]|$)""",
      "",
      maven_unit_suite, "other includes, the excludes and an agent without any are left alone"),
+    # `report` and `check` read it as file patterns that match no class: an empty report, and a rule that passes unseen.
+    ("the scope of JaCoCo's agent reaches the goals that share its execution", MAVEN_AGENT_SCOPE,
+     " || execution.goal !in AGENT_GOALS) return",
+     ") return",
+     maven_suite, "report and check in one execution with prepare-agent read what they read without the plugin"),
+    ("an agent the lifecycle did not scope is scoped as it starts", MAVEN_AGENT_SCOPE,
+     "scopes[keyOf(event.project, execution.executionId)] ?: return",
+     "scopes[keyOf(event.project, execution.executionId)] ?: scopes.values.first()",
+     maven_unit_suite, "an agent of an execution not to be scoped is left as configured"),
+    ("the includes a POM names on prepare-agent are replaced", MAVEN_JACOCO_ADOPTION,
+     "if (derived == null || ownIncludes(declared) != null) return",
+     "if (derived == null) return",
+     maven_unit_suite, "the includes and excluded loaders an execution names itself are kept"),
+    ("the loaders JaCoCo's agent excludes are read from the goal, an expression when nobody set them", MAVEN_JACOCO_ADOPTION,
+     'declared?.getChild("exclClassLoaders")',
+     'goal.getChild("exclClassLoaders")',
+     maven_unit_suite, "only the agent's goal of a shared execution is scoped"),
+    ("the integration agent of an execution that holds both is left unscoped", MAVEN_AGENT_SCOPE,
+     "setOf(JacocoAdoption.PREPARE_AGENT, JacocoAdoption.PREPARE_AGENT_INTEGRATION)",
+     "setOf(JacocoAdoption.PREPARE_AGENT)",
+     maven_unit_suite, "both agents of one execution are scoped, since either may reach the tests"),
     ("the scope is widened by a directory that holds no class", SCOPE,
      '.filter { it.extension == "class" && it.name !in DECLARES_NO_CLASS && it.isFile }',
      ".filter { it.name !in DECLARES_NO_CLASS && it.isFile }",

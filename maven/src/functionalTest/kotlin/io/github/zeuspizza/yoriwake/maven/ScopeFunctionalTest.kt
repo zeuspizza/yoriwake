@@ -5,11 +5,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
-import org.w3c.dom.Element
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
-import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -27,40 +25,30 @@ class ScopeFunctionalTest {
 
     private fun File.edit(transform: (String) -> String) = writeText(transform(readText()))
 
-    /** The `prepare-agent` configuration of [module] as Maven built it, after yoriwake read the reactor. */
-    private fun agentConfiguration(project: File, module: String, vararg arguments: String, version: String = maven): Element {
-        val out = File(project, "effective.xml")
-        FunctionalMaven.run(version, project, *arguments, "help:effective-pom", "-Doutput=${out.path}").succeeded()
-        val document = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(out)
-        val projects = document.getElementsByTagName("project").let { list -> (0 until list.length).map { list.item(it) as Element } }
-        val target = projects.single { child(it, "artifactId")?.textContent == module }
-        val jacoco = elements(target, "plugin").single { child(it, "artifactId")?.textContent == "jacoco-maven-plugin" }
-        val execution = elements(jacoco, "execution").single { e -> elements(e, "goal").any { it.textContent == "prepare-agent" } }
-        return assertNotNull(child(execution, "configuration"), "prepare-agent has no configuration")
+    /** The options of the JaCoCo agent `prepare-agent` hands [module]'s tests under [property], by name. */
+    private fun agentOptions(
+        project: File, module: String, vararg arguments: String, property: String = "argLine", version: String = maven,
+    ): Map<String, String> {
+        // Up to `compile`, from which on Maven resolves one module from another's output.
+        val output = FunctionalMaven.run(version, project, "compile", *arguments).succeeded().output
+        val goal = output.lines().dropWhile { !Regex("""prepare-agent \([^)]*\) @ $module\b.*""").containsMatchIn(it) }
+        val own = goal.take(1) + goal.drop(1).takeWhile { "--- " !in it }
+        val line = assertNotNull(own.firstOrNull { "$property set to " in it }, output)
+        return line.substringAfter(".jar=").trim('"').split(',').associate { it.substringBefore('=') to it.substringAfter('=') }
     }
 
-    private fun elements(parent: Element, tag: String): List<Element> =
-        parent.getElementsByTagName(tag).let { list -> (0 until list.length).map { list.item(it) as Element } }
-
-    private fun child(parent: Element, tag: String): Element? =
-        (0 until parent.childNodes.length).map { parent.childNodes.item(it) }.filterIsInstance<Element>().firstOrNull { it.tagName == tag }
-
-    private fun includes(configuration: Element) =
-        child(configuration, "includes")?.let { elements(it, "include").map(Element::getTextContent) }
+    private fun includes(options: Map<String, String>) = options["includes"]?.split(':')
 
     @ParameterizedTest(name = "Maven {0}")
     @ValueSource(strings = ["3.9.16", "4.0.0-rc-7"])
     fun `with no includes of its own, the agent is scoped to every package the reactor declares`(version: String, @TempDir dir: File) {
         val project = FunctionalMaven.copy(FunctionalMaven.demo, dir)
 
-        val configuration = agentConfiguration(project, "lib", version = version)
+        val options = agentOptions(project, "lib", version = version)
 
-        assertEquals(REACTOR, includes(configuration))
-        assertEquals("true", child(configuration, "inclNoLocationClasses")?.textContent)
-        assertEquals(
-            "sun.reflect.DelegatingClassLoader:jdk.internal.reflect.DelegatingClassLoader",
-            child(configuration, "exclClassLoaders")?.textContent,
-        )
+        assertEquals(REACTOR, includes(options))
+        assertEquals("true", options["inclnolocationclasses"])
+        assertEquals("sun.reflect.DelegatingClassLoader:jdk.internal.reflect.DelegatingClassLoader", options["exclclassloader"])
     }
 
     @Test
@@ -70,7 +58,7 @@ class ScopeFunctionalTest {
             it.replace("<id>prepare-agent</id>", "<id>prepare-agent</id>\n            <configuration><includes><include>dev.demo.lib.*</include></includes></configuration>")
         }
 
-        assertEquals(listOf("dev.demo.lib.*"), includes(agentConfiguration(project, "lib")))
+        assertEquals(listOf("dev.demo.lib.*"), includes(agentOptions(project, "lib")))
     }
 
     @Test
@@ -84,10 +72,7 @@ class ScopeFunctionalTest {
                 )
         }
 
-        val configuration = agentConfiguration(project, "lib")
-
-        assertEquals(REACTOR, includes(configuration))
-        assertEquals("coverageAgent", child(configuration, "propertyName")?.textContent)
+        assertEquals(REACTOR, includes(agentOptions(project, "lib", property = "coverageAgent")))
     }
 
     @Test
@@ -99,7 +84,7 @@ class ScopeFunctionalTest {
         try {
             assumeFalse(unreadable.canRead(), "this user reads any file")
 
-            assertEquals(listOf("*"), includes(agentConfiguration(project, "lib", "-pl", "lib", "-Dmaven.main.skip")))
+            assertEquals(listOf("*"), includes(agentOptions(project, "lib", "-pl", "lib", "-Dmaven.main.skip")))
         } finally {
             Files.setPosixFilePermissions(unreadable.toPath(), PosixFilePermissions.fromString("rw-r--r--"))
         }
@@ -109,7 +94,7 @@ class ScopeFunctionalTest {
     fun `a build of one module derives the scope of the whole reactor`(@TempDir dir: File) {
         val project = FunctionalMaven.copy(FunctionalMaven.demo, dir)
 
-        assertEquals(REACTOR, includes(agentConfiguration(project, "app", "-pl", "app")))
+        assertEquals(REACTOR, includes(agentOptions(project, "lib", "-pl", "lib")))
     }
 
     private fun git(project: File, vararg arguments: String) {

@@ -57,44 +57,37 @@ internal object JacocoAdoption {
     }
 
     /**
-     * Scopes every execution of [project]'s agent for [goal]; [decline] has said it reaches a test
-     * JVM. The outcome is the host's includes when any execution names its own.
+     * The scope of [project]'s agent for [goal]; [decline] has said it reaches a test JVM. The
+     * host's includes when any execution names its own. [AgentScope] applies it.
      */
-    fun adopt(project: MavenProject, goal: String, derived: List<String>?): ScopeOutcome {
-        val outcomes = executions(project, goal).map { adopt(it, derived) }
-        return outcomes.firstOrNull { it is ScopeOutcome.AdoptedFromHost } ?: outcomes.first()
-    }
-
-    private fun adopt(execution: PluginExecution, derived: List<String>?): ScopeOutcome {
-        val configuration = (execution.configuration as? Xpp3Dom) ?: Xpp3Dom("configuration")
-        // Set back after every edit: Maven 4 hands out a copy of the model's configuration.
-        try {
-            return scope(configuration, derived)
-        } finally {
-            execution.configuration = configuration
-        }
-    }
-
-    private fun scope(configuration: Xpp3Dom, derived: List<String>?): ScopeOutcome {
-        // Before either early return below, as on Gradle: a build with its own includes would
-        // otherwise keep classes with no location out of every record.
-        val excluded = configuration.getChild("exclClassLoaders")?.value?.split(':')?.filter(String::isNotBlank)
-            ?: listOf(DEFAULT_EXCLUDED_LOADER)
-        set(configuration, "exclClassLoaders", (excluded + REFLECTION_ACCESSOR_CLASSLOADERS).distinct().joinToString(":"))
-        set(configuration, "inclNoLocationClasses", "true")
-
-        val existing = configuration.getChild("includes")?.children?.mapNotNull { it.value?.trim() }?.filter(String::isNotEmpty)
-        if (!existing.isNullOrEmpty()) return ScopeOutcome.AdoptedFromHost(existing)
-        if (derived == null) {
-            return ScopeOutcome.NotApplied(
+    fun outcome(project: MavenProject, goal: String, derived: List<String>?): ScopeOutcome {
+        val own = executions(project, goal).firstNotNullOfOrNull { ownIncludes(it.configuration as? Xpp3Dom) }
+        return when {
+            own != null -> ScopeOutcome.AdoptedFromHost(own)
+            derived != null -> ScopeOutcome.Applied(derived)
+            else -> ScopeOutcome.NotApplied(
                 "no packages were found in this reactor's sources, so no scope could be derived",
                 ScopeOutcome.NotApplied.Kind.NO_PACKAGES_DERIVED,
             )
         }
-        configuration.getChild("includes")?.let { configuration.removeChild(configuration.children.indexOf(it)) }
-        configuration.addChild(Xpp3Dom("includes").apply { derived.forEach { addChild(Xpp3Dom("include").apply { value = it }) } })
-        return ScopeOutcome.Applied(derived)
     }
+
+    /** Scopes the agent of [goal], the configuration of one goal of the execution the POM gives [declared]. */
+    fun scope(goal: Xpp3Dom, declared: Xpp3Dom?, derived: List<String>?) {
+        // Beside the host's own includes too, as on Gradle: a build with its own would otherwise keep
+        // classes with no location out of every record. From the POM: the goal's holds an expression when unset.
+        val excluded = declared?.getChild("exclClassLoaders")?.value?.split(':')?.filter(String::isNotBlank)
+            ?: listOf(DEFAULT_EXCLUDED_LOADER)
+        set(goal, "exclClassLoaders", (excluded + REFLECTION_ACCESSOR_CLASSLOADERS).distinct().joinToString(":"))
+        set(goal, "inclNoLocationClasses", "true")
+
+        if (derived == null || ownIncludes(declared) != null) return
+        goal.getChild("includes")?.let { goal.removeChild(goal.children.indexOf(it)) }
+        goal.addChild(Xpp3Dom("includes").apply { derived.forEach { addChild(Xpp3Dom("include").apply { value = it }) } })
+    }
+
+    private fun ownIncludes(declared: Xpp3Dom?): List<String>? =
+        declared?.getChild("includes")?.children?.mapNotNull { it.value?.trim() }?.filter(String::isNotEmpty)?.takeIf { it.isNotEmpty() }
 
     private fun set(configuration: Xpp3Dom, name: String, value: String) {
         val child = configuration.getChild(name) ?: Xpp3Dom(name).also(configuration::addChild)
