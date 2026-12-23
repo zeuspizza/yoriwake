@@ -17,7 +17,7 @@ shard's job as the table projects it and as the shard measured it, the spread be
 and the worst shard's margin to the job's `timeout-minutes`.
 
 `shards` reads a `prove_guards.py --list-selection` file and prints, as a JSON list, the shards a
-pull request's guards job runs it on when the selection is its only step: the fewest, at most 12,
+pull request's guards job runs it on when the selection is its only step: the fewest, at most 16,
 whose projected job, warm-up included, fits in 15 minutes (or half the job's `timeout-minutes`, if
 less); none for an empty selection.
 
@@ -262,7 +262,7 @@ def report(results, job=None):
 # projected job each is sized to: about as long as the slowest functional shard of verify, so the
 # guards do not set a pull request's wall time. Half the limit, when less, leaves room for the
 # largest shortfall a projection has shown against a measured shard.
-MOST_SHARDS = 12
+MOST_SHARDS = 16
 SIZED_JOB = "fast-shard"
 SIZED_TARGET = 15 * 60
 
