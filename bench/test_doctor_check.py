@@ -228,7 +228,11 @@ def case_the_sentences_read_are_the_ones_the_doctor_writes():
         failures += fail(f"the doctor names the engines {known}")
     capture = os.path.join(SOURCES, "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/capture")
     with open(os.path.join(capture, "TouchRecorder.java"), encoding="utf-8") as handle:
-        causes = re.findall(r'TOUCH_ALL, "([^"]+)', handle.read())
+        recorder = handle.read()
+    with open(os.path.join(capture, "..", "contract", "AgentContract.java"), encoding="utf-8") as handle:
+        shared = dict(re.findall(r'String (\w+) = "([^"]+)";', handle.read()))
+    causes = re.findall(r'TOUCH_ALL, "([^"]+)', recorder)
+    causes += [shared[name] for name in re.findall(r"TOUCH_ALL, AgentContract\.(\w+)", recorder)]
     with open(os.path.join(capture, "GuardHooks.java"), encoding="utf-8") as handle:
         guards = handle.read()
     for cause in (f'"{SQLITE}"', '"Netty io_uring was given an operation outside its own', '" was defined without its guard'):
