@@ -29,8 +29,10 @@ internal object GuessableDigests {
             components.filter { (name, form) -> name.startsWith(prefix) && ValueDigests.isGuessable(form) }
                 .keys.map { it.removePrefix(prefix) }.filterTo(found, isSecret)
         environment.forEach { record ->
-            add(record, "sys:", ::isSecret)
-            add(record, "env:", ::isSecret)
+            for (prefix in listOf("sys:", "env:")) {
+                add(record, prefix, ::isSecret)
+                add(record, EnvironmentFingerprint.AFTER_ACTIONS + prefix, ::isSecret)
+            }
         }
         TestInputs.recorded(mapDir).forEach { record ->
             add(record, "env:", ::isSecret)

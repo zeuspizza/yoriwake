@@ -619,6 +619,18 @@ class EnvironmentFingerprintTest {
         assertEquals(Verdict.Matches, checkOn(american, handed))
     }
 
+    @Test
+    fun `a value nobody could read is the same unread on both sides, before the build's actions and after them`() {
+        val unread = started("-Da=1").copy(jdkVendor = null, osName = null, osArch = null)
+        recordedUnder(unread)
+        assertEquals("unknown", EnvironmentFingerprint.recorded(mapDir).single()["jdk.vendor"])
+        assertEquals(Verdict.Matches, check(unread, rules()))
+        recordedAround(unread, unread)
+        assertEquals(Verdict.Matches, check(unread, strictActions()))
+        assertEquals(Verdict.Matches, checkAfter(unread))
+        assertEquals("jdk.vendor", assertIs<Verdict.Changed>(check(unread.copy(jdkVendor = "Other"), strictActions())).component)
+    }
+
     private fun strictReads(include: List<String> = emptyList(), listed: List<String> = emptyList()) = EnvironmentFingerprint.Rules(
         emptyList(), include, "/work/checkout", "/home/ci/.gradle", "/home/ci", secretNames = listed, environmentReads = true,
     )
@@ -765,6 +777,99 @@ class EnvironmentFingerprintTest {
         assertEquals(2, lines.size, "$lines")
         assertContains(lines[0], "compared only by whether they are set, secret by their names: API_TOKEN; set YORIWAKE_FINGERPRINT_KEY")
         assertContains(lines[1], "a test read the whole environment; only the variables read by name")
+    }
+
+    private fun strictActions(reads: Boolean = false, key: Boolean = false) = EnvironmentFingerprint.Rules(
+        emptyList(), listOf("CACHE_*"), "/work/checkout", "/home/ci/.gradle", "/home/ci",
+        secretNames = if (key) listOf("api.pin") else emptyList(), environmentReads = reads, doFirstEnvironment = true,
+    )
+
+    /** A recording whose build's actions turned [before] into [after]. */
+    private fun recordedAround(
+        before: EnvironmentFingerprint.View, after: EnvironmentFingerprint.View, rules: EnvironmentFingerprint.Rules = strictActions(),
+        own: List<String> = emptyList(), protection: ValueDigests.Protection = rules.protection(null),
+    ): Map<String, String> {
+        File(mapDir, AgentContract.POSITIONS_FILE).writeText(Tsv.join("w", "1", "t") + "\n")
+        EnvironmentFingerprint.writePending(mapDir, before, rules, protection)
+        assertTrue(EnvironmentFingerprint.writeAfterActions(mapDir, after, rules, protection, own))
+        EnvironmentFingerprint.write(mapDir, emptyList(), listOf("w"), EnvironmentFingerprint.readPending(mapDir))
+        return EnvironmentFingerprint.recorded(mapDir).single()
+    }
+
+    private fun checkAfter(view: EnvironmentFingerprint.View, rules: EnvironmentFingerprint.Rules = strictActions(), key: String? = null) =
+        EnvironmentFingerprint.check(mapDir, view, rules, key, afterActions = true).verdict
+
+    @Test
+    fun `under doFirstEnvironmentStrict what the build's actions set is compared after them, and before them as without it`() {
+        val before = started("-Da=1", "-Dgone=1", environment = mapOf("CACHE_DIR" to "x"))
+        fun after(mode: String) = started("-Da=1", "-Dmode=$mode", environment = mapOf("CACHE_SIZE" to "9"))
+        val record = recordedAround(before, after("fast"))
+        assertEquals(
+            setOf("dofirst:sys:gone", "dofirst:sys:mode", "dofirst:env:CACHE_DIR", "dofirst:env:CACHE_SIZE"),
+            record.keys.filter { it.startsWith("dofirst:") }.toSet(), "$record",
+        )
+        assertEquals(Verdict.Matches, check(before, strictActions()))
+        assertEquals(Verdict.Matches, checkAfter(after("fast")))
+        assertEquals("sys:mode", assertIs<Verdict.Changed>(checkAfter(after("slow"))).component)
+        assertEquals("sys:mode", assertIs<Verdict.Changed>(checkAfter(started("-Da=1", environment = mapOf("CACHE_SIZE" to "9")))).component)
+        // What the actions took away is a change once it stays.
+        assertEquals("sys:gone", assertIs<Verdict.Changed>(checkAfter(started("-Da=1", "-Dgone=1", "-Dmode=fast", environment = mapOf("CACHE_SIZE" to "9")))).component)
+        // Off, and compared as every run compares it.
+        val off = rules(include = listOf("CACHE_*"))
+        assertEquals(Verdict.Matches, check(before, off))
+        assertEquals("sys:a", assertIs<Verdict.Changed>(check(started("-Da=2", "-Dgone=1", environment = mapOf("CACHE_DIR" to "x")), off)).component)
+    }
+
+    @Test
+    fun `under doFirstEnvironmentStrict a map no last look saw runs everything before the actions, where it records again`() {
+        recordedUnder(started("-Da=1"), strictActions())
+        assertContains(assertIs<Verdict.Changed>(check(started("-Da=1"), strictActions())).reason, "doFirstEnvironmentStrict is set now and was not when")
+        assertFalse(EnvironmentFingerprint.writeAfterActions(File(dir, "none").apply { mkdirs() }, started(), strictActions()))
+    }
+
+    @Test
+    fun `the parallel switches a recording turns off itself are no action of the build's`() {
+        val switch = "junit.jupiter.execution.parallel.enabled"
+        val record = recordedAround(started("-D$switch=true"), started("-D$switch=false"), own = listOf(switch))
+        assertEquals("not-known", record["dofirst:sys:$switch"])
+        assertEquals(Verdict.Matches, checkAfter(started("-D$switch=true")))
+        // One an action sets: the recording cannot tell, and no selecting run may refuse for it every time.
+        recordedAround(started(), started("-D$switch=false"), own = listOf(switch))
+        assertEquals(Verdict.Matches, checkAfter(started("-D$switch=false")))
+        assertEquals("sys:a", assertIs<Verdict.Changed>(checkAfter(started("-Da=1"))).component)
+    }
+
+    @Test
+    fun `a secret an action sets is withheld without a key, listed or not, and compared under one`() {
+        val protection = strictActions(key = true).protection(null)
+        val after = started("-Dapi.token=hunter2", "-Dapi.pin=hunter2")
+        val record = recordedAround(started(), after, strictActions(key = true), protection = protection)
+        assertEquals("set", record["dofirst:sys:api.token"])
+        assertEquals("set", record["dofirst:sys:api.pin"])
+        assertEquals(setOf("api.token"), protection.withheld.toSet())
+        assertTrue(protection.guessable.isEmpty())
+        assertEquals(Verdict.Matches, checkAfter(started("-Dapi.token=hunter3", "-Dapi.pin=hunter3"), strictActions(key = true)))
+
+        recordedAround(started(), after, protection = strictActions().protection(key))
+        assertEquals("sys:api.token", assertIs<Verdict.Changed>(checkAfter(started("-Dapi.token=hunter3", "-Dapi.pin=hunter2"), key = key)).component)
+        assertFalse("hunter" in mapFiles())
+    }
+
+    @Test
+    fun `a variable the tests read is compared as the actions leave it`() {
+        val rules = strictActions(reads = true)
+        fun view(mode: String?) = started(environment = listOfNotNull(mode?.let { "DB_MODE" to it }).toMap())
+        File(mapDir, AgentContract.POSITIONS_FILE).writeText(Tsv.join("w", "1", "t") + "\n")
+        EnvironmentFingerprint.writePending(mapDir, view(null), rules)
+        EnvironmentFingerprint.writeAfterActions(mapDir, view("a"), rules)
+        val folded = EnvironmentFingerprint.withReads(
+            mapDir, EnvironmentFingerprint.readPending(mapDir), setOf("DB_MODE", "CACHE_DIR"),
+            EnvironmentFingerprint.Handed(view(null), rules, view("a")), rules.protection(null),
+        )
+        EnvironmentFingerprint.write(mapDir, emptyList(), listOf("w"), folded)
+        assertEquals(Verdict.Matches, check(view(null), rules))
+        assertEquals(Verdict.Matches, checkAfter(view("a"), rules))
+        assertEquals("env:DB_MODE", assertIs<Verdict.Changed>(checkAfter(view("b"), rules)).component)
     }
 
     private fun recordedKeyed(view: EnvironmentFingerprint.View, rules: EnvironmentFingerprint.Rules) {

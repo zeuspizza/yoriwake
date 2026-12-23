@@ -75,6 +75,18 @@ internal object EnvironmentFingerprint {
     private const val READS = "environment-reads"
     private const val COMPARED = "compared"
 
+    /** Held by a record that was looked at again after the build's `doFirst` actions, under `doFirstEnvironmentStrict`. */
+    private const val ACTIONS = "dofirst-environment"
+
+    /** Before the name of a component those actions changed, with what they left: its value before them has no prefix. */
+    const val AFTER_ACTIONS = "dofirst:"
+
+    /** What stands for a component those actions took away. */
+    private const val REMOVED = "removed"
+
+    /** What stands for a property the recording set itself, so that what they made of it is not known. */
+    private const val UNKNOWN = "not-known"
+
     /** The variables the JVM and its launcher take arguments from, compared under `jvmArgumentsStrict`. */
     val OPTION_VARIABLES = listOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
 
@@ -82,7 +94,7 @@ internal object EnvironmentFingerprint {
     private val PLAIN = setOf(JDK_VERSION, JDK_VENDOR, JDK_EXECUTABLE, JDK_UNAVAILABLE, OS_NAME, OS_ARCH, ZONE, LOCALE)
 
     /** The components a setting adds to every recording made with it, so a map without one was made without it. */
-    private val ADDED_BY = mapOf(JVM_ARGUMENTS to "jvmArgumentsStrict", READS to "environmentReadsStrict")
+    private val ADDED_BY = mapOf(JVM_ARGUMENTS to "jvmArgumentsStrict", READS to "environmentReadsStrict", ACTIONS to "doFirstEnvironmentStrict")
 
     /**
      * What the daemon sees of the test JVM before it starts: the launcher's runtime version and
@@ -135,6 +147,8 @@ internal object EnvironmentFingerprint {
         val zoneAndLocale: Boolean = false,
         /** `environmentReadsStrict`. */
         val environmentReads: Boolean = false,
+        /** `doFirstEnvironmentStrict`. */
+        val doFirstEnvironment: Boolean = false,
     ) : Serializable {
         // Longest first, so a checkout under the home directory is named as the checkout.
         private val placeholders: List<Pair<String, String>> = listOf(
@@ -283,8 +297,12 @@ internal object EnvironmentFingerprint {
     private fun readBy(view: View, name: String): NamedText? =
         nameIn(view, name).let { own -> view.environment[own]?.let { NamedText.read(it, view.origins, own) } }
 
-    /** What [Rules] added to a view for a recording under `environmentReadsStrict`: held in memory until the reads are known. */
-    class Handed(val view: View, val rules: Rules)
+    /**
+     * What a recording under `environmentReadsStrict` holds in memory until its tests' reads are known:
+     * the [view] its fingerprint was made from, and the one [after] the build's `doFirst` actions where
+     * that is compared too.
+     */
+    class Handed(val view: View, val rules: Rules, val after: View? = null)
 
     /**
      * [pending] with every variable of [names], those the recording's tests read, set or not, as
@@ -300,7 +318,14 @@ internal object EnvironmentFingerprint {
         return sortedMapOf<String, String>(ORDER).apply {
             putAll(pending)
             put(READS, COMPARED)
-            read.forEach { name -> putAll(forms(VARIABLE + name, readBy(handed.view, name), salt, handed.rules, protection, own = nameIn(handed.view, name))) }
+            read.forEach { name ->
+                val before = forms(VARIABLE + name, readBy(handed.view, name), salt, handed.rules, protection, own = nameIn(handed.view, name))
+                putAll(before)
+                handed.after?.let { view ->
+                    val now = Seen(emptyMap(), mapOf(VARIABLE + name to readBy(view, name)), emptyList())
+                    putAll(after(VARIABLE + name, before, salt, handed.rules, protection, now, nameIn(view, name)))
+                }
+            }
         }
     }
 
@@ -346,6 +371,8 @@ internal object EnvironmentFingerprint {
      */
     fun check(
         mapDir: File, view: View, rules: Rules, key: String? = ValueDigests.key(), machine: MachineDefaults = MachineDefaults(),
+        /** Whether [view] was taken once the build's own `doFirst` actions had run; see [writeAfterActions]. */
+        afterActions: Boolean = false,
     ): Check {
         val jvms = runCatching { jvmsWithPositions(mapDir) }.getOrNull()
             ?: return Check(Verdict.Unrecorded("the map's test positions could not be read"))
@@ -356,10 +383,16 @@ internal object EnvironmentFingerprint {
         val recorded = readRecorded(mapDir, jvms)
             ?: return Check(Verdict.Unrecorded(UNRECORDED), current.ignored)
         var uncomparable: String? = null
-        val plain = if (rules.environmentReads) current.plain + (READS to COMPARED) else current.plain
-        for (fingerprint in recorded) {
+        val plain = current.plain + listOfNotNull(
+            (READS to COMPARED).takeIf { rules.environmentReads }, (ACTIONS to COMPARED).takeIf { rules.doFirstEnvironment },
+        )
+        for (whole in recorded) {
+            // Of the last look alone: before the actions every component is known.
+            val unknown = if (!afterActions) emptySet() else whole
+                .filter { (name, value) -> name.startsWith(AFTER_ACTIONS) && value == UNKNOWN }.keys.mapTo(HashSet()) { it.removePrefix(AFTER_ACTIONS) }
+            val fingerprint = recordedAt(whole, afterActions) - unknown
             // Of each record, the variables it holds that are not set now, or that only its own tests read.
-            val values = current.values + fingerprint.keys.map(::ownerOf).filter { it.startsWith(VARIABLE) && it !in current.values }
+            val values = current.values - unknown + fingerprint.keys.map(::ownerOf).filter { it.startsWith(VARIABLE) && it !in current.values }
                 .map { it.removePrefix(VARIABLE) }
                 .filter { rules.comparesVariable(it) || rules.environmentReads && !ValueDigests.isKeyVariable(it) }
                 .associate { VARIABLE + it to readBy(view, it) }
@@ -370,6 +403,7 @@ internal object EnvironmentFingerprint {
                     component.startsWith(VARIABLE) -> component in values
                     component.startsWith(STRICT) -> component in current.plain
                     component == READS -> rules.environmentReads
+                    component == ACTIONS -> rules.doFirstEnvironment
                     component == JVM_ARGUMENTS -> rules.jvmArguments
                     component == ZONE || component == LOCALE -> rules.zoneAndLocale
                     else -> component != ValueDigests.PROTECTION
@@ -400,6 +434,52 @@ internal object EnvironmentFingerprint {
             return Check(Verdict.Changed(first, describe(first, compared[first], now, others) + if (onlyRead) READ_REMEDY else ""), current.ignored)
         }
         return Check(uncomparable?.let(Verdict::Unrecorded) ?: Verdict.Matches, current.ignored)
+    }
+
+    /**
+     * Adds to the pending record what [view], taken once the build's own `doFirst` actions have run,
+     * holds that differs from it, and that it was taken. What they made of the properties of [own] is not
+     * known, as yoriwake set them over it. Answers false when there is no pending record: the run records nothing.
+     */
+    fun writeAfterActions(
+        mapDir: File, view: View, rules: Rules, protection: ValueDigests.Protection = rules.protection(), own: Collection<String> = emptyList(),
+        machine: MachineDefaults = MachineDefaults(),
+    ): Boolean {
+        val pending = readPending(mapDir) ?: return false
+        val salt = saltOf(mapDir)
+        val now = see(view, rules, machine)
+        val components = now.plain.keys + now.values.keys + pending.keys.filter { it != ValueDigests.PROTECTION }.map(::ownerOf)
+        val unknown = own.map { PROPERTY + it }.toSet()
+        val changed = (components.toSet() - unknown).flatMap { component ->
+            val before = pending.filterKeys { ownerOf(it) == component }
+            after(component, before, salt, rules, protection, now).entries
+        }.associate { it.key to it.value }
+        records.writePending(mapDir, pending + changed + unknown.associate { AFTER_ACTIONS + it to UNKNOWN } + (ACTIONS to COMPARED))
+        return true
+    }
+
+    /** What is stored of [component] beside its forms [before] the build's actions: nothing when [now] gives the same. */
+    private fun after(
+        component: String, before: Map<String, String>, salt: ByteArray, rules: Rules, protection: ValueDigests.Protection, now: Seen, own: String? = null,
+    ): Map<String, String> {
+        fun stored(form: (NamedText?) -> Map<String, String>): Map<String, String> = when (component) {
+            in now.plain -> mapOf(component to now.plain.getValue(component))
+            !in now.values -> emptyMap()
+            else -> form(now.values[component])
+        }
+        // In the form the value before has, noted nowhere as it is only compared with that.
+        if (stored { forms(component, it, salt, rules, protection.unnoted(), own) } == before) return emptyMap()
+        // No run compared what an action leaves before.
+        val left = stored { forms(component, it, salt, rules, protection, own, known = false) }
+        return left.mapKeys { AFTER_ACTIONS + it.key } + (before.keys - left.keys).associate { AFTER_ACTIONS + it to REMOVED }
+    }
+
+    /** What [fingerprint] says of the environment before the build's `doFirst` actions, or [afterActions]. */
+    private fun recordedAt(fingerprint: Map<String, String>, afterActions: Boolean): Map<String, String> {
+        val before = fingerprint.filterKeys { !it.startsWith(AFTER_ACTIONS) }
+        if (!afterActions) return before
+        val changed = fingerprint.filterKeys { it.startsWith(AFTER_ACTIONS) }.mapKeys { it.key.removePrefix(AFTER_ACTIONS) }
+        return (before + changed).filterValues { it != REMOVED }
     }
 
     /** The component [component] is, or is a secret of. */

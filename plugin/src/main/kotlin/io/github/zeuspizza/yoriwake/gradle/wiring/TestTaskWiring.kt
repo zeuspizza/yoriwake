@@ -107,6 +107,9 @@ internal class TestTaskWiring(internal val settings: Settings) {
     /** What [configure] decided for each `Test` task, by name, for the tasks configured after it. */
     private val configured = mutableMapOf<String, Configured>()
 
+    /** Each `Test` task's last look, by name, added before any build script's own actions; see [LastLook]. */
+    val lastLooks = mutableMapOf<String, LastLook>()
+
     private class Configured(
         val mapDir: File,
         val scope: List<String>?,
@@ -162,6 +165,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             jvmArguments = values[SettingsCatalog.jvmArgumentsStrict],
             zoneAndLocale = values[SettingsCatalog.zoneAndLocaleStrict],
             environmentReads = values[SettingsCatalog.environmentReadsStrict],
+            doFirstEnvironment = values[SettingsCatalog.doFirstEnvironmentStrict],
         )
 
         // One instance for the whole build, so git questions are asked once rather than per `Test`
@@ -696,6 +700,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         val rootDir = test.project.rootDir
         val secretFiles = secretFiles(test.project)
         val handOver = if (rules.environmentReads) TestEnvironment.of(test.project).also(test::usesService) else null
+        if (rules.doFirstEnvironment) lastLooks[test.name]?.environment = LastLook.EnvironmentLook(rules, secretFiles, handOver)
         test.doFirst(YORIWAKE_ACTION) {
             handOver?.get()?.take(mapDir)
             pending.delete()
@@ -1860,6 +1865,7 @@ private val LEFT_OUT_PROPERTIES = setOf("systemProperties", "jvmArgs", "failOnNo
 /** The settings that add to what a recording stores of the test JVM's environment. */
 private val ENVIRONMENT_SETTINGS = listOf(
     SettingsCatalog.jvmArgumentsStrict, SettingsCatalog.zoneAndLocaleStrict, SettingsCatalog.environmentReadsStrict,
+    SettingsCatalog.doFirstEnvironmentStrict,
 )
 
 /** `Type@1a2b3c`: a value printed by identity, which differs between two builds with nothing changed. */

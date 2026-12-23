@@ -118,6 +118,47 @@ class SecretsInAMapTest {
     }
 
     @Test
+    fun `what the settings that widen the comparison add holds no digest the right guess matches, with a key, listed or with neither`() {
+        val toolOptions = "-Dapi.token=$secret -Xss2m"
+        val before = EnvironmentFingerprint.View(
+            "21", "v", null, "Linux", "amd64", emptyList(), mapOf("JAVA_TOOL_OPTIONS" to toolOptions, "API_TOKEN" to secret, ValueDigests.KEY_VARIABLE to key),
+            arguments = listOf(option),
+        )
+        val after = before.copy(jvmArgs = listOf("-Dlate.password=$secret"), environment = before.environment + ("LATE_TOKEN" to secret))
+        val names = listOf("token", "api.token", "API_TOKEN", "late.password", "LATE_TOKEN")
+        for ((listed, held) in listOf(emptyList<String>() to key, names to key, names to null, emptyList<String>() to null)) {
+            mapDir.mkdirs()
+            val rules = EnvironmentFingerprint.Rules(
+                emptyList(), emptyList(), "/work", "/g", "/home/ci", secretNames = listed,
+                jvmArguments = true, zoneAndLocale = true, environmentReads = true, doFirstEnvironment = true,
+            )
+            val protection = rules.protection(held)
+            EnvironmentFingerprint.writePending(mapDir, before, rules, protection)
+            EnvironmentFingerprint.writeAfterActions(mapDir, after, rules, protection)
+            ValueDigests.writeNoted(mapDir, protection)
+            val folded = EnvironmentFingerprint.withReads(
+                mapDir, EnvironmentFingerprint.readPending(mapDir), before.environment.keys + "LATE_TOKEN",
+                EnvironmentFingerprint.Handed(before, rules, after), protection,
+            )!!
+            EnvironmentFingerprint.write(mapDir, emptyList(), listOf("w"), folded)
+            listOf("env:API_TOKEN", "dofirst:env:LATE_TOKEN", "dofirst:sys:late.password", "secret:jvm:arguments/token", "secret:env:JAVA_TOOL_OPTIONS/api.token")
+                .forEach { assertTrue(it in folded, "$it is not recorded: $folded") }
+
+            val salt = EnvironmentFingerprint.readSalt(mapDir)!!
+            val components = folded.keys.flatMap { listOf(it, it.removePrefix("dofirst:"), it.removePrefix("secret:")) } + ""
+            val right = listOf(secret, option, toolOptions, "-Dapi.token=$secret").flatMap { value ->
+                listOf(sha(value)) + components.map { EnvironmentFingerprint.digest(salt, it, value) }
+            }.toSet()
+            files().forEach { (name, text) ->
+                assertFalse(secret in text || key in text || ValueDigests.KEY_VARIABLE in text, "$name holds a value or the key")
+                hexIn(text).forEach { assertFalse(it in right, "$name holds a digest of the value ($listed, ${held != null})") }
+            }
+            assertTrue(protection.guessable.isEmpty(), "${protection.guessable}")
+            mapDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `a property left out of the environment comparison and listed is in no digest a guess matches`() {
         val rules = EnvironmentFingerprint.Rules(listOf("db.password"), emptyList(), "/work", "/g", "/home/ci", secretNames = listOf("db.password"))
         val properties = NamedText.ofArguments(arguments)

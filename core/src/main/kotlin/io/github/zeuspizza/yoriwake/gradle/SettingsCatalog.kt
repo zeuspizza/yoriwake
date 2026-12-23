@@ -524,6 +524,21 @@ internal object SettingsCatalog {
             Level.TASK,
         ),
     )
+    val doFirstEnvironmentStrict = Entry(
+        "doFirstEnvironmentStrict", Type.Flag, false, SettingNames.DO_FIRST_ENVIRONMENT_STRICT, narrowing = false, Read.ALWAYS,
+        extension = "doFirstEnvironmentStrict",
+        closes = Gap(
+            "dofirst-environment",
+            "a test switched by a system property, variable or JVM option the build sets in the test task's own " +
+                "doFirst is skipped when only that value changed outside a build file",
+            true, "true",
+            "a value a doFirst action sets that differs between builds, such as a timestamp or a free port, runs " +
+                "every test on every build until systemPropertyIgnore leaves it out, and the first run after it is " +
+                "turned on runs every test",
+            Level.TASK,
+        ),
+        notOnMaven = "a Maven test execution has no actions of its own that run before it",
+    )
     /** Turns on every setting in [COVERED_BY_STRICT] the build does not set itself. */
     val strict = Entry(
         "strict", Type.Flag, false, SettingNames.STRICT, narrowing = false, Read.ALWAYS,
@@ -543,7 +558,7 @@ internal object SettingsCatalog {
         systemPropertyIgnore, secretNames, loadedClassesStrict, normalizationStrict, nativeReviewedStrict,
         editedTestClassStrict, otherModulesStrict, ideStateStrict, lineEndingsStrict, javaAgentStrict,
         nestedLauncherStrict, wrappedActionsStrict, buildOutputStrict, aliasReadsStrict,
-        jvmArgumentsStrict, zoneAndLocaleStrict, environmentReadsStrict, strict,
+        jvmArgumentsStrict, zoneAndLocaleStrict, environmentReadsStrict, doFirstEnvironmentStrict, strict,
     )
 
     /**

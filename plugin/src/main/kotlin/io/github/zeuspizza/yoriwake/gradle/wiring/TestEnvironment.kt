@@ -23,6 +23,11 @@ internal abstract class TestEnvironment : BuildService<BuildServiceParameters.No
         handedOver[mapDir] = handed
     }
 
+    /** Adds to what was handed over for [mapDir] the [view] once the build's own `doFirst` actions have run. */
+    fun afterActions(mapDir: File, view: EnvironmentFingerprint.View) {
+        handedOver.computeIfPresent(mapDir) { _, handed -> EnvironmentFingerprint.Handed(handed.view, handed.rules, view) }
+    }
+
     /** What was handed over for [mapDir], once. */
     fun take(mapDir: File): EnvironmentFingerprint.Handed? = handedOver.remove(mapDir)
 

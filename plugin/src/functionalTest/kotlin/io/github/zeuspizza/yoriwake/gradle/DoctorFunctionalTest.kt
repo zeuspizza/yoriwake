@@ -213,6 +213,34 @@ class DoctorFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `the settings that widen the environment compared are each offered on what the build shows, and not once it is gone`(@TempDir dir: File) {
+        val reads = "src/test/java/dev/sample/ModeTest.java" to """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            class ModeTest { @Test void reads() { System.getenv("DB_MODE"); } }
+        """.trimIndent()
+        committed(
+            dir, "build.gradle.kts" to minimalBuild + """
+
+                if (providers.gradleProperty("shown").isPresent) tasks.test {
+                    jvmArgs("--add-opens", "java.base/java.lang=ALL-UNNAMED")
+                    doFirst { this as Test; systemProperty("late", "1") }
+                } else tasks.test { environment("TZ", "UTC") }
+                yoriwake { if (!providers.gradleProperty("shown").isPresent) environmentInclude.add("DB_MODE") }
+            """.trimIndent(), oneClass, oneTest, reads,
+        )
+        runner(dir, "test", "-Pshown").build()
+        val settings = listOf("jvmArgumentsStrict", "zoneAndLocaleStrict", "environmentReadsStrict", "doFirstEnvironmentStrict")
+        val untold = System.getenv() - setOf("TZ", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
+
+        val shown = runner(dir, "yoriwakeDoctor", "-Pshown").withEnvironment(untold).build().output
+        settings.forEach { assertContains(shown, "$it closes a gap") }
+        assertContains(shown, "--add-opens")
+        val gone = runner(dir, "yoriwakeDoctor").withEnvironment(untold).build().output
+        settings.forEach { assertFalse("$it closes a gap" in gone, gone) }
+    }
+
+    @Test
     fun `lineEndingsStrict is offered for the resources on the task's classpath git checks out with other line endings`(@TempDir dir: File) {
         build(
             dir,

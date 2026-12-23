@@ -617,7 +617,7 @@ What it compares:
 - `TZ`, `LANG` and `LC_ALL`, and the environment variables `environmentInclude` lists, as
   `env:<name>`. A listed name is compared whether or not it is set;
 - with [settings of their own](#closing-the-known-gaps), the JVM's other options, the machine's time
-  zone and locale, and every variable the tests read.
+  zone and locale, every variable the tests read, and what the test task's `doFirst` actions set.
 
 On Maven the system properties are the `argLine`'s `-D` arguments, `<systemProperties>`, the
 properties in the file `systemPropertiesFile` names (a file that exists and cannot be read makes the
@@ -650,7 +650,8 @@ What it does not compare:
   [`environmentReadsStrict`](#closing-the-known-gaps) is set. `yoriwakeExplain<Task>` names the
   variables the tests read by name and are not compared, and says when a test read the whole
   environment, from the last recording;
-- what the build sets in its own `doFirst` actions, which run after yoriwake's;
+- what the build sets in its own `doFirst` actions, which run after yoriwake's, until
+  [`doFirstEnvironmentStrict`](#closing-the-known-gaps) is set;
 - JVM options other than `-D` (`-Xmx`, `--add-opens`, GC flags) and `JAVA_TOOL_OPTIONS`,
   `JDK_JAVA_OPTIONS` and `_JAVA_OPTIONS`, until [`jvmArgumentsStrict`](#closing-the-known-gaps) is
   set; and files on the classpath or in the JDK;
@@ -733,7 +734,7 @@ URL with a password in it (`https://user:password@host`).
 | under a key | compared | the secret unset or empty here: differs, runs everything. Set here: cannot be compared, runs everything (`environment-unrecorded`, or `build-edit-inputs-unrecorded` for a build edit) |
 | under another key | runs everything until the next recording | runs everything |
 | listed, without a key | set, empty or unset only | the same |
-| looks secret, without a key, and compared only because `jvmArgumentsStrict` or `environmentReadsStrict` is on | set, empty or unset only; the recording names it. Where a text does not show its end, as in the row above | the same |
+| looks secret, without a key, and compared only because `jvmArgumentsStrict`, `environmentReadsStrict` or `doFirstEnvironmentStrict` is on | set, empty or unset only; the recording names it. Where a text does not show its end, as in the row above | the same |
 | listed, without a key, in a text that does not say where it ends (`token=abc,debug`, `token=abc@host/v1`: anything but letters, digits, `_`, `.`, `-` and `=` at its end), or equal to another value the POM writes at a place of that name | runs everything (`environment-unrecorded`, or `build-edit-inputs-unrecorded` for a build edit) | the same |
 
 A file recorded under a key counts as changed where it cannot be compared, and so does a listed file
@@ -2614,7 +2615,7 @@ The settings it suggests come in three blocks, never mixed:
   or drive of this machine that shows a directory of the task's built classpath; `jvmArgumentsStrict` for
   an option of the test JVM that is no system property; `zoneAndLocaleStrict` for a test JVM that
   takes the machine's time zone or locale; `environmentReadsStrict` for a variable the map records a
-  test reading; and, for
+  test reading; `doFirstEnvironmentStrict` for an action the build adds to the test task; and, for
   the build, `trustedMaps` for a CI file that restores the map on pull requests
   without the action and without a trusted list ([how to write one](#who-can-write-the-map-you-restore)).
 - **Opt-ins that run fewer tests** are the settings that can skip a test the safe rule would run
@@ -2698,7 +2699,9 @@ offers gets a history, printed per task after the replay section and written to 
     gives the test JVM;
   - `zoneAndLocaleStrict`: a commit's paths do not show the time zone or locale of the machine a run
     is on;
-  - `environmentReadsStrict`: a commit's paths do not show the environment a run is given.
+  - `environmentReadsStrict`: a commit's paths do not show the environment a run is given;
+  - `doFirstEnvironmentStrict`: a commit's paths do not show what the build's own actions set as they
+    run.
 - **Cost:** from the replay alone, which decides `pathIgnoreNodeStrict` and `pathIgnoreDefaults =
   false` at every commit as rows of their own (never in a combined row or a recommendation): the
   tests the setting runs beyond the default's over every judged commit (`pathIgnoreDefaults = false`
@@ -2934,50 +2937,63 @@ element.
   test. yoriwake's agent and JaCoCo's are left out, and `GRADLE_OPTS` and `MAVEN_OPTS` are the
   build's own. Not read: a file one of the three variables names, or `-XX:Flags`. The line does not
   say which option differs. A property `systemPropertyIgnore` lists is left out, also from a file
-  Maven's `argLine` names. A [secret](#secrets-in-a-map) found
-  in one is kept keyed or withheld; without a key, one whose end the text does not show
-  (`token=a@b`) runs every test until a key is set. On Maven a file that any module's `secretNames` lists is
-  kept so as a whole; on Gradle list the names in it. Set it on the runs that record too: a map
-  recorded without it runs every test once. An option that differs between builds, such as a path in
-  a temporary directory, runs every test each time. The doctor offers it when the build gives the
-  test JVM such an option, or one of the three variables is set.
-- `zoneAndLocaleStrict`: a test JVM that is told no time zone or locale takes the machine's, which is
-  not compared, so a test whose result depends on it is skipped on a machine in another one than the
-  map was recorded in ([The environment fingerprint](#the-environment-fingerprint)). Set, the
-  machine's time zone is compared as `tz.zone`, unless the test task sets `TZ` or
-  `-Duser.timezone`, which is then what is compared; and on Maven its locale as `locale`. Both are
-  stored and named as they are: `tz.zone was Europe/Vienna when the map was recorded and is Etc/UTC
-  now`. Gradle hands the test JVM the build's locale as system properties, which are compared
-  already. On Maven the locale is compared whatever the POM sets: `-Duser.language` leaves the
-  country to the machine, and a JVM on macOS or Windows ignores `LANG` and `LC_ALL`. On Linux, where
-  the execution sets or excludes one of `LC_ALL`, `LC_CTYPE`, `LC_MESSAGES` and `LANG`, these four are
-  compared instead (which locales the system has installed is not). A `-Duser.timezone` or
-  `-Duser.language` in `JAVA_TOOL_OPTIONS` or its like is compared too; of a variable `secretNames`
-  lists, only that it sets one: `jvmArgumentsStrict` and a key compare its value. The zone is the system's (`/etc/localtime`, and `/etc/timezone` where
-  it names another, which Java 11 and older use), whatever `-Duser.timezone` the build's own JVM was
-  started with; on Windows it is the build JVM's, which such an option hides. The locale is the one
-  Maven's JVM found at its start; one started with `-Duser.language` (`.mvn/jvm.config`) hides it,
-  and only those four variables are then compared.
-  Developers' machines and CI are often in different zones, so a map
-  shared between them runs every test on one side: pinning the zone for the tests is the better cure
-  where they can be pinned. Set it on the runs that record too: a map recorded without it runs every
-  test once. The doctor offers it when the test JVM takes either from the machine.
+  Maven's `argLine` names. A [secret](#secrets-in-a-map) found in one is kept keyed or withheld;
+  without a key, one whose end the text does not show (`token=a@b`) runs every test until a key is
+  set. On Maven a file that any module's `secretNames` lists is kept so as a whole; on Gradle list
+  the names in it. Set it on the runs that record too: a map recorded without it runs every test
+  once. An option that differs between builds, such as a path in a temporary directory, runs every
+  test each time. The doctor offers it when the build gives the test JVM such an option, or one of
+  the three variables is set.
+- `zoneAndLocaleStrict`: a test JVM that is told no time zone or locale takes the machine's, which
+  is not compared, so a test whose result depends on it is skipped on a machine in another one than
+  the map was recorded in ([The environment fingerprint](#the-environment-fingerprint)). Set, the
+  machine's time zone is compared as `tz.zone`, unless the test task sets `TZ` or `-Duser.timezone`,
+  which is then what is compared; and on Maven its locale as `locale`. Both are stored and named as
+  they are: `tz.zone was Europe/Vienna when the map was recorded and is Etc/UTC now`. Gradle hands
+  the test JVM the build's locale as system properties, which are compared already. On Maven the
+  locale is compared whatever the POM sets: `-Duser.language` leaves the country to the machine, and
+  a JVM on macOS or Windows ignores `LANG` and `LC_ALL`. On Linux, where the execution sets or
+  excludes one of `LC_ALL`, `LC_CTYPE`, `LC_MESSAGES` and `LANG`, these four are compared instead
+  (which locales the system has installed is not). A `-Duser.timezone` or `-Duser.language` in
+  `JAVA_TOOL_OPTIONS` or its like is compared too; of a variable `secretNames` lists, only that it
+  sets one: `jvmArgumentsStrict` and a key compare its value. The zone is the system's
+  (`/etc/localtime`, and `/etc/timezone` where it names another, which Java 11 and older use),
+  whatever `-Duser.timezone` the build's own JVM was started with; on Windows it is the build JVM's,
+  which such an option hides. The locale is the one Maven's JVM found at its start; one started with
+  `-Duser.language` (`.mvn/jvm.config`) hides it, and only those four variables are then compared.
+  Developers' machines and CI are often in different zones, so a map shared between them runs every
+  test on one side: pinning the zone for the tests is the better cure where they can be pinned. Set
+  it on the runs that record too: a map recorded without it runs every test once. The doctor offers
+  it when the test JVM takes either from the machine.
 - `environmentReadsStrict`: an environment variable a test reads that `environmentInclude` does not
   list is not compared, so the test is skipped when only that variable changed ([The environment
-  fingerprint](#the-environment-fingerprint)). Set, every variable the recording's tests read by name
-  is compared as `env:<name>`, set or not, and a selecting run where one differs runs every test and
-  names it. What a launcher listener or a JUnit 4 class's parameters read before the first test
-  counts too, but not what a `-javaagent` reads as it starts. No other variable is recorded, not as a digest either. Turn it on only where the tests
-  read no variable whose value differs between the build that saves the map and those that restore
-  it: a test that reads `GITHUB_REF` or a build number makes every selecting run run everything,
-  naming that variable, and then `environmentInclude` with the names that matter is the setting to
-  use. Not compared: a test that reads the whole environment (`System.getenv()`), which
-  `yoriwakeExplain<Task>` says, and a variable only a child process reads. A read variable whose name
-  is a [secret](#secrets-in-a-map)'s is kept keyed or withheld; one whose name does not show it, such
-  as `DATABASE_URL` with a password in it, is now a digest in the map unless `secretNames` lists it.
-  Set it on the runs that record too: a map recorded without it, or by a run that could not see what
-  the tests read, runs every test. The doctor offers it when the map records a test reading such a
-  variable.
+  fingerprint](#the-environment-fingerprint)). Set, every variable the recording's tests read by
+  name is compared as `env:<name>`, set or not, and a selecting run where one differs runs every
+  test and names it. What a launcher listener or a JUnit 4 class's parameters read before the first
+  test counts too, but not what a `-javaagent` reads as it starts. No other variable is recorded,
+  not as a digest either. Turn it on only where the tests read no variable whose value differs
+  between the build that saves the map and those that restore it: a test that reads `GITHUB_REF` or
+  a build number makes every selecting run run everything, naming that variable, and then
+  `environmentInclude` with the names that matter is the setting to use. Not compared: a test that
+  reads the whole environment (`System.getenv()`), which `yoriwakeExplain<Task>` says, and a
+  variable only a child process reads. A read variable whose name is a [secret](#secrets-in-a-map)'s
+  is kept keyed or withheld; one whose name does not show it, such as `DATABASE_URL` with a password
+  in it, is now a digest in the map unless `secretNames` lists it. Set it on the runs that record
+  too: a map recorded without it, or by a run that could not see what the tests read, runs every
+  test. The doctor offers it when the map records a test reading such a variable.
+- `doFirstEnvironmentStrict` (Gradle only): the environment is compared before the `doFirst` actions
+  the build or a plugin adds to the test task, so a test switched by a system property, a variable
+  or an option set in one is skipped when only that value changed outside a build file ([The
+  environment fingerprint](#the-environment-fingerprint)). Set, it is compared again once they have
+  run: a recording notes what they changed, and a selecting run where that differs runs every test.
+  Such a run cannot record the map again, as its tests are about to start: a run without
+  `-Pyoriwake.select` does, with `--rerun` where Gradle finds the task up to date. A value that
+  differs on every build (a timestamp, a free port) then runs every test every time, until
+  `systemPropertyIgnore` leaves a property out; for a variable the tests read, turn
+  `environmentReadsStrict` off and list the names that matter in `environmentInclude`.
+  `yoriwakeExplain<Task>` runs no action, so it does not see such a difference. Set it on the runs
+  that record too: a map recorded without it runs every test once. The doctor offers it when the
+  test task has an action yoriwake does not know.
 
 `strict` turns on every such setting that needs no input from you: today `pathIgnoreNodeStrict`,
 `pathIgnoreDefaults = false` and each of the settings above, and each such setting a later release

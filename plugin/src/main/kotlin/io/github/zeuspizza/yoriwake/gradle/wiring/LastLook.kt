@@ -3,7 +3,9 @@ package io.github.zeuspizza.yoriwake.gradle.wiring
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
+import io.github.zeuspizza.yoriwake.gradle.Settings
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
+import io.github.zeuspizza.yoriwake.gradle.capture.ValueDigests
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeSetFile
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
@@ -38,6 +40,10 @@ import java.io.File
  * finds its gap, and a recording's environment says what it found. [agentArgument] is the plugin's
  * own `-javaagent` argument, which the configuration leaves out, and [secretNames] the build's, whose
  * values it holds as [SelectionRecord.configurationDigest] says.
+ *
+ * With [environment] set, under `doFirstEnvironmentStrict`, it looks at the test JVM's environment
+ * again too: a recording notes what those `doFirst` changed of it, and a selecting run compares it
+ * with what the map's recording noted.
  */
 internal class LastLook(
     private val mapDir: File,
@@ -47,6 +53,9 @@ internal class LastLook(
     /** The map this task's records go to: another task's, for the companion of a budgeted recording. */
     private val recordsInto: File = mapDir,
 ) : Action<Task> {
+
+    /** Set by the wiring, once every build script has run; null leaves the environment to the look before the actions. */
+    var environment: EnvironmentLook? = null
 
     override fun execute(task: Task) {
         val test = task as Test
@@ -60,6 +69,7 @@ internal class LastLook(
                 .onFailure { File(recordsInto, EnvironmentFingerprint.PENDING_FILE).delete() }
             strict.refusal(agents, wrapped)
         }
+        environment?.record(test, mapDir, strict)
         val selecting = test.systemProperties[AgentContract.SELECT_PROPERTY]?.toString() == "true"
         val complementing = test.systemProperties[AgentContract.COMPLEMENT_RECORD_PROPERTY] != null
         if (!selecting && !complementing) {
@@ -83,8 +93,9 @@ internal class LastLook(
         } else {
             null
         }
-        if (configured != null || late.isNotEmpty() || unseen != null) runCatching { handed.delete() }
-        val moved = configured ?: unseen?.second ?: run {
+        val differs = if (selecting && late.isEmpty() && unseen == null) environment?.differs(test, mapDir, strict) else null
+        if (configured != null || differs != null || late.isNotEmpty() || unseen != null) runCatching { handed.delete() }
+        val moved = configured ?: unseen?.second ?: differs?.second ?: run {
             if (late.isNotEmpty()) return@run lateActions(late)
             if (!handed.isFile) return
             val compared = runCatching { read(handed.readText()) }.getOrNull()
@@ -95,6 +106,8 @@ internal class LastLook(
         if (complementing) test.setSystemProperties(test.systemProperties - AgentContract.COMPLEMENT_RECORD_PROPERTY)
         val (kind, reason) = unseen ?: when {
             late.isNotEmpty() -> RefusalKind.LATE_TASK_ACTION to "$moved. Add such an action with doFirst instead, which runs before that look"
+            differs != null -> differs.first to "$moved, once the build's own doFirst actions of the task have run. This run does not record " +
+                "the map again; one without -P${Settings.SELECT} does (with --rerun where Gradle finds the task up to date)"
             complementing -> RefusalKind.COMPLEMENT_RECORD_MISMATCH to "$moved. The selecting run's record cannot vouch for it"
             else -> RefusalKind.CLASSPATH_FILES_CHANGED to "$moved. No map records what such an action writes; " +
                 "generate the file in a task the test task depends on instead"
@@ -103,6 +116,32 @@ internal class LastLook(
         refuse(test, kind, reason)
         // Never read under a refusal; deleted so it is not mistaken for this run's.
         runCatching { ChangeSetFile.of(mapDir).delete() }
+    }
+
+    /** The second look at the test JVM's environment, by [rules]; [handOver] is where the reads of its variables wait for the decode. */
+    internal class EnvironmentLook(
+        private val rules: EnvironmentFingerprint.Rules,
+        private val secretFiles: Provider<List<String>>,
+        private val handOver: Provider<TestEnvironment>?,
+    ) {
+        /** Adds to a recording's pending record what the build's actions changed; a run that records nothing left none. */
+        fun record(test: Test, mapDir: File, strict: StrictStart) {
+            runCatching {
+                val view = environmentView(test, strict = strict)
+                val protection = rules.protection(files = secretFiles.get())
+                // A recording turns the engines' parallel switches off, where a selecting run keeps the build's.
+                val own = if (test.systemProperties[AgentContract.PARALLELISM_OVERRIDE_PROPERTY] == null) emptyList() else ParallelismDetector.SWITCHES
+                if (!EnvironmentFingerprint.writeAfterActions(mapDir, view, rules, protection, own)) return
+                ValueDigests.addNoted(mapDir, protection)
+                handOver?.get()?.afterActions(mapDir, view)
+            }.onFailure {
+                test.logger.info("[yoriwake] ${test.path}: the environment its doFirst actions leave was not recorded ($it)")
+            }
+        }
+
+        /** Why the environment the build's actions leave is not the one the map was recorded in, or null when it is. */
+        fun differs(test: Test, mapDir: File, strict: StrictStart): Pair<RefusalKind, String>? =
+            environmentRefusal(checkEnvironment(mapDir, environmentView(test, strict = strict), rules, afterActions = true).verdict)
     }
 
     /**
