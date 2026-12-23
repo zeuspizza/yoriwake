@@ -215,6 +215,8 @@ internal object SelectingStep {
         // host's last look, after the build's own last actions.
         var handedOver = true
         var writtenByTests = emptyList<String>()
+        // What a test JVM that listed one of these, or asked for one, would find otherwise now.
+        var directories = emptySet<String>()
         // Under lineEndingsStrict, the tracked files tests read by path: git reports no change of one
         // that differs only as the two checkouts convert it. Null when the map or git cannot tell.
         val tracked = if (inputs.text.byBytes && !noMap) TestInputs.trackedReads(mapDir, rootDir)
@@ -285,6 +287,15 @@ internal object SelectingStep {
             // What the tests read in them when the map was recorded is unknown, so nothing says it is the same now.
             .let { if (writtenByTests.isEmpty()) it else it.withMovedFiles((it.movedFiles + writtenByTests).distinct().sorted()) }
             .let { if (movedReads.isEmpty() || it.forces) it else it.withMovedFiles((it.movedFiles + movedReads).distinct().sorted()) }
+            .let {
+                directories = changedDirectories(mapDir, classpathFacts, scoped.change, it)
+                if (directories.isEmpty() || it.forces) it else it.withMovedFiles((it.movedFiles + directories).distinct().sorted())
+            }
+        if (!widening.forces && !noMap) {
+            ListedDirectories.reason(mapDir, directories)?.let {
+                host.lifecycle("[yoriwake] ${host.name}: a class is new, or a class or its source is gone, and $it")
+            }
+        }
         if (writtenByTests.isNotEmpty() && !widening.forces) host.lifecycle("[yoriwake] ${host.name}: ${ReadByPath.writtenLine(writtenByTests)}")
         // Only now are the classes that inlined a changed source known, and the scan's answer with them.
         val established = establishAfterWidening(

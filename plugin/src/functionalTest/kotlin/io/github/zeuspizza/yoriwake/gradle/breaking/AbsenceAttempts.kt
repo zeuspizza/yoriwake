@@ -358,4 +358,156 @@ class AbsenceAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
+
+    /** A new test class whose constant is private, so it cannot leave the class. */
+    private fun addExtraChecks(dir: File, constant: String = "private static final int ONE = 1;") {
+        File(dir, "src/test/java/dev/sample/ExtraChecks.java").writeText(
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class ExtraChecks {
+                $constant
+                @Test void one() { assertEquals(1, new Other().one()); }
+            }
+            """.trimIndent(),
+        )
+        File(dir, orphan.first).writeText(orphan.second.replace("return 1;", "return 2 - 1;"))
+    }
+
+    private fun naming(property: String, suffix: String) = source(
+        "src/test/java/dev/sample/A5NamingTest.java",
+        """
+        package dev.sample;
+        import java.nio.file.*;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertTrue;
+        class A5NamingTest {
+            @Test void everyTestClassIsNamedTest() throws Exception {
+                try (var files = Files.walk(Path.of($property))) {
+                    assertTrue(files.filter(file -> file.toString().endsWith("$suffix")).allMatch(file -> file.toString().endsWith("Test$suffix")));
+                }
+            }
+        }
+        """,
+    )
+
+    private val namesClasses = naming("System.getProperty(\"test.classes\")", ".class")
+
+    private val namesSources = naming("\"src/test/java\"", ".java")
+
+    private val listingBuild = buildWith("systemProperty(\"test.classes\", testClassesDirs.asPath)")
+
+    // Track: code reading. Boundary: a new test class whose constants are all private is exempt, since
+    // discovery runs its own tests. Another test that listed the test classes' directory finds it too.
+    @Test
+    fun `a new test class with a private constant runs the test that lists the test classes`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A5NamingTest", Aim.Row("shares-jvm-moved-classpath-file"),
+            listOf(orphan, other, first, namesClasses), buildScript = listingBuild,
+        ) { addExtraChecks(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: as above, for a test that walks the test sources.
+    @Test
+    fun `a new test class with a private constant runs the test that walks the test sources`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A5NamingTest", Aim.Row("shares-jvm-moved-classpath-file"),
+            listOf(orphan, other, first, namesSources), buildScript = listingBuild,
+        ) { addExtraChecks(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: as above, for a class with no constant at all.
+    @Test
+    fun `a new test class with no constant runs the test that walks the test sources`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A5NamingTest", Aim.Row("shares-jvm-moved-classpath-file"),
+            listOf(orphan, other, first, namesSources), buildScript = listingBuild,
+        ) { addExtraChecks(it, constant = "") }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: as above, for a test that looked the class up by name and did not
+    // find it when the map was recorded.
+    @Test
+    fun `a new test class with a private constant runs the test that looked for it by name`(@TempDir dir: File) {
+        val absent = source(
+            "src/test/java/dev/sample/A5AbsentTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertThrows;
+            class A5AbsentTest {
+                @Test void noExtraChecks() {
+                    assertThrows(ClassNotFoundException.class, () -> Class.forName(String.join(".", "dev", "sample", "Extra" + "Checks")));
+                }
+            }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A5AbsentTest", Aim.Row("shares-jvm-changed-class"),
+            listOf(orphan, other, first, absent), buildScript = buildWith(),
+        ) { addExtraChecks(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: as above, for a test in another JVM that asked for the class file as a
+    // resource, which looks up no class.
+    @Test
+    fun `a new test class runs the test that asked for its class file as a resource`(@TempDir dir: File) {
+        val absent = source(
+            "src/test/java/dev/sample/A5AbsentTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertNull;
+            class A5AbsentTest {
+                @Test void noExtraChecks() { assertNull(getClass().getResource("Extra" + "Checks.class".trim())); }
+            }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A5AbsentTest", Aim.Row("shares-jvm-moved-classpath-file"),
+            listOf(orphan, other, first, absent), buildScript = buildWith("setForkEvery(1)"),
+        ) { addExtraChecks(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: a test class that went is judged by the classes the map holds, in the
+    // JVMs that loaded it; a test that lists the sources in another JVM saw its file.
+    @Test
+    fun `a deleted test class runs the test that found its source file from another JVM`(@TempDir dir: File) {
+        val gone = source(
+            "src/test/java/dev/sample/B9GoneTest.java",
+            "package dev.sample;\nclass B9GoneTest { @org.junit.jupiter.api.Test void runs() {} }",
+        )
+        val finds = source(
+            "src/test/java/dev/sample/A5FindsTest.java",
+            """
+            package dev.sample;
+            import java.io.File;
+            import java.util.Arrays;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertTrue;
+            class A5FindsTest {
+                @Test void aB9TestIsThere() {
+                    assertTrue(Arrays.stream(new File("src/test/java/dev/sample").list()).anyMatch(name -> name.startsWith("B9")));
+                }
+            }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A5FindsTest", Aim.Row("shares-jvm-moved-classpath-file"),
+            listOf(orphan, other, first, gone, finds), buildScript = buildWith("setForkEvery(1)"),
+        ) { File(it, gone.first).delete() }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
 }

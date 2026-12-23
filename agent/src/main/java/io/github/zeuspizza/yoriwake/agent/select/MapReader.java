@@ -227,15 +227,21 @@ public final class MapReader {
     /**
      * What each JVM listed, and the class files it asked for as resources, from {@link
      * AgentContract#LISTING_TOUCH_FILE}: which JVMs recorded it, and the values of each kind over all
-     * of them. When each was listed is not kept: any one that could show a class is reason enough.
+     * of them. When each was listed is kept for the directories and the names asked for: of an
+     * archive, any one that could show a class is reason enough.
      */
     public static final class Listings {
         private final Set<String> recorded;
         private final Map<String, Set<String>> values;
+        private final List<FirstTouch> directories;
+        private final List<FirstTouch> names;
 
-        Listings(Set<String> recorded, Map<String, Set<String>> values) {
+        Listings(Set<String> recorded, Map<String, Set<String>> values, List<FirstTouch> directories,
+                List<FirstTouch> names) {
             this.recorded = recorded;
             this.values = values;
+            this.directories = directories;
+            this.names = names;
         }
 
         /** Whether this JVM's listings were recorded; one that was not may have listed anything. */
@@ -247,6 +253,16 @@ public final class MapReader {
         public Set<String> values(String kind) {
             Set<String> found = values.get(kind);
             return found == null ? Collections.<String>emptySet() : found;
+        }
+
+        /** Each {@link AgentContract#LISTING_DIRECTORY} row, the directory as a touch's class. */
+        public List<FirstTouch> directories() {
+            return directories;
+        }
+
+        /** Each {@link AgentContract#LISTING_NAME} row, the name asked for as a touch's class. */
+        public List<FirstTouch> names() {
+            return names;
         }
     }
 
@@ -536,6 +552,11 @@ public final class MapReader {
         }
     }
 
+    /** {@link Result#listings} alone, without parsing the rest of the map. */
+    public static Listings listingsOf(File mapDir) {
+        return readListings(new File(mapDir, AgentContract.LISTING_TOUCH_FILE));
+    }
+
     /** The recorded scopes verbatim, or null when the map names none. */
     public static String recordedScopeOf(File mapDir) {
         return mapDir == null ? null : readEffectiveScope(mapDir);
@@ -734,6 +755,8 @@ public final class MapReader {
         }
         Set<String> recorded = new HashSet<>();
         Map<String, Set<String>> values = new HashMap<>();
+        List<FirstTouch> directories = new ArrayList<>();
+        List<FirstTouch> names = new ArrayList<>();
         for (String kind : Arrays.asList(AgentContract.LISTING_DIRECTORY, AgentContract.LISTING_ARCHIVE, AgentContract.LISTING_NAME)) {
             values.put(kind, new java.util.TreeSet<>());
         }
@@ -751,6 +774,11 @@ public final class MapReader {
                     recorded.add(parts[0]);
                 } else if (values.containsKey(parts[2])) {
                     values.get(parts[2]).add(parts[3]);
+                    if (AgentContract.LISTING_DIRECTORY.equals(parts[2])) {
+                        directories.add(new FirstTouch(parts[0], parseSequence(parts[1]), parts[3]));
+                    } else if (AgentContract.LISTING_NAME.equals(parts[2])) {
+                        names.add(new FirstTouch(parts[0], parseSequence(parts[1]), parts[3]));
+                    }
                 } else {
                     return null;
                 }
@@ -758,7 +786,7 @@ public final class MapReader {
         } catch (IOException e) {
             return null;
         }
-        return new Listings(recorded, values);
+        return new Listings(recorded, values, directories, names);
     }
 
     /**
