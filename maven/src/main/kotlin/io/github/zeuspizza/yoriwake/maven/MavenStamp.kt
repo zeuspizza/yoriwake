@@ -31,6 +31,8 @@ internal object MavenStamp {
         filters: List<String>,
         /** The execution's one reading of which copies of tracked text files git wrote with `\r\n`. */
         text: TrackedText,
+        /** See [SelectionRecord.Reading]. */
+        readByPath: ((recorded: String?) -> String)? = null,
     ): SelectionRecord.Reading {
         val top = git.run(listOf("rev-parse", "--show-toplevel"))?.firstOrNull()
         val buildRoot = top?.let { runCatching { root.canonicalFile.relativeTo(File(it).canonicalFile).invariantSeparatorsPath }.getOrNull() }
@@ -47,6 +49,7 @@ internal object MavenStamp {
                 filters.sorted(),
                 null,
             ),
+            readByPath = readByPath,
         ) {
             // A jar resolved from a tail is named as its copy in the local repository would be: the
             // same repository at another location digests alike. Its content is still digested.

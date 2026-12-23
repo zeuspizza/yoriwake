@@ -50,6 +50,7 @@ import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.change.Declarations
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
+import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
@@ -348,6 +349,11 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // An input of every run, recording ones too: the digests a map keeps follow it. Only when on,
         // so a build without it keeps the key it had.
         if (lineEndingsStrict) test.inputs.property("yoriwake.lineEndingsStrict", true)
+        val buildOutputStrict = values[SettingsCatalog.buildOutputStrict]
+        if (buildOutputStrict) {
+            test.inputs.property("yoriwake.buildOutputStrict", true)
+            runAgainOnMovedReads(test, mapDir, project.rootDir, lineEndingsStrict, values[SettingsCatalog.stampedFiles], selecting || runPlan.complementing)
+        }
         val strictStart = StrictStart.of(values)
         // As above: a map says which of them it was recorded under, and a result found without one
         // must not stand in for a run with it.
@@ -370,7 +376,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         test.systemProperty(CAPTURE_ROOT_PROPERTY, project.rootDir.absolutePath)
         // First, so its action runs last: after the selecting action has decided whether this run
         // captures, and with nothing between it and the test JVM.
-        recordClasspathFiles(project, test, mapDir, selecting, buildMemo, lineEndingsStrict)
+        recordClasspathFiles(project, test, mapDir, selecting, buildMemo, lineEndingsStrict, buildOutputStrict)
         observeWorkingTree(project, test, mapDir, selecting, buildMemo, startReading(project, buildMemo))
         discardPreviousRecords(test, recordsDir)
         recordWhetherTheRunDates(test, recordsDir, fromBuildScript)
@@ -421,7 +427,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         recordTaskFacts(test, mapDir)
         if (runPlan.declines.isEmpty()) {
             // Registered before the marker's deletion, so it runs after it and may write one.
-            if (runPlan.complementing) configureComplement(project, test, mapDir, runPlan, agent, buildMemo, lineEndingsStrict, strictStart)
+            if (runPlan.complementing) configureComplement(project, test, mapDir, runPlan, agent, buildMemo, lineEndingsStrict, buildOutputStrict, strictStart)
             // One a declined run left when its decode never ran must not discard this capture.
             val leftAlone = declinedLeftAloneMarker(recordsDir)
             test.doFirst(YORIWAKE_ACTION) { leftAlone.delete() }
@@ -438,7 +444,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // was asked to select, so tests named on it still run as named.
         if (runPlan.asked != RunPlan.Kind.RECORD) declineNamedTests(test, mapDir, fromBuildScript, runPlan.observing)
         reportResolvedConfiguration(project, test, mapDir, scopeOutcome, fromBuildScript)
-        if (selecting) startSelectionRecord(project, test, mapDir, agent, lineEndingsStrict, strictStart)
+        if (selecting) startSelectionRecord(project, test, mapDir, agent, lineEndingsStrict, strictStart, buildOutputStrict)
         // Next to last, so its action runs before every other one: the mode the test JVM and every
         // capture decision read is the one this run decided, whatever a build script set there.
         val decidedMode = Strictness.OPTIMISTIC.token().takeIf { selecting && settings.mode == Strictness.OPTIMISTIC }
@@ -602,6 +608,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         selecting: Boolean,
         buildMemo: BuildMemo?,
         lineEndingsStrict: Boolean,
+        buildOutputStrict: Boolean,
     ) {
         val pending = pendingClasspathFiles(mapDir)
         val fullRunMarker = fullRunMarker(CoverageDecoder.recordsDir(mapDir))
@@ -636,7 +643,9 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 .getOrElse { ClasspathFiles.Walk.Refused(it.toString()) }
             when (walk) {
                 is ClasspathFiles.Walk.Found ->
-                    runCatching { CoverageDecoder.writeClasspathFilesTo(pending, walk.digests) }
+                    runCatching {
+                        CoverageDecoder.writeClasspathFilesTo(pending, if (buildOutputStrict) ReadByPath.started(walk.digests, mapDir, buildDirs) else walk.digests)
+                    }
                 // No table: the next selecting run forces as unrecorded and captures again.
                 is ClasspathFiles.Walk.Refused -> test.logger.info(
                     "[yoriwake] ${test.path}: no classpath file digests recorded (${walk.reason})"
@@ -1194,14 +1203,29 @@ internal class TestTaskWiring(internal val settings: Settings) {
     }
 
     /**
+     * Under `buildOutputStrict`, keeps a result found with another content of a file the tests read by
+     * path from standing in for this run: no input of the test task names such a file, so the build cache,
+     * which keeps no more than the inputs, holds no result of a task whose tests read one.
+     */
+    private fun runAgainOnMovedReads(
+        test: Test, mapDir: File, rootDir: File, lineEndingsStrict: Boolean, stampedFiles: List<String>, narrows: Boolean,
+    ) {
+        test.outputs.upToDateWhen { ReadByPath.upToDate(mapDir, rootDir, TrackedText(rootDir, byBytes = lineEndingsStrict), stampedFiles, narrows) }
+        test.outputs.doNotCacheIf("its tests read files under a build directory by path, or no recording says they do not") {
+            !ReadByPath.cacheable(mapDir)
+        }
+    }
+
+    /**
      * Gives a selecting run its token and reads the stamp its selection record will carry, before
      * any other action of ours but the Develocity decline: the commit, whether the tree is clean,
      * the task, the build, the classpath and the task's configuration. See [SelectionRecord].
      */
     private fun startSelectionRecord(
         project: Project, test: Test, mapDir: File, agent: File?, lineEndingsStrict: Boolean, strictStart: StrictStart,
+        buildOutputStrict: Boolean,
     ) {
-        val identity = StampIdentity.of(project, test, agent, lineEndingsStrict, strictStart)
+        val identity = StampIdentity.of(project, test, agent, lineEndingsStrict, strictStart, mapDir.takeIf { buildOutputStrict })
         test.doFirst(YORIWAKE_ACTION) {
             File(mapDir, SelectionRecord.START_FILE).delete()
             if (declinedUnderDevelocity(test)) return@doFirst
@@ -1404,6 +1428,8 @@ internal class StampIdentity(
     /** The build's digests of transformed jars. */
     private val digests: Provider<TransformDigests>?,
     private val strictStart: StrictStart,
+    /** The map whose files read by path are part of the stamp, under `buildOutputStrict`; else null. */
+    private val readsOf: File?,
 ) : java.io.Serializable {
 
     /** [again]: every transformed jar read anew, as for a complement, which nothing checks after this. */
@@ -1419,6 +1445,7 @@ internal class StampIdentity(
             buildRoot = buildRoot ?: "?${rootDir.absolutePath}",
             buildPath = buildPath,
             configuration = configurationOf(test, agentArgument, strictStart),
+            readByPath = readsOf?.let { map -> { recorded -> ReadByPath.stamp(map, rootDir, TrackedText(rootDir, byBytes = lineEndingsStrict), recorded) } },
         ) {
             SelectionRecord.classpathDigest(
                 test.classpath.files, rootDir, gradleUserHome, TrackedText(rootDir, byBytes = lineEndingsStrict),
@@ -1428,9 +1455,9 @@ internal class StampIdentity(
     }
 
     companion object {
-        fun of(project: Project, test: Test, agent: File?, lineEndingsStrict: Boolean, strictStart: StrictStart) = StampIdentity(
+        fun of(project: Project, test: Test, agent: File?, lineEndingsStrict: Boolean, strictStart: StrictStart, readsOf: File?) = StampIdentity(
             project.rootDir, test.path, project.buildTreePath, project.gradle.gradleUserHomeDir,
-            agent?.let(AgentJar::argument), lineEndingsStrict, TransformDigests.usedBy(test, project), strictStart,
+            agent?.let(AgentJar::argument), lineEndingsStrict, TransformDigests.usedBy(test, project), strictStart, readsOf,
         )
     }
 }

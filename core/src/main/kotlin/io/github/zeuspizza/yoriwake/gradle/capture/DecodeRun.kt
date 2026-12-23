@@ -15,6 +15,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
 import io.github.zeuspizza.yoriwake.gradle.change.CaptureStart
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
+import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.change.WorkingTree
 import io.github.zeuspizza.yoriwake.gradle.change.classFileCeiling
 import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathView
@@ -491,6 +492,11 @@ internal class DecodeRun(
                 // What the test JVM saw on its classpath, walked before it started; null records none,
                 // and the next selecting run forces until a capture does.
                 classpathFiles = classpathFiles,
+                withReadsByPath = { table, reads ->
+                    ReadByPath.recorded(
+                        table, reads, facts.buildDirs.values, runCatching { facts.classpathFiles() }.getOrDefault(emptyList()), rootDir,
+                    )
+                },
                 // Asked only once records were merged, which only a dating capture does. Every path
                 // touched since the start reading is unknown. A start file that is missing, or that
                 // another build has rewritten since, removes the snapshot, and the next run refuses.

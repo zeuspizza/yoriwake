@@ -6,6 +6,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
 import io.github.zeuspizza.yoriwake.gradle.capture.StartOptions
 import io.github.zeuspizza.yoriwake.gradle.change.PathIgnore
+import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.facts.earlyFiles
 import io.github.zeuspizza.yoriwake.gradle.facts.handedPaths
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorGaps
@@ -229,6 +230,7 @@ internal abstract class DoctorTask : DefaultTask() {
                 testSourceDirs = testSourceDirs,
                 change = change.base?.let { base -> change.changed?.let { base to it } },
                 mapReads = { PathIgnore.recordedReads(mapDir) },
+                buildOutputReads = { ReadByPath.readsNow(mapDir, buildDirs, classpath.getOrDefault(emptyList()), rootDir) },
             ),
             mapDir,
         )

@@ -133,6 +133,8 @@ internal object SelectingStep {
         val loadedClassesStrict: Boolean = false,
         /** Whether `ideStateStrict` is on: a tracked IDE file counts as a change. */
         val ideStateStrict: Boolean = false,
+        /** Whether `buildOutputStrict` is on: a file the map's tests read by path under a build directory counts by content. */
+        val buildOutputStrict: Boolean = false,
     ) {
         /** The union filter the map is read under: under `loadedClassesStrict`, one no recording writes. */
         val unionFilter: String? = if (loadedClassesStrict) UNVETTED_UNION else unionFilter
@@ -211,12 +213,15 @@ internal object SelectingStep {
         // with no change behind it; read now, after the run's inputs are built, and again by the
         // host's last look, after the build's own last actions.
         var handedOver = true
+        var writtenByTests = emptyList<String>()
         val classpathFiles = classpathFilesRule(
             mapDir, classpathFacts, inputs.text, bump?.discount ?: { false }, inputs.stampedFiles,
             leftOut = { host.lifecycle("[yoriwake] ${host.name}: ${stampedFilesLine(it, mapDir)}") },
             normalization = inputs.normalization,
             normalizedOut = { host.lifecycle("[yoriwake] ${host.name}: ${normalizedFilesLine(it, mapDir)}") },
             renamed = bump?.renamed.orEmpty(),
+            buildOutputStrict = inputs.buildOutputStrict,
+            writtenByTests = { writtenByTests = it },
         ) { compared ->
             handedOver = host.handOver(compared)
         }.let { verdict ->
@@ -247,6 +252,9 @@ internal object SelectingStep {
             // An accepted build file left the change set, yet a test may read it as a file: it runs
             // the tests from each JVM's first read of it on, as a moved classpath file does.
             .let { if (bump == null) it else it.withMovedFiles((it.movedFiles + bump.paths + bump.builtReads).distinct().sorted()) }
+            // What the tests read in them when the map was recorded is unknown, so nothing says it is the same now.
+            .let { if (writtenByTests.isEmpty()) it else it.withMovedFiles((it.movedFiles + writtenByTests).distinct().sorted()) }
+        if (writtenByTests.isNotEmpty() && !widening.forces) host.lifecycle("[yoriwake] ${host.name}: ${ReadByPath.writtenLine(writtenByTests)}")
         // Only now are the classes that inlined a changed source known, and the scan's answer with them.
         val established = establishAfterWidening(
             beforeWidening, mapDir, classpathFacts, widening, scoped.change.inlineOnly, scoped.change::movedFrom,

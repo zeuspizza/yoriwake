@@ -60,6 +60,7 @@ internal object DoctorGaps {
         SettingsCatalog.javaAgentStrict to Detector.Task(::javaAgents),
         SettingsCatalog.nestedLauncherStrict to Detector.Task(::deactivatedListener),
         SettingsCatalog.wrappedActionsStrict to Detector.Task(::wrappedActions),
+        SettingsCatalog.buildOutputStrict to Detector.Task(::buildOutputReads),
     )
 
     /**
@@ -107,6 +108,8 @@ internal object DoctorGaps {
             "a commit's paths do not show whether a test starts a JUnit launcher",
         SettingsCatalog.wrappedActionsStrict.closes!!.token to
             "a commit's paths do not show what a wrapper around the test task's actions does",
+        SettingsCatalog.buildOutputStrict.closes!!.token to
+            "a file under a build directory is no commit's, so its paths do not show when one changed",
     )
 
     /**
@@ -411,6 +414,16 @@ internal object DoctorGaps {
             "the build wraps the test task's actions, yoriwake's last look at the task among them, so what the wrapper " +
                 "sets or writes after it is not seen",
         )
+
+    /** Files under a build directory, off the classpath, the map records a test JVM reading by path. */
+    private fun buildOutputReads(facts: Doctor.TaskFacts): Outcome? {
+        val files = facts.buildOutputReads()
+            ?: return Unread("Whether a test reads a file under a build directory by its path", "no map here records what every test JVM read")
+        return if (files.isEmpty()) null else Evidence(
+            "a test JVM of this task read a file under a build directory that is not on its classpath, whose change a selecting run does not see",
+            listOf(firstOf(files)),
+        )
+    }
 
     /** The first five of [names], and how many more there are. */
     private fun firstOf(names: List<String>): String =

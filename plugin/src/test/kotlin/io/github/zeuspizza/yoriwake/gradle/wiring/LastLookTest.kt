@@ -4,6 +4,7 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.DigestMemo
+import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -74,6 +75,27 @@ class LastLookTest {
         info.writeText("flavor=b\n")
 
         assertContains(assertNotNull(LastLook.whatMoved(compared, walk = walk)), "build-info.properties")
+    }
+
+    @Test
+    fun `a file read by path rewritten since it was compared forces, unless it is stamped or still absent`(@TempDir root: File) {
+        val read = File(root, "build/fixture/stamp.txt").apply { parentFile.mkdirs(); writeText("a") }
+        val text = TrackedText(root)
+        val paths = listOf("build/fixture/stamp.txt", "build/fixture/absent.txt")
+        fun compared(stamped: List<String> = emptyList()) = LastLook.Compared(
+            root, emptyList(), classes = false, ReadByPath.rows(ReadByPath.now(paths, root, text)), stamped = stamped,
+        )
+        val before = compared()
+        val stamped = compared(listOf("build/fixture/*"))
+        assertNull(LastLook.whatMoved(before) { LastLook.again(emptyList(), it) })
+
+        read.writeText("b")
+
+        assertContains(
+            assertNotNull(LastLook.whatMoved(before) { LastLook.again(emptyList(), it) }),
+            "build output this task's tests read changed after it was compared, while the task's own doFirst actions ran: build/fixture/stamp.txt (changed)",
+        )
+        assertNull(LastLook.whatMoved(stamped) { LastLook.again(emptyList(), it) })
     }
 
     @Test

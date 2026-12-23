@@ -150,6 +150,9 @@ internal object ProjectSettings {
         SettingsCatalog.wrappedActionsStrict to { s: Source ->
             s.settings.wrappedActionsStrict ?: s.extension { it.wrappedActionsStrict.getOrElse(false) } ?: false
         },
+        SettingsCatalog.buildOutputStrict to { s: Source ->
+            s.settings.buildOutputStrict ?: s.extension { it.buildOutputStrict.getOrElse(false) } ?: false
+        },
         SettingsCatalog.strict to { s: Source -> s.settings.strict ?: s.extension { it.strict.getOrElse(false) } ?: false },
     )
 

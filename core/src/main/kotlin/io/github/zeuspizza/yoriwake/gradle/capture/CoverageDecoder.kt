@@ -336,6 +336,11 @@ internal object CoverageDecoder {
          * test that covered only a library's class then says no more than one that covered nothing.
          */
         ownPackages: List<String> = includePackages,
+        /**
+         * [classpathFiles] with what the tests read by path, once their reads are known; see
+         * `ReadByPath.recorded`. Null when that cannot be told: the file is then removed.
+         */
+        withReadsByPath: (Map<String, String>?, List<String>) -> Map<String, String>? = { table, _ -> table },
     ): Outcome? {
         val workers = recordsDir(mapDir)
             .listFiles { f: File -> f.isDirectory && f.name.startsWith(WORKER_DIR_PREFIX) }
@@ -435,7 +440,8 @@ internal object CoverageDecoder {
         writeDigestTable(File(mapDir, UNORDERED_DIGESTS_FILE), stamp?.let { unorderedDigests?.plus(DEBUG_TOUCH_STAMP to it) }, datesTheMap)
         writeDigestTable(File(mapDir, ANNOTATION_DIGESTS_FILE), annotationDigests, datesTheMap)
         writeDigestTable(File(mapDir, METADATA_DIGESTS_FILE), metadataDigests, datesTheMap)
-        writeDigestTable(File(mapDir, RESOURCE_DIGESTS_FILE), classpathFiles?.mapKeys { Tsv.escape(it.key) }, datesTheMap)
+        val withReads = if (datesTheMap) withReadsByPath(classpathFiles, resourceTouches) else null
+        writeDigestTable(File(mapDir, RESOURCE_DIGESTS_FILE), withReads?.mapKeys { Tsv.escape(it.key) }, datesTheMap)
         // The same gate: a record newer than the retained touches would compare a bump against them.
         if (datesTheMap) {
             val entries = File(mapDir, ClasspathRecord.FILE)

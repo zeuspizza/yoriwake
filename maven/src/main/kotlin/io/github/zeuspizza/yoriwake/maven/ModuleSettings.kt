@@ -57,6 +57,7 @@ internal class ModuleSettings private constructor(val project: MavenProject, val
             SettingsCatalog.lineEndingsStrict to { m: ModuleSettings -> Settings.lineEndingsStrictOf(m.project, m.session) ?: SettingsCatalog.unset(SettingsCatalog.lineEndingsStrict, m.strict) },
             SettingsCatalog.javaAgentStrict to { m: ModuleSettings -> Settings.javaAgentStrictOf(m.project, m.session) ?: SettingsCatalog.unset(SettingsCatalog.javaAgentStrict, m.strict) },
             SettingsCatalog.nestedLauncherStrict to { m: ModuleSettings -> Settings.nestedLauncherStrictOf(m.project, m.session) ?: SettingsCatalog.unset(SettingsCatalog.nestedLauncherStrict, m.strict) },
+            SettingsCatalog.buildOutputStrict to { m: ModuleSettings -> Settings.buildOutputStrictOf(m.project, m.session) ?: SettingsCatalog.unset(SettingsCatalog.buildOutputStrict, m.strict) },
             SettingsCatalog.strict to { m: ModuleSettings -> m.strict },
         )
 

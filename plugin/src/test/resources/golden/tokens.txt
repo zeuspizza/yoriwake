@@ -103,6 +103,7 @@ doctor-finding	test-jvm-java
 doctor-finding	tracked-edits
 doctor-finding	untrusted-test-action
 doctor-finding	widening
+doctor-gap	build-output-read-by-path
 doctor-gap	ide-state-reads
 doctor-gap	java-agent-unobserved
 doctor-gap	line-endings-converted

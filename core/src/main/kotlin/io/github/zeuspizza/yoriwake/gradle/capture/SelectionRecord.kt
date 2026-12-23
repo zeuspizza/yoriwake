@@ -6,6 +6,7 @@ import io.github.zeuspizza.yoriwake.agent.select.SelectionRecordFile
 import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.DigestMemo
+import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
 import io.github.zeuspizza.yoriwake.gradle.change.TransformedEntries
@@ -41,6 +42,8 @@ internal object SelectionRecord {
         val buildPath: String,
         val classpath: String,
         val configuration: String,
+        /** What the tests read by path holds, under `buildOutputStrict` ([ReadByPath.stamp]); empty without it. */
+        val readByPath: String = "",
     )
 
     /**
@@ -78,6 +81,8 @@ internal object SelectionRecord {
         buildRoot: String,
         buildPath: String,
         configuration: String,
+        /** Under `buildOutputStrict`, [ReadByPath.stamp] given what a record says; null without it, and then no record's is compared. */
+        private val readByPath: ((recorded: String?) -> String)? = null,
         digest: () -> String,
     ) {
         private val fields = Stamp(commit, clean, task, buildRoot, buildPath, "", configuration)
@@ -90,12 +95,14 @@ internal object SelectionRecord {
                 !fields.clean -> notDigested("the tree was not clean where the run started")
                 else -> classpath
             },
+            readByPath = if (fields.commit == null || !fields.clean) "" else readByPath?.invoke(null).orEmpty(),
         )
 
         /** [mismatch] of [recorded] and this reading: the same field, in the same words. */
         fun mismatchWith(recorded: Stamp): String? =
             mismatch(recorded, fields.copy(classpath = recorded.classpath, configuration = recorded.configuration))
                 ?: mismatch(recorded, fields.copy(classpath = classpath))
+                ?: readByPath?.let { ReadByPath.mismatch(recorded.readByPath, if (recorded.readByPath.isEmpty()) "" else it(recorded.readByPath)) }
     }
 
     private fun notDigested(reason: String) = unmatched("not digested: $reason")
@@ -112,18 +119,19 @@ internal object SelectionRecord {
             listOf(
                 token, stamp.commit.orEmpty(), stamp.clean.toString(), stamp.task, stamp.buildRoot,
                 stamp.buildPath, stamp.classpath, stamp.configuration,
-            ) + listOfNotNull(lateConfiguration)
+            ) + (if (stamp.readByPath.isEmpty()) listOfNotNull(lateConfiguration) else listOf(lateConfiguration.orEmpty(), stamp.readByPath))
             ).joinToString("\n") { Tsv.escape(it) }
 
         companion object {
             /** Null for anything [encode] did not write. */
             fun decode(text: String?): Start? {
                 val fields = text?.split("\n")?.map(Tsv::unescape) ?: return null
-                if (fields.size !in 8..9 || fields[0].isEmpty() || fields[2] !in setOf("true", "false")) return null
+                if (fields.size !in 8..10 || fields[0].isEmpty() || fields[2] !in setOf("true", "false")) return null
+                if (fields.getOrNull(9)?.let(ReadByPath::isStamp) == false) return null
                 return Start(
                     fields[0],
-                    Stamp(fields[1].ifEmpty { null }, fields[2].toBoolean(), fields[3], fields[4], fields[5], fields[6], fields[7]),
-                    fields.getOrNull(8),
+                    Stamp(fields[1].ifEmpty { null }, fields[2].toBoolean(), fields[3], fields[4], fields[5], fields[6], fields[7], fields.getOrElse(9) { "" }),
+                    fields.getOrNull(8)?.ifEmpty { null },
                 )
             }
         }
@@ -241,6 +249,7 @@ internal object SelectionRecord {
             buildPath = notes[AgentContract.STAMP_BUILD_PATH_NOTE].orEmpty(),
             classpath = notes[AgentContract.STAMP_CLASSPATH_NOTE].orEmpty(),
             configuration = notes[AgentContract.STAMP_CONFIGURATION_NOTE].orEmpty(),
+            readByPath = notes[AgentContract.STAMP_READ_BY_PATH_NOTE].orEmpty(),
         )
     }
 
@@ -496,6 +505,7 @@ internal object SelectionRecord {
             AgentContract.STAMP_CLASSPATH_NOTE to stamp.classpath,
             AgentContract.STAMP_CONFIGURATION_NOTE to stamp.configuration,
         )
+        if (stamp.readByPath.isNotEmpty()) notes[AgentContract.STAMP_READ_BY_PATH_NOTE] = stamp.readByPath
         lateConfiguration?.let { notes[AgentContract.STAMP_LATE_CONFIGURATION_NOTE] = it }
         identity.forEach { (key, value) -> notes[AgentContract.JVM_NOTE_PREFIX + key] = value }
         notes[AgentContract.ROWS_NOTE] = ran.size.toString()

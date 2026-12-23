@@ -24,6 +24,7 @@ import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathFiles
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathRecord
 import io.github.zeuspizza.yoriwake.gradle.change.DependencyRule
+import io.github.zeuspizza.yoriwake.gradle.change.ReadByPath
 import io.github.zeuspizza.yoriwake.gradle.change.RefusalKind
 import io.github.zeuspizza.yoriwake.gradle.change.StrictStart
 import io.github.zeuspizza.yoriwake.gradle.change.TrackedText
@@ -361,7 +362,7 @@ internal class Recording(
         val kind = selection.apply(
             name, mapDir, project.basedir.relativeTo(root).invariantSeparatorsPath, view(project, execution, classpath, configuration),
             environment, undated, isolated,
-            stamp = { stampOf(project, execution, key, configuration, classpath, hostArguments, text) },
+            stamp = { stampOf(project, execution, key, mapDir, configuration, classpath, hostArguments, text) },
             stopsAfterFailure = parameter(
                 project, configuration, "skipAfterFailureCount",
                 if (execution.artifactId == FAILSAFE) "failsafe.skipAfterFailureCount" else "surefire.skipAfterFailureCount",
@@ -603,6 +604,7 @@ internal class Recording(
         project: MavenProject,
         execution: MojoExecution,
         key: String,
+        mapDir: File,
         configuration: Xpp3Dom,
         classpath: List<File>,
         hostArguments: List<String>,
@@ -638,6 +640,7 @@ internal class Recording(
             // A record made without a strict setting is not used by a run with it.
             StrictStart.of(settingsOf(project)).names.map { "strict $it" },
         text,
+        readByPath = if (!settingsOf(project)[SettingsCatalog.buildOutputStrict]) null else { recorded -> ReadByPath.stamp(mapDir, root, text, recorded) },
     )
 
     /**
@@ -730,7 +733,10 @@ internal class Recording(
         val buildDirs = session.allProjects.map { it.build.directory }
         when (val walk = runCatching { ClasspathFiles.table(classpath, buildDirs, root, dependencyHomes(session), text = text) }
             .getOrElse { ClasspathFiles.Walk.Refused(it.toString()) }) {
-            is ClasspathFiles.Walk.Found -> runCatching { CoverageDecoder.writeClasspathFilesTo(classpathPending, walk.digests) }
+            is ClasspathFiles.Walk.Found -> runCatching {
+                val strict = settingsOf(project)[SettingsCatalog.buildOutputStrict]
+                CoverageDecoder.writeClasspathFilesTo(classpathPending, if (strict) ReadByPath.started(walk.digests, mapDir, buildDirs) else walk.digests)
+            }
             is ClasspathFiles.Walk.Refused -> log.debug("[yoriwake] ${project.artifactId}: no classpath file digests recorded (${walk.reason})")
         }
         File(mapDir, EnvironmentFingerprint.PENDING_FILE).delete()

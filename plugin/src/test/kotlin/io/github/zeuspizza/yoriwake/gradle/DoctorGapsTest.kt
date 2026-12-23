@@ -602,6 +602,21 @@ class DoctorGapsTest {
     }
 
     @Test
+    fun `a file under a build directory a test read by path is offered buildOutputStrict, and only until it is set`() {
+        val fixture = "build/fixture/stamp.txt"
+        val task = facts(emptyList()).copy(buildOutputReads = { listOf(fixture) })
+        val offered = closes(task).single()
+        assertEquals("yoriwake { buildOutputStrict = true }", offered.line)
+        assertTrue(fixture in offered.details, offered.details.toString())
+        assertTrue(closes(facts(emptyList())).isEmpty(), "none read")
+        assertTrue(closes(task.copy(settings = SettingSnapshot(mapOf(SettingsCatalog.buildOutputStrict.name to true)))).isEmpty())
+
+        val unread = DoctorGaps.task(facts(emptyList()).copy(buildOutputReads = { null }))
+        assertTrue(unread.closes.isEmpty())
+        assertTrue("build directory" in unread.notChecked.single().sentence, unread.notChecked.single().sentence)
+    }
+
+    @Test
     fun `strict is named once in the block when it offers two settings it covers, on each host`() {
         val both = nodeProject() + nestedBuild()
         val gradle = Doctor.task(facts(both, named = setOf("node")), File(root, "map"))
