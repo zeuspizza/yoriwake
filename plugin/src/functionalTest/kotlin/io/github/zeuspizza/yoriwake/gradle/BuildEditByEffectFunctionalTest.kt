@@ -6,6 +6,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 /**
  * A changed build file is judged by what it does to the test task: when the test task runs its
@@ -104,6 +105,62 @@ class BuildEditByEffectFunctionalTest : FunctionalTestSupport() {
 
         assertContains(output, "FlagTest > one() FAILED")
         assertEquals("build-edit-task-actions", refusal(dir), output)
+    }
+
+    /** [minimalBuild], its tests on the JDK `-Pjvm` names. */
+    private val onAJdk = minimalBuild.replace(
+        "tasks.test { useJUnitPlatform() }",
+        "tasks.test { useJUnitPlatform(); executable = providers.gradleProperty(\"jvm\").get() }",
+    )
+
+    private fun launcher(home: File) = File(home, "bin/java.exe").takeIf { it.isFile } ?: File(home, "bin/java")
+
+    /** The JDK running this test, installed again at [home]; its files are copies, so an edit reaches only them. */
+    private fun installedAgain(home: File): File {
+        val running = File(System.getProperty("java.home")).canonicalFile
+        running.copyRecursively(home)
+        // Which the copy does not keep.
+        running.walk().filter { it.isFile && it.canExecute() }.forEach { File(home, it.relativeTo(running).path).setExecutable(true) }
+        return home
+    }
+
+    private fun onAJdkSelecting(dir: File, home: File): String {
+        edit(dir, "gradle/libs.versions.toml", "version = \"1.0\"", "version = \"1.1\"")
+        File(dir, "build/test-results").deleteRecursively()
+        return runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", "-Pjvm=${launcher(home).path}").build().output
+    }
+
+    private fun capturedOnAJdk(dir: File, home: File) {
+        build(dir, "build.gradle.kts" to onAJdk, oneClass, oneTest, secondClass, secondTest, classOrderByName, catalog)
+        committed(dir)
+        runner(dir, "test", "-Pjvm=${launcher(home).path}").build()
+    }
+
+    @Test
+    fun `a build edit runs nothing extra when the same JDK is installed under another path`(@TempDir dir: File, @TempDir jdks: File) {
+        capturedOnAJdk(dir, File(System.getProperty("java.home")).canonicalFile)
+
+        val again = installedAgain(File(jdks, "jdk"))
+        val output = onAJdkSelecting(dir, again)
+        runner(dir, "yoriwakeExplainTest", "-Pyoriwake.base=HEAD", "-Pjvm=${launcher(again).path}").build()
+
+        assertEquals(emptySet(), ranTests(dir), output)
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], output)
+        val explained = File(dir, ".gradle/yoriwake").listFiles()!!.single(File::isDirectory).resolve("explain.json").readText()
+        assertFalse("build-edit-inputs-changed" in explained, explained)
+    }
+
+    @Test
+    fun `a build edit runs every test when the JDK at another path has another security configuration`(@TempDir dir: File, @TempDir jdks: File) {
+        capturedOnAJdk(dir, File(System.getProperty("java.home")).canonicalFile)
+        val other = installedAgain(File(jdks, "jdk"))
+        File(other, "conf/security/java.security").apply { setWritable(true); appendText("\nsample.setting=1\n") }
+
+        val output = onAJdkSelecting(dir, other)
+
+        assertEquals(all, ranTests(dir), output)
+        assertEquals("build-edit-inputs-changed", refusal(dir), output)
+        assertContains(output, "property:javaLauncher.metadata")
     }
 
     /**

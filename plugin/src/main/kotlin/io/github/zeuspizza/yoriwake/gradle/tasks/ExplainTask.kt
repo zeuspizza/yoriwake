@@ -60,6 +60,7 @@ import io.github.zeuspizza.yoriwake.gradle.wiring.McpJar
 import io.github.zeuspizza.yoriwake.agent.select.QueryAnswer
 import io.github.zeuspizza.yoriwake.gradle.wiring.DevelocityDetection
 import io.github.zeuspizza.yoriwake.gradle.wiring.JacocoSwap
+import io.github.zeuspizza.yoriwake.gradle.wiring.JdkInstallSource
 import io.github.zeuspizza.yoriwake.gradle.wiring.RuntimeNormalization
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import io.github.zeuspizza.yoriwake.gradle.wiring.TestPatterns
@@ -1036,7 +1037,10 @@ internal abstract class ExplainTask : DefaultTask() {
                         // Beside a selecting run whose inputs may not be asked for yet, not known.
                         if (written == null || hasContentJudgedByClasspath(test)) null
                         else Triple(
-                            testInputsSettings(test, rootDir, JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions)), written,
+                            testInputsSettings(test, rootDir, JacocoSwap.allJvmArgsWithoutAgent(test, forkOptions)) { home ->
+                                project.providers.of(JdkInstallSource::class.java) { it.parameters.home.set(home.path) }.orNull
+                            },
+                            written,
                             (untrustedAction(test, jacoco?.isEnabled == true) ?: untrustedDependency(written)).orEmpty(),
                         )
                     },

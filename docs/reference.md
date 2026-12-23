@@ -2693,8 +2693,16 @@ after it.
 The versions are kept as they are, every other value as a digest salted per map. System properties
 are in this record as well as the [environment fingerprint](#the-environment-fingerprint), those
 `systemPropertyIgnore` leaves out included: a build edit that changes one gives
-`build-edit-inputs-changed`. The JDK and the listed variables are the fingerprint's alone. Left
-out, as yoriwake's own: its properties and agent, JaCoCo's agent options, a selecting run's
+`build-edit-inputs-changed`. The variables `environmentInclude` lists are the fingerprint's alone.
+On Gradle the JDK the tests run on is in this record too, by its files (their content, and whether
+each may be run) and not by where it is installed: the same JDK unpacked under another path matches,
+one with a file changed, such as a rebuild of the same release, does not. Not compared: the content
+of the class-data archives `java -Xshare:dump` writes, the empty markers Gradle and `java.util.prefs`
+leave in a JDK, and when a certificate was imported into its JKS trust store (`cacerts`, opened with
+the stock password). A test whose result depends on the JDK's path, not its files, is not run for a
+build edit that only moves it. A JDK with no `release` file (some Java 8 ones), or with a file that
+cannot be read, is compared by its path.
+Left out, as yoriwake's own: its properties and agent, JaCoCo's agent options, a selecting run's
 relaxed empty-run checks, and `forkEvery` and `maxParallelForks`, which an isolated capture sets.
 
 A selecting run whose changed paths include a module's build script or its own `gradle.properties`
