@@ -169,6 +169,9 @@ internal object ProjectSettings {
         SettingsCatalog.environmentReadsStrict to { s: Source ->
             s.settings.environmentReadsStrict ?: s.extension { it.environmentReadsStrict.getOrElse(false) } ?: false
         },
+        SettingsCatalog.doFirstEnvironmentStrict to { s: Source ->
+            s.settings.doFirstEnvironmentStrict ?: s.extension { it.doFirstEnvironmentStrict.getOrElse(false) } ?: false
+        },
         SettingsCatalog.strict to { s: Source -> s.settings.strict ?: s.extension { it.strict.getOrElse(false) } ?: false },
     )
 

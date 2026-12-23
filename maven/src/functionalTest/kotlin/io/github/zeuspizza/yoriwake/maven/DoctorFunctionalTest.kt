@@ -201,6 +201,31 @@ class DoctorFunctionalTest {
     }
 
     @Test
+    fun `the settings that widen the environment compared are each offered on what the module shows`(@TempDir dir: File) {
+        val reads = "lib/src/test/java/dev/demo/lib/ModeTest.java" to """
+            package dev.demo.lib;
+            import org.junit.jupiter.api.Test;
+            class ModeTest { @Test void reads() { System.getenv("DB_MODE"); } }
+        """.trimIndent()
+        val project = committed(dir, "", reads)
+        File(project, "lib/pom.xml").let { pom ->
+            pom.writeText(pom.readText().replace(
+                "<artifactId>lib</artifactId>",
+                "<artifactId>lib</artifactId><build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId>" +
+                    "<configuration><argLine>@{argLine} -Xss3m</argLine></configuration></plugin></plugins></build>",
+            ))
+        }
+        val untold = mapOf("TZ" to "", "JAVA_TOOL_OPTIONS" to "")
+        FunctionalMaven.run(maven, project, "verify", "-pl", "lib", environment = untold).succeeded()
+
+        val output = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib", environment = untold).succeeded().output
+
+        listOf("jvmArgumentsStrict", "zoneAndLocaleStrict", "environmentReadsStrict").forEach { assertContains(output, "$it closes a gap") }
+        assertContains(output, "-Xss3m")
+        assertFalse("doFirstEnvironmentStrict" in output, output)
+    }
+
+    @Test
     fun `lineEndingsStrict is offered for the resources git checks out with other line endings`(@TempDir dir: File) {
         val expected = "lib/src/test/resources/expected.txt"
         val project = committed(dir, "", expected to "one\ntwo\n", "modp/src/main/resources/elsewhere.txt" to "one\n")

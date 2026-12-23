@@ -67,6 +67,7 @@ internal object DoctorGaps {
         SettingsCatalog.jvmArgumentsStrict to Detector.Task(::jvmOptions),
         SettingsCatalog.zoneAndLocaleStrict to Detector.Task(::machineZone),
         SettingsCatalog.environmentReadsStrict to Detector.Task(::environmentReads),
+        SettingsCatalog.doFirstEnvironmentStrict to Detector.Task(::doFirstActions),
     )
 
     /**
@@ -118,6 +119,8 @@ internal object DoctorGaps {
             "a file under a build directory is no commit's, so its paths do not show when one changed",
         SettingsCatalog.aliasReadsStrict.closes!!.token to
             "a commit's paths do not show the mounts and drives of the machine its tests run on",
+        SettingsCatalog.doFirstEnvironmentStrict.closes!!.token to
+            "a commit's paths do not show what the build's own actions set as they run",
         SettingsCatalog.environmentReadsStrict.closes!!.token to
             "a commit's paths do not show the environment a run is given",
         SettingsCatalog.zoneAndLocaleStrict.closes!!.token to
@@ -493,6 +496,11 @@ internal object DoctorGaps {
             "the tests read environment variables by name that environmentInclude does not list, so no selecting run compares them",
             listOf(firstOf(read)),
         )
+    }
+
+    /** An action the build or a plugin adds to the test task, which may set what no run compares. */
+    private fun doFirstActions(facts: Doctor.TaskFacts): Outcome? = facts.untrustedAction?.takeUnless { it.startsWith("Execute doLast") }?.let { action ->
+        Evidence("the test task has an action of the build's or a plugin's own (`$action`), and what it sets for the test JVM no selecting run compares")
     }
 
     /** The first five of [names], and how many more there are. */

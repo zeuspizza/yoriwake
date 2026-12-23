@@ -77,7 +77,9 @@ public abstract class YoriwakePlugin : Plugin<Project> {
             val strict = project.provider { StrictStart.of(ProjectSettings.of(project, extension, settings, validate = false)) }
             project.tasks.withType(Test::class.java).configureEach { test ->
                 val records = MapLocation.forTask(cacheDir, IsolatedCompanion.sourceOf(test.path))
-                test.doFirst(LastLook.NAME, LastLook(MapLocation.forTask(cacheDir, test.path), agentArgument, strict, extension.secretNames, records))
+                val look = LastLook(MapLocation.forTask(cacheDir, test.path), agentArgument, strict, extension.secretNames, records)
+                wiring.lastLooks[test.name] = look
+                test.doFirst(LastLook.NAME, look)
             }
             project.plugins.withId("jacoco") { JacocoSwap.registerTask(project) }
         }
@@ -765,6 +767,15 @@ public abstract class YoriwakeExtension {
     public abstract val environmentReadsStrict: org.gradle.api.provider.Property<Boolean>
 
     /**
+     * Compares the test JVM's environment again once the `doFirst` actions the build adds to the test
+     * task have run, for a system property, variable or JVM option set there:
+     * `doFirstEnvironmentStrict = true`, or `-Pyoriwake.doFirstEnvironmentStrict` for one invocation. A
+     * selecting run that differs then runs every test. Set it on the runs that record too. Off by
+     * default.
+     */
+    public abstract val doFirstEnvironmentStrict: org.gradle.api.provider.Property<Boolean>
+
+    /**
      * Turns on every setting that closes a known gap and needs no input: `strict = true`, or
      * `-Pyoriwake.strict` (in the root `gradle.properties`, for every project) for one invocation.
      * Each such setting the build sets itself keeps its value; later releases add theirs. Off by
@@ -820,6 +831,8 @@ public abstract class YoriwakeExtension {
         zoneAndLocaleStrict.convention(false)
         @Suppress("LeakingThis")
         environmentReadsStrict.convention(false)
+        @Suppress("LeakingThis")
+        doFirstEnvironmentStrict.convention(false)
         @Suppress("LeakingThis")
         strict.convention(false)
     }

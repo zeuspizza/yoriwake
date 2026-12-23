@@ -121,6 +121,13 @@ internal object ValueDigests {
         }
     }
 
+    /** As [writeNoted], beside the names another action of this run left. */
+    fun addNoted(mapDir: File, protection: Protection) {
+        protection.guessable += takeGuessable(mapDir)
+        protection.withheld += takeWithheld(mapDir)
+        writeNoted(mapDir, protection)
+    }
+
     /** The guessable names [writeNoted] left, read once and removed. */
     fun takeGuessable(mapDir: File): List<String> = take(mapDir, GUESSABLE_PENDING_FILE)
 
@@ -212,6 +219,9 @@ internal object ValueDigests {
 
         /** The names nobody listed whose value was withheld, as no run compared it before; without a key alone. */
         val withheld = sortedSetOf<String>()
+
+        /** The same names and key, with no names noted. */
+        fun unnoted() = Protection(secretNames, key, files)
 
         private fun listed(name: String) = isKeyVariable(name) || secretNames.any { Glob.matches(it.trim(), name) }
 

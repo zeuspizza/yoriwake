@@ -639,6 +639,18 @@ class DoctorGapsTest {
     }
 
     @Test
+    fun `a test task with an action before its tests is offered doFirstEnvironmentStrict, one with a later action is not`() {
+        fun closes(action: String?, task: Doctor.TaskFacts = facts(emptyList())) = DoctorGaps.task(task.copy(untrustedAction = action)).closes
+        val offered = closes("Execute doFirst {} action").single()
+        assertEquals("yoriwake { doFirstEnvironmentStrict = true }", offered.line)
+        assertTrue("`Execute doFirst {} action`" in offered.details.single(), "${offered.details}")
+        assertTrue(closes("Execute doLast {} action").isEmpty())
+        assertTrue(closes(null).isEmpty())
+        val set = facts(emptyList()).copy(settings = SettingSnapshot(mapOf(SettingsCatalog.doFirstEnvironmentStrict.name to true)))
+        assertTrue(closes("Execute doFirst {} action", set).isEmpty())
+    }
+
+    @Test
     fun `a task whose resources git converts is offered lineEndingsStrict, and only until it is set`() {
         val expected = "src/test/resources/expected.txt"
         val task = facts(emptyList()).copy(convertedText = { listOf(expected) })

@@ -34,8 +34,10 @@ class EnvironmentFingerprintFunctionalTest : FunctionalTestSupport() {
             providers.gradleProperty("agent").orNull?.let { systemProperty("agent", "${'$'}it (${'$'}{System.getProperty("os.version")})") }
             providers.gradleProperty("args").orNull?.let { jvmArgs("@" + it) }
             providers.gradleProperty("options").orNull?.let { jvmArgs("-XX:VMOptionsFile=" + it) }
+            providers.gradleProperty("parallel").orNull?.let { systemProperty("junit.jupiter.execution.parallel.enabled", "true") }
             providers.gradleProperty("heap").orNull?.let { maxHeapSize = it }
         }
+        providers.gradleProperty("late").orNull?.let { late -> tasks.test { doFirst { this as Test; systemProperty("mode", late); systemProperty("api.token", "hunter-" + late); environment("LATE_MODE", late) } } }
         yoriwake {
             providers.gradleProperty("include").orNull?.let { environmentInclude.add(it) }
             providers.gradleProperty("ignore").orNull?.let { systemPropertyIgnore.add(it) }
@@ -136,6 +138,19 @@ class EnvironmentFingerprintFunctionalTest : FunctionalTestSupport() {
         val next = runner(dir, "test", "-Pyoriwake.select").build().output
         assertEquals(null, decisionNotes(dir)["refusal-kind"], next)
         assertEquals(narrowed, ranTests(dir), next)
+    }
+
+    @Test
+    fun `a machine whose architecture nobody could name narrows, with the settings at their default and with strict`(@TempDir root: File) {
+        // A -D on the command line sets the daemon's own property for that build.
+        for (arguments in listOf(arrayOf("-Dos.arch=unknown"), arrayOf("-Dos.arch=unknown", "-Pyoriwake.doFirstEnvironmentStrict"))) {
+            val dir = File(root, "with${arguments.size}")
+            recorded(dir, *arguments)
+            assertContains(fingerprints(dir).readText(), "\tos.arch\tunknown")
+            val output = runner(dir, "test", "-Pyoriwake.select", *arguments).build().output
+            assertEquals(null, decisionNotes(dir)["refusal-kind"], output)
+            assertEquals(narrowed, ranTests(dir), output)
+        }
     }
 
     @Test
@@ -241,18 +256,86 @@ class EnvironmentFingerprintFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `no setting puts a value of the build's environment in the configuration cache or the map`(@TempDir root: File) {
+        val settings = listOf("jvmArgumentsStrict", "environmentReadsStrict", "doFirstEnvironmentStrict").map { "-Pyoriwake.$it" }
+        val values = mapOf(
+            "PLANTED_VALUE" to "planted-unread", "DB_MODE" to "planted-read", "JAVA_TOOL_OPTIONS" to "-Dapi.token=planted-option",
+            "LATE_SECRET" to "planted-late",
+        )
+        val build = buildScript + """
+
+            tasks.test {
+                systemProperty("control", "planted-control")
+                doFirst { this as Test; environment("LATE_TOKEN", System.getenv("LATE_SECRET")); systemProperty("late.token", System.getenv("LATE_SECRET")) }
+            }
+        """.trimIndent()
+        /** The planted values in the cache after the recording, and after a selecting run too. */
+        fun found(name: String, arguments: List<String>): List<Set<String>> {
+            val dir = File(root, name).apply { mkdirs() }
+            build(dir, "build.gradle.kts" to build, oneClass, secondClass, oneTest, secondTest, classOrderByName, modeTest)
+            committed(dir)
+            // Entries are encrypted by default, so nothing in one could be found.
+            val cached = arguments + listOf("--configuration-cache", "-Dorg.gradle.configuration-cache.internal.encryption=false")
+            // Without the last letter, on which the cache marks where a string ends.
+            fun stored() = File(dir, ".gradle/configuration-cache").walk().filter(File::isFile)
+                .flatMap { Regex("planted-(contro|unrea|rea|optio|lat)").findAll(it.readText(Charsets.ISO_8859_1)) }.map { it.value }.toSet()
+            runner(dir, "test", *cached.toTypedArray()).withEnvironment(System.getenv() + values).build()
+            val recorded = stored()
+            changeBeta(dir)
+            runner(dir, "test", "-Pyoriwake.select", *cached.toTypedArray()).withEnvironment(System.getenv() + values).build()
+            val map = File(dir, ".gradle/yoriwake").walk().filter(File::isFile).joinToString { it.readText(Charsets.ISO_8859_1) }
+            assertFalse("planted-" in map, "a planted value is beside the map")
+            return listOf(recorded, stored())
+        }
+
+        val without = found("without", emptyList())
+        // Also the proof that the search sees what the cache holds: Gradle keeps a property the build script sets.
+        assertEquals(setOf("planted-contro"), without.first())
+        assertEquals(without, found("with", settings))
+    }
+
+    @Test
     fun `turning on a setting that adds to the environment records an up-to-date suite again`(@TempDir dir: File) {
         val untold = System.getenv() - "TZ"
         recorded(dir, environment = untold)
         runner(dir, "test").withEnvironment(untold).build()
         for ((setting, component) in listOf(
             "jvmArgumentsStrict" to "jvm:arguments", "zoneAndLocaleStrict" to "tz.zone",
-            "environmentReadsStrict" to "environment-reads",
+            "environmentReadsStrict" to "environment-reads", "doFirstEnvironmentStrict" to "dofirst-environment",
         )) {
             assertFalse("\t$component\t" in fingerprints(dir).readText(), setting)
             runner(dir, "test", "-Pyoriwake.$setting").withEnvironment(untold).build()
             assertContains(fingerprints(dir).readText(), "\t$component\t")
         }
+    }
+
+    @Test
+    fun `a variable a doFirst action sets and a launcher listener reads runs everything once it differs`(@TempDir dir: File) {
+        val strict = arrayOf("-Pyoriwake.doFirstEnvironmentStrict", "-Pyoriwake.environmentReadsStrict")
+        val build = buildScript + "\ndependencies { testImplementation(\"org.junit.platform:junit-platform-launcher\") }\n"
+        build(
+            dir, "build.gradle.kts" to build, oneClass, secondClass, oneTest, secondTest, classOrderByName, modeTest,
+            "src/test/resources/META-INF/services/org.junit.platform.launcher.LauncherSessionListener" to "dev.sample.ReadsTheMode\n",
+            // Read before the test plan starts, as a fixture the whole run shares does.
+            "src/test/java/dev/sample/ReadsTheMode.java" to """
+                package dev.sample;
+                public class ReadsTheMode implements org.junit.platform.launcher.LauncherSessionListener {
+                    @Override public void launcherSessionOpened(org.junit.platform.launcher.LauncherSession session) { System.getenv("LATE_MODE"); }
+                }
+            """.trimIndent(),
+        )
+        committed(dir)
+        runner(dir, "test", *strict, "-Plate=a").build()
+        assertContains(File(mapDir(dir), AgentContract.ENV_READS_FILE).readLines(), "LATE_MODE")
+        assertContains(fingerprints(dir).readText(), "dofirst:env:LATE_MODE")
+        changeBeta(dir)
+        val same = runner(dir, "test", "-Pyoriwake.select", *strict, "-Plate=a", "-Pignore=mode").build().output
+        assertEquals(null, decisionNotes(dir)["refusal-kind"], same)
+
+        changeBetaAgain(dir)
+        val other = runner(dir, "test", "-Pyoriwake.select", *strict, "-Plate=b", "-Pignore=mode").build().output
+        assertEquals(both, ranTests(dir), other)
+        assertContains(refusalLine(other), "env:LATE_MODE has another value")
     }
 
     @Test
@@ -307,6 +390,47 @@ class EnvironmentFingerprintFunctionalTest : FunctionalTestSupport() {
         )
         val next = runner(dir, "test", "-Pyoriwake.select", *strict).withEnvironment(ci("b", "5")).build().output
         assertEquals(narrowed, ranTests(dir), next)
+    }
+
+    @Test
+    fun `under doFirstEnvironmentStrict a value a doFirst action sets runs everything once it differs, and narrows while it does not`(@TempDir dir: File) {
+        val strict = "-Pyoriwake.doFirstEnvironmentStrict"
+        recorded(dir, strict, "-Plate=a", "--configuration-cache")
+        assertContains(fingerprints(dir).readText(), "dofirst:sys:api.token\tset")
+        val same = runner(dir, "test", "-Pyoriwake.select", strict, "-Plate=a", "--configuration-cache").build().output
+        assertEquals(narrowed, ranTests(dir), same)
+
+        changeBetaAgain(dir)
+        val unset = runner(dir, "test", "-Pyoriwake.select", "-Plate=b").build().output
+        assertEquals(narrowed, ranTests(dir), unset)
+
+        File(dir, "src/main/java/dev/sample/Beta.java").appendText("// again\n")
+        val other = runner(dir, "test", "-Pyoriwake.select", strict, "-Plate=b", "--configuration-cache").build().output
+        assertEquals(both, ranTests(dir), other)
+        assertEquals("environment-changed", decisionNotes(dir)["refusal-kind"], other)
+        assertContains(refusalLine(other), "sys:mode has another value")
+        assertContains(refusalLine(other), "one without -Pyoriwake.select does")
+        val kept = File(dir, ".gradle/yoriwake").walk().filter(File::isFile).joinToString("\n") { it.readText(Charsets.ISO_8859_1) }
+        assertFalse("hunter-" in other || "hunter-" in kept, other)
+
+        // Turned on over a map recorded without it, the first run is refused where it records again.
+        val fresh = File(dir, "fresh")
+        recorded(fresh, "-Plate=a")
+        val first = runner(fresh, "test", "-Pyoriwake.select", strict, "-Plate=a").build().output
+        assertContains(refusalLine(first), "doFirstEnvironmentStrict is set now")
+        assertContains(first, "secret (api.token) the map holds only whether it is set")
+        changeBetaAgain(fresh)
+        val second = runner(fresh, "test", "-Pyoriwake.select", strict, "-Plate=a").build().output
+        assertEquals(narrowed, ranTests(fresh), second)
+    }
+
+    @Test
+    fun `under doFirstEnvironmentStrict a recording that turns parallel execution off selects with it on`(@TempDir dir: File) {
+        val arguments = arrayOf("-Pyoriwake.doFirstEnvironmentStrict", "-Pyoriwake.recordSequentially", "-Plate=a", "-Pparallel")
+        recorded(dir, *arguments)
+        val output = runner(dir, "test", "-Pyoriwake.select", *arguments).build().output
+        assertFalse("environment differs" in output, output)
+        assertEquals(narrowed, ranTests(dir), output)
     }
 
     @Test

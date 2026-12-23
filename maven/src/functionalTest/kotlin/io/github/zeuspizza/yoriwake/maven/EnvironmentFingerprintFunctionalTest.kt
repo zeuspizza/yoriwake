@@ -694,6 +694,16 @@ class EnvironmentFingerprintFunctionalTest {
     }
 
     @Test
+    fun `a machine whose architecture nobody could name narrows with every setting at its default`(@TempDir dir: File) {
+        val unread = mapOf("MAVEN_DEBUG_OPTS" to "-Dos.arch=unknown")
+        val project = captured(dir, environment = unread)
+        assertContains(File(libMap(project), "environment-fingerprints.tsv").readText(), "\tos.arch\tunknown")
+        val output = selecting(project, environment = unread)
+        assertNarrowed(output)
+        assertEquals(null, notes(project)["refusal-kind"], output)
+    }
+
+    @Test
     fun `explain under the recorded environment narrows and names a variable a test read that nobody compares`(@TempDir dir: File) {
         val project = captured(dir, environment = mapOf("DB_MODE" to "a"), setup = ::readingItsMode)
 
