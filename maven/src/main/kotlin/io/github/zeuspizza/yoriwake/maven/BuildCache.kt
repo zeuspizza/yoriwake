@@ -50,7 +50,7 @@ internal object BuildCache {
             val management = build.pluginManagement ?: PluginManagement().also { build.pluginManagement = it }
             for (artifactId in listOf("develocity-maven-extension", "gradle-enterprise-maven-extension")) {
                 val plugins = Xpp3Dom("plugins")
-                for (tests in listOf("maven-surefire-plugin", "maven-failsafe-plugin")) {
+                for (tests in listOf(Recording.SUREFIRE, Recording.FAILSAFE)) {
                     plugins.addChild(Xpp3Dom("plugin").apply {
                         addChild(Xpp3Dom("artifactId").apply { value = tests })
                         addChild(Xpp3Dom("outputs").apply {

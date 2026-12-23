@@ -6,6 +6,7 @@ import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /** Failsafe's `integration-test` captures and selects as Surefire's `test` does, into its own map. */
@@ -141,6 +142,70 @@ class FailsafeFunctionalTest {
         assertEquals(dated, stamp.readText())
         // Failsafe's property says nothing about Surefire's execution.
         assertContains(output, "[yoriwake] app surefire:test (default-test) map updated")
+    }
+
+    @Test
+    fun `a selecting run that leaves out every integration test passes a verify that fails on none`(@TempDir dir: File) {
+        val project = withIntegrationTests(dir)
+        // Before 3.6 `verify` passes where no integration test ran, whatever the setting.
+        File(project, "pom.xml").edit { it.replace("maven-failsafe-plugin</artifactId><version>3.5.6<", "maven-failsafe-plugin</artifactId><version>3.6.1<") }
+        // Checked by an execution of its own, so the setting is not the integration-test goal's too.
+        File(project, "app/pom.xml").edit {
+            it.replace(
+                "<goal>integration-test</goal><goal>verify</goal></goals></execution>",
+                "<goal>integration-test</goal></goals></execution>\n          <execution><id>check</id><goals><goal>verify</goal></goals>" +
+                    "<configuration><failIfNoTests>true</failIfNoTests></configuration></execution>",
+            )
+        }
+        git(project, "commit", "-q", "-am", "verify asks for a test")
+        FunctionalMaven.run(maven, project, "verify").succeeded()
+        // In a module app does not use.
+        File(project, "modp/src/main/java/dev/demo/modp/Mod.java").edit { "// edited\n$it" }
+        git(project, "commit", "-q", "-am", "an edit")
+
+        // Cleaned, as on a fresh checkout: `verify` reads the summary an earlier run left there.
+        val selecting = FunctionalMaven.run(maven, project, "clean", "verify", *select).succeeded().output
+
+        assertContains(selecting, "failsafe:3.6.1:verify (check) @ app")
+        assertFalse("Running dev.demo.app.AppIT" in selecting || "Running dev.demo.app.CounterIT" in selecting, selecting)
+
+        // Where nothing was left out, no test is the build's own doing, and its check stays.
+        for (test in listOf("AppIT", "CounterIT")) check(File(project, "app/src/test/java/dev/demo/app/$test.java").delete())
+        for (run in listOf(emptyArray(), arrayOf(*select, "-Dfeature=on"))) {
+            val checked = FunctionalMaven.run(maven, project, "clean", "verify", *run)
+
+            assertNotEquals(0, checked.exitCode, checked.output)
+            assertContains(checked.output, "maven-failsafe-plugin:3.6.1:verify (check) on project app: No tests were executed!")
+        }
+    }
+
+    @Test
+    fun `integration tests Failsafe runs under skipTests are recorded`(@TempDir dir: File) {
+        val project = withIntegrationTests(dir)
+
+        // Up to 3.5.6 the property is Failsafe's too, so nothing runs.
+        val before = FunctionalMaven.run(maven, project, "verify", "-DskipTests").succeeded().output
+
+        assertFalse("Running dev.demo.app.AppIT" in before, before)
+        assertFalse("map updated" in before, before)
+
+        File(project, "pom.xml").edit { it.replace("maven-failsafe-plugin</artifactId><version>3.5.6<", "maven-failsafe-plugin</artifactId><version>3.6.1<") }
+        val output = FunctionalMaven.run(maven, project, "verify", "-DskipTests").succeeded().output
+
+        assertContains(output, "Running dev.demo.app.AppIT")
+        assertContains(output, "[yoriwake] $name map updated: ")
+        assertFalse("surefire:test (default-test) map updated" in output, output)
+
+        // The element is still read: an expression nobody set leaves the tests on, `true` turns them off.
+        val stamp = File(maps(project).single { "failsafe" in it.name }, "map-digest")
+        val recorded = stamp.lastModified()
+        val pom = File(project, "app/pom.xml")
+        pom.edit { it.replace("<runOrder>alphabetical</runOrder>", "<runOrder>alphabetical</runOrder><skipTests>\${no.such.property}</skipTests>") }
+        assertContains(FunctionalMaven.run(maven, project, "verify", "-DskipTests").succeeded().output, "[yoriwake] $name map updated: ")
+        assertNotEquals(recorded, stamp.lastModified())
+        pom.edit { it.replace("\${no.such.property}", "true") }
+        val skipped = FunctionalMaven.run(maven, project, "verify").succeeded().output
+        assertFalse("Running dev.demo.app.AppIT" in skipped || "[yoriwake] $name map updated" in skipped, skipped)
     }
 
     /**

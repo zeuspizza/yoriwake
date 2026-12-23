@@ -620,8 +620,8 @@ everything, naming the property: `-Dtest`, `-DskipITs` or an IDE's injected prop
 Surefire's and Failsafe's own switches for how to treat a failure (`maven.test.failure.ignore`,
 `surefire.rerunFailingTestsCount`) and what to report (`trimStackTrace`, `surefire.useFile`) are
 left out without being listed, wherever they are set: a test that reads one itself is not selected
-for its value. A POM edit still compares those among the
-[properties Surefire reads by name](#build-file-edits). A
+for its value. A [POM edit](#build-file-edits) that sets one of these properties is no difference
+either; one that writes the switch into the plugin's `<configuration>` is. A
 per-build value, such as the CI-friendly `revision` set to `1.0.$BUILD`, belongs in
 `<systemPropertyIgnore>`. The variables are Maven's own environment and the execution's
 `<environmentVariables>`.
@@ -3524,7 +3524,13 @@ the Gradle plugin.
 - **`runLastFailed`** (Surefire and Failsafe 3.7.0) holds only the tests that failed last time, so
   a recording run under it leaves the map as it was, like one with `-Dtest` or
   `skipAfterFailureCount`. Where no earlier run left a report or was interrupted, such as after
-  `mvn clean`, every test runs and the map is recorded.
+  `mvn clean`, every test runs and the map is recorded. A selecting or complement run under it runs
+  only those of its tests that failed last time, and says so.
+- **`-DskipTests` and Failsafe 3.6.0 or newer**: the property no longer skips integration tests, so
+  they run, and yoriwake selects and records them as in any run. `-DskipITs` skips them.
+- **`failIfNoTests`**: a selecting or complement run that may leave out every test of an execution
+  turns it off for that execution, and for the Failsafe `verify` that reads its summary. A run that
+  leaves nothing out keeps it.
 - **Recording a parallel suite**: under `recordSequentially`, a recording run turns Jupiter's and
   Vintage's parallel switches off through `<properties><configurationParameters>`, which outrank
   every other route, and each test JVM confirms it before recording. Any other run (selecting,

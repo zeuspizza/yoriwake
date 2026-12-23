@@ -71,6 +71,9 @@ internal class Recording(
     /** What each started execution's decode reads back; `-T` starts and ends them on several threads. */
     private val running = ConcurrentHashMap<String, Run>()
 
+    /** The summary files of the Failsafe executions of this run that may leave out every integration test. */
+    private val narrowedSummaries: MutableSet<File> = ConcurrentHashMap.newKeySet()
+
     private class Run(
         val mapDir: File,
         val undatedReason: String?,
@@ -165,6 +168,11 @@ internal class Recording(
     }
 
     private fun startedTest(event: ExecutionEvent, execution: MojoExecution) {
+        // Before the outcome is looked up: `verify` may be an execution of its own, which none is wired for.
+        if (execution.artifactId == FAILSAFE && execution.goal == "verify" && summariesOf(event.project, execution).any { it in narrowedSummaries }) {
+            execution.configuration = (execution.configuration ?: Xpp3Dom("configuration")).also(::allowNoTests)
+            return
+        }
         val key = keyOf(event.project, execution)
         val outcome = wired[key]
         if (outcome == null) {
@@ -214,7 +222,7 @@ internal class Recording(
         val mapDir = MapLocation.forTask(home, key)
         val configuration = execution.configuration ?: Xpp3Dom("configuration")
         // As the POM set it, before any edit below: a selecting run compares it with the capture's.
-        val pomConfiguration = ForkEnvironment.canonical(configuration) { value -> fork.resolved(project, value) ?: value }
+        val pomConfiguration = ForkEnvironment.canonical(configuration, BUILD_CONTROL.keys) { value -> fork.resolved(project, value) ?: value }
         val host = fork.argLine(project, configuration)
         // Before any decline: the build's coverage check reads what a declined execution ran too.
         val patterns = compiledScope.of(project, outcome, listOf(host, toolOptionsOf(configuration), launcherOptionsOf(configuration)), log::warn)
@@ -367,7 +375,16 @@ internal class Recording(
             dependsOn = dependsOn[project.id].orEmpty().filter { it.execution == execution.executionId },
         )
         // A selecting or complement execution may leave out every test, which Surefire would otherwise fail on.
-        if (kind == RunPlan.Kind.SELECT || kind == RunPlan.Kind.COMPLEMENT) child(configuration, "failIfNoTests").value = "false"
+        if (kind == RunPlan.Kind.SELECT || kind == RunPlan.Kind.COMPLEMENT) {
+            allowNoTests(configuration)
+            // A refused selection leaves nothing out: a summary with no test is then the build's own.
+            if (execution.artifactId == FAILSAFE && properties.getProperty(AgentContract.REFUSED_PROPERTY) == null) {
+                narrowedSummaries += summariesOf(project, execution)
+            }
+            if (runsOnlyLastFailed(project, execution, configuration, knownReports)) {
+                log.info("[yoriwake] $name: runLastFailed is set, so only the tests that failed last time run, of those this run would")
+            }
+        }
         // Its extension has Surefire and Failsafe list the ids of the tests that ran, and makes the image from them.
         if ((kind == RunPlan.Kind.SELECT || kind == RunPlan.Kind.COMPLEMENT) && project.getPlugin(GRAALVM_PLUGIN) != null) {
             properties.setProperty(AgentContract.NATIVE_TEST_IDS_PROPERTY, "true")
@@ -629,11 +646,15 @@ internal class Recording(
         parameter("excludesFile", if (failsafe) "failsafe.excludesFile" else "surefire.excludesFile")?.let { return "the run was filtered by $it" }
         val stopAfter = parameter("skipAfterFailureCount", if (failsafe) "failsafe.skipAfterFailureCount" else "surefire.skipAfterFailureCount")
         if ((stopAfter?.toIntOrNull() ?: 0) > 0) return "the run stops after $stopAfter failure(s)"
-        if (runsLastFailed(project, execution, configuration) && (reports == null || holdsAnEarlierRun(reports))) {
+        if (runsOnlyLastFailed(project, execution, configuration, reports)) {
             return "runLastFailed is set, so the run may hold only the tests that failed last time"
         }
         return null
     }
+
+    /** Whether `runLastFailed` may narrow this run; [reports] is null where the directory could not be told. */
+    private fun runsOnlyLastFailed(project: MavenProject, execution: MojoExecution, configuration: Xpp3Dom, reports: File?): Boolean =
+        runsLastFailed(project, execution, configuration) && (reports == null || holdsAnEarlierRun(reports))
 
     /**
      * Whether `runLastFailed` finds an earlier run in [reports] to narrow by: a report, or the marker
@@ -728,12 +749,30 @@ internal class Recording(
         File(home, ".gitignore").takeUnless(File::isFile)?.writeText("*\n")
     }
 
+    private fun allowNoTests(configuration: Xpp3Dom) {
+        child(configuration, "failIfNoTests").value = "false"
+    }
+
+    /** The summaries a Failsafe execution writes, or `verify` reads: its own and those `summaryFiles` adds. */
+    private fun summariesOf(project: MavenProject, execution: MojoExecution): List<File> {
+        val own = execution.configuration?.getChild("summaryFile")
+        val named = listOf(own?.value ?: own?.getAttribute("default-value") ?: "\${project.build.directory}/failsafe-reports/failsafe-summary.xml") +
+            execution.configuration?.getChild("summaryFiles")?.children.orEmpty().mapNotNull { it.value }
+        return named.mapNotNull { value ->
+            ReplayTrial.reportsDirectory(value, File(project.build.directory), project.basedir) { Declines.property(project, session, it) }
+        }
+    }
+
     /** Whether Surefire or Failsafe will run no test at all this time. */
     private fun skipsTests(project: MavenProject, execution: MojoExecution, configuration: Xpp3Dom): Boolean {
+        fun on(value: String?) = value != null && (value.isEmpty() || value.equals("true", ignoreCase = true))
+        // An element's own expression decides: one nobody set leaves the switch off, whatever the property says.
         fun flag(name: String, property: String) =
-            (configuration.getChild(name)?.value?.trim()?.takeUnless { it.startsWith("\${") } ?: Declines.property(project, session, property))
-                ?.let { it.isEmpty() || it.equals("true", ignoreCase = true) } == true
-        return flag("skip", "maven.test.skip") || flag("skipTests", "skipTests") || flag("skipExec", "maven.test.skip.exec") ||
+            on(configuration.getChild(name)?.value?.trim()?.let { resolved(project, it).orEmpty().ifEmpty { "false" } } ?: Declines.property(project, session, property))
+        // From 3.6.0 Failsafe's `skipTests` reads no property, so only an element the POM writes is there;
+        // before, the goal's default puts one there that names the property.
+        val readsSkipTests = execution.artifactId != FAILSAFE || configuration.getChild("skipTests") != null
+        return flag("skip", "maven.test.skip") || (readsSkipTests && flag("skipTests", "skipTests")) || flag("skipExec", "maven.test.skip.exec") ||
             (execution.artifactId == FAILSAFE && flag("skipITs", "skipITs"))
     }
 
@@ -789,7 +828,7 @@ internal class Recording(
         "this session did not compile ${project.artifactId}'s classes and tests, so nothing is captured and the map is left as it was"
 
     private fun isTestGoal(execution: MojoExecution) =
-        (execution.artifactId == "maven-surefire-plugin" && execution.goal == "test") ||
+        (execution.artifactId == SUREFIRE && execution.goal == "test") ||
             (execution.artifactId == FAILSAFE && execution.goal == "integration-test")
 
     /** A compiler execution that skipped its work did not build the classes (`maven.main.skip`, `maven.test.skip`). */
@@ -840,7 +879,7 @@ internal class Recording(
             components["plugin-dependencies"] = execution.dependencies
             earlier.forEach { (name, record) -> components[name] = record ?: error("$name could not be read") }
             (project.properties.stringPropertyNames() + session.userProperties.stringPropertyNames())
-                .filter { name -> !name.startsWith("yoriwake.") && SUREFIRE_PROPERTY.matches(name) }
+                .filter { name -> !name.startsWith("yoriwake.") && name !in BUILD_CONTROL_PROPERTIES && SUREFIRE_PROPERTY.matches(name) }
                 .forEach { name -> components["property:$name"] = Declines.property(project, session, name).orEmpty() }
             components["arg-line"] = hostArguments.filterNot { YORIWAKE_AGENT.containsMatchIn(it) }
                 .map { argument -> if (JACOCO_AGENT.containsMatchIn(argument)) argument.substringBefore('=') else argument }
@@ -920,15 +959,16 @@ internal class Recording(
              * [node] as text: element and attribute order kept, each value's `${'$'}{...}` expressions
              * [resolve]d, as a property the POM sets reaches the fork through them, and its whitespace
              * collapsed. `argLine` is left out: it is compared resolved, its JaCoCo agent's options
-             * left out, as yoriwake shapes them.
+             * left out, as yoriwake shapes them. A parameter of [node] named in [asWritten] keeps its
+             * expression, so another value of the property it names is no difference.
              */
-            fun canonical(node: Xpp3Dom, resolve: (String) -> String): String = buildString {
+            fun canonical(node: Xpp3Dom, asWritten: Set<String> = emptySet(), resolve: (String) -> String): String = buildString {
                 if (node.name == "argLine") return@buildString
                 append('<').append(node.name)
                 node.attributeNames.forEach { append(' ').append(it).append("=\"").append(resolve(node.getAttribute(it))).append('"') }
                 append('>')
                 if (node.childCount == 0) append(node.value?.let(resolve)?.trim()?.replace(Regex("\\s+"), " ").orEmpty())
-                node.children.forEach { append(canonical(it, resolve)) }
+                node.children.forEach { child -> append(if (child.name in asWritten) canonical(child) { it } else canonical(child, resolve = resolve)) }
                 append("</").append(node.name).append('>')
             }
         }
@@ -955,27 +995,6 @@ internal class Recording(
 
         /** The two directories Maven 4 hands every test JVM among the user properties. */
         internal val SESSION_DIRECTORIES = setOf(ROOT_DIRECTORY, TOP_DIRECTORY)
-
-        /**
-         * The user properties by which Surefire and Failsafe decide how to treat a failure and what to
-         * report. The test JVM is handed them, but no test runs differently by them, so a CI flag the
-         * recording build did not have does not run every test. Not here, because they are compared:
-         * a property that changes which tests run (`test`, `surefire.runLastFailed`); a skip switch,
-         * which a test may read itself to leave part of its work out and still pass; and
-         * `failIfNoTests`, by which Failsafe's `verify` fails a selecting run that left out every test.
-         */
-        private val BUILD_CONTROL_PROPERTIES = setOf(
-            "maven.test.failure.ignore",
-            "surefire.skipAfterFailureCount", "failsafe.skipAfterFailureCount",
-            "surefire.rerunFailingTestsCount", "failsafe.rerunFailingTestsCount",
-            "surefire.failOnFlakeCount", "failsafe.failOnFlakeCount",
-            "surefire.failIfNoSpecifiedTests", "failsafe.failIfNoSpecifiedTests", "it.failIfNoSpecifiedTests",
-            "surefire.printSummary", "failsafe.printSummary", "surefire.reportFormat", "failsafe.reportFormat",
-            "surefire.useFile", "failsafe.useFile", "surefire.reportNameSuffix", "trimStackTrace",
-            "surefire.stackTraceFilterPrefixes", "surefire.stackTraceMaxFrames",
-            "maven.test.redirectTestOutputToFile", "disableXmlReport", "enableOutErrElements",
-            "enablePropertiesElement", "reportTestTimestamp",
-        )
 
         private val YORIWAKE_AGENT = Regex("""^-javaagent:\S*yoriwake-agent[^/\\]*\.jar""")
         private val JACOCO_AGENT = Regex("""^-javaagent:("[^"]*|\S*)(jacocoagent|org\.jacoco\.agent)[^/\\]*\.jar""")
@@ -1029,6 +1048,7 @@ internal class Recording(
          */
         fun isBuildState(path: String) = path == DEVELOCITY_WORKSPACE_ID || path.endsWith("/$DEVELOCITY_WORKSPACE_ID") ||
             path.startsWith("$PROJECT_LOCAL_REPOSITORY/") || "/$PROJECT_LOCAL_REPOSITORY/" in path
+        const val SUREFIRE = "maven-surefire-plugin"
         const val FAILSAFE = "maven-failsafe-plugin"
         const val INTERNAL_LOADED = "yoriwake.internal.loaded"
 

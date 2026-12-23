@@ -178,6 +178,9 @@ class CaptureFunctionalTest {
         assertEquals(dated, captureCommit(project))
         greeter.edit { it.replace("\"Hello, \"", "\"Hello,\" + \" \"") }
         git(project, "commit", "-q", "-am", "an edit")
+        val narrowedAgain = "[yoriwake] lib surefire:test (default-test): runLastFailed is set, so only the tests that failed last time run, of those this run would"
+        val selectingAgain = arrayOf("verify", "-pl", "lib", "-Pagain", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1")
+        assertContains(FunctionalMaven.run(maven, project, *selectingAgain).succeeded().output, narrowedAgain)
         // CounterTest, which the last run did not hold, is still in the map, so it is left out.
         val selecting = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1").succeeded().output
         assertContains(selecting, "Running dev.demo.lib.GreeterTest")
@@ -186,6 +189,12 @@ class CaptureFunctionalTest {
         // Under the profile it would hold none of what the selecting run left out.
         val complement = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.complement", "-Pagain").succeeded().output
         assertContains(complement, "differs from this run in")
+
+        // With no earlier run to narrow by, every test the selection picks runs.
+        File(project, "lib/target/unit-reports").deleteRecursively()
+        val fresh = FunctionalMaven.run(maven, project, *selectingAgain).succeeded().output
+        assertContains(fresh, "Running dev.demo.lib.GreeterTest")
+        assertFalse("Running dev.demo.lib.CounterTest" in fresh || narrowedAgain in fresh, fresh)
 
         // A run killed before its first report leaves only this marker, by which Surefire narrows too.
         File(project, "lib/target/unit-reports").deleteRecursively()

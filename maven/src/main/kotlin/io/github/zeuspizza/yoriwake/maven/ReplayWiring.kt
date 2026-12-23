@@ -206,7 +206,7 @@ internal class ReplayTrial(private val dir: File) : ChainedListener.Hooks {
         }
 
         fun isTest(artifactId: String, goal: String) =
-            (artifactId == "maven-surefire-plugin" && goal == "test") || (artifactId == Recording.FAILSAFE && goal == "integration-test")
+            (artifactId == Recording.SUREFIRE && goal == "test") || (artifactId == Recording.FAILSAFE && goal == "integration-test")
 
         /**
          * `SUCCESS|FAILURE|SKIPPED \t class \t name` for each test case of the JUnit XML reports in
