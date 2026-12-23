@@ -118,7 +118,7 @@ with = "absent"
 projects = ["android-on-jvm"]
 modes = ["selecting"]
 builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "output"
@@ -128,7 +128,7 @@ with = "absent"
 projects = ["cached-parallel", "generated-sources", "shaded-library", "spring-boot"]
 modes = ["selecting"]
 builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "output"
@@ -138,7 +138,7 @@ with = "absent"
 projects = ["generated-sources"]
 modes = ["selecting"]
 builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "output"
@@ -148,7 +148,7 @@ with = "absent"
 projects = ["jar-rewriting"]
 modes = ["selecting"]
 builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "output"
@@ -161,7 +161,7 @@ with = "absent"
 projects = ["multiplatform"]
 modes = ["selecting"]
 builds = ["S1", "S2", "S3 broken"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "output"
@@ -171,7 +171,7 @@ with = "absent"
 projects = ["android-on-jvm"]
 modes = ["selecting"]
 builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "output"
@@ -181,7 +181,7 @@ with = "absent"
 projects = ["cached-parallel", "generated-sources", "shaded-library", "spring-boot"]
 modes = ["selecting"]
 builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "output"
@@ -191,7 +191,7 @@ with = "absent"
 projects = ["jar-rewriting"]
 modes = ["selecting"]
 builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "output"
@@ -201,7 +201,7 @@ with = "absent"
 projects = ["multiplatform"]
 modes = ["selecting"]
 builds = ["S1", "S2", "S3 broken"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "output"
@@ -211,7 +211,7 @@ with = "absent"
 projects = ["android-on-jvm"]
 modes = ["selecting"]
 builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "output"
@@ -221,7 +221,7 @@ with = "absent"
 projects = ["cached-parallel", "generated-sources", "shaded-library", "spring-boot"]
 modes = ["selecting"]
 builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "output"
@@ -231,7 +231,7 @@ with = "absent"
 projects = ["jar-rewriting"]
 modes = ["selecting"]
 builds = ["S1", "S2", "S3 broken", "S3 restored"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "output"
@@ -239,21 +239,9 @@ names = ["app/build/jacoco/jvmTest.exec"]
 without = "coverage data"
 with = "absent"
 projects = ["multiplatform"]
-caches = ["on"]
 modes = ["selecting"]
 builds = ["S1", "S2", "S4 broken", "S4 restored"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
-
-[[differs]]
-kind = "output"
-names = ["app/build/jacoco/jvmTest.exec"]
-without = "coverage data"
-with = "absent"
-projects = ["multiplatform"]
-caches = ["off"]
-modes = ["selecting"]
-builds = ["S1", "S2"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "output"
@@ -263,7 +251,7 @@ with = "absent"
 projects = ["multiplatform"]
 modes = ["selecting"]
 builds = ["S1", "S2"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "task"
@@ -273,7 +261,7 @@ with = "SKIPPED"
 projects = ["cached-parallel"]
 modes = ["selecting"]
 builds = ["S1"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "task"
@@ -283,7 +271,7 @@ with = "SKIPPED"
 projects = ["android-on-jvm", "multiplatform"]
 modes = ["selecting"]
 builds = ["S2"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "task"
@@ -293,7 +281,7 @@ with = "SKIPPED"
 projects = ["cached-parallel"]
 modes = ["selecting"]
 builds = ["S2", "S3 restored", "S4 restored"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "task"
@@ -303,7 +291,7 @@ with = "SKIPPED"
 projects = ["generated-sources", "jar-rewriting"]
 modes = ["selecting"]
 builds = ["S2"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "task"
@@ -313,7 +301,7 @@ with = "SKIPPED"
 projects = ["generated-sources", "jar-rewriting", "shaded-library", "spring-boot"]
 modes = ["selecting"]
 builds = ["S2"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "task"
@@ -323,7 +311,7 @@ with = "SKIPPED"
 projects = ["android-on-jvm"]
 modes = ["selecting"]
 builds = ["S1", "S3 restored", "S4 restored"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "task"
@@ -333,7 +321,7 @@ with = "SKIPPED"
 projects = ["generated-sources"]
 modes = ["selecting"]
 builds = ["S1", "S3 restored", "S4 restored"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "task"
@@ -343,7 +331,7 @@ with = "SKIPPED"
 projects = ["generated-sources", "shaded-library", "spring-boot"]
 modes = ["selecting"]
 builds = ["S1", "S3 restored", "S4 restored"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "task"
@@ -353,7 +341,7 @@ with = "SKIPPED"
 projects = ["jar-rewriting"]
 modes = ["selecting"]
 builds = ["S1", "S3 restored"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "task"
@@ -361,21 +349,9 @@ names = [":app:coverageReport"]
 without = "executed"
 with = "SKIPPED"
 projects = ["multiplatform"]
-caches = ["on"]
 modes = ["selecting"]
 builds = ["S1", "S4 restored"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
-
-[[differs]]
-kind = "task"
-names = [":app:coverageReport"]
-without = "executed"
-with = "SKIPPED"
-projects = ["multiplatform"]
-caches = ["off"]
-modes = ["selecting"]
-builds = ["S1"]
-reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+reference = "leaves no execution file, with or without `clean`: the one an earlier run left is deleted, as Gradle deletes it before a run JaCoCo instruments. So `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "output"
@@ -709,17 +685,6 @@ reference = "What configuring the build does comes back with it: the tasks of an
 
 [[differs]]
 kind = "task"
-names = [":app:coverageReport"]
-without = "executed"
-with = "UP-TO-DATE"
-projects = ["multiplatform"]
-caches = ["off"]
-modes = ["selecting"]
-builds = ["S4 restored"]
-reference = "a run yoriwake does not instrument leaves the JaCoCo execution file an earlier run wrote, and the project's JaCoCo report and verification run on it, or are up to date with it"
-
-[[differs]]
-kind = "task"
 names = [":app:jacocoTestReport"]
 without = "FROM-CACHE"
 with = "executed"
@@ -890,4 +855,3 @@ projects = ["maven-strict"]
 modes = ["selecting"]
 builds = ["S4 broken"]
 reference = "so Surefire and Failsafe write them into the `<system-out>` of the result file of the test class that ran first"
-

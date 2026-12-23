@@ -1140,7 +1140,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             )
             test.systemProperty(RECORDS_DIR_PROPERTY, "")
             runCatching {
-                jacoco?.isEnabled = false
+                JacocoScoping.switchOff(test, jacoco)
             }.onFailure {
                 // No records directory means no capture anyway; this costs speed, not correctness.
                 test.logger.warn(
@@ -1182,7 +1182,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         test.systemProperty(RECORDS_DIR_PROPERTY, "")
         test.systemProperty(PARALLELISM_PROPERTY, AgentContract.PARALLELISM_KEPT_NOT_CAPTURED)
         Audit.TaskFacts.recordParallelismOverride(mapDir, AgentContract.PARALLELISM_KEPT_NOT_CAPTURED)
-        runCatching { jacoco?.isEnabled = false }
+        runCatching { JacocoScoping.switchOff(test, jacoco) }
         test.logger.lifecycle(
             "[yoriwake] ${test.path}: tests run in parallel as configured (via $source), so this run " +
                 "captures nothing; only a recording run records the map, one test at a time."

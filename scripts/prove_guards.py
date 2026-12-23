@@ -1847,7 +1847,7 @@ MUTATIONS = [
     ("capture proceeds under the parallelism decline, so the map can be blended", TEST_TASK_WIRING,
      '            test.systemProperty(RECORDS_DIR_PROPERTY, "")\n'
      "            runCatching {\n"
-     "                jacoco?.isEnabled = false",
+     "                JacocoScoping.switchOff(test, jacoco)",
      "            runCatching {\n"
      "                jacoco?.isEnabled = true",
      # The agent's own read-back now keeps the map whole too; the host's JaCoCo left on is what shows.
@@ -1941,6 +1941,32 @@ MUTATIONS = [
     ("a disabled jacoco extension is configured as though it worked", JACOCO_SCOPING,
      "        if (!jacoco.isEnabled) {", "        if (false) {", functional_suite,
      "jacoco extension is switched off is declined before the run"),
+    # Gradle's own cleanup does not run for an agent yoriwake turned off, but with the configuration
+    # cache on, where it keeps the value it was stored with: only a build without it shows the rule gone.
+    ("a run yoriwake does not instrument keeps an earlier run's execution file", JACOCO_SCOPING,
+     "        runCatching { Files.deleteIfExists(left.toPath()) }",
+     "        runCatching { left.toPath() }", functional_suite,
+     "a narrowed run nothing instruments deletes the execution file an earlier run left"),
+    ("a selecting run turns the agent off and keeps an earlier run's execution file", SELECTION_WIRING,
+     "            JacocoScoping.switchOff(test, jacoco)",
+     "            jacoco?.isEnabled = false", functional_suite,
+     "a narrowed run nothing instruments deletes the execution file an earlier run left"),
+    ("a suite kept parallel turns the agent off and keeps an earlier run's execution file", TEST_TASK_WIRING,
+     "        runCatching { JacocoScoping.switchOff(test, jacoco) }",
+     "        runCatching { jacoco?.isEnabled = false }", functional_suite,
+     "a suite kept parallel deletes the execution file an earlier run left"),
+    ("an execution file goes before the build's own actions can copy it", JACOCO_SCOPING,
+     "        test.addTestListener(DeleteLeftExecutionFile(test, jacoco))",
+     "        jacoco.destinationFile?.delete()", functional_suite,
+     "a build's own action still finds the execution file, and may move it"),
+    ("an execution file goes even though the build itself turned JaCoCo off", JACOCO_SCOPING,
+     "        if (jacoco?.isEnabled != true) return\n",
+     "        if (jacoco == null) return\n", functional_suite,
+     "an agent the build turned off for the run keeps the execution file"),
+    ("a file an agent does not write is deleted with it", JACOCO_SCOPING,
+     "suite.parent != null || jacoco.output != JacocoTaskExtension.Output.FILE",
+     "suite.parent != null", unit_suite,
+     "an agent that writes no file keeps the execution file"),
     ("the map location goes back to reading rootProject", TEST_TASK_WIRING,
      '    gradle.startParameter.projectCacheDir ?: File(rootDir, ".gradle")',
      '    gradle.startParameter.projectCacheDir ?: rootProject.file(".gradle")',
