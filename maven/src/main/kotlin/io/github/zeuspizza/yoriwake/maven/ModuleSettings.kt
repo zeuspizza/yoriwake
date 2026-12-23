@@ -63,6 +63,7 @@ internal class ModuleSettings private constructor(val project: MavenProject, val
             SettingsCatalog.jvmArgumentsStrict to { m: ModuleSettings -> Settings.jvmArgumentsStrictOf(m.project, m.session) ?: SettingsCatalog.unset(SettingsCatalog.jvmArgumentsStrict, m.strict) },
             SettingsCatalog.zoneAndLocaleStrict to { m: ModuleSettings -> Settings.zoneAndLocaleStrictOf(m.project, m.session) ?: SettingsCatalog.unset(SettingsCatalog.zoneAndLocaleStrict, m.strict) },
             SettingsCatalog.environmentReadsStrict to { m: ModuleSettings -> Settings.environmentReadsStrictOf(m.project, m.session) ?: SettingsCatalog.unset(SettingsCatalog.environmentReadsStrict, m.strict) },
+            SettingsCatalog.complementStampStrict to { m: ModuleSettings -> Settings.complementStampStrictOf(m.project, m.session) ?: SettingsCatalog.unset(SettingsCatalog.complementStampStrict, m.strict) },
             SettingsCatalog.strict to { m: ModuleSettings -> m.strict },
         )
 

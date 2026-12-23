@@ -736,7 +736,7 @@ URL with a password in it (`https://user:password@host`).
 | under a key | compared | the secret unset or empty here: differs, runs everything. Set here: cannot be compared, runs everything (`environment-unrecorded`, or `build-edit-inputs-unrecorded` for a build edit) |
 | under another key | runs everything until the next recording | runs everything |
 | listed, without a key | set, empty or unset only | the same |
-| looks secret, without a key, and compared only because `jvmArgumentsStrict`, `environmentReadsStrict` or `doFirstEnvironmentStrict` is on | set, empty or unset only; the recording names it. Where a text does not show its end, as in the row above | the same |
+| looks secret, without a key, and compared only because `jvmArgumentsStrict`, `environmentReadsStrict`, `doFirstEnvironmentStrict` or `complementStampStrict` is on | set, empty or unset only; the run names it. A tracked file compared under `lineEndingsStrict`, with a key too: how many of its lines end with `\r\n`. Where a text does not show its end, as in the row above | the same |
 | listed, without a key, in a text that does not say where it ends (`token=abc,debug`, `token=abc@host/v1`: anything but letters, digits, `_`, `.`, `-` and `=` at its end), or equal to another value the POM writes at a place of that name | runs everything (`environment-unrecorded`, or `build-edit-inputs-unrecorded` for a build edit) | the same |
 
 A file recorded under a key counts as changed where it cannot be compared, and so does a listed file
@@ -756,7 +756,9 @@ What a map and `selection.tsv` hold a digest of:
   arguments, the task's inputs (`inputs.property("apiToken", ...)`), and on Maven the configuration
   of the plugins that ran before the tests;
 - the content of files git does not track, some without a salt;
-- in `selection.tsv`, the test task's system properties, JVM arguments and filters, without a salt.
+- in `selection.tsv`, the test task's system properties, JVM arguments and filters, without a salt,
+  and with [`complementStampStrict`](#closing-the-known-gaps), under a salt beside them, the
+  variables the tests read and the untracked files they read by path.
 
 A secret inside one of these is found by the name of its variable, property, option, or element or
 attribute of a plugin's configuration, by the `<name>` beside a `<value>`, as `name=value` inside a
@@ -1557,7 +1559,8 @@ in 0.10.0 too.
   beside another run of the task can leave a map that neither recorded whole.
 - **A working directory the complement stamp does not see.** The record's stamp does not include
   the test task's `workingDir`, so a [complement run](#running-what-a-selection-skipped) whose task
-  differs from the selecting run's only there uses its record.
+  differs from the selecting run's only there uses its record, unless
+  [`complementStampStrict`](#closing-the-known-gaps) is set.
 - **Develocity Test Distribution and Predictive Test Selection.** A test task on which either is
   enabled when it runs, through the `develocity` task extension (Develocity 3.17+), the
   `distribution` or `predictiveSelection` extensions of the Gradle Enterprise plugin, or
@@ -2607,7 +2610,8 @@ The settings it suggests come in three blocks, never mixed:
   takes the machine's time zone or locale; `environmentReadsStrict` for a variable the map records a
   test reading; `doFirstEnvironmentStrict` for an action the build adds to the test task; and, for
   the build, `trustedMaps` for a CI file that restores the map on pull requests
-  without the action and without a trusted list ([how to write one](#who-can-write-the-map-you-restore)).
+  without the action and without a trusted list ([how to write one](#who-can-write-the-map-you-restore)),
+  and `complementStampStrict` for one that runs a complement.
 - **Opt-ins that run fewer tests** are the settings that can skip a test the safe rule would run
   (`recordSequentially`, `narrowPlainRunners`, `narrowDependencies`, `narrowLineOnlyChanges`,
   `testWrittenPathsUnread`), each offered only where it applies and stated with what it can skip.
@@ -2691,7 +2695,9 @@ offers gets a history, printed per task after the replay section and written to 
     is on;
   - `environmentReadsStrict`: a commit's paths do not show the environment a run is given;
   - `doFirstEnvironmentStrict`: a commit's paths do not show what the build's own actions set as they
-    run.
+    run;
+  - `complementStampStrict`: a commit's paths do not show what differs between the job that selects
+    and the one that complements it.
 - **Cost:** from the replay alone, which decides `pathIgnoreNodeStrict` and `pathIgnoreDefaults =
   false` at every commit as rows of their own (never in a combined row or a recommendation): the
   tests the setting runs beyond the default's over every judged commit (`pathIgnoreDefaults = false`
@@ -2987,6 +2993,27 @@ element.
   `yoriwakeExplain<Task>` runs no action, so it does not see such a difference. Set it on the runs
   that record too: a map recorded without it runs every test once. The doctor offers it when the
   test task has an action yoriwake does not know.
+
+- `complementStampStrict`: a [complement run](#running-what-a-selection-skipped) leaves out what the
+  selecting run ran even where the two jobs differ in what a test reads outside the classpath. Set
+  on both runs, the selection record also holds the test JVM's working directory, each environment
+  variable the map records a test reading by name or [the environment
+  fingerprint](#the-environment-fingerprint) compares, and each file under the root a test read by its
+  path that git does not track and the classpath does not hold. Where one
+  differs the complement runs every test, naming it (on Gradle its test task is then never up to date
+  nor taken from the build cache, which compare none of these), and so does one with the setting on
+  in only one of the two. The working directory and the variables are as the test task has them before its own
+  `doFirst` actions. The names come from the map's last recording: what a new test reads is not
+  compared until it was recorded, and of a test that reads the whole environment
+  (`System.getenv()`) only the variables read by name are. Where the map cannot say which files the
+  tests read (a test JVM that counts as reading every file, after it starts a child process for one),
+  no complement leaves anything out. A test that writes a file another reads, below `build/` for
+  example, changes it between a selecting run and a complement in the same checkout, which then runs
+  every test. The record holds these values as [a map does](#secrets-in-a-map), under a salt of its own:
+  a value can be guessed from it, unless a key is set; one whose name looks secret, or that
+  `secretNames` lists, is keyed, or without a key only set, empty or unset, so that
+  another value of it is not seen. Map: left alone. The doctor offers it when a CI file runs a
+  complement without it.
 
 `strict` turns on every such setting that needs no input from you: today `pathIgnoreNodeStrict`,
 `pathIgnoreDefaults = false` and each of the settings above, and each such setting a later release
@@ -3657,6 +3684,8 @@ The record holds secrets under the [key](#secrets-in-a-map) the selecting job ha
 
 A matrix leg the stamp cannot tell apart from another, such as one set only by an environment
 variable, needs a record per leg: name the artifact after the leg, and restore that leg's.
+With [`complementStampStrict`](#closing-the-known-gaps), another leg's record makes the complement run
+everything where a variable the tests read differs.
 
 Each job compiles on its own, so the stamp matches only when the build's output on the classpath
 comes out the same in both: compiled classes, processed resources and the entries of your own jars
@@ -3665,14 +3694,15 @@ do, but a file the build writes the time or the host into does not (a Spring Boo
 everything, naming the classpath. Write such values only in release builds, as for a
 [selecting run](#generated-files-on-the-test-classpath).
 
-What it cannot see:
+What it cannot see, until [`complementStampStrict`](#closing-the-known-gaps) is set on both runs:
 
 - a file the test runtime classpath does not hold, such as a fixture git ignores that a test reads
   by its path. Changed between the two runs, it is in neither stamp: the classpath digest reads the
   content only of what the classpath holds. Under [`buildOutputStrict`](#closing-the-known-gaps)
   the record names those under a build directory, with their content;
 - environment variables, which are in no stamp: a test that reads one runs with whatever the
-  complement run has.
+  complement run has;
+- the test task's working directory.
 
 ## Optimistic mode
 
@@ -3792,8 +3822,8 @@ the Gradle plugin.
   [close a known gap](#closing-the-known-gaps), `<loadedClassesStrict>`, `<nativeReviewedStrict>`,
   `<editedTestClassStrict>`, `<otherModulesStrict>`, `<ideStateStrict>`, `<lineEndingsStrict>`,
   `<javaAgentStrict>`, `<nestedLauncherStrict>`, `<buildOutputStrict>`, `<aliasReadsStrict>`,
-  `<jvmArgumentsStrict>`, `<zoneAndLocaleStrict>`, `<environmentReadsStrict>` and
-  `<strict>`, each overridden by its `-D`.
+  `<jvmArgumentsStrict>`, `<zoneAndLocaleStrict>`, `<environmentReadsStrict>`,
+  `<complementStampStrict>` and `<strict>`, each overridden by its `-D`.
   `<pathIgnore>`, `<pathIgnoreDefaults>`, `<pathIgnoreNodeStrict>`, `<stampedFiles>`,
   `<stampedConstants>`, the deprecated `<notReadByTests>` (one `<path>` each) and `<dependsOn>`
   (one `<entry>` each, `default-test=/docker/**`: a Surefire or Failsafe execution's id for

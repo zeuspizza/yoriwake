@@ -882,6 +882,41 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
     }
 
     @Test
+    fun `under complementStampStrict an untracked file a test reads by path that differs makes a complement run every test`(@TempDir dir: File) {
+        val project = committed(dir)
+        File(project, ".gitignore").appendText("\nlocal.txt\n")
+        val local = File(project, "local.txt").apply { writeText("one") }
+        File(project, "lib/src/test/java/dev/demo/lib/LocalTest.java").writeText(
+            """
+            package dev.demo.lib;
+            import org.junit.jupiter.api.Test;
+            class LocalTest {
+                @Test void reads() throws Exception {
+                    new Greeter();
+                    java.nio.file.Files.readString(java.nio.file.Path.of("../local.txt"));
+                }
+            }
+            """.trimIndent()
+        )
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "a test that reads an ignored file")
+        val strict = "-Dyoriwake.complementStampStrict"
+        FunctionalMaven.run(maven, project, "verify").succeeded()
+        editGreeter(project)
+        val selecting = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1", strict)
+            .succeeded().output
+        assertContains(selecting, "in dev.demo.lib.LocalTest")
+        val same = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.complement", strict).succeeded().output
+        assertContains(same, "leaving out the 2 tests the selecting run at ")
+
+        local.writeText("two")
+        val output = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.complement", strict).succeeded().output
+
+        assertContains(output, "differs from this run in `local.txt`, which a test reads by its path")
+        listOf("GreeterTest", "CounterTest", "LocalTest").forEach { assertContains(output, "in dev.demo.lib.$it") }
+    }
+
+    @Test
     fun `on Maven 4 a complement run after a selecting run that gave the project its root narrows`(@TempDir dir: File) {
         val maven4 = FunctionalMaven.PRE_RELEASE
         val project = committed(dir)

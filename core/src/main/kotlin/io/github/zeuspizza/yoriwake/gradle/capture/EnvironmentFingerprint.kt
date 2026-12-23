@@ -330,6 +330,38 @@ internal object EnvironmentFingerprint {
     }
 
     /**
+     * What a selection record holds of the variables [names] says tests read, and of those [rules]
+     * compares: as [withReads] keeps them, but for a [salt] of the record's own. No record held one
+     * before, so without a key a value whose name looks secret is withheld.
+     */
+    fun readForms(
+        view: View, names: Collection<String>, salt: ByteArray, rules: Rules, protection: ValueDigests.Protection,
+    ): Map<String, String> = sortedMapOf<String, String>(ORDER).apply {
+        inRecord(view, names, rules).forEach { name ->
+            putAll(forms(VARIABLE + name, readBy(view, name), salt, rules, protection, own = nameIn(view, name), known = false))
+        }
+    }
+
+    /** How each component of [recorded], made by [readForms], and each variable [rules] compares is in [view]. */
+    fun compareReads(view: View, recorded: Map<String, String>, salt: ByteArray, rules: Rules, key: String?): Map<String, ValueDigests.Match> {
+        val matches = recorded.keys.associateWithTo(sortedMapOf<String, ValueDigests.Match>(ORDER)) { ValueDigests.Match.DIFFERENT }
+        inRecord(view, recorded.keys.map(::variableOf), rules).forEach { name ->
+            val component = VARIABLE + name
+            val value = readBy(view, name)
+            matches += if (value != null) SecretParts.compare(component, value, recorded, salt, key, rules::normalize)
+            else mapOf(component to (recorded[component]?.let { ValueDigests.compare(it, salt, key, component, null) } ?: ValueDigests.Match.DIFFERENT))
+        }
+        return matches
+    }
+
+    private fun inRecord(view: View, names: Collection<String>, rules: Rules): Set<String> =
+        (names + rules.namedVariables() + view.environment.keys.filter(rules::comparesVariable))
+            .filterNot { it == ENV_READ_WHOLE || ValueDigests.isKeyVariable(it) }.toSortedSet()
+
+    /** The variable [component], one of a variable or of a secret in one, is of. */
+    fun variableOf(component: String): String = ownerOf(component).removePrefix(VARIABLE)
+
+    /**
      * [view]'s fingerprint, each value normalized and, for properties and variables, digested with
      * [salt], or kept as [protection] says when its name is secret.
      */

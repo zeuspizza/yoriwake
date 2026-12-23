@@ -326,6 +326,7 @@ MACHINE_DEFAULTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/cap
 NAMED_TEXT = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/NamedText.kt"
 VALUE_DIGESTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/ValueDigests.kt"
 JVM_RECORDS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/JvmRecords.kt"
+EXTENDED_STAMP = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/ExtendedStamp.kt"
 TEST_INPUTS = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/TestInputs.kt"
 CLASSPATH_RECORD = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ClasspathRecord.kt"
 SCHEDULE = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/capture/Schedule.kt"
@@ -699,7 +700,7 @@ def unit_suite():
          "--tests", "*TrialReportTest*",
          # The complement run: the selection record a complement run leaves tests out by, its
          # merge, its stamp and its removal.
-         "--tests", "*SelectionRecordTest*", "--tests", "*TestInputsTest*",
+         "--tests", "*SelectionRecordTest*", "--tests", "*TestInputsTest*", "--tests", "*ExtendedStampTest*",
          # The build's dependsOn entries, read into the globs a changed path is matched against.
          "--tests", "*change.DeclarationsTest*",
          # The full-run marker: how commit messages are read for it.
@@ -9826,6 +9827,70 @@ MUTATIONS = [
      "        return sha256(converted + named +",
      "        return sha256(named +",
      functional_suite, "under lineEndingsStrict a record from a checkout that converts a file off the classpath leaves nothing out"),
+    ("a complement takes a record whose extended stamp differs", SELECTION_RECORD,
+     "recorded.extended != null && extended != null -> extended.mismatch(recorded.extended)",
+     "recorded.extended != null && extended != null -> null",
+     functional_suite, "under complementStampStrict a file read by path, a variable or a working directory that differs leaves nothing out"),
+    ("a complement takes a record made without its setting", SELECTION_RECORD,
+     "                    recorded.extended == null && extended == null -> null",
+     "                    recorded.extended == null || extended == null -> null",
+     functional_suite, "under complementStampStrict a file read by path, a variable or a working directory that differs leaves nothing out"),
+    ("a complement never compares the working directory", EXTENDED_STAMP,
+     "            if (workingDirForm(salt) != recorded.components[WORKING_DIR]) return describe(WORKING_DIR)\n",
+     "",
+     unit_suite, "a variable a test reads and the working directory are compared, and each record has a salt of its own"),
+    ("a complement never compares the variables tests read", EXTENDED_STAMP,
+     "EnvironmentFingerprint.compareReads(view, variables.associate { it.key to it.value }, salt, rules, key) +",
+     "emptyMap<String, Match>() +",
+     unit_suite, "a variable a test reads and the working directory are compared, and each record has a salt of its own"),
+    ("a complement never compares the files tests read by path", EXTENDED_STAMP,
+     "Match.DIFFERENT else ValueDigests.compareFile(form, salt, key, component, TestInputs.contentOf(file))",
+     "Match.DIFFERENT else Match.SAME",
+     unit_suite, "an untracked file read by path is compared by content, a tracked one and one on the classpath are not"),
+    ("a test that may have read every file read none", EXTENDED_STAMP,
+     "            if (AgentContract.FIRST_TOUCH_ANY in reads) return unknown(\"a test may have read every file\")\n",
+     "",
+     unit_suite, "what the map or git cannot say leaves nothing out, and says why"),
+    ("a record's reason why it cannot be compared is read as a value", EXTENDED_STAMP,
+     "            recorded.components.entries.firstOrNull { it.value.startsWith(UNMATCHED) }",
+     "            recorded.components.entries.firstOrNull { false }",
+     unit_suite, "what the map or git cannot say leaves nothing out, and says why"),
+    ("a selection record holds a guessable digest of a secret variable", ENVIRONMENT_FINGERPRINT,
+     "own = nameIn(view, name), known = false))\n        }\n    }\n",
+     "own = nameIn(view, name), known = true))\n        }\n    }\n",
+     unit_suite, "a secret is withheld without a key, and with one compared only by a run that has it"),
+    ("a selection record holds a guessable digest of an environment file", EXTENDED_STAMP,
+     "file = true, comparedBefore = false)",
+     "file = true)",
+     unit_suite, "a secret is withheld without a key, and with one compared only by a run that has it"),
+    ("a link to an environment file is no secret of the record", EXTENDED_STAMP,
+     "TestInputs.namesOf(rootDir, each)",
+     "listOf(each)",
+     unit_suite, "a link is judged by its target's name too, and a tracked one that leaves the project by its content"),
+    ("a tracked link that leaves the project is told by the commit", EXTENDED_STAMP,
+     "it !in tracked || it in links",
+     "it !in tracked",
+     unit_suite, "a link is judged by its target's name too, and a tracked one that leaves the project by its content"),
+    ("a file new in a directory a test read is no difference", EXTENDED_STAMP,
+     "if (below != null && names(salt, path, below) == form) Match.SAME else Match.DIFFERENT",
+     "Match.SAME",
+     unit_suite, "a directory read by path is compared file by file, a secret one among them hidden"),
+    ("a complement under its strict stamp is up to date with an earlier one", SELECTION_WIRING,
+     "        test.outputs.upToDateWhen { false }\n        // Nor may",
+     "        // Nor may",
+     functional_suite, "under complementStampStrict a file read by path, a variable or a working directory that differs leaves nothing out"),
+    ("a complement without its strict stamp is up to date with one under it", SELECTION_WIRING,
+     "        test.inputs.property(\"yoriwake.complementStampStrict\", true)\n",
+     "",
+     functional_suite, "under complementStampStrict a file read by path, a variable or a working directory that differs leaves nothing out"),
+    ("Maven passes no complementStampStrict", MAVEN_RECORDING,
+     "text, origins, extended = extended)",
+     "text, origins)",
+     maven_suite, "under complementStampStrict an untracked file a test reads by path that differs makes a complement run every test"),
+    ("the doctor finds no complement in a workflow", DOCTOR_GAPS,
+     "it.runsBuild && it.complementsUnstamped",
+     "false",
+     unit_suite, "a workflow that runs a complement without the strict stamp is offered complementStampStrict"),
 ]
 # THE TESTS EACH SUITE RUNS, so a change to a test selects the guards that test is what proves.
 SUITE_TESTS = {

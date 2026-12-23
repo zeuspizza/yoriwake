@@ -539,6 +539,20 @@ internal object SettingsCatalog {
         ),
         notOnMaven = "a Maven test execution has no actions of its own that run before it",
     )
+    val complementStampStrict = Entry(
+        "complementStampStrict", Type.Flag, false, SettingNames.COMPLEMENT_STAMP_STRICT, narrowing = false, Read.SELECTING,
+        extension = "complementStampStrict", mavenElement = "complementStampStrict", mavenProperty = SettingNames.COMPLEMENT_STAMP_STRICT,
+        closes = Gap(
+            "complement-unstamped",
+            "a test the selecting run ran is left out of the complement run even when a variable it reads, its working " +
+                "directory or an untracked file it reads by path differs between the two",
+            true, "true",
+            "a complement whose variables read by tests, working directory or untracked files read by path differ from the " +
+                "selecting run's runs every test, and so does one where a test may have read every file, or writes a file " +
+                "another reads; set it on both runs",
+            Level.BUILD,
+        ),
+    )
     /** Turns on every setting in [COVERED_BY_STRICT] the build does not set itself. */
     val strict = Entry(
         "strict", Type.Flag, false, SettingNames.STRICT, narrowing = false, Read.ALWAYS,
@@ -558,7 +572,8 @@ internal object SettingsCatalog {
         systemPropertyIgnore, secretNames, loadedClassesStrict, normalizationStrict, nativeReviewedStrict,
         editedTestClassStrict, otherModulesStrict, ideStateStrict, lineEndingsStrict, javaAgentStrict,
         nestedLauncherStrict, wrappedActionsStrict, buildOutputStrict, aliasReadsStrict,
-        jvmArgumentsStrict, zoneAndLocaleStrict, environmentReadsStrict, doFirstEnvironmentStrict, strict,
+        jvmArgumentsStrict, zoneAndLocaleStrict, environmentReadsStrict, doFirstEnvironmentStrict,
+        complementStampStrict, strict,
     )
 
     /**

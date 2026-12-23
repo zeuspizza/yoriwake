@@ -68,6 +68,7 @@ internal object DoctorGaps {
         SettingsCatalog.zoneAndLocaleStrict to Detector.Task(::machineZone),
         SettingsCatalog.environmentReadsStrict to Detector.Task(::environmentReads),
         SettingsCatalog.doFirstEnvironmentStrict to Detector.Task(::doFirstActions),
+        SettingsCatalog.complementStampStrict to Detector.Build(::unstampedComplements),
     )
 
     /**
@@ -100,6 +101,8 @@ internal object DoctorGaps {
     /** Why a gap's case cannot be told from a commit's changed paths, by gap token. */
     val NOT_PER_COMMIT: Map<String, String> = mapOf(
         SettingsCatalog.trustedMaps.closes!!.token to "every pull-request run restores the map",
+        SettingsCatalog.complementStampStrict.closes!!.token to
+            "a commit's paths do not show what differs between the job that selects and the one that complements it",
         SettingsCatalog.loadedClassesStrict.closes!!.token to
             "a commit's paths do not show whether a process outside the test JVMs loads a changed class",
         SettingsCatalog.normalizationStrict.closes!!.token to
@@ -301,6 +304,17 @@ internal object DoctorGaps {
                 "on GitHub Actions, zeuspizza/yoriwake-action does this itself".takeIf { facts.host.action && ci.any { it.github } },
                 "see ${Doctor.REFERENCE}#who-can-write-the-map-you-restore",
             ),
+        )
+    }
+
+    /** A CI file that runs a complement whose stamp leaves out what the two jobs can differ in. */
+    private fun unstampedComplements(facts: BuildGapFacts): Outcome? {
+        val files = facts.ci.orEmpty().filter { it.runsBuild && it.complementsUnstamped }
+        return if (files.isEmpty()) null else Evidence(
+            "${files.joinToString(", ") { it.path }} ${if (files.size == 1) "runs" else "run"} a complement, which compares " +
+                "neither the working directory, the variables tests read nor the untracked files they read by path with the " +
+                "selecting run's, unless your build sets the setting",
+            listOf("pass ${facts.host.flag}${SettingsCatalog.complementStampStrict.property} to both the selecting and the complement run"),
         )
     }
 

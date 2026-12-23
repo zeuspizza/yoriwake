@@ -19,6 +19,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingValues
 import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
 import io.github.zeuspizza.yoriwake.gradle.capture.JavaAgents
+import io.github.zeuspizza.yoriwake.gradle.capture.ExtendedStamp
 import io.github.zeuspizza.yoriwake.gradle.capture.JvmArgFiles
 import io.github.zeuspizza.yoriwake.gradle.capture.MachineDefaults
 import io.github.zeuspizza.yoriwake.gradle.capture.NamedText
@@ -374,7 +375,13 @@ internal class Recording(
         val kind = selection.apply(
             name, mapDir, project.basedir.relativeTo(root).invariantSeparatorsPath, view(project, execution, classpath, configuration),
             environment, undated, isolated,
-            stamp = { stampOf(project, execution, key, mapDir, configuration, classpath, hostArguments, text, origins) },
+            stamp = {
+                val extended = if (!settingsOf(project)[SettingsCatalog.complementStampStrict]) null else ExtendedStamp.Source(
+                    mapDir, root, resolved(project, configuration.getChild("workingDirectory")?.value)?.let(::File) ?: project.basedir,
+                    classpath, environment?.first, environment?.second, protectionOf(project),
+                )
+                stampOf(project, execution, key, mapDir, configuration, classpath, hostArguments, text, origins, extended = extended)
+            },
             stopsAfterFailure = parameter(
                 project, configuration, "skipAfterFailureCount",
                 if (execution.artifactId == FAILSAFE) "failsafe.skipAfterFailureCount" else "surefire.skipAfterFailureCount",
@@ -632,6 +639,7 @@ internal class Recording(
         text: TrackedText,
         origins: NamedText.Origins,
         protection: ValueDigests.Protection = protectionOf(project),
+        extended: ExtendedStamp.Source? = null,
     ) = MavenStamp.observe(
         selection.git, root, key, project.id, classpath,
         File(session.localRepository?.basedir ?: File(System.getProperty("user.home"), ".m2/repository").path),
@@ -666,6 +674,7 @@ internal class Recording(
         readByPath = if (!settingsOf(project)[SettingsCatalog.buildOutputStrict]) null else { recorded -> ReadByPath.stamp(mapDir, root, text, recorded) },
         protection,
         origins,
+        extended,
     )
 
     /** How this module's recordings store a value whose name is secret. */

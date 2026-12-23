@@ -45,6 +45,8 @@ internal object SelectionRecord {
         val configuration: String,
         /** What the tests read by path holds, under `buildOutputStrict` ([ReadByPath.stamp]); empty without it. */
         val readByPath: String = "",
+        /** What `complementStampStrict` adds; null where it is off. */
+        val extended: ExtendedStamp? = null,
     )
 
     /**
@@ -84,13 +86,16 @@ internal object SelectionRecord {
         configuration: String,
         /** Under `buildOutputStrict`, [ReadByPath.stamp] given what a record says; null without it, and then no record's is compared. */
         private val readByPath: ((recorded: String?) -> String)? = null,
+        /** This run's side of [Stamp.extended], asked last, as it reads files; null where `complementStampStrict` is off. */
+        private val extended: ExtendedStamp.Source? = null,
         digest: () -> String,
     ) {
         private val fields = Stamp(commit, clean, task, buildRoot, buildPath, "", configuration)
         private val classpath by lazy(digest)
 
-        /** The stamp a selecting run's start stores. */
-        fun forStart(): Stamp = fields.copy(
+        /** The stamp a selecting run's start stores; [notes] is given what its log says of the extended part. */
+        fun forStart(notes: MutableList<String> = mutableListOf()): Stamp = fields.copy(
+            extended = if (fields.commit == null || !fields.clean) null else extended?.record(notes),
             classpath = when {
                 fields.commit == null -> notDigested("HEAD could not be read where the run started")
                 !fields.clean -> notDigested("the tree was not clean where the run started")
@@ -104,6 +109,11 @@ internal object SelectionRecord {
             mismatch(recorded, fields.copy(classpath = recorded.classpath, configuration = recorded.configuration))
                 ?: mismatch(recorded, fields.copy(classpath = classpath))
                 ?: readByPath?.let { ReadByPath.mismatch(recorded.readByPath, if (recorded.readByPath.isEmpty()) "" else it(recorded.readByPath)) }
+                ?: when {
+                    recorded.extended != null && extended != null -> extended.mismatch(recorded.extended)
+                    recorded.extended == null && extended == null -> null
+                    else -> "${ExtendedStamp.SETTING}, which is on in one of the two runs only"
+                }
     }
 
     private fun notDigested(reason: String) = unmatched("not digested: $reason")
@@ -120,18 +130,29 @@ internal object SelectionRecord {
             listOf(
                 token, stamp.commit.orEmpty(), stamp.clean.toString(), stamp.task, stamp.buildRoot,
                 stamp.buildPath, stamp.classpath, stamp.configuration,
-            ) + (if (stamp.readByPath.isEmpty()) listOfNotNull(lateConfiguration) else listOf(lateConfiguration.orEmpty(), stamp.readByPath))
+            ) + when {
+                // Each part only where a setting asks for it, so a start without one reads as it always did.
+                stamp.extended != null -> listOf(lateConfiguration.orEmpty(), stamp.readByPath, stamp.extended.salt) +
+                    stamp.extended.components.flatMap { listOf(it.key, it.value) }
+                stamp.readByPath.isNotEmpty() -> listOf(lateConfiguration.orEmpty(), stamp.readByPath)
+                else -> listOfNotNull(lateConfiguration)
+            }
             ).joinToString("\n") { Tsv.escape(it) }
 
         companion object {
             /** Null for anything [encode] did not write. */
             fun decode(text: String?): Start? {
                 val fields = text?.split("\n")?.map(Tsv::unescape) ?: return null
-                if (fields.size !in 8..10 || fields[0].isEmpty() || fields[2] !in setOf("true", "false")) return null
-                if (fields.getOrNull(9)?.let(ReadByPath::isStamp) == false) return null
+                // The tenth is what the tests read by path; from the eleventh on, the extended part: its
+                // salt, then each component and its form.
+                if (fields.size !in 8..10 && (fields.size < 13 || fields.size % 2 == 0) || fields[0].isEmpty() || fields[2] !in setOf("true", "false")) return null
+                if (fields.getOrElse(9) { "" }.let { it.isNotEmpty() && !ReadByPath.isStamp(it) }) return null
                 return Start(
                     fields[0],
-                    Stamp(fields[1].ifEmpty { null }, fields[2].toBoolean(), fields[3], fields[4], fields[5], fields[6], fields[7], fields.getOrElse(9) { "" }),
+                    Stamp(
+                        fields[1].ifEmpty { null }, fields[2].toBoolean(), fields[3], fields[4], fields[5], fields[6], fields[7], fields.getOrElse(9) { "" },
+                        fields.getOrNull(10)?.let { salt -> ExtendedStamp(salt, fields.drop(11).chunked(2).associate { it[0] to it[1] }) },
+                    ),
                     fields.getOrNull(8)?.ifEmpty { null },
                 )
             }
@@ -251,6 +272,13 @@ internal object SelectionRecord {
             classpath = notes[AgentContract.STAMP_CLASSPATH_NOTE].orEmpty(),
             configuration = notes[AgentContract.STAMP_CONFIGURATION_NOTE].orEmpty(),
             readByPath = notes[AgentContract.STAMP_READ_BY_PATH_NOTE].orEmpty(),
+            extended = notes[AgentContract.STAMP_EXTENDED_SALT_NOTE]?.let { salt ->
+                ExtendedStamp(
+                    salt,
+                    notes.filterKeys { it.startsWith(AgentContract.STAMP_EXTENDED_NOTE_PREFIX) }
+                        .mapKeys { it.key.removePrefix(AgentContract.STAMP_EXTENDED_NOTE_PREFIX) },
+                )
+            },
         )
     }
 
@@ -524,6 +552,10 @@ internal object SelectionRecord {
         )
         if (stamp.readByPath.isNotEmpty()) notes[AgentContract.STAMP_READ_BY_PATH_NOTE] = stamp.readByPath
         lateConfiguration?.let { notes[AgentContract.STAMP_LATE_CONFIGURATION_NOTE] = it }
+        stamp.extended?.let { extended ->
+            notes[AgentContract.STAMP_EXTENDED_SALT_NOTE] = extended.salt
+            extended.components.forEach { (component, form) -> notes[AgentContract.STAMP_EXTENDED_NOTE_PREFIX + component] = form }
+        }
         identity.forEach { (key, value) -> notes[AgentContract.JVM_NOTE_PREFIX + key] = value }
         notes[AgentContract.ROWS_NOTE] = ran.size.toString()
         val text = buildString {

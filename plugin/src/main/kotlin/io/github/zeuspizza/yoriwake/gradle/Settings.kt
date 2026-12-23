@@ -121,6 +121,8 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
     val environmentReadsStrict: Boolean? = lookup(ENVIRONMENT_READS_STRICT)?.let { parseFlag(ENVIRONMENT_READS_STRICT, it) }
     /** Null when not passed, so the build's `doFirstEnvironmentStrict` answers. */
     val doFirstEnvironmentStrict: Boolean? = lookup(DO_FIRST_ENVIRONMENT_STRICT)?.let { parseFlag(DO_FIRST_ENVIRONMENT_STRICT, it) }
+    /** Null when not passed, so the build's `complementStampStrict` answers. */
+    val complementStampStrict: Boolean? = lookup(COMPLEMENT_STAMP_STRICT)?.let { parseFlag(COMPLEMENT_STAMP_STRICT, it) }
     /** Null when not passed, so the build's `strict` answers. */
     val strict: Boolean? = lookup(STRICT)?.let { parseFlag(STRICT, it) }
     val counters: String? = lookup(COUNTERS)
@@ -165,6 +167,7 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
         const val JVM_ARGUMENTS_STRICT = SettingNames.JVM_ARGUMENTS_STRICT
         const val ZONE_AND_LOCALE_STRICT = SettingNames.ZONE_AND_LOCALE_STRICT
         const val ENVIRONMENT_READS_STRICT = SettingNames.ENVIRONMENT_READS_STRICT
+        const val COMPLEMENT_STAMP_STRICT = SettingNames.COMPLEMENT_STAMP_STRICT
         const val DO_FIRST_ENVIRONMENT_STRICT = SettingNames.DO_FIRST_ENVIRONMENT_STRICT
         const val STRICT = SettingNames.STRICT
 

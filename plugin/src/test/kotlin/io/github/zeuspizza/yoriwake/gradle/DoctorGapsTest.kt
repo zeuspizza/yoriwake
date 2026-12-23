@@ -154,6 +154,21 @@ class DoctorGapsTest {
     }
 
     @Test
+    fun `a workflow that runs a complement without the strict stamp is offered complementStampStrict`() {
+        val complement = "on: [push]\njobs:\n  t:\n    steps:\n      - run: ./gradlew test -Pyoriwake.complement=saved\n"
+        val offered = workflow(complement).closes.single()
+        assertEquals("complementStampStrict", offered.setting)
+        assertEquals("complement-unstamped", offered.gap)
+        assertTrue(offered.details.first().startsWith(".github/workflows/ci.yml runs a complement"), offered.details.first())
+        assertTrue(offered.details.any { "pass -Pyoriwake.complementStampStrict to both" in it }, offered.details.toString())
+        for (flag in listOf("-Pyoriwake.complementStampStrict", "-Pyoriwake.strict")) {
+            assertTrue(workflow(complement.replace("=saved", "=saved $flag")).closes.isEmpty(), flag)
+            assertTrue(workflow(complement.replace("=saved", "=saved $flag=false")).closes.isNotEmpty(), "$flag=false")
+        }
+        assertTrue(workflow(complement.replace("-Pyoriwake.complement=saved", "")).closes.isEmpty(), "no complement")
+    }
+
+    @Test
     fun `a GitLab pipeline on merge requests counts as pull requests`() {
         file(".gitlab-ci.yml", "test:\n  rules:\n    - if: \$CI_PIPELINE_SOURCE == \"merge_request_event\"\n  cache:\n" +
             "    paths: [.gradle/yoriwake]\n  script: ./gradlew test\n")
@@ -304,9 +319,12 @@ class DoctorGapsTest {
         }
         val found = DoctorGaps.build(DoctorGaps.BuildGapFacts(unreadable, Doctor.Host.GRADLE))
         assertTrue(found.closes.isEmpty())
-        assertEquals(listOf(Doctor.Token.NOT_CHECKED.token), found.notChecked.map { it.token })
-        assertTrue(found.notChecked.single().sentence.startsWith(SettingsCatalog.trustedMaps.name), found.notChecked.single().sentence)
-        assertTrue("unreadable" in found.notChecked.single().sentence, found.notChecked.single().sentence)
+        // One for each build-level gap.
+        assertEquals(listOf(SettingsCatalog.trustedMaps.name, SettingsCatalog.complementStampStrict.name), found.notChecked.map { it.sentence.substringBefore(' ') })
+        found.notChecked.forEach {
+            assertEquals(Doctor.Token.NOT_CHECKED.token, it.token)
+            assertTrue("unreadable" in it.sentence, it.sentence)
+        }
     }
 
     @Test

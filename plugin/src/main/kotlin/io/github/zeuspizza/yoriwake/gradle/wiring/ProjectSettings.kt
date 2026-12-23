@@ -176,6 +176,9 @@ internal object ProjectSettings {
         SettingsCatalog.doFirstEnvironmentStrict to { s: Source ->
             s.settings.doFirstEnvironmentStrict ?: s.extension { it.doFirstEnvironmentStrict.getOrElse(false) } ?: false
         },
+        SettingsCatalog.complementStampStrict to { s: Source ->
+            s.settings.complementStampStrict ?: s.extension { it.complementStampStrict.getOrElse(false) } ?: false
+        },
         SettingsCatalog.strict to { s: Source -> s.settings.strict ?: s.extension { it.strict.getOrElse(false) } ?: false },
     )
 
