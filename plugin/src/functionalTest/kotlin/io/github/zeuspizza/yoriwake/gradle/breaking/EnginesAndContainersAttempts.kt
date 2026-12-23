@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.gradle.breaking
 import io.github.zeuspizza.yoriwake.gradle.FunctionalGradle
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -882,5 +883,598 @@ class EnginesAndContainersAttempts : BreakAttempt() {
 
         assertTrue(results.isFile && Regex("<failure ").findAll(results.readText()).count() == 2, "the test reaching the change was lost:\n$output")
         assertTrue("dev.sample.A0UnrelatedTest" !in ranTests(dir), "nothing was left out:\n$output")
+    }
+
+    private val testNgBuild = minimalBuild.replace(
+        "testRuntimeOnly(\"org.junit.platform:junit-platform-launcher\")",
+        "testRuntimeOnly(\"org.junit.platform:junit-platform-launcher\")\n" +
+            "testImplementation(\"org.testng:testng:7.10.2\")\ntestRuntimeOnly(\"org.junit.support:testng-engine:1.1.0\")",
+    )
+
+    private val login = source(
+        "src/test/java/dev/sample/A1LoginTest.java",
+        """
+        package dev.sample;
+        import org.testng.annotations.Test;
+        import static org.testng.Assert.assertEquals;
+        public class A1LoginTest { @Test(groups = "login") public void logsIn() { assertEquals(new Other().one(), 1); } }
+        """,
+    )
+
+    /** Codec written another way: a change that reaches its tests and fails none. */
+    private fun rewriteCodec(dir: File) =
+        File(dir, codec.first).writeText(codec.second.replace("new StringBuilder(s)", "new StringBuilder(\"\" + s)"))
+
+    /** A harmless change reaches only the test [dependsOn] is put on, in a class beside [login]'s. */
+    private fun dependent(dir: File, dependsOn: String, earlier: String = "") {
+        val order = source(
+            "src/test/java/dev/sample/B2OrderTest.java",
+            """
+            package dev.sample;
+            import org.testng.annotations.Test;
+            import static org.testng.Assert.assertEquals;
+            public class B2OrderTest {
+                $earlier
+                @Test($dependsOn) public void orders() { assertEquals(new Codec().encode("abc"), "cba"); }
+            }
+            """,
+        )
+        val runs = selectingAndFull(dir, testNgBuild, listOf(codec, other, login, order)) { rewriteCodec(it) }
+
+        assertTrue(!runs.fullFails, "the change fails a test")
+        assertTrue("dev.sample.A1LoginTest" !in runs.ran, "nothing was left out: ${runs.ran}")
+        assertTrue(!runs.selectingFails && "dev.sample.B2OrderTest" in runs.ran, "the dependent test did not run: ${runs.ran}\n${runs.output}")
+    }
+
+    // Track: code reading. Boundary: each TestNG test is judged alone, and TestNG refuses to run any
+    // when one it runs depends on a group no test it holds is in.
+    @Disabled("Known gap: TestNG fails the run when a test it depends on is left out")
+    @Test
+    fun `a TestNG test that depends on a group whose test is left out still runs`(@TempDir dir: File) {
+        dependent(dir, "dependsOnGroups = \"login\"")
+    }
+
+    // Track: code reading. Boundary: as above, for a test that names a method of another class.
+    @Disabled("Known gap: TestNG fails the run when a test it depends on is left out")
+    @Test
+    fun `a TestNG test that depends on another class's method that is left out still runs`(@TempDir dir: File) {
+        dependent(dir, "dependsOnMethods = \"dev.sample.A1LoginTest.logsIn\"")
+    }
+
+    // Track: code reading. Boundary: as above within one class, by the name of the method it depends on.
+    @Disabled("Known gap: TestNG fails the run when a test it depends on is left out")
+    @Test
+    fun `a TestNG test that depends on a method that is left out still runs`(@TempDir dir: File) {
+        dependent(dir, "dependsOnMethods = \"opens\"", "@Test public void opens() { assertEquals(new Other().one(), 1); }")
+    }
+
+    // Track: code reading. Boundary: TestNG calls a data provider before the invocation it feeds, and
+    // here the provider alone runs the change, in a class of its own.
+    @Test
+    fun `a TestNG test whose data provider in another class runs the change runs`(@TempDir dir: File) {
+        val rows = source(
+            "src/test/java/dev/sample/Rows.java",
+            """
+            package dev.sample;
+            import org.testng.annotations.DataProvider;
+            public class Rows {
+                @DataProvider(name = "words") public static Object[][] words() { return new Object[][] {{new Codec().encode("abc")}}; }
+            }
+            """,
+        )
+        val fed = source(
+            "src/test/java/dev/sample/B2FedTest.java",
+            """
+            package dev.sample;
+            import org.testng.annotations.Test;
+            import static org.testng.Assert.assertEquals;
+            public class B2FedTest {
+                @Test(dataProvider = "words", dataProviderClass = Rows.class) public void reads(String word) { assertEquals(word, "cba"); }
+            }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.B2FedTest", Aim.Forced("startup-coverage"),
+            listOf(codec, other, login, rows, fed), buildScript = testNgBuild,
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    /** What a selecting run and a run of every test did after one change, for a failure no test class reports. */
+    private class Runs(
+        val selectingFails: Boolean,
+        val fullFails: Boolean,
+        val ran: Set<String>,
+        val output: String,
+        /** Each test's reason in the decision record, and the rules it names, by id. */
+        val reasons: Map<String, String>,
+    ) {
+        /** What decided the one test whose id holds [part]. */
+        fun reasonOf(part: String) = reasons.entries.single { part in it.key }.value
+    }
+
+    /** As [attempt], for a target that fails in its container, or did not pass when the map was recorded. */
+    private fun selectingAndFull(
+        dir: File,
+        buildScript: String,
+        sources: List<Pair<String, String>>,
+        change: (File) -> Unit,
+    ): Runs {
+        build(dir, "build.gradle.kts" to buildScript, *sources.toTypedArray())
+        ignoreBuildOutputs(dir)
+        git(dir, "init")
+        commit(dir, "base")
+        runner(dir, "test").build()
+        File(dir, "build/test-results").deleteRecursively()
+        change(dir)
+        val selecting = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").run()
+        val ran = ranTests(dir)
+        val reasons = reasonsAndRules(dir)
+        File(dir, "build/test-results").deleteRecursively()
+        val full = runner(dir, "test", "--rerun", "-Pyoriwake.disabled").run()
+        fun failed(run: org.gradle.testkit.runner.BuildResult) =
+            run.task(":test")?.outcome == org.gradle.testkit.runner.TaskOutcome.FAILED
+        return Runs(failed(selecting), failed(full), ran, selecting.output, reasons)
+    }
+
+    private fun reasonsAndRules(dir: File): Map<String, String> {
+        val lines = File(dir, ".gradle/yoriwake").walkTopDown().filter { it.isFile && it.name.startsWith("decisions.tsv") }
+            .flatMap { it.readLines() }.toList()
+        val prefix = io.github.zeuspizza.yoriwake.agent.contract.AgentContract.RULES_LINE_PREFIX
+        val rules = lines.filter { it.startsWith(prefix) }.map { it.removePrefix(prefix).split("\t") }.associate { it[0] to it.drop(1).joinToString(",") }
+        return lines.filter { it.isNotBlank() && !it.startsWith("#") }.map { it.split("\t") }.filter { it.size >= 3 }
+            .associate { it[0] to it[2] + rules[it[0]]?.let { named -> ":$named" }.orEmpty() }.also { println("DECIDED $it") }
+    }
+
+    private fun platformSuite(name: String, body: String = "", vararg selected: String) = source(
+        "src/test/java/dev/sample/$name.java",
+        """
+        package dev.sample;
+        import org.junit.platform.suite.api.AfterSuite;
+        import org.junit.platform.suite.api.SelectClasses;
+        import org.junit.platform.suite.api.Suite;
+        @Suite
+        @SelectClasses({${selected.joinToString { "$it.class" }}})
+        public class $name { $body }
+        """,
+    )
+
+    private fun usesOther(name: String) = source(
+        "src/test/java/dev/sample/$name.java",
+        """
+        package dev.sample;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertEquals;
+        class $name { @Test void usesOther() { assertEquals(1, new Other().one()); } }
+        """,
+    )
+
+    /** Only the suites run, and the inner ones only within an outer one. */
+    private val suitesOnly = suiteBuild + "\n" +
+        "tasks.test { useJUnitPlatform { includeEngines(\"junit-platform-suite\") }; exclude(\"**/Inner*\") }"
+
+    private fun inspectsCodec() =
+        "for (var m : Codec.class.getDeclaredMethods()) if (m.getName().equals(\"size\")) throw new IllegalStateException(\"another method\");"
+
+    private fun addMethod(dir: File) {
+        val file = File(dir, codec.first)
+        file.writeText(file.readText().replace("public class Codec {", "public class Codec { public int size() { return 0; }"))
+    }
+
+    // Track: code reading. Boundary: a suite whose tests are all left out is removed with its
+    // @AfterSuite, the inner one first and then the one around it. The outer suite's @AfterSuite alone
+    // inspects the change, and its only test is the inner suite's.
+    @Test
+    fun `an outer suite whose @AfterSuite alone inspects the change is not removed with its inner suite`(@TempDir dir: File) {
+        val runs = selectingAndFull(
+            dir, suitesOnly,
+            listOf(
+                codec, other, first, usesOther("M1MemberTest"), usesOther("Z9LastTest"),
+                platformSuite("S0FirstSuite", "", "A0UnrelatedTest"),
+                platformSuite("InnerSuite", "", "M1MemberTest"),
+                platformSuite("S1OuterSuite", "@AfterSuite static void after() { ${inspectsCodec()} }", "InnerSuite"),
+                platformSuite("S2LastSuite", "", "Z9LastTest"),
+            ),
+        ) { addMethod(it) }
+
+        assertTrue(runs.fullFails, "the change fails no suite")
+        assertTrue("dev.sample.A0UnrelatedTest" !in runs.ran, "nothing was left out: ${runs.ran}")
+        assertTrue(runs.selectingFails, "the outer suite was removed: ${runs.ran}")
+        assertTrue("shares-jvm-changed-class" in runs.reasonOf("[suite:dev.sample.S1OuterSuite]"), runs.reasons.toString())
+    }
+
+    // Track: code reading. Boundary: a class with a JUnit 3 suite() runs not at all once every test in
+    // it is left out, its TestSetup included. Here the TestSetup's teardown alone inspects the change.
+    @Test
+    fun `a JUnit 3 suite whose TestSetup alone inspects the change in its teardown still runs`(@TempDir dir: File) {
+        val leaf = source(
+            "src/test/java/dev/sample/LeafCase.java",
+            """
+            package dev.sample;
+            public class LeafCase extends junit.framework.TestCase { public void testOther() { assertEquals(1, new Other().one()); } }
+            """,
+        )
+        val decorated = source(
+            "src/test/java/dev/sample/A1DecoratedSuite.java",
+            """
+            package dev.sample;
+            import junit.extensions.TestSetup;
+            import junit.framework.Test;
+            import junit.framework.TestSuite;
+            public class A1DecoratedSuite {
+                public static Test suite() {
+                    return new TestSetup(new TestSuite(LeafCase.class)) {
+                        @Override protected void tearDown() { ${inspectsCodec()} }
+                    };
+                }
+            }
+            """,
+        )
+        val build = vintageBuild.replace("tasks.test { useJUnitPlatform() }", "tasks.test { useJUnitPlatform(); exclude(\"**/LeafCase*\") }")
+        val runs = selectingAndFull(dir, build, listOf(codec, other, first, leaf, decorated, usesOther("Z9LastTest"))) { addMethod(it) }
+
+        assertTrue(runs.fullFails, "the change fails no suite")
+        assertTrue("dev.sample.A0UnrelatedTest" !in runs.ran || "full-run=" in runs.output, runs.output)
+        assertTrue(runs.selectingFails, "the suite was left out: ${runs.ran}")
+    }
+
+    // Track: code reading. Boundary: a suite is removed when no container left in it may register a
+    // test later. The inner suite's plain test is left out, and its factory registers the reached test
+    // only as it runs.
+    @Test
+    fun `an inner suite left with only a test factory the change reaches still runs`(@TempDir dir: File) {
+        val factory = source(
+            "src/test/java/dev/sample/M2FactoryTest.java",
+            """
+            package dev.sample;
+            import java.util.stream.Stream;
+            import org.junit.jupiter.api.DynamicTest;
+            import org.junit.jupiter.api.TestFactory;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class M2FactoryTest {
+                @TestFactory Stream<DynamicTest> words() {
+                    return Stream.of("abc").map(word -> DynamicTest.dynamicTest(word, () -> assertEquals("cba", new Codec().encode(word))));
+                }
+            }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.M2FactoryTest", Aim.Row("reaches-change"),
+            listOf(
+                codec, other, usesOther("M1MemberTest"), factory,
+                platformSuite("InnerSuite", "", "M1MemberTest", "M2FactoryTest"),
+                platformSuite("S1OuterSuite", "", "InnerSuite"),
+            ),
+            buildScript = suitesOnly,
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: a suite hides a class template's tests from selection, so none of
+    // them holds the suite; the template must. Its constructor argument alone comes from the change.
+    @Test
+    fun `an inner suite left with only a parameterised class the change reaches still runs`(@TempDir dir: File) {
+        val template = source(
+            "src/test/java/dev/sample/M2ParamsTest.java",
+            """
+            package dev.sample;
+            import java.util.stream.Stream;
+            import org.junit.jupiter.api.Test;
+            import org.junit.jupiter.params.ParameterizedClass;
+            import org.junit.jupiter.params.provider.MethodSource;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            @ParameterizedClass @MethodSource("words")
+            class M2ParamsTest {
+                static Stream<String> words() { return Stream.of(new Codec().encode("abc")); }
+                private final String word;
+                M2ParamsTest(String word) { this.word = word; }
+                @Test void reads() { assertEquals("cba", word); }
+            }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.M2ParamsTest", Aim.Forced("startup-coverage"),
+            listOf(
+                codec, other, usesOther("M1MemberTest"), template,
+                platformSuite("InnerSuite", "", "M1MemberTest", "M2ParamsTest"),
+                platformSuite("S1OuterSuite", "", "InnerSuite"),
+            ),
+            buildScript = suitesOnly.replace("5.11.4", "5.13.4"),
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: the tests beneath a class an assumption skipped are recorded as
+    // aborted, a parameterised one in a nested class by its template alone. The assumption then holds
+    // for a reason no map sees, a file under the build directory, beside a change that reaches nothing.
+    @Test
+    fun `a parameterised nested test its class's assumption skipped at capture runs after any change`(@TempDir dir: File) {
+        val gated = source(
+            "src/test/java/dev/sample/A1GatedTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.*;
+            import org.junit.jupiter.params.ParameterizedTest;
+            import org.junit.jupiter.params.provider.ValueSource;
+            class A1GatedTest {
+                @BeforeAll static void gate() { Assumptions.assumeTrue(new java.io.File("build/gate").exists()); }
+                @Nested class Inner {
+                    @ParameterizedTest @ValueSource(strings = "abc") void reads(String word) { Assertions.assertEquals("cba", word); }
+                }
+            }
+            """,
+        )
+        val build = minimalBuild.replace("tasks.test { useJUnitPlatform() }", "tasks.test { useJUnitPlatform(); forkEvery = 1 }")
+        val runs = selectingAndFull(dir, build, listOf(codec, other, first, gated, codecTest)) {
+            File(it, "build/gate").writeText("open")
+            File(it, codec.first).writeText(codec.second.replace("new StringBuilder(s)", "new StringBuilder(\"\" + s)"))
+        }
+
+        assertTrue(runs.fullFails, "the change fails no test")
+        assertTrue("dev.sample.A0UnrelatedTest" !in runs.ran, "nothing was left out: ${runs.ran}")
+        assertTrue(runs.selectingFails, "the skipped test was left out: ${runs.ran}")
+        assertTrue("NOT_KNOWN_TO_PASS" in runs.reasonOf("[class:dev.sample.A1GatedTest]"), runs.reasons.toString())
+    }
+
+    // Track: code reading. Boundary: JUnit 5.14.5 names an inherited nested class by the class that
+    // declares it. The edited subclass holds no test of its own; only the class above the nested one in
+    // the id tells its test from its sibling's.
+    @Test
+    fun `an inherited nested test runs when the subclass that holds no test is edited`(@TempDir dir: File) {
+        val base = source(
+            "src/test/java/dev/sample/BaseChecks.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.Nested;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            abstract class BaseChecks {
+                abstract String word();
+                @Nested class Inner { @Test void reverses() { assertEquals("cba", new Codec().encode(word())); } }
+            }
+            """,
+        )
+        fun sub(name: String) = source(
+            "src/test/java/dev/sample/$name.java",
+            "package dev.sample;\nclass $name extends BaseChecks { @Override String word() { return \"abc\"; } }",
+        )
+        val build = minimalBuild.replace("5.11.4", "5.14.5")
+            .replace("tasks.test { useJUnitPlatform() }", "tasks.test { useJUnitPlatform(); forkEvery = 1 }")
+        val runs = selectingAndFull(dir, build, listOf(codec, other, first, base, sub("B1SubTest"), sub("B2SubTest"))) {
+            File(it, "src/test/java/dev/sample/B2SubTest.java").apply { writeText(readText().replace("\"abc\"", "\"abd\"")) }
+        }
+
+        assertTrue(runs.fullFails, "the change fails no test")
+        assertTrue("dev.sample.A0UnrelatedTest" !in runs.ran, "nothing was left out: ${runs.ran}")
+        assertTrue(runs.selectingFails, "the inherited test was left out: ${runs.ran}")
+        assertTrue("REACHES_CHANGE" in runs.reasonOf("[class:dev.sample.B2SubTest]"), runs.reasons.toString())
+    }
+
+    private fun pinnedSuite(annotation: String) = source(
+        "src/test/java/dev/sample/S1PinnedSuite.java",
+        """
+        package dev.sample;
+        import org.junit.jupiter.api.Tag;
+        import org.junit.platform.suite.api.SelectClasses;
+        import org.junit.platform.suite.api.Suite;
+        @Suite $annotation
+        @SelectClasses(M1ReaderTest.class)
+        public class S1PinnedSuite {}
+        """,
+    )
+
+    // Track: code reading. Boundary: a pin by tag is read from each test's own tags, and the suite
+    // engine gives a suite's tags to no test in it. The suite's test reads what the map cannot see.
+    @Disabled("Known gap: a tag on a Platform suite, or its name, does not keep its tests")
+    @Test
+    fun `a Platform suite tagged as always run runs its tests`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.M1ReaderTest", Aim.Row("ALWAYS_RUN"),
+            listOf(
+                codec, other, first, copyReader("M1ReaderTest"), codecTest,
+                platformSuite("S0FirstSuite", "", "A0UnrelatedTest"),
+                pinnedSuite("@Tag(\"yoriwake-always-run\")"),
+                platformSuite("S2LastSuite", "", "A9CodecTest"),
+            ),
+            buildScript = suiteBuildReading(),
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: as above, for a tag that names the path the suite depends on.
+    @Disabled("Known gap: a tag on a Platform suite, or its name, does not keep its tests")
+    @Test
+    fun `a Platform suite tagged with the changed path runs its tests`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.M1ReaderTest", Aim.Row("DECLARES_CHANGED_PATH"),
+            listOf(
+                codec, other, first, copyReader("M1ReaderTest"), codecTest,
+                platformSuite("S0FirstSuite", "", "A0UnrelatedTest"),
+                pinnedSuite("@Tag(\"yoriwake-depends-on:src/main/java/dev/sample/Codec.java\")"),
+                platformSuite("S2LastSuite", "", "A9CodecTest"),
+            ),
+            buildScript = suiteBuildReading(),
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: a pin that names a JUnit 4 suite's class keeps the tests it holds,
+    // and a Platform suite is a class the build runs as well.
+    @Disabled("Known gap: a tag on a Platform suite, or its name, does not keep its tests")
+    @Test
+    fun `a Platform suite alwaysRun names runs its tests`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.M1ReaderTest", Aim.Row("ALWAYS_RUN"),
+            listOf(
+                codec, other, first, copyReader("M1ReaderTest"), codecTest,
+                platformSuite("S0FirstSuite", "", "A0UnrelatedTest"),
+                pinnedSuite(""),
+                platformSuite("S2LastSuite", "", "A9CodecTest"),
+            ),
+            buildScript = suiteBuildReading("yoriwake { alwaysRun.add(\"dev.sample.S1PinnedSuite\") }"),
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    private fun suiteBuildReading(settings: String = "") =
+        suitesOnly.replace("tasks.test {", "$copyCodec\ntasks.test {\n$readsCopy\n") + "\n" + settings
+
+    // Track: code reading. Boundary: a scoped dependsOn entry keeps the tests whose names it matches. A
+    // JUnit 4 suite's class names all it holds; here the class is a Platform suite's.
+    @Disabled("Known gap: a tag on a Platform suite, or its name, does not keep its tests")
+    @Test
+    fun `a Platform suite a scoped dependsOn entry names runs its tests`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.M1ReaderTest", Aim.Row("DECLARES_CHANGED_PATH"),
+            listOf(
+                codec, other, first, copyReader("M1ReaderTest"), codecTest,
+                platformSuite("S0FirstSuite", "", "A0UnrelatedTest"),
+                pinnedSuite(""),
+                platformSuite("S2LastSuite", "", "A9CodecTest"),
+            ),
+            buildScript = suiteBuildReading("yoriwake { dependsOn(\"test\", \"src/main/java/dev/sample/Codec.java\", \"dev.sample.S1PinnedSuite\") }"),
+        ) { changeCodec(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    /**
+     * Two subclasses inherit a nested test that reads what the map cannot see; [setting] names it under
+     * the first one only. What decided the first, once the second is seen left out.
+     */
+    private fun namedUnderItsSubclass(dir: File, setting: String): String {
+        val base = source(
+            "src/test/java/dev/sample/BaseReads.java",
+            """
+            package dev.sample;
+            import java.nio.file.*;
+            import org.junit.jupiter.api.*;
+            abstract class BaseReads {
+                @Nested class Inner {
+                    @Test void readsTheCopy() throws Exception {
+                        Assertions.assertTrue(Files.readString(Paths.get(System.getProperty("codec.copy"))).contains("reverse().toString()"));
+                    }
+                }
+            }
+            """,
+        )
+        fun sub(name: String) = source("src/test/java/dev/sample/$name.java", "package dev.sample;\nclass $name extends BaseReads {}")
+        val build = minimalBuild.replace("5.11.4", "5.14.5")
+            .replace("tasks.test { useJUnitPlatform() }", "$copyCodec\ntasks.test {\n$readsCopy\nuseJUnitPlatform()\nforkEvery = 1\n}\nyoriwake { $setting }")
+        val runs = selectingAndFull(dir, build, listOf(codec, other, first, base, sub("B1SubTest"), sub("B2SubTest"), codecTest)) { changeCodec(it) }
+
+        assertTrue(runs.fullFails && runs.selectingFails, runs.output)
+        assertTrue("SKIPPED" in runs.reasonOf("[class:dev.sample.B2SubTest]"), "the other subclass's test was not left out: ${runs.reasons}")
+        assertTrue("[fq-nested-class:" in runs.reasons.keys.first { "B1SubTest" in it }, runs.reasons.toString())
+        return runs.reasonOf("[class:dev.sample.B1SubTest]")
+    }
+
+    // Track: code reading. Boundary: JUnit 5.14.5 writes an inherited nested class by the class that
+    // declares it, so a pin naming it under the subclass matches the name built from both segments.
+    @Test
+    fun `a pin naming an inherited nested class under its subclass keeps its test`(@TempDir dir: File) {
+        val reason = namedUnderItsSubclass(dir, "alwaysRun.add(\"dev.sample.B1SubTest\\\$Inner\")")
+        assertTrue("ALWAYS_RUN" in reason, reason)
+    }
+
+    // Track: code reading. Boundary: as above, for a scoped dependsOn entry.
+    @Test
+    fun `a scoped dependsOn entry naming an inherited nested class under its subclass keeps its test`(@TempDir dir: File) {
+        val reason = namedUnderItsSubclass(
+            dir, "dependsOn(\"test\", \"src/main/java/dev/sample/Codec.java\", \"dev.sample.B1SubTest\\\$Inner*\")",
+        )
+        assertTrue("DECLARES_CHANGED_PATH" in reason, reason)
+    }
+
+    // Track: code reading. Boundary: under narrowPlainRunners a class is judged by the tests its runner
+    // lists. One runner reports a test it never listed; another class's test failed when the map was
+    // recorded, and its retry was skipped by an assumption that holds later.
+    @Test
+    fun `plain JUnit 4 classes run for an unlisted test and for one skipped on its retry`(@TempDir dir: File) {
+        val build = minimalBuild.replace("plugins {", "plugins {\n    id(\"org.gradle.test-retry\") version \"1.6.6\"")
+            .replace("testImplementation(platform(\"org.junit:junit-bom:5.11.4\"))", "testImplementation(\"junit:junit:4.13.2\")")
+            .replace("testImplementation(\"org.junit.jupiter:junit-jupiter\")", "").replace("testRuntimeOnly(\"org.junit.platform:junit-platform-launcher\")", "")
+            .replace("tasks.test { useJUnitPlatform() }", "tasks.test { useJUnit(); forkEvery = 1; retry { maxRetries.set(1) } }\nyoriwake { narrowPlainRunners.set(true) }")
+        fun plain(name: String, body: String, annotation: String = "") = source(
+            "src/test/java/dev/sample/$name.java",
+            "package dev.sample;\nimport org.junit.*;\nimport static org.junit.Assert.*;\n$annotation public class $name { $body }",
+        )
+        val runner = source(
+            "src/test/java/dev/sample/AddingRunner.java",
+            """
+            package dev.sample;
+            import org.junit.runner.Description;
+            import org.junit.runner.notification.*;
+            import org.junit.runners.BlockJUnit4ClassRunner;
+            public class AddingRunner extends BlockJUnit4ClassRunner {
+                public AddingRunner(Class<?> type) throws Exception { super(type); }
+                @Override public void run(RunNotifier notifier) {
+                    super.run(notifier);
+                    Description added = Description.createTestDescription(getTestClass().getJavaClass(), "added");
+                    notifier.fireTestStarted(added);
+                    if (!"cba".equals(new Codec().encode("abc"))) notifier.fireTestFailure(new Failure(added, new AssertionError("not reversed")));
+                    notifier.fireTestFinished(added);
+                }
+            }
+            """,
+        )
+        val usesOther = "@Test public void usesOther() { assertEquals(1, new Other().one()); }"
+        build(
+            dir, "build.gradle.kts" to build, codec, other, runner, plain("A0PlainTest", usesOther),
+            plain("B1AddingTest", usesOther, "@org.junit.runner.RunWith(AddingRunner.class)"),
+            plain(
+                "C2GatedTest",
+                "@Test public void gated() { new Other().one(); if (new java.io.File(\"build/armed\").delete()) fail(\"armed\"); " +
+                    "Assume.assumeTrue(new java.io.File(\"build/gate\").exists()); assertEquals(2, new Other().one()); }",
+            ),
+        )
+        File(dir, "build").mkdirs()
+        File(dir, "build/armed").writeText("")
+        ignoreBuildOutputs(dir)
+        git(dir, "init")
+        commit(dir, "base")
+        runner(dir, "test").run()
+        assertTrue(!File(dir, "build/armed").exists(), "the first round did not fail")
+        File(dir, "build/test-results").deleteRecursively()
+        File(dir, "build/gate").writeText("")
+        changeCodec(dir)
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").run().output
+        val ran = ranTests(dir)
+        val reasons = reasonsAndRules(dir)
+        File(dir, "build/test-results").deleteRecursively()
+        val full = runner(dir, "test", "--rerun", "-Pyoriwake.disabled").run().output
+
+        assertTrue("B1AddingTest > added FAILED" in full && "C2GatedTest > gated FAILED" in full, full)
+        assertTrue("dev.sample.A0PlainTest" !in ran, "nothing was left out: $ran $reasons\n$output")
+        assertTrue("B1AddingTest > added FAILED" in output && "C2GatedTest > gated FAILED" in output, "$ran $reasons\n$output")
+    }
+
+    // Track: code reading. Boundary: TestNG off the Platform is never narrowed, the plain runners'
+    // setting included, so a test and the one its group depends on both run.
+    @Test
+    fun `plain TestNG runs a reached test and the one it depends on under narrowPlainRunners`(@TempDir dir: File) {
+        val order = source(
+            "src/test/java/dev/sample/B2OrderTest.java",
+            """
+            package dev.sample;
+            import org.testng.annotations.Test;
+            import static org.testng.Assert.assertEquals;
+            public class B2OrderTest {
+                @Test(dependsOnGroups = "login") public void orders() { assertEquals(new Codec().encode("abc"), "cba"); }
+            }
+            """,
+        )
+        val build = testNgBuild.replace("useJUnitPlatform()", "useTestNG()") + "\nyoriwake { narrowPlainRunners.set(true) }"
+        val runs = selectingAndFull(dir, build, listOf(codec, other, login, order)) { changeCodec(it) }
+
+        assertTrue(runs.fullFails && runs.selectingFails, runs.output)
+        assertTrue(runs.ran.containsAll(setOf("dev.sample.A1LoginTest", "dev.sample.B2OrderTest")), "${runs.ran}\n${runs.output}")
     }
 }

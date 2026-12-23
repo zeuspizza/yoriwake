@@ -396,4 +396,40 @@ class CodeGenerationAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
+
+    // Track: code reading. Boundary: the test runs only a class of a package no source declares, which calls the changed one.
+    @Test
+    fun `a test of a class in a generated package runs when the class behind it changes`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A4MadeTest", Aim.Row("reaches-change"),
+            listOf(
+                other, first, alpha, classOrderByName,
+                source(
+                    "src/test/java/dev/sample/A4MadeTest.java",
+                    """
+                    package dev.sample;
+                    import org.junit.jupiter.api.Test;
+                    import static org.junit.jupiter.api.Assertions.assertEquals;
+                    class A4MadeTest { @Test void doubles() { assertEquals(4, new dev.made.Made().four()); } }
+                    """,
+                ),
+            ),
+            withTask(
+                """
+                val make by tasks.registering {
+                    val out = layout.buildDirectory.dir("made")
+                    outputs.dir(out)
+                    doLast {
+                        out.get().file("dev/made/Made.java").asFile.apply { parentFile.mkdirs() }
+                            .writeText("package dev.made;\npublic class Made { public int four() { return new dev.sample.Alpha().twice(2); } }\n")
+                    }
+                }
+                sourceSets.main { java.srcDir(make) }
+                tasks.test { useJUnitPlatform() }
+                """,
+            ),
+        ) { breakAlpha(it) }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
 }

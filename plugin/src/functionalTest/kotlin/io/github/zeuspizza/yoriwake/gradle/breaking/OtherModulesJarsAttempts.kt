@@ -532,4 +532,282 @@ class OtherModulesJarsAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
+
+    /** A module nothing here depends on, with a file outside its `src`. */
+    private val unreached = arrayOf(
+        settings("beta"),
+        source("beta/build.gradle.kts", "plugins { `java-library` }"),
+        source("beta/src/main/java/dev/beta/Beta.java", "package dev.beta;\npublic class Beta {}"),
+        "beta/data/limit.txt" to "10\n",
+    )
+
+    private fun limitTest(read: String) = source(
+        "src/test/java/dev/sample/A1LimitTest.java",
+        """
+        package dev.sample;
+        import java.nio.file.*;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.assertEquals;
+        class A1LimitTest { @Test void limit() throws Exception { assertEquals("10", $read.trim()); } }
+        """,
+    )
+
+    private fun raise(dir: File) = File(dir, "beta/data/limit.txt").writeText("11\n")
+
+    // Track: code reading. Boundary: no build script names the file or its module, a plugin of buildSrc does.
+    @Test
+    fun `a value a buildSrc plugin reads from a file of a module the task does not reach`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1LimitTest", Aim.Forced("environment-changed"),
+            listOf(
+                *unreached, codec, other, first, codecTest, classOrderByName, limitTest("System.getProperty(\"limit\")"),
+                source("buildSrc/build.gradle.kts", "plugins { `kotlin-dsl` }\nrepositories { gradlePluginPortal(); mavenCentral() }"),
+                source(
+                    "buildSrc/src/main/kotlin/limits.gradle.kts",
+                    """
+                    tasks.withType<Test>().configureEach {
+                        systemProperty("limit", listOf("beta", "data", "limit.txt").fold(rootProject.projectDir, ::File).readText())
+                    }
+                    """,
+                ),
+            ),
+            buildScript = minimalBuild.replace("jacoco\n", "jacoco\n    id(\"limits\")\n"),
+        ) { raise(it) }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: the file changed is another module's, the link that leads to it is this one's.
+    @Test
+    fun `a test resource that is a link to a file of a module the task does not reach`(@TempDir dir: File) {
+        val link = File(dir, "src/test/resources/limit.txt").toPath()
+        java.nio.file.Files.createDirectories(link.parent)
+        java.nio.file.Files.createSymbolicLink(link, java.nio.file.Path.of("../../../beta/data/limit.txt"))
+        val result = attempt(
+            dir, "dev.sample.A1LimitTest", Aim.Forced("unmappable-paths"),
+            listOf(
+                *unreached, codec, other, first, codecTest, classOrderByName,
+                limitTest("new String(getClass().getResourceAsStream(\"/limit.txt\").readAllBytes())"),
+            ),
+        ) { raise(it) }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: the test reads the module's file through a directory a variable hands it.
+    @Test
+    fun `a file of a module the task does not reach that a test finds from a variable`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1LimitTest", Aim.Forced("unmappable-paths"),
+            listOf(
+                *unreached, codec, other, first, codecTest, classOrderByName,
+                limitTest("Files.readString(Path.of(System.getenv(\"SHARED\"), \"da\" + \"ta\".trim(), \"limit.txt\"))"),
+            ),
+            buildScript = rootBuild(extra = "environment(\"SHARED\", projectDir.path + \"/\" + listOf(\"be\", \"ta\").joinToString(\"\"))"),
+        ) { raise(it) }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: the module's directory has a second name in this project, a link.
+    @Test
+    fun `a file of a module the task does not reach that a test reads through a link of its own`(@TempDir dir: File) {
+        java.nio.file.Files.createSymbolicLink(File(dir, "shared").toPath(), java.nio.file.Path.of("beta/data"))
+        val result = attempt(
+            dir, "dev.sample.A1LimitTest", Aim.Forced("unmappable-paths"),
+            listOf(
+                *unreached, codec, other, first, codecTest, classOrderByName,
+                limitTest("Files.readString(Path.of(\"shared\", \"limit.txt\"))"),
+            ),
+        ) { raise(it) }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    private fun libClass(name: String, inPackage: String = "dev.lib") = source(
+        "lib/src/main/java/${inPackage.replace('.', '/')}/$name.java", "package $inPackage;\npublic class $name { public int n() { return 1; } }",
+    )
+
+    /** A test holding [check], a statement that may use `loader`. */
+    private fun lookupTest(check: String) = source(
+        "src/test/java/dev/sample/A1LookupTest.java",
+        """
+        package dev.sample;
+        import java.net.*;
+        import java.util.jar.*;
+        import org.junit.jupiter.api.Test;
+        import static org.junit.jupiter.api.Assertions.*;
+        class A1LookupTest {
+            private final ClassLoader loader = getClass().getClassLoader();
+            private static long classesIn(URL directory) throws Exception {
+                JarURLConnection connection = (JarURLConnection) directory.openConnection();
+                connection.setUseCaches(false);
+                try (JarFile jar = connection.getJarFile()) {
+                    return jar.stream().filter(e -> e.getName().startsWith(connection.getEntryName()) && e.getName().endsWith(".class")).count();
+                }
+            }
+            @Test void looks() throws Exception { $check }
+        }
+        """,
+    )
+
+    /** A module's jar written again with entries for those directories alone [listed] says, an expression over `it`. */
+    private fun repacked(listed: String) = "import java.util.zip.ZipEntry\nimport java.util.zip.ZipFile\nimport java.util.zip.ZipOutputStream\n" + """
+        plugins { `java-library` }
+        tasks.jar {
+            val listed: (String) -> Boolean = { $listed }
+            inputs.property("listed", listOf("a/", "b/", "dev/").map(listed).toString())
+            doLast {
+                val file = outputs.files.singleFile
+                val kept = ZipFile(file).use { zip ->
+                    zip.entries().asSequence().filter { !it.isDirectory || listed(it.name) }.map { it.name to zip.getInputStream(it).readBytes() }.toList()
+                }
+                ZipOutputStream(file.outputStream()).use { out ->
+                    for ((name, content) in kept) { out.putNextEntry(ZipEntry(name)); out.write(content); out.closeEntry() }
+                }
+            }
+        }
+    """.trimIndent() + "\n"
+
+    private val usesLib = rootBuild(dependencies = "testImplementation(project(\":lib\"))")
+
+    /** As a fresh checkout builds them: an incremental compiler may leave a package's directory behind. */
+    private fun freshOutputs(dir: File) = listOf("build/classes", "build/tmp", "lib/build", "shade/build")
+        .forEach { File(dir, it).deleteRecursively() }
+
+    // Track: code reading. Boundary: a jar that lists all its directories counts a package by its files alone,
+    // and the only file of this one is a class, which no test loaded.
+    @Test
+    fun `a sibling's package whose only class is deleted runs the test that looks for its directory`(@TempDir dir: File) {
+        val gone = libClass("Extra", "dev.lib.extra")
+        val result = attempt(
+            dir, "dev.sample.A1LookupTest", Aim.Forced("no-coverage-for-changed"),
+            listOf(
+                settings("lib"), source("lib/build.gradle.kts", "plugins { `java-library` }"), libClass("Thing"), gone, codec, other, first, codecTest,
+                lookupTest("assertNotNull(loader.getResource(\"dev/lib/extra/\"));"), classOrderByName,
+            ),
+            buildScript = usesLib,
+        ) { File(it, gone.first).delete(); freshOutputs(it) }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: the same package in the module's own output, a directory and no jar.
+    @Test
+    fun `a package of the module whose only class is deleted runs the test that looks for its directory`(@TempDir dir: File) {
+        val gone = source("src/main/java/dev/sample/extra/Extra.java", "package dev.sample.extra;\npublic class Extra {}")
+        val result = attempt(
+            dir, "dev.sample.A1LookupTest", Aim.Forced("no-coverage-for-changed"),
+            listOf(gone, codec, other, first, codecTest, lookupTest("assertNotNull(loader.getResource(\"dev/sample/extra/\"));"), classOrderByName),
+        ) { File(it, gone.first).delete(); freshOutputs(it) }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    /** The module's jar, or its class directories where [asClasses] holds, built by the same task either way. */
+    private fun jarOrClasses(asClasses: String) = rootBuild(
+        dependencies = "val asClasses = $asClasses\n    testImplementation(files(if (asClasses) \"lib/build/classes/java/main\" else \"lib/build/libs/lib.jar\").builtBy(\":lib:jar\"))",
+    )
+
+    private val looksForLib = listOf(
+        settings("lib"), "lib/build.gradle.kts" to repacked("false"), libClass("Thing"), codec, other, first, codecTest,
+        lookupTest("assertNull(loader.getResource(\"dev/lib/\"));"), classOrderByName,
+    )
+
+    // Track: code reading. Boundary: the row of a jar's directories is left out of the comparison where one
+    // side has none, and a module of classes alone has no other file: once as a jar, once as class directories.
+    @Test
+    fun `a build edit that takes a module as class directories in place of its jar runs the test that looks for its directory`(@TempDir dir: File) {
+        val result = attempt(dir, "dev.sample.A1LookupTest", Aim.Forced("build-edit-dependency-outputs"), looksForLib, jarOrClasses("false")) { dir ->
+            File(dir, "build.gradle.kts").let { it.writeText(it.readText().replace("asClasses = false", "asClasses = true")) }
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: the same with no build file changed, as a property of one CI job does it.
+    @Test
+    fun `a switch outside the build that takes a module as class directories runs the test that looks for its directory`(@TempDir dir: File) {
+        val switch = File(dir.path + "-as-classes")
+        try {
+            val result = attempt(
+                dir, "dev.sample.A1LookupTest", Aim.Forced("dependencies-changed"), looksForLib,
+                jarOrClasses("file(rootDir.path + \"-as-classes\").exists()"),
+            ) {
+                switch.writeText("")
+                changeCodec(it)
+            }
+
+            assertOutcome(Outcome.HELD_BY_FORCE, result)
+        } finally {
+            switch.delete()
+        }
+    }
+
+    // Track: code reading. Boundary: a jar that lists some directories only, as many before as after.
+    @Test
+    fun `a jar that lists another of its directories than before runs the test that looks for one`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1LookupTest", Aim.Forced("classpath-files-changed"),
+            listOf(
+                settings("lib"), "lib/build.gradle.kts" to repacked("it == \"a/\""), libClass("Thing"), codec, other, first, codecTest,
+                "lib/src/main/resources/a/one.txt" to "1", "lib/src/main/resources/b/two.txt" to "2",
+                lookupTest("assertNull(loader.getResource(\"b/\"));"), classOrderByName,
+            ),
+            buildScript = usesLib,
+        ) { dir -> File(dir, "lib/build.gradle.kts").let { it.writeText(it.readText().replace("it == \"a/\"", "it == \"b/\"")) } }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    /** A jar merged of the module's own classes and `lib`'s, the only one the tests see. */
+    private val shaded = arrayOf(
+        "settings.gradle.kts" to "rootProject.name = \"sample\"\ninclude(\"lib\", \"shade\")\n",
+        source("lib/build.gradle.kts", "plugins { `java-library` }"),
+        source(
+            "shade/build.gradle.kts",
+            """
+            plugins { `java-library` }
+            tasks.jar {
+                val lib = project(":lib").tasks.named<Jar>("jar")
+                dependsOn(lib)
+                from(zipTree(lib.flatMap { it.archiveFile })) { exclude("META-INF/**") }
+            }
+            """,
+        ),
+        source("shade/src/main/java/dev/shade/Shade.java", "package dev.shade;\npublic class Shade {}"),
+    )
+
+    private val usesShaded = rootBuild(dependencies = "testImplementation(files(\"shade/build/libs/shade.jar\").builtBy(\":shade:jar\"))")
+
+    // Track: code reading. Boundary: the class lies in a jar that is not its module's own.
+    @Test
+    fun `a class new in a shaded jar runs the test that counts the package's classes`(@TempDir dir: File) {
+        val result = attempt(
+            dir, "dev.sample.A1LookupTest", Aim.Forced("no-coverage-for-changed"),
+            listOf(
+                *shaded, libClass("Thing"), codec, other, first, codecTest,
+                lookupTest("assertEquals(1, classesIn(loader.getResource(\"dev/lib/\")));"), classOrderByName,
+            ),
+            buildScript = usesShaded,
+        ) { val added = libClass("Added"); File(it, added.first).writeText(added.second) }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: the same jar loses a class that no test loaded, only counted.
+    @Test
+    fun `a class deleted from a shaded jar runs the test that counts the package's classes`(@TempDir dir: File) {
+        val gone = libClass("Extra")
+        val result = attempt(
+            dir, "dev.sample.A1LookupTest", Aim.Forced("no-coverage-for-changed"),
+            listOf(
+                *shaded, libClass("Thing"), gone, codec, other, first, codecTest,
+                lookupTest("assertEquals(2, classesIn(loader.getResource(\"dev/lib/\")));"), classOrderByName,
+            ),
+            buildScript = usesShaded,
+        ) { File(it, gone.first).delete(); freshOutputs(it) }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
 }

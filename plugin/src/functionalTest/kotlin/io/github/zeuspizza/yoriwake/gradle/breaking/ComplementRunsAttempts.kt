@@ -612,4 +612,38 @@ class ComplementRunsAttempts : BreakAttempt() {
             }
         }
     }
+
+    // Track: code reading. Boundary: complementStampStrict compares the files the map's tests read by path.
+    // This one is only asked for its size, which attributeReadsStrict makes such a read.
+    @Test
+    fun `under both strict settings a file whose size alone a test asks is a record mismatch when it differs`(@TempDir dir: File) {
+        val target = source(
+            "src/test/java/dev/sample/A9TargetTest.java",
+            """
+            package dev.sample;
+            import java.nio.file.Files;
+            import java.nio.file.Paths;
+            import org.junit.jupiter.api.Test;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A9TargetTest {
+                @Test void sized() throws Exception {
+                    assertEquals("cba", new Codec().encode("abc"));
+                    assertEquals(9L, Files.size(Paths.get("build/flavor/flavor.properties")));
+                }
+            }
+            """,
+        )
+        val build = minimalBuild + "\n" + flavorTask("flavorFile", "flavor") + """
+
+            tasks.test { dependsOn(flavorFile) }
+            yoriwake { complementStampStrict.set(true); attributeReadsStrict.set(true) }
+        """.trimIndent()
+        val result = complementAttempt(
+            dir, "dev.sample.A9TargetTest", Aim.Forced(AgentContract.COMPLEMENT_RECORD_MISMATCH_KIND),
+            listOf(codec, other, first, target, classOrderByName), build,
+            narrow = ::rewriteCodec, selecting = listOf("-Pflavor=a"), complementing = listOf("-Pflavor=long"),
+        )
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
 }

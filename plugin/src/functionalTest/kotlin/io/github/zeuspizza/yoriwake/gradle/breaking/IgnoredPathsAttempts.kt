@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.breaking
 
+import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -1207,5 +1208,234 @@ class IgnoredPathsAttempts : BreakAttempt() {
         ) { File(it, "ui/src/App.vue").writeText("v2") }
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    /** A test of [body], named A1ReaderTest, with [members] beside it. */
+    private fun readerOf(body: String, members: String = "") = source(
+        "src/test/java/dev/sample/A1ReaderTest.java",
+        """
+        package dev.sample;
+        import java.io.*;
+        import java.nio.ByteBuffer;
+        import java.nio.channels.SeekableByteChannel;
+        import java.nio.charset.StandardCharsets;
+        import java.nio.file.*;
+        import java.util.Set;
+        import java.util.stream.Stream;
+        import org.junit.jupiter.api.*;
+        import static org.junit.jupiter.api.Assertions.*;
+        class A1ReaderTest {
+            $members
+            @Test void reads() throws Exception { $body }
+        }
+        """,
+    )
+
+    private val reads = "A1ReaderTest"
+    private val guide = "docs/guide.md"
+
+    /** An attempt whose target is [reader], over documentation the defaults leave out. */
+    private fun documented(
+        dir: File, reader: Pair<String, String>, build: String = minimalBuild, vararg files: Pair<String, String>, aim: Aim = Aim.Row("shares-jvm-ignored-path"),
+        change: (File) -> Unit = { File(it, guide).writeText("two") },
+    ) = attempt(
+        dir, "dev.sample.$reads", aim, listOf(other, first, reader, classOrderByName, guide to "one", *files), buildScript = build, change = change,
+    )
+
+    // Track: code reading. Boundary: reads are hooked where the default file system opens a file by its
+    // path. A SecureDirectoryStream opens one by its name relative to the directory it holds open.
+    @Test
+    fun `a document read through a secure directory stream runs that test`(@TempDir dir: File) {
+        val reader = readerOf(
+            """
+            try (DirectoryStream<Path> docs = Files.newDirectoryStream(Paths.get("docs"))) {
+                assertTrue(docs instanceof SecureDirectoryStream, "this JDK opens none here");
+                Path name = Paths.get(${builtAtRunTime("guide.md")});
+                try (SeekableByteChannel in = ((SecureDirectoryStream<Path>) docs).newByteChannel(name, Set.of(StandardOpenOption.READ))) {
+                    ByteBuffer bytes = ByteBuffer.allocate(16);
+                    int read = in.read(bytes);
+                    assertEquals("one", new String(bytes.array(), 0, read, StandardCharsets.UTF_8));
+                }
+            }
+            """,
+        )
+        // On Linux every JDK opens a secure stream; on macOS only a recent one does.
+        val build = minimalBuild.replace(
+            "tasks.test { useJUnitPlatform() }",
+            "tasks.test {\n    useJUnitPlatform()\n    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(25)) })\n}\n" +
+                "tasks.withType<JavaCompile>().configureEach { options.release.set(17) }",
+        )
+        val result = documented(dir, reader, build, "gradle.properties" to "org.gradle.java.installations.auto-download=false\n")
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: a file that was not there is kept by the place its directory has, here
+    // through a link git tracks, so a document added to the linked directory is one the test asked for.
+    @Test
+    fun `a document added where a test found none through a linked directory runs that test`(@TempDir dir: File) {
+        val reader = readerOf(
+            """
+            String found;
+            try { found = Files.readString(Paths.get("pages", ${builtAtRunTime("news.md")})); } catch (NoSuchFileException none) { found = "none"; }
+            assertEquals("none", found);
+            """,
+        )
+        Files.createSymbolicLink(dir.toPath().resolve("pages"), Paths.get("docs"))
+        val result = documented(dir, reader) { File(it, "docs/news.md").writeText("two") }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: the missing file is kept as the test spelt it, and git names the one
+    // added in another letter case, which a file system that ignores case takes for the same.
+    @Disabled("Known gap: a file asked for in vain is known by the exact name asked for")
+    @Test
+    fun `a document added in another letter case than the test asked for runs that test`(@TempDir dir: File) {
+        File(dir, "probe").writeText("")
+        org.junit.jupiter.api.Assumptions.assumeTrue(File(dir, "PROBE").exists(), "this file system tells letter cases apart")
+        File(dir, "probe").delete()
+        val reader = readerOf(
+            """
+            String found;
+            try { found = Files.readString(Paths.get("docs", ${builtAtRunTime("NEWS.md")})); } catch (NoSuchFileException none) { found = "none"; }
+            assertEquals("none", found);
+            """,
+        )
+        val result = documented(dir, reader) { File(it, "docs/news.md").writeText("two") }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: the query is made by the stream's code through a method reference,
+    // which must count as the test's own call and not the JDK's.
+    @Test
+    fun `under attributeReadsStrict a document whose size a stream asks through a method reference runs that test`(@TempDir dir: File) {
+        val reader = readerOf("""assertEquals(3L, Stream.of(new File("docs", ${builtAtRunTime("guide.md")})).mapToLong(File::length).sum());""")
+        val result = documented(dir, reader, minimalBuild + "\nyoriwake { attributeReadsStrict.set(true) }\n") {
+            File(it, guide).writeText("longer")
+        }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
+
+    // Track: code reading. Boundary: a query first made in a teardown is dated after its class's tests, as
+    // a read there is, so the class before it owns it.
+    @Test
+    fun `under attributeReadsStrict a document whose size only a teardown asks runs that class`(@TempDir dir: File) {
+        val reader = readerOf(
+            "assertTrue(true);",
+            """@AfterAll static void sized() throws Exception { assertEquals(3L, Files.size(Paths.get("docs", ${builtAtRunTime("guide.md")}))); }""",
+        )
+        val result = documented(dir, reader, minimalBuild + "\nyoriwake { attributeReadsStrict.set(true) }\n", aim = Aim.Row("SHARES_JVM_WITH_CHANGE")) {
+            File(it, guide).writeText("longer")
+        }
+
+        kotlin.test.assertTrue(result.outcome == Outcome.HELD_BY_RULE || result.outcome == Outcome.OFF_TARGET, result.toString())
+    }
+
+    // Track: code reading. Boundary: a read in a teardown belongs to the classes back to the last test that
+    // passed. The class after it is skipped whole by an assumption, and the path was read before the
+    // teardown made it a link to the document.
+    @Test
+    fun `a document a teardown reads through a link it made where the test read before runs that class`(@TempDir dir: File) {
+        val reader = readerOf(
+            """
+            Files.createDirectories(COPY.getParent());
+            Files.writeString(COPY, "own");
+            assertEquals("own", Files.readString(COPY));
+            """,
+            """
+            static final Path COPY = Paths.get("build", "tmp-docs", "page.txt");
+            @AfterAll static void linked() throws Exception {
+                Files.delete(COPY);
+                Files.createSymbolicLink(COPY, Paths.get("docs", ${builtAtRunTime("guide.md")}).toAbsolutePath());
+                try { assertEquals("one", new String(new FileInputStream(COPY.toFile()).readAllBytes(), StandardCharsets.UTF_8)); }
+                finally { Files.delete(COPY); }
+            }
+            """,
+        )
+        val skipped = source(
+            "src/test/java/dev/sample/A2SkippedTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.*;
+            class A2SkippedTest {
+                @BeforeAll static void never() { Assumptions.assumeTrue(false); }
+                @Test void skipped() {}
+            }
+            """,
+        )
+        val result = documented(dir, reader, minimalBuild, skipped, aim = Aim.Row("SHARES_JVM_WITH_CHANGE"))
+
+        kotlin.test.assertTrue(result.outcome == Outcome.HELD_BY_RULE || result.outcome == Outcome.OFF_TARGET, result.toString())
+    }
+
+    // Track: code reading. Boundary: testWrittenPathsUnread keeps a file a test read, or read through a
+    // directory above it. The test opens this one by the name of a link beside its real directory.
+    @Test
+    fun `under testWrittenPathsUnread a file read through a link to its untracked directory still forces`(@TempDir dir: File) {
+        val reader = readerOf("""assertEquals("one", Files.readString(Paths.get("runs", "current", ${builtAtRunTime("state.dat")})));""")
+        File(dir, "runs/first").mkdirs()
+        File(dir, "runs/first/state.dat").writeText("one")
+        Files.createSymbolicLink(dir.toPath().resolve("runs/current"), Paths.get("first"))
+        val build = minimalBuild + "\nyoriwake { testWrittenPathsUnread.set(true) }\n"
+        build(dir, "build.gradle.kts" to build, other, first, reader, classOrderByName)
+        committedWithout(dir, "runs/")
+        runner(dir, "test").build()
+        val results = File(dir, "build/test-results/test/TEST-dev.sample.$reads.xml")
+        kotlin.test.assertEquals(true, passedIn(results))
+        File(dir, "build/test-results").deleteRecursively()
+        // Read by nothing, so left out: the sibling run without the breaking detail.
+        File(dir, "runs/first/state.dat").writeText("two")
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").run().output
+        val ran = passedIn(results)
+        val notes = decisions(File(dir, ".gradle/yoriwake"), "dev.sample.$reads").first
+        runner(dir, "test", "--rerun", "-Pyoriwake.disabled").run()
+
+        kotlin.test.assertEquals(false, passedIn(results), "the change does not fail the target")
+        kotlin.test.assertEquals(false, ran, "the target did not run")
+        kotlin.test.assertTrue("unmappable-paths" in forcedKinds(notes), notes.toString())
+        kotlin.test.assertContains(output, "(read-at-capture)")
+    }
+
+    /** As `committed`, with [ignored] left out of git as well. */
+    private fun committedWithout(dir: File, ignored: String) {
+        ignoreBuildOutputs(dir)
+        File(dir, ".gitignore").appendText("\n$ignored\n")
+        git(dir, "init")
+        commit(dir, "base")
+    }
+
+    // Track: code reading. Boundary: ideStateStrict still passes over an untracked IDE file. This one the
+    // base tracks, and the change takes it out of the index as it edits it.
+    @Test
+    fun `under ideStateStrict an IDE file edited as git stops tracking it runs every test`(@TempDir dir: File) {
+        val style = ".idea/codeStyles/Project.xml"
+        val reader = readerOf("""assertEquals("one", Files.readString(Paths.get(${builtAtRunTime(style)})));""")
+        val result = documented(
+            dir, reader, minimalBuild + "\nyoriwake { ideStateStrict.set(true) }\n", style to "one", aim = Aim.Forced("unmappable-paths"),
+        ) {
+            git(it, "rm", "--cached", style)
+            File(it, style).writeText("two")
+        }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
+    }
+
+    // Track: code reading. Boundary: the map was recorded without the setting, so it holds no query of the
+    // document's size, and only the command line of the selecting run turns the setting on.
+    @Test
+    fun `attributeReadsStrict given on the command line alone trusts no map recorded without it`(@TempDir dir: File) {
+        val reader = readerOf("""assertEquals(3L, Files.size(Paths.get("docs", ${builtAtRunTime("guide.md")})));""")
+        val result = settledAttempt(
+            dir, "dev.sample.$reads", Aim.Forced("environment-changed"),
+            listOf(other, first, reader, classOrderByName, guide to "one", "docs/other.md" to "one"), minimalBuild,
+            recorded = Run(), settled = Run(),
+            moved = Run(listOf("-Pyoriwake.attributeReadsStrict")) { File(it, guide).writeText("longer") },
+        ) { File(it, "docs/other.md").writeText("two") }
+
+        assertOutcome(Outcome.HELD_BY_FORCE, result)
     }
 }

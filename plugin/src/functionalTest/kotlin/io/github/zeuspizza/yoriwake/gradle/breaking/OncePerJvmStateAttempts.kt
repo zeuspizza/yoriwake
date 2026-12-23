@@ -393,4 +393,38 @@ class OncePerJvmStateAttempts : BreakAttempt() {
 
         assertOutcome(Outcome.HELD_BY_RULE, result)
     }
+
+    // Track: code reading. Boundary: the file is first read once the class's last test is over, by its teardown.
+    @Test
+    fun `a generated resource only a teardown reads runs that teardown's class`(@TempDir dir: File) {
+        val build = minimalBuild.replace(
+            "tasks.test { useJUnitPlatform() }",
+            """
+            tasks.test { useJUnitPlatform() }
+            val limits by tasks.registering(Copy::class) { from("limits"); into(layout.buildDirectory.dir("limits")); rename { "made.txt" } }
+            sourceSets.test { output.dir(mapOf("builtBy" to limits), layout.buildDirectory.dir("limits")) }
+            yoriwake { pathIgnore.add("limits/**") }
+            """.trimIndent(),
+        )
+        val teardown = source(
+            "src/test/java/dev/sample/A1TeardownTest.java",
+            """
+            package dev.sample;
+            import org.junit.jupiter.api.*;
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+            class A1TeardownTest {
+                @Test void passes() { assertEquals(1, new Other().one()); }
+                @AfterAll static void limit() throws Exception {
+                    assertEquals("10", new String(A1TeardownTest.class.getResourceAsStream("/made.txt").readAllBytes()).trim());
+                }
+            }
+            """,
+        )
+        val result = attempt(
+            dir, "dev.sample.A1TeardownTest", Aim.Row("shares-jvm-moved-classpath-file"),
+            listOf(codec, other, first, teardown, "limits/limit.txt" to "10\n", classOrderByName), build,
+        ) { File(it, "limits/limit.txt").writeText("11\n") }
+
+        assertOutcome(Outcome.HELD_BY_RULE, result)
+    }
 }
