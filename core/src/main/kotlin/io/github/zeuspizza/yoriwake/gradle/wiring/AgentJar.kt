@@ -48,10 +48,14 @@ internal object AgentJar {
      */
     internal fun extractTo(cacheDir: File, bytes: ByteArray): File {
         val target = locationIn(cacheDir)
+        oneAtATime(target) { putInPlace(target, bytes) }
+        return target
+    }
+
+    private fun putInPlace(target: File, bytes: ByteArray) {
         if (!target.isFile || target.length() != bytes.size.toLong() || !target.readBytes().contentEquals(bytes)) {
             replaceWhole(target, bytes)
         }
-        return target
     }
 }
 

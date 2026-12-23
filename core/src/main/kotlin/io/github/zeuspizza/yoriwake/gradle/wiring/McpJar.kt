@@ -43,6 +43,10 @@ internal object McpJar {
      */
     internal fun extractTo(dir: File, bytes: ByteArray): File {
         val target = locationUnder(dir)
+        return oneAtATime(target) { putInPlace(target, bytes) }
+    }
+
+    private fun putInPlace(target: File, bytes: ByteArray): File {
         if (target.isFile && target.length() == bytes.size.toLong() && Files.readAllBytes(target.toPath()).contentEquals(bytes)) return target
         replaceWhole(target, bytes)
         return target

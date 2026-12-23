@@ -4,6 +4,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -40,6 +41,22 @@ class McpJarTest {
         val jar = McpJar.extractTo(cache, byteArrayOf(4, 5, 6))
         assertContentEquals(byteArrayOf(4, 5, 6), jar.readBytes())
         assertEquals(listOf("yoriwake-mcp.jar"), jar.parentFile.list()!!.toList())
+    }
+
+    @Test
+    fun `a jar that cannot be put in place yet is tried again`() {
+        val blocked = File(cache, "yoriwake-mcp/yoriwake-mcp.jar/held").apply { mkdirs() }
+        val freed = thread {
+            Thread.sleep(100)
+            // On Windows a try that looks at the directory may refuse the delete.
+            while (blocked.exists() && !blocked.delete()) Thread.sleep(1)
+            while (blocked.parentFile.isDirectory && !blocked.parentFile.delete()) Thread.sleep(1)
+        }
+
+        val jar = McpJar.extractTo(cache, byteArrayOf(1, 2, 3))
+
+        freed.join()
+        assertContentEquals(byteArrayOf(1, 2, 3), jar.readBytes())
     }
 
     @Test

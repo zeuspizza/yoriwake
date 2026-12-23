@@ -1914,6 +1914,16 @@ MUTATIONS = [
      "        if (target.isFile && target.readBytes().contentEquals(bytes)) return\n",
      "",
      unit_suite, "a file that cannot be replaced is taken when it holds the bytes by then, and named when it does not"),
+    # The test tasks of a build look at one jar side by side, each module's with its own copy of the plugin
+    # when the projects declare it themselves; on Windows one that reads it while another moves it fails.
+    ("the lock on a shared jar is each copy of the plugin's own", REPLACE_WHOLE,
+     "            return synchronized(lock) { step() }\n",
+     "            return synchronized(AgentJar) { step() }\n",
+     unit_suite, "threads of two copies of the plugin look at one jar and replace it one at a time"),
+    ("a shared jar that cannot be read or replaced fails the build at once", REPLACE_WHOLE,
+     "        if (now - since >= patienceMillis * 1_000_000) throw failure\n",
+     "        if (now - since >= 0) throw failure\n",
+     unit_suite, "a read or a move that fails is tried again until the time is up, and then fails as the last one did"),
     ("the agent is written over the file a test JVM may have open", AGENT_JAR,
      "            replaceWhole(target, bytes)\n",
      "            target.parentFile.mkdirs()\n            target.writeBytes(bytes)\n",
