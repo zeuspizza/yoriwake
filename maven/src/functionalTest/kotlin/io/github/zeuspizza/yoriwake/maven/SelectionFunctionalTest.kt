@@ -550,11 +550,8 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
 
     @Test
     fun `a selecting run that stops after a failure leaves no record, so a complement runs every test`(@TempDir dir: File) {
-        // Left out of the environment comparison, so the selecting run narrows rather than running everything.
-        val project = committed(dir).also {
-            configured(it, "<systemPropertyIgnore><property>surefire.skipAfterFailureCount</property></systemPropertyIgnore>")
-            FunctionalMaven.run(maven, it, "verify").succeeded()
-        }
+        // The environment comparison leaves the flag out, so the selecting run narrows.
+        val project = captured(dir)
         editGreeter(project)
         val stopAfter = "-Dsurefire.skipAfterFailureCount=1"
         val selecting = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.select", "-Dyoriwake.base=HEAD~1", stopAfter)
@@ -563,7 +560,7 @@ class SelectionFunctionalTest : SelectionFunctionalFixture() {
         assertContains(selected, "in dev.demo.lib.GreeterTest")
         assertFalse("in dev.demo.lib.CounterTest" in selected, selecting)
 
-        // The same property, so the stamps agree and only the missing record can refuse.
+        // The stamps agree, so only the missing record can refuse.
         val output = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.complement", stopAfter).succeeded().output
 
         assertContains(output, "no selection.tsv for lib surefire:test (default-test) in this build's map directory")

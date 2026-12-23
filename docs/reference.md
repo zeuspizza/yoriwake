@@ -616,7 +616,12 @@ environment differ; an absent one hands the test JVM nothing), `systemPropertyVa
 user property of the invocation (`-Dfeature=off`, `.mvn/maven.config`), which Surefire and
 Failsafe hand the test JVM unless `promoteUserPropertiesToSystemProperties` is `false` (3.4.0 and
 newer). A selecting run with a `-D` the recording run did not have, or with another value, runs
-everything, naming the property: `-Dtest`, `-DskipITs` or an IDE's injected properties too. A
+everything, naming the property: `-Dtest`, `-DskipITs` or an IDE's injected properties too. Only
+Surefire's and Failsafe's own switches for how to treat a failure (`maven.test.failure.ignore`,
+`surefire.rerunFailingTestsCount`) and what to report (`trimStackTrace`, `surefire.useFile`) are
+left out without being listed, wherever they are set: a test that reads one itself is not selected
+for its value. A POM edit still compares those among the
+[properties Surefire reads by name](#build-file-edits). A
 per-build value, such as the CI-friendly `revision` set to `1.0.$BUILD`, belongs in
 `<systemPropertyIgnore>`. The variables are Maven's own environment and the execution's
 `<environmentVariables>`.
@@ -681,7 +686,7 @@ comparison and its digests, and out of nothing else:
   them.
 - `selection.tsv`, which a selecting run that narrowed writes in the map's directory, holds an
   unsalted digest of the task's configuration, its system properties included; on Maven, of every
-  `-D` of the invocation, whether or not the tests are given it.
+  `-D` of the invocation but the switches left out above, whether or not the tests are given it.
 - On Gradle, a recording with `isolatedCaptureBudget` keeps the test JVM's arguments as they are in
   `isolated-pick.jvm-args`, in the map's directory, until it ends; a build killed before that leaves
   the file there.
@@ -3516,6 +3521,10 @@ the Gradle plugin.
 
 - **`-Dtest`** (or `-Dit.test` for Failsafe) makes a selecting run run every test it names
   (`tests-named`), as `--tests` does on Gradle.
+- **`runLastFailed`** (Surefire and Failsafe 3.7.0) holds only the tests that failed last time, so
+  a recording run under it leaves the map as it was, like one with `-Dtest` or
+  `skipAfterFailureCount`. Where no earlier run left a report or was interrupted, such as after
+  `mvn clean`, every test runs and the map is recorded.
 - **Recording a parallel suite**: under `recordSequentially`, a recording run turns Jupiter's and
   Vintage's parallel switches off through `<properties><configurationParameters>`, which outrank
   every other route, and each test JVM confirms it before recording. Any other run (selecting,

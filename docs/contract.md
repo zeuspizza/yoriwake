@@ -65,7 +65,7 @@ refuses the run as `change-set-unreadable`.
 | `DECLINES_PROPERTY` | `yoriwake.declines` | plugin → agent | Every decline that held, as refusal tokens, comma-separated: `full-run-requested`, `full-run-branch`, `full-run-commit`, `full-run-scheduled`, `tests-named`, `decline-undetermined` |
 | `PARALLELISM_OVERRIDE_PROPERTY` | `yoriwake.parallelism.override` | plugin → agent | The plugin asked for tests one at a time; capture waits for the test JVM to confirm it |
 | `PARALLELISM_PROPERTY` | `yoriwake.parallelism` | plugin → agent | How the run treats in-JVM parallelism, one of the `PARALLELISM_` values; unset otherwise |
-| `FINGERPRINT_IGNORED_PROPERTY` | `yoriwake.fingerprint.ignored` | plugin → agent | The system properties `systemPropertyIgnore` left out of a selecting run's environment comparison, comma-separated. Set only when it left one out; the agent copies it into `decisions.tsv` as the `fingerprint-ignored` note |
+| `FINGERPRINT_IGNORED_PROPERTY` | `yoriwake.fingerprint.ignored` | plugin → agent | The system properties left out of a selecting run's environment comparison, by `systemPropertyIgnore` or, on Maven, as Surefire's own failure and report switches, comma-separated. Set only when it left one out; the agent copies it into `decisions.tsv` as the `fingerprint-ignored` note |
 | `RUN_TOKEN_PROPERTY` | `yoriwake.run.token` | plugin → agent | A fresh value per selecting run of the task. Each decision record notes it, so the plugin merges only this run's |
 | `TALLY_BY_DECODE_PROPERTY` | `yoriwake.tally.decode` | plugin → agent | `true` when the build prints the task's `of N tests discovered` line and its always-run lines, from every test JVM's notes. The test JVM then prints none of its own. Set by Gradle |
 | `NATIVE_TEST_IDS_PROPERTY` | `yoriwake.internal.nativeTestIds` | plugin → agent | `true` on a selecting or complement run of a build with GraalVM's native plugin: each test JVM lists the tests it leaves out beside the ids JUnit lists of those that ran, as `<prefix>-yoriwake-<jvm>-<writer>.txt`. Unset, it lists nothing |
@@ -291,7 +291,7 @@ Lines in `decisions.tsv` that start with `#!`. Values are escaped: `\\`, `\t`, `
 | `MODE_NOTE` | `mode` | `optimistic` on a selecting run in optimistic mode; absent on a safe run. A test the safe rule runs and that run left out is a `LOOSENED` row |
 | `REFUSAL_KIND_NOTE` | `refusal-kind` | The plugin's refusal token, when it refused |
 | `DECLINES_NOTE` | `declines` | Every decline that held, as `yoriwake.declines` carried it. Absent when none did |
-| `FINGERPRINT_IGNORED_NOTE` | `fingerprint-ignored` | The system properties `systemPropertyIgnore` left out of the environment comparison, as `yoriwake.fingerprint.ignored` carried it. Absent when it left none out |
+| `FINGERPRINT_IGNORED_NOTE` | `fingerprint-ignored` | The system properties left out of the environment comparison, as `yoriwake.fingerprint.ignored` carried it. Absent when it left none out |
 | `PARALLELISM_NOTE` | `parallelism` | How the run treated in-JVM parallelism, one of the three values below. Absent when the run did nothing about it |
 | `PARALLELISM_RECORDED_SEQUENTIALLY` | `recorded-sequentially` | Parallelism: a recording run turned the engines' parallel switches off, and its test JVM confirmed it |
 | `PARALLELISM_KEPT_NOT_CAPTURED` | `kept-not-captured` | Parallelism: a run not asked only to record (selecting, observing, complementing, or one of those declined into a full run) kept the suite's parallel scheduling and captured nothing |

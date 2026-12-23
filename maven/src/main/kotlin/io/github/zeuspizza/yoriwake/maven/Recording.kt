@@ -290,16 +290,19 @@ internal class Recording(
         if (isolated) child(configuration, "reuseForks").value = "false"
         child(configuration, "additionalClasspathElements").addChild(Xpp3Dom("additionalClasspathElement").apply { value = agent.path })
 
-        val reports = File(
-            configuration.getChild("reportsDirectory")?.value?.takeUnless { it.contains("\${") }
-                ?: File(project.build.directory, if (execution.artifactId == FAILSAFE) "failsafe-reports" else "surefire-reports").path
-        )
+        val ownReports = File(project.build.directory, if (execution.artifactId == FAILSAFE) "failsafe-reports" else "surefire-reports")
+        val configuredReports = configuration.getChild("reportsDirectory")?.value?.takeIf(String::isNotBlank)
+        // Null when it names a value that cannot be told here.
+        val knownReports = if (configuredReports == null) ownReports else ReplayTrial.reportsDirectory(
+            configuredReports, File(project.build.directory), project.basedir,
+        ) { Declines.property(project, session, it) }
+        val reports = knownReports ?: ownReports
         // One index listing for this execution's digests, never kept past it: a later execution reads afresh.
         val text = TrackedText(root, byBytes = settingsOf(project)[SettingsCatalog.lineEndingsStrict])
         // On the configuration as the POM set it, before the parallel switches below, so a flagged
         // selecting run, which keeps them on, compares equal to the capture.
         val environment = fingerprints(project, execution, mapDir, configuration, classpath, arguments(host.let { resolved(project, it).orEmpty() }), text)
-        val undated = undatedBy(project, execution, configuration)
+        val undated = undatedBy(project, execution, configuration, knownReports)
         val unionFilter = unionFilterOf(configuration, { resolved(project, it) }, { Declines.property(project, session, it) })
         val hostArguments = arguments(resolved(project, host).orEmpty())
         val inputs = File(mapDir, TestInputs.PENDING_FILE).let { pending ->
@@ -587,6 +590,7 @@ internal class Recording(
         MavenStamp.tails(session.userProperties.getProperty("maven.repo.local.tail") ?: session.systemProperties.getProperty("maven.repo.local.tail")),
         // Surefire promotes the invocation's user properties to the test JVM's system properties.
         session.userProperties.stringPropertyNames().filter { it != ROOT_DIRECTORY }
+            .minus(BUILD_CONTROL_PROPERTIES)
             .associateWith { session.userProperties.getProperty(it) } +
             configuration.getChild("systemPropertyVariables")?.children.orEmpty()
                 .associate { it.name to resolved(project, it.value).orEmpty() },
@@ -600,6 +604,7 @@ internal class Recording(
         } + listOf("groups", "excludedGroups", "test", "classpathDependencyScopeExclude").mapNotNull { name ->
             parameter(project, configuration, name, name)?.let { "$name $it" }
         } +
+            listOf("runLastFailed").filter { runsLastFailed(project, execution, configuration) } +
             // Beside the map, which keeps one value per name: the other sources Surefire reads its system properties from.
             forkSystemProperties(project, execution, configuration).filter { it.source != ForkSystemProperty.SYSTEM_PROPERTY_VARIABLES }
                 .map { "${it.source} ${it.name}=${valueOf(project, it)}" } +
@@ -612,10 +617,11 @@ internal class Recording(
 
     /**
      * Why this execution cannot date the map, or null when it can: tests named on the command line
-     * or in a file narrow the run, and stopping after a failure leaves later tests unobserved. The
-     * JUnit Platform's own filters (`groups`, engines) still date it, as Gradle's do.
+     * or in a file narrow the run, as running only the last failures does, and stopping after a
+     * failure leaves later tests unobserved. The JUnit Platform's own filters (`groups`, engines)
+     * still date it, as Gradle's do.
      */
-    private fun undatedBy(project: MavenProject, execution: MojoExecution, configuration: Xpp3Dom): String? {
+    private fun undatedBy(project: MavenProject, execution: MojoExecution, configuration: Xpp3Dom, reports: File?): String? {
         fun parameter(name: String, property: String): String? = parameter(project, configuration, name, property)
         val failsafe = execution.artifactId == FAILSAFE
         parameter("test", if (failsafe) "it.test" else "test")?.let { return "the run was filtered to $it" }
@@ -623,8 +629,25 @@ internal class Recording(
         parameter("excludesFile", if (failsafe) "failsafe.excludesFile" else "surefire.excludesFile")?.let { return "the run was filtered by $it" }
         val stopAfter = parameter("skipAfterFailureCount", if (failsafe) "failsafe.skipAfterFailureCount" else "surefire.skipAfterFailureCount")
         if ((stopAfter?.toIntOrNull() ?: 0) > 0) return "the run stops after $stopAfter failure(s)"
+        if (runsLastFailed(project, execution, configuration) && (reports == null || holdsAnEarlierRun(reports))) {
+            return "runLastFailed is set, so the run may hold only the tests that failed last time"
+        }
         return null
     }
+
+    /**
+     * Whether `runLastFailed` finds an earlier run in [reports] to narrow by: a report, or the marker
+     * a run leaves beside the directory until it finishes. Without either it runs every test, as on a
+     * clean checkout.
+     */
+    private fun holdsAnEarlierRun(reports: File): Boolean =
+        reports.list().orEmpty().any { it.startsWith("TEST-") && it.endsWith(".xml") } ||
+            File(reports.absoluteFile.parentFile, ".${reports.name}-run-in-progress").exists()
+
+    /** Whether Surefire or Failsafe (3.7.0 and newer) is asked to run only what failed in its last run. */
+    private fun runsLastFailed(project: MavenProject, execution: MojoExecution, configuration: Xpp3Dom): Boolean =
+        parameter(project, configuration, "runLastFailed", if (execution.artifactId == FAILSAFE) "failsafe.runLastFailed" else "surefire.runLastFailed")
+            .equals("true", ignoreCase = true)
 
     /** Whether this run's test JVMs list the classes they load; see [loaded]. */
     private fun recordsLoaded(project: MavenProject): Boolean = (loaded[project.id] ?: true) && strictUnion[project.id] != true
@@ -836,14 +859,15 @@ internal class Recording(
                 .let { if (defined) it else it.replace("\${argLine}", "").replace("@{argLine}", "").trim() }
         }
 
-        /** [hostArguments] are the arguments of [argLine], resolved; [lists] the module's [Settings.environmentOf]. */
+        /** [hostArguments] are the arguments of [argLine], resolved; [configured] the module's [Settings.environmentOf]. */
         fun of(
             project: MavenProject,
             execution: Execution,
             configuration: Xpp3Dom,
             hostArguments: List<String>,
-            lists: Settings.Environment,
+            configured: Settings.Environment,
         ): Pair<EnvironmentFingerprint.View, EnvironmentFingerprint.Rules> {
+            val lists = Settings.Environment(configured.systemPropertyIgnore + BUILD_CONTROL_PROPERTIES, configured.environmentInclude)
             val jvm = resolved(project, configuration.getChild("jvm")?.value)
             // Another JDK forks the tests, whose version nobody read here.
             val otherJdk = jvm != null || configuration.getChild("jdkToolchain")?.childCount?.let { it > 0 } == true ||
@@ -931,6 +955,27 @@ internal class Recording(
 
         /** The two directories Maven 4 hands every test JVM among the user properties. */
         internal val SESSION_DIRECTORIES = setOf(ROOT_DIRECTORY, TOP_DIRECTORY)
+
+        /**
+         * The user properties by which Surefire and Failsafe decide how to treat a failure and what to
+         * report. The test JVM is handed them, but no test runs differently by them, so a CI flag the
+         * recording build did not have does not run every test. Not here, because they are compared:
+         * a property that changes which tests run (`test`, `surefire.runLastFailed`); a skip switch,
+         * which a test may read itself to leave part of its work out and still pass; and
+         * `failIfNoTests`, by which Failsafe's `verify` fails a selecting run that left out every test.
+         */
+        private val BUILD_CONTROL_PROPERTIES = setOf(
+            "maven.test.failure.ignore",
+            "surefire.skipAfterFailureCount", "failsafe.skipAfterFailureCount",
+            "surefire.rerunFailingTestsCount", "failsafe.rerunFailingTestsCount",
+            "surefire.failOnFlakeCount", "failsafe.failOnFlakeCount",
+            "surefire.failIfNoSpecifiedTests", "failsafe.failIfNoSpecifiedTests", "it.failIfNoSpecifiedTests",
+            "surefire.printSummary", "failsafe.printSummary", "surefire.reportFormat", "failsafe.reportFormat",
+            "surefire.useFile", "failsafe.useFile", "surefire.reportNameSuffix", "trimStackTrace",
+            "surefire.stackTraceFilterPrefixes", "surefire.stackTraceMaxFrames",
+            "maven.test.redirectTestOutputToFile", "disableXmlReport", "enableOutErrElements",
+            "enablePropertiesElement", "reportTestTimestamp",
+        )
 
         private val YORIWAKE_AGENT = Regex("""^-javaagent:\S*yoriwake-agent[^/\\]*\.jar""")
         private val JACOCO_AGENT = Regex("""^-javaagent:("[^"]*|\S*)(jacocoagent|org\.jacoco\.agent)[^/\\]*\.jar""")

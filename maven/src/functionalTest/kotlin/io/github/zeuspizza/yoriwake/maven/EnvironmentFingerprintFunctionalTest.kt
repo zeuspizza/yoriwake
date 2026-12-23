@@ -374,6 +374,54 @@ class EnvironmentFingerprintFunctionalTest {
     }
 
     @Test
+    fun `a flag that only says how to treat a failure narrows, and explain says so`(@TempDir dir: File) {
+        val project = captured(dir)
+
+        val explained = explaining(project, "-Dmaven.test.failure.ignore=true", feature = "on")
+        val output = selecting(project, "-Dmaven.test.failure.ignore=true")
+
+        assertContains(explained, "[yoriwake] lib surefire:test (default-test) would run 1 of 2 known tests")
+        assertNarrowed(output)
+        assertEquals("maven.test.failure.ignore", notes(project)["fingerprint-ignored"], output)
+    }
+
+    @Test
+    fun `a map that recorded a failure flag narrows without it`(@TempDir dir: File) {
+        val project = captured(dir)
+        // As a map recorded while the flag was still compared holds it.
+        rewriteBlock(libMap(project)) { components ->
+            val last = components.indexOfLast { it.first.startsWith("sys:") }
+            components.take(last + 1) + ("sys:trimStackTrace" to "0".repeat(64)) + components.drop(last + 1)
+        }
+
+        assertNarrowed(selecting(project))
+    }
+
+    @Test
+    fun `a skip switch and runLastFailed are compared, beside a failure flag that is not`(@TempDir dir: File) {
+        val project = captured(dir)
+
+        val output = selecting(project, "-Dmaven.test.failure.ignore=true", "-Dsurefire.runLastFailed=true", "-DskipITs")
+
+        assertRanEverything(project, output)
+        val line = refusalLine(output)
+        assertContains(line, "sys:skipITs is set now")
+        assertContains(line, "1 other system property differs too: sys:surefire.runLastFailed;")
+        assertFalse("maven.test.failure.ignore" in line, line)
+    }
+
+    @Test
+    fun `a complement run without the selecting run's failure flag runs what that run left out`(@TempDir dir: File) {
+        val project = captured(dir)
+        assertNarrowed(selecting(project, "-Dmaven.test.failure.ignore=true"))
+
+        val output = FunctionalMaven.run(maven, project, "verify", "-pl", "lib", "-Dyoriwake.complement", "-Dfeature=on").succeeded().output
+
+        assertContains(output, "Running dev.demo.lib.CounterTest")
+        assertFalse("Running dev.demo.lib.GreeterTest" in output, output)
+    }
+
+    @Test
     fun `an ignored property in the argLine narrows`(@TempDir dir: File) {
         val project = captured(
             dir, "-Dbuild.number=1", argLine = "-Dbuild.number=${'$'}{build.number}",
