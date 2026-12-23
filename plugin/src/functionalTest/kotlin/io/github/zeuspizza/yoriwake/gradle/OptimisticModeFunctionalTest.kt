@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -376,6 +377,21 @@ class OptimisticModeFunctionalTest : FunctionalTestSupport() {
             .buildAndFail().output
 
         assertContains(output, "yoriwake.mode=optimistic is set outside the command line")
+    }
+
+    /** Newer versions list each Gradle property a plugin asks for in the report, `yoriwake.disabled` among them. */
+    @Test
+    fun `a disabled build leaves no configuration cache report at the root`(@TempDir dir: File) {
+        assumeTrue(!FunctionalGradle.atLeast(9, 0), "Gradle 9 reports every Gradle property a plugin asks for")
+        build(dir, "build.gradle.kts" to "", *nestedModule("app"))
+        File(dir, "settings.gradle.kts").appendText("\ninclude(\"app\")\n")
+
+        assertContains(runner(dir, "test", "-Pyoriwake.disabled").build().output, "Configuration cache entry stored")
+
+        assertFalse(File(dir, "build").exists(), "the root holds ${File(dir, "build").walk().toList()}")
+        // The same build with a mode in use reads where it comes from, and Gradle reports that.
+        runner(dir, "test", "-Pyoriwake.mode=safe").build()
+        assertTrue(File(dir, "build/reports/configuration-cache").isDirectory)
     }
 
     @Test

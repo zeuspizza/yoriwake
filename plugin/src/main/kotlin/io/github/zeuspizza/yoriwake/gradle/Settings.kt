@@ -214,8 +214,13 @@ internal class Settings(lookup: (String) -> String?, commandLine: (String) -> St
             // Read through providers too, so the configuration cache keys on them: the start parameter
             // is no input, and a cached entry made with the flag on the command line would otherwise
             // serve a run that sets the same value only in the environment or a daemon property.
-            project.providers.environmentVariable("ORG_GRADLE_PROJECT_$MODE").orNull
-            project.providers.systemProperty("org.gradle.project.$MODE").orNull
+            // Only with a mode set and in use: Gradle writes its configuration cache report as soon as
+            // one is read, and an entry made without a mode goes when the property gets a value.
+            val given = { name: String -> project.providers.gradleProperty(name).orNull }
+            if (given(MODE) != null && !parseFlag(DISABLED, given(DISABLED))) {
+                project.providers.environmentVariable("ORG_GRADLE_PROJECT_$MODE").orNull
+                project.providers.systemProperty("org.gradle.project.$MODE").orNull
+            }
             return Settings({ project.providers.gradleProperty(it).orNull }) { passed[it] }
         }
 
