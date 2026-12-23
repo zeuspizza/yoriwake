@@ -25,7 +25,7 @@ internal object DoctorReplay {
 
     /** The command that runs the replay the doctor reads. */
     const val COMMAND = "./gradlew yoriwakeDoctor --replay"
-    const val MAVEN_COMMAND = "mvn yoriwake:doctor -D${SettingNames.REPLAY}"
+    const val MAVEN_COMMAND = "mvn package -DskipTests yoriwake:doctor -D${SettingNames.REPLAY}"
 
     private fun command(host: Doctor.Host) = if (host == Doctor.Host.MAVEN) MAVEN_COMMAND else COMMAND
 

@@ -39,7 +39,7 @@ import java.nio.file.Files
 import java.util.Properties
 
 /**
- * `mvn test-compile yoriwake:explain`: what `-Dyoriwake.select` would decide for each Surefire and
+ * `mvn package -DskipTests yoriwake:explain`: what `-Dyoriwake.select` would decide for each Surefire and
  * Failsafe execution of a module, as Gradle's `yoriwakeExplain` does, without running a test. It
  * takes the selecting run's steps on a copy of the map, so the map and its markers stay as they
  * were, and writes `explain.json` beside the map. `-Dyoriwake.execution=<id>` explains one execution id.
@@ -158,9 +158,13 @@ internal class Explaining(private val session: MavenSession, private val project
             fork.of(
                 project, Recording.ForkEnvironment.Execution(each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version),
                 configuration, Recording.arguments(fork.resolved(project, fork.argLine(project, configuration)).orEmpty()),
-                Settings.Environment(module[SettingsCatalog.systemPropertyIgnore], module[SettingsCatalog.environmentInclude]),
+                Settings.Environment(module[SettingsCatalog.systemPropertyIgnore] + ANSWER_SKIPS, module[SettingsCatalog.environmentInclude]),
             )
         }.getOrNull()
+        // The goal's own switch is no part of the comparison, so a map that was recorded under it is said to be.
+        ANSWER_SKIPS.filter { EnvironmentFingerprint.recordsProperty(mapDir, it) }.forEach {
+            consoleLog.info("[yoriwake] $name: the map was recorded with -D$it given, so a selecting run without the same -D$it runs everything")
+        }
         val fork = Recording.ForkEnvironment(session, root)
         // A Failsafe execution trusts no union: integration tests commonly drive an application
         // another JVM runs, which no union sees.

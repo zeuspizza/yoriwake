@@ -525,7 +525,7 @@ internal class Recording(
             unionFilter = run.unionFilter,
             stampedConstants = settingsOf(project)[SettingsCatalog.stampedConstants],
             ideStateStrict = settingsOf(project)[SettingsCatalog.ideStateStrict],
-            explain = "mvn test-compile yoriwake:explain",
+            explain = packaged("explain"),
         ).run()
     }
 

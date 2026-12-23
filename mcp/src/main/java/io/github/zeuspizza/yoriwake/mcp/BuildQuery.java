@@ -156,7 +156,9 @@ final class BuildQuery {
             Deque<String> tail = new ArrayDeque<>();
             int exit = start(command, tail);
             if (exit != 0) {
-                throw new Failure("the build failed (exit " + exit + ")" + lastLines(tail));
+                throw new Failure("the build failed (exit " + exit + ")" + (host == Host.MAVEN && missingOffline(tail)
+                        ? "; it runs offline and something it needs was never downloaded: run mvn package -DskipTests once" : "")
+                        + lastLines(tail));
             }
             return read(out, tail);
         } finally {
@@ -184,7 +186,10 @@ final class BuildQuery {
             command.add("-o");
             command.add("-q");
             command.add("-B");
-            command.add("test-compile");
+            // The jars a selecting `mvn verify` has on a module's classpath; without them every test of a
+            // module behind another one runs. Not -DskipTests, which a POM may tie JaCoCo or a profile to.
+            command.add("package");
+            command.add("-Dmaven.test.skip.exec=true");
             command.add("yoriwake:query");
             command.add("-Dyoriwake.query.request=" + file.getAbsolutePath());
         }
@@ -273,6 +278,13 @@ final class BuildQuery {
             }
         } catch (IOException ignored) {
             // The process ended; what was read is what there is.
+        }
+    }
+
+    /** Whether the build stopped for an artifact it could not download offline. */
+    private static boolean missingOffline(Deque<String> tail) {
+        synchronized (tail) {
+            return tail.stream().anyMatch(line -> line.contains("offline mode"));
         }
     }
 

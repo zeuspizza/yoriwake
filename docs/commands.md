@@ -14,7 +14,7 @@ Nothing is skipped unless a run carries the select flag.
   map shows.
 - **Gradle:** `./gradlew yoriwakeDoctor` (one task: `yoriwakeDoctor<Task>`);
   `./gradlew yoriwakeDoctor --replay` adds the settings measured on your last commits.
-- **Maven:** `mvn test-compile yoriwake:doctor`.
+- **Maven:** `mvn package -DskipTests yoriwake:doctor`.
 
 One block per test task, each finding `ok`, `widens`, `narrows` or `BLOCKS`, with what to do next:
 
@@ -61,8 +61,8 @@ One console line per run, and `observation.json` beside the map:
 - **Gradle:** `./gradlew test -Pyoriwake.select`. **Maven:** `mvn verify -Dyoriwake.select`.
 
 It prints what it decided; `decisions.tsv` beside the map holds one row per test with its verdict
-and rule. `yoriwakeExplainTest` (`mvn test-compile yoriwake:explain`) says what would run for the
-change in front of you, and which class forces a full run if one does.
+and rule. `yoriwakeExplainTest` (`mvn package -DskipTests yoriwake:explain`) says what would run
+for the change in front of you, and which class forces a full run if one does.
 
 ```
 [yoriwake] :test selecting against 6aa07c0 (merge base with the branch upstream): 1 changed classes, 0 paths coverage cannot see

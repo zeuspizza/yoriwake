@@ -133,7 +133,7 @@ class DoctorFunctionalTest {
         val output = FunctionalMaven.run(maven, project, "test-compile", "yoriwake:doctor", "-pl", "lib").succeeded().output
 
         assertFalse("Tests run:" in output, output)
-        assertContains(output, "mvn yoriwake:doctor -Dyoriwake.replay")
+        assertContains(output, "mvn package -DskipTests yoriwake:doctor -Dyoriwake.replay")
         assertFalse("Gradle-only" in output, output)
         assertContains(output, "[yoriwake] lib surefire:test (default-test)")
     }

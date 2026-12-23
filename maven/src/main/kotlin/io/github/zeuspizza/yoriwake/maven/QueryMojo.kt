@@ -16,7 +16,7 @@ import java.io.File
 import java.util.Properties
 
 /**
- * `mvn test-compile yoriwake:query`: which tests `mvn verify -Dyoriwake.select` would run for each
+ * `mvn package -DskipTests yoriwake:query`: which tests `mvn verify -Dyoriwake.select` would run for each
  * Surefire and Failsafe execution of a module, and why, without running one, into `query.json`. Runs
  * the selecting run's steps on a copy of the map, as `yoriwake:explain` does; what it is asked about
  * (`-Dyoriwake.query.files`, `classes`, `patch`, or a request file) joins the pending change.

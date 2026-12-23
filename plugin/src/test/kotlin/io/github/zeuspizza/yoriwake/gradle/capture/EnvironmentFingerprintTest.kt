@@ -155,6 +155,14 @@ class EnvironmentFingerprintTest {
     }
 
     @Test
+    fun `a map says which system properties its JVMs ran with`() {
+        assertFalse(EnvironmentFingerprint.recordsProperty(mapDir, "a"))
+        recordedUnder(view(jvmArgs = listOf("-Da=1")))
+        assertTrue(EnvironmentFingerprint.recordsProperty(mapDir, "a"))
+        assertFalse(EnvironmentFingerprint.recordsProperty(mapDir, "b"))
+    }
+
+    @Test
     fun `an ignored property is not among the others named`() {
         recordedUnder(view(jvmArgs = listOf("-Da=1", "-Db=1", "-Dc=1")))
         val reason = (EnvironmentFingerprint.check(mapDir, view(jvmArgs = listOf("-Da=2", "-Db=2", "-Dc=2")), rules(ignore = listOf("b"))).verdict as Verdict.Changed).reason

@@ -27,6 +27,11 @@ internal class YoriwakeLifecycle @Inject constructor(
         // Tells `yoriwake:doctor` the extension was loaded, whatever this build then decides.
         session.repositorySession.data.set(ATTACHED, true)
         val replay = ReplayWiring.active(session)
+        // Said here, before Maven resolves the goal's dependencies, which fails in a reactor without its jars.
+        if (!replay) packageWarning(session.goals, session.allProjects.size)?.let { log.warn("[yoriwake] $it") }
+        val answering = answersWithoutTests(session.goals, session.userProperties::getProperty)
+        // Before every return below: the goal answers in a build yoriwake is switched off in, too.
+        if (answering) session.request.executionListener = ChainedListener(session.request.executionListener, listOf(SkippedTests))
         if (replay) {
             // A replayed commit's POM may declare its own copy of the plugin: the replay's copy alone wires the build.
             if (!ReplayWiring.ours(session) || !session.repositorySession.data.set(ReplayWiring.CLAIMED, null, true)) return
@@ -99,6 +104,16 @@ internal class YoriwakeLifecycle @Inject constructor(
             }
         }
         if (replay) ReplayWiring.writeExecutions(session, wired)
+        if (answering) {
+            // No test runs, so there is nothing to record.
+            if (wired.values.any { it is ScopeOutcome.NotApplied && it.kind == ScopeOutcome.NotApplied.Kind.JACOCO_DISABLED }) {
+                log.warn(
+                    "[yoriwake] JaCoCo is switched off in this build. If the POM ties that to skipTests, ask with " +
+                        "-Dmaven.test.skip.exec=true instead of -DskipTests, or the answer is not the selecting run's",
+                )
+            }
+            return
+        }
         val hooks = listOfNotNull(
             if (wired.values.any { it !is ScopeOutcome.NotApplied }) Recording(session, wired, facts.packages) else null,
             trial,

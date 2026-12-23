@@ -39,7 +39,7 @@ import java.util.UUID
 import java.util.WeakHashMap
 
 /**
- * `mvn yoriwake:doctor` (`mvn test-compile yoriwake:doctor` to see compiled resources): what yoriwake
+ * `mvn package -DskipTests yoriwake:doctor`: what yoriwake
  * will make of each Surefire and Failsafe execution of a module and what to change, as Gradle's
  * `yoriwakeDoctor` says it, without running a test unless `-Dyoriwake.replay` first runs the
  * replay. Writes `doctor.json` beside each execution's map and the replay section's `doctor.json`
@@ -159,7 +159,7 @@ class DoctorMojo : AbstractMojo() {
                     host = Doctor.Host.MAVEN,
                     runDecline = runDecline,
                     parallelismUnread = read?.exceptionOrNull()?.let { it.message ?: it.toString() }
-                        ?: if (uncompiled) "the test resources are not compiled yet: run mvn test-compile yoriwake:doctor" else null,
+                        ?: if (uncompiled) "the test resources are not compiled yet: run ${packaged("doctor")}" else null,
                     pathIgnore = pathIgnore?.getOrNull(),
                     pathIgnoreUnread = pathIgnore?.exceptionOrNull()?.let { it.message ?: it.toString() }
                         ?: if (memo.tracked == null && gitFacts is Doctor.Git.Checkout) "git could not list the tracked files" else null,
