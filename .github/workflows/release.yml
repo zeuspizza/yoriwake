@@ -22,7 +22,7 @@ name: release
 #
 # Dispatched from `main` or `release/<major>.<minor>` on the candidate, it is a rehearsal, of version
 # `0.0.0-rehearsal`: `verify` builds the files as a tag that reuses a rehearsal does, and runs no test.
-# Fifteen suite jobs then share the suites, side by side. Each builds the same commit on its own
+# The suite jobs then share the suites, side by side. Each builds the same commit on its own
 # runner, fails unless the files its tests read are the ones `verify` listed, byte for byte, before the
 # suite and after it, and fails unless its shard ran exactly its own test classes. `attest-rehearsal`
 # waits for `verify` and all of them, so a job that failed, was cancelled, ran out of time or was

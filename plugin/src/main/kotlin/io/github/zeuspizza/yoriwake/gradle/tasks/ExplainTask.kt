@@ -959,8 +959,8 @@ internal abstract class ExplainTask : DefaultTask() {
 
     /**
      * The declaration as the run builds it (`pathIgnoreDeclaration`): null when no path in [paths]
-     * matches an entry or a default or lies in a project outside its `src`; [outsideRoot] only asked
-     * otherwise.
+     * matches an entry or a default or lies in a project outside its `src`, and
+     * `testWrittenPathsUnread` is off; [outsideRoot] only asked otherwise.
      */
     private fun ignoreDeclaration(
         paths: List<String>,

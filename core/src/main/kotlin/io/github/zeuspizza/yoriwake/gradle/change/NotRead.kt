@@ -3,14 +3,14 @@ package io.github.zeuspizza.yoriwake.gradle.change
 import io.github.zeuspizza.yoriwake.agent.select.Glob
 
 /**
- * Changed paths that are no change to selection: an IDE's own state, the Kotlin Gradle plugin's
- * untracked state, and what the build declares in `notReadByTests` that neither its tests nor the
- * build read. Every other changed file a
+ * Changed paths that are no change to selection: an IDE's own state (under `ideStateStrict`, the
+ * untracked part of it), the Kotlin Gradle plugin's untracked state, and what the build declares in
+ * `notReadByTests` that neither its tests nor the build read. Every other changed file a
  * coverage map cannot see forces a full run.
  */
 internal object NotRead {
 
-    /** Rewritten by an IDE as you work, at any depth, and read by no build or test. */
+    /** Rewritten by an IDE as you work, at any depth. A test that reads a tracked one needs `ideStateStrict`. */
     private val IDE_STATE_DIRECTORIES = setOf(".idea", ".vscode", ".fleet")
 
     /** Whether [path] is under an IDE state directory, or an IntelliJ module file. */
