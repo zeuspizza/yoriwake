@@ -227,7 +227,7 @@ internal fun TestTaskWiring.configureSelection(
 
     // Resolved to plain values and providers here: a task action may not touch Project under
     // the configuration cache.
-    val classpathFacts = classpathFacts(project, test, paths).copy(transformDigests = TransformDigests.usedBy(test, project))
+    val classpathFacts = classpathFacts(project, test, paths, storesHanded = false).copy(transformDigests = TransformDigests.usedBy(test, project))
     val rootDir = project.rootDir
     val ignore = pathIgnoreDeclaration(
         project, pathIgnore, pathIgnoreDefaults, sourceDirs, listOfNotNull(against, stamp), paths, buildMemo,
@@ -368,7 +368,7 @@ internal fun TestTaskWiring.configureSelection(
         }
         SelectingStep.run(
             SelectingStep.Inputs(
-                mapDir, rootDir, paths, against, widened.origin, sourceDirs, classpathFacts,
+                mapDir, rootDir, paths, against, widened.origin, sourceDirs, classpathFacts.readingAtExecution(test),
                 notReadByTests, ignore, declared, observing, protections = { protections },
                 text = TrackedText(rootDir, byBytes = lineEndingsStrict), dependencies = dependencies,
                 narrowLineOnlyChanges = narrowLineOnlyChanges, stamp = stamp, moved = moved,

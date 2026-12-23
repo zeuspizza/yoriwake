@@ -9702,6 +9702,14 @@ MUTATIONS = [
      "                if (name.isEmpty()) classes += simpleNames.map { it.substringBefore('$') }.filter(::namesPackage)\n",
      "                if (name.isEmpty()) packages += DEFAULT_PACKAGE\n",
      unit_suite, "a compiled class in the default package joins by its own name, its nested ones with it"),
+    ("a selecting run's configuration cache entry holds the environment", SELECTION_WIRING,
+     "classpathFacts(project, test, paths, storesHanded = false)",
+     "classpathFacts(project, test, paths)",
+     functional_suite, "a selecting run stores no value of the environment in its entry, and reuses it when one changes"),
+    ("a selecting run reads no path its test task hands over", CLASSPATH_FACTS,
+     "        val paths by lazy { runCatching { handedPaths(test, rootDir, moduleDirs, buildPath) }.getOrNull() }",
+     "        val paths by lazy { emptySet<File>() }",
+     functional_suite, "a sibling's resource a test walks to from the directory its environment hands it forces the run"),
 ]
 # THE TESTS EACH SUITE RUNS, so a change to a test selects the guards that test is what proves.
 SUITE_TESTS = {
