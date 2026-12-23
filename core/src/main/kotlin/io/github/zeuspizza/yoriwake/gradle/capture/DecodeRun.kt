@@ -572,7 +572,8 @@ internal class DecodeRun(
                         hidden = { path, sha -> WorkingTree.hiddenForm(mapDir, protection, path, sha) },
                     )
                 },
-                isolated = isolated,
+                // Under a budget only what it picked ran alone: a shared JVM that ran one class did not.
+                isolated = isolated || pick?.classes.orEmpty().isNotEmpty(),
                 environment = environment,
                 withReads = environmentReads?.let {
                     { names -> EnvironmentFingerprint.withReads(mapDir, environment, names, handed, protection).also { readsKnown = it != null } }

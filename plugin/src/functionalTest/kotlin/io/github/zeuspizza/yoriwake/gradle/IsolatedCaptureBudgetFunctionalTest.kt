@@ -4,6 +4,8 @@ import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -466,6 +468,132 @@ class IsolatedCaptureBudgetFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `a build that switches off every test task but its own still runs the picked class`(@TempDir dir: File) {
+        sample(dir)
+        File(dir, "build.gradle.kts").appendText(
+            "\ntasks.withType<Test>().configureEach { enabled = name == \"test\"; onlyIf { name == \"test\" } }\n",
+        )
+        commit(dir, "switches the others off")
+        runner(dir, "test").build()
+
+        val output = runner(dir, "test", *budget.toTypedArray(), "--rerun").build().output
+
+        assertTrue(File(dir, "build/test-results/testYoriwakeIsolated/TEST-dev.sample.E2LaterTest.xml").isFile, output)
+    }
+
+    @Test
+    fun `a build that ends up not running the isolated task fails and says so`(@TempDir dir: File) {
+        sample(dir)
+        File(dir, "build.gradle.kts").appendText(
+            "\ngradle.taskGraph.whenReady { allTasks.filter { it.name == \"testYoriwakeIsolated\" }.forEach { it.enabled = false } }\n",
+        )
+        commit(dir, "switches it off late")
+        runner(dir, "test").build()
+
+        val output = runner(dir, "test", *budget.toTypedArray(), "--rerun").buildAndFail().output
+
+        assertContains(output, "left test classes to :testYoriwakeIsolated, which did not run")
+        // The list of failures is not complete either: the class it was to run may hold one.
+        val run = File(mapDir(dir), "raw/last-run.json").readText()
+        assertContains(run, "\"complete\": false")
+        assertContains(run, ":testYoriwakeIsolated did not run")
+    }
+
+    @Test
+    fun `a build that runs no test does not fail over classes an earlier one left out`(@TempDir dir: File) {
+        recordedWithinBudget(dir, "-x", "testYoriwakeIsolated", "-x", "yoriwakeDecodeTest")
+
+        val decoded = runner(dir, "yoriwakeDecodeTest", "-x", "test", *budget.toTypedArray()).build()
+
+        assertFalse("left test classes to" in decoded.output, decoded.output)
+    }
+
+    @Test
+    fun `classes left out stay owed until a recording ran every class`(@TempDir dir: File) {
+        recordedWithinBudget(dir, "-x", "testYoriwakeIsolated")
+        val owed = File(dir, "build/tmp/test/yoriwake-left-to-run")
+        assertTrue(owed.isFile)
+        // Killed as its first test starts: the classes of the build before are still owed.
+        File(dir, "src/test/java/dev/sample/E0UnrelatedTest.java").run {
+            writeText(readText().replace("Thread.sleep(500);", "if (new java.io.File(\"stop\").exists()) Runtime.getRuntime().halt(1); Thread.sleep(500);"))
+        }
+        commit(dir, "stops on demand")
+        File(dir, "stop").writeText("")
+        runner(dir, "test").buildAndFail()
+        assertTrue(owed.isFile, "forgotten by a run that did not pass")
+
+        File(dir, "stop").delete()
+        runner(dir, "test").build()
+
+        assertFalse(owed.exists())
+    }
+
+    @Test
+    fun `a budgeted recording after clean isolates its pick`(@TempDir dir: File) {
+        sample(dir)
+        runner(dir, "test").build()
+
+        val output = runner(dir, "clean", "test", *budget.toTypedArray()).build().output
+
+        assertContains(output, "recording 1 test classes in their own JVM")
+        assertTrue(File(dir, "build/test-results/testYoriwakeIsolated/TEST-dev.sample.E2LaterTest.xml").isFile, output)
+    }
+
+    @Test
+    fun `a picked class that listed the test classes runs again for a new one`(@TempDir dir: File) {
+        sample(dir)
+        val later = File(dir, "src/test/java/dev/sample/E2LaterTest.java")
+        later.writeText(
+            later.readText().replace(
+                "@Test void later1() throws Exception {",
+                "@Test void later1() throws Exception { assertTrue(new java.io.File(\"build/classes/java/test/dev/sample\").list().length < 4, \"a class too many\");",
+            ),
+        )
+        commit(dir, "counts the test classes")
+        runner(dir, "test").build()
+        runner(dir, "test", *budget.toTypedArray(), "--rerun").build()
+        assertEquals(listOf("dev.sample.E2LaterTest"), picked(dir))
+        build(dir, test("E4NewTest", "@Test void fresh() { assertEquals(1, new Other().one()); }"))
+        git(dir, "add", ".")
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").buildAndFail().output
+
+        assertContains(output, "E2LaterTest > later1() FAILED")
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["", "-Pyoriwake.strict"])
+    fun `a selecting run over a budgeted map narrows, and is up to date until the environment differs`(strict: String, @TempDir dir: File) {
+        val flags = listOf(strict).filter(String::isNotEmpty).toTypedArray()
+        sample(dir)
+        runner(dir, "test", *flags).build()
+        runner(dir, "test", *budget.toTypedArray(), *flags, "--rerun").build()
+        assertEquals(listOf("dev.sample.E2LaterTest"), picked(dir))
+        File(dir, "src/main/java/dev/sample/Adder.java").writeText(
+            "package dev.sample;\npublic class Adder { public int add(int a, int b) { return b + a; } }",
+        )
+        val select = arrayOf("test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", *flags)
+        val first = runner(dir, *select).build()
+        assertEquals("narrowed", decisionNotes(dir)["outcome"], first.output)
+
+        val again = runner(dir, *select).build()
+        assertEquals(TaskOutcome.UP_TO_DATE, again.task(":test")?.outcome, again.output)
+
+        val elsewhere = runner(dir, *select).withEnvironment(System.getenv() + ("TZ" to "Pacific/Chatham")).build()
+        assertEquals(TaskOutcome.SUCCESS, elsewhere.task(":test")?.outcome, elsewhere.output)
+    }
+
+    @Test
+    fun `another budget records again`(@TempDir dir: File) {
+        recordedWithinBudget(dir)
+        assertEquals(TaskOutcome.UP_TO_DATE, runner(dir, "test", *budget.toTypedArray()).build().task(":test")?.outcome)
+
+        val wider = runner(dir, "test", "-Pyoriwake.isolatedCaptureBudget=100x", "-Pyoriwake.isolatedCaptureForks=1").build()
+
+        assertEquals(TaskOutcome.SUCCESS, wider.task(":test")?.outcome, wider.output)
+    }
+
+    @Test
     fun `a selecting run with a budget, and a recording without one, can be up to date`(@TempDir dir: File) {
         sample(dir)
         runner(dir, "test").build()
@@ -506,6 +634,78 @@ class IsolatedCaptureBudgetFunctionalTest : FunctionalTestSupport() {
         // Recorded again, each in its own JVM, not left out of the map.
         val alone = classesByMode(dir).getValue("isolated")
         first.forEach { assertContains(alone, setOf(it.removePrefix("dev.sample.")), "$it was not recorded alone") }
+    }
+
+    /**
+     * The sample and a fourth class, in a build that retries a failed test on every test task. The
+     * class ranked first fails one test while `fail-once` is there, and deletes it.
+     */
+    private fun retryingSample(dir: File) {
+        sample(dir)
+        File(dir, "build.gradle.kts").writeText(
+            orderedBuild.replace(
+                "id(\"io.github.zeuspizza.yoriwake\")",
+                "id(\"org.gradle.test-retry\") version \"1.6.6\"\n    id(\"io.github.zeuspizza.yoriwake\")",
+            ) + "\n" + """
+            tasks.withType<Test>().configureEach {
+                systemProperty("fail.once", layout.projectDirectory.file("fail-once").asFile.absolutePath)
+                retry { maxRetries.set(1) }
+            }
+            """.trimIndent(),
+        )
+        build(
+            dir,
+            test("E3LastTest", "@Test void last() { assertEquals(1, new Other().one()); }"),
+            test(
+                "E2LaterTest",
+                "@Test void later() { assertFalse(new java.io.File(System.getProperty(\"fail.once\")).delete(), \"fails once\"); }",
+            ),
+        )
+        File(dir, ".gitignore").appendText("\nfail-once\n")
+        commit(dir, "retries")
+    }
+
+    @Test
+    fun `a retry's round over the picked classes does not empty the next pick`(@TempDir dir: File) {
+        retryingSample(dir)
+        runner(dir, "test").build()
+        File(dir, "fail-once").writeText("")
+        val output = runner(dir, "test", "-Pyoriwake.isolatedCaptureBudget=100x", "-Pyoriwake.isolatedCaptureForks=1").build().output
+        assertEquals(3, picked(dir).size, output)
+        assertFalse(File(dir, "fail-once").exists(), "no test failed: $output")
+
+        // The round handed all three class files over again, a JVM each, for the one test it ran.
+        val ran = rows(dir, AgentContract.POSITIONS_FILE).map { it[0] }.toSet()
+        val alone = rows(dir, AgentContract.JVM_MODE_FILE).filter { it[1] == AgentContract.MODE_ISOLATED }.map { it[0] }.toSet()
+        val idle = alone - ran
+        assertEquals(2, idle.size, "isolated JVMs $alone, with tests $ran")
+
+        // The same recording, at times this machine does not decide: 23 s under a budget of 2 x 10 s,
+        // 10 of them the two JVMs that ran no test. Were those to come back whatever is kept, one class
+        // would take more than 18 s, what a drop aims at.
+        val classes = rows(dir, AgentContract.POSITIONS_FILE).groupBy({ it[0] }, { it[2].substringBefore("/[method:") })
+        val jvmsOf = alone.filter { it in ran }.groupBy { classes.getValue(it).toSet() }
+        rewrite(dir, "jvm-seconds.tsv") { (jvm, seconds) ->
+            val own = jvmsOf.values.singleOrNull { jvm in it }?.let { 2.0 / it.size }
+            listOf(jvm, if (jvm in idle) "5.0" else own?.toString() ?: seconds)
+        }
+        val fixed = mapOf(
+            "budget" to "2.0", "shared-seconds" to "10.0", "overhead-seconds" to "0.0", "isolated-wall-seconds" to "17.0",
+            "shared-wall-seconds" to "10.0", "budgeted-wall-seconds" to "23.0",
+        )
+        assertEquals(fixed.keys, listOf("isolated-pick", "recording-wall").flatMap { rows(dir, it) }.map { it[0] }.toSet() intersect fixed.keys)
+        listOf("isolated-pick", "recording-wall").forEach { file ->
+            rewrite(dir, file) { row -> fixed[row[0]]?.let { listOf(row[0], it) } ?: row }
+        }
+        val next = runner(dir, "test", "-Pyoriwake.isolatedCaptureBudget=2x", "--rerun", "-Pyoriwake.isolatedCaptureForks=1").build().output
+
+        assertContains(next, "recording 1 test classes in their own JVM")
+    }
+
+    /** Rewrites each row of the map's file [name] with [change]. */
+    private fun rewrite(dir: File, name: String, change: (List<String>) -> List<String>) {
+        val rows = rows(dir, name).map(change)
+        File(mapDir(dir), name).writeText(rows.joinToString("") { it.joinToString("\t") + "\n" })
     }
 
     @Test

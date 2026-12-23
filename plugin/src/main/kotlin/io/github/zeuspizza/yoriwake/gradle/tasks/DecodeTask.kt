@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.gradle.tasks
 
+import io.github.zeuspizza.yoriwake.gradle.Settings
 import io.github.zeuspizza.yoriwake.gradle.YoriwakeExtension
 import io.github.zeuspizza.yoriwake.gradle.bytecode.EffectiveScope
 import io.github.zeuspizza.yoriwake.gradle.bytecode.InstrumentationScope
@@ -10,15 +11,17 @@ import io.github.zeuspizza.yoriwake.gradle.facts.ClasspathFacts
 import io.github.zeuspizza.yoriwake.gradle.facts.classpathFacts
 import io.github.zeuspizza.yoriwake.gradle.report.Outcomes
 import io.github.zeuspizza.yoriwake.gradle.wiring.TestEnvironment
-import io.github.zeuspizza.yoriwake.gradle.wiring.IsolatedCompanion
 import io.github.zeuspizza.yoriwake.gradle.wiring.TaskFailures
 import io.github.zeuspizza.yoriwake.gradle.wiring.failureOfNoTestMarker
 import io.github.zeuspizza.yoriwake.gradle.wiring.isolatedRunMarker
 import io.github.zeuspizza.yoriwake.gradle.wiring.AfterTest
+import io.github.zeuspizza.yoriwake.gradle.wiring.IsolatedArguments
+import io.github.zeuspizza.yoriwake.gradle.wiring.IsolatedCompanion
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
 import io.github.zeuspizza.yoriwake.gradle.wiring.StartScope
 import java.io.File
 import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
@@ -163,8 +166,38 @@ internal abstract class DecodeTask : DefaultTask() {
     @get:Internal("Gradle's JUnit XML for the run, read for failures a stopped test JVM never recorded")
     var junitXml: File? = null
 
+    @get:Internal("whether the build excludes the isolated task by name")
+    var companionExcluded: Boolean = false
+
+    @get:Internal("what the test task handed the isolated one in this build; unset without a budget")
+    abstract val handedOver: Property<IsolatedArguments>
+
     @TaskAction
     fun decode() {
+        try {
+            decodeRun()
+        } finally {
+            requireNothingLeftOut()
+        }
+    }
+
+    /**
+     * Fails a build that left test classes to the isolated task and never started it, as one a build
+     * script switches off: it would pass without them. Not one that excludes it by name with `-x`,
+     * which leaves them out on purpose.
+     */
+    private fun requireNothingLeftOut() {
+        if (!leftOut()) return
+        throw GradleException(
+            "[yoriwake] ${taskPath.get()} left test classes to ${IsolatedCompanion.nameFor(taskPath.get())}, which did not run, so " +
+                "they ran nowhere in this build. Let that task run, or pass -P${Settings.ISOLATED_CAPTURE_BUDGET}=1x"
+        )
+    }
+
+    /** Whether this build's test task handed test classes over that the isolated task never took. */
+    private fun leftOut() = !companionExcluded && handedOver.orNull?.has(mapDir) == true
+
+    private fun decodeRun() {
         val taskPath = taskPath.get()
         val recordsDir = CoverageDecoder.recordsDir(mapDir)
         val ownFailed = afterTest.failed()
@@ -220,7 +253,9 @@ internal abstract class DecodeTask : DefaultTask() {
                 )
                 // Asked only of a task that failed: its failure is told of beside the build.
                 val overTests = !failureOfNoTestMarker(recordsDir).isFile && failed.all { failures.orNull?.isOverTestsAlone(it) == true }
-                if (overTests) null else "Gradle reports a failure that is no test's"
+                // The classes it was to run may hold failures nobody saw.
+                if (leftOut()) "${IsolatedCompanion.nameFor(taskPath)} did not run"
+                else if (overTests) null else "Gradle reports a failure that is no test's"
             },
             failurePolicy = Outcomes.Policy(
                 stopsAfter = if (stopsAtFirstFailure.getOrElse(false)) 1 else 0, stopEndsJvms = true,
@@ -318,7 +353,14 @@ internal abstract class DecodeTask : DefaultTask() {
                 wired.stopsAtFirstFailure?.let(task.stopsAtFirstFailure::set)
                 wired.retries?.let(task.retries::set)
                 wired.failsOnRetryPass?.let(task.failsOnRetryPass::set)
-                task.isolated.set(wired.isolated || wired.isolatedWithinBudget)
+                task.isolated.set(wired.isolated)
+                if (wired.isolatedWithinBudget) {
+                    val companion = IsolatedCompanion.nameFor(testName)
+                    val arguments = IsolatedArguments.of(project)
+                    task.usesService(arguments)
+                    task.handedOver.set(arguments)
+                    task.companionExcluded = project.gradle.startParameter.excludedTaskNames.any { it.substringAfterLast(':') == companion }
+                }
                 task.scheduleSet.set(wired.scheduleSet)
                 task.optimistic.set(wired.optimistic)
                 task.fullRunPolicy.set(wired.fullRunPolicy)

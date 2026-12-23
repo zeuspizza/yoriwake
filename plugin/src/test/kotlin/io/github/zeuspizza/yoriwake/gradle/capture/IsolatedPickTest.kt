@@ -219,9 +219,9 @@ class IsolatedPickTest {
     @Test
     fun `over the budget, the classes that free the fewest changes per second go first`() {
         // On one isolated JVM, B frees as many changes as A but took four times as long: it goes
-        // first, then C, which frees half A's in as long. Then 23 s is predicted 19 s, the 20 s
-        // budget less its headroom.
-        assertEquals(setOf("dev.sample.A"), after(took = 23.0, isolatedWall = 6.0, forks = 1).classes.keys)
+        // first, then C, which frees half A's in as long. Then 21.9 s is predicted 17.9 s, within the
+        // 20 s budget less its headroom.
+        assertEquals(setOf("dev.sample.A"), after(took = 21.9, isolatedWall = 6.0, forks = 1).classes.keys)
     }
 
     @Test
@@ -312,6 +312,21 @@ class IsolatedPickTest {
     }
 
     @Test
+    fun `the isolated JVMs write JaCoCo's data to a file of their own`() {
+        val given = listOf(
+            "-Dx=,destfile=a/b", "-javaagent:/x/agent.jar", "-javaagent:/x/jacocoagent.jar=destfile=build/jacoco/test.exec,append=true",
+            "-javaagent:C:\\x\\jacocoagent.jar=append=true,destfile=C:\\b\\test.exec",
+            "-javaagent:/x/jacocoagent.jar=destfile=/a,b/jacoco.exec,append=true", "-javaagent:/x/jacocoagent.jar=output=tcpserver,port=6300",
+        )
+        val expected = listOf(
+            "-Dx=,destfile=a/b", "-javaagent:/x/agent.jar", "-javaagent:/x/jacocoagent.jar=destfile=build/jacoco/alone.exec,append=true",
+            "-javaagent:C:\\x\\jacocoagent.jar=append=true,destfile=C:\\b\\alone.exec",
+            "-javaagent:/x/jacocoagent.jar=destfile=/a,b/alone.exec,append=true", "-javaagent:/x/jacocoagent.jar=output=tcpserver,port=6300",
+        )
+        assertEquals(expected, IsolatedPick.ownCoverageFile(given, "alone"))
+    }
+
+    @Test
     fun `the isolated JVMs start without a debugger agent`() {
         assertEquals(
             listOf("-Xmx1g", "-javaagent:a.jar"),
@@ -382,9 +397,13 @@ class IsolatedPickTest {
         candidates: Map<String, Pair<Long, Double>> = emptyMap(),
         coldSeconds: Double? = null,
         warmTotalSeconds: Double? = null,
+        idle: List<Double> = emptyList(),
+        fromScratch: Boolean = false,
+        budget: Double = 2.0,
     ): IsolatedPick.Stamp {
         val previous = IsolatedPick.Stamp(
-            budget = 2.0, startSeconds = 1.0, pickedSeconds = cold.values.sum(), classes = scores,
+            fromScratch = fromScratch,
+            budget = budget, startSeconds = 1.0, pickedSeconds = cold.values.sum(), classes = scores,
             sharedSeconds = shared, overheadSeconds = 0.0, isolatedWallSeconds = isolatedWall,
             slotSeconds = isolatedWall * minOf(4, own.size) / own.size, candidateClasses = own.size + candidates.size + 1,
             warmSeconds = warm, coldSeconds = coldSeconds, warmTotalSeconds = warmTotalSeconds,
@@ -396,9 +415,10 @@ class IsolatedPickTest {
             isolatedSeconds = own,
             startOverhead = 1.0,
             sharedJvmSeconds = shared,
+            idleJvmSeconds = idle,
         )
         val wall = IsolatedPick.Wall(sharedSeconds = shared, budgetedSeconds = testTask + isolatedWall, isolatedWallSeconds = isolatedWall)
-        return IsolatedPick.pick(ranking, previous, 2.0, hostForks = 1, isolatedForks = 4, processors = 8, wall = wall) { true }
+        return IsolatedPick.pick(ranking, previous, budget, hostForks = 1, isolatedForks = 4, processors = 8, wall = wall) { true }
     }
 
     private fun names(count: Int) = (0 until count).map { "dev.sample.T${it.toString().padStart(2, '0')}" }
@@ -413,7 +433,61 @@ class IsolatedPickTest {
             cold = picked.associateWith { 2.7 }, shared = 52.1, testTask = 32.7, isolatedWall = 198.2,
         )
         assertTrue(pick.classes.isNotEmpty() && pick.classes.size < 54, "${pick.classes.size} classes kept")
-        assertTrue(52.1 + pick.predictedExtra!! <= 2 * 52.1 * 0.95, "predicted ${pick.predictedExtra}")
+        assertTrue(52.1 + pick.predictedExtra!! <= 2 * 52.1 * 0.9, "predicted ${pick.predictedExtra}")
+    }
+
+    @Test
+    fun `a drop takes the JVMs that ran no test to shrink with the pick`() {
+        // 40 classes of 6 s each, then a retry's round that started 40 more JVMs of 5 s for one failed
+        // test: 110 s on 4 JVMs, over a budget of 120 s with the test task's 35. Were the round's 50 s
+        // to come back whatever is kept, nothing would fit.
+        val picked = names(40)
+        val pick = afterBudgeted(
+            own = picked.associateWith { 6.0 }, scores = picked.associateWith { 10L }, warm = picked.associateWith { 0.75 },
+            cold = picked.associateWith { 5.0 }, shared = 60.0, testTask = 35.0, isolatedWall = 110.0,
+            idle = picked.map { 5.0 },
+        )
+        // 20 kept: 35 s, 15 s of tests back in the test task, and 20 x (6 + 5) s on 4 JVMs.
+        assertEquals(20, pick.classes.size)
+        assertEquals(35.0 + 20 * 0.75 + 55.0, 60.0 + pick.predictedExtra!!, 1e-6)
+    }
+
+    @Test
+    fun `the recording after a pick from scratch settles it, a later one within the budget keeps it`() {
+        // 20 classes of 8 s on 4 JVMs, 40 s, beside the test task's 57: 97 s under a budget of 100 s.
+        val picked = names(20)
+        val pick = { fromScratch: Boolean ->
+            afterBudgeted(
+                own = picked.associateWith { 8.0 }, scores = picked.associateWith { 10L }, warm = picked.associateWith { 0.0 },
+                cold = picked.associateWith { 7.0 }, shared = 50.0, testTask = 57.0, isolatedWall = 40.0, fromScratch = fromScratch,
+            ).classes.size
+        }
+        assertEquals(16, pick(true))
+        assertEquals(20, pick(false))
+    }
+
+    @Test
+    fun `a budget little over 1x keeps the classes that fit half of it`() {
+        // 100 s shared under 1.1x, 112 s taken: ten classes of 4 s on 4 JVMs beside 100 s. A tenth under
+        // 110 s would be 99 s, less than any pick or none can take; 105 s keeps four.
+        val picked = names(10)
+        val pick = afterBudgeted(
+            own = picked.associateWith { 4.0 }, scores = picked.associateWith { 10L }, warm = picked.associateWith { 0.0 },
+            cold = picked.associateWith { 3.0 }, shared = 100.0, testTask = 100.0, isolatedWall = 12.0, budget = 1.1,
+        )
+        assertEquals(4, pick.classes.size)
+    }
+
+    @Test
+    fun `a drop leaves room for two recordings of one pick to differ`() {
+        // 20 classes of 10 s on 4 JVMs: 50 s beside the test task's 52, over the 100 s budget. 16 kept
+        // are predicted 92 s, which a recording 9% slower than the last would take over it.
+        val picked = names(20)
+        val pick = afterBudgeted(
+            own = picked.associateWith { 10.0 }, scores = picked.associateWith { 10L }, warm = picked.associateWith { 0.0 },
+            cold = picked.associateWith { 9.0 }, shared = 50.0, testTask = 52.0, isolatedWall = 50.0,
+        )
+        assertEquals(12, pick.classes.size)
     }
 
     @Test
@@ -423,10 +497,10 @@ class IsolatedPickTest {
         val picked = names(10)
         val pick = afterBudgeted(
             own = picked.associateWith { 2.0 }, scores = picked.associateWith { 10L }, warm = picked.associateWith { 0.5 },
-            cold = picked.associateWith { 8.0 }, shared = 20.0, testTask = 28.0, isolatedWall = 20.0,
+            cold = picked.associateWith { 8.0 }, shared = 20.0, testTask = 26.0, isolatedWall = 20.0,
         )
         assertEquals(4, pick.classes.size)
-        assertTrue(20.0 + pick.predictedExtra!! <= 38.0, "predicted ${pick.predictedExtra}")
+        assertTrue(20.0 + pick.predictedExtra!! <= 36.0, "predicted ${pick.predictedExtra}")
     }
 
     @Test
@@ -434,7 +508,7 @@ class IsolatedPickTest {
         val picked = names(10)
         val pick = afterBudgeted(
             own = picked.associateWith { 2.0 }, scores = picked.associateWith { 10L }, warm = emptyMap(),
-            cold = picked.associateWith { 1.0 }, shared = 20.0, testTask = 28.0, isolatedWall = 20.0,
+            cold = picked.associateWith { 1.0 }, shared = 20.0, testTask = 26.0, isolatedWall = 20.0,
         )
         assertEquals(4, pick.classes.size)
     }

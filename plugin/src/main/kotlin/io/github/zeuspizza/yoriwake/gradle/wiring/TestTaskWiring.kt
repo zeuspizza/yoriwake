@@ -950,8 +950,21 @@ internal class TestTaskWiring(internal val settings: Settings) {
     private fun isolateWithinBudget(
         project: Project, test: Test, runPlan: RunPlan, mapDir: File, fromBuildScript: TestPatterns, buildMemo: BuildMemo?,
     ) {
-        val budget = settings.isolatedCaptureBudget ?: return
+        // Whatever this build asks for, under a budget or not: once a recording left classes to a companion that did not run
+        // them, or failed, this task's own outputs are complete, and it would pass without those classes.
+        val left = IsolatedCompanion.leftToRun(test)
         val pending = File(mapDir, IsolatedPick.PENDING_FILE)
+        test.outputs.upToDateWhen { !left.isFile }
+        // Gone only once this task's tests passed with every class in it: a build killed earlier leaves
+        // Gradle the outputs of the one before.
+        test.doLast(YORIWAKE_ACTION) {
+            if (IsolatedPick.Stamp.read(pending)?.classes.isNullOrEmpty()) left.delete()
+        }
+        val budget = settings.isolatedCaptureBudget
+        if (budget == null) {
+            test.doFirst(YORIWAKE_ACTION) { pending.delete() }
+            return
+        }
         // Whatever this run does, a pick an earlier run left must never run after it.
         if (runPlan.selecting) {
             test.doFirst(YORIWAKE_ACTION) { pending.delete() }
@@ -969,15 +982,11 @@ internal class TestTaskWiring(internal val settings: Settings) {
         }
         // What it leaves out is decided as it executes, so a cached result would not be this run's.
         test.outputs.doNotCacheIf("a budgeted recording picks the classes it leaves out as it executes") { true }
-        // Nor is it up to date: in a build where the companion did not run what was left out, or failed
-        // it, this task's own outputs are complete, and the next build would pass without those classes.
-        test.outputs.upToDateWhen { false }
+        // Another budget is another pick; no stamp is a recording that had nothing to pick from.
+        test.outputs.upToDateWhen { IsolatedPick.Stamp.read(File(mapDir, IsolatedPick.STAMP_FILE))?.budget.let { it == null || it == budget } }
         val forks = settings.isolatedCaptureForks
         val companion = IsolatedCompanion.nameFor(test.name)
         val imageBuild = nativeTestImageBuild(project, test, buildMemo)
-        // An input: without it, `test` would be up to date in a build that makes the image after one that
-        // left classes to a companion that never ran.
-        test.inputs.property("yoriwake.nativeTestIds", imageBuild).optional(true)
         val arguments = IsolatedArguments.of(project)
         test.usesService(arguments)
         val environment = IsolatedEnvironment.of(project)
@@ -1021,11 +1030,13 @@ internal class TestTaskWiring(internal val settings: Settings) {
             }
             val handOver = {
                 environment.get().handOver(mapDir, test.environment)
-                arguments.get().handOver(mapDir, IsolatedPick.withoutDebugger(test.allJvmArgs))
+                arguments.get().handOver(mapDir, IsolatedPick.ownCoverageFile(IsolatedPick.withoutDebugger(test.allJvmArgs), companion))
             }
             // Both done before anything is left out: without either, the companion cannot run them.
             val written = runCatching {
                 writeAtomically(pending, pick.encode())
+                left.parentFile.mkdirs()
+                writeAtomically(left, "")
                 handOver()
             }
             if (written.isFailure) {
