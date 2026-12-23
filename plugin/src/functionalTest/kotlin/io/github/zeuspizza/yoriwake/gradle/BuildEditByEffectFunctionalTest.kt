@@ -638,4 +638,28 @@ class BuildEditByEffectFunctionalTest : FunctionalTestSupport() {
         assertEquals(all, ranTests(dir), output)
         assertEquals("unmappable-paths", decisionNotes(dir)["full-run-kind"], output)
     }
+
+    @Test
+    fun `a build edit to a secret property recorded under a key still runs every test, and shows neither value`(@TempDir dir: File) {
+        val environment = System.getenv() + ("YORIWAKE_FINGERPRINT_KEY" to "0123456789abcdef0123456789abcdef")
+        // Left out of the environment comparison, so only the test task's record holds it.
+        val script = minimalBuild.replace(
+            "tasks.test { useJUnitPlatform() }",
+            "tasks.test { useJUnitPlatform(); systemProperty(\"db.password\", \"hunter2\") }\nyoriwake { systemPropertyIgnore.add(\"db.password\") }",
+        )
+        build(dir, "build.gradle.kts" to script, oneClass, oneTest, secondClass, secondTest, classOrderByName, catalog)
+        committed(dir)
+        runner(dir, "test").withEnvironment(environment).build()
+        val blocks = File(dir, ".gradle/yoriwake").walk().single { it.name == "test-inputs-blocks.tsv" }.readText()
+        assertContains(blocks, "secret:system-properties/db.password\thmac:")
+        edit(dir, "build.gradle.kts", "hunter2", "hunter3")
+        File(dir, "build/test-results").deleteRecursively()
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").withEnvironment(environment).build().output
+
+        assertEquals(all, ranTests(dir), output)
+        assertEquals("build-edit-inputs-changed", refusal(dir), output)
+        assertContains(output, "secret:system-properties/db.password")
+        assertEquals(false, "hunter" in output, output)
+    }
 }

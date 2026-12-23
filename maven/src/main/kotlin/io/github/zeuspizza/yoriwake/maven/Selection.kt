@@ -12,6 +12,7 @@ import io.github.zeuspizza.yoriwake.gradle.SettingsCatalog
 import io.github.zeuspizza.yoriwake.gradle.capture.CaptureDecision
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
+import io.github.zeuspizza.yoriwake.gradle.capture.ValueDigests
 import io.github.zeuspizza.yoriwake.gradle.capture.MapAge
 import io.github.zeuspizza.yoriwake.gradle.capture.MapProvenance
 import io.github.zeuspizza.yoriwake.gradle.capture.decideCapture
@@ -111,6 +112,16 @@ internal class Selection(
         }
         trusted
         mode
+        requireUsableKey()
+    }
+
+    /** Fails the build on a [ValueDigests.KEY_VARIABLE] too short to protect anything. */
+    fun requireUsableKey() {
+        try {
+            ValueDigests.key()
+        } catch (short: IllegalArgumentException) {
+            throw MavenExecutionException(short.message, null as Throwable?)
+        }
     }
 
     /** Whether the POM schedules full runs, so the decode counts the builds since the last one. */

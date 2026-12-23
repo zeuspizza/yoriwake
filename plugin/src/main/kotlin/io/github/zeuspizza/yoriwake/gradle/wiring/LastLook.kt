@@ -36,12 +36,14 @@ import java.io.File
  * placed an action of its own between this one and the task's own runs every test too: nothing the
  * plugin reads here is final then ([afterLastLook]). So does one under a setting of [strict] that
  * finds its gap, and a recording's environment says what it found. [agentArgument] is the plugin's
- * own `-javaagent` argument, which the configuration leaves out.
+ * own `-javaagent` argument, which the configuration leaves out, and [secretNames] the build's, whose
+ * values it holds as [SelectionRecord.configurationDigest] says.
  */
 internal class LastLook(
     private val mapDir: File,
     private val agentArgument: String?,
     private val strict: Provider<StrictStart>,
+    private val secretNames: Provider<List<String>>,
     /** The map this task's records go to: another task's, for the companion of a budgeted recording. */
     private val recordsInto: File = mapDir,
 ) : Action<Task> {
@@ -77,7 +79,7 @@ internal class LastLook(
         val configured = if (complementing && late.isEmpty() && unseen == null) {
             val copy = runCatching { File(test.systemProperties[AgentContract.COMPLEMENT_RECORD_PROPERTY].toString()).readText() }
                 .getOrNull()
-            configurationMoved(copy) { configurationOf(test, agentArgument, strict) }
+            configurationMoved(copy) { configurationOf(test, agentArgument, secretNames.getOrElse(emptyList()), strict) }
         } else {
             null
         }
@@ -115,7 +117,7 @@ internal class LastLook(
             test.logger.info("[yoriwake] ${test.path}: --fail-fast drops the results of tests that finish after the first failure, so this run leaves no selection record")
             return
         }
-        val failure = addLateConfiguration(mapDir) { configurationOf(test, agentArgument, strict) }
+        val failure = addLateConfiguration(mapDir) { configurationOf(test, agentArgument, secretNames.getOrElse(emptyList()), strict) }
         if (failure != null) {
             test.logger.info("[yoriwake] ${test.path}: the selection record's start could not be completed ($failure), so this run leaves no selection record")
             return

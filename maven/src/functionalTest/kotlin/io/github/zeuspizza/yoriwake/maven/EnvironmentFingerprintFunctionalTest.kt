@@ -627,6 +627,47 @@ class EnvironmentFingerprintFunctionalTest {
         assertContains(result.output, "demo-maven: environmentInclude holds '', which names nothing")
     }
 
+    @Test
+    fun `a passphrase of the invocation is kept under the key, or withheld once listed, and shown nowhere`(@TempDir dir: File) {
+        val key = mapOf("YORIWAKE_FINGERPRINT_KEY" to "0123456789abcdef0123456789abcdef")
+        val passphrase = "-Dgpg.passphrase=hunter2"
+        fun shownNowhere(project: File, output: String) = (output + libMap(project).walk().filter(File::isFile).joinToString("") { it.readText() }).let {
+            assertFalse("hunter" in it.replace(passphrase, ""), "the value is shown")
+            assertFalse(key.values.single() in it, "the key is shown")
+        }
+
+        val keyed = captured(File(dir, "keyed"), passphrase, environment = key)
+        assertContains(File(libMap(keyed), "environment-fingerprints.tsv").readText(), "sys:gpg.passphrase\thmac:")
+        val same = selecting(keyed, passphrase, environment = key)
+        assertEquals("narrowed", notes(keyed)["outcome"], same)
+        shownNowhere(keyed, same)
+        // Surefire writes every system property into one file for its fork, whose digest would be a guess's test.
+        assertFalse(Regex("read:\\S*/surefire").containsMatchIn(File(libMap(keyed), "test-inputs-blocks.tsv").readText()))
+        val keyless = selecting(keyed, passphrase)
+        assertEquals("environment-unrecorded", notes(keyed)["refusal-kind"], keyless)
+
+        val listed = captured(
+            File(dir, "listed"), passphrase, yoriwake = "<secretNames><name>gpg.passphrase</name></secretNames>",
+        )
+        assertContains(File(libMap(listed), "environment-fingerprints.tsv").readText(), "sys:gpg.passphrase\tset")
+        val changed = selecting(listed, "-Dgpg.passphrase=hunter3")
+        assertEquals("narrowed", notes(listed)["outcome"], changed)
+        shownNowhere(listed, changed.replace("-Dgpg.passphrase=hunter3", ""))
+    }
+
+    @Test
+    fun `the start file a cache of the maps keeps holds nothing of a listed file`(@TempDir dir: File) {
+        // Excluded in the clone alone, so git does not track it and the capture lists it.
+        val project = captured(dir, yoriwake = "<secretNames><name>.env</name></secretNames>") {
+            git(it, "init", "-q")
+            File(it, ".git/info/exclude").appendText(".env\n")
+            File(it, ".env").writeText("TOKEN=hunter2")
+        }
+        assertContains(File(project, ".yoriwake/yoriwake-capture-snapshot.pending").readText(), "\t.env\n")
+        val digest = MessageDigest.getInstance("SHA-256").digest("TOKEN=hunter2".toByteArray()).joinToString("") { "%02x".format(it) }
+        File(project, ".yoriwake").walk().filter(File::isFile).forEach { assertFalse(digest in it.readText(Charsets.ISO_8859_1), it.path) }
+    }
+
     private companion object {
         const val SYSTEM_PROPERTIES_FILE = "<systemPropertiesFile>../../local.properties</systemPropertiesFile>"
     }

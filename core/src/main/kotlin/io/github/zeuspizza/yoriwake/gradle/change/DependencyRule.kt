@@ -79,6 +79,9 @@ internal object DependencyRule {
         data class Differs(val kind: RefusalKind, val component: String) : Effect
 
         data class Unrecorded(val reason: String) : Effect
+
+        /** As far as could be compared nothing differs, and a value could not be: forces whatever the settings. */
+        data class Uncomparable(val reason: String) : Effect
     }
 
     /**
@@ -90,6 +93,7 @@ internal object DependencyRule {
         return when (inputs) {
             io.github.zeuspizza.yoriwake.gradle.capture.TestInputs.Verdict.Matches -> Effect.Same
             is io.github.zeuspizza.yoriwake.gradle.capture.TestInputs.Verdict.Unrecorded -> Effect.Unrecorded(inputs.reason)
+            is io.github.zeuspizza.yoriwake.gradle.capture.TestInputs.Verdict.Uncomparable -> Effect.Uncomparable(inputs.reason)
             is io.github.zeuspizza.yoriwake.gradle.capture.TestInputs.Verdict.Changed -> Effect.Differs(
                 if (inputs.component.startsWith(io.github.zeuspizza.yoriwake.gradle.capture.TestInputs.DEPENDENCY_OUTPUT)) {
                     RefusalKind.BUILD_EDIT_DEPENDENCY_OUTPUTS
@@ -212,6 +216,9 @@ internal object DependencyRule {
         val named = candidates.joinToString()
         when (val judged = runCatching(effect).getOrElse { Effect.Unrecorded("what the test task runs its tests with could not be read ($it)") }) {
             is Effect.Unrecorded -> return if (inputs.context.narrowDependencies) null else Verdict.Forced(
+                RefusalKind.BUILD_EDIT_INPUTS_UNRECORDED, "$named changed, and ${judged.reason}",
+            )
+            is Effect.Uncomparable -> return Verdict.Forced(
                 RefusalKind.BUILD_EDIT_INPUTS_UNRECORDED, "$named changed, and ${judged.reason}",
             )
             is Effect.Differs -> return Verdict.Forced(

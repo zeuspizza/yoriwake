@@ -61,7 +61,6 @@ internal object IsolatedCompanion {
             task.failFast = source.failFast
             copyUnlessFixed(task, "timeout", task.timeout, source.timeout) { it }
             task.workingDir = source.workingDir
-            task.environment = source.environment
             copyUnlessFixed(task, "javaLauncher", task.javaLauncher, source.javaLauncher) { it.metadata.installationPath.asFile }
             // The test task's own arguments carry its assertion switch.
             task.enableAssertions = false
@@ -74,6 +73,8 @@ internal object IsolatedCompanion {
             val pending = File(map, IsolatedPick.PENDING_FILE)
             val arguments = IsolatedArguments.of(project)
             task.usesService(arguments)
+            val environment = IsolatedEnvironment.of(project)
+            task.usesService(environment)
             val ran = ranMarker(CoverageDecoder.recordsDir(map))
             task.onlyIf("the test task recorded and the budget picked test classes") {
                 pending.isFile && arguments.get().has(map) && ran.isFile
@@ -85,6 +86,7 @@ internal object IsolatedCompanion {
                 // The test task's arguments as its JVMs started: its system properties, the agent and
                 // JaCoCo's; a debugger agent was left out of them.
                 task.jvmArgs(arguments.get().take(map) ?: throw IllegalStateException("${task.path} was handed no JVM arguments"))
+                task.environment = environment.get().take(map) ?: throw IllegalStateException("${task.path} was handed no environment")
                 task.maxParallelForks = minOf(forks?.resolve() ?: IsolatedPick.DEFAULT_FORKS, Runtime.getRuntime().availableProcessors())
                 val parallel = task.maxParallelForks
                 task.addTestListener(object : TestListener {

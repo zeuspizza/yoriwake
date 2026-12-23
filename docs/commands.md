@@ -196,7 +196,8 @@ The extension, `yoriwake { }` in the build script of each project that applies t
 | `stampedFiles` | `List<String>` | empty | Globs of build output on the test classpath stamped on every build that no test depends on: a changed one is no change. See [Generated files on the test classpath](reference.md#generated-files-on-the-test-classpath). |
 | `stampedConstants` | `List<String>` | empty | `<class>#<field>` compile-time constants stamped on every build that no test depends on: a class whose only change is their values is no change. See [Constants stamped on every build](reference.md#constants-stamped-on-every-build). |
 | `environmentInclude` | `List<String>` | empty | Environment variables compared besides `TZ`, `LANG` and `LC_ALL`. See [The environment fingerprint](reference.md#the-environment-fingerprint). |
-| `systemPropertyIgnore` | `List<String>` | empty | System properties left out of that comparison. Does not keep a secret out of the map: see [The environment fingerprint](reference.md#the-environment-fingerprint). |
+| `systemPropertyIgnore` | `List<String>` | empty | System properties left out of that comparison. Does not keep a secret out of the map: see [Secrets in a map](reference.md#secrets-in-a-map). |
+| `secretNames` | `List<String>` | empty | Variables, properties, options and files whose values the map keeps no guessable digest of: under `YORIWAKE_FINGERPRINT_KEY` when it is set, else only whether each is set. See [Secrets in a map](reference.md#secrets-in-a-map). |
 | `dependsOn` | `List<String>` | empty | `task=glob` entries: paths a `Test` task's tests depend on where coverage cannot see; a changed one runs that task in full, or with `task=glob{pattern,...}` only the tests the patterns name. |
 | `largeChangeThreshold` | `Int` | `5000` | Above this many changed paths, run every test without analysing the change. |
 | `narrowPlainRunners` | `Boolean` | `false` | Let a selecting run of a plain JUnit 4 task (`useJUnit()`) leave out whole test classes. |
@@ -300,7 +301,7 @@ Maven) warn about it, naming the
 entry and its task, or the tag, a test class carrying it and how many do; they never fail the
 build. Tags are seen only by the test JVM, so explain reports them as the last test run saw them.
 
-`environmentInclude` and `systemPropertyIgnore` take names, `*` matching any characters; an empty
+`environmentInclude`, `systemPropertyIgnore` and `secretNames` take names, `*` matching any characters; an empty
 entry or one of only `*` fails the build. See [The environment
 fingerprint](reference.md#the-environment-fingerprint).
 

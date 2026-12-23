@@ -40,8 +40,10 @@ import io.github.zeuspizza.yoriwake.gradle.capture.MapLocation
 import io.github.zeuspizza.yoriwake.gradle.capture.Schedule
 import io.github.zeuspizza.yoriwake.gradle.capture.ScheduleSource
 import io.github.zeuspizza.yoriwake.gradle.capture.SelectionRecord
+import io.github.zeuspizza.yoriwake.gradle.capture.NamedText
 import io.github.zeuspizza.yoriwake.gradle.capture.StartOptions
 import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
+import io.github.zeuspizza.yoriwake.gradle.capture.ValueDigests
 import io.github.zeuspizza.yoriwake.gradle.capture.writeAtomically
 import io.github.zeuspizza.yoriwake.gradle.change.CaptureStart
 import io.github.zeuspizza.yoriwake.gradle.change.CaptureStartSource
@@ -154,6 +156,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
             project.rootDir.absolutePath,
             project.gradle.gradleUserHomeDir.absolutePath,
             System.getProperty("user.home").orEmpty(),
+            secretNames = values[SettingsCatalog.secretNames],
         )
 
         // One instance for the whole build, so git questions are asked once rather than per `Test`
@@ -428,7 +431,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         recordTaskFacts(test, mapDir)
         if (runPlan.declines.isEmpty()) {
             // Registered before the marker's deletion, so it runs after it and may write one.
-            if (runPlan.complementing) configureComplement(project, test, mapDir, runPlan, agent, buildMemo, lineEndingsStrict, buildOutputStrict, strictStart)
+            if (runPlan.complementing) configureComplement(project, test, mapDir, runPlan, agent, buildMemo, lineEndingsStrict, buildOutputStrict, strictStart, environment.secretNames)
             // One a declined run left when its decode never ran must not discard this capture.
             val leftAlone = declinedLeftAloneMarker(recordsDir)
             test.doFirst(YORIWAKE_ACTION) { leftAlone.delete() }
@@ -445,7 +448,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         // was asked to select, so tests named on it still run as named.
         if (runPlan.asked != RunPlan.Kind.RECORD) declineNamedTests(test, mapDir, fromBuildScript, runPlan.observing)
         reportResolvedConfiguration(project, test, mapDir, scopeOutcome, fromBuildScript)
-        if (selecting) startSelectionRecord(project, test, mapDir, agent, lineEndingsStrict, strictStart, buildOutputStrict)
+        if (selecting) startSelectionRecord(project, test, mapDir, agent, lineEndingsStrict, strictStart, buildOutputStrict, environment.secretNames)
         // Next to last, so its action runs before every other one: the mode the test JVM and every
         // capture decision read is the one this run decided, whatever a build script set there.
         val decidedMode = Strictness.OPTIMISTIC.token().takeIf { selecting && settings.mode == Strictness.OPTIMISTIC }
@@ -455,6 +458,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 test.setSystemProperties(test.systemProperties - MODE_PROPERTY + listOfNotNull(decidedMode?.let { MODE_PROPERTY to it }))
             }
         }
+        // Before any action that would use the key: each reads a failure as something it could not compare.
+        test.doFirst(YORIWAKE_ACTION) { if (!declinedUnderDevelocity(test)) requireUsableKey() }
         // Last, so its action runs first; every other action returns on it. See declinedUnderDevelocity.
         declineUnderDevelocity(project, test, mapDir)
         // Decided at execution time, since Gradle applies --tests after afterEvaluate. A filter of
@@ -495,6 +500,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 optimistic = selecting && settings.mode == Strictness.OPTIMISTIC,
                 fullRunPolicy = values[SettingsCatalog.fullRunBranches].isNotEmpty() || schedule.set,
                 ideStateStrict = values[SettingsCatalog.ideStateStrict],
+                secretNames = environment.secretNames,
+                secretFiles = secretFiles(project),
                 notWholeTask = notWholeTask,
                 unionFilter = unionFilter,
             ),
@@ -679,18 +686,22 @@ internal class TestTaskWiring(internal val settings: Settings) {
         val inputsPending = File(mapDir, TestInputs.PENDING_FILE)
         val fullRunMarker = fullRunMarker(CoverageDecoder.recordsDir(mapDir))
         val rootDir = test.project.rootDir
+        val secretFiles = secretFiles(test.project)
         test.doFirst(YORIWAKE_ACTION) {
             pending.delete()
             inputsPending.delete()
+            ValueDigests.takeGuessable(mapDir)
             if (declinedUnderDevelocity(test)) return@doFirst
             if (selecting && !fullRunMarker.isFile) return@doFirst
+            val protection = rules.protection(files = secretFiles.get())
             // None recorded: the next selecting run runs everything and records one.
-            runCatching { EnvironmentFingerprint.writePending(mapDir, environmentView(test, strict = strictStart), rules) }
+            runCatching { EnvironmentFingerprint.writePending(mapDir, environmentView(test, strict = strictStart), rules, protection) }
                 .onFailure { test.logger.info("[yoriwake] ${test.path}: no environment fingerprint recorded ($it)") }
             // None recorded: until the next capture records one, a build file's edit forces, or with
             // narrowDependencies is judged by its text.
-            runCatching { TestInputs.writePending(mapDir, testInputsView(test, rootDir, outputs.orNull), rules) }
+            runCatching { TestInputs.writePending(mapDir, testInputsView(test, rootDir, outputs.orNull), rules, protection) }
                 .onFailure { test.logger.info("[yoriwake] ${test.path}: no test inputs recorded ($it)") }
+            runCatching { ValueDigests.writeGuessable(mapDir, protection.guessable) }
         }
     }
 
@@ -927,6 +938,8 @@ internal class TestTaskWiring(internal val settings: Settings) {
         test.inputs.property("yoriwake.nativeTestIds", imageBuild).optional(true)
         val arguments = IsolatedArguments.of(project)
         test.usesService(arguments)
+        val environment = IsolatedEnvironment.of(project)
+        test.usesService(environment)
         test.doFirst(YORIWAKE_ACTION) {
             pending.delete()
             if (test.systemProperties[RECORDS_DIR_PROPERTY]?.toString().isNullOrEmpty()) return@doFirst
@@ -964,7 +977,10 @@ internal class TestTaskWiring(internal val settings: Settings) {
                 )
                 return@doFirst
             }
-            val handOver = { arguments.get().handOver(mapDir, IsolatedPick.withoutDebugger(test.allJvmArgs)) }
+            val handOver = {
+                environment.get().handOver(mapDir, test.environment)
+                arguments.get().handOver(mapDir, IsolatedPick.withoutDebugger(test.allJvmArgs))
+            }
             // Both done before anything is left out: without either, the companion cannot run them.
             val written = runCatching {
                 writeAtomically(pending, pick.encode())
@@ -1231,9 +1247,9 @@ internal class TestTaskWiring(internal val settings: Settings) {
      */
     private fun startSelectionRecord(
         project: Project, test: Test, mapDir: File, agent: File?, lineEndingsStrict: Boolean, strictStart: StrictStart,
-        buildOutputStrict: Boolean,
+        buildOutputStrict: Boolean, secretNames: List<String>,
     ) {
-        val identity = StampIdentity.of(project, test, agent, lineEndingsStrict, strictStart, mapDir.takeIf { buildOutputStrict })
+        val identity = StampIdentity.of(project, test, agent, lineEndingsStrict, strictStart, mapDir.takeIf { buildOutputStrict }, secretNames)
         test.doFirst(YORIWAKE_ACTION) {
             File(mapDir, SelectionRecord.START_FILE).delete()
             if (declinedUnderDevelocity(test)) return@doFirst
@@ -1438,6 +1454,7 @@ internal class StampIdentity(
     private val strictStart: StrictStart,
     /** The map whose files read by path are part of the stamp, under `buildOutputStrict`; else null. */
     private val readsOf: File?,
+    private val secretNames: List<String>,
 ) : java.io.Serializable {
 
     /** [again]: every transformed jar read anew, as for a complement, which nothing checks after this. */
@@ -1452,7 +1469,7 @@ internal class StampIdentity(
             // Unknown reads as a root no build has, so it never matches.
             buildRoot = buildRoot ?: "?${rootDir.absolutePath}",
             buildPath = buildPath,
-            configuration = configurationOf(test, agentArgument, strictStart),
+            configuration = configurationOf(test, agentArgument, secretNames, strictStart),
             readByPath = readsOf?.let { map -> { recorded -> ReadByPath.stamp(map, rootDir, TrackedText(rootDir, byBytes = lineEndingsStrict), recorded) } },
         ) {
             SelectionRecord.classpathDigest(
@@ -1463,19 +1480,22 @@ internal class StampIdentity(
     }
 
     companion object {
-        fun of(project: Project, test: Test, agent: File?, lineEndingsStrict: Boolean, strictStart: StrictStart, readsOf: File?) = StampIdentity(
+        fun of(project: Project, test: Test, agent: File?, lineEndingsStrict: Boolean, strictStart: StrictStart, readsOf: File?, secretNames: List<String>) = StampIdentity(
             project.rootDir, test.path, project.buildTreePath, project.gradle.gradleUserHomeDir,
-            agent?.let(AgentJar::argument), lineEndingsStrict, TransformDigests.usedBy(test, project), strictStart, readsOf,
+            agent?.let(AgentJar::argument), lineEndingsStrict, TransformDigests.usedBy(test, project), strictStart, readsOf, secretNames,
         )
     }
 }
 
 /**
  * The stamp's digest of [test]'s configuration as it is when called, leaving out [agentArgument],
- * the plugin's own `-javaagent` argument. Read where a run starts and again by [LastLook]. A setting
- * of [strict] that is on is part of it, so a record made without one is not used by a run with it.
+ * the plugin's own `-javaagent` argument, and the values [secretNames] and the key hide. Read where a
+ * run starts and again by [LastLook]. A setting of [strict] that is on is part of it, so a record made
+ * without one is not used by a run with it.
  */
-internal fun configurationOf(test: Test, agentArgument: String?, strict: StrictStart = StrictStart()): String = SelectionRecord.configurationDigest(
+internal fun configurationOf(
+    test: Test, agentArgument: String?, secretNames: List<String>, strict: StrictStart = StrictStart(),
+): String = SelectionRecord.configurationDigest(
     test.systemProperties,
     // Every argument the test JVM starts with, those of argument providers included, but the agents
     // and properties the plugin and JaCoCo set by run kind.
@@ -1488,7 +1508,27 @@ internal fun configurationOf(test: Test, agentArgument: String?, strict: StrictS
         test.filter.excludePatterns.sorted().map { "filter.exclude $it" } +
         strict.names.map { "strict $it" },
     frameworkFilter(test),
+    ValueDigests.Protection(secretNames, ValueDigests.key()),
 )
+
+/**
+ * What any project of the build lists in `secretNames`: each map records the files of the whole root,
+ * and one a project names as secret is as readable in another's.
+ */
+internal fun secretFiles(project: Project): Provider<List<String>> = project.provider {
+    project.rootProject.allprojects.flatMap { each ->
+        each.extensions.findByType(YoriwakeExtension::class.java)?.secretNames?.orNull.orEmpty()
+    }.map(String::trim).distinct().sorted()
+}
+
+/** Fails the build on a [ValueDigests.KEY_VARIABLE] too short to protect anything. */
+internal fun requireUsableKey() {
+    try {
+        ValueDigests.key()
+    } catch (short: IllegalArgumentException) {
+        throw org.gradle.api.InvalidUserDataException(short.message.orEmpty())
+    }
+}
 
 /**
  * The digest of [test]'s own filter as it stands when called: its patterns and the framework's
@@ -1715,9 +1755,14 @@ internal fun testInputsView(test: Test, rootDir: File, dependencyOutputs: Set<Fi
  */
 internal fun testInputsSettings(
     test: Test, rootDir: File, allJvmArgs: List<String> = test.allJvmArgs, jdk: (File) -> String? = JdkInstall::digestOf,
-): Map<String, String> {
+): TestInputs.View {
     val root = rootDir.absoluteFile.normalize()
     val components = sortedMapOf<String, String>()
+    val named = mutableMapOf<String, List<NamedText.Span>>()
+    fun put(component: String, text: NamedText) {
+        components[component] = text.text
+        if (text.spans.isNotEmpty()) named[component] = text.spans
+    }
     // A task path a nested input's description names: an isolated capture runs a companion task.
     fun text(value: Any?): String = (if (value is Provider<*>) value.orNull else value).toString().replace(test.path, "<task>")
     components[GRADLE_VERSION] = org.gradle.util.GradleVersion.current().version
@@ -1726,7 +1771,7 @@ internal fun testInputsSettings(
         val shown = text(value)
         // An object without content of its own: its nested properties carry what it holds.
         if (IDENTITY.containsMatchIn(shown)) return@forEach
-        components["property:$name"] = if (name == LAUNCHER_METADATA) byJdkFiles(test, shown, jdk) else shown
+        put("property:$name", NamedText.read(if (name == LAUNCHER_METADATA) byJdkFiles(test, shown, jdk) else shown))
     }
     components["setting:workingDir"] = test.workingDir.absoluteFile.normalize().let { if (it.startsWith(root)) it.relativeTo(root).invariantSeparatorsPath else it.path }
     components["setting:failFast"] = test.failFast.toString()
@@ -1736,17 +1781,18 @@ internal fun testInputsSettings(
     components["setting:forkEvery"] = test.forkEvery.toString()
     components["setting:maxParallelForks"] = test.maxParallelForks.toString()
     val arguments = JvmArgFiles.expand(allJvmArgs, test.workingDir).filterNot(::ownAgent)
-    components["jvm-args"] = arguments.filterNot { it.startsWith("-D") }.joinToString("\u0000")
+    put("jvm-args", NamedText.ofArguments(arguments.filterNot { it.startsWith("-D") }))
     // Every system property but yoriwake's, those systemPropertyIgnore leaves out of the environment
     // fingerprint included: a build edit that changes one reaches the tests all the same.
-    components["system-properties"] = arguments.filter { it.startsWith("-D") && !it.startsWith("-Dyoriwake.") }.sorted().joinToString("\u0000")
-    val daemon = System.getenv()
-    test.environment.forEach { (name, value) ->
+    put("system-properties", NamedText.ofArguments(arguments.filter { it.startsWith("-D") && !it.startsWith("-Dyoriwake.") }.sorted()))
+    // The key is no input of the tests, and this view can be stored with a task.
+    val daemon = System.getenv().filterKeys { !ValueDigests.isKeyVariable(it) }
+    test.environment.filterKeys { !ValueDigests.isKeyVariable(it) }.forEach { (name, value) ->
         val now = value?.toString().orEmpty()
-        if (daemon[name] != now) components["env:$name"] = now
+        if (daemon[name] != now) put("env:$name", NamedText.read(now))
     }
     daemon.keys.filterNot { it in test.environment }.forEach { components["env-removed:$it"] = "-" }
-    return components
+    return TestInputs.View(components, plain = setOf(GRADLE_VERSION), named = named)
 }
 
 /**
@@ -1755,10 +1801,11 @@ internal fun testInputsSettings(
  * once the tasks that make them ran.
  */
 internal fun testInputsView(
-    settings: Map<String, String>, rootDir: File, dependencyOutputs: Set<File>?, inputs: Set<File>, classpath: Set<File>,
+    settings: TestInputs.View, rootDir: File, dependencyOutputs: Set<File>?, inputs: Set<File>, classpath: Set<File>,
 ): TestInputs.View {
     val root = rootDir.absoluteFile.normalize()
-    val components = settings.toSortedMap()
+    val components = settings.components.toSortedMap()
+    val named = settings.named.toMutableMap()
     val owned = classpath.map { it.absoluteFile.normalize() }
     val outside = sortedSetOf<String>()
     inputs.map { it.absoluteFile.normalize() }.filter { file -> owned.none { file.startsWith(it) } }.forEach { file ->
@@ -1778,10 +1825,17 @@ internal fun testInputsView(
         // Outside the root by path and content alike, homes replaced by the record's rules; a task
         // with no outputs by its path, so a task that starts writing nothing shows.
         val outside = elsewhere.flatMap { file -> if (file.isDirectory) file.walk().filter(File::isFile).toList() else listOf(file) }
-            .map { it.path + "=" + TestInputs.contentOf(it) }.sorted()
-        if (outside.isNotEmpty()) components[TestInputs.DEPENDENCY_OUTPUT + "outside-root"] = outside.joinToString("\u0000")
+            .map { it.path to TestInputs.contentOf(it) }.sortedBy { (path, content) -> "$path=$content" }
+        if (outside.isNotEmpty()) NamedText.Builder().apply {
+            outside.forEachIndexed { i, (path, content) ->
+                append(if (i > 0) "\u0000$path=" else "$path=").named(listOfNotNull(File(path).relativeToOrNull(root)?.invariantSeparatorsPath, File(path).invariantSeparatorsPath), file = true) { append(content) }
+            }
+        }.build().let { text ->
+            components[TestInputs.DEPENDENCY_OUTPUT + "outside-root"] = text.text
+            named[TestInputs.DEPENDENCY_OUTPUT + "outside-root"] = text.spans
+        }
     }
-    return TestInputs.View(components, plain = setOf(GRADLE_VERSION))
+    return settings.copy(components = components, named = named)
 }
 
 private const val GRADLE_VERSION = "gradle.version"
@@ -1829,7 +1883,8 @@ internal fun environmentView(
     return EnvironmentFingerprint.View(
         metadata?.javaRuntimeVersion, metadata?.vendor, test.executable,
         System.getProperty("os.name"), System.getProperty("os.arch"),
-        JvmArgFiles.expand(allJvmArgs, test.workingDir), test.environment.mapValues { it.value?.toString().orEmpty() },
+        // Without the key: this view is stored with the explain task.
+        JvmArgFiles.expand(allJvmArgs, test.workingDir), test.environment.filterKeys { !ValueDigests.isKeyVariable(it) }.mapValues { it.value?.toString().orEmpty() },
         plain = agents?.let { strict.components(it.foreign, LastLook.isWrapped(LastLook.actionNames(test)), it.reviewed) }.orEmpty(),
     )
 }

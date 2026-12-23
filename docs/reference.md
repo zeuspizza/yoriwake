@@ -634,8 +634,8 @@ per-build value, such as the CI-friendly `revision` set to `1.0.$BUILD`, belongs
 `<environmentVariables>`.
 
 This comparison never stores, prints or logs a property's or variable's value: each is kept as a
-SHA-256 digest salted with 32 random bytes the map's first recording created (`fingerprint-salt`).
-Before a value is digested, the root project's directory, the Gradle user home and the user's home
+SHA-256 digest salted with 32 random bytes the map's first recording created (`fingerprint-salt`),
+or, for a secret, as [Secrets in a map](#secrets-in-a-map) says. Before a value is digested, the root project's directory, the Gradle user home and the user's home
 directory are replaced by placeholders, so a checkout in another directory or on another runner is
 no change. So is the build JVM's OS version (`os.version`), as a User-Agent string or a banner can
 carry it: the OS is compared by name and architecture, not by version, so a runner with another
@@ -676,42 +676,125 @@ yoriwake {
 
 List a variable only when tests behave differently by its value, and never one whose value differs
 between the build that saves the map and the builds that restore it, such as `GITHUB_REF`: a pull
-request's capture is never saved, so every pull request build would run everything. Never list a
-secret. The salt travels with the map, so whoever restores the map can test guesses against a
-listed variable's digest; under the CI recipes that includes a pull request's build. System
-properties are compared without being listed, so a property that carries a secret (a password, a
-token) is digested the same way.
+request's capture is never saved, so every pull request build would run everything.
 
-**`systemPropertyIgnore` does not keep a secret out of the map.** It leaves the property out of this
-comparison and its digests, and out of nothing else:
+### Secrets in a map
 
-- On Gradle the value is still part of the digests [build file edits](#build-file-edits) are judged
-  by, which the map stores.
-- On Maven it is still part of those digests when it is in the `argLine`, in the test execution's
-  configuration (`systemPropertyVariables` included) or in that of a plugin execution before it, or
-  when it is a property Surefire reads by name. Any other `-D` of the invocation is left out of
-  them.
-- `selection.tsv`, which a selecting run that narrowed writes in the map's directory, holds an
-  unsalted digest of the task's configuration, its system properties included; on Maven, of every
-  `-D` of the invocation but the switches left out above, whether or not the tests are given it.
-- On Gradle, a recording with `isolatedCaptureBudget` by 0.7.0 to 0.11.0 that was killed can have
-  left the test JVM's arguments as they are in `isolated-pick.jvm-args`, in the map's directory. The
-  next run of the test task with yoriwake on deletes the file there, not in a cache or an artifact.
+A map holds no value, only digests, and whoever reads the map can test a guess against most of
+them: the salt is in the map, and some digests have none. A random token cannot be guessed; a
+password or a short code can. Under the CI recipes a pull request's build reads the map, a fork's
+included. Name such values in `secretNames`:
 
-To keep a secret out, let the tests read it from an environment variable the CI job sets, and keep
-that variable out of the build: no build script or POM reads it, sets it or declares it as an input,
-and no name or glob in `environmentInclude` matches it. The map then holds its name at most.
-`yoriwakeExplain<Task>` lists it as read and not compared: leave it so. Do not pass the secret as a
-system property, a JVM argument or, on Maven, a `-D` or in `.mvn/maven.config`, and do not put it in
-a file in the checkout, which the map can hold a digest of too, some unsalted.
+```kotlin
+yoriwake {
+    secretNames.addAll("DATABASE_URL", "ldap.*")   // `*` matches any characters
+}
+```
 
-Where that is not possible, treat the map and `selection.tsv` as sensitive: keep them out of caches
-and artifacts that people or builds without the secret can read, pull requests from forks included.
+A name is an environment variable's, a system property's, an option's (`password` in
+`-javaagent:probe.jar=password=...`), or a file's: its path from the root project
+(`local.properties`), or a glob of such paths in which `*` stays within one directory
+(`**/*.keystore`). A file listed in one project is hidden in the maps of all the build configures.
+The value of a listed name is kept as whether it is set, empty or unset, so **a listed secret whose
+value changes runs no test**.
 
-What was recorded before such a change keeps its digests. Once every branch that saves a map has the
-change, delete the maps (`.gradle/yoriwake`, on Maven `.yoriwake/yoriwake`), any copy of them, and
-the stored caches and artifacts that hold one. Replace the secret if anyone who should not have it
-could read one of them.
+To compare secrets still, give the builds a key, as a CI secret in the environment variable
+`YORIWAKE_FINGERPRINT_KEY` (`openssl rand -hex 32` makes one):
+
+```yaml
+- run: ./gradlew test -Pyoriwake.select
+  env:
+    YORIWAKE_FINGERPRINT_KEY: ${{ secrets.YORIWAKE_FINGERPRINT_KEY }}
+```
+
+Each secret is then kept as a digest only that key can recompute (HMAC-SHA256). yoriwake reads the
+key from the environment alone, writes it nowhere, and fails the build when it is shorter than 32
+characters or repeats fewer than 8. An empty one, which GitHub gives a fork's pull request, is no key.
+
+With a key, names that look secret are kept under it without being listed: those with a word such
+as `password`, `passphrase`, `secret`, `token` or `credentials`, or `api`, `access`, `private`,
+`signing` or `encryption` before `key` (`DB_PASSWORD`, `apiToken`; not `PWD` or
+`tokenizer.path`), and files named `.env` or `.env.*`. Without a key they stay guessable digests,
+as in every earlier release, and a recording names up to five of them. The rule reads names only: list the property or variable whose value is a
+URL with a password in it (`https://user:password@host`).
+
+| Recorded | A build with the key | A build without it (a fork, a laptop) |
+|---|---|---|
+| not secret, or before the names were listed or the key was set | compared | compared |
+| under a key | compared | the secret unset or empty here: differs, runs everything. Set here: cannot be compared, runs everything (`environment-unrecorded`, or `build-edit-inputs-unrecorded` for a build edit) |
+| under another key | runs everything until the next recording | runs everything |
+| listed, without a key | set, empty or unset only | the same |
+| listed, without a key, in a text that does not say where it ends (`token=abc,debug`, `token=abc@host/v1`: anything but letters, digits, `_`, `.`, `-` and `=` at its end), or equal to another value the POM writes at a place of that name | runs everything (`environment-unrecorded`, or `build-edit-inputs-unrecorded` for a build edit) | the same |
+
+A file recorded under a key counts as changed where it cannot be compared, and so does a listed file
+git tracks that had an uncommitted edit when the map was recorded without a key. If your builds give a
+secret-named value to everyone, such as a test database's password in the build script, a key makes
+every build without it run everything: leave the key out, and the value is compared as any other.
+
+What a map and `selection.tsv` hold a digest of:
+
+- system properties, `environmentInclude`'s variables, and every variable the build sets on the
+  test task, listed or not. Where the build sets any (`environment("MODE", "x")`), a reused
+  configuration cache entry starts the tests with all of the environment as it was when the entry
+  was stored: a variable that changed since, such as a rotated secret, is then digested too, with
+  its old value. Name it in `secretNames`;
+- what [build file edits](#build-file-edits) are judged by: the system properties together, those
+  `systemPropertyIgnore` leaves out included (**it keeps no secret out of the map**), the JVM
+  arguments, the task's inputs (`inputs.property("apiToken", ...)`), and on Maven the configuration
+  of the plugins that ran before the tests;
+- the content of files git does not track, some without a salt;
+- in `selection.tsv`, the test task's system properties, JVM arguments and filters, without a salt.
+
+A secret inside one of these is found by the name of its variable, property, option, or element or
+attribute of a plugin's configuration, by the `<name>` beside a `<value>`, as `name=value` inside a
+text, and on Maven where the POM or a parent wrote `${...}` for it. Only the secret is then hidden,
+and the text around it is still compared. Not found:
+
+- one that follows its option as a separate argument (`--password`, then the value), or is written
+  without `=` right after its name (`password = x`, `{"password": "x"}`, `ds[0].password=x`);
+- one a Gradle build script, or a profile in Maven's `settings.xml`, passes on under another name;
+- the rest of a value that itself holds a separator and `name=`, or a space and `-`;
+- on Maven, one that changes on its way: a quote or a space in it in an `argLine`, or a `${...}` in it;
+- inside a text, one whose name holds anything but letters, digits, `_`, `.` and `-` (`db/pin=x`).
+
+A name found inside a value is stored and printed as it is written: list the whole property when
+its value can hold a piece of a secret followed by `=`.
+
+List the name of the whole variable or property the tests get it by. A secret equal to another part
+of the same text can be guessed from where it is missing.
+
+Not protected, listed or not, and with a key or without:
+
+- **Files on the test classpath.** `resource-digests` holds an unsalted digest of each file there
+  that is no class, other files hold digests of the classes, and `selection.tsv` one of the whole
+  classpath: a secret the build compiles or
+  filters into its output (`BuildConfig.API_KEY`, a filtered `application.properties`) can be
+  guessed from the map. Selection needs these exact, and the value is readable in the built
+  artifact. Give tests such a secret when they run instead.
+- **A secret inside a file,** unless you list the file.
+- **The inputs of a task without outputs that the test task depends on,** files included: the map
+  holds one digest of them together.
+- **Names**: of tests, classes, paths and variables, and whether a secret is set.
+
+Cache `.gradle/yoriwake`, never all of `.gradle`: Gradle itself keeps the test tasks' system
+properties as plain text in `.gradle/<version>/executionHistory`, and its configuration cache holds the
+environment of a build that ran `yoriwakeExplain<Task>`, without yoriwake's key.
+
+The test JVM inherits `YORIWAKE_FINGERPRINT_KEY`, as it does any variable of the job. The most
+private choice stays to let tests read a secret from a variable of the CI job that no build script
+or POM reads and `environmentInclude` does not list: the map then holds its name at most.
+`yoriwakeExplain<Task>` names such a variable apart from those it suggests listing.
+
+A recording with `isolatedCaptureBudget` on Gradle by 0.7.0 to 0.11.0 that was killed can have left
+the test JVM's arguments as they are in `isolated-pick.jvm-args`, in the map's directory. The next run
+of the test task with yoriwake on deletes the file there, not in a cache or an artifact.
+
+A map recorded earlier keeps working and keeps its digests until the next recording of the whole
+task. After listing a name or setting a key, let the default branch record, delete the older cache
+entries (`gh cache delete`) and artifacts, and change the secret if it could be guessed.
+[`yoriwakeDoctor`](#checking-a-build-before-its-first-run)
+names the variables, properties and files it still finds in a map. It cannot see one inside another
+value, such as an agent's option, so finding none does not clear a map recorded before.
 
 ## What coverage does not record
 
@@ -2197,13 +2280,9 @@ What the check cannot cover:
 - **Other build-cache entries.** The verdict keys only the selecting test task's result; compiled
   classes restored from a cache a pull request wrote are outside it.
 
-A restored map can also be read. Besides which tests reach which classes, it holds digests, some
-salted (with their salt) and some not, of values and files the test task runs with: its system
-properties, JVM arguments and other inputs, the variables `environmentInclude` lists and those the
-build sets for the tests, on Maven the configuration of the plugins that ran before them, and files
-git does not track. Whoever restores it, a pull request's build included, can check a guessed value
-against them, and `systemPropertyIgnore` does not prevent that. What to do about a secret is in
-[The environment fingerprint](#the-environment-fingerprint).
+A restored map can also be read. Besides which tests reach which classes, it holds digests of what
+the test task runs with, and whoever restores it, a pull request's build included, can check a
+guessed value against those not named as secret. See [Secrets in a map](#secrets-in-a-map).
 
 ## Try it without editing your build
 
@@ -2488,6 +2567,10 @@ one changed class reaches, how many test classes shared a JVM, and the size of a
 builds the test classpath to scan it, runs no test, and writes nothing but `doctor.json` beside each
 task's map. `yoriwakeDoctor<Task>` checks one test task. On Maven it is
 `mvn package -DskipTests yoriwake:doctor`, and the map directory to cache is `.yoriwake`.
+
+It also names what the map holds a guessable digest of although its name is a secret's
+(`secret-digested`), up to five, with the line that keeps it out: see
+[Secrets in a map](#secrets-in-a-map).
 
 Each finding is one line: its severity (`BLOCKS`, `widens`, `narrows`, `ok`), what was found, and on
 the next line what to do about it. The tokens are in the [contract](contract.md#published-tokens).
@@ -2795,9 +2878,11 @@ element.
   Opening a file through `java.nio.file` counts as a read even to write it. So have the tests
   write outside the build directory, or list a file no test outcome depends on in `stampedFiles`.
   One a test deletes again counts for nothing while it stays gone; one the build then writes
-  again runs its readers. A complement run leaves a test out only while each file the selecting
-  run's map names holds what that run saw; one written while the map's tests ran, or read only by
-  a test the map does not hold, is not compared. On Gradle a test task whose files changed is not
+  again runs its readers. One named as [secret](#secrets-in-a-map) is kept without a digest, as
+  these have no salt: the tests that read it run on every selecting run too. A complement run
+  leaves a test out only while each file the selecting run's map names holds what that run saw; one
+  written while the map's tests ran, one named as secret, or one read only by a test the map does
+  not hold, is not compared. On Gradle a test task whose files changed is not
   up to date, and the results of a task whose tests read such files, or whose map does not say,
   are kept out of the build cache. Set it on the runs that record too: a map recorded without it
   runs every test (`classpath-files-unrecorded`) until one is recorded with it. What stays
@@ -2929,7 +3014,8 @@ lifecycle: its version, plugin dependencies and configuration (JaCoCo's left out
 resolved against the properties set before any plugin ran. A value that differs on every build, such as
 `${maven.build.timestamp}` in a jar manifest, makes every POM edit run the tests of the executions
 after it.
-The versions are kept as they are, every other value as a digest salted per map. System properties
+The versions are kept as they are, every other value as a digest salted per map, or for a secret as
+[Secrets in a map](#secrets-in-a-map) says. System properties
 are in this record as well as the [environment fingerprint](#the-environment-fingerprint), those
 `systemPropertyIgnore` leaves out included: a build edit that changes one gives
 `build-edit-inputs-changed`. The variables `environmentInclude` lists are the fingerprint's alone.
@@ -3482,6 +3568,9 @@ jobs:
       - run: ./gradlew test -Pyoriwake.complement=${{ runner.temp }}/yoriwake
 ```
 
+The record holds secrets under the [key](#secrets-in-a-map) the selecting job had: give both jobs
+`YORIWAKE_FINGERPRINT_KEY` or neither, or the complement runs everything.
+
 A matrix leg the stamp cannot tell apart from another, such as one set only by an environment
 variable, needs a record per leg: name the artifact after the leg, and restore that leg's.
 
@@ -3609,8 +3698,9 @@ the Gradle plugin.
   each), `largeChangeThreshold`, `fullRunEveryBuilds`, `fullRunEveryDays`. `<alwaysRun>` (one
   `<pattern>` each, `@` and an annotation's full name pinning every test class carrying it) is read
   per module, beside `-Dyoriwake.alwaysRun`; a pattern that pins every test fails the build, as on
-  Gradle. `<environmentInclude>` and `<systemPropertyIgnore>` (one name
-  per child element, `<variable>DB_MODE</variable>`, `<property>build.*</property>`) and
+  Gradle. `<environmentInclude>`, `<systemPropertyIgnore>` and `<secretNames>` (one name
+  per child element, `<variable>DB_MODE</variable>`, `<property>build.*</property>`,
+  `<name>gpg.passphrase</name>`) and
   `<recordSequentially>`, `<narrowDependencies>`, `<narrowLineOnlyChanges>`,
   `<testWrittenPathsUnread>` and `<narrowPlainRunners>` are read per module too, a module with no
   plugin entry of its own taking the root's; the `-D` of the same name overrides each of the last

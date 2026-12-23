@@ -86,6 +86,7 @@ internal object Doctor {
         OUTSIDE_BUILD_PATHS("outside-build-paths"),
         COMMITS_OUTSIDE_CLASSPATH("commits-outside-classpath"),
         UNTRUSTED_TEST_ACTION("untrusted-test-action"),
+        SECRET_DIGESTED("secret-digested"),
     }
 
     /**
@@ -462,7 +463,7 @@ internal object Doctor {
      */
     val SETTINGS: List<SettingsCatalog.Entry<*>> = listOf(
         SettingsCatalog.recordSequentially, SettingsCatalog.narrowPlainRunners, SettingsCatalog.narrowDependencies,
-        SettingsCatalog.narrowLineOnlyChanges, SettingsCatalog.testWrittenPathsUnread,
+        SettingsCatalog.narrowLineOnlyChanges, SettingsCatalog.testWrittenPathsUnread, SettingsCatalog.secretNames,
     ) + SettingsCatalog.ENTRIES.filter { it.closes?.level == SettingsCatalog.Level.TASK }
 
     /** What the task's configuration settled, read once configuration is finished. */
@@ -527,6 +528,8 @@ internal object Doctor {
         val buildOutputReads: () -> List<String>? = { emptyList() },
         /** The other names this machine gives a directory of the task's built classpath ([InnerDirectories.aliases]). */
         val innerAliases: () -> List<String> = { emptyList() },
+        /** The names of the system properties the task passes its test JVM. */
+        val systemProperties: Collection<String> = emptyList(),
     ) {
         /** Whether a run declines this task, so that nothing is recorded or selected for it. */
         val declined: Boolean get() = scopeRefusal != null || runDecline != null
@@ -762,6 +765,7 @@ internal object Doctor {
         result.distribution?.let { add(oneClassWidth(it)) }
             ?: add(notChecked("How wide a one-class change is", result.headline, Source.MAP))
         sharedJvms(mapDir)?.let(::add)
+        GuessableDigests.finding(facts, mapDir)?.let(::add)
     }
 
     /** The audit's one-class distribution, and what can make a real change wider. */

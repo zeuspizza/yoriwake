@@ -38,6 +38,7 @@ class EnvironmentFingerprintFunctionalTest : FunctionalTestSupport() {
         yoriwake {
             providers.gradleProperty("include").orNull?.let { environmentInclude.add(it) }
             providers.gradleProperty("ignore").orNull?.let { systemPropertyIgnore.add(it) }
+            providers.gradleProperty("secret").orNull?.let { secretNames.add(it) }
         }
         tasks.withType<JavaCompile>().configureEach { options.release.set(11) }
     """.trimIndent()
@@ -345,6 +346,78 @@ class EnvironmentFingerprintFunctionalTest : FunctionalTestSupport() {
         val output = runner(dir, "test", "-Pinclude=*").buildAndFail().output
 
         assertContains(output, "environmentInclude holds '*'")
+    }
+
+    private val key = "0123456789abcdef0123456789abcdef"
+
+    /** This process's environment with [password] in the variable the build lists, and [key] under yoriwake's name. */
+    private fun withPassword(password: String?, key: String?) = System.getenv() - "YORIWAKE_FINGERPRINT_KEY" +
+        listOfNotNull(password?.let { "SAMPLE_PASSWORD" to it }, key?.let { "YORIWAKE_FINGERPRINT_KEY" to it })
+
+    private fun selecting(dir: File, environment: Map<String, String>, vararg arguments: String): String {
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pinclude=SAMPLE_PASSWORD", *arguments).withEnvironment(environment).build().output
+        // Neither is ever printed or kept beside the map.
+        val kept = File(dir, ".gradle/yoriwake").walk().filter { it.isFile && it.extension in setOf("tsv", "json", "", "properties") }
+            .joinToString("\n") { it.readText() }
+        listOf("hunter", key).forEach { value ->
+            assertFalse(value in output, "the output shows $value")
+            assertFalse(value in kept, "a file beside the map holds $value")
+        }
+        return output
+    }
+
+    @Test
+    fun `a secret recorded under a key narrows with that key and runs everything without it`(@TempDir dir: File) {
+        recorded(dir, "-Pinclude=SAMPLE_PASSWORD", environment = withPassword("hunter2", key))
+        assertContains(fingerprints(dir).readText(), "env:SAMPLE_PASSWORD\thmac:")
+
+        val same = selecting(dir, withPassword("hunter2", key))
+        assertEquals(narrowed, ranTests(dir), same)
+
+        changeBetaAgain(dir)
+        val keyless = selecting(dir, withPassword("hunter2", null))
+        assertEquals(both, ranTests(dir), keyless)
+        assertEquals("environment-unrecorded", decisionNotes(dir)["refusal-kind"], keyless)
+        assertContains(keyless, "env:SAMPLE_PASSWORD was recorded under YORIWAKE_FINGERPRINT_KEY, which is not set here")
+        // That run recorded without a key, and says what the map now holds.
+        assertContains(keyless, "whose name looks secret (SAMPLE_PASSWORD)")
+
+        val other = File(dir, "other")
+        recorded(other, "-Pinclude=SAMPLE_PASSWORD", environment = withPassword("hunter2", key))
+        val rotated = selecting(other, withPassword("hunter2", key.reversed()))
+        assertEquals(both, ranTests(other), rotated)
+        assertContains(rotated, "which is another key here")
+    }
+
+    @Test
+    fun `a listed secret without a key narrows whatever its value, and runs everything once it is empty`(@TempDir dir: File) {
+        val listed = arrayOf("-Psecret=SAMPLE_PASSWORD")
+        recorded(dir, "-Pinclude=SAMPLE_PASSWORD", *listed, environment = withPassword("hunter2", null))
+        assertContains(fingerprints(dir).readText(), "env:SAMPLE_PASSWORD\tset")
+
+        val changed = selecting(dir, withPassword("hunter3", null), *listed)
+        assertEquals(narrowed, ranTests(dir), changed)
+
+        changeBetaAgain(dir)
+        val empty = selecting(dir, withPassword("", null), *listed)
+        assertEquals(both, ranTests(dir), empty)
+        assertContains(refusalLine(empty), "env:SAMPLE_PASSWORD")
+
+        // Unset is told apart from the empty value that run recorded.
+        changeBetaAgain(dir)
+        File(dir, "src/main/java/dev/sample/Beta.java").appendText("// again\n")
+        val unset = selecting(dir, withPassword(null, null), *listed)
+        assertEquals(both, ranTests(dir), unset)
+    }
+
+    @Test
+    fun `a key short enough to guess fails the test task and the explanation without being shown`(@TempDir dir: File) {
+        recorded(dir)
+        for (arguments in listOf(listOf("test"), listOf("test", "-Pyoriwake.select"), listOf("yoriwakeExplainTest"))) {
+            val output = runner(dir, *arguments.toTypedArray()).withEnvironment(withPassword(null, "too-short-key")).buildAndFail().output
+            assertContains(output, "YORIWAKE_FINGERPRINT_KEY is shorter than 32 characters")
+            assertFalse("too-short-key" in output, output)
+        }
     }
 
     /** The JDK's launcher: Windows names it java.exe, and a missing executable fails the build. */

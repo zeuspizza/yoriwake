@@ -96,6 +96,7 @@ doctor-finding	replay-none
 doctor-finding	replay-optimistic
 doctor-finding	replay-recording
 doctor-finding	replay-stale
+doctor-finding	secret-digested
 doctor-finding	shallow-clone
 doctor-finding	shared-jvms
 doctor-finding	supported

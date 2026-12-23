@@ -96,7 +96,7 @@ internal class Explaining(private val session: MavenSession, private val project
         val root = (session.request.multiModuleProjectDirectory ?: session.topLevelProject.basedir).absoluteFile
         val home = File(root, Recording.MAPS_HOME)
         val classpath = runCatching { project.testClasspathElements.map(::File) }.getOrDefault(emptyList())
-        val selection = Selection(session, root, consoleLog)
+        val selection = Selection(session, root, consoleLog).also { it.requireUsableKey() }
         val module = ModuleSettings.of(project, session)
         // Read first, so a malformed entry fails before the deprecation below is warned about.
         module[SettingsCatalog.pathIgnore]
@@ -161,13 +161,15 @@ internal class Explaining(private val session: MavenSession, private val project
             // The run's configuration carries Surefire's default, which reads the `jvm` user property.
             if (configuration.getChild("jvm") == null) configuration.addChild(Xpp3Dom("jvm").apply { value = "\${jvm}" })
             val fork = Recording.ForkEnvironment(session, root)
+            val execution = Recording.ForkEnvironment.Execution(each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version)
             val arguments = Recording.arguments(fork.resolved(project, fork.argLine(project, configuration)).orEmpty())
             if (strictStart.names.isNotEmpty()) unseenStart = strictStart.refusal(fork.agents(project, configuration, arguments, classpath).foreign)
             fork.of(
-                project, Recording.ForkEnvironment.Execution(each.plugin.artifactId == Recording.FAILSAFE, each.plugin.version),
-                configuration, arguments,
-                Settings.Environment(module[SettingsCatalog.systemPropertyIgnore] + ANSWER_SKIPS, module[SettingsCatalog.environmentInclude]),
-                classpath, strictStart,
+                project, execution, configuration, arguments,
+                Settings.Environment(
+                    module[SettingsCatalog.systemPropertyIgnore] + ANSWER_SKIPS, module[SettingsCatalog.environmentInclude], module[SettingsCatalog.secretNames],
+                ),
+                classpath, strictStart, fork.origins(project),
             )
         }.getOrNull()
         // The goal's own switch is no part of the comparison, so a map that was recorded under it is said to be.

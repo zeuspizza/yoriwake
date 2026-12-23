@@ -47,6 +47,7 @@ internal class ModuleSettings private constructor(val project: MavenProject, val
             SettingsCatalog.stampedConstants to { m: ModuleSettings -> Settings.stampedConstantsOf(m.project, m.session) },
             SettingsCatalog.environmentInclude to { m: ModuleSettings -> m.environment.environmentInclude },
             SettingsCatalog.systemPropertyIgnore to { m: ModuleSettings -> m.environment.systemPropertyIgnore },
+            SettingsCatalog.secretNames to { m: ModuleSettings -> m.environment.secretNames },
             SettingsCatalog.loadedClassesStrict to { m: ModuleSettings ->
                 Settings.loadedClassesStrictOf(m.project, m.session) ?: SettingsCatalog.unset(SettingsCatalog.loadedClassesStrict, m.strict)
             },

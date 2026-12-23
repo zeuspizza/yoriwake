@@ -3,10 +3,15 @@ package io.github.zeuspizza.yoriwake.gradle
 import io.github.zeuspizza.yoriwake.agent.capture.ReviewedLibraries
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
+import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
+import io.github.zeuspizza.yoriwake.gradle.capture.NamedText
+import io.github.zeuspizza.yoriwake.gradle.capture.TestInputs
+import io.github.zeuspizza.yoriwake.gradle.capture.ValueDigests
 import io.github.zeuspizza.yoriwake.gradle.change.ForcingPaths
 import io.github.zeuspizza.yoriwake.gradle.report.Audit
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor
 import io.github.zeuspizza.yoriwake.gradle.report.DoctorScan
+import io.github.zeuspizza.yoriwake.gradle.report.GuessableDigests
 import io.github.zeuspizza.yoriwake.gradle.report.OPT_INS_HEADING
 import io.github.zeuspizza.yoriwake.gradle.report.RECOMMENDED_HEADING
 import io.github.zeuspizza.yoriwake.gradle.report.audit
@@ -14,6 +19,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.blockers
 import io.github.zeuspizza.yoriwake.gradle.report.lines
 import io.github.zeuspizza.yoriwake.gradle.report.percent
 import io.github.zeuspizza.yoriwake.gradle.wiring.ScopeOutcome
+import kotlin.test.assertContains
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
@@ -437,5 +443,30 @@ class DoctorTest {
         val text = report(facts(), dir).text()
         assertTrue(text.indexOf(RECOMMENDED_HEADING) < text.indexOf(OPT_INS_HEADING))
         assertNull(Regex("$RECOMMENDED_HEADING[\\s\\S]*narrows:[\\s\\S]*$OPT_INS_HEADING").find(text))
+    }
+
+    @Test
+    fun `a digest a guess can be tested against is named with the line that ends it`(@TempDir dir: File) {
+        val rules = EnvironmentFingerprint.Rules(emptyList(), emptyList(), "/w", "/g", "/h")
+        fun map(name: String, protection: ValueDigests.Protection) = File(dir, name).apply {
+            mkdirs()
+            val arguments = NamedText.ofArguments(listOf("-Ddb.password=x"))
+            TestInputs.writePending(
+                this, TestInputs.View(mapOf("env:API_TOKEN" to "x", "system-properties" to arguments.text), named = mapOf("system-properties" to arguments.spans)),
+                rules, protection,
+            )
+            TestInputs.write(this, emptyList(), listOf("w"), TestInputs.readPending(this))
+        }
+        val exposed = map("exposed", ValueDigests.Protection(emptyList(), null))
+        val finding = assertNotNull(GuessableDigests.finding(facts().copy(systemProperties = listOf("db.password", "mode")), exposed))
+        assertEquals("secret-digested", finding.token)
+        assertContains(finding.sentence, "2 values whose names are a secret's (API_TOKEN, db.password)")
+        assertContains(finding.remedy.orEmpty(), "secretNames.add(\"API_TOKEN\")")
+
+        val listed = facts().copy(settings = SettingSnapshot(mapOf(SettingsCatalog.secretNames.name to listOf("API_TOKEN"))))
+        assertContains(assertNotNull(GuessableDigests.finding(listed, exposed)).remedy.orEmpty(), "lists it already")
+
+        val hidden = map("hidden", ValueDigests.Protection(emptyList(), "0123456789abcdef0123456789abcdef"))
+        assertEquals(null, GuessableDigests.finding(facts().copy(systemProperties = listOf("db.password")), hidden))
     }
 }

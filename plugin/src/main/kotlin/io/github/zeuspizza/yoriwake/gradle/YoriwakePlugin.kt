@@ -77,7 +77,7 @@ public abstract class YoriwakePlugin : Plugin<Project> {
             val strict = project.provider { StrictStart.of(ProjectSettings.of(project, extension, settings, validate = false)) }
             project.tasks.withType(Test::class.java).configureEach { test ->
                 val records = MapLocation.forTask(cacheDir, IsolatedCompanion.sourceOf(test.path))
-                test.doFirst(LastLook.NAME, LastLook(MapLocation.forTask(cacheDir, test.path), agentArgument, strict, records))
+                test.doFirst(LastLook.NAME, LastLook(MapLocation.forTask(cacheDir, test.path), agentArgument, strict, extension.secretNames, records))
             }
             project.plugins.withId("jacoco") { JacocoSwap.registerTask(project) }
         }
@@ -534,7 +534,7 @@ public abstract class YoriwakeExtension {
      * names in which `*` matches any characters: `environmentInclude.add("DB_MODE")`. `TZ`, `LANG`
      * and `LC_ALL` are always compared. A listed variable whose value differs makes the run run
      * every test and record the map again. Only a digest of each value is stored, salted per map,
-     * and the map travels wherever its cache does: never list a secret.
+     * and the map travels wherever its cache does: list a secret in [secretNames] too.
      */
     public abstract val environmentInclude: org.gradle.api.provider.ListProperty<String>
 
@@ -544,6 +544,17 @@ public abstract class YoriwakeExtension {
      * on every build, which would otherwise make every selecting run run everything.
      */
     public abstract val systemPropertyIgnore: org.gradle.api.provider.ListProperty<String>
+
+    /**
+     * Names whose values are secret, in which `*` matches any characters: environment variables,
+     * system properties, options such as an agent's, and files by their path from the root project,
+     * where `*` stays within a directory: `secretNames.addAll("DATABASE_URL", "local.properties")`. The map then holds no digest of such a
+     * value that whoever reads it could test a guess against: only whether it is set, or, with
+     * `YORIWAKE_FINGERPRINT_KEY` in the environment, a digest that takes that key to compare. Without
+     * the key a changed value of a listed name runs no test. Names that read as a secret's
+     * (`password`, `token`, `api key`) are kept under the key without being listed.
+     */
+    public abstract val secretNames: org.gradle.api.provider.ListProperty<String>
 
     /**
      * Paths a `Test` task's tests depend on in ways coverage cannot see (a compose file handed to a

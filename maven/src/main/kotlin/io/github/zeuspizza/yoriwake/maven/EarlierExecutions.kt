@@ -1,5 +1,6 @@
 package io.github.zeuspizza.yoriwake.maven
 
+import io.github.zeuspizza.yoriwake.gradle.capture.NamedText
 import org.apache.maven.execution.MavenSession
 import org.apache.maven.plugin.MojoExecution
 import org.apache.maven.project.MavenProject
@@ -15,12 +16,12 @@ import java.util.concurrent.ConcurrentHashMap
  * changes the record. Built before any mojo runs; `-T` starts modules on several threads, each
  * module's executions one at a time.
  */
-internal class EarlierExecutions(private val session: MavenSession) {
+internal class EarlierExecutions(private val session: MavenSession, private val pomTexts: PomTexts) {
 
     /** Each module's properties before any mojo ran: one a mojo sets at run time stays as written. */
     private val propertiesBefore = session.projects.associate { it.id to Properties().apply { putAll(it.properties) } }
 
-    private val noted = ConcurrentHashMap<String, MutableList<Pair<String, String?>>>()
+    private val noted = ConcurrentHashMap<String, MutableList<Pair<String, NamedText?>>>()
 
     /**
      * [execution]'s name and record, or null when it is not of the default lifecycle: a mojo typed on
@@ -28,34 +29,35 @@ internal class EarlierExecutions(private val session: MavenSession) {
      * Taken before the execution runs or yoriwake wires it. JaCoCo's configuration is left out:
      * yoriwake shapes it. A record that cannot be read is null.
      */
-    fun noteOf(project: MavenProject, execution: MojoExecution): Pair<String, String?>? {
+    fun noteOf(project: MavenProject, execution: MojoExecution): Pair<String, NamedText?>? {
         val phase = execution.lifecyclePhase?.substringAfter(':') ?: return null
         if (phase in OTHER_LIFECYCLES) return null
         val name = "$PREFIX${execution.groupId}:${execution.artifactId}:${execution.goal}@${execution.executionId}"
         val properties = propertiesBefore[project.id] ?: Properties()
         return name to runCatching {
-            val configuration = if (execution.groupId == JACOCO_GROUP) "" else (execution.configuration as? Xpp3Dom)?.let { node ->
+            val configuration = if (execution.groupId == JACOCO_GROUP) null else (execution.configuration as? Xpp3Dom)?.let { node ->
                 // Only a test plugin's: another plugin's parameter of the same name may change what it writes.
                 val asWritten = if (execution.artifactId in setOf(Recording.SUREFIRE, Recording.FAILSAFE)) BUILD_CONTROL.keys else emptySet()
-                Recording.ForkEnvironment.canonical(node, asWritten) { value ->
-                    // Unlike the test execution's own configuration, a name nobody set stays as written.
-                    PROPERTY_EXPRESSION.replace(value) { m ->
-                        val property = m.groupValues[1]
-                        session.userProperties.getProperty(property) ?: session.systemProperties.getProperty(property)
-                            ?: properties.getProperty(property) ?: m.value
-                    }
+                val lookup = { property: String ->
+                    session.userProperties.getProperty(property) ?: session.systemProperties.getProperty(property)
+                        ?: properties.getProperty(property)
                 }
-            }.orEmpty()
-            listOf(execution.version.orEmpty(), dependenciesOf(execution), configuration).joinToString("\u0000")
+                Recording.ForkEnvironment.canonical(node, PomOrigins(pomTexts.of(project), lookup, properties::getProperty), asWritten) { value ->
+                    // Unlike the test execution's own configuration, a name nobody set stays as written.
+                    PROPERTY_EXPRESSION.replace(value) { m -> lookup(m.groupValues[1]) ?: m.value }
+                }
+            }
+            NamedText.Builder().append(execution.version.orEmpty() + "\u0000" + dependenciesOf(execution) + "\u0000")
+                .append(configuration ?: NamedText("")).build()
         }.getOrNull()
     }
 
-    fun add(project: MavenProject, note: Pair<String, String?>) {
+    fun add(project: MavenProject, note: Pair<String, NamedText?>) {
         noted.computeIfAbsent(project.id) { Collections.synchronizedList(mutableListOf()) } += note
     }
 
     /** What [add] noted for [project] so far, in order. */
-    fun of(project: MavenProject): List<Pair<String, String?>> = noted[project.id]?.let { synchronized(it) { it.toList() } }.orEmpty()
+    fun of(project: MavenProject): List<Pair<String, NamedText?>> = noted[project.id]?.let { synchronized(it) { it.toList() } }.orEmpty()
 
     companion object {
         /** The name a component of an execution that ran before the test execution starts with. */

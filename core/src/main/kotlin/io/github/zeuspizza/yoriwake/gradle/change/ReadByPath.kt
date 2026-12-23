@@ -19,7 +19,9 @@ import java.nio.file.attribute.FileTime
  * Which files they are is known only once the tests ran, so they are digested then, and only a file
  * unchanged since the tests started holds what they read. One written since is [WRITTEN]: its readers
  * run on every selecting run. One gone by then is [ABSENT]: nothing while it stays so, as a test's
- * own scratch file does, and a changed file once it is there again before a run's tests start.
+ * own scratch file does, and a changed file once it is there again before a run's tests start. One
+ * the build names as secret is [HIDDEN]: these digests have no salt, so whoever reads the map could
+ * test a guess against one, and its readers run on every selecting run instead.
  */
 internal object ReadByPath {
 
@@ -35,6 +37,7 @@ internal object ReadByPath {
     private const val STAMP = "recorded"
 
     private const val WRITTEN = "written"
+    private const val HIDDEN = "hidden"
     private const val ABSENT = "absent"
 
     /**
@@ -43,7 +46,7 @@ internal object ReadByPath {
      */
     private val FORK_FILES = Regex("(^|/)surefire([^/]*tmp|booter[^/]*\\.jar)$")
 
-    /** What a map recorded: [digests] by path, [ABSENT] for a file gone once the tests ran, and the [written] files. */
+    /** What a map recorded: [digests] by path, [ABSENT] for a file gone once the tests ran, and the [written] files, whose content it does not tell. */
     class Recorded(val digests: Map<String, String>, val written: List<String>) {
         /** The written files but those an entry of the build's `stampedFiles` lists, which no test outcome depends on. */
         fun writtenBut(stamped: List<String>) = written.filterNot { path -> stamped.any { PathIgnore.matches(it, path) } }
@@ -67,7 +70,8 @@ internal object ReadByPath {
     /**
      * [table] as the map keeps it once the tests ran: unchanged when it was not [started], else with a
      * row for each file of [resourceTouches], the decode's rows, a test JVM read beneath one of
-     * [buildDirs] that neither [table] nor [classpath] holds. Null when they cannot be told.
+     * [buildDirs] that neither [table] nor [classpath] holds, one that [hides] without a digest of it.
+     * Null when they cannot be told.
      */
     fun recorded(
         table: Map<String, String>?,
@@ -76,6 +80,7 @@ internal object ReadByPath {
         classpath: Collection<File>,
         rootDir: File,
         maxFiles: Int = ClasspathFiles.MAX_FILES,
+        hides: (String) -> Boolean = { false },
     ): Map<String, String>? {
         val started = table?.get(STARTED) ?: return table
         val since = started.toLongOrNull() ?: return null
@@ -100,6 +105,7 @@ internal object ReadByPath {
             val changed = lastChange(file)
             PREFIX + path to when {
                 changed == null -> ABSENT
+                hides(path.substringBefore("!/")) -> HIDDEN
                 changed >= since -> WRITTEN
                 else -> digest ?: ABSENT
             }
@@ -136,9 +142,9 @@ internal object ReadByPath {
         if (RECORDED !in table) return null
         val read = byPath(table)
         return Recorded(
-            read.filterValues { it != WRITTEN },
+            read.filterValues { it != WRITTEN && it != HIDDEN },
             // The manifest attributes a class loader took have no reader the map names; the classes it then loaded do.
-            read.filterValues { it == WRITTEN }.keys.filterNot { it.endsWith(ClasspathFiles.EXPOSED_SUFFIX) }.sorted(),
+            read.filterValues { it == WRITTEN || it == HIDDEN }.keys.filterNot { it.endsWith(ClasspathFiles.EXPOSED_SUFFIX) }.sorted(),
         )
     }
 
@@ -226,7 +232,7 @@ internal object ReadByPath {
 
     /** Names the files a selecting run cannot compare, whose readers it runs. */
     fun writtenLine(files: List<String>): String =
-        "${files.size} file(s) under a build directory were written while the map's tests ran, so what those tests read in them is " +
+        "${files.size} file(s) under a build directory were written while the map's tests ran, or are named as secret, so what those tests read in them is " +
             "unknown: ${files.take(NAMED).joinToString()}${if (files.size > NAMED) " and ${files.size - NAMED} more" else ""}; the tests " +
             "that read them run on every selecting run under buildOutputStrict. Have the tests write outside the build directory, " +
             "or list a file no test outcome depends on in stampedFiles"

@@ -23,7 +23,8 @@ import java.security.SecureRandom
  * Both sides are computed in the build's own JVM from the test task or Maven execution, before the
  * test JVM starts: whether a run captures is decided there, and a capture writes the fingerprint it
  * was compared against.
- * Values of system properties and variables are kept only as digests salted per map.
+ * Values of system properties and variables are kept only as digests salted per map, those whose
+ * name is secret as [ValueDigests] says.
  */
 internal object EnvironmentFingerprint {
 
@@ -72,6 +73,7 @@ internal object EnvironmentFingerprint {
      * vendor (null when it has no metadata), the executable the task names, the daemon's OS and
      * architecture, every argument the JVM starts with, and the task's environment. [plain] holds
      * components a host stores as they are, such as what its view compares that an older one did not.
+     * [origins] says what a property's or variable's value was made from.
      */
     data class View(
         val jdkVersion: String?,
@@ -82,6 +84,7 @@ internal object EnvironmentFingerprint {
         val jvmArgs: List<String>,
         val environment: Map<String, String>,
         val plain: Map<String, String> = emptyMap(),
+        val origins: NamedText.Origins = NamedText.Origins.None,
     ) : Serializable {
         private companion object {
             private const val serialVersionUID = 1L
@@ -103,6 +106,7 @@ internal object EnvironmentFingerprint {
         gradleUserHome: String,
         userHome: String,
         osVersion: String? = System.getProperty("os.version"),
+        val secretNames: List<String> = emptyList(),
     ) : Serializable {
         // Longest first, so a checkout under the home directory is named as the checkout.
         private val placeholders: List<Pair<String, String>> = listOf(
@@ -124,13 +128,20 @@ internal object EnvironmentFingerprint {
             return osVersionToken?.replace(paths, "<os-version>") ?: paths
         }
 
+        /** How a recording stores each value. The key is read here, when it is used, and held by no task. */
+        fun protection(key: String? = ValueDigests.key(), files: List<String> = secretNames) = ValueDigests.Protection(secretNames, key, files)
+
+        /** Whether [name] is listed as secret or reads as one. */
+        fun isSecret(name: String) = ValueDigests.looksSecret(name) || secretNames.any { Glob.matches(it.trim(), name) }
+
         fun ignoresProperty(name: String) = systemPropertyIgnore.any { Glob.matches(it.trim(), name) }
 
-        fun comparesVariable(name: String) = name in FIXED_VARIABLES || environmentInclude.any { Glob.matches(it.trim(), name) }
+        fun comparesVariable(name: String) = !ValueDigests.isKeyVariable(name) &&
+            (name in FIXED_VARIABLES || environmentInclude.any { Glob.matches(it.trim(), name) })
 
         /** The variables compared whether or not they are set: the fixed ones and those listed by name. */
         fun namedVariables(): Set<String> =
-            (FIXED_VARIABLES + environmentInclude.map(String::trim).filter { '*' !in it && it.isNotEmpty() }).toSortedSet()
+            (FIXED_VARIABLES + environmentInclude.map(String::trim).filter { '*' !in it && it.isNotEmpty() && !ValueDigests.isKeyVariable(it) }).toSortedSet()
 
         private companion object {
             private const val serialVersionUID = 1L
@@ -163,9 +174,12 @@ internal object EnvironmentFingerprint {
 
     class Check(val verdict: Verdict, val ignored: List<String> = emptyList())
 
-    /** [view]'s fingerprint, each value normalized and, for properties and variables, digested with [salt]. */
-    fun compute(view: View, salt: ByteArray, rules: Rules): Computed {
+    /** What [view] holds: [plain] components as they are stored, [values] as they are, null for a variable that is unset. */
+    private class Seen(val plain: Map<String, String>, val values: Map<String, NamedText?>, val ignored: List<String>)
+
+    private fun see(view: View, rules: Rules): Seen {
         val components = sortedMapOf<String, String>(ORDER)
+        val values = sortedMapOf<String, NamedText?>(ORDER)
         when {
             view.jdkVersion != null || view.jdkVendor != null -> {
                 components[JDK_VERSION] = view.jdkVersion ?: "unknown"
@@ -186,51 +200,97 @@ internal object EnvironmentFingerprint {
             val name = body.substringBefore('=')
             properties.getOrPut(name) { mutableListOf() } += if ('=' in body) body.substringAfter('=') else ""
         }
-        properties.mapValues { it.value.joinToString("\u0000") }.forEach { (name, value) ->
+        properties.forEach { (name, given) ->
             when {
                 name.isEmpty() || name.startsWith("yoriwake.") -> Unit
                 rules.ignoresProperty(name) -> ignored += name
-                else -> components[PROPERTY + name] = digest(salt, PROPERTY + name, rules.normalize(value))
+                // Each read alone: what one was made from, and where a secret in it ends, says nothing of the next.
+                else -> values[PROPERTY + name] = NamedText.Builder().apply {
+                    given.forEachIndexed { i, value ->
+                        if (i > 0) append("\u0000")
+                        append(NamedText.ofProperty(name, value, view.origins))
+                    }
+                }.build()
             }
         }
         (rules.namedVariables() + view.environment.keys.filter(rules::comparesVariable)).forEach { name ->
-            components[VARIABLE + name] = digest(salt, VARIABLE + name, view.environment[name]?.let(rules::normalize))
+            values[VARIABLE + name] = view.environment[name]?.let { NamedText.read(it, view.origins, name) }
         }
-        return Computed(components, ignored.toList())
+        return Seen(components, values, ignored.toList())
+    }
+
+    /**
+     * [view]'s fingerprint, each value normalized and, for properties and variables, digested with
+     * [salt], or kept as [protection] says when its name is secret.
+     */
+    fun compute(view: View, salt: ByteArray, rules: Rules, protection: ValueDigests.Protection = rules.protection()): Computed {
+        val seen = see(view, rules)
+        val components = sortedMapOf<String, String>(ORDER).apply { putAll(seen.plain) }
+        seen.values.forEach { (component, value) ->
+            val name = listOf(component.removePrefix(PROPERTY).removePrefix(VARIABLE))
+            when {
+                protection.secretName(name) != null -> components[component] = protection.form(salt, component, value?.let { rules.normalize(it.text) })
+                value == null -> components[component] = digest(salt, component, null)
+                else -> {
+                    components += SecretParts.record(component, value, salt, protection, told = protection.left(name), rules::normalize)
+                }
+            }
+        }
+        protection.marker(salt)?.let { components[ValueDigests.PROTECTION] = it }
+        return Computed(components, seen.ignored)
     }
 
     /**
      * Compares [view] with the fingerprint of every JVM of the map that ran a test. A JVM without
      * one, a table that cannot be read whole, or no salt is [Verdict.Unrecorded]. Components the
      * current [rules] would not compare are left out of the recorded side, so a name ignored or
-     * dropped from the list since is not a change.
+     * dropped from the list since is not a change. A value recorded under a key this run does not
+     * have is [Verdict.Unrecorded], unless another component differs.
      */
-    fun check(mapDir: File, view: View, rules: Rules): Check {
+    fun check(mapDir: File, view: View, rules: Rules, key: String? = ValueDigests.key()): Check {
         val jvms = runCatching { jvmsWithPositions(mapDir) }.getOrNull()
             ?: return Check(Verdict.Unrecorded("the map's test positions could not be read"))
         if (jvms.isEmpty()) return Check(Verdict.Matches)
         val salt = readSalt(mapDir)
             ?: return Check(Verdict.Unrecorded(UNRECORDED))
-        val current = compute(view, salt, rules)
+        val current = see(view, rules)
         val recorded = readRecorded(mapDir, jvms)
             ?: return Check(Verdict.Unrecorded(UNRECORDED), current.ignored)
+        var uncomparable: String? = null
         for (fingerprint in recorded) {
-            val compared = fingerprint.filterKeys { component ->
+            val compared = fingerprint.filterKeys { each ->
+                val component = if (each.startsWith(SecretParts.PREFIX)) SecretParts.ownerOf(each) else each
                 when {
                     component.startsWith(PROPERTY) -> !rules.ignoresProperty(component.removePrefix(PROPERTY))
                     component.startsWith(VARIABLE) -> rules.comparesVariable(component.removePrefix(VARIABLE))
-                    component.startsWith(STRICT) -> component in current.components
-                    else -> true
+                    component.startsWith(STRICT) -> component in current.plain
+                    else -> component != ValueDigests.PROTECTION
                 }
             }
-            val differing = (compared.keys + current.components.keys).sortedWith(ORDER)
-                .filter { compared[it] != current.components[it] }
-                .filterNot { it == JDK_VERSION && sameRelease(compared[it], current.components[it]) }
-            val first = differing.firstOrNull() ?: continue
+            val matches = (compared.keys + current.plain.keys).associateWithTo(mutableMapOf()) { component ->
+                val was = compared[component]
+                val now = current.plain[component]
+                if (was != null && (was == now || component == JDK_VERSION && sameRelease(was, now))) ValueDigests.Match.SAME
+                else ValueDigests.Match.DIFFERENT
+            }
+            current.values.forEach { (component, value) ->
+                val was = compared[component]
+                matches += if (value != null) SecretParts.compare(component, value, compared, salt, key, rules::normalize)
+                else mapOf(component to (was?.let { ValueDigests.compare(it, salt, key, component, null) } ?: ValueDigests.Match.DIFFERENT))
+            }
+            val ordered = matches.keys.sortedWith(ORDER)
+            val differing = ordered.filter { matches[it] == ValueDigests.Match.DIFFERENT }
+            if (differing.isEmpty()) {
+                uncomparable = uncomparable ?: ordered.firstOrNull { matches[it] != ValueDigests.Match.SAME }
+                    ?.let { ValueDigests.uncomparable(it, matches.getValue(it)) }
+                continue
+            }
+            val first = differing.first()
             val others = if (ignorable(first)) differing.drop(1).filter(::ignorable) else emptyList()
-            return Check(Verdict.Changed(first, describe(first, compared[first], current.components[first], others)), current.ignored)
+            val now = current.plain[first] ?: first.takeIf { it in current.values || it.startsWith(SecretParts.PREFIX) }
+            return Check(Verdict.Changed(first, describe(first, compared[first], now, others)), current.ignored)
         }
-        return Check(Verdict.Matches, current.ignored)
+        return Check(uncomparable?.let(Verdict::Unrecorded) ?: Verdict.Matches, current.ignored)
     }
 
     /**
@@ -241,10 +301,15 @@ internal object EnvironmentFingerprint {
         val file = File(mapDir, ENV_READS_FILE)
         val read = runCatching { file.takeIf(File::isFile)?.readLines() }.getOrNull()?.filter(String::isNotEmpty)
             ?: return listOf("which environment variables the tests read was not observed")
-        val names = read.map(Tsv::unescape)
+        val names = read.map(Tsv::unescape).filterNot(ValueDigests::isKeyVariable)
+        val (secret, open) = names.filter { it != ENV_READ_WHOLE && !rules.comparesVariable(it) }.partition(rules::isSecret)
         return listOfNotNull(
-            names.filter { it != ENV_READ_WHOLE && !rules.comparesVariable(it) }.takeIf { it.isNotEmpty() }?.let {
+            open.takeIf { it.isNotEmpty() }?.let {
                 "read by the tests and not compared: ${it.joinToString(", ")}; list them in environmentInclude to compare them"
+            },
+            secret.takeIf { it.isNotEmpty() }?.let {
+                "read by the tests and not compared, secret by their names: ${it.joinToString(", ")}; to compare them under " +
+                    "${ValueDigests.KEY_VARIABLE}, set it and list them in environmentInclude, otherwise leave them out"
             },
             if (ENV_READ_WHOLE in names) {
                 "a test read the whole environment; only TZ, LANG, LC_ALL and the variables environmentInclude lists are compared"
@@ -276,8 +341,8 @@ internal object EnvironmentFingerprint {
     }.getOrDefault(false)
 
     /** Writes [view]'s fingerprint for the decode to fold in, creating the map's salt if it has none. */
-    fun writePending(mapDir: File, view: View, rules: Rules) {
-        records.writePending(mapDir, compute(view, saltOf(mapDir), rules).components)
+    fun writePending(mapDir: File, view: View, rules: Rules, protection: ValueDigests.Protection = rules.protection()) {
+        records.writePending(mapDir, compute(view, saltOf(mapDir), rules, protection).components)
     }
 
     /**
@@ -296,6 +361,9 @@ internal object EnvironmentFingerprint {
         components.any { (name, value) -> name.startsWith(STRICT) && name != REVIEWED_AGENTS && value != NOTHING_FOUND }
     }
 
+    /** Every fingerprint of the map, by id; empty when they cannot be read. */
+    fun recorded(mapDir: File): Collection<Map<String, String>> = records.readBlocks(mapDir)?.values.orEmpty()
+
     /** The map's salt, created when it has none. */
     fun saltOf(mapDir: File): ByteArray {
         mapDir.mkdirs()
@@ -311,7 +379,8 @@ internal object EnvironmentFingerprint {
     /**
      * Rewrites the map's two tables: the rows of the [retained] JVMs and the blocks they name, and a
      * row per JVM of this capture for [pending]. With no [pending], this capture's JVMs get no row,
-     * and the next selecting run runs everything.
+     * and the next selecting run runs everything. Whether a retained row was dropped is returned; see
+     * [JvmRecords.write].
      */
     fun write(mapDir: File, retained: Collection<String>, decodedJvms: List<String>, pending: Map<String, String>?) =
         records.write(mapDir, retained, decodedJvms, pending)

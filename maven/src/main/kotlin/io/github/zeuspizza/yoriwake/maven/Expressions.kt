@@ -1,22 +1,84 @@
 package io.github.zeuspizza.yoriwake.maven
 
+import io.github.zeuspizza.yoriwake.gradle.capture.NamedText
+
 // Decisions about a plugin's configuration that need nothing of Maven, so a unit test can load
 // them without Maven on its class path.
 
-private val EXPRESSION = Regex("""[$@]\{([^}]+)}""")
+internal val POM_EXPRESSION = Regex("""[$@]\{([^}]+)}""")
 
 /**
  * [value] with each `${name}` and `@{name}` replaced by what [lookup] knows of the name, nothing
  * where it knows none; null when nothing but blanks is left.
  */
 internal fun resolveExpressions(value: String?, lookup: (String) -> String?): String? =
-    value?.let { EXPRESSION.replace(it) { m -> lookup(m.groupValues[1]).orEmpty() } }?.takeIf(String::isNotBlank)
+    value?.let { POM_EXPRESSION.replace(it) { m -> lookup(m.groupValues[1]).orEmpty() } }?.takeIf(String::isNotBlank)
+
+/** A plugin configuration's element, as [canonicalText] reads it. */
+internal class ConfigurationNode(
+    val name: String,
+    val attributes: List<Pair<String, String>>,
+    val value: String?,
+    val children: List<ConfigurationNode>,
+)
+
+/**
+ * [node] as text: element and attribute order kept, each value's expressions [resolve]d, as a
+ * property the POM sets reaches the fork through them, and its whitespace collapsed. `argLine` is
+ * left out: it is compared resolved, its JaCoCo agent's options left out, as yoriwake shapes them.
+ *
+ * Each value goes by its element's or attribute's name, a `value` also by the `name` or `key` beside
+ * it or on the element around it, an element's own text also by its `name` or `key` attribute, a part of it by what [origins] says it was made from, and a `name=value` inside by that name.
+ *
+ * A parameter of [node] named in [asWritten] keeps its expression, so another value of the property
+ * it names is no difference.
+ */
+internal fun canonicalText(
+    node: ConfigurationNode, origins: PomOrigins, asWritten: Set<String> = emptySet(), resolve: (String) -> String,
+): NamedText =
+    NamedText.Builder().apply {
+        element(node, null, asWritten) { value, places, written ->
+            val resolved = if (written) value else resolve(value)
+            // An expression still in the value, such as a plugin's own default, needs no POM to say so.
+            NamedText(resolved, origins.within(value, resolved) + places.flatMap { origins.of(it, resolved) } + NamedText.scanned(resolved).spans)
+        }
+    }.build()
+
+/** [asWritten] names children of [node] whose values [read] is told to keep as they are, all of them when [written]. */
+private fun NamedText.Builder.element(
+    node: ConfigurationNode, beside: String?, asWritten: Set<String>, written: Boolean = false, read: (String, List<String>, Boolean) -> NamedText,
+) {
+    if (node.name == "argLine") return
+    append("<" + node.name)
+    val named = NAMING.firstNotNullOfOrNull { name -> node.attributes.firstOrNull { it.first == name }?.second }
+    node.attributes.forEach { (name, value) ->
+        append(" $name=\"").named(listOfNotNull(named.takeIf { name == VALUE }, name)) {
+            append(read(value, listOfNotNull(named.takeIf { name == VALUE }, name), written))
+        }.append("\"")
+    }
+    append(">")
+    // An element that holds others, such as a target, is not named by its attribute: all of it would go by that name.
+    val names = listOfNotNull(beside.takeIf { node.name == VALUE }, named.takeIf { node.children.isEmpty() }, node.name).distinct()
+    named(names) {
+        if (node.children.isEmpty()) node.value?.let { append(read(it, names, written).collapsed()) }
+        val sibling = NAMING.firstNotNullOfOrNull { name -> node.children.firstOrNull { it.name == name }?.value?.trim() }
+        node.children.forEach { element(it, sibling ?: named ?: beside.takeIf { node.name in VALUES }, emptySet(), written || it.name in asWritten, read) }
+    }
+    append("</" + node.name + ">")
+}
+
+/** What names the `value` beside it. */
+private val NAMING = listOf("name", "key")
+private const val VALUE = "value"
+
+/** What stands between a name and its values. */
+internal val VALUES = setOf(VALUE, "values")
 
 /** The properties the expressions of [value] name, and those that the values [lookup] gives them name in turn. */
 internal fun namedProperties(value: String?, lookup: (String) -> String?): Set<String> {
     val names = mutableSetOf<String>()
     fun visit(text: String?) {
-        text?.let { EXPRESSION.findAll(it) }?.map { it.groupValues[1] }?.filter(names::add)?.forEach { visit(lookup(it)) }
+        text?.let { POM_EXPRESSION.findAll(it) }?.map { it.groupValues[1] }?.filter(names::add)?.forEach { visit(lookup(it)) }
     }
     visit(value)
     return names

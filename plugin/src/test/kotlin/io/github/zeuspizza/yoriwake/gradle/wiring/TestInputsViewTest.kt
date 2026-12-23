@@ -208,4 +208,29 @@ class TestInputsViewTest {
         val locked = install(File(jdks, "locked")).also { importCertificate(it, password = "another") }
         assertNotEquals(recorded, jdk(root, locked))
     }
+
+    @Test
+    fun `neither view holds the key's variable, and the parts of each joined text are named`(@TempDir root: File) {
+        val project = ProjectBuilder.builder().withProjectDir(root).build()
+        project.pluginManager.apply("java")
+        val test = project.tasks.getByName("test") as TestTask
+        test.environment("YORIWAKE_FINGERPRINT_KEY", "0123456789abcdef0123456789abcdef")
+        test.systemProperty("db.password", "x")
+        test.inputs.property("settings", "token=y;mode=1")
+        test.jvmArgs("-javaagent:/opt/probe.jar=secret=z")
+
+        val inputs = testInputsView(test, root, emptySet())
+
+        assertFalse("YORIWAKE_FINGERPRINT_KEY" in inputs.toString(), inputs.toString())
+        assertFalse("YORIWAKE_FINGERPRINT_KEY" in environmentView(test).toString())
+        val key = "0123456789abcdef0123456789abcdef"
+        assertFalse(key in inputs.toString() || key in environmentView(test).toString(), "the key's value is in a view")
+        val handed = io.github.zeuspizza.yoriwake.gradle.facts.handedPaths(test, root, emptyMap(), ":")
+        assertFalse(handed.any { key in it.path }, "the key is taken for a path, which the configuration cache stores")
+        fun named(component: String, name: String) = inputs.named.getValue(component).single { name in it.names }
+            .let { inputs.components.getValue(component).substring(it.start, it.end) }
+        assertEquals("x", named("system-properties", "db.password"))
+        assertEquals("y", named("property:settings", "token"))
+        assertEquals("z", named("jvm-args", "secret"))
+    }
 }

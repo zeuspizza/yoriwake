@@ -104,4 +104,88 @@ class TestInputsTest {
         val now = view("system-properties" to "agent=Tool (Linux 7.0.0-1020-azure)")
         assertEquals(Verdict.Matches, TestInputs.check(mapDir, now, onKernel("7.0.0-1020-azure")))
     }
+
+    private val key = "0123456789abcdef0123456789abcdef"
+
+    private fun secretRules(vararg listed: String) =
+        EnvironmentFingerprint.Rules(emptyList(), emptyList(), "/work/checkout", "/home/ci/.gradle", "/home/ci", secretNames = listed.toList())
+
+    private fun withProperties(vararg properties: String): TestInputs.View {
+        val joined = NamedText.ofArguments(properties.map { "-D$it" })
+        return view("system-properties" to joined.text).copy(named = mapOf("system-properties" to joined.spans))
+    }
+
+    private fun recordedUnderKey(recorded: TestInputs.View, rules: EnvironmentFingerprint.Rules, key: String?) {
+        File(mapDir, AgentContract.POSITIONS_FILE).writeText(Tsv.join("run/worker-1", "1", "A") + "\n")
+        TestInputs.writePending(mapDir, recorded, rules, rules.protection(key))
+        TestInputs.write(mapDir, emptyList(), listOf("run/worker-1"), TestInputs.readPending(mapDir))
+    }
+
+    @Test
+    fun `a secret among the joined properties is a component of its own, and both sides still compare`() {
+        recordedUnderKey(withProperties("a=1", "db.password=x", "z=2"), secretRules(), key)
+        assertContains(mapFiles(), "secret:system-properties/db.password\thmac:")
+
+        fun check(vararg properties: String, reader: String? = key) = TestInputs.check(mapDir, withProperties(*properties), secretRules(), reader)
+        assertEquals(Verdict.Matches, check("a=1", "db.password=x", "z=2"))
+        assertEquals(Verdict.Changed("secret:system-properties/db.password"), check("a=1", "db.password=y", "z=2"))
+        assertEquals(Verdict.Changed("system-properties"), check("a=9", "db.password=x", "z=2"))
+        assertIs<Verdict.Changed>(check("a=1", "z=2"))
+        assertIs<Verdict.Uncomparable>(check("a=1", "db.password=x", "z=2", reader = null))
+        // A difference beside it is the answer, wherever it stands.
+        assertEquals(Verdict.Changed("system-properties"), check("a=9", "db.password=x", "z=2", reader = null))
+    }
+
+    @Test
+    fun `a map whose joined digest holds the secret is compared as it was written`() {
+        recordedUnderKey(withProperties("a=1", "db.password=x"), secretRules(), null)
+        for (rules in listOf(secretRules(), secretRules("db.password"))) for (reader in listOf(null, key)) {
+            assertEquals(Verdict.Matches, TestInputs.check(mapDir, withProperties("a=1", "db.password=x"), rules, reader))
+            assertEquals(Verdict.Changed("system-properties"), TestInputs.check(mapDir, withProperties("a=1", "db.password=y"), rules, reader))
+        }
+    }
+
+    @Test
+    fun `a withheld secret's change is no difference, and its removal is one`() {
+        recordedUnderKey(withProperties("a=1", "db.password=x"), secretRules("db.password"), null)
+        fun check(vararg properties: String) = TestInputs.check(mapDir, withProperties(*properties), secretRules("db.password"), null)
+        assertEquals(Verdict.Matches, check("a=1", "db.password=y"))
+        assertIs<Verdict.Changed>(check("a=1", "db.password="))
+        assertIs<Verdict.Changed>(check("a=1"))
+    }
+
+    @Test
+    fun `an environment file a test read counts as moved without the key it was recorded under`() {
+        val root = File(dir, "root").apply { mkdirs() }
+        val file = File(root, ".env").apply { writeText("TOKEN=x") }
+        File(mapDir, AgentContract.POSITIONS_FILE).writeText(Tsv.join("w", "1", "A") + "\n")
+        ProcessBuilder("git", "init", "-q").directory(root).start().waitFor()
+        val touches = listOf(Tsv.join("w", "1", AgentContract.RESOURCE_READ, ".env"))
+        val salt = EnvironmentFingerprint.saltOf(mapDir)
+        val pending = TestInputs.compute(view(), salt, secretRules(), secretRules().protection(key))
+        TestInputs.write(
+            mapDir, emptyList(), listOf("w"),
+            TestInputs.withBuiltReads(mapDir, pending, touches, root, emptyList(), secretRules().protection(key)),
+        )
+        assertEquals(mapOf(".env" to false), TestInputs.builtReads(mapDir, root, key))
+        assertEquals(mapOf(".env" to true), TestInputs.builtReads(mapDir, root, null))
+        file.writeText("TOKEN=y")
+        assertEquals(mapOf(".env" to true), TestInputs.builtReads(mapDir, root, key))
+    }
+
+    @Test
+    fun `the files Surefire hands its test JVM, all system properties in one, are no file a test read`() {
+        val root = File(dir, "root").apply { mkdirs() }
+        ProcessBuilder("git", "init", "-q").directory(root).start().waitFor()
+        val handed = listOf(
+            "surefire_0-20261222100330818_2tmp", "surefire-20261222100330818_1tmp", "surefirebooter-20261222100330818_3.jar",
+            "surefire_08153tmp", "surefire4711tmp", "surefirebooter4711.jar",
+        ).map { "target/surefire/$it" }
+        val own = listOf("target/surefire.properties", "target/surefire-data/1.json")
+        (handed + own).forEach { File(root, it).apply { parentFile.mkdirs() }.writeText("gpg.passphrase=x") }
+
+        val touches = (handed + own).map { Tsv.join("w", "1", AgentContract.RESOURCE_READ, it) }
+        val recorded = TestInputs.withBuiltReads(mapDir, emptyMap(), touches, root, emptyList())
+        assertEquals(own.toSet(), recorded.keys.filter { it.startsWith(TestInputs.BUILT_READ) }.map { it.removePrefix(TestInputs.BUILT_READ) }.toSet())
+    }
 }

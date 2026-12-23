@@ -878,6 +878,23 @@ class DependencyRuleTest {
     }
 
     @Test
+    fun `an effect that cannot be compared for want of the key forces, with the flag or without`() {
+        recordInMap(record(own, jsonOld, math))
+        bumpJson()
+        val verdict = io.github.zeuspizza.yoriwake.gradle.capture.TestInputs.Verdict.Uncomparable("env:TOKEN was recorded under a key")
+        for (flag in listOf(true, false)) {
+            val forced = assertIs<Verdict.Forced>(
+                decide(
+                    listOf("gradle/libs.versions.toml"), record(own, jsonNew, math), narrowDependencies = flag,
+                    effect = { DependencyRule.effectOf(null, verdict) },
+                ),
+            )
+            assertEquals(RefusalKind.BUILD_EDIT_INPUTS_UNRECORDED, forced.kind)
+            assertContains(forced.reason, "env:TOKEN was recorded under a key")
+        }
+    }
+
+    @Test
     fun `the wrapper, buildSrc and an included build are never judged by effect`() {
         val paths = listOf("gradle/wrapper/gradle-wrapper.properties", "buildSrc/build.gradle.kts", "logic/build.gradle.kts")
         assertEquals(Verdict.NotApplicable, decide(paths, record(own), narrowDependencies = false, effect = same))
