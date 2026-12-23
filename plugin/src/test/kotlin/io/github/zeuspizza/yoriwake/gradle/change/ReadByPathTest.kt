@@ -343,6 +343,12 @@ class ReadByPathTest {
     fun `a result stands in for a run only while the files hold what the tests read, and the build cache keeps none`() {
         fun upToDate(narrows: Boolean = false, stamped: List<String> = emptyList()) = ReadByPath.upToDate(map, root, text, stamped, narrows)
         assertFalse(ReadByPath.cacheable(map), "no map says what the tests read")
+        assertTrue(upToDate(narrows = true), "with no map the task is as Gradle has it")
+        File(map, AgentContract.COVERAGE_FILE).writeText("")
+        File(map, AgentContract.MAP_SCHEMA_VERSION_FILE).writeText("another")
+        CoverageDecoder.writeClasspathFilesTo(File(map, CoverageDecoder.RESOURCE_DIGESTS_FILE), table())
+        assertTrue(upToDate(), "a recording")
+        assertFalse(upToDate(narrows = true), "a map that does not say which files its tests read")
         aged(file(stamp, "one"))
         record()
         assertTrue(ReadByPath.cacheable(map) && upToDate(narrows = true))

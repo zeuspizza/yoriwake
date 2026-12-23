@@ -2006,14 +2006,26 @@ internal fun environmentState(mapDir: File, rules: EnvironmentFingerprint.Rules,
 
 /**
  * What stands in the same inputs for the files a map's tests read that a setting compares: a digest of
- * what those beneath a build directory hold now, under `buildOutputStrict`, and of which tracked ones
- * have other bytes than the map's, under `lineEndingsStrict`. A run compares them with the map alone,
- * where they may be again what they were before the last run.
+ * what the map holds of those beneath a build directory and which of them differ now, under
+ * `buildOutputStrict`, and of which tracked ones have other bytes than the map's, under
+ * `lineEndingsStrict`. A run compares them with the map alone, where they may be again what they were
+ * before the last run.
+ *
+ * It shows on the test JVM's command line, so of a file that differs it says no more than that: one
+ * named as secret may be there again since the recording. The map's own digests are salted, as a file
+ * may be named as secret since. A file that differs, or that the map has no digest of, needs no more
+ * here: [ReadByPath.upToDate] and [ReadByPath.cacheable] let no result stand in for a run with either,
+ * but for a written one `stampedFiles` lists. A selecting run that ran everything and recorded other
+ * digests is followed by one more run, which compares with those.
  */
 internal fun readsState(mapDir: File, rootDir: File, buildOutput: Boolean, lineEndings: Boolean): String {
     if (!buildOutput && !lineEndings || io.github.zeuspizza.yoriwake.agent.select.MapReader.noMap(mapDir)) return ""
     val built = if (!buildOutput) null else CoverageDecoder.readClasspathFiles(mapDir)?.let(ReadByPath::of)
-        ?.let { ReadByPath.now(it.digests.keys + it.written, rootDir, TrackedText(rootDir, byBytes = lineEndings)).toSortedMap() }
+        ?.digests?.toSortedMap()?.let { then ->
+            val now = ReadByPath.now(then.keys, rootDir, TrackedText(rootDir, byBytes = lineEndings))
+            val salt = EnvironmentFingerprint.readSalt(mapDir) ?: return " unknown ${java.util.UUID.randomUUID()}"
+            listOf(EnvironmentFingerprint.hex(salt), then, then.keys.filter { now[it] != then[it] })
+        }
     val tracked = if (!lineEndings) null else TestInputs.trackedReads(mapDir, rootDir)?.let { listOf(it.read, it.converted) }
     val text = "$built $tracked"
     return " " + EnvironmentFingerprint.hex(java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray()))
