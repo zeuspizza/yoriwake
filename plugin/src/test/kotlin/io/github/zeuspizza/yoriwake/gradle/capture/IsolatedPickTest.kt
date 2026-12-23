@@ -312,10 +312,10 @@ class IsolatedPickTest {
     }
 
     @Test
-    fun `the hand-off leaves out a debugger agent`() {
+    fun `the isolated JVMs start without a debugger agent`() {
         assertEquals(
-            "-Xmx1g\n-javaagent:a.jar\n",
-            IsolatedPick.handOff(listOf("-Xmx1g", "-agentlib:jdwp=transport=dt_socket,server=y,address=5005", "-Xrunjdwp:x", "-javaagent:a.jar")),
+            listOf("-Xmx1g", "-javaagent:a.jar"),
+            IsolatedPick.withoutDebugger(listOf("-Xmx1g", "-agentlib:jdwp=transport=dt_socket,server=y,address=5005", "-Xrunjdwp:x", "-javaagent:a.jar")),
         )
     }
 

@@ -62,11 +62,13 @@ internal fun fullRunMarker(recordsDir: File) = File(recordsDir.parentFile, "full
 internal fun undatedRunMarker(recordsDir: File) = File(recordsDir.parentFile, "undated-run.marker")
 
 /**
- * The JVM arguments a budgeted recording's test task started its JVMs with, one escaped per line,
- * for the task that runs the picked classes alone to start its own with. Machine paths: its reader
- * and the decode remove it.
+ * Deletes the test JVM's arguments, as they are and so with any password among them, that a budgeted
+ * recording of releases 0.7.0 to 0.11.0 left in the map's directory when the build was killed.
  */
-internal fun isolatedHandOff(mapDir: File) = File(mapDir, "isolated-pick.jvm-args")
+internal fun deleteLeftHandOff(mapDir: File) {
+    // The second is the first as it was being written.
+    listOf("isolated-pick.jvm-args", "isolated-pick.jvm-args.tmp").forEach { File(mapDir, it).delete() }
+}
 
 /**
  * The test task's wall time, in seconds, from its first test suite's start to its end, written as

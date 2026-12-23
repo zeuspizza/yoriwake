@@ -279,6 +279,138 @@ class IsolatedCaptureBudgetFunctionalTest : FunctionalTestSupport() {
         assertEquals(shared, recordedTests(dir))
     }
 
+    /**
+     * Each class's test looks for the token through the project's files while its JVM runs: the
+     * shared one while the arguments wait for the isolated one, the isolated one after. What Gradle
+     * itself keeps of a task's inputs is left out: its encrypted configuration cache and its execution
+     * history, which holds every test task's system properties as they are.
+     */
+    @Test
+    fun `a budgeted recording writes no JVM argument to a file of the project`(@TempDir dir: File) {
+        sample(dir)
+        File(dir, "build.gradle.kts").appendText(
+            "\ntasks.test { systemProperty(\"token\", providers.gradleProperty(\"token\").get()) }\n",
+        )
+        val (path, content) = test(
+            "Search",
+            """
+            static void run() throws Exception {
+                String token = System.getProperty("token");
+                java.util.List<String> read = new java.util.ArrayList<>(), holding = new java.util.ArrayList<>();
+                // Gradle writes, locks and deletes its own files meanwhile, so one that cannot be read is passed over.
+                Files.walkFileTree(Path.of(""), new SimpleFileVisitor<Path>() {
+                    @Override public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attributes) {
+                        return dir.endsWith("configuration-cache") || dir.endsWith("executionHistory") ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
+                    }
+                    @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+                        try {
+                            String text = Files.readString(file, java.nio.charset.StandardCharsets.ISO_8859_1);
+                            read.add(file.getFileName().toString());
+                            if (text.contains(token)) holding.add(file.toString());
+                        } catch (IOException unreadable) { }
+                        return FileVisitResult.CONTINUE;
+                    }
+                    @Override public FileVisitResult visitFileFailed(Path file, IOException gone) { return FileVisitResult.CONTINUE; }
+                    @Override public FileVisitResult postVisitDirectory(Path dir, IOException gone) { return FileVisitResult.CONTINUE; }
+                });
+                assertTrue(read.contains("isolated-pick.pending"), "no pick under way: " + read);
+                assertEquals(java.util.List.of(), holding);
+            }
+            """.trimIndent(),
+        )
+        File(dir, path).writeText(
+            content.replaceFirst(
+                "import ",
+                "import java.io.IOException;\nimport java.nio.file.*;\nimport java.nio.file.attribute.BasicFileAttributes;\nimport ",
+            ),
+        )
+        listOf("E0UnrelatedTest", "E2LaterTest").forEach { name ->
+            File(dir, "src/test/java/dev/sample/$name.java").run {
+                writeText(readText().replaceFirst("Thread.sleep", "if (Boolean.getBoolean(\"search\")) Search.run(); Thread.sleep"))
+            }
+        }
+        File(dir, "build.gradle.kts").appendText(
+            "tasks.test { systemProperty(\"search\", providers.gradleProperty(\"search\").getOrElse(\"false\")) }\n" +
+                // The files a failing search names.
+                "tasks.withType<Test>().configureEach { testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }\n",
+        )
+        commit(dir, "searches")
+        runner(dir, "test", "-Ptoken=planted-4711").build()
+        File(dir, "build/test-results").deleteRecursively()
+
+        val output = runner(dir, "test", *budget.toTypedArray(), "-Ptoken=planted-4711", "-Psearch=true").build().output
+
+        assertTrue(File(dir, "build/test-results/testYoriwakeIsolated/TEST-dev.sample.E2LaterTest.xml").isFile, output)
+    }
+
+    @Test
+    fun `a budgeted recording from a reused configuration still runs the picked class alone`(@TempDir dir: File) {
+        recordedWithinBudget(dir)
+        val command = arrayOf("test", *budget.toTypedArray())
+        runner(dir, *command).build()
+        File(dir, "build/test-results").deleteRecursively()
+
+        val output = runner(dir, *command).build().output
+
+        assertContains(output, "Reusing configuration cache")
+        assertTrue(File(dir, "build/test-results/testYoriwakeIsolated/TEST-dev.sample.E2LaterTest.xml").isFile, output)
+    }
+
+    @Test
+    fun `the build after one stopped before the picked classes ran runs them`(@TempDir dir: File) {
+        // Left out, the two tasks are as in a build stopped once the test task had finished.
+        recordedWithinBudget(dir, "-x", "testYoriwakeIsolated", "-x", "yoriwakeDecodeTest")
+        assertFalse("dev.sample.E2LaterTest" in ranTests(dir))
+
+        val output = runner(dir, "test", *budget.toTypedArray()).build().output
+
+        assertTrue(File(dir, "build/test-results/testYoriwakeIsolated/TEST-dev.sample.E2LaterTest.xml").isFile, output)
+    }
+
+    private fun plantLeftArguments(dir: File): List<File> =
+        listOf("isolated-pick.jvm-args", "isolated-pick.jvm-args.tmp").map { File(mapDir(dir), it).apply { writeText("-Dtoken=planted\n") } }
+
+    @Test
+    fun `the next run deletes the JVM arguments an earlier release left beside the map`(@TempDir dir: File) {
+        sample(dir)
+        runner(dir, "test").build()
+        val left = plantLeftArguments(dir)
+
+        // Without the decode, as a build killed again before it.
+        runner(dir, "test", "--rerun", "-x", "yoriwakeDecodeTest").build()
+
+        assertEquals(emptyList(), left.filter(File::exists))
+    }
+
+    @Test
+    fun `an up-to-date run deletes the JVM arguments an earlier release left beside the map`(@TempDir dir: File) {
+        sample(dir)
+        runner(dir, "test").build()
+        // The first run unpacks the agent jar onto the classpath, so the second still executes.
+        runner(dir, "test").build()
+        val left = plantLeftArguments(dir)
+
+        val output = runner(dir, "test").build().output
+
+        assertContains(output, "Task :test UP-TO-DATE")
+        assertEquals(emptyList(), left.filter(File::exists))
+    }
+
+    @Test
+    fun `a declined run deletes the JVM arguments an earlier release left beside the map`(@TempDir dir: File) {
+        sample(dir)
+        runner(dir, "test").build()
+        val left = plantLeftArguments(dir)
+        File(dir, "build.gradle.kts").appendText(
+            "\ntasks.test { extensions.configure<JacocoTaskExtension> { isEnabled = false } }\n",
+        )
+
+        val output = runner(dir, "test").build().output
+
+        assertContains(output, ":test declined, jacoco-disabled")
+        assertEquals(emptyList(), left.filter(File::exists))
+    }
+
     @Test
     fun `a budgeted recording whose picked class's JVM died runs again on the next build`(@TempDir dir: File) {
         sample(dir)
