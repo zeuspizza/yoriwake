@@ -3,6 +3,8 @@ package io.github.zeuspizza.yoriwake.gradle.capture
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint.Verdict
+import io.github.zeuspizza.yoriwake.gradle.wiring.environmentState
+import io.github.zeuspizza.yoriwake.gradle.wiring.readsState
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -665,6 +667,31 @@ class EnvironmentFingerprintTest {
         )
         EnvironmentFingerprint.write(mapDir, retained, listOf(jvm), folded)
         return folded.orEmpty().filterKeys { "env:" in it }
+    }
+
+    @Test
+    fun `the environment's state is the map's record of it while it compares equal, and no other run's once it does not`() {
+        fun state(zone: String) = environmentState(mapDir, rules()) { started(environment = mapOf("TZ" to zone)) }
+        assertEquals("no map", state("UTC"))
+        File(mapDir, AgentContract.COVERAGE_FILE).writeText("")
+        File(mapDir, AgentContract.MAP_SCHEMA_VERSION_FILE).writeText("another")
+        recordedUnder(started(environment = mapOf("TZ" to "UTC")))
+        val same = state("UTC")
+        val pending = started(environment = mapOf("TZ" to "UTC"))
+        File(mapDir, AgentContract.POSITIONS_FILE).writeText(Tsv.join("run/worker-2", "1", "[engine:junit-jupiter]/[class:A]") + "\n")
+        EnvironmentFingerprint.writePending(mapDir, pending, rules())
+        EnvironmentFingerprint.write(mapDir, retained = emptyList(), decodedJvms = listOf("run/worker-2"), pending = EnvironmentFingerprint.readPending(mapDir))
+        assertEquals(same, state("UTC"), "recorded again in the same environment, by another test JVM")
+        assertEquals(state("Asia/Tokyo"), state("Asia/Tokyo"))
+        assertTrue(state("Asia/Tokyo") != state("Europe/Vienna"))
+        // The variables the tests read are not among what a run has of its own: no two such runs are the same.
+        val reads = strictReads()
+        assertEquals(2, List(2) { environmentState(mapDir, reads) { started(environment = mapOf("TZ" to "UTC")) } }.toSet().size)
+        assertTrue(state("Asia/Tokyo") != same)
+        // Another recording's, in the zone this run has: a result found there was compared with something else.
+        recordedUnder(started(environment = mapOf("TZ" to "Asia/Tokyo")))
+        assertTrue(state("Asia/Tokyo") != same)
+        assertEquals("unknown", environmentState(mapDir, rules()) { error("no launcher") }.substringBefore(' '))
     }
 
     @Test

@@ -381,6 +381,7 @@ internal class TestTaskWiring(internal val settings: Settings) {
         if (strictStart.nestedLauncher) test.systemProperty(AgentContract.NESTED_LAUNCHER_STRICT_PROPERTY, "true")
         // What a map holds of the environment follows these, so a recording that has no other reason to runs again.
         ENVIRONMENT_SETTINGS.filter { values[it] }.forEach { test.inputs.property("yoriwake.${it.name}", true) }
+        if (selecting && !runPlan.observing) keyOnWhatIsCompared(test, mapDir, project.rootDir, environment, strictStart, buildOutputStrict, lineEndingsStrict)
         if (values[SettingsCatalog.attributeReadsStrict]) test.systemProperty(ATTRIBUTE_READS_STRICT_PROPERTY, "true")
         if (values[SettingsCatalog.jdkInternalsStrict]) test.systemProperty(JDK_INTERNALS_STRICT_PROPERTY, "true")
         val recording = settings.loaded && !strictUnion
@@ -1246,6 +1247,34 @@ internal class TestTaskWiring(internal val settings: Settings) {
     }
 
     /**
+     * Keeps a narrowed result from standing in, up to date or from the build cache, for a run that has
+     * another environment, or under a setting that compares them other files its tests read, than the run
+     * that found it: Gradle takes none of these for an input, and the comparison is an action of a run that
+     * never starts. A condition, since Gradle asks it on every run before it reads the task's inputs, so
+     * nothing of the environment is in the configuration cache.
+     */
+    private fun keyOnWhatIsCompared(
+        test: Test, mapDir: File, rootDir: File, rules: EnvironmentFingerprint.Rules, strictStart: StrictStart, buildOutput: Boolean, lineEndings: Boolean,
+    ) {
+        val jacoco = test.extensions.findByType(JacocoTaskExtension::class.java) != null
+        test.onlyIf("yoriwake noted what it compares") { each ->
+            val task = each as Test
+            // Compared once the build's own actions have run, which only a run that starts can tell.
+            val late = rules.doFirstEnvironment && untrustedAction(task, jacoco)?.startsWith("Execute doLast") == false
+            task.systemProperty(
+                COMPARED_STATE_PROPERTY,
+                if (late) "of this run ${java.util.UUID.randomUUID()}"
+                else environmentState(mapDir, rules) { environmentView(task, strict = strictStart) } + readsState(mapDir, rootDir, buildOutput, lineEndings),
+            )
+            true
+        }
+        // For a build that replaced the task's conditions since: what no one compared is no result to take.
+        val asked = { task: Test -> COMPARED_STATE_PROPERTY in task.systemProperties }
+        test.outputs.upToDateWhen { asked(it as Test) }
+        test.outputs.doNotCacheIf("the build replaced the condition that notes what is compared") { !asked(it as Test) }
+    }
+
+    /**
      * Under `lineEndingsStrict`, keeps a narrowed result found with other bytes of a tracked file the
      * tests read by path from standing in for this run: git reports no change, so no input holds it.
      */
@@ -1948,6 +1977,47 @@ private val ENVIRONMENT_SETTINGS = listOf(
     SettingsCatalog.jvmArgumentsStrict, SettingsCatalog.zoneAndLocaleStrict, SettingsCatalog.environmentReadsStrict,
     SettingsCatalog.doFirstEnvironmentStrict,
 )
+
+/** An input of a selecting run alone; the test JVM reads nothing from it. See [environmentState] and [readsState]. */
+private const val COMPARED_STATE_PROPERTY = "yoriwake.internal.comparedState"
+
+/**
+ * What stands for the environment in a selecting run's inputs. Where it is the one the map was recorded
+ * in, a digest of the map's own record of it, which holds no value, so that two runs share a result
+ * only when both were compared with one record. Where it is not, every test runs: a digest of what this
+ * run has, so that the same once more is up to date, but a value of this run alone where that cannot be
+ * told, as the variables the tests read cannot. With no map nothing is compared, and the task is as Gradle has it.
+ */
+internal fun environmentState(mapDir: File, rules: EnvironmentFingerprint.Rules, view: () -> EnvironmentFingerprint.View): String = runCatching {
+    if (io.github.zeuspizza.yoriwake.agent.select.MapReader.noMap(mapDir)) return "no map"
+    val now = view()
+    val record = java.security.MessageDigest.getInstance("SHA-256")
+    val verdict = checkEnvironment(mapDir, now, rules).verdict
+    if (verdict is EnvironmentFingerprint.Verdict.Changed && !rules.environmentReads) {
+        val salt = checkNotNull(EnvironmentFingerprint.readSalt(mapDir))
+        record.update(EnvironmentFingerprint.compute(now, salt, rules).components.toString().toByteArray())
+        return "differs ${EnvironmentFingerprint.hex(record.digest())}"
+    }
+    if (environmentRefusal(verdict) != null) return "differs ${java.util.UUID.randomUUID()}"
+    // Not which test JVM had which: a run that records again in the same environment leaves the next one up to date.
+    listOf(File(mapDir, AgentContract.ENVIRONMENT_FINGERPRINTS_FILE), File(mapDir, EnvironmentFingerprint.SALT_FILE)).filter(File::isFile).forEach { record.update(it.readBytes()) }
+    EnvironmentFingerprint.hex(record.digest())
+}.getOrElse { "unknown ${java.util.UUID.randomUUID()}" }
+
+/**
+ * What stands in the same inputs for the files a map's tests read that a setting compares: a digest of
+ * what those beneath a build directory hold now, under `buildOutputStrict`, and of which tracked ones
+ * have other bytes than the map's, under `lineEndingsStrict`. A run compares them with the map alone,
+ * where they may be again what they were before the last run.
+ */
+internal fun readsState(mapDir: File, rootDir: File, buildOutput: Boolean, lineEndings: Boolean): String {
+    if (!buildOutput && !lineEndings || io.github.zeuspizza.yoriwake.agent.select.MapReader.noMap(mapDir)) return ""
+    val built = if (!buildOutput) null else CoverageDecoder.readClasspathFiles(mapDir)?.let(ReadByPath::of)
+        ?.let { ReadByPath.now(it.digests.keys + it.written, rootDir, TrackedText(rootDir, byBytes = lineEndings)).toSortedMap() }
+    val tracked = if (!lineEndings) null else TestInputs.trackedReads(mapDir, rootDir)?.let { listOf(it.read, it.converted) }
+    val text = "$built $tracked"
+    return " " + EnvironmentFingerprint.hex(java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray()))
+}
 
 /** `Type@1a2b3c`: a value printed by identity, which differs between two builds with nothing changed. */
 private val IDENTITY = Regex("""@[0-9a-f]{5,8}\b""")

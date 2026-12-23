@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.gradle
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.gradle.capture.EnvironmentFingerprint
+import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -392,6 +393,53 @@ class EnvironmentFingerprintFunctionalTest : FunctionalTestSupport() {
         )
         val next = runner(dir, "test", "-Pyoriwake.select", *strict).withEnvironment(ci("b", "5")).build().output
         assertEquals(narrowed, ranTests(dir), next)
+    }
+
+    @Test
+    fun `a narrowed run is up to date, or from the build cache, only while the environment compares equal`(@TempDir root: File) {
+        val untold = System.getenv() - "TZ" - "JAVA_TOOL_OPTIONS"
+        for ((flag, variable) in listOf(
+            null to "TZ", "-Pinclude=DB_*" to "DB_MODE", "-Pyoriwake.environmentReadsStrict" to "DB_MODE",
+            "-Pyoriwake.jvmArgumentsStrict" to "JAVA_TOOL_OPTIONS", "-Pyoriwake.zoneAndLocaleStrict" to "TZ",
+        )) {
+            val shape = "$variable under $flag"
+            val dir = File(root, "${flag?.filter(Char::isLetter)}")
+            // Unset at first under the strict setting, which then compares the machine's zone.
+            fun given(first: Boolean) = when (variable) {
+                "TZ" -> if (first && flag != null) untold else untold + ("TZ" to if (first) "UTC" else "Asia/Tokyo")
+                "DB_MODE" -> untold + ("DB_MODE" to "$first")
+                else -> untold + ("JAVA_TOOL_OPTIONS" to if (first) "-Xss1m" else "-Xss2m")
+            }
+            fun select(first: Boolean, vararg tasks: String) =
+                runner(dir, *tasks, "test", "-Pyoriwake.select", "--build-cache", *listOfNotNull(flag).toTypedArray()).withEnvironment(given(first)).build()
+            recorded(dir, *listOfNotNull(flag).toTypedArray(), environment = given(true))
+            val narrow = select(true).output
+            assertEquals(narrowed, ranTests(dir), "$shape\n$narrow")
+            assertEquals(TaskOutcome.UP_TO_DATE, select(true).task(":test")?.outcome, shape)
+            assertEquals(TaskOutcome.FROM_CACHE, select(true, "clean").task(":test")?.outcome, shape)
+
+            val other = select(false)
+
+            assertEquals(TaskOutcome.SUCCESS, other.task(":test")?.outcome, "$shape\n${other.output}")
+            assertEquals(both, ranTests(dir), "$shape\n${other.output}")
+            assertEquals("environment-changed", decisionNotes(dir)["refusal-kind"], shape)
+        }
+        // What an action sets is known only once it ran: a task with one runs, and one without is up to date.
+        val dir = File(root, "actions")
+        val strict = "-Pyoriwake.doFirstEnvironmentStrict"
+        fun select(vararg late: String) = runner(dir, "test", "-Pyoriwake.select", strict, *late).build()
+        recorded(dir, strict, "-Plate=a")
+        select("-Plate=a")
+        assertEquals(narrowed, ranTests(dir))
+        val other = select("-Plate=b")
+        assertEquals(TaskOutcome.SUCCESS, other.task(":test")?.outcome, other.output)
+        assertEquals(both, ranTests(dir), other.output)
+        val without = File(root, "none")
+        recorded(without, strict)
+        assertEquals(
+            listOf(TaskOutcome.SUCCESS, TaskOutcome.UP_TO_DATE),
+            List(2) { runner(without, "test", "-Pyoriwake.select", strict).build().task(":test")?.outcome },
+        )
     }
 
     @Test
