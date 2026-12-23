@@ -274,8 +274,11 @@ class EnvironmentFingerprintFunctionalTest : FunctionalTestSupport() {
             val dir = File(root, name).apply { mkdirs() }
             build(dir, "build.gradle.kts" to build, oneClass, secondClass, oneTest, secondTest, classOrderByName, modeTest)
             committed(dir)
-            // Entries are encrypted by default, so nothing in one could be found.
-            val cached = arguments + listOf("--configuration-cache", "-Dorg.gradle.configuration-cache.internal.encryption=false")
+            // Entries are encrypted by default, so nothing in one could be found. Gradle 9 renamed the switch.
+            val cached = arguments + listOf(
+                "--configuration-cache", "-Dorg.gradle.configuration-cache.internal.encryption=false",
+                "-Dorg.gradle.internal.configuration-cache.encryption=false",
+            )
             // Without the last letter, on which the cache marks where a string ends.
             fun stored() = File(dir, ".gradle/configuration-cache").walk().filter(File::isFile)
                 .flatMap { Regex("planted-(contro|unrea|rea|optio|lat)").findAll(it.readText(Charsets.ISO_8859_1)) }.map { it.value }.toSet()
