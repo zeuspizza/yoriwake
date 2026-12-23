@@ -1,0 +1,19 @@
+plugins {
+    id 'java-library'
+    id 'jacoco'
+}
+dependencies {
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+}
+tasks.named('jacocoTestReport') {
+    dependsOn tasks.named('test')
+    reports.xml.required = true
+}
+tasks.named('jacocoTestCoverageVerification') {
+    dependsOn tasks.named('test')
+    violationRules { rule { limit { minimum = 0.9 } } }
+}

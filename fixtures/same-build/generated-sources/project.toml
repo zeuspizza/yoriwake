@@ -1,0 +1,19 @@
+reason = "A package that only a Copy task's output declares, in the project's own coverage rule, and conventions from an included build: the rule and the report must count the generated classes from the first clean build."
+tool = "gradle"
+command = [":app:check", ":app:jacocoTestReport", ":app:jar"]
+
+[versions."8.14"]
+
+[versions."9.8.0"]
+
+[breaks.module]
+file = "app/src/main/java/app/App.java"
+old = "return 1;"
+new = "return 2;"
+test = "app.AppTest.value()"
+
+[breaks.sibling]
+file = "lib/src/main/java/lib/Lib.java"
+old = "return 1;"
+new = "return 2;"
+test = "app.LibTest.value()"

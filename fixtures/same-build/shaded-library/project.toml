@@ -1,0 +1,19 @@
+reason = "A library that ships a shadowed jar, with a module descriptor, test fixtures, Spotless and Error Prone: the plugins that add tasks, artifacts and compiler arguments to a Java build."
+tool = "gradle"
+command = [":app:check", ":app:jacocoTestReport", ":app:shadowJar"]
+
+[versions."8.14"]
+
+[versions."9.8.0"]
+
+[breaks.module]
+file = "app/src/main/java/app/App.java"
+old = "return 1;"
+new = "return 2;"
+test = "app.AppTest.value()"
+
+[breaks.sibling]
+file = "lib/src/main/java/lib/Lib.java"
+old = "return 1;"
+new = "return 2;"
+test = "app.LibTest.value()"

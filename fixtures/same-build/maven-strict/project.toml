@@ -1,0 +1,17 @@
+reason = "A reactor whose checks refuse what they do not know: Apache RAT over the whole tree, the enforcer and Checkstyle, with a Java module and a root that is only an aggregator, built after the parent its modules share."
+tool = "maven"
+command = ["verify"]
+
+[versions."3.9.16"]
+
+[breaks.module]
+file = "app/src/main/java/app/App.java"
+old = "return 1;"
+new = "return 2;"
+test = "app.AppTest.value"
+
+[breaks.sibling]
+file = "lib/src/main/java/lib/Lib.java"
+old = "return 1;"
+new = "return 2;"
+test = "app.LibTest.value"

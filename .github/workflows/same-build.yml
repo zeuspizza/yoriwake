@@ -64,9 +64,20 @@ jobs:
         job:
           - { project: android-on-jvm, version: '8.14' }
           - { project: android-on-jvm, version: '9.8.0' }
+          - { project: cached-parallel, version: '8.14' }
+          - { project: cached-parallel, version: '9.8.0' }
+          - { project: generated-sources, version: '8.14' }
+          - { project: generated-sources, version: '9.8.0' }
           - { project: jar-rewriting, version: '8.14' }
           - { project: jar-rewriting, version: '9.8.0' }
           - { project: maven-reactor, version: '3.9.16' }
+          - { project: maven-strict, version: '3.9.16' }
+          - { project: multiplatform, version: '8.14' }
+          - { project: multiplatform, version: '9.8.0' }
+          - { project: shaded-library, version: '8.14' }
+          - { project: shaded-library, version: '9.8.0' }
+          - { project: spring-boot, version: '8.14' }
+          - { project: spring-boot, version: '9.8.0' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0

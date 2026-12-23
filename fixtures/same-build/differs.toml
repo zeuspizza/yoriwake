@@ -16,10 +16,30 @@ reference = "A finalizer of the test task; you do not call it."
 
 [[differs]]
 kind = "task"
-names = [":app:yoriwakeDecodeIntegrationTest", ":app:yoriwakeDecodeTest"]
+names = [":app:yoriwakeDecodeTest"]
+without = "absent"
+with = "executed"
+projects = ["cached-parallel", "generated-sources", "jar-rewriting", "shaded-library", "spring-boot"]
+modes = ["recording", "observing", "selecting"]
+builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "A finalizer of the test task; you do not call it."
+
+[[differs]]
+kind = "task"
+names = [":app:yoriwakeDecodeIntegrationTest"]
 without = "absent"
 with = "executed"
 projects = ["jar-rewriting"]
+modes = ["recording", "observing", "selecting"]
+builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "A finalizer of the test task; you do not call it."
+
+[[differs]]
+kind = "task"
+names = [":app:yoriwakeDecodeJvmTest", ":app:yoriwakeDecodeTestAndroidHostTest"]
+without = "absent"
+with = "executed"
+projects = ["multiplatform"]
 modes = ["recording", "observing", "selecting"]
 builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
 reference = "A finalizer of the test task; you do not call it."
@@ -34,7 +54,15 @@ names = [
 ]
 without = "absent"
 with = "there"
-projects = ["android-on-jvm", "jar-rewriting"]
+projects = [
+    "android-on-jvm",
+    "cached-parallel",
+    "generated-sources",
+    "jar-rewriting",
+    "multiplatform",
+    "shaded-library",
+    "spring-boot",
+]
 modes = ["recording", "observing", "selecting"]
 builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
 reference = "Beside it yoriwake keeps its agent (`.gradle/yoriwake-agent/`) and what the working tree held when a recording started"
@@ -51,7 +79,7 @@ names = [
 ]
 without = "absent"
 with = "there"
-projects = ["maven-reactor"]
+projects = ["maven-reactor", "maven-strict"]
 modes = ["recording", "observing", "selecting"]
 builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
 reference = "yoriwake writes a `.gitignore` into `.yoriwake/`"
@@ -61,7 +89,18 @@ kind = "left-behind"
 names = ["build"]
 without = "absent"
 with = "there"
-projects = ["jar-rewriting"]
+projects = ["cached-parallel"]
+caches = ["on"]
+modes = ["disabled", "recording", "observing", "selecting"]
+builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "With the configuration cache on, Gradle also writes its own report under the root's `build/reports/configuration-cache/`"
+
+[[differs]]
+kind = "left-behind"
+names = ["build"]
+without = "absent"
+with = "there"
+projects = ["generated-sources", "jar-rewriting"]
 versions = ["8.14"]
 caches = ["on"]
 modes = ["disabled", "recording", "observing", "selecting"]
@@ -86,9 +125,42 @@ kind = "output"
 names = ["app/build/reports/jacoco/test/html/app/index.html", "app/build/reports/jacoco/test/html/index.html"]
 without = "a page"
 with = "absent"
+projects = ["cached-parallel", "generated-sources", "shaded-library", "spring-boot"]
+modes = ["selecting"]
+builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "output"
+names = ["app/build/reports/jacoco/test/html/generated/index.html"]
+without = "a page"
+with = "absent"
+projects = ["generated-sources"]
+modes = ["selecting"]
+builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "output"
+names = ["app/build/reports/jacoco/test/html/app/index.html", "app/build/reports/jacoco/test/html/index.html"]
+without = "a page"
+with = "absent"
 projects = ["jar-rewriting"]
 modes = ["selecting"]
 builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "output"
+names = [
+    "app/build/reports/jacoco/coverageReport/html/app/index.html",
+    "app/build/reports/jacoco/coverageReport/html/index.html",
+]
+without = "a page"
+with = "absent"
+projects = ["multiplatform"]
+modes = ["selecting"]
+builds = ["S1", "S2", "S3 broken"]
 reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
@@ -106,9 +178,29 @@ kind = "output"
 names = ["app/build/reports/jacoco/test/jacocoTestReport.xml"]
 without = "a report"
 with = "absent"
+projects = ["cached-parallel", "generated-sources", "shaded-library", "spring-boot"]
+modes = ["selecting"]
+builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "output"
+names = ["app/build/reports/jacoco/test/jacocoTestReport.xml"]
+without = "a report"
+with = "absent"
 projects = ["jar-rewriting"]
 modes = ["selecting"]
 builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "output"
+names = ["app/build/reports/jacoco/coverageReport/coverageReport.xml"]
+without = "a report"
+with = "absent"
+projects = ["multiplatform"]
+modes = ["selecting"]
+builds = ["S1", "S2", "S3 broken"]
 reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
@@ -117,6 +209,16 @@ names = ["app/build/jacoco/testDebugUnitTest.exec"]
 without = "coverage data"
 with = "absent"
 projects = ["android-on-jvm"]
+modes = ["selecting"]
+builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "output"
+names = ["app/build/jacoco/test.exec"]
+without = "coverage data"
+with = "absent"
+projects = ["cached-parallel", "generated-sources", "shaded-library", "spring-boot"]
 modes = ["selecting"]
 builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
 reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
@@ -132,21 +234,83 @@ builds = ["S1", "S2", "S3 broken", "S3 restored"]
 reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
+kind = "output"
+names = ["app/build/jacoco/jvmTest.exec"]
+without = "coverage data"
+with = "absent"
+projects = ["multiplatform"]
+caches = ["on"]
+modes = ["selecting"]
+builds = ["S1", "S2", "S4 broken", "S4 restored"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "output"
+names = ["app/build/jacoco/jvmTest.exec"]
+without = "coverage data"
+with = "absent"
+projects = ["multiplatform"]
+caches = ["off"]
+modes = ["selecting"]
+builds = ["S1", "S2"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "output"
+names = ["app/build/jacoco/testAndroidHostTest.exec"]
+without = "coverage data"
+with = "absent"
+projects = ["multiplatform"]
+modes = ["selecting"]
+builds = ["S1", "S2"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "task"
+names = [":app:jacocoTestReport"]
+without = "FROM-CACHE"
+with = "SKIPPED"
+projects = ["cached-parallel"]
+modes = ["selecting"]
+builds = ["S1"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
 kind = "task"
 names = [":app:coverageReport"]
 without = "UP-TO-DATE"
 with = "SKIPPED"
-projects = ["android-on-jvm"]
+projects = ["android-on-jvm", "multiplatform"]
 modes = ["selecting"]
 builds = ["S2"]
 reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
 kind = "task"
-names = [":app:jacocoTestCoverageVerification", ":app:jacocoTestReport"]
+names = [":app:jacocoTestReport"]
 without = "UP-TO-DATE"
 with = "SKIPPED"
-projects = ["jar-rewriting"]
+projects = ["cached-parallel"]
+modes = ["selecting"]
+builds = ["S2", "S3 restored", "S4 restored"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "task"
+names = [":app:jacocoTestCoverageVerification"]
+without = "UP-TO-DATE"
+with = "SKIPPED"
+projects = ["generated-sources", "jar-rewriting"]
+modes = ["selecting"]
+builds = ["S2"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "task"
+names = [":app:jacocoTestReport"]
+without = "UP-TO-DATE"
+with = "SKIPPED"
+projects = ["generated-sources", "jar-rewriting", "shaded-library", "spring-boot"]
 modes = ["selecting"]
 builds = ["S2"]
 reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
@@ -163,12 +327,54 @@ reference = "writes no execution file, so without an earlier run's `jacocoTestRe
 
 [[differs]]
 kind = "task"
+names = [":app:jacocoTestCoverageVerification"]
+without = "executed"
+with = "SKIPPED"
+projects = ["generated-sources"]
+modes = ["selecting"]
+builds = ["S1", "S3 restored", "S4 restored"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "task"
+names = [":app:jacocoTestReport"]
+without = "executed"
+with = "SKIPPED"
+projects = ["generated-sources", "shaded-library", "spring-boot"]
+modes = ["selecting"]
+builds = ["S1", "S3 restored", "S4 restored"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "task"
 names = [":app:jacocoTestCoverageVerification", ":app:jacocoTestReport"]
 without = "executed"
 with = "SKIPPED"
 projects = ["jar-rewriting"]
 modes = ["selecting"]
 builds = ["S1", "S3 restored"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "task"
+names = [":app:coverageReport"]
+without = "executed"
+with = "SKIPPED"
+projects = ["multiplatform"]
+caches = ["on"]
+modes = ["selecting"]
+builds = ["S1", "S4 restored"]
+reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
+
+[[differs]]
+kind = "task"
+names = [":app:coverageReport"]
+without = "executed"
+with = "SKIPPED"
+projects = ["multiplatform"]
+caches = ["off"]
+modes = ["selecting"]
+builds = ["S1"]
 reference = "writes no execution file, so without an earlier run's `jacocoTestReport` and `jacocoTestCoverageVerification` are skipped for want of data."
 
 [[differs]]
@@ -195,6 +401,50 @@ reference = "deselects every test whose recorded coverage cannot reach the chang
 
 [[differs]]
 kind = "output"
+names = ["app/build/reports/tests/test/app.LibTest/index.html"]
+without = "a page"
+with = "absent"
+projects = ["cached-parallel"]
+versions = ["9.8.0"]
+modes = ["selecting"]
+builds = ["S3 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "output"
+names = ["app/build/reports/tests/test/app.AloneTest/index.html"]
+without = "a page"
+with = "absent"
+projects = ["cached-parallel", "generated-sources", "shaded-library", "spring-boot"]
+versions = ["9.8.0"]
+modes = ["selecting"]
+builds = ["S3 broken", "S4 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "output"
+names = ["app/build/reports/tests/test/app.AppTest/index.html"]
+without = "a page"
+with = "absent"
+projects = ["cached-parallel", "generated-sources", "shaded-library", "spring-boot"]
+versions = ["9.8.0"]
+modes = ["selecting"]
+builds = ["S4 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "output"
+names = ["app/build/reports/tests/test/app.GeneratedTest/index.html"]
+without = "a page"
+with = "absent"
+projects = ["generated-sources"]
+versions = ["9.8.0"]
+modes = ["selecting"]
+builds = ["S4 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "output"
 names = [
     "app/build/reports/tests/integrationTest/it.LibIntegrationTest/index.html",
     "app/build/reports/tests/test/app.AloneTest/index.html",
@@ -205,6 +455,42 @@ projects = ["jar-rewriting"]
 versions = ["9.8.0"]
 modes = ["selecting"]
 builds = ["S3 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "output"
+names = [
+    "app/build/reports/tests/jvmTest/app.AloneTest/index.html",
+    "app/build/reports/tests/jvmTest/app.AppTest/index.html",
+]
+without = "a page"
+with = "absent"
+projects = ["multiplatform"]
+versions = ["9.8.0"]
+modes = ["selecting"]
+builds = ["S4 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "output"
+names = ["app/build/reports/tests/test/app.FixtureTest/index.html"]
+without = "a page"
+with = "absent"
+projects = ["shaded-library"]
+versions = ["9.8.0"]
+modes = ["selecting"]
+builds = ["S4 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "output"
+names = ["app/build/reports/tests/test/app.ContextTest/index.html"]
+without = "a page"
+with = "absent"
+projects = ["spring-boot"]
+versions = ["9.8.0"]
+modes = ["selecting"]
+builds = ["S4 broken"]
 reference = "deselects every test whose recorded coverage cannot reach the change"
 
 [[differs]]
@@ -229,6 +515,46 @@ reference = "deselects every test whose recorded coverage cannot reach the chang
 
 [[differs]]
 kind = "test"
+names = ["app/build/test-results/test app.LibTest.value()"]
+without = "passed"
+with = "absent"
+projects = ["cached-parallel"]
+modes = ["selecting"]
+builds = ["S3 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "test"
+names = ["app/build/test-results/test app.AloneTest.value()"]
+without = "passed"
+with = "absent"
+projects = ["cached-parallel", "generated-sources", "shaded-library", "spring-boot"]
+modes = ["selecting"]
+builds = ["S3 broken", "S4 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "test"
+names = ["app/build/test-results/test app.AppTest.value()"]
+without = "passed"
+with = "absent"
+projects = ["cached-parallel", "generated-sources", "shaded-library", "spring-boot"]
+modes = ["selecting"]
+builds = ["S4 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "test"
+names = ["app/build/test-results/test app.GeneratedTest.value()"]
+without = "passed"
+with = "absent"
+projects = ["generated-sources"]
+modes = ["selecting"]
+builds = ["S4 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "test"
 names = [
     "app/build/test-results/integrationTest it.LibIntegrationTest.value()",
     "app/build/test-results/test app.AloneTest.value()",
@@ -242,7 +568,7 @@ reference = "deselects every test whose recorded coverage cannot reach the chang
 
 [[differs]]
 kind = "test"
-names = ["app/target/surefire-reports app.AloneTest.value", "core/target/surefire-reports core.OtherTest.value"]
+names = ["core/target/surefire-reports core.OtherTest.value"]
 without = "passed"
 with = "absent"
 projects = ["maven-reactor"]
@@ -252,10 +578,66 @@ reference = "deselects every test whose recorded coverage cannot reach the chang
 
 [[differs]]
 kind = "test"
+names = ["app/target/surefire-reports app.AloneTest.value"]
+without = "passed"
+with = "absent"
+projects = ["maven-reactor", "maven-strict"]
+modes = ["selecting"]
+builds = ["S3 broken", "S4 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "test"
 names = ["app/target/surefire-reports app.AppTest.value"]
 without = "passed"
 with = "absent"
-projects = ["maven-reactor"]
+projects = ["maven-reactor", "maven-strict"]
+modes = ["selecting"]
+builds = ["S4 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "test"
+names = [
+    "app/build/test-results/jvmTest app.AloneTest.value()[jvm]",
+    "app/build/test-results/jvmTest app.AppTest.value()[jvm]",
+]
+without = "passed"
+with = "absent"
+projects = ["multiplatform"]
+modes = ["selecting"]
+builds = ["S4 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "test"
+names = ["app/build/test-results/test app.FixtureTest.value()"]
+without = "passed"
+with = "absent"
+projects = ["shaded-library"]
+modes = ["selecting"]
+builds = ["S4 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "test"
+names = ["app/build/test-results/test app.ContextTest.starts()"]
+without = "passed"
+with = "absent"
+projects = ["spring-boot"]
+modes = ["selecting"]
+builds = ["S4 broken"]
+reference = "deselects every test whose recorded coverage cannot reach the change"
+
+[[differs]]
+kind = "test"
+names = [
+    "app/build/test-results/test app.ContextTest system-err",
+    "app/build/test-results/test app.ContextTest system-out",
+]
+without = "something"
+with = "absent"
+projects = ["spring-boot"]
 modes = ["selecting"]
 builds = ["S4 broken"]
 reference = "deselects every test whose recorded coverage cannot reach the change"
@@ -265,10 +647,21 @@ kind = "configuration-cache"
 names = ["entry"]
 without = "reused"
 with = "stored"
-projects = ["android-on-jvm", "jar-rewriting"]
+projects = ["android-on-jvm", "cached-parallel", "generated-sources", "jar-rewriting", "multiplatform", "spring-boot"]
 caches = ["on"]
 modes = ["recording", "observing", "selecting"]
 builds = ["S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "a change to a main source makes Gradle store a new entry where it alone reuses the one it has"
+
+[[differs]]
+kind = "configuration-cache"
+names = ["entry"]
+without = "reused"
+with = "stored"
+projects = ["shaded-library"]
+caches = ["on"]
+modes = ["recording", "observing", "selecting"]
+builds = ["S4 broken", "S4 restored"]
 reference = "a change to a main source makes Gradle store a new entry where it alone reuses the one it has"
 
 [[differs]]
@@ -276,8 +669,39 @@ kind = "console"
 names = ["Deprecated Gradle features were used in this build"]
 without = "absent"
 with = "printed"
-projects = ["android-on-jvm", "jar-rewriting"]
+projects = ["android-on-jvm", "generated-sources", "jar-rewriting", "multiplatform"]
 versions = ["9.8.0"]
+caches = ["on"]
+modes = ["recording", "observing", "selecting"]
+builds = ["S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "What configuring the build does comes back with it: the tasks of an included build that holds build logic, and a notice of deprecated Gradle features."
+
+[[differs]]
+kind = "task"
+names = [":build-logic:compileGroovy"]
+without = "absent"
+with = "NO-SOURCE"
+projects = ["generated-sources"]
+caches = ["on"]
+modes = ["recording", "observing", "selecting"]
+builds = ["S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "What configuring the build does comes back with it: the tasks of an included build that holds build logic, and a notice of deprecated Gradle features."
+
+[[differs]]
+kind = "task"
+names = [
+    ":build-logic:classes",
+    ":build-logic:compileGroovyPlugins",
+    ":build-logic:compileJava",
+    ":build-logic:extractPluginRequests",
+    ":build-logic:generatePluginAdapters",
+    ":build-logic:jar",
+    ":build-logic:pluginDescriptors",
+    ":build-logic:processResources",
+]
+without = "absent"
+with = "UP-TO-DATE"
+projects = ["generated-sources"]
 caches = ["on"]
 modes = ["recording", "observing", "selecting"]
 builds = ["S3 broken", "S3 restored", "S4 broken", "S4 restored"]
@@ -307,6 +731,110 @@ builds = ["S3 broken", "S3 restored", "S4 broken", "S4 restored"]
 reference = "Gradle prints that no test was executed, which is deprecated, and writes its problems report under the root's `build/reports/problems/`."
 
 [[differs]]
+kind = "task"
+names = [":app:coverageReport"]
+without = "executed"
+with = "UP-TO-DATE"
+projects = ["multiplatform"]
+caches = ["off"]
+modes = ["selecting"]
+builds = ["S4 restored"]
+reference = "a run yoriwake does not instrument leaves the JaCoCo execution file an earlier run wrote, and the project's JaCoCo report and verification run on it, or are up to date with it"
+
+[[differs]]
+kind = "task"
+names = [":app:jacocoTestReport"]
+without = "FROM-CACHE"
+with = "executed"
+projects = ["cached-parallel"]
+modes = ["observing"]
+builds = ["S1"]
+reference = "An observing or a selecting run executes the test task where Gradle alone finds it up to date, or takes its result from the build cache"
+
+[[differs]]
+kind = "task"
+names = [":app:test"]
+without = "FROM-CACHE"
+with = "executed"
+projects = ["cached-parallel"]
+modes = ["observing"]
+builds = ["S1", "S3 restored", "S4 restored"]
+reference = "An observing or a selecting run executes the test task where Gradle alone finds it up to date, or takes its result from the build cache"
+
+[[differs]]
+kind = "task"
+names = [":app:test"]
+without = "FROM-CACHE"
+with = "executed"
+projects = ["cached-parallel"]
+modes = ["selecting"]
+builds = ["S1"]
+reference = "An observing or a selecting run executes the test task where Gradle alone finds it up to date, or takes its result from the build cache"
+
+[[differs]]
+kind = "task"
+names = [":app:check"]
+without = "UP-TO-DATE"
+with = "executed"
+projects = ["cached-parallel"]
+modes = ["observing"]
+builds = ["S1", "S3 restored", "S4 restored"]
+reference = "An observing or a selecting run executes the test task where Gradle alone finds it up to date, or takes its result from the build cache"
+
+[[differs]]
+kind = "task"
+names = [":app:check"]
+without = "UP-TO-DATE"
+with = "executed"
+projects = ["cached-parallel"]
+modes = ["selecting"]
+builds = ["S1"]
+reference = "An observing or a selecting run executes the test task where Gradle alone finds it up to date, or takes its result from the build cache"
+
+[[differs]]
+kind = "task"
+names = [":app:jacocoTestReport"]
+without = "UP-TO-DATE"
+with = "executed"
+projects = ["cached-parallel"]
+modes = ["observing"]
+builds = ["S3 restored", "S4 restored"]
+reference = "An observing or a selecting run executes the test task where Gradle alone finds it up to date, or takes its result from the build cache"
+
+[[differs]]
+kind = "task"
+names = [":app:testAndroidHostTest"]
+without = "UP-TO-DATE"
+with = "executed"
+projects = ["multiplatform"]
+modes = ["observing", "selecting"]
+builds = ["S4 broken"]
+reference = "An observing or a selecting run executes the test task where Gradle alone finds it up to date, or takes its result from the build cache"
+
+[[differs]]
+kind = "test"
+names = [
+    "app/build/test-results/testAndroidHostTest app.AloneTest.value()",
+    "app/build/test-results/testAndroidHostTest app.AppTest.value()",
+]
+without = "absent"
+with = "passed"
+projects = ["multiplatform"]
+modes = ["observing", "selecting"]
+builds = ["S4 broken"]
+reference = "An observing or a selecting run executes the test task where Gradle alone finds it up to date, or takes its result from the build cache"
+
+[[differs]]
+kind = "output"
+names = ["app/build/kover/bin-reports/coverage-error.log"]
+without = "written"
+with = "absent"
+projects = ["multiplatform"]
+modes = ["recording", "observing", "selecting"]
+builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "A run that executes the whole suite is instrumented with JaCoCo, scoped to your build's own packages."
+
+[[differs]]
 kind = "test"
 names = ["app/target/failsafe-reports app.CoreIT system-out"]
 without = "absent"
@@ -318,10 +846,17 @@ reference = "so Surefire and Failsafe write them into the `<system-out>` of the 
 
 [[differs]]
 kind = "test"
-names = [
-    "app/target/surefire-reports app.AloneTest system-out",
-    "core/target/surefire-reports core.OtherTest system-out",
-]
+names = ["app/target/surefire-reports app.CoreTest system-out"]
+without = "absent"
+with = "something"
+projects = ["maven-reactor"]
+modes = ["selecting"]
+builds = ["S4 broken"]
+reference = "so Surefire and Failsafe write them into the `<system-out>` of the result file of the test class that ran first"
+
+[[differs]]
+kind = "test"
+names = ["core/target/surefire-reports core.OtherTest system-out"]
 without = "absent"
 with = "something"
 projects = ["maven-reactor"]
@@ -331,10 +866,7 @@ reference = "so Surefire and Failsafe write them into the `<system-out>` of the 
 
 [[differs]]
 kind = "test"
-names = [
-    "app/target/surefire-reports app.AloneTest system-out",
-    "core/target/surefire-reports core.OtherTest system-out",
-]
+names = ["core/target/surefire-reports core.OtherTest system-out"]
 without = "absent"
 with = "something"
 projects = ["maven-reactor"]
@@ -344,20 +876,40 @@ reference = "so Surefire and Failsafe write them into the `<system-out>` of the 
 
 [[differs]]
 kind = "test"
+names = ["app/target/surefire-reports app.AloneTest system-out"]
+without = "absent"
+with = "something"
+projects = ["maven-reactor", "maven-strict"]
+modes = ["selecting"]
+builds = ["S1", "S2", "S3 restored", "S4 restored"]
+reference = "so Surefire and Failsafe write them into the `<system-out>` of the result file of the test class that ran first"
+
+[[differs]]
+kind = "test"
+names = ["app/target/surefire-reports app.AloneTest system-out"]
+without = "absent"
+with = "something"
+projects = ["maven-reactor", "maven-strict"]
+modes = ["recording", "observing"]
+builds = ["S1", "S2", "S3 broken", "S3 restored", "S4 broken", "S4 restored"]
+reference = "so Surefire and Failsafe write them into the `<system-out>` of the result file of the test class that ran first"
+
+[[differs]]
+kind = "test"
 names = ["app/target/surefire-reports app.AppTest system-out"]
 without = "absent"
 with = "something"
-projects = ["maven-reactor"]
+projects = ["maven-reactor", "maven-strict"]
 modes = ["selecting"]
 builds = ["S3 broken"]
 reference = "so Surefire and Failsafe write them into the `<system-out>` of the result file of the test class that ran first"
 
 [[differs]]
 kind = "test"
-names = ["app/target/surefire-reports app.CoreTest system-out"]
+names = ["app/target/surefire-reports app.LibTest system-out"]
 without = "absent"
 with = "something"
-projects = ["maven-reactor"]
+projects = ["maven-strict"]
 modes = ["selecting"]
 builds = ["S4 broken"]
 reference = "so Surefire and Failsafe write them into the `<system-out>` of the result file of the test class that ran first"

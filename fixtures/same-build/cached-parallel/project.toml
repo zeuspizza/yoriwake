@@ -1,0 +1,20 @@
+reason = "The build cache, parallel projects, a test JVM for every class, several at a time, and actions the build itself adds to its test task: what is restored, and in which order it ran, must not depend on yoriwake."
+tool = "gradle"
+command = ["check", "jacocoTestReport", "jar"]
+build-cache = true
+
+[versions."8.14"]
+
+[versions."9.8.0"]
+
+[breaks.module]
+file = "app/src/main/java/app/App.java"
+old = "return 1;"
+new = "return 2;"
+test = "app.AppTest.value()"
+
+[breaks.sibling]
+file = "lib/src/main/java/lib/Lib.java"
+old = "return 1;"
+new = "return 2;"
+test = "app.LibTest.value()"

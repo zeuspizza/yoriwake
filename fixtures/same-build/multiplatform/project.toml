@@ -1,0 +1,32 @@
+reason = "Kotlin Multiplatform with a JVM target beside an Android one, and Kover: two test tasks over one set of sources, each with the report it has without yoriwake."
+tool = "gradle"
+command = [":app:jvmTest", ":app:testAndroidHostTest", ":app:koverXmlReport", ":app:coverageReport", ":app:jvmJar"]
+# They read what Kover's agent writes, which orders its data otherwise in each build.
+by-chance = [
+    ":app:koverGenerateArtifactAndroid",
+    ":app:koverGenerateArtifactJvm",
+    ":app:koverGenerateArtifact",
+    ":app:koverXmlReport",
+]
+
+[versions."8.14"]
+android = "8.13.2"
+block = "androidLibrary"
+hostTest = "withHostTestBuilder"
+
+[versions."9.8.0"]
+android = "9.5.2"
+block = "android"
+hostTest = "withHostTest"
+
+[breaks.module]
+file = "app/src/commonMain/kotlin/app/App.kt"
+old = "return 1;"
+new = "return 2;"
+test = "app.AppTest.value()[jvm]"
+
+[breaks.sibling]
+file = "lib/src/main/java/lib/Lib.java"
+old = "return 1;"
+new = "return 2;"
+test = "app.LibTest.value()[jvm]"
