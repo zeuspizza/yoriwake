@@ -233,7 +233,8 @@ class TestTaskKeyFunctionalTest : FunctionalTestSupport() {
 
     @Test
     fun `a second edit of an unrelated module's file coverage cannot see runs every test again`(@TempDir dir: File) {
-        twoModules(dir)
+        // Named by the build script, so it is a change although the task does not reach its module.
+        twoModules(dir, extra = "val handed = file(\"../other/config/app.json\")\n")
 
         assertEquals(TaskOutcome.SUCCESS, secondEdit(dir, "other/config/app.json", "1\n", "2\n", ran = both))
     }
