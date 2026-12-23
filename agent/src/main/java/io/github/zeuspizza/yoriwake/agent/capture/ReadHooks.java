@@ -390,7 +390,8 @@ final class ReadHooks {
 
     /**
      * The default provider's ways to make a link or to put a directory elsewhere, each hooked as a read
-     * too ({@link #PROVIDER_READS}). The sink gets both paths, the link first.
+     * too ({@link #PROVIDER_READS}). The sink gets both paths, in the method's
+     * order: the source or the link first, the target second.
      */
     static final String[][] PROVIDER_RELOCATIONS = {
         {"copy", "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)V", "-3"},

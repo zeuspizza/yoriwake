@@ -185,7 +185,7 @@ internal object EnvironmentFingerprint {
         /** Whether [name] is compared with no setting of its own on: every run compares it, or the build lists it. */
         fun listsVariable(name: String) = listsVariable(name, environmentInclude)
 
-        /** The variables compared whether or not they are set: the fixed ones and those listed by name. */
+        /** The variables compared whether or not they are set: the fixed ones, those listed by name and, under `jvmArgumentsStrict`, those the JVM takes options from. */
         fun namedVariables(): Set<String> = (
             FIXED_VARIABLES + (if (jvmArguments) OPTION_VARIABLES else emptyList()) +
                 environmentInclude.map(String::trim).filter { '*' !in it && it.isNotEmpty() && !ValueDigests.isKeyVariable(it) }

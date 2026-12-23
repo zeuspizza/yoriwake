@@ -115,7 +115,7 @@ internal class Selection(
         requireUsableKey()
     }
 
-    /** Fails the build on a [ValueDigests.KEY_VARIABLE] too short to protect anything. */
+    /** Fails the build on a [ValueDigests.KEY_VARIABLE] too short or too uniform to protect anything. */
     fun requireUsableKey() {
         try {
             ValueDigests.key()
