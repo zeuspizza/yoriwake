@@ -241,7 +241,7 @@ jobs:
         run: ./gradlew --stop
 
   maven-shard:
-    name: functional on Maven (shard ${{ matrix.shard }}/4)
+    name: functional on Maven (shard ${{ matrix.shard }}/6)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.maven != 'false' }}
     runs-on: ubuntu-24.04
@@ -251,7 +251,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
@@ -287,7 +287,7 @@ jobs:
       - name: build what the suite runs on
         run: YORIWAKE_MAVEN_REPO_TAIL="$HOME/.m2/yoriwake-seed-${{ matrix.shard }}" ./gradlew :maven:functionalTestClasses :maven:publishMavenPluginPublicationToFunctionalRepository --build-cache --console=plain
       - name: run the suite's shard
-        run: YORIWAKE_MAVEN_REPO_TAIL="$HOME/.m2/yoriwake-seed-${{ matrix.shard }}" ./gradlew :maven:functionalTest -Pyoriwake.functional.shard=${{ matrix.shard }}/4 -Pyoriwake.functional.shardTable=linux --continue --build-cache --console=plain -I .github/progress.init.gradle
+        run: YORIWAKE_MAVEN_REPO_TAIL="$HOME/.m2/yoriwake-seed-${{ matrix.shard }}" ./gradlew :maven:functionalTest -Pyoriwake.functional.shard=${{ matrix.shard }}/6 -Pyoriwake.functional.shardTable=linux --continue --build-cache --console=plain -I .github/progress.init.gradle
       # Saved from main only, and only when the shard downloaded something new: a pull request's
       # caches would crowd the repository's others, and an unchanged seed needs no new copy.
       - id: seed
@@ -303,7 +303,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: functional-maven-functionalTest-${{ matrix.shard }}-of-4
+          name: functional-maven-functionalTest-${{ matrix.shard }}-of-6
           path: maven/build/test-results/functionalTest/*.xml
           if-no-files-found: error
           retention-days: 1
@@ -343,7 +343,7 @@ jobs:
           path: shards
       - name: every test class ran in exactly one shard
         if: needs.changes.outputs.maven != 'false'
-        run: python3 .github/functional_shards.py check shards --count 4 --module maven
+        run: python3 .github/functional_shards.py check shards --count 6 --module maven
 
   functional-shard:
     name: functional on Gradle 8.14 (shard ${{ matrix.shard }}/5)
