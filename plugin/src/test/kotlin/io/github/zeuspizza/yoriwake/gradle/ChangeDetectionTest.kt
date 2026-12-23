@@ -127,6 +127,42 @@ class ChangeDetectionTest {
     }
 
     @Test
+    fun `a Scala source is set aside with its path name and named by nothing its text declares`() {
+        val root = sourceTree("app/src/test/scala/unit/kafka/Foo.scala" to "package kafka\n\nclass Bar { def one = 1 }\n")
+
+        val change = ChangeDetection.split(listOf("app/src/test/scala/unit/kafka/Foo.scala"), root)
+
+        assertEquals(emptySet(), change.classPrefixes)
+        assertEquals(listOf("app/src/test/scala/unit/kafka/Foo.scala"), change.unmappablePaths)
+        assertEquals(mapOf("app/src/test/scala/unit/kafka/Foo.scala" to setOf("unit.kafka.Foo")), change.codeLess)
+    }
+
+    @Test
+    fun `a Java file in a Scala source directory maps as any Java source`() {
+        val change = ChangeDetection.split(listOf("src/main/scala/com/acme/Both.java"))
+
+        assertEquals(setOf("com.acme.Both"), change.classPrefixes)
+        assertTrue(change.unmappablePaths.isEmpty(), "got ${change.unmappablePaths}")
+    }
+
+    @Test
+    fun `a Scala file outside a Scala source directory only forces`() {
+        val paths = listOf("src/main/resources/x.scala", "src/main/java/com/acme/X.scala", "src/main/scala-2.13/com/acme/X.scala", "src/main/scala/X.kt")
+
+        val change = ChangeDetection.split(paths)
+
+        assertEquals(paths, change.unmappablePaths)
+        assertEquals(emptyMap(), change.codeLess)
+    }
+
+    @Test
+    fun `a Scala source may have been read under any suffix of its path, another source under its path name`() {
+        assertEquals(setOf("unit.kafka.Foo", "kafka.Foo", "Foo"), ChangeDetection.readNames("core/src/test/scala/unit/kafka/Foo.scala"))
+        assertEquals(setOf("kafka.Foo_jvm"), ChangeDetection.readNames("src/test/kotlin/kafka/Foo.jvm.kt"))
+        assertEquals(emptySet(), ChangeDetection.readNames("build.gradle"))
+    }
+
+    @Test
     fun `a build script is unmappable, not ignored`() {
         val change = ChangeDetection.split(listOf("app/build.gradle.kts"))
 

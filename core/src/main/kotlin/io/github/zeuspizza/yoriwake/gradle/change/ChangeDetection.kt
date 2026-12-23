@@ -11,6 +11,8 @@ import java.util.concurrent.TimeUnit
  */
 internal object ChangeDetection {
 
+    const val SCALA = ".scala"
+
     // Any number of leading directories, including none: a single-project build has no module
     // segment before `src/`. A Groovy source directory compiles `.groovy` and, jointly, `.java`.
     private val SOURCE_ROOT = Regex(
@@ -18,6 +20,8 @@ internal object ChangeDetection {
             """(?:(?:kotlin|java)/(?=.+\.(?:kt|java)$)|groovy/(?=.+\.(?:groovy|java)$))""" +
             """(?<fqn>.+)\.(?:kt|java|groovy)$"""
     )
+
+    private val SCALA_ROOT = Regex("""^(?:[^/]+/)*?src/[^/]+/scala/(?<fqn>.+)\.(?:scala|java)$""")
 
     /** [inlinableSourceChanged] is false only when every mappable changed path is Java or Groovy. */
     data class Change(
@@ -35,9 +39,9 @@ internal object ChangeDetection {
          */
         val prefixesByPath: Map<String, Set<String>> = emptyMap(),
         /**
-         * Of [unmappablePaths], the source files kept aside only because they declare no executable
-         * code, each with the prefixes it would have contributed: at execution time the classes the
-         * build compiled from one decide it instead ([CompiledNames]).
+         * Of [unmappablePaths], the source files whose compiled classes decide them instead, at
+         * execution time ([CompiledNames]): one that declares no executable code, with the prefixes
+         * it would have contributed, and every Scala file, with its path name.
          */
         val codeLess: Map<String, Set<String>> = emptyMap(),
         /**
@@ -84,6 +88,11 @@ internal object ChangeDetection {
             val fqn = fqnOf(path, compileRoots)
             if (fqn == null) {
                 unmappable += path
+            } else if (path.endsWith(SCALA)) {
+                // Never named from its text: many a Scala class is not named after its file, and a
+                // declaration missed reads as a class no test loads.
+                unmappable += path
+                codeLess[path] = setOf(nameOf(path, fqn))
             } else if (declaresNoExecutableCode(projectDir, path)) {
                 // Its constants are inlined into dependents and the holder may never be loaded, so
                 // without its compiled classes no rule downstream can see the effect. With them, the
@@ -109,7 +118,7 @@ internal object ChangeDetection {
      * root, else under the longest of [compileRoots] holding it, for a `.java` or `.kt` file only.
      */
     private fun fqnOf(path: String, compileRoots: Collection<String>): String? {
-        SOURCE_ROOT.matchEntire(path)?.let { return it.groups["fqn"]!!.value }
+        (SOURCE_ROOT.matchEntire(path) ?: SCALA_ROOT.matchEntire(path))?.let { return it.groups["fqn"]!!.value }
         if (!path.endsWith(".java") && !path.endsWith(".kt")) return null
         val root = compileRoots.map { it.trim('/') }.filter { it.isNotEmpty() && path.startsWith("$it/") }.maxByOrNull { it.length }
             ?: return null
@@ -123,6 +132,18 @@ internal object ChangeDetection {
     fun pathName(path: String, compileRoots: Collection<String> = emptyList()): String? =
         fqnOf(path, compileRoots)?.let { nameOf(path, it) }
 
+    /**
+     * The names a test JVM's read of the source at [path] may be recorded under. A Scala file's
+     * directories may start above its package (`src/test/scala/unit/kafka/Foo.scala` declares
+     * `kafka`), so every suffix of its path is one; any other source's is its path name.
+     */
+    fun readNames(path: String, compileRoots: Collection<String> = emptyList()): Set<String> {
+        val fqn = fqnOf(path, compileRoots) ?: return emptySet()
+        if (!path.endsWith(SCALA)) return setOf(nameOf(path, fqn))
+        val segments = fqn.split('/')
+        return segments.indices.mapTo(linkedSetOf()) { segments.drop(it).joinToString(".") }
+    }
+
     /** Whether a changed source at [path] could have been inlined into a caller. */
     fun inlinable(path: String): Boolean = INLINABLE_SOURCE.matches(path)
 
@@ -131,6 +152,12 @@ internal object ChangeDetection {
         val file = projectDir?.resolve(path)?.takeIf(File::isFile) ?: return null
         val text = runCatching { file.readText() }.getOrNull() ?: return null
         return packageIn(text, rawStringRanges(path, text))
+    }
+
+    /** The packages the Scala source at [path] declares classes in; null when they cannot be read. */
+    fun scalaPackagesOf(projectDir: File?, path: String): Set<String>? {
+        val file = projectDir?.resolve(path)?.takeIf(File::isFile) ?: return null
+        return runCatching { ScalaPackages.of(file.readText()) }.getOrNull()
     }
 
     private fun packageIn(text: String, rawStrings: List<IntRange>): String =

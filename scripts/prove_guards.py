@@ -193,6 +193,7 @@ SELECTOR = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/select/Select
 CHANGE_DETECTION = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ChangeDetection.kt"
 INLINED_SOURCES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/bytecode/InlinedSources.kt"
 COMPILED_NAMES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/CompiledNames.kt"
+SCALA_PACKAGES = "core/src/main/kotlin/io/github/zeuspizza/yoriwake/gradle/change/ScalaPackages.kt"
 DECISION_RECORD = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/DecisionRecord.java"
 REQUEST_FILTERS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/RequestFilters.java"
 AGENT_NATIVE_TEST_IDS = "agent/src/main/java/io/github/zeuspizza/yoriwake/agent/platform/NativeTestIds.java"
@@ -2621,6 +2622,59 @@ MUTATIONS = [
      '    private val INLINABLE_SOURCE = Regex(""".*\\.(?!(?:java|groovy)$)[A-Za-z0-9_]+$""")',
      '    private val INLINABLE_SOURCE = Regex(""".*\\.(?!java$)[A-Za-z0-9_]+$""")',
      unit_suite, "a java-only change set is not inlinable, and anything else is"),
+    # ----------------------------------------------------------------------------- Scala sources
+    #
+    # Many a Scala class is not named after its file, and its directories need not be its package: a
+    # name read from the text is one no test loaded, which absence can then clear.
+    ("a Scala file is named from its text", CHANGE_DETECTION,
+     "            } else if (path.endsWith(SCALA)) {",
+     "            } else if (false) {",
+     unit_suite, "a Scala source is set aside with its path name and named by nothing its text declares"),
+    # A nested clause or a package object puts classes in another package than the first clause's.
+    ("a Scala file is looked for in one of its packages only", COMPILED_NAMES,
+     "        return packages.flatMap { listed(path, it, path.substringAfterLast('/'))",
+     "        return packages.take(1).flatMap { listed(path, it, path.substringAfterLast('/'))",
+     unit_suite, "a Scala file is named in every package it declares"),
+    # A package it declares something in that holds no class of it was not compiled as it now reads,
+    # and a same-named file's classes must not answer for the rest.
+    ("a Scala file is judged by the packages whose classes were found", COMPILED_NAMES,
+     "?.takeIf(List<String>::isNotEmpty) ?: return null }\n",
+     ".orEmpty() }\n",
+     unit_suite, "a Scala file whose classes cannot be listed for certain runs everything"),
+    ("a Scala operator's class is named though another's name extends it", COMPILED_NAMES,
+     " && classes.none { OPERATOR_TYPE.containsMatchIn(it.substringAfterLast('.')) } }",
+     " }",
+     unit_suite, "a Scala file whose classes cannot be listed for certain runs everything"),
+    # Nothing else would name a class of the file that lost its `SourceFile`.
+    ("a class of a jar naming no source leaves a Scala file listed", TASK_ARTIFACTS,
+     '                    if (source.isEmpty() && fileName.endsWith(".scala")) return null\n'
+     "                    if (source == fileName) found += name.removeSuffix",
+     "                    if (source == fileName) found += name.removeSuffix",
+     unit_suite, "a class naming no source refuses a Scala file's listing, in a directory, a jar and off the classpath"),
+    # What may be a clause but was read as part of a literal must not leave its package out.
+    ("a Scala clause the reader may have missed goes unsaid", SCALA_PACKAGES,
+     '        if (LOOKS_LIKE_CLAUSE.findAll(text).any { it.groups["word"]!!.range.first !in clauses }) return null\n',
+     "",
+     unit_suite, "a Scala file with a clause that may be missed runs everything"),
+    # A test that reads the source as text is recorded under the suffix of its path in scope, or,
+    # when its directories leave out its package, by its path alone.
+    ("a read of a Scala file is looked up by its path name alone", CHANGE_DETECTION,
+     "        if (!path.endsWith(SCALA)) return setOf(nameOf(path, fqn))",
+     "        if (true) return setOf(nameOf(path, fqn))",
+     unit_suite, "a Scala file a test read as text keeps the name of that read"),
+    ("a Scala file a test opened is judged by its classes alone", COMPILED_NAMES,
+     "                if (readAs.isEmpty() && opened(path)) {",
+     "                if (false) {",
+     unit_suite, "a Scala file a test opened keeps forcing when its directories leave its package out"),
+    # Another project's Groovy or Scala source follows the rule of a Java one.
+    ("another module's Groovy or Scala source is judged as a file again", CLASSPATH_SCOPE,
+     "|groovy/.+\\.(?:groovy|java)|scala/.+\\.(?:scala|java))$",
+     ")$",
+     unit_suite, "another module's Groovy and Scala sources drop as its Java ones, whatever the facts for other files say"),
+    ("a never-compiled Scala source is named after its file", CLASSPATH_SCOPE,
+     "        if (packageName == null || path.endsWith(ChangeDetection.SCALA)) return null",
+     "        if (packageName == null) return null",
+     unit_suite, "a never-compiled Scala source has no names, and a Groovy one its package and file name"),
     # A framework can wire a class from its annotation alone (a Dagger module whose `@Binds` are
     # abstract, a scanned bean), so no test need load it for one to depend on it. Reading the
     # annotations and ignoring them makes an annotated class nothing loads provable by absence again.

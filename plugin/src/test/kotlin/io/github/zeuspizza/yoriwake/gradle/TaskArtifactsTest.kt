@@ -1054,6 +1054,26 @@ class TaskArtifactsTest {
     }
 
     @Test
+    fun `a class naming no source refuses a Scala file's listing, in a directory, a jar and off the classpath`(@TempDir dir: File) {
+        val build = File(dir, "a/build")
+        val bare = "dev/a/Bare.class" to plainClass("dev.a.Bare")
+        val own = jar(File(build, "a.jar"), "dev/a/Foo.class" to classFrom("dev.a.Foo", "Foo.scala"), bare)
+        val classes = File(build, "classes/dev/a").apply { mkdirs() }
+        File(classes, "Foo.class").writeBytes(classFrom("dev.a.Foo", "Foo.scala"))
+        File(classes, "Bare.class").writeBytes(bare.second)
+        val inJar = TaskArtifacts(listOf(own), listOf(build.path))
+        val inDirectory = TaskArtifacts(listOf(File(build, "classes")), listOf(build.path))
+
+        for (artifacts in listOf(inJar, inDirectory)) {
+            assertNull(artifacts.classesCompiledFrom(build.path, "dev.a", "Foo.scala"))
+            assertEquals(emptyList(), artifacts.classesCompiledFrom(build.path, "dev.a", "Foo.java"))
+        }
+        assertNull(inJar.classesCompiledUnder(build.path, "dev.a", "Foo.scala"))
+        File(classes, "Bare.class").delete()
+        assertEquals(listOf("dev.a.Foo"), inJar.classesCompiledUnder(build.path, "dev.a", "Foo.scala"))
+    }
+
+    @Test
     fun `a class name is carried by a class directory or by any jar, a library's included`(@TempDir dir: File) {
         val classes = File(dir, "classes/dev/a").apply { mkdirs() }
         File(classes, "Main.class").writeBytes(plainClass("dev.a.Main"))

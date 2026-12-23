@@ -1,6 +1,7 @@
 package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.gradle.bytecode.TaskArtifacts
+import io.github.zeuspizza.yoriwake.gradle.change.ChangeDetection
 import io.github.zeuspizza.yoriwake.gradle.change.ClasspathScope
 import io.github.zeuspizza.yoriwake.gradle.change.establish
 import io.github.zeuspizza.yoriwake.gradle.facts.SourceSetLayout
@@ -498,7 +499,7 @@ class ClasspathScopeTest {
 
     @Test
     fun `a path the gates never judge carries no reason`() {
-        val paths = listOf("ui/src/test/java/io/kestra/ui/PageTest.java", "core/src/test/groovy/io/kestra/core/ASpec.groovy")
+        val paths = listOf("ui/src/test/java/io/kestra/ui/PageTest.java", "core/src/test/resources/io/kestra/core/ASpec.groovy")
 
         assertEquals(ClasspathScope.Judgement(emptyList(), emptyMap()), judged(loadability(), paths))
     }
@@ -589,5 +590,44 @@ class ClasspathScopeTest {
 
         assertEquals(listOf(path), judge(emptySet()))
         assertEquals(emptyList(), judge(setOf("io.kestra.core.UtilKt")))
+    }
+
+    @Test
+    fun `a never-compiled Scala source has no names, and a Groovy one its package and file name`(@TempDir dir: File) {
+        val build = Build(dir)
+        build.sourceSets = mapOf(
+            "core" to listOf(SourceSetLayout("test", listOf("core/src/test/scala", "core/src/test/groovy"), listOf(build.testOutput))),
+        )
+
+        assertEquals(null, build.names("core/src/test/scala/io/kestra/core/ATest.scala"))
+        assertEquals(listOf("io.kestra.core.ASpec"), build.names("core/src/test/groovy/io/kestra/core/ASpec.groovy"))
+    }
+
+    /** Every language's source directory with what it compiles, and pairs no compiler takes. */
+    private val byLanguage = listOf("java", "kotlin", "groovy", "scala").flatMap { root ->
+        listOf("java", "kt", "groovy", "scala").map { extension -> "webserver/src/test/$root/io/kestra/Api.$extension" }
+    }
+
+    @Test
+    fun `another module's Groovy and Scala sources drop as its Java ones, whatever the facts for other files say`() {
+        val sources = listOf(
+            "webserver/src/test/groovy/io/kestra/ApiSpec.groovy", "webserver/src/main/groovy/io/kestra/Joint.java",
+            "webserver/src/test/scala/unit/io/kestra/ApiTest.scala", "webserver/src/main/scala/io/kestra/Joint.java",
+        )
+        val refusing = clearing(named = sources.toSet(), refusal = "a script reaches it")
+
+        assertEquals(sources, ClasspathScope.restrict(sources, modules, onlyCore, nothingNamed, refusing).dropped)
+        val maven = mapOf("core" to "io.kestra:core", "webserver" to "io.kestra:webserver")
+        assertEquals(sources, ClasspathScope.restrict(sources, maven, setOf("io.kestra:core"), nothingNamed, refusing).dropped)
+        assertEquals(sources, ClasspathScope.restrict(sources, modules, onlyCore, { it.toSet() }, refusing).kept, "a class names them")
+        assertEquals(emptyList(), ClasspathScope.restrict(sources, modules, onlyCore, nothingNamed, refusing).droppedFiles)
+    }
+
+    @Test
+    fun `a class source and only a class source has a path name, or one path would leave a whole batch unanswered`() {
+        val sources = byLanguage.filter { ClasspathScope.isClassSource(it, "webserver") }
+
+        assertEquals(8, sources.size, "$sources")
+        assertEquals(byLanguage.filter { ChangeDetection.pathName(it) != null }, sources)
     }
 }

@@ -1361,8 +1361,21 @@ internal fun scopedChange(
         },
         ownBuild = { dir -> BuildFileReach.SETTINGS.any { File(rootDir, "$dir/$it").exists() } },
     )
+    fun groovyOrScala(candidates: Collection<String>) = candidates.filter { it.endsWith(".groovy") || it.endsWith(ChangeDetection.SCALA) }
+    // The Groovy and Scala sources a test JVM opened or, when the map does not say, those a resource
+    // of the build's own names.
+    fun opened(candidates: Collection<String>): Set<String> {
+        val sources = groovyOrScala(candidates)
+        if (sources.isEmpty()) return emptySet()
+        PathIgnore.sourcesRead(mapDir, sources)?.let { return it }
+        val forms = sources.associateWith { path ->
+            (artifacts.needles(path, TaskArtifacts.Naming.CLASS_SOURCE) + path.substringAfterLast('/')).filter { it.isNotEmpty() }
+        }
+        val named = artifacts.namedInOwnResources(forms.values.flatten().distinct())
+        return forms.filterValues { it.any(named::contains) }.keys
+    }
     val restriction = ClasspathScope.restrict(read, facts.moduleDirs, present, { candidates ->
-        artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.CLASS_SOURCE)
+        artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.CLASS_SOURCE) + opened(candidates)
     }, others)
     val sourceSets by lazy { runCatching { facts.sourceSets() }.getOrNull() }
     val uncompiled = mutableSetOf<String>()
@@ -1371,9 +1384,8 @@ internal fun scopedChange(
         ClasspathScope.Loadability(
             compiled = { path ->
                 val buildDir = compiledOutputOf(path, facts)
-                val packageName = ChangeDetection.packageOf(rootDir, path)
-                if (buildDir == null || packageName == null) null
-                else artifacts.classesCompiledUnder(buildDir, packageName, path.substringAfterLast('/'))
+                if (buildDir == null) null
+                else CompiledNames.classesOf(rootDir, path) { _, packageName, fileName -> artifacts.classesCompiledUnder(buildDir, packageName, fileName) }
             },
             carried = artifacts::carried,
             namedInClasses = { candidates -> artifacts.pathsNamedInClasses(candidates, TaskArtifacts.Naming.CLASS_SOURCE) },
@@ -1383,10 +1395,12 @@ internal fun scopedChange(
             },
             loaded = { names -> readAsSource(mapDir, names) },
             readAsSource = { candidates ->
-                val pathNames = candidates.associateWith { ChangeDetection.pathName(it) }
-                if (null in pathNames.values) null
-                else readAsSource(mapDir, pathNames.values.filterNotNull()).let { read ->
-                    pathNames.filterValues { it in read }.keys
+                val names = candidates.associateWith { ChangeDetection.readNames(it) }
+                if (names.values.any { it.isEmpty() }) null
+                else readAsSource(mapDir, names.values.flatten()).let { read ->
+                    val sources = groovyOrScala(candidates)
+                    names.filterValues { it.any(read::contains) }.keys +
+                        if (sources.isEmpty()) emptySet() else PathIgnore.sourcesRead(mapDir, sources) ?: sources.toSet()
                 }
             },
             handsOver = { moduleDir ->
@@ -1451,11 +1465,12 @@ internal fun scopedChange(
         movedFrom,
         { pathName -> movedNamePairable(pathName, artifacts::classesFor, mapDir?.let(CoverageDecoder::readClassDigests)) },
         compileRoots = compileRoots,
+        opened = { path -> PathIgnore.sourcesRead(mapDir, listOf(path))?.contains(path) ?: true },
     )
     if (resolved.replaced + resolved.routed > 0) {
         report(
             "named ${resolved.replaced + resolved.routed} changed file(s) by the classes compiled from them " +
-                "(${resolved.dropped} name(s) no class carries dropped, ${resolved.routed} file(s) of no code routed): " +
+                "(${resolved.dropped} name(s) no class carries dropped, ${resolved.routed} file(s) their classes alone can name): " +
                 resolved.change.classPrefixes.sorted().joinToString()
         )
     }

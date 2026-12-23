@@ -441,6 +441,18 @@ internal object PathIgnore {
     }
 
     /**
+     * Which of [paths], root-relative source files, a test JVM of the map at [mapDir] opened. Null
+     * when the map does not say so of every JVM.
+     */
+    fun sourcesRead(mapDir: File?, paths: Collection<String>): Set<String>? {
+        val map = runCatching { MapReader.read(mapDir ?: return null) }.getOrNull()
+        if (!recordedEveryJvm(map)) return null
+        val reads = map?.resourceReads() ?: return null
+        if (map.entries().any { entry -> map.positionsOf(entry.testId()).any { !reads.recordedSources(it.jvm()) } }) return null
+        return readLocations(reads.reads().map { it.className() }, paths)
+    }
+
+    /**
      * Which of [locations], root-relative files or `<archive>!/<entry>`, one of [reads] reads: the
      * file, a directory above it, the archive holding it read whole, an entry of it when it is an
      * archive, or every file.

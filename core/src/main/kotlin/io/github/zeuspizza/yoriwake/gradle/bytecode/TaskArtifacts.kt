@@ -193,7 +193,8 @@ internal class TaskArtifacts(
      * The binary names of the classes one source file compiled to: those in [packageName]'s
      * directory of the outputs under [buildDir], class directories and own jars alike, whose
      * `SourceFile` is [fileName]. Null when no output under [buildDir] is on the classpath or a
-     * class there could not be read: a refusal, not "none".
+     * class there could not be read: a refusal, not "none". For a Scala file a class there that names
+     * no source is one too: nothing else would name the file's class.
      */
     fun classesCompiledFrom(buildDir: String, packageName: String, fileName: String): List<String>? = runCatching {
         val below = { file: File -> file.absolutePath.startsWith(buildDir.trimEnd(File.separatorChar) + File.separator) }
@@ -208,6 +209,7 @@ internal class TaskArtifacts(
                 for (candidate in dir.listFiles().orEmpty()) {
                     if (!candidate.isFile || !candidate.name.endsWith(".class")) continue
                     val source = sourceFileOf(candidate.readBytes()) ?: return null
+                    if (source.isEmpty() && fileName.endsWith(".scala")) return null
                     if (source == fileName) found += prefix + candidate.name.removeSuffix(".class")
                 }
             }
@@ -218,6 +220,7 @@ internal class TaskArtifacts(
                     val name = entry.name.replace(VERSIONED_ENTRY, "")
                     if (entry.isDirectory || !name.endsWith(".class") || name.substringBeforeLast('/', "") != packageDir) continue
                     val source = sourceFileOf(zip.getInputStream(entry).use { it.readBytes() }) ?: return null
+                    if (source.isEmpty() && fileName.endsWith(".scala")) return null
                     if (source == fileName) found += name.removeSuffix(".class").replace('/', '.')
                 }
             }
@@ -229,7 +232,8 @@ internal class TaskArtifacts(
      * The binary names of the classes one source file compiled to anywhere under [buildDir], on this
      * task's classpath or not: in [packageName]'s directory of each class directory there whose
      * `SourceFile` is [fileName]. Null when none is found or a class there could not be read: the
-     * file may not be compiled yet, which is not an absence.
+     * file may not be compiled yet, which is not an absence. A Scala file is refused as in
+     * [classesCompiledFrom].
      */
     fun classesCompiledUnder(buildDir: String, packageName: String, fileName: String): List<String>? = runCatching {
         val base = File(buildDir)
@@ -242,6 +246,7 @@ internal class TaskArtifacts(
                 for (candidate in dir.listFiles().orEmpty()) {
                     if (!candidate.isFile || !candidate.name.endsWith(".class")) continue
                     val source = sourceFileOf(candidate.readBytes()) ?: return null
+                    if (source.isEmpty() && fileName.endsWith(".scala")) return null
                     if (source == fileName) found += prefix + candidate.name.removeSuffix(".class")
                 }
             }
