@@ -1,5 +1,5 @@
 """
-The `pool/v1` shape set: the default shapes, plus five families real commits make and the default
+The `pool/v1` shape set: the default shapes, plus six families real commits make and the default
 grammar never plants.
 
     void-return     an early return at the entry of a void Java method or a block-bodied Unit
@@ -16,6 +16,9 @@ grammar never plants.
                     override of an abstract member does not compile, and the gate discards it.
     groovy-body     `throw-entry` for a Groovy method under the project's source roots, typed or
                     `def`. The default grammar reads only Java and Kotlin.
+    scala-body      a throw at the start of a Scala method's body under the project's source roots,
+                    as `= if (true) throw ... else <body>`. Most Scala bodies are an expression with
+                    no brace to open, so `throw-entry`'s block would reach few of them.
 
 Constructors, initialisers and declarations without a body yield no target. `schema` is capped at
 one target per project: it changes behaviour only where a test introspects, and almost none does.
@@ -42,9 +45,10 @@ import target_ordering
 
 POOL_SHAPES = "pool/v1"
 
-FAMILIES = ("void-return", "throw-entry", "override-add", "member-delete", "groovy-body")
+FAMILIES = ("void-return", "throw-entry", "override-add", "member-delete", "groovy-body",
+            "scala-body")
 
-# Every family changes what a test that runs the method observes, so all five are answering shapes.
+# Every family changes what a test that runs the method observes, so all six are answering shapes.
 ANSWERING_SHAPES = target_ordering.ANSWERING_SHAPES + FAMILIES
 
 SENTINEL = '"yoriwake-mutated"'
@@ -467,6 +471,167 @@ def groovy_body(path, index=0):
     return match.group("name")
 
 
+# ----------------------------------------------------------------------------------- scala-body
+
+SCALA_THROW = f" if (true) throw new IllegalStateException({SENTINEL}) else"
+
+# Where a Scala comment or literal starts. Only the start: a block comment nests, and a string's
+# end depends on whether it interpolates.
+_SCALA_NOT_CODE = re.compile(
+    r'/\*|//[^\n]*|"{3}|"|`[^`\n]+`|'
+    r"'(?:\\u+[0-9a-fA-F]{4}|\\.|[^'\\\n])'", re.S)
+_SCALA_OPERATOR = set("!#%&*+-/:<=>?@\\^|~")
+SCALA_DEF = re.compile(r"(?<![\w$.])def\s+(?P<name>[A-Za-z_$][\w$]*)")
+# `@tailrec` above the `def` it annotates, with only modifiers and other annotations between.
+_SCALA_TAILREC = re.compile(r"@(?:\w+\.)*tailrec\b[^={};]*\Z")
+# What a declaration's next line can start with and still belong to it, and what its line can end
+# with and run on. Any other newline ends a declaration with no body.
+_SCALA_RUNS_ON = re.compile(r"\s*(?:[=:#.,|&]|with\b)")
+_SCALA_UNFINISHED = re.compile(r"(?:[:,.|&]|=>|\bwith)\s*\Z")
+
+
+def _scala_code(text):
+    """`text` with comments blanked and literals filled with their quote, offsets and lines kept. A
+    literal is not blanked: it can be a type (`def f: "a"`), and a blank there reads as no type."""
+    out = []
+    position = 0
+    while True:
+        match = _SCALA_NOT_CODE.search(text, position)
+        if match is None:
+            return "".join(out) + text[position:]
+        start, end = match.start(), _scala_token_end(text, match)
+        out.append(text[position:start])
+        out.append(re.sub(r"[^\n]", " " if text[start] == "/" else text[start], text[start:end]))
+        position = end
+
+
+def _scala_token_end(text, match):
+    """The end of the comment or literal that `match` starts."""
+    if match.group(0) == "/*":
+        depth = 0
+        for mark in re.finditer(r"/\*|\*/", text[match.start():]):
+            depth += 1 if mark.group(0) == "/*" else -1
+            if depth == 0:
+                return match.start() + mark.end()
+        return len(text)
+    if match.group(0)[0] != '"':
+        return match.end()
+    return _scala_string_end(text, match.start(), match.group(0))
+
+
+def _scala_string_end(text, start, quote):
+    """The end of the string opening at `start`. In an interpolated one, an identifier directly
+    before the quote, `${ }` holds code whose own strings and comments do not end it."""
+    interpolated = re.match(r"[\w$]", text[start - 1:start]) is not None
+    position = start + len(quote)
+    while position < len(text):
+        if text.startswith(quote, position):
+            position += len(quote)
+            # A triple-quoted string ends at the last quote of the run: `"""a""""` holds `a"`.
+            while len(quote) == 3 and text.startswith('"', position):
+                position += 1
+            return position
+        if len(quote) == 1 and text[position] == "\n":
+            return position
+        if interpolated and text.startswith("${", position):
+            position = _scala_block_end(text, position + 1)
+        elif (len(quote) == 1 and text[position] == "\\"
+              or interpolated and text.startswith("$$", position)):
+            position += 2
+        else:
+            position += 1
+    return len(text)
+
+
+def _scala_block_end(text, opening):
+    """The offset after the `}` matching the `{` at `opening`, read past comments and literals."""
+    depth = 0
+    position = opening
+    while position < len(text):
+        match = _SCALA_NOT_CODE.match(text, position)
+        if match:
+            position = _scala_token_end(text, match)
+            continue
+        depth += {"{": 1, "}": -1}.get(text[position], 0)
+        position += 1
+        if depth == 0:
+            return position
+    return len(text)
+
+
+def _scala_body_start(code, position):
+    """The offset after the `=` that opens the body of the method whose name ends at `position`, or
+    None: an abstract method and a procedure (`def f() { ... }`) have no `=`, and a macro's body
+    names its implementation and is not an expression."""
+    start = position
+    depth = 0
+    typed = False
+    while position < len(code):
+        char = code[position]
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            if depth == 0:
+                return None
+            depth -= 1
+        elif depth:
+            pass
+        elif char == ";":
+            return None
+        elif char == ":":
+            typed = True
+        elif char == "\n":
+            runs_on = _SCALA_RUNS_ON.match(code, position)
+            if not runs_on and not _SCALA_UNFINISHED.search(code[start:position]):
+                # Before its type, a declaration may open a parameter list on a new line.
+                if typed or not re.match(r"\s*\(", code[position:]):
+                    return None
+        elif (char == "=" and code[position - 1] not in _SCALA_OPERATOR
+              and code[position + 1:position + 2] not in _SCALA_OPERATOR):
+            return None if re.match(r"\s*macro\b", code[position + 1:]) else position + 1
+        position += 1
+    return None
+
+
+def _scala_methods(text):
+    """`(name, body offset)` for every Scala method with a body the edit can go before. None for a
+    secondary constructor, for a method named by symbols (`+`, `value_=`) or in backticks, or for a
+    `@tailrec` one: scalac folds `if (true)`, drops the recursive call and rejects the edit."""
+    code = _scala_code(text)
+    found = []
+    for match in SCALA_DEF.finditer(code):
+        name = match.group("name")
+        if name == "this" or (name.endswith("_") and code[match.end():match.end() + 1]
+                              in _SCALA_OPERATOR):
+            continue
+        # A window, since the annotation sits within a few lines of its method.
+        if _SCALA_TAILREC.search(code, max(0, match.start() - 400), match.start()):
+            continue
+        body = _scala_body_start(code, match.end())
+        if body is not None:
+            found.append((name, body))
+    return found
+
+
+def scala_methods_in(path):
+    return len(_scala_methods(_read(path)))
+
+
+def scala_body(path, index=0):
+    """Throws before the body of the index-th Scala method, whose own body stays whole after the
+    `else`: a block, an expression on the same line or the next, a `match`. `throw` is a `Nothing`,
+    so the method's type is unchanged, inferred or declared."""
+    text = _read(path)
+    methods = _scala_methods(text)
+    if index >= len(methods):
+        return None
+    name, body = methods[index]
+    # `def f=1`: the `else` needs a space the body does not bring.
+    space = "" if text[body:body + 1].isspace() else " "
+    _write(path, text[:body] + SCALA_THROW + space + text[body:])
+    return name
+
+
 # --------------------------------------------------------------------------------------- the set
 
 def _first_by_hash(targets):
@@ -479,7 +644,7 @@ def _first_by_hash(targets):
 
 def mutation_targets(checkout, project):
     """Every `(path, kind, index)` `pool/v1` draws from: the default shapes, `schema` capped at one
-    per project, and the five families."""
+    per project, and the six families."""
     default = target_ordering.mutation_targets(checkout, project, target_ordering.DEFAULT_SHAPES)
     targets = [t for t in default if t[1] != "schema"]
     targets += _first_by_hash([t for t in default if t[1] == "schema"])
@@ -493,6 +658,12 @@ def mutation_targets(checkout, project):
     for relative in sorted(_groovy_files(checkout, project)):
         targets += [(relative, "groovy-body", i)
                     for i in range(groovy_methods_in(os.path.join(checkout, relative)))]
+    for relative in sorted(_scala_files(checkout, project)):
+        targets += [(relative, "scala-body", i)
+                    for i in range(scala_methods_in(os.path.join(checkout, relative)))]
+    if targets and not default:
+        print(f"    {project.get('name', '?')}: {len(targets)} Groovy or Scala target(s), "
+              f"which the warning above does not count")
     return targets
 
 
@@ -520,9 +691,53 @@ def _groovy_files(checkout, project):
     return found
 
 
+def _scala_files(checkout, project):
+    """The `.scala` files under the project's source roots."""
+    found = set()
+    for source_root in project.get("sources") or []:
+        base = os.path.join(checkout, source_root)
+        paths = glob.glob(os.path.join(base, "**", "*.scala"), recursive=True)
+        found.update(os.path.relpath(p, checkout).replace("\\", "/") for p in paths)
+    return found
+
+
+SCALA_ROOT = "/src/main/scala/"
+
+
+def _as_java(relative):
+    """A Scala path as the Java path of the same class, whose name `target_ordering` can read: it
+    knows no Scala root, and its source is part of the default set's digest. A path outside
+    `src/main/scala/` is left alone, so its class stays unknown."""
+    return ("/" + relative).replace(SCALA_ROOT, "/src/main/java/", 1)[1:]
+
+
+def qualified_name(relative):
+    """`target_ordering.qualified_name`, for a Scala path too."""
+    return target_ordering.qualified_name(_as_java(relative))
+
+
+def by_reach(targets, reach, seed=target_ordering.DEFAULT_TARGET_SEED):
+    """`target_ordering.by_reach`, with the Scala targets spread over the strata of their own reach.
+    Left to it they all read as unreached, in path order, and a capped draw would take every row
+    from the first file. With no reach to read they are in the seeded order."""
+    scala = {(_as_java(t[0]), *t[1:]): t for t in targets if t[1] == "scala-body"}
+    others = [t for t in targets if t[1] != "scala-body"]
+    shuffled = sorted(scala, key=lambda t: hashlib.sha256(
+        f"{seed}:{t[0]}:{t[1]}:{t[2]}".encode("utf-8")).hexdigest())
+    return (target_ordering.by_reach(others, reach, seed)
+            + [scala[t] for t in target_ordering.by_reach(shuffled, reach, seed)])
+
+
 def by_coverage(targets, covered):
-    """`target_ordering.by_coverage`, with the five families counted as answering shapes."""
+    """`target_ordering.by_coverage`, with the six families counted as answering shapes and a Scala
+    file's class read from its name, which the default set's file does not do."""
     _, provenance = target_ordering.by_coverage(targets, covered)
+    for target in targets:
+        # A Scala file may declare any classes, so one named after no covered class is left unknown,
+        # never uncovered.
+        name = qualified_name(target[0]) if target[1] == "scala-body" else None
+        if name is not None and target_ordering.is_covered(name, covered):
+            provenance[target] = "covered"
 
     def by_shape(bucket):
         answering = [t for t in bucket if t[1] in ANSWERING_SHAPES]
@@ -537,11 +752,11 @@ def by_coverage(targets, covered):
 
 GENERATORS = {"void-return": void_return, "throw-entry": throw_entry,
               "override-add": override_add, "member-delete": member_delete,
-              "groovy-body": groovy_body}
+              "groovy-body": groovy_body, "scala-body": scala_body}
 
 
 def apply(checkout, relative, kind, index):
-    """`mutations.apply`, for the five families too."""
+    """`mutations.apply`, for the six families too."""
     generator = GENERATORS.get(kind)
     if generator is None:
         return mutations.apply(checkout, relative, kind, index)

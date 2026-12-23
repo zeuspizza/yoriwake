@@ -111,19 +111,20 @@ failures are the ground truth.
 - **Fixtures.** A sample swept from this repository (`demo`, `demo-kotlin`) is stamped with a digest
   of its tracked files, `fixture_digest`; a sweep on a changed tree starts fresh, and the readers
   refuse to compare or merge rows of two trees.
-- **`pool/v1`.** The default shapes, with `schema` capped at one edit per project, plus five
-  families real commits make and the default set never plants: `void-return` (an early return at the
-  entry of a void Java method or a block-bodied Unit Kotlin function), `throw-entry` (an
+- **`pool/v1`.** The default shapes, with `schema` capped at one edit per project, plus six families
+  real commits make and the default set never plants: `void-return` (an early return at the entry of
+  a void Java method or a block-bodied Unit Kotlin function), `throw-entry` (an
   `IllegalStateException` thrown at the entry of any method or function with a body, whatever it
   returns), `override-add` (a `toString`, `hashCode` or `equals` that returns a fixed value, added
-  to a class that lacks it), `member-delete` (one overriding method deleted) and `groovy-body`
-  (`throw-entry` for a Groovy method). Constructors, initialisers and declarations without a body
-  are never edited. The compile gate's ceiling applies per family, and an edit it rejects is
-  replaced by the same family's next one. A family above it is refused: its rows count toward no
-  figure, though a missed test among them still fails the sweep, and once no row the limit still
-  allows could bring it under, it is not drawn again. Its generators are digested with this set
-  only, so the default set's `grammar_digest` does not move. The demo fixtures carry each shape but
-  `groovy-body` with a test that fails when it breaks: Java on `demo`, Kotlin on `demo-kotlin`. Its
+  to a class that lacks it), `member-delete` (one overriding method deleted), `groovy-body`
+  (`throw-entry` for a Groovy method) and `scala-body` (a throw before a Scala method's body, which
+  stays whole after an `else`). Constructors, initialisers and declarations without a body are never
+  edited. The compile gate's ceiling applies per family, and an edit it rejects is replaced by the
+  same family's next one. A family above it is refused: its rows count toward no figure, though a
+  missed test among them still fails the sweep, and once no row the limit still allows could bring
+  it under, it is not drawn again. Its generators are digested with this set only, so the default
+  set's `grammar_digest` does not move. The demo fixtures carry each shape but `groovy-body` and
+  `scala-body` with a test that fails when it breaks: Java on `demo`, Kotlin on `demo-kotlin`. Its
   order is `family-round-robin/v1`: every family (each shape) takes a turn, in a seeded order, so
   each gets its first edit before any gets a second, and inside a family the edits keep the
   reach-stratified order. Each family stops on its own, at 4 edits that narrowed and induced a
@@ -145,12 +146,12 @@ failures are the ground truth.
   after one row a project whatever it showed, and the set runs on the reduced arm's projects only.
   It has no recall denominator: its figure is, per family, the rows and the forced rows that ran
   everything, with the kind they forced on. With no narrowing flag in a project's `flags`, a row
-  that ran less than everything fails the project; with
-  `-Pyoriwake.narrowDependencies` or `-Pyoriwake.narrowLineOnlyChanges` there, the file is a
-  `flag-on` population of its own. Rejections
-  are counted, under no ceiling, and an edit the gate rejects is replaced by the same family's next
-  one; the gate reads groovyc's `startup failed:` and Gradle's Groovy `Compilation failed` banner as
-  rejections. `demo` carries a main resource and a service file, each read by a test.
+  that ran less than everything fails the project; with `-Pyoriwake.narrowDependencies` or
+  `-Pyoriwake.narrowLineOnlyChanges` there, the file is a `flag-on` population of its own.
+  Rejections are counted, under no ceiling, and an edit the gate rejects is replaced by the same
+  family's next one; the gate reads groovyc's `startup failed:` and Gradle's `Compilation failed`
+  banner for a Groovy or Scala compile as rejections. `demo` carries a main resource and a service
+  file, each read by a test.
 
 The harness that measured this is in [`bench/`](../bench/README.md): how to run one project, what
 counts as a result, and how to add a project. Its results files are described field by field in

@@ -13,9 +13,9 @@ sweeps each control project against it with `run.py --control`. Per set:
     revert/v1    demo-kotlin (pool/v1), or on spring-framework (revert/v1, which needs history). A
                  family with no miss counts as clean in a figure without ever having shown that
                  the harness can see it fail. The fixtures carry body and pool/v1's own families
-                 but groovy-body; `--corpus` asks aliased, constant, renamed, schema and
-                 groovy-body on moshi, okhttp and grails-core. A family no row could miss for
-                 passes only as declared `UNCONTROLLED`.
+                 but groovy-body and scala-body; `--corpus` asks those two, aliased, constant,
+                 renamed and schema on moshi, okhttp, grails-core and kafka-streams-scala. A
+                 family no row could miss for passes only as declared `UNCONTROLLED`.
     forcing/v1   `planted_no_force()`: the scoped change set treats every forcing family's paths
                  as unread, so the change is accounted for and the run selects on the changed bytes
                  alone; and `NO_FORCE_RULES`, the two rules that force those rows behind it, off.
@@ -34,7 +34,7 @@ checkout builds is published to mavenLocal again afterwards. Results go to
     python bench/controls.py --set pool/v1           # likewise forcing/v1, neutral/v1
     python bench/controls.py --set revert/v1         # spring-framework, a quiet machine
     python bench/controls.py --set forcing/v1 --corpus   # ktlint
-    python bench/controls.py --set pool/v1 --corpus      # moshi, okhttp and grails-core
+    python bench/controls.py --set pool/v1 --corpus      # four corpus checkouts
     python bench/controls.py --set pool/v1 --verdict     # judge the files on disk, run nothing
 """
 
@@ -134,8 +134,9 @@ REVERT_FAMILIES = ("revert",)
 # fixtures' constant, renamed and schema rows all force, so those four are asked on corpus
 # checkouts: moshi, whose archived rows narrowed and induced on `aliased`, and okhttp on `constant`,
 # both seconds a row. No archived row of any project narrowed and induced on `renamed` or `schema`.
-# No fixture has a Groovy source either, so `groovy-body` is asked on grails-core.
-POOL_CORPUS_FAMILIES = ("aliased", "constant", "renamed", "schema", "groovy-body")
+# No fixture has a Groovy or a Scala source either, so `groovy-body` is asked on grails-core and
+# `scala-body` on kafka-streams-scala.
+POOL_CORPUS_FAMILIES = ("aliased", "constant", "renamed", "schema", "groovy-body", "scala-body")
 POOL_FIXTURE_FAMILIES = ("body",) + tuple(f for f in pool_mutations.FAMILIES
                                           if f not in POOL_CORPUS_FAMILIES)
 # THE FAMILIES NO CONTROL CAN SHOW A MISS FOR, each with its evidence. A family's control passes as
@@ -180,7 +181,7 @@ SET_CONTROLS = {
 CORPUS_CONTROLS = {
     # A family's own cap of 8 rows, not moshi's `sweep_limit` of 32: a kind that forces every row
     # would otherwise draw 32.
-    run.POOL_SHAPES: {"projects": ("moshi", "okhttp", "grails-core"),
+    run.POOL_SHAPES: {"projects": ("moshi", "okhttp", "grails-core", "kafka-streams-scala"),
                       "families": POOL_CORPUS_FAMILIES,
                       "plants": (PLANTED_MISS,),
                       "args": ("--narrowed-target", "1", "--limit", "8",

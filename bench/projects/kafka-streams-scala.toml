@@ -1,0 +1,30 @@
+# WHY THIS ONE: the Scala suite a Scala edit can be measured on. At the pin below, 24 Scala files
+# under `src/main`, 13 under `src/test`, no Java, and 64 Jupiter tests that run topologies in
+# process (`TopologyTestDriver`), with no broker and no port. `kafka-core` is Scala too, but its
+# suite fails different tests on every unmutated run, so its rows count toward no recall figure.
+#
+# MEASURED WITH `--shapes pool/v1` ONLY, whose `scala-body` family edits Scala methods:
+#     python3 bench/run.py bench/projects/kafka-streams-scala.toml --shapes pool/v1 --limit 16
+# The default set reads Java and Kotlin and finds no target here, so this project is not in
+# `qualification.txt`: a full sweep takes every project listed there, and would ask it nothing.
+#
+# The suite's stability and time are not measured yet.
+name = "kafka-streams-scala"
+
+# Per family, and only `scala-body` has targets here. It stops earlier, at four rows that narrowed
+# and induced a failure.
+sweep_limit = 16
+url = "https://github.com/apache/kafka.git"
+
+# The same pin as `kafka.toml`, because it is the same checkout.
+commit = "54a57d7c70ee7f1811da282fc2adc594f3b55372"
+
+# Borrowed, not cloned, as `kafka-core.toml` does.
+path = "bench/checkouts/kafka"
+
+module = "streams:streams-scala"
+# Kafka's static analysis of main sources rejects the mutations: `kafka-core.toml` says how.
+flags = ["-x", "checkstyleMain", "-x", "spotbugsMain"]
+sources = ["streams/streams-scala/src/main/scala"]
+
+daemon_jvmargs = "-Xmx4g"

@@ -31,6 +31,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import family_order  # noqa: E402
+import pool_mutations  # noqa: E402
 import target_ordering  # noqa: E402
 
 DEFAULT_RESULTS = [os.path.join(HERE, "results")]
@@ -82,7 +83,7 @@ def load_runs(directories, hit=counts_toward):
                                              if os.path.isdir(full) else None)
                 reach = reach_by_map.get(map_dir) if map_dir else None
                 file_path = row["target"].split("::", 1)[0]
-                covering = (target_ordering.reach_of(target_ordering.qualified_name(file_path),
+                covering = (target_ordering.reach_of(pool_mutations.qualified_name(file_path),
                                                      reach) if reach else None)
                 entries.append({"target": (file_path, row["kind"], row.get("index", 0)),
                                 "family": row["kind"], "covering": covering,
