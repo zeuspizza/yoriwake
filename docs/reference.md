@@ -1276,17 +1276,6 @@ in 0.10.0 too.
   setting left out that failed only inside the suite and passes alone (an order-dependent failure),
   does not keep it out. Read the possible misses in the replay's `settings.md` first.
 
-**Answers wrongly; no test is lost:**
-
-- **Maven, `yoriwake:replay`:** it reports that every replayed commit runs the whole suite
-  (`unmappable-paths`, a share of 100%), because the `.mvn/extensions.xml` the replay itself adds
-  counts as a changed path. So it says nothing about what you would save, and neither does a
-  `yoriwake:doctor` run that replays. Ordinary selecting builds are not affected: see what they would
-  skip with [`-Dyoriwake.observe`](#observing-before-you-select). To replay all the same, do both:
-  add the line `/.mvn/extensions.xml` to `.git/info/exclude`, and run `mvn yoriwake:replay` with the
-  property `maven.test.failure.ignore` set to `true` on the command line. A module that uses a
-  changed sibling's jar still reads as running everything.
-
 **Can leave a secret on disk:**
 
 - **Gradle, with the configuration cache on:** a run with `-Pyoriwake.select` stores the values of the
@@ -2455,6 +2444,11 @@ holds; only how each commit is built differs:
   too; a copy of the plugin a commit's POM declares is switched off for the replay.
 - A licence check that refuses `.mvn/extensions.xml` or `.yoriwake/` fails every commit's build:
   skip it with `-Drat.skip=true` or `-Dlicense.skip=true`, as for [the trial](#the-maven-trial).
+- The query of each commit runs after `package`, without Surefire's and Failsafe's tests, so a module
+  sees its siblings' jars as in `verify`. What else is bound up to `package` runs, another plugin's
+  tests included; a gate there that needs this commit's test results, such as `jacoco:check` moved
+  from `verify`, can fail the query, and the commit is then not judged.
+- The extensions file the replay writes is no change of the commit; one the commit tracks and edits is.
 - Every commit is judged under HEAD's yoriwake `<configuration>`, not the one it declared; the
   report's conditions say so, and a resume with another configuration is refused.
 - A reactor where any module fails to build is listed as not built, with Maven's first `[ERROR]`

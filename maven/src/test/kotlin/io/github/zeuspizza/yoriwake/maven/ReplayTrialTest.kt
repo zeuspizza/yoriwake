@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** Each test's result during a replayed build, from the reports its execution wrote. */
 class ReplayTrialTest {
@@ -44,5 +46,12 @@ class ReplayTrialTest {
         assertEquals(File(dir, "out/it"), read("\${reports}/it"))
         assertEquals(File(dir, "relative"), read("relative"))
         assertEquals(null, read("\${unknown.property}/it"))
+    }
+
+    @Test
+    fun `only the reactor root's own extensions file is the replay's`() {
+        val root = File("/work/tree/build")
+        for (path in listOf(".mvn/extensions.xml", "build/.mvn/extensions.xml")) assertTrue(ReplayTrial.isExtensionsFile(root, path), path)
+        for (path in listOf("extensions.xml", "lib/.mvn/extensions.xml", ".mvn/maven.config", "")) assertFalse(ReplayTrial.isExtensionsFile(root, path), path)
     }
 }

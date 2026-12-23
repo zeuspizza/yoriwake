@@ -26,7 +26,7 @@ import java.util.regex.Pattern;
  * replay's version loaded through {@code .mvn/extensions.xml}, so a commit from before the POM
  * declared it is recorded too, under HEAD's configuration; a copy the commit's POM declares is
  * switched off. A recording build runs the reactor to {@code verify} with test failures ignored, a
- * query stops at {@code test-compile}, and a re-run builds only the execution's module and those it
+ * query stops at {@code package} and runs no Surefire or Failsafe test, and a re-run builds only the execution's module and those it
  * needs; each with the build cache off, and the maps of this build's directory moved in as the
  * reactor's {@code .yoriwake} for the build and out again after, so the worktree holds only what git
  * checked out between builds.
@@ -147,7 +147,8 @@ final class MavenBuild implements Build {
         GradleBuild.deleteTree(out);
         Files.createDirectories(out.toPath());
         List<String> args = new ArrayList<>(List.of(
-                "test-compile", PLUGIN_GROUP + ":" + PLUGIN_ARTIFACT + ":" + pluginVersion + ":query",
+                // Another plugin's tests bound to a phase before it still run; the full run ignores their failures too.
+                "package", "-Dmaven.test.skip.exec=true", "-Dmaven.test.failure.ignore=true", PLUGIN_GROUP + ":" + PLUGIN_ARTIFACT + ":" + pluginVersion + ":query",
                 "-Dyoriwake.query.outputDir=" + out.getAbsolutePath(), "-Dyoriwake.base=" + base));
         List<String> asked = new ArrayList<>();
         for (String variant : variants) {
@@ -314,16 +315,27 @@ final class MavenBuild implements Build {
         Files.createDirectories(file.getParentFile().toPath());
         Files.write(file.toPath(), extensions(ownExtensions == null ? null : new String(ownExtensions, StandardCharsets.UTF_8), pluginVersion)
                 .getBytes(StandardCharsets.UTF_8));
+        if (ownExtensions != null && tracked(EXTENSIONS)) {
+            // In this worktree's index alone: git then compares the commit's own file, so the copy merged
+            // here is no change, and a commit that edits the file still is one.
+            Runner.git(worktree, "update-index", "--assume-unchanged", EXTENSIONS);
+        }
     }
 
     /** Puts back the commit's own {@code .mvn/extensions.xml}, or removes the one the replay wrote, before git checks out another commit. */
     @Override
     public void beforeCheckout() throws IOException {
         File file = new File(worktree, EXTENSIONS);
+        boolean tracked = tracked(EXTENSIONS);
         if (ownExtensions != null) {
             Files.write(file.toPath(), ownExtensions);
-        } else if (file.isFile() && !tracked(EXTENSIONS)) {
+        } else if (file.isFile() && !tracked) {
             file.delete();
+        }
+        if (tracked) {
+            // Also when an earlier process hid it, which a resume finds: git refuses to check out a commit
+            // that changes a file it was told to assume unchanged.
+            Runner.git(worktree, "update-index", "--no-assume-unchanged", EXTENSIONS);
         }
         ownExtensions = null;
     }
