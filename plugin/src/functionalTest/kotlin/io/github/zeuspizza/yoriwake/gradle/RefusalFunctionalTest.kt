@@ -217,21 +217,26 @@ class RefusalFunctionalTest : FunctionalTestSupport() {
     @Test
     fun `under ideStateStrict the test task runs again for the setting, a second edit and a file git starts to track`(@TempDir dir: File) {
         val style = ".idea/codeStyles/Project.xml"
-        build(dir, "build.gradle.kts" to minimalBuild, oneClass, oneTest, styleTest, classOrderByName, style to "<style/>")
-        committed(dir)
-        runner(dir, "test").build()
-        File(dir, style).writeText("<style indent=\"2\"/>")
-        File(dir, ".idea/workspace.xml").writeText("<project/>")
-        // The results stay in place: only the task's inputs may decide whether it runs.
-        fun outcome(vararg extra: String) =
-            runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", *extra).build().task(":test")!!.outcome
+        // Under otherModulesStrict the content of every changed path is an input, an IDE's state or not,
+        // so only the setting's own key tells the runs apart.
+        listOf(emptyArray(), arrayOf("-Pyoriwake.otherModulesStrict")).forEachIndexed { index, flags ->
+            val root = File(dir, "case$index").apply { mkdirs() }
+            build(root, "build.gradle.kts" to minimalBuild, oneClass, oneTest, styleTest, classOrderByName, style to "<style/>")
+            committed(root)
+            runner(root, "test").build()
+            File(root, style).writeText("<style indent=\"2\"/>")
+            File(root, ".idea/workspace.xml").writeText("<project/>")
+            // The results stay in place: only the task's inputs may decide whether it runs.
+            fun outcome(vararg extra: String) =
+                runner(root, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD", *flags, *extra).build().task(":test")!!.outcome
 
-        outcome()
-        assertEquals(TaskOutcome.SUCCESS, outcome("-Pyoriwake.ideStateStrict"), "the setting turned on")
-        File(dir, style).writeText("<style indent=\"4\"/>")
-        assertEquals(TaskOutcome.SUCCESS, outcome("-Pyoriwake.ideStateStrict"), "a second edit")
-        git(dir, "add", ".idea/workspace.xml")
-        assertEquals(TaskOutcome.SUCCESS, outcome("-Pyoriwake.ideStateStrict"), "a file git starts to track")
+            outcome()
+            assertEquals(TaskOutcome.SUCCESS, outcome("-Pyoriwake.ideStateStrict"), "the setting turned on, case $index")
+            File(root, style).writeText("<style indent=\"4\"/>")
+            assertEquals(TaskOutcome.SUCCESS, outcome("-Pyoriwake.ideStateStrict"), "a second edit, case $index")
+            git(root, "add", ".idea/workspace.xml")
+            assertEquals(TaskOutcome.SUCCESS, outcome("-Pyoriwake.ideStateStrict"), "a file git starts to track, case $index")
+        }
     }
 
     /**

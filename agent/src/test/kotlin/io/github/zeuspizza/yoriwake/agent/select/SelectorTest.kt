@@ -351,11 +351,13 @@ class SelectorTest {
         test("com.acme.A0", "com.acme.A0"),
         test("com.acme.A1", "com.acme.A1"),
         test("com.acme.B0", "com.acme.B0"),
+        test("com.acme.B1", "com.acme.B1"),
         startup,
         positions = listOf(
             "a\t2\t${placed("com.acme.A0")}",
             "a\t3\t${placed("com.acme.A1")}",
             "b\t2\t${placed("com.acme.B0")}",
+            "b\t3\t${placed("com.acme.B1")}",
         ),
         firstTouches = listOf("a\t1\t$startupTouch") + bTouches,
     )
@@ -507,8 +509,9 @@ class SelectorTest {
     @Test
     fun `a startup change runs every test of a JVM that touched every class after its first test`(@TempDir dir: File) {
         // From its touch of every class on, b's touches no longer say what it ran, Startup included.
+        // B1's class is the last before the touch, which its teardown may have taken; B0's is not.
         val m = startupInJvmA(dir, startupTouch = "com.acme.Other",
-            bTouches = listOf("b\t3\t${AgentContract.FIRST_TOUCH_ANY}"))
+            bTouches = listOf("b\t4\t${AgentContract.FIRST_TOUCH_ANY}"))
 
         val decision = decide(m, changed = listOf("com.acme.Startup"))
 
@@ -522,7 +525,7 @@ class SelectorTest {
     @Test
     fun `a startup change in changed bytes runs every test of a JVM that touched every class after its first test`(@TempDir dir: File) {
         val m = startupInJvmA(dir, startupTouch = "com.acme.Other",
-            bTouches = listOf("b\t3\t${AgentContract.FIRST_TOUCH_ANY}"))
+            bTouches = listOf("b\t4\t${AgentContract.FIRST_TOUCH_ANY}"))
 
         val decision = decide(m, changed = listOf("com.acme.A1"), bytes = listOf("com.acme.Startup"))
 

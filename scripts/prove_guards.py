@@ -762,6 +762,10 @@ def unit_suite():
          "--tests", "*UntrackedUnreadTest*", "--tests", "*SettingsCatalogTest*",
          # Whose change set a test JVM reads when two builds run one task, and when a file goes.
          "--tests", "*ChangeSetFileNameTest*",
+         # One decision record out of every test JVM's, and what is told to the build of a run that ran none.
+         "--tests", "*DecisionPartsTest*", "--tests", "*LeftOutEverythingTest*", "--tests", "*DeleteLeftExecutionFileTest*",
+         # Where a changed path stands once its links are followed.
+         "--tests", "*RealPlaceTest*",
          "--rerun"])
     if done.returncode == 0:
         return []
@@ -1493,7 +1497,7 @@ MUTATIONS = [
      agent_suite, "a JUnit 3 suite left out counts for the build unless the build excludes every test in it"),
     ("a plain JUnit 4 class left out is not told to the build", JUNIT4_SELECTION,
      "        run.noteLeftOutOfTheBuild();\n", "",
-     functional_suite, "a run that leaves out every plain JUnit 4 class passes where the build fails on a warning"),
+     functional_suite, "a run that leaves out every plain JUnit 4 class the build script's filter matches passes"),
     ("a task whose tests ran is told as one yoriwake emptied", LEFT_OUT_EVERYTHING,
      " || result.testCount > 0", "",
      unit_suite, "only a whole run that ran no test is answered for"),
@@ -2561,7 +2565,7 @@ MUTATIONS = [
     ("the change set stops being an input of the test task", SELECTION_WIRING,
      "    test.inputs.property(\n        \"yoriwake.changeSet\",",
      "    if (false) test.inputs.property(\n        \"yoriwake.changeSet\",",
-     functional_suite, "a change in a module this task cannot see selects nothing"),
+     functional_suite, "a change set that grows by a dependency's class runs the task again"),
     # The change set is fixed at configuration. A task earlier in the same build that writes into the
     # tree, or a continuous build's later cycle, changes a resource no class change reveals, and the
     # test that reads it was skipped on the old change set.
@@ -4712,11 +4716,11 @@ MUTATIONS = [
     ("a later plan's teardown counts for the tests after it only", COVERAGE_DECODER,
      "            if (at in windows) return at\n            val first",
      "            if (at > 0) return at\n            val first",
-     decoder_suite, "a class whose teardown is first to load a class a later test executes runs when it changes"),
+     decoder_suite, "a class executed outside every test is dated at the class before it"),
     ("a file read in a later plan's teardown counts for the tests after it only", COVERAGE_DECODER,
      "            read.merge(kind to path, timeline.touched(sequence), ::minOf)\n",
      "            read.merge(kind to path, timeline.position(sequence), ::minOf)\n",
-     decoder_suite, "a class whose teardown is first to touch what changed runs, wherever it stands in the JVM, and no earlier one does"),
+     decoder_suite, "a touch after the last plan's last record is dated at the class before it, in every table"),
     ("a teardown's touch counts for its class's last test alone", COVERAGE_DECODER,
      "            datedAfter[at] = if (passed) classStart else",
      "            datedAfter[at] = if (passed) at else",
@@ -5032,7 +5036,7 @@ MUTATIONS = [
     ("an always-run pattern stops matching the name a test's source gives", SELECTION_FILTER,
      "            String sourced = sourcedNameOf(descriptor);",
      "            String sourced = null;",
-     agent_suite, "a pin on a class keeps its vintage tests"),
+     agent_suite, "a pin on a specification or on a feature by its name keeps the Spock feature"),
     ("an always-run pattern stops matching the class an inherited nested test runs under", SELECTION_FILTER,
      "                pinned |= alwaysRun.matches(ran);\n                pinned |= alwaysRun.matches(ran.replace('$', '.'));\n",
      "",
@@ -5284,17 +5288,13 @@ MUTATIONS = [
      "            return TestDescriptor.containsTests(at) && !leftOut.test(at);",
      "            return TestDescriptor.containsTests(at);",
      agent_suite, "a Platform Suite goes though its vintage runner did not drop a test left out"),
-    ("a Platform Suite goes though a test left out with children of its own still runs", SELECTION_FILTER,
-     "        if (answer.excluded() && descriptor.getChildren().isEmpty()) {",
-     "        if (answer.excluded()) {",
-     agent_suite, "a test with children of its own keeps its Platform Suite"),
     ("a Platform Suite goes though the test holding the last step left out still runs", PLATFORM_SUITES,
-     "                if (!suite && (at.isTest() || at.mayRegisterTests())) {",
-     "                if (false) {",
+     "        if (at.isTest() || at.mayRegisterTests()) {",
+     "        if (false) {",
      agent_suite, "a test with children of its own keeps its Platform Suite"),
     ("a Platform Suite goes though a container in it may still register tests", PLATFORM_SUITES,
-     "                if (!suite && (at.isTest() || at.mayRegisterTests())) {",
-     "                if (!suite && at.isTest()) {",
+     "        if (at.isTest() || at.mayRegisterTests()) {",
+     "        if (at.isTest()) {",
      agent_suite, "a container that may register tests keeps its Platform Suite though its listed ones are left out"),
     ("an inherited nested class template whose tests a Platform Suite hides is left out", SELECTION_FILTER,
      '.getType().replaceFirst("^fq-", "");',
@@ -6399,7 +6399,7 @@ MUTATIONS = [
      functional_suite, "a second edit of a file that forces runs every test again, from the same configuration-cache entry"),
     ("a log that only grew is a task input under testWrittenPathsUnread", CONTENT_INPUTS,
      "        ignore?.untrackedUnread == true && declarations.none",
-     "        false && declarations.none",
+     "        ignore?.untrackedUnread == true && false && declarations.none",
      functional_suite, "under testWrittenPathsUnread a log that only grew leaves the task up to date"),
     ("a written file a tag names is not a task input under testWrittenPathsUnread", CONTENT_INPUTS,
      "    val tagged = asked + written\n",
@@ -6583,7 +6583,7 @@ MUTATIONS = [
     ("a left-out file git comes to track leaves the task up to date", SELECTION_WIRING,
      "        trackedKey,\n",
      "",
-     functional_suite, "with testWrittenPathsUnread a log the tests append to and never read runs only the changed class's tests"),
+     functional_suite, "with testWrittenPathsUnread a log a test declares runs every test once git tracks it"),
     ("testWrittenPathsUnread is on by default", YORIWAKE_PLUGIN,
      "        testWrittenPathsUnread.convention(false)",
      "        testWrittenPathsUnread.convention(true)",
@@ -6844,7 +6844,7 @@ MUTATIONS = [
      functional_suite, "under javaAgentStrict a run whose test JVM starts with a Java agent runs every test, however it is attached"),
     ("the last look ignores a Java agent", LAST_LOOK,
      "            strict.refusal(agents, wrapped)\n",
-     "            null\n",
+     "            strict.refusal(agents, wrapped).takeIf { false }\n",
      functional_suite, "under javaAgentStrict a run whose test JVM starts with a Java agent runs every test, however it is attached"),
     ("an agent a doFirst attaches to a recording is not in its map", LAST_LOOK,
      "            runCatching { EnvironmentFingerprint.amendPending(recordsInto, strict.components(agents, wrapped)) }\n",
@@ -9430,9 +9430,17 @@ MUTATIONS = [
      "        }.getOrElse { NativeTestImage(task.path, null) }",
      "        }.getOrNull()",
      functional_suite, "a budgeted recording isolates no class for an image build whose test ids cannot be read"),
+    # Two rules hold it: a budgeted recording is never up to date, and the image is an input of the task.
     ("a test task is up to date for the image after a recording that left classes out", TEST_TASK_WIRING,
-     '        test.inputs.property("yoriwake.nativeTestIds", imageBuild).optional(true)',
-     "        Unit",
+     "        test.outputs.upToDateWhen { false }\n        val forks = settings.isolatedCaptureForks\n"
+     "        val companion = IsolatedCompanion.nameFor(test.name)\n"
+     "        val imageBuild = nativeTestImageBuild(project, test, buildMemo)\n"
+     "        // An input: without it, `test` would be up to date in a build that makes the image after one that\n"
+     "        // left classes to a companion that never ran.\n"
+     '        test.inputs.property("yoriwake.nativeTestIds", imageBuild).optional(true)\n',
+     "        val forks = settings.isolatedCaptureForks\n"
+     "        val companion = IsolatedCompanion.nameFor(test.name)\n"
+     "        val imageBuild = nativeTestImageBuild(project, test, buildMemo)\n",
      functional_suite, "the image holds the classes a budgeted recording left to a task that never ran"),
     ("an application's image counts as taking test ids", NATIVE_TEST_IDS,
      "            (directory.orNull as FileSystemLocation?)?.let {",
@@ -10416,7 +10424,7 @@ MUTATIONS = [
      "<= MAX_INCLUDES",
      "<= Int.MAX_VALUE",
      maven_suite, "more packages than a command line may hold leave the scope as the sources declare it, with a warning"),
-    ("the map drops the records of a package only generated sources declare", MAVEN_RECORDING,
+    ("a map names no scope once a package only generated sources declare is watched", MAVEN_RECORDING,
      "        val patterns = run.patterns.map",
      "        val patterns = (wired[key] as? ScopeOutcome.Applied)?.patterns.orEmpty().map",
      maven_suite, "a change behind a generated class runs the tests that ran it, integration tests on the same agent too"),

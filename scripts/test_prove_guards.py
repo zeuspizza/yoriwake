@@ -11,10 +11,12 @@ Run: `python scripts/test_prove_guards.py`
 import argparse
 import contextlib
 import fnmatch
+import glob
 import io
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -693,19 +695,87 @@ def case_every_functional_and_maven_guard_runs_only_its_named_tests():
     return failures
 
 
-def _maven_classes_the_whole_suite_misses(root):
-    """The Maven test classes under `root` outside the break package that the whole-suite run's
-    `--tests` filters match none of, read off the arguments `maven_suite` hands Gradle."""
-    import fnmatch
-    import re
+def _gradle_run_of(suite):
+    """The task a suite's whole run hands Gradle and its `--tests` filters, or (None, []) when it starts no Gradle."""
     passed = []
     saved = pg.gradle
     pg.gradle = lambda args: passed.append(args) or subprocess.CompletedProcess(args, 0, "", "")
     try:
-        pg.maven_suite()
+        suite()
     finally:
         pg.gradle = saved
-    filters = [a for i, a in enumerate(passed[0]) if i > 0 and passed[0][i - 1] == "--tests"]
+    args = passed[0] if passed else [None]
+    return args[0], [a for i, a in enumerate(args) if i > 0 and args[i - 1] == "--tests"]
+
+
+UNIT_SUITES = (pg.unit_suite, pg.decoder_suite, pg.agent_suite, pg.maven_unit_suite, pg.dependency_suite,
+               pg.line_only_suite, pg.reference_suite, pg.mcp_unit_suite)
+# A class at the start of a line, and a function or method a test annotation stands before.
+TOP_CLASS = re.compile(r"^(?:(?!class\b)\w+ )*class (\w+)", re.M)
+TEST_NAME = re.compile(r"@(?:[\w.]+\.)?(?:Test|ParameterizedTest|RepeatedTest|TestFactory)\b(?:(?!\bfun\b|\bvoid\b)[\s\S])*?"
+                       r"(?:fun `([^`]+)`|fun (\w+)\(|void (\w+)\()")
+
+
+def _tests_by_class(text):
+    """Each top-level class of a source file, qualified as Gradle's filter sees it, with its tests' names."""
+    package = re.search(r"^package ([\w.]+)", text, re.M)
+    starts = list(TOP_CLASS.finditer(text)) + [None]
+    for at, after in zip(starts, starts[1:]):
+        body = text[at.start():after.start() if after else len(text)]
+        names = [a or b or c for a, b, c in TEST_NAME.findall(body)]
+        yield f"{package.group(1)}.{at.group(1)}" if package else at.group(1), names
+
+
+def _never_run(mutations, checkout):
+    """The unit guards of `mutations` whose named test stands in no class their suite's filters run."""
+    never, runs = [], {}
+    for label, _path, _old, _new, suite, expect in mutations:
+        if suite not in UNIT_SUITES:
+            continue
+        if suite not in runs:
+            task, filters = _gradle_run_of(suite)
+            texts = []
+            for path in glob.glob(os.path.join(checkout, task.split(":")[1], "src", "test", "**", "*"), recursive=True):
+                if not path.endswith((".kt", ".java")):
+                    continue
+                with open(path, encoding="utf-8") as f:
+                    for qualified, names in _tests_by_class(f.read()):
+                        if not filters or any(fnmatch.fnmatchcase(qualified, pattern) for pattern in filters):
+                            texts += names
+            runs[suite] = texts
+        if not any(expect in name for name in runs[suite]):
+            never.append(label)
+    return never
+
+
+def case_every_unit_guard_names_a_test_its_suite_runs():
+    """A class missing from its suite's filter leaves each of its guards firing nothing, which only a
+    full run says: thirteen guards named tests of four classes no run started."""
+    failures = 0
+    never = _never_run(pg.MUTATIONS, pg.yoriwake_checkout.root())
+    if never:
+        failures += fail(f"the suite never runs the test named by: {', '.join(never)}")
+    with tempfile.TemporaryDirectory() as tmp:
+        tests = os.path.join(tmp, "plugin", "src", "test", "kotlin")
+        os.makedirs(tests)
+        for name, test in (("CoverageDecoderTest", "a row is read"), ("ForgottenTest", "nobody runs this")):
+            with open(os.path.join(tests, name + ".kt"), "w", encoding="utf-8") as f:
+                f.write(f"package dev.sample\n\nclass {name} {{\n    @Test fun `{test}`() {{}}\n"
+                        f"    private fun `{test}, a helper`() {{}}\n}}\n\n"
+                        f"internal class StrayOf{name[:4]} {{\n    @Test fun `{test} beside it`() {{}}\n}}\n")
+        mutations = [guard(suite=pg.decoder_suite, label="run", expect="a row is read"),
+                     guard(suite=pg.decoder_suite, label="forgotten", expect="nobody runs this"),
+                     guard(suite=pg.decoder_suite, label="a class beside it", expect="a row is read beside it"),
+                     guard(suite=pg.decoder_suite, label="no test", expect="a row is read, a helper")]
+        if _never_run(mutations, tmp) != ["forgotten", "a class beside it", "no test"]:
+            failures += fail(f"a guard whose class the filters leave out was not named: {_never_run(mutations, tmp)}")
+    return failures
+
+
+def _maven_classes_the_whole_suite_misses(root):
+    """The Maven test classes under `root` outside the break package that the whole-suite run's
+    `--tests` filters match none of, read off the arguments `maven_suite` hands Gradle."""
+    _task, filters = _gradle_run_of(pg.maven_suite)
     missed = []
     sources = os.path.join(root, pg.MAVEN_SOURCES)
     for directory, _dirs, files in os.walk(sources):
@@ -1868,6 +1938,7 @@ CASES = (case_every_case_in_this_file_is_registered,
          case_a_tracked_edit_and_a_new_file_are_both_changes,
          case_a_functional_guard_runs_the_one_class_that_holds_its_test,
          case_every_functional_and_maven_guard_runs_only_its_named_tests,
+         case_every_unit_guard_names_a_test_its_suite_runs,
          case_the_maven_whole_suite_runs_every_maven_class,
          case_no_testkit_suite_runs_in_the_parallel_phase,
          case_the_maven_break_suite_runs_under_the_lock_as_the_maven_suite_does,

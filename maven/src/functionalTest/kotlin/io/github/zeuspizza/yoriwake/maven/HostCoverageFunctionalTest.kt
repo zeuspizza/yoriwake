@@ -345,6 +345,13 @@ class HostCoverageFunctionalTest {
         // On both runs: a property set on one only would run every test for that.
         val lenient = arrayOf("-Dmaven.test.failure.ignore=true", "-Djacoco.haltOnFailure=false")
         FunctionalMaven.run(maven, project, "verify", *lenient).succeeded()
+        // A map whose patterns left out a package its agent watched keeps every record and names no scope.
+        val maps = File(project, ".yoriwake/yoriwake").listFiles()!!.filter { File(it, "coverage.tsv").isFile }
+        assertEquals(3, maps.size)
+        maps.forEach { map ->
+            val scope = File(map, "scope").takeIf(File::isFile)?.readLines().orEmpty()
+            assertEquals(setOf("dev.sample.app", "dev.sample.lib", "org.gen"), scope.toSet(), map.path)
+        }
         File(project, "pom.xml").run { writeText(readText().replace("<factor>2<", "<factor>3<")) }
         git(project, "commit", "-q", "-am", "two")
 
