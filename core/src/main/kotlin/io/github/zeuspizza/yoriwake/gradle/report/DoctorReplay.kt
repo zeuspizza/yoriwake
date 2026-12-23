@@ -7,6 +7,7 @@ import io.github.zeuspizza.yoriwake.gradle.report.Doctor.Finding
 import io.github.zeuspizza.yoriwake.gradle.report.Doctor.Severity
 import java.io.File
 import java.util.Locale
+import java.util.SortedMap
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToLong
@@ -421,7 +422,10 @@ internal object DoctorReplay {
     ) {
         private var section: Section? = null
         private var wizardNamed = false
-        private val merged = LinkedHashMap<Triple<String?, String?, String?>, Pair<Finding, MutableSet<String>>>()
+        private val merged = LinkedHashMap<Triple<String?, String?, String?>, Finding>()
+
+        /** Each close's details by the task that gave them, so that their order never follows which task ran first. */
+        private val details = HashMap<Triple<String?, String?, String?>, SortedMap<String, List<String>>>()
         private val tasks = HashMap<Triple<String?, String?, String?>, MutableSet<String>>()
         private val histories = HashMap<Triple<String?, String?, String?>, DoctorHistory.History>()
 
@@ -429,10 +433,10 @@ internal object DoctorReplay {
         val closes: List<Finding>
             @Synchronized get() = shown().map { it.first }
 
-        private fun shown(): List<Pair<Finding, Set<String>>> = merged.map { (key, value) ->
-            val (first, details) = value
+        private fun shown(): List<Pair<Finding, Set<String>>> = merged.map { (key, first) ->
             val by = tasks[key].orEmpty()
-            first.copy(details = details.toList() + listOfNotNull(shownBy(by)), history = histories[key] ?: first.history) to by
+            val all = details[key].orEmpty().values.flatten().distinct() + listOfNotNull(shownBy(by))
+            first.copy(details = all, history = histories[key] ?: first.history) to by
         }
 
         /** The closes collected so far, each with the tasks that showed it. */
@@ -468,7 +472,7 @@ internal object DoctorReplay {
         @Synchronized
         fun add(task: String?, found: List<Finding>): Boolean {
             if (found.isEmpty()) return false
-            found.forEach { merge(it, listOfNotNull(task)) }
+            found.forEach { merge(it, listOfNotNull(task), task.orEmpty()) }
             val written = section ?: return false
             flush(written)
             if (wizardNamed) return false
@@ -476,9 +480,11 @@ internal object DoctorReplay {
             return true
         }
 
-        private fun merge(f: Finding, by: Collection<String>) {
+        /** [from] places [f]'s details among the others: the task's path, or [ANOTHER_COPY]. */
+        private fun merge(f: Finding, by: Collection<String>, from: String) {
             val key = Triple(f.setting, f.gap, f.line)
-            merged.getOrPut(key) { f to LinkedHashSet() }.second.addAll(f.details)
+            merged.getOrPut(key) { f }
+            details.getOrPut(key) { sortedMapOf() }.merge(from, f.details) { had, more -> (had + more).distinct() }
             if (by.isNotEmpty()) tasks.getOrPut(key) { sortedSetOf() } += by
         }
 
@@ -489,7 +495,7 @@ internal object DoctorReplay {
          */
         private fun flush(section: Section) = synchronized(key(file).intern()) {
             val property = key(file)
-            if (System.getProperty(property) == build) read(file).forEach { (f, by) -> merge(f, by) }
+            if (System.getProperty(property) == build) read(file).forEach { (f, by) -> merge(f, by, ANOTHER_COPY) }
             System.setProperty(property, build)
             write(file, section, shown(), host)
         }
@@ -499,6 +505,9 @@ internal object DoctorReplay {
             private const val PROPERTY = "yoriwake.doctor.rootFile:"
 
             private const val SHOWN_BY = "shown by "
+
+            /** Sorts after every task path: what the file holds adds only details no task of this copy gave. */
+            private const val ANOTHER_COPY = "\uFFFF"
 
             /** The mark the builds now running in this JVM write a file under, and how many hold it, by the file's path. */
             private const val MARK = "yoriwake.doctor.rootFile.mark:"
