@@ -2,6 +2,7 @@ package io.github.zeuspizza.yoriwake.gradle
 
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.gradle.capture.CoverageDecoder
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -40,6 +41,43 @@ class SelectionFunctionalTest : FunctionalTestSupport() {
         // change is still visible.
         assertContains(output, "merge base with")
         assertEquals(setOf("dev.sample.BetaTest"), ranTests(dir))
+    }
+
+    /** A recorded task whose only test cannot reach Beta, which is changed. */
+    private fun recordedBesideAnUnreachedClass(dir: File, script: String) {
+        build(dir, "build.gradle.kts" to script, oneClass, oneTest, secondClass)
+        committed(dir)
+        runner(dir, "test").build()
+        changeBeta(dir)
+    }
+
+    @Test
+    fun `a selecting run that leaves out every test of a task passes where the build fails on a warning`(@TempDir dir: File) {
+        // Registered once the task graph is ready, so it follows yoriwake's own last action, which takes
+        // out what answered Gradle.
+        recordedBesideAnUnreachedClass(
+            dir,
+            minimalBuild + "\ngradle.taskGraph.whenReady { tasks.test.get().doLast { " +
+                "println(\"excluded afterwards: \" + (this as Test).filter.excludePatterns) } }\n",
+        )
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "--warning-mode=fail").build().output
+
+        assertEquals(setOf("SKIPPED"), decisionReasons(dir).values.toSet(), output)
+        assertFalse("No test executed" in output, output)
+        assertContains(output, "excluded afterwards: []")
+    }
+
+    @Test
+    fun `a selecting run keeps Gradle's notice on a task whose classes hold no test`(@TempDir dir: File) {
+        assumeFalse(FunctionalGradle.atLeast(9, 0), "Gradle 9 has a setting in place of the notice")
+        recordedBesideAnUnreachedClass(dir, minimalBuild)
+        File(dir, oneTest.first).writeText("package dev.sample;\nclass AlphaTest { }\n")
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "--warning-mode=fail").buildAndFail().output
+
+        assertContains(output, "No test executed")
+        assertFalse("SKIPPED" in decisionReasons(dir).values, output)
     }
 
     @Test

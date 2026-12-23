@@ -3,6 +3,7 @@ package io.github.zeuspizza.yoriwake.gradle.capture
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import io.github.zeuspizza.yoriwake.agent.contract.Tsv
 import io.github.zeuspizza.yoriwake.agent.select.SelectionSummary
+import io.github.zeuspizza.yoriwake.agent.select.Verdict
 import java.io.File
 
 /**
@@ -82,11 +83,22 @@ internal object DecisionParts {
         return merged
     }
 
+    /**
+     * Whether a test JVM's part in [mapDir] lists a test yoriwake left out. A part that cannot be read
+     * lists none; an earlier run's are deleted before the tests start.
+     */
+    fun leftOutATest(mapDir: File): Boolean = partsIn(mapDir).any { file ->
+        val rows = runCatching { parse(file, HashMap()).rows }.getOrDefault(emptyList())
+        rows.any { Tsv.split(it).getOrNull(1) == Verdict.SKIPPED.inclusionToken() }
+    }
+
+    private fun partsIn(mapDir: File): List<File> = mapDir.listFiles { file ->
+        file.name.startsWith("${AgentContract.DECISIONS_FILE}.") && file.name.endsWith(AgentContract.DECISIONS_PART_SUFFIX)
+    }.orEmpty().toList()
+
     private fun read(mapDir: File, token: String?, warn: (String) -> Unit): Merged? {
         // As the test JVMs ended: a retry's round follows the one it repeats.
-        val files = mapDir.listFiles { file ->
-            file.name.startsWith("${AgentContract.DECISIONS_FILE}.") && file.name.endsWith(AgentContract.DECISIONS_PART_SUFFIX)
-        }.orEmpty().map { it to it.lastModified() }.sortedWith(compareBy({ it.second }, { it.first.name })).map { it.first }
+        val files = partsIn(mapDir).map { it to it.lastModified() }.sortedWith(compareBy({ it.second }, { it.first.name })).map { it.first }
         if (files.isEmpty()) return null
         val problems = mutableListOf<String>()
         // Each test JVM notes the same change set, which is large on a long branch: one copy is kept.

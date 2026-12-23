@@ -6,8 +6,10 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** One task's decision record out of every test JVM's own part. */
 class DecisionPartsTest {
@@ -268,5 +270,16 @@ class DecisionPartsTest {
         assertNull(merge(dir, warnings = warnings))
         assertEquals("as it was\n", file.readText())
         assertContains(warnings.single(), "was cut short")
+    }
+
+    @Test
+    fun `a test left out by any test JVM is told apart from none left out`(@TempDir dir: File) {
+        assertFalse(DecisionParts.leftOutATest(dir))
+
+        part(dir, "1-1", listOf(row("a")))
+        assertFalse(DecisionParts.leftOutATest(dir))
+
+        part(dir, "2-1", listOf(row("b", "SKIPPED")))
+        assertTrue(DecisionParts.leftOutATest(dir))
     }
 }

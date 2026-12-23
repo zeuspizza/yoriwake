@@ -105,9 +105,10 @@ import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 
 /**
  * Lets a selecting run discover no tests without failing the build (Gradle 9 fails an empty
- * test task). Reflective: the property does not exist before Gradle 9.
+ * test task). Reflective: the property does not exist before Gradle 9, whose notice about an empty
+ * test task [LeftOutEverything] answers for the run that writes its decisions in [mapDir].
  */
-internal fun allowAnEmptyRun(test: Test) {
+internal fun allowAnEmptyRun(test: Test, mapDir: File? = null) {
     val setter = test.javaClass.methods.firstOrNull {
         it.name == "setFailOnNoDiscoveredTests" && it.parameterCount == 1
     }
@@ -116,6 +117,7 @@ internal fun allowAnEmptyRun(test: Test) {
     }
     // Absent on Gradle 8 and earlier, where there is nothing to relax.
     if (setter == null && getter == null) {
+        if (mapDir != null) test.addTestListener(LeftOutEverything(test, mapDir))
         return
     }
 
@@ -303,7 +305,7 @@ internal fun TestTaskWiring.configureSelection(
     test.systemProperty(
         CLASS_GRANULARITY_PROPERTY, settings.classGranularity.toString())
     // An observing run leaves out nothing, so an empty task fails as it would without yoriwake.
-    if (!observing) allowAnEmptyRun(test)
+    if (!observing) allowAnEmptyRun(test, mapDir)
 
     // Re-derived at execution, when the classpath is resolvable. Every doFirst runs before the
     // test JVM launches, so these properties are ones the JVM starts with.
@@ -579,7 +581,7 @@ internal fun TestTaskWiring.configureComplement(
         return
     }
     // Everything the selecting run ran may be left out.
-    allowAnEmptyRun(test)
+    allowAnEmptyRun(test, mapDir)
     val recorded = SelectionRecord.stampOf(read)
     val listed = read.ran().size
     // Held from configuration time: a task action may not reach Task.extensions under the
