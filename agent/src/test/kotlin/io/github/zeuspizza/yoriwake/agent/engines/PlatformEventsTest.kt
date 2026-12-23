@@ -7,7 +7,9 @@ import io.github.zeuspizza.yoriwake.agent.capture.ProbeReporter
 import io.github.zeuspizza.yoriwake.agent.capture.ProbeResult
 import io.github.zeuspizza.yoriwake.agent.contract.AgentContract
 import org.junit.jupiter.api.Test
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.PrintStream
 import java.util.ServiceLoader
 import java.util.function.Supplier
 import kotlin.test.assertContains
@@ -165,8 +167,8 @@ class ProbeReporterTest {
     fun `appends a readable line per result`() {
         val target = File.createTempFile("yoriwake-probe", ".txt").also { it.delete() }
         try {
-            ProbeReporter.ToFile(target).report(ProbeResult.reachable("0.8.12", 128))
-            ProbeReporter.ToFile(target).report(ProbeResult.failed("nope"))
+            ProbeReporter.ToFile(target, true).report(ProbeResult.reachable("0.8.12", 128))
+            ProbeReporter.ToFile(target, true).report(ProbeResult.failed("nope"))
 
             val lines = target.readLines()
             assertEquals(2, lines.size)
@@ -174,6 +176,53 @@ class ProbeReporterTest {
             assertContains(lines[1], "FAILED nope")
         } finally {
             target.delete()
+        }
+    }
+
+    /** The lines yoriwake prints while [action] runs. */
+    private fun printed(action: () -> Unit): List<String> {
+        val stdout = System.out
+        val printed = ByteArrayOutputStream()
+        System.setOut(PrintStream(printed, true))
+        try {
+            action()
+        } finally {
+            System.setOut(stdout)
+        }
+        return printed.toString().lines().filter { it.startsWith("[yoriwake]") }
+    }
+
+    @Test
+    fun `prints what went wrong and nothing else, and the probe file holds both`() {
+        val target = File.createTempFile("yoriwake-probe", ".txt").also { it.delete() }
+        try {
+            val lines = printed {
+                val reporter = ProbeReporter.ToFile(target, true)
+                reporter.report(ProbeResult.reachable("0.8.12", 128))
+                reporter.report(ProbeResult.captured(3, "records", 0))
+                reporter.report(ProbeResult.failed("nope"))
+                reporter.report(ProbeResult.captured(3, "records", 2))
+            }
+
+            assertEquals(listOf("[yoriwake] FAILED nope", "[yoriwake] CAPTURED records=3 failures=2 dir=records"), lines)
+            assertEquals(listOf("REACHABLE", "CAPTURED", "FAILED", "CAPTURED"), target.readLines().map { it.substringBefore(' ') })
+        } finally {
+            target.delete()
+        }
+    }
+
+    @Test
+    fun `an agent that is not there is printed only where the build asked for a capture`() {
+        val property = AgentContract.RECORDS_DIR_PROPERTY
+        val before = System.getProperty(property)
+        try {
+            // What a Gradle run that leaves tests out hands the test JVM.
+            System.setProperty(property, "")
+            assertEquals(emptyList(), printed { ProbeReporter.ToFile().report(ProbeResult.failed("nope")) })
+            System.setProperty(property, "records")
+            assertEquals(listOf("[yoriwake] FAILED nope"), printed { ProbeReporter.ToFile().report(ProbeResult.failed("nope")) })
+        } finally {
+            if (before == null) System.clearProperty(property) else System.setProperty(property, before)
         }
     }
 
@@ -201,7 +250,7 @@ class ProbeReporterTest {
     fun `an unwritable target does not surface to the caller`() {
         val dir = File.createTempFile("yoriwake-probe-dir", "").let { it.delete(); it.mkdirs(); it }
         try {
-            ProbeReporter.ToFile(dir).report(ProbeResult.failed("x"))
+            ProbeReporter.ToFile(dir, true).report(ProbeResult.failed("x"))
         } finally {
             dir.delete()
         }

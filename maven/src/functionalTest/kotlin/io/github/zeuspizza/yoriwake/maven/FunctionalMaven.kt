@@ -188,6 +188,16 @@ object FunctionalMaven {
         </settings>
     """.trimIndent()
 
+    /**
+     * What each test class's result file below [project] holds as printed, by class; empty for a class
+     * that printed nothing.
+     */
+    fun printedByTests(project: File): Map<String, String> =
+        project.walkTopDown().filter { it.name.startsWith("TEST-") && it.extension == "xml" }.associate { file ->
+            file.name.removePrefix("TEST-").removeSuffix(".xml") to
+                file.readText().substringAfter("<system-out>", "").substringBeforeLast("</system-out>")
+        }
+
     /** The versions whose archive this JVM has checked against its SHA-512. */
     private val checked = mutableSetOf<String>()
 

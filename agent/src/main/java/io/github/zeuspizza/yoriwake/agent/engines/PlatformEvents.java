@@ -294,7 +294,6 @@ public class PlatformEvents implements TestExecutionListener {
             return;
         }
         capture.endRun();
-        System.out.println("[yoriwake] " + capture.overhead());
         reporter.report(ProbeResult.captured(
                 capture.recordCount(), capture.directory().getAbsolutePath(), capture.failures()));
         session = null;
