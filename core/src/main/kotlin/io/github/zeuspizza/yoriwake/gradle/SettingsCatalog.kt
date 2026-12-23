@@ -379,8 +379,9 @@ internal object SettingsCatalog {
         extension = "otherModulesStrict", mavenElement = "otherModulesStrict", mavenProperty = SettingNames.OTHER_MODULES_STRICT,
         closes = Gap(
             "other-module-reads",
-            "a test that reaches another module's source, build script or file under `src/` without naming its path " +
-                "(by joined names, a tree walk or the repository root) is skipped when only that file changed",
+            "a test that reaches another module's source, build script or other file without naming its path " +
+                "(by joined names, a tree walk, the repository root, or a value a build script or settings helper " +
+                "read from it) is skipped when only that file changed",
             true, "true",
             "a change to another module's file counts for this task's tests even where none of them can load or name " +
                 "it, so a change in one module runs the tests of every module that judges it",

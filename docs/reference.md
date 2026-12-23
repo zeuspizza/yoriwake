@@ -53,7 +53,7 @@ guess.
   `src/main/java/dev/beta/Thing.java`, `beta/src` or its output's `beta/build` all keep it, as
   does the module's build directory wherever it lies (`build/beta`). A test that builds the path from
   single names or walks the tree to it is not seen. The module's build script and its other files
-  under `src/` are left out too when nothing else can carry them to a test: no class or resource
+  are left out too when nothing else can carry them to a test: no class or resource
   of the task holds their path or file name (a resource as ASCII or UTF-16 text; one in another
   encoding, or compressed, is not read for it), the task hands its test JVM no path into the module
   (in a JVM argument, an environment value, a declared input or its working directory) and depends
@@ -65,16 +65,41 @@ guess.
   across when either revision configures another project or the build at large (`project(":x") {}`,
   `rootProject`, `allprojects`, `gradle.`, `apply from`, a `..` path), changes the plugins it applies, or belongs
   to a module that holds the tested one; and so does the settings script, or the build script of
-  the tested module, one above it or the root, that names the module. The module's other files keep
-  counting, on Gradle its own `gradle.properties` by its effect ([Build file
-  edits](#build-file-edits)). A module counts as reached when a source or resource directory of the
-  tested module, or
-  of a module it reaches, lies in it or above it (`java.srcDir("../beta/src/main/java")`), when the
-  test task hands its test JVM a path in it or above it below the root (`-javaagent:beta/build/...`,
-  a system property, an environment value, a declared input), or when the test task depends on a
-  task of it (`dependsOn(":beta:jar")`) or on a task that reads a file of it; a source added on a
-  compile task alone
-  (`tasks.compileJava { source(...) }`) is not read.
+  the tested module, one above it or the root, that names the module. Declaring the module is not
+  naming it: an `include`, or a helper of the settings script's own named `include` and a capital
+  (`includeWithFlags ':beta', 'java'`), called on a line of its own with string literals only, none
+  holding a `/`.
+
+  On Gradle a file outside `src/` goes too, on more conditions; on Maven it keeps counting. Such a
+  file is left out only when:
+
+  - the file still exists, and the map shows that no test JVM read it: the map recorded every test
+    JVM's reads, and the task runs no test code in a JVM the agent cannot see. A `.class` file and
+    an archive always count, as the map does not hold every read of one;
+  - it is no build logic: no `*.gradle`, `*.gradle.kts`, `*.versions.toml` or `gradle.properties`
+    (the module's own counts by its effect: [Build file edits](#build-file-edits)), and
+    nothing under a `gradle` or `buildSrc` directory, an included build or a directory with a
+    settings script of its own. A submodule and a path outside the root count as well;
+  - its module has a build script, and no module the task reaches lies in that module's directory;
+  - no script that configures a module the task reaches names the file, its module or a directory
+    above the module, or lists the root's tree: the settings script, the build script and
+    `gradle.properties` of each such module and of those above it, and every script one of these
+    applies with `apply from`. A project's own `file("package.json")` names that project's file, not
+    another's of the same name;
+  - no other project's script that names the file or its module, and no script of the module itself,
+    uses another project or the root for more than a dependency, its path or whether it has a
+    property (`rootProject.ext.v = file("version.txt").text`);
+  - every script these projects apply can be told: a string literal, which may start with
+    `$rootDir`, `$projectDir` or a variable the script declares as such a literal or as a directory
+    beside itself;
+  - no [`pathIgnore`](#the-defaults) entry matched it and was held back by a protection.
+
+  A module counts as reached when a source or resource directory of the tested module, or of a
+  module it reaches, lies in it or above it (`java.srcDir("../beta/src/main/java")`), when the test
+  task hands its test JVM a path in it or above it below the root (`-javaagent:beta/build/...`, a
+  system property, an environment value, a declared input), or when the test task depends on a task
+  of it (`dependsOn(":beta:jar")`) or on a task that reads a file of it; a source added on a compile
+  task alone (`tasks.compileJava { source(...) }`) is not read.
 - **Selection.** A JUnit Platform `PostDiscoveryFilter` in the test JVM deselects every test whose
   recorded coverage cannot reach the change. It runs at discovery, so it sees the tests that exist
   now and always runs one the map has never seen.
@@ -108,7 +133,7 @@ Every line carries the `[yoriwake]` prefix.
 | `:test would run everything: <reason>` | from `yoriwakeExplain<Task>`: what forced it |
 | `:test: <paths> changed during :test's last capture build …` | on a forced run: untracked files that force it, by where they came from, and how to list them in `pathIgnore`; see [Files written into the source tree](#files-written-into-the-source-tree) |
 | `:test: N changed tracked paths coverage cannot see force this run: <paths>. …` | on a forced run: the files git tracks that force it, five at most, and which of those `pathIgnore` could leave out; see [Paths no test reads](#paths-no-test-reads) |
-| `:test: N changed file(s) of modules this task neither loads nor reaches, … are no change: <paths>` | another module's build script or files under `src/` left out of the change set, as nothing carries them to a test; see [How it works](#how-it-works) |
+| `:test: N changed file(s) of modules this task neither loads nor reaches, … are no change: <paths>` | another module's build script or other files (on Maven, those under `src/`) left out of the change set, as nothing carries them to a test; see [How it works](#how-it-works) |
 | `:test N changed class source(s) compiled to classes no entry of this task's classpath carries, … are no change: <paths>` | another module's class sources, such as its tests, whose compiled classes the test JVM cannot load by any name, left out of the change set as nothing else carries them to a test; see [How it works](#how-it-works) |
 | `:test N changed class source(s) of which no compiled class was found, … are no change: <paths>` | the same for another module's class sources not compiled yet, whose source set's output the test JVM cannot load: a test source set of a module the task needs only the main output of |
 | `:test N changed class source(s) of other modules' non-main source sets on this task's runtime classpath still count as changes (<reason> <count>, …): <path>: <reasons>; …` | such class sources kept in the change set, and the checks that kept each: `unobserved-jvm` (the task runs code in JVMs the agent cannot see), `not-compiled`, `carried` (a classpath entry carries one of its classes), `named-in-class`, `named-in-resource`, `read-as-source`, `loaded`, `handed-path` (a path handed to the test JVM reaches its module), `unanswered` (a check could not be answered); `(touches incomplete)` marks a read or load counted because the map could not tell which names were touched |
@@ -208,7 +233,7 @@ It forces a full run whenever it cannot prove a narrower one is safe, and says w
   Node project beside the build), unless kept (see [Paths no test reads](#paths-no-test-reads));
   and a Java or Kotlin source of a module that is not
   on the task's runtime classpath, which no compiled class of the task names, or that module's build
-  script or other file under `src/` when nothing carries it to a test (see [How it
+  script or other file (on Maven, one under `src/`) when nothing carries it to a test (see [How it
   works](#how-it-works)); and a Java or Kotlin source of another module on the task's runtime
   classpath compiled to classes no entry of that classpath carries, or of one of its source sets
   other than `main` whose output is neither built nor on that classpath, such as the module's test
@@ -1370,12 +1395,16 @@ in 0.10.0 too.
   the file's name, as one string, or pin the test. The same holds for a class source of a module the
   task does reach whose compiled classes no classpath entry carries, such as that module's test
   class, for that module's build script
-  and other files under `src/`, and for a test handed the repository root, or a directory above
+  and other files (on Maven, those under `src/`), and for a test handed the repository root, or a directory above
   it, that walks to one of them. So does a convention plugin, already applied and unchanged, that
   configures the test from a value the module's build script sets, a script of the tested module,
   one above it or the root that reads every project without naming one
-  (`subprojects.map { it.version }`), and a `buildSrc` or `build-logic` class that reads the
-  module's file. A `dependsOn` entry, or a test's
+  (`subprojects.map { it.version }`), a `buildSrc` or `build-logic` class that reads the
+  module's file, and a settings helper that reads a file of each module it declares by a joined
+  path. A module's file outside `src/` that a test opened itself is seen, however it found the path
+  (see [How it works](#how-it-works)); one only a child process of the test read is not, nor one a
+  test asks for by joined names without opening it: its size, or, for a file the change
+  adds, its existence or its place in a directory listing. A `dependsOn` entry, or a test's
   `yoriwake-depends-on:` tag, naming the path keeps such a test running, and `otherModulesStrict`
   ([Closing the known gaps](#closing-the-known-gaps)) every such test.
 - **A second edit the Gradle test task does not count.** A changed file that forces a full run, or
@@ -2658,9 +2687,10 @@ element.
   new test class still runs its own tests only. The doctor offers it when a jar on the test runtime classpath registers a JUnit Platform launcher
   session or discovery listener or a post-discovery filter, or its `junit-platform.properties`
   sets a class orderer.
-- `otherModulesStrict`: a module's source, build script or file under `src/` that a test of another
-  module reaches without naming its path (by joined names, a tree walk, the repository root, a
-  convention plugin or `subprojects.map {}`) is no change for that test's task when the task can
+- `otherModulesStrict`: a module's source, build script or other file (on Maven, one under `src/`)
+  that a test of another module reaches without naming its path (by joined names, a tree walk, the
+  repository root, a convention plugin, `subprojects.map {}`, or a build script or settings helper
+  that hands on a value it read from the file) is no change for that test's task when the task can
   neither load nor name it ([What is not supported](#what-is-not-supported)). Set, every other
   module's changed file counts as a change. The doctor offers it when a compiled class of the task
   names another module's directory.

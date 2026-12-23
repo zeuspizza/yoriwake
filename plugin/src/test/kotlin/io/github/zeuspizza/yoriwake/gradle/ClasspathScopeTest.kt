@@ -211,12 +211,14 @@ class ClasspathScopeTest {
         named: Set<String>? = emptySet(),
         refusal: String? = null,
         ownBuild: Set<String> = emptySet(),
+        loose: String? = null,
     ) = ClasspathScope.Others(
         buildFiles = modules.values.associateWith { path -> path.removePrefix(":").let { if (it.isEmpty()) "build.gradle.kts" else "$it/build.gradle.kts" } },
         reached = { reached },
         named = { named },
         refusal = { _, _, _ -> refusal },
         ownBuild = { it in ownBuild },
+        looseRefusal = { _, _, _ -> loose },
     )
 
     @Test
@@ -239,9 +241,9 @@ class ClasspathScopeTest {
             clearing(named = null),
             clearing(named = paths.toSet()),
             clearing(refusal = "it names allprojects"),
-            ClasspathScope.Others(emptyMap(), { error("no graph") }, { emptySet() }, { _, _, _ -> null }, { false }),
-            ClasspathScope.Others(emptyMap(), { emptySet() }, { error("no artifacts") }, { _, _, _ -> null }, { false }),
-            ClasspathScope.Others(emptyMap(), { emptySet() }, { emptySet() }, { _, _, _ -> error("unreadable") }, { false }),
+            ClasspathScope.Others(emptyMap(), { error("no graph") }, { emptySet() }, { _, _, _ -> null }, { false }, { _, _, _ -> null }),
+            ClasspathScope.Others(emptyMap(), { emptySet() }, { error("no artifacts") }, { _, _, _ -> null }, { false }, { _, _, _ -> null }),
+            ClasspathScope.Others(emptyMap(), { emptySet() }, { emptySet() }, { _, _, _ -> error("unreadable") }, { false }, { _, _, _ -> null }),
         )
 
         holding.forEach { others ->
@@ -251,17 +253,35 @@ class ClasspathScopeTest {
     }
 
     @Test
-    fun `a sibling's file outside src, or not its build file, keeps forcing whatever the facts say`() {
-        val paths = listOf(
-            "webserver/gradle.properties",
-            "webserver/scripts/common.gradle",
-            "webserver/Dockerfile",
-            "webserver/build.gradle",
-        )
+    fun `a sibling's file outside src drops when every fact clears it, and is kept when one refuses`() {
+        val paths = listOf("webserver/Dockerfile", "webserver/third_party/api.proto")
+        fun kept(others: ClasspathScope.Others) = ClasspathScope.restrict(paths, modules, onlyCore, nothingNamed, others).kept
 
-        val result = ClasspathScope.restrict(paths, modules, onlyCore, nothingNamed, clearing())
+        assertEquals(emptyList(), kept(clearing()))
+        listOf(
+            clearing(loose = "a test JVM read it"),
+            clearing(reached = setOf(":webserver")),
+            clearing(named = paths.toSet()),
+            clearing(refusal = "settings.gradle names its module"),
+            clearing(ownBuild = setOf("webserver")),
+            ClasspathScope.Others(clearing().buildFiles, { emptySet() }, { emptySet() }, { _, _, _ -> null }, { false }, { _, _, _ -> error("unreadable") }),
+        ).forEach { others -> assertEquals(paths, kept(others)) }
+    }
 
-        assertEquals(paths, result.kept)
+    @Test
+    fun `what a file outside src must clear besides is not asked of a build file or a file under src`() {
+        val paths = listOf("webserver/build.gradle.kts", "webserver/src/main/resources/application.yml")
+
+        assertEquals(paths, ClasspathScope.restrict(paths, modules, onlyCore, nothingNamed, clearing(loose = "no")).dropped)
+    }
+
+    @Test
+    fun `a Maven module's file outside src, or one of a module with no known build file, is kept`() {
+        val path = "webserver/Dockerfile"
+        listOf(mapOf(":webserver" to "webserver/pom.xml"), emptyMap()).forEach { buildFiles ->
+            val others = ClasspathScope.Others(buildFiles, { emptySet() }, { emptySet() }, { _, _, _ -> null }, { false }, { _, _, _ -> null })
+            assertEquals(listOf(path), ClasspathScope.restrict(listOf(path), modules, onlyCore, nothingNamed, others).kept)
+        }
     }
 
     @Test
@@ -301,7 +321,7 @@ class ClasspathScopeTest {
     @Test
     fun `a sibling's POM drops like a build script, and is kept when a fact is unknown`() {
         val poms = mapOf(":webserver" to "webserver/pom.xml")
-        fun others(reached: Set<String>?) = ClasspathScope.Others(poms, { reached }, { emptySet() }, { _, _, _ -> null }, { false })
+        fun others(reached: Set<String>?) = ClasspathScope.Others(poms, { reached }, { emptySet() }, { _, _, _ -> null }, { false }, { _, _, _ -> null })
 
         assertEquals(listOf("webserver/pom.xml"), ClasspathScope.restrict(listOf("webserver/pom.xml"), modules, onlyCore, nothingNamed, others(emptySet())).dropped)
         assertEquals(listOf("webserver/pom.xml"), ClasspathScope.restrict(listOf("webserver/pom.xml"), modules, onlyCore, nothingNamed, others(null)).kept)

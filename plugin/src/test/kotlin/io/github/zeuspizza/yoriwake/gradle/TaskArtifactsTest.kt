@@ -291,6 +291,21 @@ class TaskArtifactsTest {
     }
 
     @Test
+    fun `a module's file outside its src is named from the module's own name on, or by that directory listed`(@TempDir dir: File) {
+        val path = "libs/beta/data/x.json"
+        fun named(held: String, moduleDir: String? = "libs/beta"): Boolean {
+            val classes = File(dir, (held + moduleDir).hashCode().toString()).apply { mkdirs() }
+            classFile(classes, "Reader", "..$held\u0000".toByteArray())
+            return TaskArtifacts(listOf(classes), emptyList())
+                .pathsNamedInClasses(listOf(path), TaskArtifacts.Naming.CLASS_SOURCE) { moduleDir }.isNotEmpty()
+        }
+
+        listOf("../beta", "../beta/data", "beta/data", "beta/build", "libs/beta").forEach { assertTrue(named(it), it) }
+        listOf("beta", "data").forEach { assertFalse(named(it), it) }
+        assertFalse(named("../beta/data", moduleDir = null))
+    }
+
+    @Test
     fun `a module under a directory named src is named from its own name on`(@TempDir dir: File) {
         // The first `src` of the path is the directory above the module, not the module's own.
         val source = "src/modules/beta/src/main/java/dev/Thing.java"
