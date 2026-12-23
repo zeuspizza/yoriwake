@@ -1405,6 +1405,82 @@ def case_every_sharded_suite_runs_all_its_shards():
     return problems
 
 
+def case_a_shard_accepts_only_its_own_classes():
+    """A shard's check of itself: its classes by the table, and by hash for one with no entry."""
+    problems = 0
+    suite = "plugin/linux/functionalTest"
+    with tempfile.TemporaryDirectory() as root:
+        modules = {"plugin": (_sources(root, SHARD_SOURCES), functional_shards.SEPARATE_PACKAGE)}
+        placed = {suite: {"5": {"a.AlphaTest": 1, "a.BetaTest": 2}}}
+        # Beta hashes to shard 3 of 5: its CRC32, 1212344287, % 5 + 1.
+        partly = {suite: {"5": {"a.AlphaTest": 1}}}
+        for what, table, index, classes, expected in (
+                ("its own class", placed, 1, ["a.AlphaTest"], None),
+                ("its own class by hash", partly, 3, ["a.BetaTest"], None),
+                ("no results", placed, 1, [], "no test results"),
+                ("another shard's class alone", placed, 1, ["a.BetaTest"], "a.AlphaTest is in this shard and did not run"),
+                ("another shard's class too", placed, 1, ["a.AlphaTest", "a.BetaTest"], "a.BetaTest ran and is not in this shard"),
+                ("a class the sources do not declare", placed, 1, ["a.AlphaTest", "a.Unknown"], "a.Unknown ran"),
+                ("a shard with no class", placed, 4, ["a.AlphaTest"], "no test class is in shard 4")):
+            results = os.path.join(root, what.replace(" ", "-").replace("'", ""))
+            if classes:
+                _shard(results, index, 5, classes)
+            with contextlib.redirect_stdout(io.StringIO()):
+                found = functional_shards.ran_problems(results, suite, index, 5, table, modules)
+            if (expected is None and found) or (expected and not any(expected in problem for problem in found)):
+                problems += fail(f"a shard with {what} was reported as {found}")
+    return problems
+
+
+def case_a_shard_job_fails_when_its_check_does():
+    """The step reads only the command's exit code. A class whose tests all skip has run, as in the
+    unsharded suite."""
+    problems = 0
+    suite = "plugin/linux/functionalTest"
+    before = functional_shards.TABLE, functional_shards.MODULES
+    with tempfile.TemporaryDirectory() as root:
+        _shard(root, 1, 2, ["a.AlphaTest"])
+        results = os.path.join(root, "shards", "functional-linux-functionalTest-1-of-2")
+        functional_shards.TABLE = os.path.join(root, "table.json")
+        functional_shards.MODULES = {
+            "plugin": (_sources(root, SHARD_SOURCES), functional_shards.SEPARATE_PACKAGE)}
+        good, bad = {suite: {"2": {"a.AlphaTest": 1, "a.BetaTest": 2}}}, {suite: {"2": {"a.AlphaTest": 1, "a.BetaTest": 9}}}
+        try:
+            for table, shard, code in ((good, "1/2", 0), (good, "2/2", 1), (bad, "1/2", 1), (good, "0/2", 2), (good, "3/2", 2),
+                                       (good, "1", 2), (good, "1/2/2", 2), (good, "", 2)):
+                with open(functional_shards.TABLE, "w", encoding="utf-8") as handle:
+                    json.dump(table, handle)
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    try:
+                        got = functional_shards.main(["ran", results, "--suite", suite, "--shard", shard])
+                    except SystemExit as stopped:
+                        got = stopped.code
+                if got != code:
+                    problems += fail(f"the check of shard {shard!r} exited {got}, not {code}, by the table {table}")
+            with open(os.path.join(results, "TEST-1.xml"), "w", encoding="utf-8") as handle:
+                handle.write('<testsuite><testcase classname="a.AlphaTest" name="t()" time="0"><skipped/></testcase></testsuite>')
+            with contextlib.redirect_stdout(io.StringIO()):
+                if functional_shards.ran_problems(results, suite, 1, 2, good):
+                    problems += fail("a class whose only test was skipped counts as one that did not run")
+        finally:
+            functional_shards.TABLE, functional_shards.MODULES = before
+    return problems
+
+
+def case_the_shards_checks_cover_every_class_once():
+    """Over 1..N, what each shard is held to is every class the sources declare, each in one shard."""
+    problems = 0
+    with open(functional_shards.TABLE, encoding="utf-8") as handle:
+        table = json.load(handle)
+    for suite, counts in table.items():
+        classes = functional_shards.candidates(*functional_shards.MODULES[suite.split("/", 1)[0]])
+        for count, placed in counts.items():
+            shards = {name: functional_shards.shard_of(name, int(count), placed) for name in classes}
+            if not classes or set(shards.values()) != set(range(1, int(count) + 1)):
+                problems += fail(f"{suite}: its classes fill the shards {sorted(set(shards.values()))}, not 1..{count}")
+    return problems
+
+
 def case_no_downloaded_shard_is_every_shard_missing():
     with tempfile.TemporaryDirectory() as root:
         sources = _sources(root, SHARD_SOURCES)
@@ -4692,8 +4768,9 @@ DOC_TEST_CLASSES = ("ReferenceTest", "SettingsCatalogTest", "PublishedTokensTest
 DOC_TEST_CASES = ("case_security_names_the_release_key", "case_the_reference_table_and_the_matrix_cells_agree")
 DOC_TESTS_IF = ("github.event_name == 'push' && steps.decision.outputs.decision == 'rehearsed' && "
                 "steps.decision.outputs.checked_docs != 'false'")
-FULL_BUILD_IF = "github.event_name == 'workflow_dispatch' || steps.decision.outputs.decision != 'rehearsed'"
-RELEASE_ONLY_IF = "github.event_name == 'push' && steps.decision.outputs.decision == 'rehearsed'"
+# Opposites on a tag; a dispatch, which makes no decision, always builds without the suites.
+FULL_BUILD_IF = "github.event_name == 'push' && steps.decision.outputs.decision != 'rehearsed'"
+RELEASE_ONLY_IF = "github.event_name == 'workflow_dispatch' || steps.decision.outputs.decision == 'rehearsed'"
 
 
 def _named_step(job, name):
@@ -4715,6 +4792,207 @@ def _uploaded(job, artifact):
     return ""
 
 
+# The rehearsal's suite jobs: the files each compares, the dependencies it downloads, the tasks that
+# build those files, and the suite's own call. The shards' counts and tasks are held to verify.yml's by
+# a case of their own.
+UNSHARDED = "-Pyoriwake.functional.coverage=false"
+SHARDED = '-Pyoriwake.functional.shard="$SHARD" -Pyoriwake.functional.shardTable=linux'
+SUITE_CALL_END = '-PreleaseVersion="$VERSION" {}--console=plain -I .github/progress.init.gradle'
+GRADLE_SUITE_FILES = [":plugin:functionalTestClasses", ":plugin:pluginUnderTestMetadata",
+                      ":plugin:publishAllPublicationsToBuildLocalRepository", ":plugin:bundleAgent", ":plugin:mergeSbom"]
+SUITE_JOBS = {
+    "suite-unit": ("unit", "all", REHEARSAL_FILES, None,
+                   "./gradlew build :plugin:publishAllPublicationsToBuildLocalRepository -x :plugin:functionalTest"
+                   f" -x :plugin:functionalTestGradle9 {UNSHARDED} " + SUITE_CALL_END.format("")),
+    "suite-gradle": ("gradle", "plugin", GRADLE_SUITE_FILES, "plugin/linux/functionalTest",
+                     f"./gradlew :plugin:functionalTest -x functionalTestGradle9 {SHARDED} {UNSHARDED} "
+                     + SUITE_CALL_END.format("--continue ")),
+    "suite-gradle-nine": ("gradle", "plugin", GRADLE_SUITE_FILES, "plugin/linux/functionalTestGradle9",
+                          f"./gradlew :plugin:functionalTestGradle9 {SHARDED} {UNSHARDED} "
+                          + SUITE_CALL_END.format("--continue ")),
+    "suite-maven": ("maven", "maven", [":maven:functionalTestClasses",
+                                       ":maven:publishMavenPluginPublicationToFunctionalRepository"],
+                    "maven/linux/functionalTest",
+                    f"./gradlew :maven:functionalTest {SHARDED} " + SUITE_CALL_END.format("--continue ")),
+}
+# Each action a suite job uses, in order, with its inputs: nothing that restores a cache, reads an
+# artifact, checks another commit out or leaves a token behind. The upload's inputs differ per job.
+SUITE_ACTIONS = {"actions/checkout": "persist-credentials: false",
+                 "actions/setup-java": "distribution: temurin java-version: '21'",
+                 "gradle/actions/setup-gradle": "cache-disabled: true add-job-summary: on-failure",
+                 "actions/upload-artifact": None}
+ON_A_DISPATCH = "github.event_name == 'workflow_dispatch'"
+ON_A_TAG = "github.event_name == 'push'"
+ATTEST_PERMISSIONS = "contents: read id-token: write attestations: write"
+SUMS_FROM_VERIFY = "${{ needs.verify.outputs.sums }}"
+# What both attest jobs do, and all they do: nothing between the check of the list and the attestation
+# may write another one.
+ATTEST_STEPS = [
+    {"uses": "actions/download-artifact", "with": "name: release-files path: release"},
+    {"name": "check the files against their checksums", "id": "files",
+     "env": f"VERSION: ${{{{ needs.verify.outputs.version }}}} SUMS: {SUMS_FROM_VERIFY}",
+     "run": 'version="$VERSION" [ -n "$SUMS" ] && [ "$(cat release/SHA256SUMS)" = "$SUMS" ] || '
+            '{ echo "the release-files artifact does not hold the list verify made"; exit 1; } '
+            "(cd release && sha256sum -c SHA256SUMS) "
+            'echo "jar=release/repository/io/github/zeuspizza/yoriwake-gradle-plugin/$version/'
+            'yoriwake-gradle-plugin-$version.jar" >> "$GITHUB_OUTPUT" '
+            'echo "sbom=release/yoriwake-gradle-plugin-$version.cdx.json" >> "$GITHUB_OUTPUT"'},
+    {"uses": "actions/attest", "with": "subject-checksums: release/SHA256SUMS"},
+    {"uses": "actions/attest",
+     "with": "subject-path: ${{ steps.files.outputs.jar }} sbom-path: ${{ steps.files.outputs.sbom }}"},
+]
+# The whole of the workflow outside its jobs, whose settings every job inherits: a default shell that
+# drops a failure, or a variable that does, would turn every suite job green.
+TOP_LEVEL = {"permissions": "contents: read", "env": "GRADLE_ACTIONS_SKIP_BUILD_RESULT_CAPTURE: 'true'"}
+
+
+def _keys(lines, indent):
+    """The `key: value` lines at this indent, comments left out; a value continued below its key
+    (a block, a folded command, a mapping) is its lines, stripped and joined by a space. A comment
+    behind a value is left out, as YAML leaves it out: `needs: a # b` needs only `a`."""
+    keys, last, block = {}, None, False
+    for line in lines:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        depth = len(line) - len(line.lstrip())
+        if depth == indent and (match := re.match(r"([\w-]+):(?: (.*))?$", line.strip())):
+            last = match.group(1)
+            # A second key of one name would hide the first; YAML refuses it, and so does this.
+            keys[last] = "a key given twice" if last in keys else re.sub(r"(^|\s)#.*", "", match.group(2) or "").strip()
+            block = keys[last] in (">-", "|")
+            if block:
+                keys[last] = ""
+        elif depth > indent and last is not None:
+            text = line.strip() if block else re.sub(r"\s#.*", "", line.strip())
+            keys[last] = f"{keys[last]} {text}".strip()
+        else:
+            keys[line.strip()] = "a line no key owns"
+            last = None
+    return keys
+
+
+def job_keys(job):
+    """A job's own keys, its steps left out."""
+    return _keys(job.split("\n    steps:\n", 1)[0].splitlines()[1:], 4)
+
+
+def step_keys(job):
+    """Each step of a job as its keys, in order."""
+    return [_keys(("        " + step.removeprefix("      - ")).splitlines(), 8) for step in _steps(job)]
+
+
+def suite_job_problems(name, job):
+    """What lets a suite job of a rehearsal end green without its part of the suites having run on
+    the files `verify` listed, or gives it more than it needs."""
+    compared, downloads, builds, suite, call = SUITE_JOBS[name]
+    found = []
+    keys = job_keys(job)
+    expected = {"needs": "verify", "if": ON_A_DISPATCH, "permissions": "contents: read", "runs-on": "ubuntu-24.04"}
+    for key, value in expected.items():
+        if keys.get(key) != value:
+            found.append(f"`{key}: {keys.get(key)}`, not `{value}`")
+    known = {*expected, "name", "timeout-minutes", "env", *(["strategy"] if suite else [])}
+    if set(keys) - known:
+        found.append(f"has {sorted(set(keys) - known)}, which no suite job needs")
+    if not re.fullmatch(r"[1-9]\d?", keys.get("timeout-minutes", "")):
+        found.append("has no time limit of its own")
+    env = "VERSION: ${{ needs.verify.outputs.version }}"
+    if suite:
+        shards = re.fullmatch(r"fail-fast: false matrix: shard: \[([\d, ]+)\]", keys.get("strategy", ""))
+        listed = [int(shard) for shard in shards.group(1).split(",")] if shards else []
+        if not listed or listed != list(range(1, len(listed) + 1)):
+            found.append(f"its matrix is not the shards 1..N, each to its end: {keys.get('strategy')}")
+        env += f" SHARD: ${{{{ matrix.shard }}}}/{len(listed)}"
+    if keys.get("env") != env:
+        found.append(f"its environment is `{keys.get('env')}`, not `{env}`: another version, or another shard than its own")
+    if re.search(r"secrets[.\[]|github\.token|toJSON\(", job):
+        found.append("reads a secret or a token")
+    steps = step_keys(job)
+    uses = [step["uses"].split("@")[0] for step in steps if "uses" in step]
+    if uses != list(SUITE_ACTIONS):
+        found.append(f"uses {uses}, not {list(SUITE_ACTIONS)}: a cache or an artifact it reads is something another job wrote")
+    for step in steps:
+        action, given = step.get("uses", "").split("@")[0], step.get("with", "")
+        if SUITE_ACTIONS.get(action) is not None and given != SUITE_ACTIONS[action]:
+            found.append(f"gives {action} `{given}`, not `{SUITE_ACTIONS[action]}`")
+        what = step.get("name") or action
+        if "if" in step and (action, step["if"]) != ("actions/upload-artifact", "failure()"):
+            found.append(f"`{what}` runs only `if: {step['if']}`")
+        if "continue-on-error" in step and step.get("run") != "python3 .github/ci.py central-mirror":
+            found.append(f"`{what}` may fail and the job still pass")
+        if set(step) - {"name", "uses", "with", "run", "env", "if", "continue-on-error"}:
+            found.append(f"`{what}` has {sorted(step)}")
+    compare = f"python3 .github/release_reuse.py same --suite {compared}"
+    commands = ["python3 .github/ci.py central-mirror",
+                f"python3 .github/ci.py download-dependencies {downloads} --spread 60",
+                None, compare, call]
+    if suite:
+        module, _, task = suite.split("/")
+        commands.append(f"python3 .github/functional_shards.py ran {module}/build/test-results/{task} --suite {suite}"
+                        ' --shard "$SHARD"')
+    commands.append(compare)
+    ran = [step for step in steps if "run" in step]
+    if len(ran) != len(commands):
+        found.append(f"runs {len(ran)} commands, not the {len(commands)} of a suite job")
+    for step, command in zip(ran, commands):
+        if command is None:
+            words = step["run"].split()
+            options = [word for word in words[1:] if word.startswith("-")]
+            if words[0] != "./gradlew" or [w for w in words[1:] if w not in options] != builds \
+                    or set(options) - {UNSHARDED, '-PreleaseVersion="$VERSION"', "--console=plain"} \
+                    or '-PreleaseVersion="$VERSION"' not in options:
+                found.append(f"builds with `{step['run']}`; expected {builds} at the rehearsal's version")
+        elif step["run"] != command:
+            found.append(f"runs `{step['run']}` where `{command}` belongs")
+        given = f"SUMS: {SUMS_FROM_VERIFY}" if command == compare else None
+        if step.get("env") != given:
+            found.append(f"`{step.get('name')}` is given `{step.get('env')}`, not `{given}`")
+    return found
+
+
+def attest_problems(jobs):
+    """What lets a rehearsal attest files not every suite passed on, or a tag wait for a job that a
+    tag skips."""
+    found = []
+    wanted = {"attest": (["verify"], ON_A_TAG), "attest-rehearsal": (["verify", *SUITE_JOBS], ON_A_DISPATCH)}
+    for name, (needs, condition) in wanted.items():
+        keys = job_keys(jobs[name])
+        if keys.get("needs") != (needs[0] if len(needs) == 1 else f"[{', '.join(needs)}]"):
+            found.append(f"`{name}` waits for `{keys.get('needs')}`, not for {needs}")
+        # No status function: GitHub then runs the job only when each one it needs ended in success.
+        if keys.get("if") != condition:
+            found.append(f"`{name}` runs `if: {keys.get('if')}`, not `if: {condition}`")
+        if keys.get("permissions") != ATTEST_PERMISSIONS:
+            found.append(f"`{name}` has the permissions `{keys.get('permissions')}`, not `{ATTEST_PERMISSIONS}`")
+        if set(keys) != {"name", "needs", "if", "runs-on", "permissions"} or keys["runs-on"] != "ubuntu-24.04":
+            found.append(f"`{name}` is set up with {keys}")
+        steps = [{**step, "uses": step["uses"].split("@")[0]} if "uses" in step else step for step in step_keys(jobs[name])]
+        for i in range(max(len(steps), len(ATTEST_STEPS))):
+            step, belongs = ((steps + [None] * 9)[i], (ATTEST_STEPS + [None] * 9)[i])
+            if step != belongs:
+                found.append(f"`{name}`'s step {i + 1} is {step}; expected {belongs}")
+    if step_keys(jobs["attest"]) != step_keys(jobs["attest-rehearsal"]):
+        found.append("`attest-rehearsal`'s steps are not `attest`'s, so a rehearsal does not try the tag's")
+    return found
+
+
+def handed_on_problems(verify):
+    """What lets the list the suite jobs compare with be another than the one `verify` collected."""
+    found = []
+    if "sums: ${{ steps.sums.outputs.sums }}" not in job_keys(verify).get("outputs", ""):
+        found.append("`verify` does not hand its SHA256SUMS on as an output")
+    steps = step_keys(verify)
+    names = [step.get("name") for step in steps]
+    collected = names.index("collect the release files") if "collect the release files" in names else -2
+    ids = [i for i, step in enumerate(steps) if step.get("id") == "sums"]
+    if ids != [collected + 1]:
+        found.append("`verify` does not hand its list on in the step after the one that collects it")
+    elif set(steps[ids[0]]) != {"name", "id", "run"} or steps[ids[0]]["run"] != (
+            '{ echo "sums<<END_OF_SHA256SUMS" cat release/SHA256SUMS echo "END_OF_SHA256SUMS" } >> "$GITHUB_OUTPUT"'):
+        found.append(f"`verify` hands on something else than the collected SHA256SUMS: {steps[ids[0]]}")
+    return found
+
+
 def release_problems(text):
     """What makes a release ship bytes other than the tested ones, or hand a key or an attesting
     token to a runner that does not need it."""
@@ -4722,6 +5000,12 @@ def release_problems(text):
     header = text.split("\njobs:\n", 1)[0]
     if re.search(r"id-token:|attestations:|contents:\s*write|write-all|secrets\.", header):
         found.append("the workflow-level permissions grant more than `contents: read`, which every job inherits")
+    top = _keys(text.splitlines(), 0)
+    if set(top) != {"name", "on", "jobs", *TOP_LEVEL}:
+        found.append(f"it sets {sorted(set(top) - {'name', 'on', 'jobs', *TOP_LEVEL})} for every job")
+    for key, value in TOP_LEVEL.items():
+        if top.get(key) != value:
+            found.append(f"every job inherits `{key}: {top.get(key)}`, not `{value}`")
     # A tag push releases and a dispatch rehearses; any other trigger would run this file's attesting
     # job on code no maintainer chose, a pull request's above all.
     triggers = re.search(r"^on:\n((?:  [^\n]*\n|\n)*)", text, re.MULTILINE)
@@ -4732,15 +5016,22 @@ def release_problems(text):
     elif not re.search(r"^  push:\n    tags: \['v\*'\]\n(?!    )", triggers.group(1), re.MULTILINE):
         found.append("a push other than of a `v*` tag starts it")
     jobs = release_jobs(text)
-    for name in ("verify", "attest", "publish", "publish-maven", "github-release"):
+    expected_jobs = ["verify", *SUITE_JOBS, "attest", "attest-rehearsal", "publish", "publish-maven", "github-release"]
+    for name in expected_jobs:
         if name not in jobs:
             found.append(f"no `{name}` job")
+    # Read without `release_jobs`, whose pattern takes a job with another name for a part of the one before.
+    for name in re.findall(r"^  ([^\s#][^\n]*?) *:", text.split("\njobs:\n", 1)[1], re.MULTILINE):
+        if name not in expected_jobs:
+            found.append(f"a job `{name}` that nothing here checks")
     if found:
         return found
     allowed = {
         "verify": [REHEARSAL_FILES, DOC_TESTS, ["build", ":maven:functionalTest"], RELEASE_ONLY],
         "publish": [[":plugin:signReleaseRepository"], [":plugin:publishReleaseRepository"]],
         "attest": [],
+        "attest-rehearsal": [],
+        **{name: [builds, gradle_tasks(call)[0]] for name, (_, _, builds, _, call) in SUITE_JOBS.items()},
         "publish-maven": [[":plugin:signReleaseRepository"]],
         "github-release": [],
     }
@@ -4754,18 +5045,26 @@ def release_problems(text):
         if read and (name not in keys or not read <= keys[name]):
             found.append(f"`{name}` reads {sorted(read)}; only `publish` and `publish-maven` hold keys, the "
                          "Portal's key never beside Central's token")
-        if name != "attest" and re.search(r"id-token:\s*write|attestations:\s*write", job):
-            found.append(f"`{name}` can attest; only `attest` may")
+        if name not in ("attest", "attest-rehearsal") and re.search(r"id-token:\s*write|attestations:\s*write|write-all", job):
+            found.append(f"`{name}` can attest; only `attest` and `attest-rehearsal` may")
         if name != "github-release" and re.search(r"contents:\s*write", job):
             found.append(f"`{name}` can write the repository; only `github-release` may")
-        if name not in ("verify", "publish", "publish-maven") and "setup-gradle" in job:
+        if name not in ("verify", *SUITE_JOBS, "publish", "publish-maven") and "setup-gradle" in job:
             found.append(f"`{name}` sets up Gradle, and with it a cache; it runs no build")
+    for name in SUITE_JOBS:
+        found += [f"`{name}` {problem}" for problem in suite_job_problems(name, jobs[name])]
+    found += attest_problems(jobs) + handed_on_problems(jobs["verify"])
     # The tasks `verify` names gate the tag only when none is excluded again and a failure fails the job.
     for call in re.findall(r"\./gradlew\b[^\n]*", jobs["verify"]):
         if re.search(r"\s(?:-x|--exclude-task)\s|\|\|", call):
             found.append(f"`verify` runs `{call.strip()}`, which excludes a task or carries on past a failure")
     if "continue-on-error" in jobs["verify"]:
         found.append("`verify` carries on past a failed step")
+    if len(re.findall(r"\bgradlew?\b(?= )", re.sub(r"^\s*#.*$", "", jobs["verify"], flags=re.M))) \
+            != len(gradle_tasks(jobs["verify"])):
+        found.append("`verify` calls Gradle in a way whose tasks are not checked here")
+    if "cache-read-only: true add-job-summary: on-failure" not in [step.get("with") for step in step_keys(jobs["verify"])]:
+        found.append("`verify` may save a Gradle cache")
     for name, needs in (("attest", "verify"), ("publish", "attest"), ("publish-maven", "attest"),
                         ("github-release", "publish"), ("github-release", "publish-maven")):
         line = re.search(r"^    needs: (.*)$", jobs[name], re.MULTILINE)
@@ -4780,10 +5079,10 @@ def release_problems(text):
         found.append("`verify`'s check of a dispatch's branch and candidate does not run on a dispatch")
     full = _named_step(verify, "build and test")
     if f"        if: {FULL_BUILD_IF}\n" not in full:
-        found.append(f"`verify`'s full build does not run on every dispatch and every tag no rehearsal vouched for "
+        found.append(f"`verify`'s full build does not run on exactly the tags no rehearsal vouched for "
                      f"(`if: {FULL_BUILD_IF}`)")
     if f"        if: {RELEASE_ONLY_IF}\n" not in _named_step(verify, "build the release files without the suites"):
-        found.append(f"`verify` builds a release without its suites on something other than a matched rehearsal "
+        found.append(f"`verify` builds without the suites on something other than a dispatch or a matched rehearsal "
                      f"(`if: {RELEASE_ONLY_IF}`)")
     if "-PreleaseVersion=0.0.0-rehearsal" not in _named_step(verify, "build the files a rehearsal lists"):
         found.append("`verify` compares files of another version than the rehearsal's")
@@ -4940,11 +5239,12 @@ def case_a_release_that_rebuilds_or_spreads_a_key_is_reported():
         "the release excludes the Maven suite again": text.replace(
             " :maven:functionalTest -PreleaseVersion", " :maven:functionalTest -x :maven:functionalTest -PreleaseVersion", 1),
         "the release ignores a failed build": text.replace(
-            '-PreleaseVersion="$VERSION" --console=plain -I .github/progress.init.gradle\n',
-            '-PreleaseVersion="$VERSION" --console=plain -I .github/progress.init.gradle || true\n', 1),
+            ':maven:functionalTest -PreleaseVersion="$VERSION" --console=plain -I .github/progress.init.gradle\n',
+            ':maven:functionalTest -PreleaseVersion="$VERSION" --console=plain -I .github/progress.init.gradle || true\n', 1),
         "a rehearsal runs anywhere": text.replace("            main|release/*) ;;\n", "", 1),
-        "a rehearsal skips its tests": text.replace(
+        "a rehearsal runs the suites beside the files": text.replace(
             f"        if: {FULL_BUILD_IF}\n", "        if: steps.decision.outputs.decision != 'rehearsed'\n", 1),
+        "a tag no rehearsal vouched for skips its tests": text.replace(f"        if: {FULL_BUILD_IF}\n", "        if: false\n", 1),
         "a tag skips its tests without a rehearsal": text.replace(
             f"        if: {RELEASE_ONLY_IF}\n", "        if: github.event_name == 'push'\n", 1),
         "a tag skips its tests whatever was decided": text.replace(f"        if: {RELEASE_ONLY_IF}\n", "", 1),
@@ -4992,6 +5292,350 @@ def case_a_release_that_rebuilds_or_spreads_a_key_is_reported():
             problems += fail(f"the mutant `{what}` changed nothing; its anchor moved")
         elif not release_problems(mutant):
             problems += fail(f"`{what}` passed the release check")
+    return problems
+
+
+def _in_job(text, name, old, new, last=False):
+    """The workflow with `old` replaced in this job, once: its first occurrence, or its last."""
+    job = release_jobs(text)[name]
+    at = job.rfind(old) if last else job.find(old)
+    return text if at < 0 else text.replace(job, job[:at] + new + job[at + len(old):], 1)
+
+
+def case_a_rehearsal_that_attests_files_a_suite_did_not_pass_on_is_reported():
+    """Each way a suite job could be green without its tests on the listed files, or the attestation
+    be reached without all of them, or a suite job reach more than it needs."""
+    with open(RELEASE, encoding="utf-8") as handle:
+        text = handle.read()
+    needs = ["verify", *SUITE_JOBS]
+    listed = f"    needs: [{', '.join(needs)}]\n"
+    dispatched = f"    if: {ON_A_DISPATCH}\n"
+    compare = "      - name: the suite ran on the files to attest\n"
+    again = "    needs: verify\n"
+    mutants = {f"the attestation does not wait for {name}": _in_job(
+        text, "attest-rehearsal", listed, f"    needs: [{', '.join(n for n in needs if n != name)}]\n") for name in needs}
+    mutants.update({f"the attestation runs {condition}": _in_job(
+        text, "attest-rehearsal", dispatched, f"    if: {condition}\n") for condition in (
+        "always()", "${{ !cancelled() }}", "failure()", f"{ON_A_DISPATCH} && !cancelled()",
+        f"always() && {ON_A_DISPATCH}", ON_A_TAG)})
+    mutants.update({
+        "the attestation runs on any event": _in_job(text, "attest-rehearsal", dispatched, ""),
+        "a tag's attestation runs on a rehearsal": _in_job(text, "attest", f"    if: {ON_A_TAG}\n", ""),
+        "a tag's attestation waits for a suite job": _in_job(text, "attest", again, "    needs: [verify, suite-unit]\n"),
+        "the attestation's job carries on past an error": _in_job(
+            text, "attest-rehearsal", dispatched, dispatched + "    continue-on-error: true\n"),
+        "the attest jobs' steps differ": _in_job(
+            text, "attest-rehearsal", "subject-checksums: release/SHA256SUMS", "subject-path: release/repository/**"),
+        "the list of needs is a comment": _in_job(text, "attest-rehearsal", listed,
+                                                  "    needs: [verify, suite-unit] # suite-gradle, suite-gradle-nine, suite-maven\n"),
+        "a tag's attestation needs only a comment": _in_job(text, "attest", again, "    needs: [] # verify\n"),
+        "the attestation runs on another runner": _in_job(text, "attest-rehearsal", "runs-on: ubuntu-24.04", "runs-on: self-hosted"),
+        "the attestation can write packages": _in_job(
+            text, "attest-rehearsal", "      id-token: write\n", "      id-token: write\n      packages: write\n"),
+        "publish can write everything": _in_job(text, "publish", "    steps:\n", "    permissions: write-all\n    steps:\n"),
+        **{f"both attest jobs {what}": text.replace(old, new) for what, old, new in (
+            ("write another list after the check", "      # Build provenance for every listed file, in one attestation.\n",
+             "      - run: sha256sum release/x > release/SHA256SUMS\n"),
+            ("download the artifact again", "      # Build provenance for every listed file, in one attestation.\n",
+             "      - uses: actions/download-artifact@x\n        with:\n          path: release\n"),
+            ("run the check in a shell that passes", "        id: files\n", "        id: files\n        shell: 'true {0}'\n"),
+            ("carry on past the check", "        id: files\n", "        id: files\n        continue-on-error: true\n"),
+            ("carry on past the check, in quotes", "        id: files\n", '        id: files\n        "continue-on-error": true\n'),
+            ("may skip the check", "        id: files\n", "        id: files\n        if: false\n"),
+            ("attest the SBOM against every file", "subject-path: ${{ steps.files.outputs.jar }}", "subject-path: release/**"))},
+        "a default shell drops every failure": text.replace(
+            "\njobs:\n", "\ndefaults:\n  run:\n    shell: bash -c \"bash {0} || true\"\n\njobs:\n", 1),
+        "a default shell behind the jobs": text + "\ndefaults:\n  run:\n    shell: bash -c \"bash {0} || true\"\n",
+        "a variable every job inherits": text.replace(
+            "  GRADLE_ACTIONS_SKIP_BUILD_RESULT_CAPTURE: 'true'\n",
+            "  GRADLE_ACTIONS_SKIP_BUILD_RESULT_CAPTURE: 'true'\n  BASH_ENV: x\n", 1),
+        "every job inherits the secrets": text.replace(
+            "  GRADLE_ACTIONS_SKIP_BUILD_RESULT_CAPTURE: 'true'\n",
+            "  GRADLE_ACTIONS_SKIP_BUILD_RESULT_CAPTURE: 'true'\n  K: ${{ toJSON(secrets) }}\n", 1),
+        "`verify` tests beside the files": text.replace(
+            "      - name: collect the release files\n", "      - run: sh gradlew :plugin:test\n      - name: collect the release files\n", 1),
+        "`verify` saves its cache": text.replace("cache-read-only: true", "cache-read-only: false", 1),
+        "a rehearsal's attest step alone differs": _in_job(
+            text, "attest-rehearsal", "subject-checksums: release/SHA256SUMS", "subject-path: release/repository/**"),
+        "a replaced artifact is attested": text.replace(
+            '          [ -n "$SUMS" ] && [ "$(cat release/SHA256SUMS)" = "$SUMS" ] ||\n', "          true ||\n"),
+        "the list is held against the artifact's own": text.replace(
+            f"          SUMS: {SUMS_FROM_VERIFY}\n        run: |\n", "          SUMS: x\n        run: |\n"),
+        "the list is not handed on": text.replace("      sums: ${{ steps.sums.outputs.sums }}\n", "", 1),
+        "the list comes from another file": text.replace(
+            "            cat release/SHA256SUMS\n            echo", "            cat plugin/build/SHA256SUMS\n            echo", 1),
+        "the list is written before the files are collected": (lambda step: text.replace(step, "", 1).replace(
+            "      - name: collect the release files\n", step + "      - name: collect the release files\n", 1))(
+            _named_step(text, "hand the list to the jobs that compare with it")),
+        # Last in the file, so that no check of the job before them sees them.
+        "a job with a digit in its name": text + "\n  suite2:\n    runs-on: x\n    steps:\n      - run: true\n",
+        "a job in quotes": text + "\n  'x':\n    runs-on: x\n    steps:\n      - run: true\n",
+    })
+    # What each of these must be reported for, so that another check's report does not stand in for it.
+    reported = {
+        "a job with a digit in its name": "a job `suite2` that nothing here checks",
+        "a job in quotes": "a job `'x'` that nothing here checks",
+        "a default shell drops every failure": "it sets ['defaults'] for every job",
+        "a default shell behind the jobs": "it sets ['defaults'] for every job",
+        "a variable every job inherits": "every job inherits `env:",
+        "every job inherits the secrets": "every job inherits `env:",
+        "publish can write everything": "`publish` can attest",
+        "the attestation can write packages": "has the permissions",
+        "the list of needs is a comment": "`attest-rehearsal` waits for",
+        "a tag's attestation needs only a comment": "`attest` waits for",
+        "a tag's attestation waits for a suite job": "`attest` waits for",
+        "`verify` tests beside the files": "in a way whose tasks are not checked",
+        "`verify` saves its cache": "may save a Gradle cache",
+        **{f"the attestation does not wait for {name}": "`attest-rehearsal` waits for" for name in needs},
+        **{what: "`attest-rehearsal` runs `if:" for what in mutants if what.startswith("the attestation runs ") and "runner" not in what},
+        **{what: "`attest`'s step " for what in mutants if what.startswith("both attest jobs ")},
+    }
+    for name, (compared, downloads, _, suite, call) in SUITE_JOBS.items():
+        def edit(old, new, last=False, name=name):
+            return _in_job(text, name, old, new, last)
+        same = f"        run: python3 .github/release_reuse.py same --suite {compared}\n"
+        steps_at = "    steps:\n"
+        edits = {
+            "runs on a tag": edit(dispatched, ""),
+            "runs whatever `verify` said": edit(dispatched, f"    if: always() && {ON_A_DISPATCH}\n"),
+            "does not wait for the files": edit(again, "    needs: []\n"),
+            "may fail": edit(steps_at, "    continue-on-error: true\n" + steps_at),
+            "has no time limit": edit("    timeout-minutes: 75\n", ""),
+            "has a suite that may fail": edit("        run: ./gradlew", "        continue-on-error: true\n        run: ./gradlew"),
+            "drops the suite's failure": edit(call + "\n", call + " || true\n"),
+            "carries on past the suite's end": edit(call + "\n", call + "; true\n"),
+            "runs one test": edit(call, call.replace(" -PreleaseVersion", " --tests '*A*' -PreleaseVersion")),
+            "does not run its suite": edit(call, "true"),
+            "does not compare after its suite": edit(_named_step(release_jobs(text)[name], compare[len("      - name: "):-1]), ""),
+            "may skip the comparison": edit(compare, compare + "        if: false\n"),
+            "drops the comparison's failure": edit(same, same.rstrip("\n") + " || true\n", last=True),
+            "compares another suite's files": edit(f"same --suite {compared}\n", "same --suite x\n", last=True),
+            "compares with a list of its own": edit(f"SUMS: {SUMS_FROM_VERIFY}", "SUMS: ${{ github.sha }}", last=True),
+            "tests another version": edit('-PreleaseVersion="$VERSION"', "-PreleaseVersion=1.0.0", last=True),
+            "is given another version": edit("needs.verify.outputs.version", "github.ref_name"),
+            "can attest": edit("      contents: read\n", "      contents: read\n      id-token: write\n"),
+            "can write a package": edit("      contents: read\n", "      contents: read\n      packages: write\n"),
+            "inherits its permissions": edit("    permissions:\n      contents: read\n", ""),
+            "reads a secret": edit("    env:\n", "    env:\n      K: ${{ secrets.SIGNING_KEY }}\n"),
+            "reads every secret": edit("    env:\n", "    env:\n      K: ${{ toJSON(secrets) }}\n"),
+            "reaches the release environment": edit(steps_at, "    environment: release\n" + steps_at),
+            "leaves its token in the checkout": edit("          persist-credentials: false\n", "          fetch-depth: 1\n"),
+            "checks another commit out": edit("          persist-credentials: false\n",
+                                              "          persist-credentials: false\n          ref: main\n"),
+            "restores a Gradle cache": edit("cache-disabled: true", "cache-read-only: true"),
+            "disables its cache in a comment": edit("cache-disabled: true", "cache-disabled: false # cache-disabled: true"),
+            "runs on another Gradle": edit("cache-disabled: true\n", "cache-disabled: true\n          gradle-version: nightly\n"),
+            "tests under fewer JDKs": edit("    env:\n", "    env:\n      ORG_GRADLE_PROJECT_x: '21'\n"),
+            "has a shell of its own": edit("        run: ./gradlew", "        shell: 'true {0}'\n        run: ./gradlew"),
+            "restores Maven's": edit("          java-version: '21'\n", "          java-version: '21'\n          cache: maven\n"),
+            "restores a cache": edit(steps_at, steps_at + "      - uses: actions/cache/restore@x\n        with:\n          path: y\n"),
+            "downloads an artifact": edit(steps_at, steps_at + "      - uses: actions/download-artifact@x\n"),
+            "runs a command of its own": edit("      - name: Central's mirror first\n",
+                                              "      - run: true\n      - name: Central's mirror first\n"),
+            "downloads less than it needs": edit(f"download-dependencies {downloads} ", "download-dependencies x "),
+        }
+        if suite:
+            shards = re.search(r"        shard: \[(1, .*)\]\n", release_jobs(text)[name]).group(1)
+            count = shards.count(",") + 1
+            edits.update({
+                "leaves a shard out": edit(f"[{shards}]", f"[{shards.rsplit(',', 1)[0]}]"),
+                "leaves the first shard out": edit(f"[{shards}]", f"[{shards.split(', ', 1)[1]}]"),
+                "runs one shard twice": edit(f"[{shards}]", f"[1, {shards.split(', ', 1)[1].replace('2', '1', 1)}]"),
+                "cancels its other shards": edit("      fail-fast: false\n", ""),
+                "excludes a shard": edit(f"[{shards}]\n", f"[{shards}]\n        exclude:\n          - shard: 1\n"),
+                "counts other shards than it has": edit(f"${{{{ matrix.shard }}}}/{count}\n", f"${{{{ matrix.shard }}}}/{count + 1}\n"),
+                "always is shard 1": edit(f"SHARD: ${{{{ matrix.shard }}}}/{count}\n", f"SHARD: 1/{count}\n"),
+                "does not check its classes": edit(_named_step(release_jobs(text)[name],
+                                                               "the shard ran each of its test classes"), ""),
+                "checks another shard's classes": edit('ran {}/build'.format(suite.split("/")[0]), "ran x/build"),
+                "drops the class check's failure": edit('--shard "$SHARD"\n', '--shard "$SHARD" || true\n'),
+                "names no shard table": edit(" -Pyoriwake.functional.shardTable=linux", ""),
+            })
+        mutants.update({f"{name} {what}": mutant for what, mutant in edits.items()})
+        reported.update({f"{name} {what}": f"`{name}` " for what in edits})
+    problems = 0
+    for what, mutant in mutants.items():
+        found = release_problems(mutant)
+        if mutant == text:
+            problems += fail(f"the mutant `{what}` changed nothing; its anchor moved")
+        elif not any(reported.get(what, "") in problem for problem in found):
+            problems += fail(f"`{what}` passed the release check, or was reported for something else: {found}")
+    return problems
+
+
+def case_the_rehearsal_runs_the_shards_verify_runs():
+    """The same tasks, counts and tables as verify.yml, so a class it places in a shard has one here;
+    the unit job leaves out only the suites the shards run, and the shards are all of those."""
+    problems = 0
+
+    def shards(name):
+        found = {}
+        for job in _workflow_jobs(name).values():
+            call = re.search(r"\./gradlew :(plugin|maven):(\w+)[^\n]* -Pyoriwake\.functional\.shardTable=(\w+)", job)
+            if call:
+                count = re.search(r"\$\{\{ matrix\.shard \}\}/(\d+)\s", job.split("\n    strategy:\n", 1)[1]).group(1)
+                found[f"{call.group(1)}/{call.group(3)}/{call.group(2)}"] = (
+                    count, re.search(r"^        shard: (.*)$", job, re.M).group(1))
+        return found
+
+    # `_workflow_jobs` reads no digit in a job's name, so verify.yml's Gradle 9 job is read apart.
+    with open(os.path.join(WORKFLOWS, "verify.yml"), encoding="utf-8") as handle:
+        nine = _job_block(handle.read(), "functional-gradle9-shard") or ""
+    verify, release = shards("verify.yml"), shards("release.yml")
+    verify["plugin/linux/functionalTestGradle9"] = (
+        (re.search(r"shard=\$\{\{ matrix\.shard \}\}/(\d+)", nine) or [None, None])[1],
+        (re.search(r"^        shard: (.*)$", nine, re.M) or [None, None])[1])
+    if release != verify or len(release) != 3:
+        problems += fail(f"release.yml shards {release}, verify.yml {verify}")
+    if {suite for _, _, _, suite, _ in SUITE_JOBS.values() if suite} != set(release):
+        problems += fail(f"the suites checked here are not those release.yml shards: {sorted(release)}")
+    left_out = set(re.findall(r" -x (\S+)", SUITE_JOBS["suite-unit"][4]))
+    if left_out != {f":{suite.split('/')[0]}:{suite.split('/')[2]}" for suite in release if suite.startswith("plugin/")}:
+        problems += fail(f"the unit job leaves out {sorted(left_out)}, not the Gradle suites the shards run")
+    return problems
+
+
+RELEASE_LIST = ("repository/io/github/zeuspizza/yoriwake-gradle-plugin/{v}/yoriwake-gradle-plugin-{v}.jar",
+                "repository/io/github/zeuspizza/yoriwake-gradle-plugin/{v}/yoriwake-gradle-plugin-{v}.module",
+                "repository/io/github/zeuspizza/yoriwake/io.github.zeuspizza.yoriwake.gradle.plugin/{v}/"
+                "io.github.zeuspizza.yoriwake.gradle.plugin-{v}.pom",
+                "repository/io/github/zeuspizza/yoriwake-maven-plugin/{v}/yoriwake-maven-plugin-{v}.jar",
+                "yoriwake-agent.jar", "yoriwake-gradle-plugin-{v}.cdx.json", "yoriwake.init.gradle.kts", "tested-by.json")
+
+
+def _built_release(root, suite, version="0.0.0-rehearsal"):
+    """A checkout holding what this suite's job builds and no more; the release's whole list."""
+    listed = []
+    for name in (part.format(v=version) for part in RELEASE_LIST):
+        content = name.encode()
+        listed.append(f"{hashlib.sha256(content).hexdigest()}  {name}")
+        if name.startswith("repository/"):
+            module = "maven" if "yoriwake-maven-plugin" in name else "plugin"
+            place = {("gradle", "plugin"): "plugin/build/local-repository/", ("maven", "maven"): "maven/build/functional-repo/",
+                     ("unit", module): f"{module}/build/local-repository/"}.get((suite, module))
+            path = place + name[len("repository/"):] if place else ""
+            paths = [path, path + ".sha256", os.path.dirname(os.path.dirname(path)) + "/maven-metadata.xml"] if place else []
+        else:
+            paths = {"yoriwake-agent.jar": ["plugin/build/bundled-agent/yoriwake-agent.jar"],
+                     f"yoriwake-gradle-plugin-{version}.cdx.json": [f"plugin/build/sbom/{name}"]}.get(name, [])
+            paths = [] if suite == "maven" else paths
+        for path in paths:
+            os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
+            with open(os.path.join(root, path), "wb") as handle:
+                handle.write(content)
+    return "\n".join(listed)
+
+
+def _same(root, suite, sums):
+    run = subprocess.run([sys.executable, RELEASE_REUSE, "same", "--suite", suite], cwd=root, capture_output=True,
+                         text=True, env={**os.environ, "SUMS": sums})
+    return run.returncode, run.stdout + run.stderr
+
+
+def case_a_suite_job_accepts_only_the_listed_files():
+    """The files each suite reads, equal, pass; one of another hash, missing or not listed fails and is
+    named, as does a list that is empty, cut or holds a file no suite was given."""
+    problems = 0
+    group = "io/github/zeuspizza"
+    v = "0.0.0-rehearsal"
+    reads = {
+        "gradle": [f"plugin/build/local-repository/{group}/yoriwake-gradle-plugin/{v}/yoriwake-gradle-plugin-{v}.jar",
+                   f"plugin/build/local-repository/{group}/yoriwake/io.github.zeuspizza.yoriwake.gradle.plugin/{v}/"
+                   f"io.github.zeuspizza.yoriwake.gradle.plugin-{v}.pom",
+                   "plugin/build/bundled-agent/yoriwake-agent.jar", f"plugin/build/sbom/yoriwake-gradle-plugin-{v}.cdx.json"],
+        "maven": [f"maven/build/functional-repo/{group}/yoriwake-maven-plugin/{v}/yoriwake-maven-plugin-{v}.jar"],
+    }
+    reads["unit"] = reads["gradle"] + [reads["maven"][0].replace("functional-repo", "local-repository")]
+    strays = {"gradle": "plugin/build/local-repository/x/new.jar", "maven": "maven/build/functional-repo/x/new.jar",
+              "unit": "maven/build/local-repository/x/new.jar"}
+    for suite, paths in reads.items():
+        with tempfile.TemporaryDirectory() as root:
+            sums = _built_release(root, suite)
+            code, said = _same(root, suite, sums)
+            if code:
+                problems += fail(f"the {suite} suite's equal files were refused: {said}")
+            for path in paths:
+                with open(os.path.join(root, path), "rb") as handle:
+                    content = handle.read()
+                with open(os.path.join(root, path), "ab") as handle:
+                    handle.write(b"x")
+                changed = _same(root, suite, sums)
+                os.remove(os.path.join(root, path))
+                gone = _same(root, suite, sums)
+                with open(os.path.join(root, path), "wb") as handle:
+                    handle.write(content)
+                for what, (code, said) in (("changed", changed), ("missing", gone)):
+                    if not code or os.path.basename(path) not in said:
+                        problems += fail(f"the {suite} suite accepted {path} {what}, or did not name it: {said}")
+            os.makedirs(os.path.dirname(os.path.join(root, strays[suite])))
+            open(os.path.join(root, strays[suite]), "w").close()
+            code, said = _same(root, suite, sums)
+            if not code or "new.jar" not in said:
+                problems += fail(f"the {suite} suite accepted a file nobody listed: {said}")
+            shutil.rmtree(os.path.dirname(os.path.join(root, strays[suite])))
+            lines = sums.splitlines()
+            for what, given in (("an empty list", ""), ("a list cut in a line", sums[:-3]), ("a line's hash cut", sums[3:]),
+                                ("a blank line", sums + "\n\n" + lines[0]), ("a file listed twice", sums + "\n" + lines[0]),
+                                ("a file no suite was given", sums + f"\n{'0' * 64}  notes.txt"),
+                                ("a publication no suite was given", sums + f"\n{'0' * 64}  repository/{group}/other/1/other-1.jar"),
+                                *((f"a list without {line[66:]}", "\n".join(l for l in lines if l != line)) for line in lines[4:])):
+                code, said = _same(root, suite, given)
+                if not code or "Traceback" in said:
+                    problems += fail(f"the {suite} suite accepted {what}: {said}")
+        with tempfile.TemporaryDirectory() as root:
+            if not _same(root, suite, sums)[0]:
+                problems += fail(f"the {suite} suite accepted a checkout that built nothing")
+    return problems
+
+
+def case_an_attest_job_refuses_a_list_that_verify_did_not_make():
+    """The list goes through the job's output and back: the step that writes it, GitHub's reading of
+    it, and the check of the downloaded artifact against it."""
+    with open(RELEASE, encoding="utf-8") as handle:
+        text = handle.read()
+    write = verify_step(text, "hand the list to the jobs that compare with it")
+    if write is None:
+        return fail("release.yml: `verify` has no step handing its list on")
+    problems = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, "release"))
+        files = {"a.jar": b"a", "b.jar": b"b"}
+
+        def collect(contents):
+            for name, content in contents.items():
+                with open(os.path.join(tmp, "release", name), "wb") as handle:
+                    handle.write(content)
+            with open(os.path.join(tmp, "release", "SHA256SUMS"), "w", encoding="utf-8") as handle:
+                handle.write("".join(f"{hashlib.sha256(c).hexdigest()}  {n}\n" for n, c in contents.items()))
+
+        _stub(tmp, "sha256sum", "import hashlib, sys\nfor line in open(sys.argv[2]):\n    digest, name = line.split()\n"
+                                "    if hashlib.sha256(open(name, 'rb').read()).hexdigest() != digest:\n        sys.exit(1)\n")
+        collect(files)
+        output = os.path.join(tmp, "output")
+        code = _run_step(write, cwd=tmp, GITHUB_OUTPUT=output)
+        with open(output, encoding="utf-8") as handle:
+            handed = re.fullmatch(r"sums<<(\w+)\n(.*)\n\1\n", handle.read(), re.S)
+        if code or not handed:
+            return problems + fail("`verify`'s list is no output GitHub can read")
+        for job in ("attest", "attest-rehearsal"):
+            script = verify_step(text, "check the files against their checksums", job)
+
+            def attests(sums):
+                return _run_step(script, cwd=tmp, VERSION="9.8.7", SUMS=sums, GITHUB_OUTPUT=os.devnull,
+                                 PATH=tmp + os.pathsep + os.environ["PATH"]) == 0
+
+            collect(files)
+            if not attests(handed.group(2)):
+                problems += fail(f"`{job}` refuses the list as it was handed on")
+            if attests(""):
+                problems += fail(f"`{job}` accepts an artifact with no list to hold it against")
+            with open(os.path.join(tmp, "release", "a.jar"), "wb") as handle:
+                handle.write(b"other")
+            if attests(handed.group(2)):
+                problems += fail(f"`{job}` accepts a changed file")
+            collect({**files, "a.jar": b"other"})
+            if attests(handed.group(2)):
+                problems += fail(f"`{job}` accepts an artifact replaced with its list")
     return problems
 
 
@@ -7058,7 +7702,7 @@ def case_each_long_test_suite_prints_progress_and_no_guest_build_sees_it():
     for name in sorted(os.listdir(WORKFLOWS)):
         with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as handle:
             texts[name] = handle.read()
-    expected = {"verify.yml": 3, "matrix.yml": 1, "release.yml": 1}
+    expected = {"verify.yml": 3, "matrix.yml": 1, "release.yml": 5}
     for name, text in texts.items():
         given = len(re.findall(rf"-I {re.escape(PROGRESS_INIT)}\b", text))
         if given != expected.get(name, 0) or text.count(PROGRESS_INIT) != given:
@@ -7839,6 +8483,9 @@ CASES = (
     case_shards_that_partition_the_suite_pass,
     case_every_way_a_test_class_can_go_untested_fails,
     case_every_sharded_suite_runs_all_its_shards,
+    case_a_shard_accepts_only_its_own_classes,
+    case_a_shard_job_fails_when_its_check_does,
+    case_the_shards_checks_cover_every_class_once,
     case_no_downloaded_shard_is_every_shard_missing,
     case_the_table_puts_each_class_in_one_shard_longest_first,
     case_the_table_takes_the_mean_of_each_class_over_the_runs_that_have_it,
@@ -7908,6 +8555,10 @@ CASES = (
     case_the_early_access_check_warns_on_a_wider_run_and_still_passes,
     case_the_release_ships_the_tested_bytes_and_keeps_each_key_on_its_job,
     case_a_release_that_rebuilds_or_spreads_a_key_is_reported,
+    case_a_rehearsal_that_attests_files_a_suite_did_not_pass_on_is_reported,
+    case_the_rehearsal_runs_the_shards_verify_runs,
+    case_a_suite_job_accepts_only_the_listed_files,
+    case_an_attest_job_refuses_a_list_that_verify_did_not_make,
     case_a_tag_releases_its_version_and_a_dispatch_rehearses,
     case_a_rehearsal_runs_only_on_a_release_lines_candidate,
     case_the_changelog_check_finds_exactly_the_section_it_is_given,

@@ -15,10 +15,15 @@ candidate (a test shape the source scan does not know), and a shard whose result
 
     python .github/functional_shards.py candidates [--module maven]
     python .github/functional_shards.py check <shards-dir> --count N [--module maven]
+    python .github/functional_shards.py ran <results-dir> --suite <module>/<os>/<task> --shard I/N
     python .github/functional_shards.py table <run-dir>... --suite <module>/<os>/<task> --count N
 
 `<shards-dir>` holds one directory per shard, named `...-<index>-of-<count>`, each with that
-shard's XML files. `table` writes, into the shard table (.github/functional-shards.json), the
+shard's XML files. `ran` is one shard's check of itself, for the release's rehearsal, where no later
+job reads the shards' results: `<results-dir>` holds its XML, and the classes in it are those this
+script puts in shard `I`. Over `1..N` that is every candidate, each once.
+
+`table` writes, into the shard table (.github/functional-shards.json), the
 suite's classes assigned longest first to `N` shards by their mean test time over the runs given,
 so the shards take about equal time. Each `<run-dir>` holds one run's downloaded shard artifacts,
 at any count and of any suites (`gh run download <run> -p 'functional-*' -D <run-dir>`).
@@ -57,6 +62,12 @@ TOP_LEVEL_CLASS = re.compile(r"^((?:(?:internal|public|open|abstract|data|sealed
 SHARD_DIR = re.compile(r"-(\d+)-of-(\d+)$")
 # A suite in the shard table: <module>/<os>/<task>.
 SUITE = re.compile(r"(plugin|maven)/\w+/\w+")
+
+
+def shard_of(name, count, placed=None):
+    """The shard, 1..count, of a top-level class: its entry in `placed`, else the one its name hashes
+    to, as the build files hash it."""
+    return (placed or {}).get(name) or zlib.crc32(name.encode()) % count + 1
 
 
 def candidates(sources=SOURCES, separate_package=SEPARATE_PACKAGE):
@@ -124,6 +135,21 @@ def check(shards_dir, count, sources=SOURCES, separate_package=SEPARATE_PACKAGE)
     for name in sorted(set(where) - expected):
         problems.append(f"{name} ran but is no test class the sources declare; the source scan missed it")
     return problems
+
+
+def ran_problems(results_dir, suite, index, count, table, modules=None):
+    """Why shard `index` of `count` of a suite did not run exactly its own classes, as lines."""
+    placed = table.get(suite, {}).get(str(count))
+    expected = {name for name in candidates(*(modules or MODULES)[suite.split("/", 1)[0]])
+                if shard_of(name, count, placed) == index}
+    ran, seconds, skipped = ran_in(results_dir)
+    print(f"{suite} shard {index}/{count}: {len(ran)} classes, {seconds / 60:.1f} min of tests, {skipped} skipped")
+    if not expected:
+        return [f"no test class is in shard {index} of {count}; the check would prove nothing"]
+    if not ran:
+        return [f"no test results under {results_dir}"]
+    return [f"{name} is in this shard and did not run" for name in sorted(expected - ran)] \
+        + [f"{name} ran and is not in this shard" for name in sorted(ran - expected)]
 
 
 def artifact_prefix(suite):
@@ -199,7 +225,7 @@ def unplaced(table, modules=None):
     for suite, counts in sorted(table.items()):
         for count, shards in sorted(counts.items()):
             for name in sorted(found[suite.split("/", 1)[0]] - set(shards)):
-                index = zlib.crc32(name.encode()) % int(count) + 1
+                index = shard_of(name, int(count))
                 problems.append(f'{name} has no shard: add "{name}": {index} to "{suite}", "{count}" in'
                                 " .github/functional-shards.json. Any shard passes; for a class of several"
                                 " minutes take the one with the least minutes in the last run's check job.")
@@ -244,6 +270,10 @@ def main(argv=None):
     run.add_argument("shards_dir")
     run.add_argument("--count", type=int, required=True)
     run.add_argument("--module", choices=sorted(MODULES), default="plugin")
+    own = sub.add_parser("ran", help="check that one shard ran exactly its own test classes")
+    own.add_argument("results_dir")
+    own.add_argument("--suite", required=True, help="<module>/<os>/<task>, as plugin/linux/functionalTest")
+    own.add_argument("--shard", required=True, help="<index>/<count>, as the build's own property")
     table = sub.add_parser("table", help="write a suite's shards for a count into the shard table")
     table.add_argument("run_dirs", nargs="+", metavar="run_dir")
     table.add_argument("--suite", required=True, help="<module>/<os>/<task>, as plugin/linux/functionalTest")
@@ -253,9 +283,22 @@ def main(argv=None):
         for name in sorted(candidates(*MODULES[args.module])):
             print(name)
         return 0
+    if args.command != "check" and not SUITE.fullmatch(args.suite):
+        parser.error(f"{args.suite} is no <module>/<os>/<task> suite")
+    if args.command == "ran":
+        shard = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", args.shard)
+        if not shard or int(shard.group(1)) > int(shard.group(2)):
+            parser.error(f"{args.shard} is no <index>/<count>, with 1 <= index <= count")
+        with open(TABLE, encoding="utf-8") as handle:
+            table = json.load(handle)
+        problems = table_problems(table) or ran_problems(
+            args.results_dir, args.suite, int(shard.group(1)), int(shard.group(2)), table)
+        for problem in problems:
+            print(f"FAIL: {problem}", file=sys.stderr)
+        if not problems:
+            print("OK: this shard ran exactly its own test classes")
+        return 1 if problems else 0
     if args.command == "table":
-        if not SUITE.fullmatch(args.suite):
-            parser.error(f"{args.suite} is no <module>/<os>/<task> suite")
         sources = candidates(*MODULES[args.suite.split("/", 1)[0]])
         for index, minutes in write_table(args.run_dirs, args.suite, args.count, TABLE, sources).items():
             print(f"shard {index}/{args.count}: {minutes:.1f} min of tests")

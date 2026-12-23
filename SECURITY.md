@@ -41,7 +41,12 @@ again: those files differ from the tested ones only by the version string, and t
 read the shipped files run on them before anything publishes. From 0.9.0 that run may be a
 rehearsal of an earlier commit whose difference from the tag is only documentation (top-level
 Markdown, `docs/` and changelog fragments), and `tested-by.json`, attested with the files and
-attached to the GitHub release, names the run whose tests passed on them (step 7). You can check,
+attached to the GitHub release, names the run whose tests passed on them (step 7). From 0.12.0 a
+rehearsal runs its suites in parallel jobs: each builds the same commit again, on a runner that can
+neither attest nor sign, and passes only if the files its tests read are byte for byte the ones the
+rehearsal attests, which it does once every job passed. A job's result is as good as the code it
+runs, its tests and their dependencies included; none of that code can reach the attested files.
+You can check,
 for a version `<version>`:
 
 1. **The jar is the one the release built.** Download it from the Plugin Portal, and `SHA256SUMS`
@@ -134,7 +139,7 @@ for a version `<version>`:
    that `SHA256SUMS` lists. 0.4.0, built by the release workflow on Temurin 21.0.13 on Linux, gives
    the same bytes rebuilt on Temurin 21.0.12 on macOS; another JDK's compiler may not.
 
-7. **Which run tested it** (from 0.9.0). `tested-by.json` names the run whose `build and test`
+7. **Which run tested it** (from 0.9.0). `tested-by.json` names the run whose tests
    passed (`tested_by`), the commit it tested (`tested_commit`) and the tagged one (`built_commit`).
    It is one of the files step 2's attestation covers:
 

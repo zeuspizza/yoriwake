@@ -6,24 +6,29 @@ name: release
 # reach them.
 #
 # What ships is what was tested: `verify` builds once and hands its files on; no later job builds
-# anything. On a tag, it first rebuilds the files of version `0.0.0-rehearsal` and asks GitHub whether
-# one run of this workflow attested every one of them: it does so only after `build and test` passed
-# on them. That run must have been a rehearsal on `main` or `release/*`, at this commit or at an
-# ancestor whose difference from it is only top-level Markdown, `docs/` and changelog fragments (the
-# release pull request's changes). If one was, the suites are not run again, only the tests that read
-# a changed doc, and `verify` builds the release version, which differs from those files only by the
-# version string, with the checks that read the shipped files; otherwise it builds and tests in full.
-# Either way `tested-by.json`, listed and attested with the files, names the run whose tests passed
-# on them. `attest` vouches for the files `verify` hands on. Then, behind one approval and side by
-# side, `publish` signs them and uploads the Gradle plugin to the Portal and `publish-maven` signs
-# them and uploads the Maven plugin to Central; either re-runs alone, and a re-run that finds its
-# version published ends green. `github-release` attaches the files to the GitHub release once both
-# are done.
+# anything that ships. On a tag, it first rebuilds the files of version `0.0.0-rehearsal` and asks
+# GitHub whether one run of this workflow attested every one of them: it does so only after every
+# suite passed on them. That run must have been a rehearsal on `main` or `release/*`, at this commit
+# or at an ancestor whose difference from it is only top-level Markdown, `docs/` and changelog
+# fragments (the release pull request's changes). If one was, the suites are not run again, only the
+# tests that read a changed doc, and `verify` builds the release version, which differs from those
+# files only by the version string, with the checks that read the shipped files; otherwise it builds
+# and tests in full. Either way `tested-by.json`, listed and attested with the files, names the run
+# whose tests passed on them. `attest` vouches for the files `verify` hands on. Then, behind one
+# approval and side by side, `publish` signs them and uploads the Gradle plugin to the Portal and
+# `publish-maven` signs them and uploads the Maven plugin to Central; either re-runs alone, and a
+# re-run that finds its version published ends green. `github-release` attaches the files to the
+# GitHub release once both are done.
 #
-# Dispatched from `main` or `release/<major>.<minor>` on the candidate, it is a rehearsal: `verify` and
-# `attest` run as a tag runs them, on version `0.0.0-rehearsal`, so a step that would break the
-# release breaks before the tag exists. Only a tag push publishes; on a dispatch the three jobs after
-# `attest` are skipped. The rehearsal's attestations name a branch, never a `v*` tag, so the
+# Dispatched from `main` or `release/<major>.<minor>` on the candidate, it is a rehearsal, of version
+# `0.0.0-rehearsal`: `verify` builds the files as a tag that reuses a rehearsal does, and runs no test.
+# Fifteen suite jobs then share the suites, side by side. Each builds the same commit on its own
+# runner, fails unless the files its tests read are the ones `verify` listed, byte for byte, before the
+# suite and after it, and fails unless its shard ran exactly its own test classes. `attest-rehearsal`
+# waits for `verify` and all of them, so a job that failed, was cancelled, ran out of time or was
+# skipped leaves nothing attested. It repeats `attest`'s steps, so a step that would break the release
+# breaks before the tag exists. Only a tag push publishes: on a dispatch `attest` and the three jobs
+# after it are skipped. The rehearsal's attestations name a branch, never a `v*` tag, so the
 # verification in SECURITY.md rejects them.
 on:
   push:
@@ -43,8 +48,8 @@ env:
   GRADLE_ACTIONS_SKIP_BUILD_RESULT_CAPTURE: 'true'
 
 jobs:
-  # The full build, on a runner that never sees a key or a token that can attest: the tests run code
-  # neither may share a machine with.
+  # The files, and on a tag no rehearsal vouches for the suites too, on a runner that never sees a key
+  # or a token that can attest: the tests run code neither may share a machine with.
   verify:
     name: build and test
     runs-on: ubuntu-24.04
@@ -54,6 +59,9 @@ jobs:
       attestations: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      # `release/SHA256SUMS`, as an output and not only in the artifact: any job of a run can replace
+      # the run's artifacts, but only this job can write its outputs.
+      sums: ${{ steps.sums.outputs.sums }}
     steps:
       # Through the environment, never spliced into the script: the input is free text. The ref check
       # stops a rehearsal dispatched by mistake from elsewhere; what keeps a rehearsal's attestations
@@ -93,7 +101,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      # Read-only, so the tests' code cannot write a cache the later jobs restore.
+      # Read-only: a tag that tests here saves no cache its test code reached. Restoring one is trusted
+      # as far as `main`, whose runs wrote it. On a rehearsal the suite jobs, which restore none, compare
+      # their own builds with these files.
       - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
         with:
           cache-read-only: true
@@ -129,7 +139,7 @@ jobs:
           -PreleaseVersion=0.0.0-rehearsal --console=plain
       # "rehearsed" only when one run of `release.yml`, on `main` or `release/*` at this commit or at an
       # ancestor whose difference from it is only docs, attested every one of those files, and it
-      # attests only after `build and test` passed on them (.github/release_reuse.py). Anything else,
+      # attests only after every suite passed on them (.github/release_reuse.py). Anything else,
       # a failed lookup included, is "full" and the tag tests in full. The step never fails the job.
       - name: did a green run test these files
         id: decision
@@ -163,18 +173,20 @@ jobs:
       - name: Central's mirror for the fixture builds
         id: fixtures
         run: python3 .github/ci.py fixture-mirror >> "$GITHUB_OUTPUT"
-      # `build` leaves the Maven plugin's own suite out; a tag publishes it only after that suite passed,
-      # here or in the rehearsal whose files the decision matched.
+      # A tag no rehearsal vouches for tests here, in one job. `build` leaves the Maven plugin's own suite
+      # out; a tag publishes it only after that suite passed, here or in the rehearsal whose files the
+      # decision matched. A rehearsal's suites run in the jobs below.
       - name: build and test
-        if: github.event_name == 'workflow_dispatch' || steps.decision.outputs.decision != 'rehearsed'
+        if: github.event_name == 'push' && steps.decision.outputs.decision != 'rehearsed'
         env:
           YORIWAKE_CENTRAL_MIRROR: ${{ steps.fixtures.outputs.url }}
           YORIWAKE_CENTRAL_MIRROR_INIT: ${{ steps.fixtures.outputs.init }}
         run: ./gradlew build :maven:functionalTest -PreleaseVersion="$VERSION" --console=plain -I .github/progress.init.gradle
-      # The suites ran on the rehearsal's files, which differ from these only by the version string; the
-      # checks that read the shipped files run again on these.
+      # On a tag, the suites ran on the rehearsal's files, which differ from these only by the version
+      # string; the checks that read the shipped files run again on these. On a rehearsal, these are the
+      # files the suite jobs test, so no test code runs beside them.
       - name: build the release files without the suites
-        if: github.event_name == 'push' && steps.decision.outputs.decision == 'rehearsed'
+        if: github.event_name == 'workflow_dispatch' || steps.decision.outputs.decision == 'rehearsed'
         run: >-
           ./gradlew :plugin:publishAllPublicationsToBuildLocalRepository
           :maven:publishMavenPluginPublicationToBuildLocalRepository :plugin:bundleAgent :plugin:mergeSbom
@@ -183,7 +195,8 @@ jobs:
       # The local repository the published-plugin test resolved the plugin from, the SBOM, the agent
       # jar as it sits inside the plugin jar, the init script a trial downloads, pinned to this
       # version, and `tested-by.json`, naming the run whose tests passed on these bytes, each listed
-      # with its SHA-256.
+      # with its SHA-256. On a rehearsal it names this run before its suites end; it is attested only
+      # once they all passed.
       - name: collect the release files
         env:
           DECISION: ${{ steps.decision.outputs.decision }}
@@ -222,13 +235,21 @@ jobs:
           xargs sha256sum < files > SHA256SUMS
           rm files
           cat SHA256SUMS
+      - name: hand the list to the jobs that compare with it
+        id: sums
+        run: |
+          {
+            echo "sums<<END_OF_SHA256SUMS"
+            cat release/SHA256SUMS
+            echo "END_OF_SHA256SUMS"
+          } >> "$GITHUB_OUTPUT"
       # Central refuses a bundle only after the upload, which then follows the Portal's: checked
       # here, unsigned, so a tag never reaches a refusal the rehearsal could have shown.
       - name: the Maven Central bundle is complete
         run: >-
           python3 scripts/central_bundle.py release/repository io.github.zeuspizza yoriwake-maven-plugin
           "$VERSION" "$RUNNER_TEMP/central-bundle.zip"
-      # attest, publish and github-release read it, and any re-run of them: after an approval
+      # The attest job, publish and github-release read it, and any re-run of them: after an approval
       # wait, or a failed github-release once the Portal has the version. Both end within
       # GitHub's 30-day re-run limit.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -238,10 +259,248 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # Vouches for the tested files, on a runner that builds and runs nothing.
+  # The rehearsal's suites, on a dispatch alone. None can attest, holds a key, restores a cache or
+  # reads another's result: GitHub hands each job's own result to `attest-rehearsal`. The shards, their
+  # table and the tasks are verify.yml's. This first job runs the whole `build` but the functional
+  # suites, and publishes again in that same call, as each of those suites' own calls does.
+  suite-unit:
+    name: unit and agent suites
+    needs: verify
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 75
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: '21'
+      # No cache at all: test code can write one, whatever this action is told, and a job restoring it
+      # would build and judge the files with it.
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          cache-disabled: true
+          add-job-summary: on-failure
+      # These builds ship nothing, so they may ask the mirror. The comparison finds bytes that differ by
+      # accident; code a mirror slipped in could fake this job's result, never change what `verify`
+      # built from Central. Optional by design: without it, builds resolve from Central.
+      - name: Central's mirror first
+        continue-on-error: true
+        run: python3 .github/ci.py central-mirror
+      # Waits out a repository that refuses for now, the jobs apart from each other. The SBOM's POMs too:
+      # one refused later would leave a licence out of the SBOM, and the comparison red.
+      - name: download the build's dependencies
+        run: python3 .github/ci.py download-dependencies all --spread 60
+      # What the comparison needs, first: a build that differs fails here, not after its suite.
+      - name: build the files the suite reads
+        run: >-
+          ./gradlew :plugin:publishAllPublicationsToBuildLocalRepository
+          :maven:publishMavenPluginPublicationToBuildLocalRepository :plugin:bundleAgent :plugin:mergeSbom
+          -PreleaseVersion="$VERSION" --console=plain
+      - name: they are the files to attest
+        env:
+          SUMS: ${{ needs.verify.outputs.sums }}
+        run: python3 .github/release_reuse.py same --suite unit
+      # Without coverage, so the fixture builds load the classes that ship, not an instrumented copy;
+      # verify.yml holds the coverage gate on the same commit.
+      - name: run everything but the functional suites
+        run: ./gradlew build :plugin:publishAllPublicationsToBuildLocalRepository -x :plugin:functionalTest -x :plugin:functionalTestGradle9 -Pyoriwake.functional.coverage=false -PreleaseVersion="$VERSION" --console=plain -I .github/progress.init.gradle
+      # The suite's own Gradle call published again: these are the files its tests read.
+      - name: the suite ran on the files to attest
+        env:
+          SUMS: ${{ needs.verify.outputs.sums }}
+        run: python3 .github/release_reuse.py same --suite unit
+      # A person reads it when the job failed; no job does.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: results-suite-unit-${{ github.run_attempt }}
+          path: "**/build/test-results/**/*.xml"
+          if-no-files-found: ignore
+          retention-days: 7
+
+  suite-gradle:
+    name: functional on Gradle 8.14 (shard ${{ matrix.shard }}/5)
+    needs: verify
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      SHARD: ${{ matrix.shard }}/5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          cache-disabled: true
+          add-job-summary: on-failure
+      - name: Central's mirror first
+        continue-on-error: true
+        run: python3 .github/ci.py central-mirror
+      - name: download the build's dependencies
+        run: python3 .github/ci.py download-dependencies plugin --spread 60
+      - name: build the files the suite reads
+        run: >-
+          ./gradlew :plugin:functionalTestClasses :plugin:pluginUnderTestMetadata :plugin:publishAllPublicationsToBuildLocalRepository
+          :plugin:bundleAgent :plugin:mergeSbom -Pyoriwake.functional.coverage=false -PreleaseVersion="$VERSION" --console=plain
+      - name: they are the files to attest
+        env:
+          SUMS: ${{ needs.verify.outputs.sums }}
+        run: python3 .github/release_reuse.py same --suite gradle
+      - name: run the suite's shard
+        run: ./gradlew :plugin:functionalTest -x functionalTestGradle9 -Pyoriwake.functional.shard="$SHARD" -Pyoriwake.functional.shardTable=linux -Pyoriwake.functional.coverage=false -PreleaseVersion="$VERSION" --continue --console=plain -I .github/progress.init.gradle
+      - name: the shard ran each of its test classes
+        run: python3 .github/functional_shards.py ran plugin/build/test-results/functionalTest --suite plugin/linux/functionalTest --shard "$SHARD"
+      - name: the suite ran on the files to attest
+        env:
+          SUMS: ${{ needs.verify.outputs.sums }}
+        run: python3 .github/release_reuse.py same --suite gradle
+      # A person reads it when the job failed; no job does.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: results-suite-gradle-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: plugin/build/test-results/functionalTest/*.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+  suite-gradle-nine:
+    name: functional on Gradle 9 (shard ${{ matrix.shard }}/5)
+    needs: verify
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      SHARD: ${{ matrix.shard }}/5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          cache-disabled: true
+          add-job-summary: on-failure
+      - name: Central's mirror first
+        continue-on-error: true
+        run: python3 .github/ci.py central-mirror
+      - name: download the build's dependencies
+        run: python3 .github/ci.py download-dependencies plugin --spread 60
+      - name: build the files the suite reads
+        run: >-
+          ./gradlew :plugin:functionalTestClasses :plugin:pluginUnderTestMetadata :plugin:publishAllPublicationsToBuildLocalRepository
+          :plugin:bundleAgent :plugin:mergeSbom -Pyoriwake.functional.coverage=false -PreleaseVersion="$VERSION" --console=plain
+      - name: they are the files to attest
+        env:
+          SUMS: ${{ needs.verify.outputs.sums }}
+        run: python3 .github/release_reuse.py same --suite gradle
+      - name: run the suite's shard
+        run: ./gradlew :plugin:functionalTestGradle9 -Pyoriwake.functional.shard="$SHARD" -Pyoriwake.functional.shardTable=linux -Pyoriwake.functional.coverage=false -PreleaseVersion="$VERSION" --continue --console=plain -I .github/progress.init.gradle
+      - name: the shard ran each of its test classes
+        run: python3 .github/functional_shards.py ran plugin/build/test-results/functionalTestGradle9 --suite plugin/linux/functionalTestGradle9 --shard "$SHARD"
+      - name: the suite ran on the files to attest
+        env:
+          SUMS: ${{ needs.verify.outputs.sums }}
+        run: python3 .github/release_reuse.py same --suite gradle
+      # A person reads it when the job failed; no job does.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: results-suite-gradle-nine-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: plugin/build/test-results/functionalTestGradle9/*.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+  suite-maven:
+    name: functional on Maven (shard ${{ matrix.shard }}/4)
+    needs: verify
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      SHARD: ${{ matrix.shard }}/4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          cache-disabled: true
+          add-job-summary: on-failure
+      - name: Central's mirror first
+        continue-on-error: true
+        run: python3 .github/ci.py central-mirror
+      - name: download the build's dependencies
+        run: python3 .github/ci.py download-dependencies maven --spread 60
+      - name: build the files the suite reads
+        run: >-
+          ./gradlew :maven:functionalTestClasses :maven:publishMavenPluginPublicationToFunctionalRepository
+          -PreleaseVersion="$VERSION" --console=plain
+      - name: they are the files to attest
+        env:
+          SUMS: ${{ needs.verify.outputs.sums }}
+        run: python3 .github/release_reuse.py same --suite maven
+      - name: run the suite's shard
+        run: ./gradlew :maven:functionalTest -Pyoriwake.functional.shard="$SHARD" -Pyoriwake.functional.shardTable=linux -PreleaseVersion="$VERSION" --continue --console=plain -I .github/progress.init.gradle
+      - name: the shard ran each of its test classes
+        run: python3 .github/functional_shards.py ran maven/build/test-results/functionalTest --suite maven/linux/functionalTest --shard "$SHARD"
+      - name: the suite ran on the files to attest
+        env:
+          SUMS: ${{ needs.verify.outputs.sums }}
+        run: python3 .github/release_reuse.py same --suite maven
+      # A person reads it when the job failed; no job does.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: results-suite-maven-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: maven/build/test-results/functionalTest/*.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Vouches for a tag's files, on a runner that builds and runs nothing.
   attest:
     name: attest
     needs: verify
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -252,12 +511,56 @@ jobs:
         with:
           name: release-files
           path: release
+      # The list first, against `verify`'s own output: another job of the run can replace the artifact.
       - name: check the files against their checksums
         id: files
         env:
           VERSION: ${{ needs.verify.outputs.version }}
+          SUMS: ${{ needs.verify.outputs.sums }}
         run: |
           version="$VERSION"
+          [ -n "$SUMS" ] && [ "$(cat release/SHA256SUMS)" = "$SUMS" ] ||
+            { echo "the release-files artifact does not hold the list verify made"; exit 1; }
+          (cd release && sha256sum -c SHA256SUMS)
+          echo "jar=release/repository/io/github/zeuspizza/yoriwake-gradle-plugin/$version/yoriwake-gradle-plugin-$version.jar" >> "$GITHUB_OUTPUT"
+          echo "sbom=release/yoriwake-gradle-plugin-$version.cdx.json" >> "$GITHUB_OUTPUT"
+      # Build provenance for every listed file, in one attestation.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: release/SHA256SUMS
+      # The SBOM, attested against the plugin jar it describes.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ steps.files.outputs.jar }}
+          sbom-path: ${{ steps.files.outputs.sbom }}
+
+  # Vouches for a rehearsal's files, once every suite passed on them: with no status function in its
+  # condition, GitHub skips it unless each job it needs ended in success. A job of its own, because one
+  # that also needed the suite jobs would be skipped with them on a tag. Its steps are `attest`'s.
+  attest-rehearsal:
+    name: attest the rehearsal
+    needs: [verify, suite-unit, suite-gradle, suite-gradle-nine, suite-maven]
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: release
+      # The list first, against `verify`'s own output: another job of the run can replace the artifact.
+      - name: check the files against their checksums
+        id: files
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          SUMS: ${{ needs.verify.outputs.sums }}
+        run: |
+          version="$VERSION"
+          [ -n "$SUMS" ] && [ "$(cat release/SHA256SUMS)" = "$SUMS" ] ||
+            { echo "the release-files artifact does not hold the list verify made"; exit 1; }
           (cd release && sha256sum -c SHA256SUMS)
           echo "jar=release/repository/io/github/zeuspizza/yoriwake-gradle-plugin/$version/yoriwake-gradle-plugin-$version.jar" >> "$GITHUB_OUTPUT"
           echo "sbom=release/yoriwake-gradle-plugin-$version.cdx.json" >> "$GITHUB_OUTPUT"
