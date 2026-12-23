@@ -111,6 +111,24 @@ class StrictStartFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `under javaAgentStrict a complement run is not up to date once an agent arrives in the environment`(@TempDir dir: File) {
+        sample(dir, agentBuild, premain)
+        runner(dir, "test", agentStrict).build()
+        commitChangeToBeta(dir)
+        runner(dir, "test", SELECT, BASE, agentStrict).build()
+        assertEquals(reached, ranTests(dir))
+
+        runner(dir, "test", COMPLEMENT, agentStrict).build()
+        assertEquals(setOf("dev.sample.AlphaTest"), ranTests(dir))
+        assertEquals(TaskOutcome.UP_TO_DATE, runner(dir, "test", COMPLEMENT, agentStrict).build().task(":test")?.outcome)
+
+        // The environment is no input of the task, and the complement run's result is not keyed on it.
+        val output = runner(dir, "test", COMPLEMENT, agentStrict, "-Pagent=environment").build().output
+        assertEquals(everyTest, ranTests(dir), output)
+        assertEquals("java-agent", refusal(dir), output)
+    }
+
+    @Test
     fun `under javaAgentStrict a map recorded without it, or with an agent attached, runs every test once`(@TempDir dir: File) {
         sample(dir, agentBuild, premain)
         runner(dir, "test").build()

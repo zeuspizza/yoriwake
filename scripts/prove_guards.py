@@ -6994,7 +6994,7 @@ MUTATIONS = [
     ("a strict run stays up to date when an agent arrives in the environment", TEST_TASK_WIRING,
      "        test.outputs.upToDateWhen { !stale(it as Test) }\n",
      "",
-     functional_suite, "under javaAgentStrict a run whose test JVM starts with a Java agent runs every test, however it is attached"),
+     functional_suite, "under javaAgentStrict a complement run is not up to date once an agent arrives in the environment"),
     ("a launcher started during discovery records its tests as the task's", PLATFORM_EVENTS,
      "        if (nestedInDiscovery()) {\n",
      "        if (false) {\n",
