@@ -124,6 +124,11 @@ public final class JUnit4Events {
         }
         // Not "junit-vintage": that engine's ids are [runner:X]/[test:m(X)], and a second shape
         // under the same name would be a record that silently matches nothing.
+        return idOf((String) className, (String) methodName);
+    }
+
+    /** As {@link #idOf(Object)}, for a test no description names. */
+    static String idOf(String className, String methodName) {
         return "[engine:junit4]/[class:" + className + "]/[method:" + methodName + "]";
     }
 }

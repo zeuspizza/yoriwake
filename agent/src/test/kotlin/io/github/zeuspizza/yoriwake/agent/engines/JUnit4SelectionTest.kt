@@ -24,6 +24,34 @@ class Generated(@Suppress("unused") private val n: Int) {
     @org.junit.Test fun p() {}
 }
 
+open class Inherited {
+    @org.junit.Test open fun inherited() {}
+    @org.junit.Test open fun ignoredBelow() {}
+    @org.junit.Test open fun overridden() {}
+    @org.junit.Test open fun ignoredWithoutTest() {}
+    @org.junit.Test @org.junit.Ignore fun ignored() {}
+    fun helper() {}
+}
+
+class Inheriting : Inherited() {
+    @org.junit.Test fun own() {}
+    @org.junit.Test fun retried() {}
+    @org.junit.Test @org.junit.Ignore override fun ignoredBelow() {}
+    override fun overridden() {}
+    @org.junit.Ignore override fun ignoredWithoutTest() {}
+}
+
+class LegacyPair : TestCase() {
+    fun testOne() {}
+    fun testTwo() {}
+    fun test(n: Int) = n
+}
+
+class LegacyRenamed : TestCase() {
+    fun testOne() {}
+    override fun getName() = super.getName() + "[eu]"
+}
+
 class OwnRunner(type: Class<*>) : BlockJUnit4ClassRunner(type)
 
 @RunWith(OwnRunner::class)
@@ -90,5 +118,33 @@ class JUnit4SelectionTest {
 
         assertEquals(AgentContract.CLASS_RUNS_WHOLE_JUNIT4_SHAPE,
             JUnit4Selection.keepReason(runner, "Other", leaves))
+    }
+
+    /** What a retry's filter leaves of [type]: [kept] alone. */
+    private fun heldBack(type: Class<*>, kept: String, junit3: Boolean = false): Set<String> {
+        val runner = Request.aClass(type).filterWith(org.junit.runner.Description.createTestDescription(type, kept)).runner
+        val leaves = mutableListOf<Any>()
+        JUnit4Selection.leavesOf(runner.description, leaves)
+        assertEquals(1, leaves.size, "the filter kept more than $kept")
+        return JUnit4Selection.heldBack(runner.description, leaves, junit3)
+    }
+
+    @Test
+    fun `the tests a filter took out of the runner are the class's others, inherited ones included and ignored ones not`() {
+        // JUnit runs an inherited test whose override carries no `@Test` of its own.
+        assertEquals(setOf("own", "inherited", "overridden", "ignoredWithoutTest"), heldBack(Inheriting::class.java, "retried"))
+        assertEquals(setOf("testTwo"), heldBack(LegacyPair::class.java, "testOne", junit3 = true))
+    }
+
+    @Test
+    fun `nothing is held back from a runner no filter touched`() {
+        // A TestCase that names its tests otherwise than its methods is no filtered one.
+        for ((type, junit3) in listOf(Inheriting::class.java to false, LegacyPair::class.java to true, LegacyRenamed::class.java to true)) {
+            val runner = Request.aClass(type).runner
+            val leaves = mutableListOf<Any>()
+            JUnit4Selection.leavesOf(runner.description, leaves)
+
+            assertEquals(emptySet(), JUnit4Selection.heldBack(runner.description, leaves, junit3), type.name)
+        }
     }
 }
