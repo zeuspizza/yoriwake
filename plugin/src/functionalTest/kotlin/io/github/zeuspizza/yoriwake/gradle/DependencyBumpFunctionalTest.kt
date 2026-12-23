@@ -8,6 +8,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
@@ -156,6 +157,20 @@ class DependencyBumpFunctionalTest : FunctionalTestSupport() {
 
         assertEquals(all, ranTests(dir), withoutFlag)
         assertContains(withoutFlag, "1 paths coverage cannot see")
+    }
+
+    @Test
+    fun `turning narrowDependencies off again runs the tests it left out of the same bump`(@TempDir dir: File) {
+        captured(dir)
+        bump(dir, catalog(json = "1.1"))
+        val narrowed = select(dir, "-Pyoriwake.narrowDependencies")
+        assertEquals(setOf("dev.sample.JsonTest"), ranTests(dir), narrowed)
+
+        // The results are left in place: deleting them would run the task again by itself.
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+
+        assertFalse(":test UP-TO-DATE" in output, output)
+        assertEquals(all, ranTests(dir), output)
     }
 
     @Test

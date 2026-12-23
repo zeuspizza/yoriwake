@@ -1180,10 +1180,6 @@ in 0.10.0 too.
 - **`alwaysRun` or a scoped `dependsOn` names a nested class through the subclass that inherits it**
   (`ASubTest$Inner`), on JUnit 5.14.5 or 6.2.0-M1; in 0.10.0 on earlier versions too. The entry matches
   nothing. Name the subclass (`ASubTest`) instead.
-- **You turn [`narrowDependencies`](#dependency-bumps) or
-  [`narrowLineOnlyChanges`](#line-only-changes) off again, on Gradle.** Over the same change, the next
-  selecting run is up to date, or comes from the build cache, and keeps the narrower result. Run the
-  test task once with `--rerun --no-build-cache`.
 - **You use the [complement run](#running-what-a-selection-skipped), and the test task's `doFirst`
   writes a jar outside the build, on Gradle.** When it writes the jar differently in the complement
   run, the tests the selecting run ran do not run again with the new jar. Write the jar in a task of

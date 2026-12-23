@@ -120,6 +120,7 @@
   "functional/StampedConstantsFunctionalTest": {"baseline": 43, "guard": 32},
   "functional/TestLauncherFunctionalTest": {"baseline": 31, "guard": 12},
   "functional/TestRetryFunctionalTest": {"baseline": 28, "guard": 15},
+  "functional/TestTaskKeyFunctionalTest": {"baseline": 40, "guard": 35},
   "functional/TestWrittenFilesFunctionalTest": {"baseline": 39, "guard": 41},
   "functional/TrialFunctionalTest": {"baseline": 45, "guard": 38},
   "functional/UninstrumentedTestClassFunctionalTest": {"baseline": 41, "guard": 38},

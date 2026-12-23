@@ -47,10 +47,10 @@ class StampedConstantsFunctionalTest : FunctionalTestSupport() {
         }
     """.trimIndent()
 
-    private fun fixture(dir: File, extra: String) {
+    private fun fixture(dir: File, extra: String, vararg args: String) {
         build(dir, "build.gradle.kts" to minimalBuild + "\n" + stampBuild + "\n" + extra, app, appTest, secondClass, secondTest, classOrderByName)
         committed(dir)
-        runner(dir, "test", "-Ptime=1").build()
+        runner(dir, "test", "-Ptime=1", *args).build()
         changeBeta(dir)
     }
 
@@ -80,6 +80,20 @@ class StampedConstantsFunctionalTest : FunctionalTestSupport() {
         assertEquals(null, decisionNotes(dir)[AgentContract.FULL_RUN_KIND_NOTE], output)
         assertContains(output, "stampedConstants left out 2 changed class(es)")
         assertContains(output, "dev.sample.Stamp#TIME")
+    }
+
+    @Test
+    fun `a stampedConstants entry removed again runs the tests that executed its copies`(@TempDir dir: File) {
+        fixture(dir, "yoriwake { if (providers.gradleProperty(\"stamped\").isPresent) stampedConstants.add(\"dev.sample.Stamp#TIME\") }", "-Pstamped")
+        File(dir, "build/test-results").deleteRecursively()
+        val narrowed = runner(dir, "test", "-Pyoriwake.select", "-Ptime=2", "-Pstamped").build().output
+        assertFalse("dev.sample.AaAppTest" in ranTests(dir), narrowed)
+
+        // The results are left in place: deleting them would run the task again by itself.
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Ptime=2").build().output
+
+        assertFalse(":test UP-TO-DATE" in output, output)
+        assertTrue("dev.sample.AaAppTest" in ranTests(dir), output)
     }
 
     @Test

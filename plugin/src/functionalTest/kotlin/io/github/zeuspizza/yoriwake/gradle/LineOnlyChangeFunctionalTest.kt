@@ -93,6 +93,20 @@ class LineOnlyChangeFunctionalTest : FunctionalTestSupport() {
     }
 
     @Test
+    fun `turning narrowLineOnlyChanges off again runs the tests it left out of the same change`(@TempDir dir: File) {
+        val (_, narrowed) = selectAfter(
+            dir, minimalBuild, javaSample, javaTests, edited = secondClass.first, flags = listOf(flag),
+            edit = commentAboveThrice,
+        )
+        assertEquals(emptySet(), ranTests(dir), narrowed)
+
+        val output = runner(dir, "test", "-Pyoriwake.select", "-Pyoriwake.base=HEAD").build().output
+
+        assertFalse(":test UP-TO-DATE" in output, output)
+        assertEquals(setOf("dev.sample.BetaTest"), ranTests(dir), output)
+    }
+
+    @Test
     fun `a query's narrowLineOnlyChanges variant decides what the flag decides, beside the default`(@TempDir dir: File) {
         selectAfter(dir, minimalBuild, javaSample, javaTests, edited = secondClass.first, edit = commentAboveThrice)
 
